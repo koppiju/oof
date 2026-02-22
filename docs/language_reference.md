@@ -1,37 +1,37 @@
-## Table of Contents
+# Table of Contents
 
-1. [introduction]()
-2. [modules]()
-3. [items]()
+1. [Introduction]()
+2. [Modules]()
+3. [Items]()
     1. [`use`]()
     2. [`struct`]()
     3. [global variables]()
     4. [global functions]()
     5. [`extern`]()
-4. [statements]()
-    1. [local variable]()
+4. [Statements]()
+    1. [local variables]()
     2. [`while`]()
     3. [`if`, `else`]()  
     4. [`return`]()
-5. [expressions]()
+5. [Expressions]()
     1. [literals]()
     2. [identifiers]()
     3. [brackets]()
     4. [lists]()
     5. [blocks]()
     6. [operations]()
-6. [type system]()
+6. [Type System]()
     1. [intrinsic types]()
         1. [primitive types]()
         2. [composite types]()
     2. [type conversions]()
         1. [implicit conversions]()
         2. [explicit conversions]()
-7. [modifiers]()
+7. [Modifiers]()
     1. [`pub`]()
     2. [`mut`]()
     2. [`unsafe`]()
-8. [concepts & rules]()
+8. [Concepts]()
     1. [value semantics]()
     2. [memory safety policy]()
     3. [object lifecycle]()
@@ -39,14 +39,16 @@
 
 <br>
 
-## 1. Introduction
+# 1 Introduction
 
 mini-oof is a minimal c-like programming language designed to proof the concept of a new [memory safety policy]().  
 This document describes the syntax, semantics & concepts of mini-oof. 
 
 Syntax is denoted in [extended backus naur form](https://en.wikipedia.org/wiki/Extended_Backus%E2%80%93Naur_form).
 
-## 2. Modules
+<br>
+
+# 2 Modules
 
 Modules are organizational units represented by `.oof` files.  
 They act as namespaces, grouping one or multiple [items](#3-items).
@@ -54,8 +56,9 @@ They act as namespaces, grouping one or multiple [items](#3-items).
 A module can import other modules using the [`use`](#31-use) statement.  
 A module can make items visible to importing modules using the [`pub`](#71-pub) modifier.
 
+<br>
 
-## 3. Items
+# 3 Items
 
 This document uses the term "item" to refer to language constructs that can only be declared in the root scope of a module (i.e. not in a [block](#56-blocks) scope). 
 This involves type definitions, imports, aliasing and global declarations.
@@ -66,9 +69,9 @@ This involves type definitions, imports, aliasing and global declarations.
 **Syntax**
 
 ```ebnf
-use_stmt    = ["pub"] "use" module_path [ "::" symbol_path ] [ "as" id ] ";" ;
-module_path = ( "." | "src" | "std" ) { "." id } ;
-symbol_path = id { "::" id } ;
+use_stmt    = ["pub"], "use", module_path, [ "::", symbol_path ], [ "as", id ], ";";
+module_path = ( "." | "src" | "std" ), { ".", id };
+symbol_path = id, { "::", id };
 ```
 
 **Semantics**
@@ -96,7 +99,7 @@ Path Resolution:
 ```ebnf
 struct_field = ["pub"], datatype, id;
 struct       = ["pub"] "struct", id, "(", 
-               [struct_field], {",", struct_field}, ")";
+               [struct_field], { ",", struct_field }, ")";
 ```
 
 **Semantics**
@@ -117,7 +120,7 @@ struct       = ["pub"] "struct", id, "(",
 **Syntax**
 
 ```ebnf
-static_variable = datatype, identifier, "=", expression, ";";
+global_variable = datatype, identifier, "=", expression, ";";
 ```
 
 **Semantics**
@@ -136,7 +139,7 @@ static_variable = datatype, identifier, "=", expression, ";";
 ```ebnf
 parameter = datatype, identifier;
 function  = ['pub'], ['unsafe'], datatype, identifier, 
-            '(', [parameter], {',', parameter}, ')', block;
+            '(', [parameter], { ',', parameter }, ')', block;
 ```
 
 **Semantics**
@@ -171,8 +174,86 @@ extern = "extern", "{", function, { function }, "}";
 - functions declared in an extern block are automatically marked unsafe
 - all functions declared within an extern block are called using the ["ccc" calling convention](https://llvm.org/docs/LangRef.html#calling-conventions)
 
+<br>
+
+# 4 Statements
+
+This document uses the term "statement" to refer to language constructs that can only be declared within a [block](#56-blocks) scope (i.e. not in a [modules](#2-modules) root scope).
+
+## 4.1 local variables
+
+**Syntax**
+
+```ebnf
+local_variable = ["mut"], datatype, identifier, "=", expression, ";";
+```
+
+**Semantics**
+
+- the variables identifier must not already be in use in the current scope   
+    => no shadowing!
+- local variables are immutable by default.   
+    the [`mut`](#72-mut) modifier permits reassignment and in-place mutation.
+- the assigned expression must either match the variables type,   
+    or must be [implicitly convertable](#621-implicit-conversions) to the variables type.
+- local variables must always be initialized.
+
+## 4.2 `while`
+
+**Syntax**
+
+```ebnf
+while_loop = "while", expression, block;
+```
+
+**Semantics**
+- the conditional expression must evaluate to a value of type [`bool`]()  
+    (i.e. either `true` or `false`) or to a value of a type [implicitly convertable](#621-implicit-conversions) to [`bool`]()
+- Conditions short-circuit in the usual way when using `&&` and `||`.  
+    E.g. if `a` in `a || b` evaluates to `true`, `b` isn't evaluated.
+- the [block](#56-blocks) is executed repeatedly as long as the expression evaluates to `true`
+
+
+## 4.3 `if`, `else`
+
+**Syntax**
+
+```ebnf
+condition_statement = "if", expression, block,
+                      { "else", "if", expression, block },
+                      [ "else", block ];
+```
+
+**Semantics**
+- the conditional expression must evaluate to a value of type [`bool`]()  
+    (i.e. either `true` or `false`) or to a value of a type [implicitly convertable](#621-implicit-conversions) to [`bool`]()
+- Conditions short-circuit in the usual way when using `&&` and `||`.  
+    E.g. if `a` in `a || b` evaluates to `true`, `b` isn't evaluated.
+
+## 4.4 `return`
+
+**Syntax**
+
+```ebnf
+return = "return", [expression];
+```
+
+**Semantics**
+
+- the type of the returned expression (if present) must be equal or implicitly convertable to the functions return type
+- in case the functions return type is [`void`]() the return statement must not provide an expression
+
+
 ## 5.6 blocks
 
+# 6 Type System
+## 6.1 intrinsic types
+## 6.2 type conversions
+### 6.2.1 implicit conversions
+### 6.2.2 explicit conversions
+
 ## 7.1 `pub`
+
+## 7.2 `mut`
 
 ## 7.3 `unsafe`
