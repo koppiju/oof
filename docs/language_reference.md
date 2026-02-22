@@ -1,0 +1,178 @@
+## Table of Contents
+
+1. [introduction]()
+2. [modules]()
+3. [items]()
+    1. [`use`]()
+    2. [`struct`]()
+    3. [global variables]()
+    4. [global functions]()
+    5. [`extern`]()
+4. [statements]()
+    1. [local variable]()
+    2. [`while`]()
+    3. [`if`, `else`]()  
+    4. [`return`]()
+5. [expressions]()
+    1. [literals]()
+    2. [identifiers]()
+    3. [brackets]()
+    4. [lists]()
+    5. [blocks]()
+    6. [operations]()
+6. [type system]()
+    1. [intrinsic types]()
+        1. [primitive types]()
+        2. [composite types]()
+    2. [type conversions]()
+        1. [implicit conversions]()
+        2. [explicit conversions]()
+7. [modifiers]()
+    1. [`pub`]()
+    2. [`mut`]()
+    2. [`unsafe`]()
+8. [concepts & rules]()
+    1. [value semantics]()
+    2. [memory safety policy]()
+    3. [object lifecycle]()
+
+
+<br>
+
+## 1. Introduction
+
+mini-oof is a minimal c-like programming language designed to proof the concept of a new [memory safety policy]().  
+This document describes the syntax, semantics & concepts of mini-oof. 
+
+Syntax is denoted in [extended backus naur form](https://en.wikipedia.org/wiki/Extended_Backus%E2%80%93Naur_form).
+
+## 2. Modules
+
+Modules are organizational units represented by `.oof` files.  
+They act as namespaces, grouping one or multiple [items](#3-items).
+
+A module can import other modules using the [`use`](#31-use) statement.  
+A module can make items visible to importing modules using the [`pub`](#71-pub) modifier.
+
+
+## 3. Items
+
+This document uses the term "item" to refer to language constructs that can only be declared in the root scope of a module (i.e. not in a [block](#56-blocks) scope). 
+This involves type definitions, imports, aliasing and global declarations.
+
+
+## 3.1 `use`
+
+**Syntax**
+
+```ebnf
+use_stmt    = ["pub"] "use" module_path [ "::" symbol_path ] [ "as" id ] ";" ;
+module_path = ( "." | "src" | "std" ) { "." id } ;
+symbol_path = id { "::" id } ;
+```
+
+**Semantics**
+
+The `use` statement resolves a source file and optionally a specific symbol within that file.  
+It performs a dual binding into the current scope:
+
+1. The last segment of the `module_path` (or the provided alias) is bound to the resolved module.  
+This allows access to all public items of that module using the `module::item` syntax.
+2. If a `symbol_path` is provided, the last segment of that path (or the provided `alias`)   
+is bound directly to the current scope.
+
+Path Resolution:
+
+* `.` : Relative to the importing modules directory.
+* `src` : Relative to the project's source root.
+* `std` : Relative to the standard library root.
+* Each `.` in the `module_path` acts as a directory separator.  
+    The final segment refers to a file with a `.oof` extension.
+
+## 3.2 `struct`
+
+**Syntax**
+
+```ebnf
+struct_field = ["pub"], datatype, id;
+struct       = ["pub"] "struct", id, "(", 
+               [struct_field], {",", struct_field}, ")";
+```
+
+**Semantics**
+
+- the structs identifier must not already be in use by any other item within the same module
+- structs marked as [`pub`](#71-pub) can be used by importing modules
+- multiple fields of the same struct can not have the same identifier
+- the type of a struct field must never be [`void`]()
+- struct fields marked as [`pub`](#71-pub) can be accessed by importing modules
+- struct types are considered as affine types and have move semantics by default  
+    - **NOTE**: this might be adapted to:  
+        a struct type is considered as affine type and has move semantics by default -   
+        iff this struct or the type of any of this structs fields contains a pointer.  
+        otherwise structs are considered unrestricted types with copy semantics.
+
+## 3.3 global variables
+
+**Syntax**
+
+```ebnf
+static_variable = datatype, identifier, "=", expression, ";";
+```
+
+**Semantics**
+
+- the variables identifier must not already be in use by any other item within the same module
+- global variables marked as [`pub`](#71-pub) can be used by importing modules
+- global variables must be initialized
+- global variables can only be initialized with constant expressions  
+    (i.e. expressions that can be evaluated at compile time)
+- global variables are always immutable
+
+## 3.4 global functions
+
+**Syntax**
+
+```ebnf
+parameter = datatype, identifier;
+function  = ['pub'], ['unsafe'], datatype, identifier, 
+            '(', [parameter], {',', parameter}, ')', block;
+```
+
+**Semantics**
+
+- the functions identifier must not already be in use by any other item within the same module
+- there must not be two function declarations that have the same name   
+    within a single module => no function overloading
+- a function that is marked [`pub`](#71-pub) can be used from other modules
+- a function that is marked [`unsafe`](#73-unsafe) can only be called within an unsafe context
+- a function that has a return-type different to [`void`](), must return in any case.  
+- the type of a function parameter must never be [`void`]()
+
+## 3.5 `extern`
+
+`extern` blocks allow to declare functions whose sigantures are not mangled.
+This provides the functionality to use extern symbols such as functions written in other languages. 
+
+**NOTE:** libc is (currently) always linked against each binary generated by the oof compiler.
+this allows to use any function of the c standard library by declaring it inside an extern block.
+Currently there is no support for linking custom files.
+
+**Syntax**
+
+```ebnf
+extern = "extern", "{", function, { function }, "}"; 
+```
+
+**Semantics**
+
+- extern functions must neither return a reference (&T) or a pointer (*T)
+- extern functions must not have a body
+- functions declared in an extern block are automatically marked unsafe
+- all functions declared within an extern block are called using the ["ccc" calling convention](https://llvm.org/docs/LangRef.html#calling-conventions)
+
+## 5.6 blocks
+
+## 7.1 `pub`
+
+## 7.3 `unsafe`
