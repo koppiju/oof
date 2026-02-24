@@ -251,7 +251,7 @@ An expression is a syntactic construct that evaluates to a value. Expressions ca
 
 ## 5.1 literals
 
-**Syntax**
+**Syntactic Predefinitions**
 
 ```ebnf
 digit           = "0"…"9" ;
@@ -263,6 +263,8 @@ char_char       = any ASCII character except "'" and "\" ;
 string_char     = any ASCII character except '"' and "\" and newline ;
 escape_sequence = "\" , ( "n" | "t" | "r" | "0" | "'" | "\"" | "\" ) ;
 ```
+
+**Syntax**
 
 | literal    | syntax                                         | examples                           |
 |------------|------------------------------------------------|------------------------------------|
@@ -278,17 +280,23 @@ escape_sequence = "\" , ( "n" | "t" | "r" | "0" | "'" | "\"" | "\" ) ;
 
 ## 5.2 identifiers
 
+**Syntax**
+
 ```ebnf
 identifier = REGEX([A-Za-z_][A-Za-z0-9_]*);
 ```
 
 ## 5.3 brackets
 
+**Syntax**
+
 ```ebnf
 bracket_expression = "(" expression ")";
 ```
 
 ## 5.4 lists
+
+**Syntax**
 
 ```ebnf
 list             = "[" expression { "," expression } "]";
@@ -330,13 +338,13 @@ block      = "{" block_elem, { block_elem } "}"
 | 3          | `!a`                         | logical not                | right-to-left |
 | 3          | `-a`                         | unary minus                | right-to-left |
 | 3          | `new`                        | dynamic memory allocation  | right-to-left |
-| 4          | `a*b`, `a/b`                 | multiplication, division   | left-to-right |
-| 5          | `a+b`, `a-b`                 | addition, subtraction      | left-to-right |
-| 6          | `a<b`, `a<=b`, `a>b`, `a>=b` | relational operators       | left-to-right |
-| 7          | `a==b`, `a!=b`               | equality operators         | left-to-right |
-| 8          | `a&&b`                       | logical and                | left-to-right |
-| 9          | `a\|\|b`                     | logical or                 | left-to-right |
-| 10         | `a=b`                        | assignment                 | right-to-left |
+| 4          | `a * b`, `a / b`                 | multiplication, division   | left-to-right |
+| 5          | `a + b`, `a - b`                 | addition, subtraction      | left-to-right |
+| 6          | `a < b`, `a <= b`, `a > b`, `a >= b` | relational operators       | left-to-right |
+| 7          | `a == b`, `a != b`               | equality operators         | left-to-right |
+| 8          | `a && b`                       | logical and                | left-to-right |
+| 9          | `a \|\| b`                     | logical or                 | left-to-right |
+| 10         | `a = b`                        | assignment                 | right-to-left |
 
 <br>
 
