@@ -20,6 +20,10 @@
     4. [lists]()
     5. [blocks]()
     6. [operations]()
+6. [Modifiers]()
+    1. [`pub`]()
+    2. [`mut`]()
+    2. [`unsafe`]()
 6. [Type System]()
     1. [intrinsic types]()
         1. [primitive types]()
@@ -27,10 +31,6 @@
     2. [type conversions]()
         1. [implicit conversions]()
         2. [explicit conversions]()
-7. [Modifiers]()
-    1. [`pub`]()
-    2. [`mut`]()
-    2. [`unsafe`]()
 8. [Concepts]()
     1. [value semantics]()
     2. [memory safety policy]()
@@ -53,7 +53,7 @@ Syntax is denoted in [extended backus naur form](https://en.wikipedia.org/wiki/E
 Modules are organizational units represented by `.oof` files.  
 They act as namespaces, grouping one or multiple [items](#3-items).
 
-A module can import other modules using the [`use`](#31-use) statement.  
+A module can import other modules using the [`use`](#31-use) item.  
 A module can make items visible to importing modules using the [`pub`](#71-pub) modifier.
 
 <br>
@@ -235,7 +235,7 @@ condition_statement = "if", expression, block,
 **Syntax**
 
 ```ebnf
-return = "return", [expression];
+return = "return", [expression], ";";
 ```
 
 **Semantics**
@@ -243,17 +243,113 @@ return = "return", [expression];
 - the type of the returned expression (if present) must be equal or implicitly convertable to the functions return type
 - in case the functions return type is [`void`]() the return statement must not provide an expression
 
+<br>
 
-## 5.6 blocks
+# 5 Expressions
 
-# 6 Type System
-## 6.1 intrinsic types
-## 6.2 type conversions
-### 6.2.1 implicit conversions
-### 6.2.2 explicit conversions
+An expression is a syntactic construct that evaluates to a value. Expressions can be composed of literals, variables, operators, function calls, or other expressions
 
-## 7.1 `pub`
+## 5.1 literals
 
-## 7.2 `mut`
+**Syntax**
 
-## 7.3 `unsafe`
+```ebnf
+digit           = "0"…"9" ;
+digits          = digit, {digit} ;
+nonzero_digit   = "1"…"9" ;
+sign            = "+" | "-" ;
+letter          = "A"…"Z" | "a"…"z" ;
+char_char       = any ASCII character except "'" and "\" ;
+string_char     = any ASCII character except '"' and "\" and newline ;
+escape_sequence = "\" , ( "n" | "t" | "r" | "0" | "'" | "\"" | "\" ) ;
+```
+
+| literal    | syntax                                         | examples                           |
+|------------|------------------------------------------------|------------------------------------|
+| lit_bool   | `"true" \| "false"`                            | `true`, `false`                    |
+| lit_char   | `"'", ( char_char \| escape_sequence ), "'" ;` | `'a'`, `'\n'`, `'5'`               |
+| lit_int    | `[sign], ( "0" \| nonzero_digit, {digit} )`    | `42`, `89`, `-3`, `0`              |
+| lit_float  | `[sign], digits, ".", [digits]`                | `3.14`, `-78.32`                   |
+| lit_string | `'"', { string_char \| escape_sequence }, '"'` | `"example"`, `"yeah\n"` |
+
+**Semantics**
+- int literals exceeding the maximum of signed 64bit integers (`9_223_372_036_854_775_807`) lead to a compile time error
+- floats literals are represented as 64-bit floating-point value ([IEEE 754 binary64](https://en.wikipedia.org/wiki/Double-precision_floating-point_format)) => not all fractions can be represented exactly
+
+## 5.2 identifiers
+
+```ebnf
+identifier = REGEX([A-Za-z_][A-Za-z0-9_]*);
+```
+
+## 5.3 brackets
+
+```ebnf
+bracket_expression = "(" expression ")";
+```
+
+## 5.4 lists
+
+```ebnf
+list             = "[" expression { "," expression } "]";
+list_initializer = "[" expression ";" lit_int "]";
+```
+
+**Semantics**
+
+- list expressions & initializers always evaluate to a (statically sized) array
+- list initializers can be used to construct lists. e.g. `[0; 4]` constructs
+    the list `[0,0,0,0]` where the first expression represents the value used for each entry, and the int_lit after the `;` definies the count.
+- the expression within a list initializer is evaluated for each entry, e.g.
+    `[func(5); 2]` will call `func` with the argument `5` 2 times.
+
+## 5.5 blocks
+
+**Syntax**
+
+```ebnf
+block_elem = statement | ( expression, ";" );
+block      = "{" block_elem, { block_elem } "}"
+```
+
+**Semantics**
+
+- blocks create their own scope.   
+    variables defined within a block only live until the end of that block.
+
+## 5.6 operations
+
+| precedence | operator                     | description                | associativity |
+|------------|------------------------------|----------------------------|---------------|
+| 1          | `a::b`                       | scope/namespace resolution | left-to-right |
+| 2          | `a()`                        | function call              | left-to-right |
+| 2          | `a[]`                        | subscript                  | left-to-right |
+| 2          | `a.b`                        | member access              | left-to-right |
+| 3          | `*a`                         | dereference                | right-to-left |
+| 3          | `&a`                         | address-of                 | right-to-left |
+| 3          | `!a`                         | logical not                | right-to-left |
+| 3          | `-a`                         | unary minus                | right-to-left |
+| 3          | `new`                        | dynamic memory allocation  | right-to-left |
+| 4          | `a*b`, `a/b`                 | multiplication, division   | left-to-right |
+| 5          | `a+b`, `a-b`                 | addition, subtraction      | left-to-right |
+| 6          | `a<b`, `a<=b`, `a>b`, `a>=b` | relational operators       | left-to-right |
+| 7          | `a==b`, `a!=b`               | equality operators         | left-to-right |
+| 8          | `a&&b`                       | logical and                | left-to-right |
+| 9          | `a\|\|b`                     | logical or                 | left-to-right |
+| 10         | `a=b`                        | assignment                 | right-to-left |
+
+<br>
+
+# 6 Modifiers
+
+## 6.1 `pub`
+
+## 6.2 `mut`
+
+## 6.3 `unsafe`
+
+# 7 Type System
+## 7.1 intrinsic types
+## 7.2 type conversions
+### 7.2.1 implicit conversions
+### 7.2.2 explicit conversions
