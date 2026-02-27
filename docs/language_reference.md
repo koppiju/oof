@@ -36,6 +36,10 @@
     2. [memory safety policy](#82-memory-safety-policy)
     3. [object lifecycle](#83-object-lifecycle)
 
+TODO:
+- if let, while let, (let else)?
+- class vs struct
+- class with drop
 
 <br>
 
@@ -337,6 +341,7 @@ block      = "{" block_elem, { block_elem } "}"
 
 - blocks create their own scope.   
     variables defined within a block only live until the end of that block.
+- TODO: evaluates to last expression 
 
 ## 5.6 operations
 
@@ -446,21 +451,25 @@ Implicit conversions are type conversions that guarantee that no information is 
 The compiler can chain at most 3 implicit conversions together. This which allows e.g. to implicitly convert a bool to a float, without 
 having a direct implicit conversion.
 
-|   | From   | To      |
-|---|--------|---------|
-| 1 | `bool` | `char`  |
-| 2 | `char` | `int`   |
-| 3 | `int`  | `float` |
-| 4 | `*T`   | `&T`    |
-| 5 | `*[T]` | `&[T]`  |
-| 6 | `T`    | `?T`    |
-| 7 | `none` | `?T`    |
+|    | From     | To      |
+|----|----------|---------|
+| 1  | `bool`   | `char`  |
+| 2  | `char`   | `int`   |
+| 3  | `int`    | `float` |
+| 4  | `*T`     | `&T`    |
+| 5  | `&T`     | `#T`    |
+| 6  | `*[T]`   | `&[T]`  |
+| 7  | `[T; N]` | `&[T]`  |
+| 8  | `&[T]`   | `#T`    |
+| 9  | `T`      | `?T`    |
+| 10 | `none`   | `?T`    |
 
 No implicit conversions **except for 6 (T -> ?T)** transfers ownership:
 - 1,2,3 have copy semantics
-- 4,5 implicitly create a borrow
-- 6 transfers ownership in case `T` has move semantics 
-- 7 `none` is a constant and can always be assigned to variables of type `?T`
+- 4,6,7 implicitly create a borrow
+- 5,8 raw pointer conversions
+- 9 transfers ownership in case `T` has move semantics 
+- 10 `none` is a constant and can always be assigned to variables of type `?T`
 
 ### 7.2.2 explicit conversions
 
@@ -472,7 +481,6 @@ Explicit conversions are type conversions that might lead to loss of information
 | 2 | `bool(<int_expression>)`  | `true` if the numeric value is != 0, `false` otherwise                                             |
 | 3 | `char(<int_expression>)`  | returns `?char`: `none` if the numeric value is > i8::max, or < i8::min                            |
 | 4 | `int(<float_expression>)` | truncates the fractional part (rounds toward zero), discarding everything after the decimal point. |
-
 
 # 8 Concepts
 ## 8.1 value semantics
