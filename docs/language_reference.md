@@ -1,40 +1,40 @@
 # Table of Contents
 
-1. [Introduction]()
-2. [Modules]()
-3. [Items]()
-    1. [`use`]()
-    2. [`struct`]()
-    3. [global variables]()
-    4. [global functions]()
-    5. [`extern`]()
-4. [Statements]()
-    1. [local variables]()
-    2. [`while`]()
-    3. [`if`, `else`]()  
-    4. [`return`]()
-5. [Expressions]()
-    1. [literals]()
-    2. [identifiers]()
-    3. [brackets]()
-    4. [lists]()
-    5. [blocks]()
-    6. [operations]()
-6. [Modifiers]()
-    1. [`pub`]()
-    2. [`mut`]()
-    2. [`unsafe`]()
-6. [Type System]()
-    1. [intrinsic types]()
-        1. [primitive types]()
-        2. [composite types]()
-    2. [type conversions]()
-        1. [implicit conversions]()
-        2. [explicit conversions]()
-8. [Concepts]()
-    1. [value semantics]()
-    2. [memory safety policy]()
-    3. [object lifecycle]()
+1. [Introduction](#1-introduction)
+2. [Modules](#2-modules)
+3. [Items](#3-items)
+    1. [`use`](#31-use)
+    2. [`struct`](#32-struct)
+    3. [global variables](#33-global-variables)
+    4. [global functions](#34-global-functions)
+    5. [`extern`](#35-extern)
+4. [Statements](#4-statements)
+    1. [local variables](#41-local-variables)
+    2. [`while`](#42-while)
+    3. [`if`, `else`](#43-if-else)  
+    4. [`return`](#44-return)
+5. [Expressions](#5-expressions)
+    1. [literals](#51-literals)
+    2. [identifiers](#52-identifiers)
+    3. [brackets](#53-brackets)
+    4. [lists](#54-lists)
+    5. [blocks](#55-blocks)
+    6. [operations](#56-operations)
+6. [Modifiers](#6-modifiers)
+    1. [`pub`](#61-pub)
+    2. [`mut`](#62-mut)
+    2. [`unsafe`](#63-unsafe)
+6. [Type System](#7-type-system)
+    1. [intrinsic types](#71-intrinsic-types)
+        1. [primitive types](#711-primitive-types)
+        2. [composite types](#712-composite-types)
+    2. [type conversions](#72-type-conversions)
+        1. [implicit conversions](#721-implicit-conversions)
+        2. [explicit conversions](#722-explicit-conversions)
+8. [Concepts](#8-concepts)
+    1. [value semantics](#81-value-semantics)
+    2. [memory safety policy](#82-memory-safety-policy)
+    3. [object lifecycle](#83-object-lifecycle)
 
 
 <br>
@@ -411,6 +411,13 @@ The `unsafe` modifier can be used in two ways:
 
 # 7 Type System
 ## 7.1 intrinsic types
+### 7.1.1 primitive types
+### 7.1.2 composite types
 ## 7.2 type conversions
 ### 7.2.1 implicit conversions
 ### 7.2.2 explicit conversions
+
+# 8 Concepts
+## 8.1 value semantics
+## 8.2 memory safety policy
+## 8.3 object lifecycle
