@@ -286,6 +286,18 @@ escape_sequence = "\" , ( "n" | "t" | "r" | "0" | "'" | "\"" | "\" ) ;
 identifier = REGEX([A-Za-z_][A-Za-z0-9_]*);
 ```
 
+**Semantics**
+
+- an identifier expression always refers to the name of a [local](#41-local-variables) 
+    / [global](#33-global-variables) variable, a [function](#34-global-functions) or a [struct](#32-struct).
+    - in case the identifier refers to a variable, it evaluates to the variables type
+    - in case the identifier refers to a function, it must be postfixed with the call operator `()`
+        (see [operations](#56-operations)), otherwise the expression is malformed since function pointers
+        are not supported in mini-oof.
+    - in case the identifier refers to a struct, it must - same as for identifiers refereing to functions -
+        be postfixed with the call operator `()` to invoke the structs constructor. 
+
+
 ## 5.3 brackets
 
 **Syntax**
@@ -352,9 +364,50 @@ block      = "{" block_elem, { block_elem } "}"
 
 ## 6.1 `pub`
 
+The `pub` modifier can be used in two ways:
+1. in front of an [item](#3-items), which allows to expose the item to other [modules](#2-modules)
+2. in front of a struct field, which allows to access that field outside of the declaring [module](#2-modules).
+
 ## 6.2 `mut`
 
+The `mut` modifier can be used in two ways:
+1. in front of a variable declaration (NOTE: not allowed for [global variables](#33-global-variables)),
+    to make the variable itself mutable
+2. within certain pointer types, to make the pointed at memory location mutable:
+    - `*mut T`
+    - `&mut T`
+    - `*[mut T]`
+    - `&[mut T]`  
+
+The following examples list all mutability combinations:
+1. `mut *T variable = <expr>` writing a new pointer/address to `variable` is allowed, but writing
+    to the memory location `variable` points to is not allowed.
+    - c equivalent: `int* const variable = <expr>`
+2. `*mut T variable = <expr>` writing a new pointer/address to `variable` is not allowed, but writing
+    to the memory location `variable` points to is allowed.
+    - c equivalent: `const int* variable = <expr>`
+3. `mut *mut T variable = <expr>` writing a new pointer/address as well as writing to the memory
+    location `variable` points to is allowed.
+    - c equivalent: `int* variable = <expr>`
+4. `*T variable = <expr>` neither writing a new poinetr/address to `variable` nor writing to
+    the memory location `variable` points to is allowed.
+    - c equivalent: `const int* const variable = <expr>`
+
 ## 6.3 `unsafe`
+
+Since mini-oof is considered as some sort of systems language, it requires some way to interact
+with the underlaying system. However, most system apis are written in c. To make interaction 
+with other languages (like c) possible, but still keep the core language safe, 
+mini-oof (same as many other languages) introduces `unsafe` contexts.
+
+The `unsafe` modifier can be used in two ways:
+1. as function modifier to mark a function as unsafe (see [global functions](#34-global-functions)).  
+    these functions can then only be called within an unsafe context
+2. to open an unsafe context, **Syntax**:
+
+    ```ebnf
+    unsafe_context = "unsafe", expression;
+    ```
 
 # 7 Type System
 ## 7.1 intrinsic types
