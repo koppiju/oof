@@ -277,6 +277,7 @@ escape_sequence = "\" , ( "n" | "t" | "r" | "0" | "'" | "\"" | "\" ) ;
 **Semantics**
 - int literals exceeding the maximum of signed 64bit integers (`9_223_372_036_854_775_807`) lead to a compile time error
 - floats literals are represented as 64-bit floating-point value ([IEEE 754 binary64](https://en.wikipedia.org/wiki/Double-precision_floating-point_format)) => not all fractions can be represented exactly
+- string literals evaluate to a statically sized array with subtype char.
 
 ## 5.2 identifiers
 
@@ -411,11 +412,67 @@ The `unsafe` modifier can be used in two ways:
 
 # 7 Type System
 ## 7.1 intrinsic types
+
+Types that are part of the language and known by the compiler.
+
 ### 7.1.1 primitive types
+| Type  | Internal Representation                                                   |
+|-------|---------------------------------------------------------------------------|
+| `void`  | [llvm `void`](https://llvm.org/docs/LangRef.html#void-type)               |
+| `bool`  | [llvm `i1`](https://llvm.org/docs/LangRef.html#integer-type)              |
+| `char`  | [llvm `i8`](https://llvm.org/docs/LangRef.html#integer-type)              |
+| `int`   | [llvm `i64`](https://llvm.org/docs/LangRef.html#integer-type)             |
+| `float` | [llvm `double`]( https://llvm.org/docs/LangRef.html#floating-point-types) |
+
 ### 7.1.2 composite types
+| Type       | Syntax   | Description                                                                |
+|------------|----------|----------------------------------------------------------------------------|
+| Array      | `[T; N]` | where `T` is the type and `N` is an `int_lit` representing the arrays size |
+| Pointer    | `*T`     | where `T` is the type of the memory pointed to                             |
+| Reference  | `&T`     | where `T` is the type of the memory pointed to                             |
+| RawPointer | `#T`     | where `T` is the type of the memory pointed to                             |
+| Vector     | `*[T]`   | where `T` is the type of the memory pointed to                             |
+| Slice      | `&[T]`   | where `T` is the type of the memory pointed to                             |
+| Option     | `?T`     | can be `T` or `none`                                                       |
+
+
+**NOTE:** raw pointers (i.e. `#T`) are required for c interop. Dereferencing a raw pointer
+is considered [`unsafe`](#63-unsafe), and can only be done in an [`unsafe`](#63-unsafe) context.
+
 ## 7.2 type conversions
 ### 7.2.1 implicit conversions
+
+Implicit conversions are type conversions that guarantee that no information is lost and can therefore automatically performed by the compiler.
+The compiler can chain at most 3 implicit conversions together. This which allows e.g. to implicitly convert a bool to a float, without 
+having a direct implicit conversion.
+
+|   | From   | To      |
+|---|--------|---------|
+| 1 | `bool` | `char`  |
+| 2 | `char` | `int`   |
+| 3 | `int`  | `float` |
+| 4 | `*T`   | `&T`    |
+| 5 | `*[T]` | `&[T]`  |
+| 6 | `T`    | `?T`    |
+| 7 | `none` | `?T`    |
+
+No implicit conversions **except for 6 (T -> ?T)** transfers ownership:
+- 1,2,3 have copy semantics
+- 4,5 implicitly create a borrow
+- 6 transfers ownership in case `T` has move semantics 
+- 7 `none` is a constant and can always be assigned to variables of type `?T`
+
 ### 7.2.2 explicit conversions
+
+Explicit conversions are type conversions that might lead to loss of information and must be explicitly invoked by the programmer.
+
+|   | Conversion                | Description                                                                                        |
+|---|---------------------------|----------------------------------------------------------------------------------------------------|
+| 1 | `bool(<char_expression>)` | `true` if the numeric value is != 0, `false` otherwise                                             |
+| 2 | `bool(<int_expression>)`  | `true` if the numeric value is != 0, `false` otherwise                                             |
+| 3 | `char(<int_expression>)`  | returns `?char`: `none` if the numeric value is > i8::max, or < i8::min                            |
+| 4 | `int(<float_expression>)` | truncates the fractional part (rounds toward zero), discarding everything after the decimal point. |
+
 
 # 8 Concepts
 ## 8.1 value semantics
