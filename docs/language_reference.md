@@ -5,13 +5,14 @@
 3. [Items](#3-items)
     1. [`use`](#31-use)
     2. [`struct`](#32-struct)
-    3. [global variables](#33-global-variables)
-    4. [global functions](#34-global-functions)
-    5. [`extern`](#35-extern)
+    3. [`class`](#33-class)
+    4. [global variables](#34-global-variables)
+    5. [global functions](#35-global-functions)
+    6. [`extern`](#36-extern)
 4. [Statements](#4-statements)
     1. [local variables](#41-local-variables)
-    2. [`while`](#42-while)
-    3. [`if`, `else`](#43-if-else)  
+    2. [`if`, `else`](#43-if-else)  
+    3. [`while`](#42-while)
     4. [`return`](#44-return)
 5. [Expressions](#5-expressions)
     1. [literals](#51-literals)
@@ -20,6 +21,7 @@
     4. [lists](#54-lists)
     5. [blocks](#55-blocks)
     6. [operations](#56-operations)
+    7. [`let`](#57-let)
 6. [Modifiers](#6-modifiers)
     1. [`pub`](#61-pub)
     2. [`mut`](#62-mut)
@@ -35,11 +37,6 @@
     1. [value semantics](#81-value-semantics)
     2. [memory safety policy](#82-memory-safety-policy)
     3. [object lifecycle](#83-object-lifecycle)
-
-TODO:
-- if let, while let, (let else)?
-- class vs struct
-- class with drop
 
 <br>
 
@@ -113,13 +110,35 @@ struct       = ["pub"] "struct", id, "(",
 - multiple fields of the same struct can not have the same identifier
 - the type of a struct field must never be [`void`]()
 - struct fields marked as [`pub`](#71-pub) can be accessed by importing modules
-- struct types are considered as affine types and have move semantics by default  
-    - **NOTE**: this might be adapted to:  
-        a struct type is considered as affine type and has move semantics by default -   
-        iff this struct or the type of any of this structs fields contains a pointer.  
-        otherwise structs are considered unrestricted types with copy semantics.
+- struct types are considered as unrestricted types and have **copy semantics**
+- struct field types must be unrestricted types (i.e. either be [primitive](#711-primitive-types) or struct types themselfes)
 
-## 3.3 global variables
+## 3.3 `class`
+
+**Syntax**
+
+```ebnf
+class_field = ["pub"], datatype, id;
+class       = ["pub"] "class", id, "(", 
+              [class_field], { ",", class_field }, ")",
+              ["with", "drop", "(", identifier, identifier, ")", body]
+
+```
+
+**Semantics**
+
+- the class identifier must not already be in use by any other item within the same module
+- classes marked as [`pub`](#71-pub) can be used by importing modules
+- multiple fields of the same class can not have the same identifier
+- the type of a class field must never be [`void`]()
+- class fields marked as [`pub`](#71-pub) can be accessed by importing modules
+- class types are considered as affine types and have **move semantics**
+- class field types can be unrestricted as well as affine
+- if a destructor is defined using `with drop`, 
+    it is called whenever a value of that type goes out of scope
+
+
+## 3.4 global variables
 
 **Syntax**
 
@@ -136,7 +155,7 @@ global_variable = datatype, identifier, "=", expression, ";";
     (i.e. expressions that can be evaluated at compile time)
 - global variables are always immutable
 
-## 3.4 global functions
+## 3.5 global functions
 
 **Syntax**
 
@@ -156,7 +175,7 @@ function  = ['pub'], ['unsafe'], datatype, identifier,
 - a function that has a return-type different to [`void`](), must return in any case.  
 - the type of a function parameter must never be [`void`]()
 
-## 3.5 `extern`
+## 3.6 `extern`
 
 `extern` blocks allow to declare functions whose sigantures are not mangled.
 This provides the functionality to use extern symbols such as functions written in other languages. 
@@ -202,23 +221,7 @@ local_variable = ["mut"], datatype, identifier, "=", expression, ";";
     or must be [implicitly convertable](#621-implicit-conversions) to the variables type.
 - local variables must always be initialized.
 
-## 4.2 `while`
-
-**Syntax**
-
-```ebnf
-while_loop = "while", expression, block;
-```
-
-**Semantics**
-- the conditional expression must evaluate to a value of type [`bool`]()  
-    (i.e. either `true` or `false`) or to a value of a type [implicitly convertable](#621-implicit-conversions) to [`bool`]()
-- Conditions short-circuit in the usual way when using `&&` and `||`.  
-    E.g. if `a` in `a || b` evaluates to `true`, `b` isn't evaluated.
-- the [block](#56-blocks) is executed repeatedly as long as the expression evaluates to `true`
-
-
-## 4.3 `if`, `else`
+## 4.2 `if`, `else`
 
 **Syntax**
 
@@ -233,6 +236,22 @@ condition_statement = "if", expression, block,
     (i.e. either `true` or `false`) or to a value of a type [implicitly convertable](#621-implicit-conversions) to [`bool`]()
 - Conditions short-circuit in the usual way when using `&&` and `||`.  
     E.g. if `a` in `a || b` evaluates to `true`, `b` isn't evaluated.
+
+## 4.3 `while`
+
+**Syntax**
+
+```ebnf
+while_loop = "while", expression, block;
+```
+
+**Semantics**
+- the conditional expression must evaluate to a value of type [`bool`]()  
+    (i.e. either `true` or `false`) or to a value of a type [implicitly convertable](#621-implicit-conversions) to [`bool`]()
+- Conditions short-circuit in the usual way when using `&&` and `||`.  
+    E.g. if `a` in `a || b` evaluates to `true`, `b` isn't evaluated.
+- the [block](#56-blocks) is executed repeatedly as long as the expression evaluates to `true`
+
 
 ## 4.4 `return`
 
@@ -363,6 +382,24 @@ block      = "{" block_elem, { block_elem } "}"
 | 8          | `a && b`                       | logical and                | left-to-right |
 | 9          | `a \|\| b`                     | logical or                 | left-to-right |
 | 10         | `a = b`                        | assignment                 | right-to-left |
+
+## 5.7 `let`
+
+**Syntax**
+
+```ebnf
+let_expression = `let`, ["mut"], [datatype], identifier, "=", expression;
+```
+
+**Semantics**
+- the expression on the right hand side of `=` must evaluate to `?T`
+- the let expression itself evaluates to:
+    - `true` if the expression on the right hand side of the `=` does not evaluate to `none`
+    - `false` if the expression on the right hand side of the `=` evaluates to `none`
+- can only be used as condition for `if` and `while` loops - nowhere else!
+- if used as condition the condition must not be composite, i.e. it must only constist of a single let expression.  
+    conjunctions, disjunctions or any other form of compositions with let expressions are not allowed.
+- the let expression defines the defined variable within it's sub block, i.e. within the [`if`](#42-if-else) or [`while`](#43-while) block.
 
 <br>
 
