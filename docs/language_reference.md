@@ -42,7 +42,7 @@
 
 # 1 Introduction
 
-mini-oof is a minimal c-like programming language designed to proof the concept of a new [memory safety policy]().  
+mini-oof is a minimal c-like programming language designed to proof the concept of a new [memory safety policy](#82-memory-safety-policy).  
 This document describes the syntax, semantics & concepts of mini-oof. 
 
 Syntax is denoted in [extended backus naur form](https://en.wikipedia.org/wiki/Extended_Backus%E2%80%93Naur_form).
@@ -453,29 +453,39 @@ The `unsafe` modifier can be used in two ways:
     ```
 
 # 7 Type System
+
+mini-oof comes with a [substructural type system](https://en.wikipedia.org/wiki/Substructural_type_system).   
+Types are divided into unrestricted/normal and affine types.
+
 ## 7.1 intrinsic types
 
 Types that are part of the language and known by the compiler.
 
 ### 7.1.1 primitive types
-| Type  | Internal Representation                                                   |
-|-------|---------------------------------------------------------------------------|
-| `void`  | [llvm `void`](https://llvm.org/docs/LangRef.html#void-type)               |
-| `bool`  | [llvm `i1`](https://llvm.org/docs/LangRef.html#integer-type)              |
-| `char`  | [llvm `i8`](https://llvm.org/docs/LangRef.html#integer-type)              |
-| `int`   | [llvm `i64`](https://llvm.org/docs/LangRef.html#integer-type)             |
-| `float` | [llvm `double`]( https://llvm.org/docs/LangRef.html#floating-point-types) |
+| Type    | Internal Representation                                                  | Semantics        |
+| ------- | ------------------------------------------------------------------------ | ---------------- |
+| `void`  | [llvm `void`](https://llvm.org/docs/LangRef.html#void-type)              | none (no values) |
+| `bool`  | [llvm `i1`](https://llvm.org/docs/LangRef.html#integer-type)             | unrestricted     |
+| `char`  | [llvm `i8`](https://llvm.org/docs/LangRef.html#integer-type)             | unrestricted     |
+| `int`   | [llvm `i64`](https://llvm.org/docs/LangRef.html#integer-type)            | unrestricted     |
+| `float` | [llvm `double`](https://llvm.org/docs/LangRef.html#floating-point-types) | unrestricted     |
+
 
 ### 7.1.2 composite types
-| Type       | Syntax   | Description                                                                |
-|------------|----------|----------------------------------------------------------------------------|
-| Array      | `[T; N]` | where `T` is the type and `N` is an `int_lit` representing the arrays size |
-| Pointer    | `*T`     | where `T` is the type of the memory pointed to                             |
-| Reference  | `&T`     | where `T` is the type of the memory pointed to                             |
-| RawPointer | `#T`     | where `T` is the type of the memory pointed to                             |
-| Vector     | `*[T]`   | where `T` is the type of the memory pointed to                             |
-| Slice      | `&[T]`   | where `T` is the type of the memory pointed to                             |
-| Option     | `?T`     | can be `T` or `none`                                                       |
+
+For simplicity the semantics of composite types are determined by the composite type itself
+and are independent of the semantics of its subtype `T`.
+
+| Type       | Syntax   | Description                                                                | Semantics    |
+| ---------- | -------- | -------------------------------------------------------------------------- | ------------ |
+| Array      | `[T; N]` | where `T` is the type and `N` is an `int_lit` representing the arrays size | affine       |
+| Pointer    | `*T`     | where `T` is the type of the memory pointed to                             | affine       |
+| Reference  | `&T`     | where `T` is the type of the memory pointed to                             | unrestricted |
+| RawPointer | `#T`     | where `T` is the type of the memory pointed to                             | unrestricted |
+| Vector     | `*[T]`   | where `T` is the type of the memory pointed to                             | affine       |
+| Slice      | `&[T]`   | where `T` is the type of the memory pointed to                             | unrestricted |
+| Option     | `?T`     | can be `T` or `none`                                                       | affine       |
+
 
 
 **NOTE:** raw pointers (i.e. `#T`) are required for c interop. Dereferencing a raw pointer
@@ -521,5 +531,68 @@ Explicit conversions are type conversions that might lead to loss of information
 
 # 8 Concepts
 ## 8.1 value semantics
+
+As already mentioned in the [type system](#7-type-system) section,
+types in mini-oof can either bei unrestricted (copy semantics + duplications are allowed) 
+or affine (move semantics + no duplications). The semantics of a value depend on it's type. 
+Each types semantics are listed in the tables [primitive types](#711-primitive-types) 
+and [composite types](#712-composite-types).
+In addition any value of super type [struct](#32-struct) is considered to be unrestricted. Any value of super type [class](#33-class) is considered to be affine.
+
+
 ## 8.2 memory safety policy
+
+mini-oof implements a memory safety policy inspired by Rust’s ownership model, but with a different treatment of references.
+
+Rust classifies references (aliases) into two categories at compile time:
+- statically provable sound
+- statically unsound
+
+In mini-oof, references are classified into three categories during compilation:
+- statically provable sound
+- statically provable unsound
+- neither (i.e. neither statically provable sound nor statically provable unsound)
+
+If a reference falls into category 1, the compiler has proven that dereferencing it can never lead to a memory safety violation.
+
+If a reference falls into category 2, the compiler has proven that a memory safety violation would occur.
+In this case the program is rejected and a compile-time error is produced.
+
+References that fall into category 3 cannot be classified statically.
+Such references are therefore instrumented so that violations can be detected at runtime.
+Two possible implementations for this runtime verification are considered:
+
+- ### Option 1 – Owner-based reference counting
+
+    Traditional reference counting is not an option, since cyclic references may lead to memory leaks.
+    Instead, mini-oof assigns a single owner to each allocation.
+    Non-owning references to the allocation are tracked using a reference counter.
+    The following conditions are enforced at runtime:
+    - When the owner goes out of scope and is destroyed, the reference counter must be 0.
+        If the counter is greater than 0, a runtime error is produced.
+    - When a non-owning reference goes out of scope, the reference counter is decremented.
+        If this operation causes the counter to reach 0 while the owner still exists, a runtime error is produced.
+
+
+- ### Option 2 – CHERI capabilities
+
+    An alternative approach is based on [CHERI](https://www.cl.cam.ac.uk/research/security/ctsrd/cheri/) capabilities.
+    A capability is a pointer that additionally stores metadata such as:
+    - memory bounds (lower and upper limit)
+    - permissions (read, write, execute)
+    - a validity tag
+
+    Conceptually, capabilities can be seen as a form of hardware-supported fat pointers.
+    Using the validity tag, the concept of owner-based reference tracking 
+    (as described in option 1) can be partially delegated to the hardware.
+
+    The following scheme can be used:
+    - When the owner allocates an object, the capability’s validity tag is set.
+    - When the owner deallocates the object, the validity tag is cleared.
+    - If a non-owning reference attempts to dereference the object after the owner has been destroyed, the invalid capability triggers a hardware exception.
+
+    This approach may eliminate the runtime overhead required by option 1.
+
+
+
 ## 8.3 object lifecycle
