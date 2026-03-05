@@ -594,5 +594,81 @@ Two possible implementations for this runtime verification are considered:
     This approach may eliminate the runtime overhead required by option 1.
 
 
-
 ## 8.3 object lifecycle
+
+- ### object construction
+    In mini-oof objects can only be constructed by fully initializing all of its fields.  
+    To allow the construction of an object outside its declaring module, all of its fields must be public.
+    For example an instance of:
+
+    ```rust
+    pub struct File ( int fd )
+    ```
+
+    can only be constructed within the module that defines `File`. 
+    However the defining module can itself provide utility functions that provide a file, e.g.:
+
+    ```rust
+    pub File? create(&[char] fname) { 
+        .. 
+        return File(fd);
+    }
+    ```
+
+    or 
+
+    ```rust
+    pub File? open(&[char] fname) { 
+        ..
+        return File(fd);
+    }
+    ```
+
+    However, when defining a struct with all fields public, e.g.:
+
+    ```rust
+    pub Point ( pub int x, pub int y )
+    ```
+
+    it can also be constructed outside its defining module, e.g.:
+
+    ```rust
+    use src.point::Point;
+
+    int main() {
+        Point p1 = Point(45, 67);
+    }
+    ```
+
+- ### object lifetime
+
+    An objects lifetime corresponds exactly to its [lexical scope](https://en.wikipedia.org/wiki/Scope_(computer_programming)).  
+    I.e. its lifetime starts on declaration and its lifetime ends at the end of the scope it's defined in, e.g.:
+
+    ```rust
+    use src.point::Point;
+
+    int main() {
+        Point p1 = Point(42, 67);       // p1 lifes 
+
+        {
+            Point p2 = Point(56, 21);   // p2 lifes
+        }                               // p2 dies
+    }                                   // p1 dies
+
+    ```
+
+- ### object destruction
+
+    Destructors are restricted to affine types and can be defined using the `with drop`
+    syntax after a [class definition](#33-class), e.g.:
+
+    ```cpp
+    class File ( int fd )
+    with drop (File self) {
+        ... // close self.fd in here
+    }
+    ```
+
+    the attached drop function is then called automatically when the corresponding 
+    objects lifetime ends.
