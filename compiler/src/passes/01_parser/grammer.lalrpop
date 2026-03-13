@@ -300,7 +300,6 @@ pub Lit: Literal = {
         } else {
             first
         };
-
         Literal::Char(ch)
     },
     LitString,
