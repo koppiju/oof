@@ -111,30 +111,34 @@ pub enum Item {
     Extern ( Vec<Located<FunctionDefinition>> ),
 }
 
+pub type LocatedItem = Located<Box<Item>>;
+
 // --------------------------------------------------------
 // STATEMENTS
 // --------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Conditional {
-    pub condition: Located<Expression>,
-    pub expression: Located<Expression>,
+    pub condition: LocatedExpression,
+    pub expression: LocatedExpression,
 }
 
 #[derive(Debug, Clone)]
 pub enum Statement {
-    LocalVariable ( Located<VariableDefinition> ),
+    LocalVariable ( VariableDefinition ),
     Conditional {
         conditional_branches: Vec<Located<Conditional>>,
-        else_branch: Option<Located<Expression>>,
+        else_branch: Option<LocatedExpression>,
     },
     Loop {
-        condition: Located<Expression>,
-        body: Located<Expression>,
+        condition: LocatedExpression,
+        body: LocatedExpression,
     },
-    Return ( Option<Located<Expression>> ),
-    Expression ( Located<Expression> ),
+    Return ( Option<LocatedExpression> ),
+    Expression ( LocatedExpression ),
 }
+
+pub type LocatedStatement = Located<Box<Statement>>;
 
 // --------------------------------------------------------
 // EXPRESSIONS
@@ -150,11 +154,42 @@ pub enum Literal {
 }
 
 #[derive(Debug, Clone)]
+pub enum Expression {
+    Literal ( Literal ),
+    Identifier ( String ),
+    Unsafe ( LocatedExpression ),
+    List ( Vec<LocatedExpression> ),
+    Block ( Vec<LocatedStatement> ),
+    Unary {
+        operator: LocatedOperator,
+        operand: LocatedExpression,
+    },
+    Binary {
+        left: LocatedExpression, 
+        operator: LocatedOperator, 
+        right: LocatedExpression
+    },
+    Let ( VariableDefinition ),
+}
+
+pub type LocatedExpression = Located<Box<Expression>>;
+
+impl LocatedExpression {
+    pub fn new(lo: usize, hi: usize, node: Expression) -> Self {
+        Located { node: Box::new(node), location: Location { lo, hi } }
+    }
+}
+
+// --------------------------------------------------------
+// OPERATORS
+// --------------------------------------------------------
+
+#[derive(Debug, Clone)]
 pub enum Operator {
     NamespaceResolution,
 
-    Call( Vec<Located<Expression>> ),
-    Subscript( Located<Expression> ),
+    Call( Vec<LocatedExpression> ),
+    Subscript( LocatedExpression ),
     MemberAccess,
 
     Deref,
@@ -184,21 +219,10 @@ pub enum Operator {
     Assignment,
 }
 
-#[derive(Debug, Clone)]
-pub enum Expression {
-    Literal ( Located<Literal> ),
-    Identifier ( Located<String> ),
-    Unsafe ( Located<Box<Expression>> ),
-    List ( Vec<Located<Box<Expression>>> ),
-    Block ( Vec<Located<Box<Statement>>> ),
-    Unary {
-        operator: Located<Box<Operator>>,
-        operand: Located<Box<Expression>>,
-    },
-    Binary {
-        left: Located<Box<Expression>>, 
-        operator: Located<Box<Operator>>, 
-        right: Located<Box<Expression>>
-    },
-    Let ( Located<VariableDefinition> ),
+pub type LocatedOperator = Located<Operator>;
+
+impl LocatedOperator {
+    pub fn new(lo: usize, hi: usize, operator: Operator) -> Self {
+        Located { node: operator, location: Location { lo, hi } }
+    }
 }
