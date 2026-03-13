@@ -205,11 +205,9 @@ List: LocatedExpression = {
         LocatedExpression::new(lo, hi, Expression::List(items))
     },
     <lo:@L> "[" <value:Assign> ";" <count:ListCount> "]" <hi:@R> => {
-        let mut items = Vec::with_capacity(count);
-        for _ in 0..count {
-            items.push(value.clone());
-        }
-        LocatedExpression::new(lo, hi, Expression::List(items))
+        LocatedExpression::new(lo, hi, Expression::ListInitializer {
+            init_elem: value, n_elements: count,
+        })
     },
 };
 

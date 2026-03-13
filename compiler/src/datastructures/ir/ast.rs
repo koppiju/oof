@@ -159,6 +159,10 @@ pub enum Expression {
     Identifier ( String ),
     Unsafe ( LocatedExpression ),
     List ( Vec<LocatedExpression> ),
+    ListInitializer {
+        init_elem: LocatedExpression,
+        n_elements: usize,
+    },
     Block ( Vec<LocatedStatement> ),
     Unary {
         operator: LocatedOperator,
