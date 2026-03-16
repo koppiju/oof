@@ -16,6 +16,18 @@ pub struct Located<T> {
     pub node: T,
 }
 
+impl<T> Located<T> {
+    pub fn new(lo: usize, hi: usize, node: T) -> Self {
+        Located { node, location: Location { lo, hi } }
+    }
+}
+
+impl<T> Located<Box<T>> {
+    pub fn new_boxed(lo: usize, hi: usize, node: T) -> Self {
+        Located::new(lo, hi, Box::new(node))
+    }
+}
+
 // --------------------------------------------------------
 // DATATYPE
 // --------------------------------------------------------
@@ -178,12 +190,6 @@ pub enum Expression {
 
 pub type LocatedExpression = Located<Box<Expression>>;
 
-impl LocatedExpression {
-    pub fn new(lo: usize, hi: usize, node: Expression) -> Self {
-        Located { node: Box::new(node), location: Location { lo, hi } }
-    }
-}
-
 // --------------------------------------------------------
 // OPERATORS
 // --------------------------------------------------------
@@ -194,7 +200,7 @@ pub enum Operator {
 
     Call( Vec<LocatedExpression> ),
     Subscript( LocatedExpression ),
-    MemberAccess,
+    MemberAccess( Located<String>),
 
     Deref,
     AddressOf,
@@ -224,9 +230,3 @@ pub enum Operator {
 }
 
 pub type LocatedOperator = Located<Operator>;
-
-impl LocatedOperator {
-    pub fn new(lo: usize, hi: usize, operator: Operator) -> Self {
-        Located { node: operator, location: Location { lo, hi } }
-    }
-}

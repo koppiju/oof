@@ -19,7 +19,7 @@ pub Expr: LocatedExpression = Assign;
 
 Assign: LocatedExpression = {
     <left:LogicalOr> <operator:AssignmentOperator> <right:Assign> => {
-        LocatedExpression::new(
+        LocatedExpression::new_boxed(
             left.location.lo,
             right.location.hi,
             Expression::Binary { left, operator, right, }
@@ -30,7 +30,7 @@ Assign: LocatedExpression = {
 
 LogicalOr: LocatedExpression = {
     <left:LogicalOr> <operator:LogicalOrOperator> <right:LogicalAnd> => {
-        LocatedExpression::new(
+        LocatedExpression::new_boxed(
             left.location.lo,
             right.location.hi,
             Expression::Binary { left, operator, right, }
@@ -41,7 +41,7 @@ LogicalOr: LocatedExpression = {
 
 LogicalAnd: LocatedExpression = {
     <left:LogicalAnd> <operator:LogicalAndOperator> <right:Equality> => {
-        LocatedExpression::new(
+        LocatedExpression::new_boxed(
             left.location.lo,
             right.location.hi,
             Expression::Binary { left, operator, right, }
@@ -52,7 +52,7 @@ LogicalAnd: LocatedExpression = {
 
 Equality: LocatedExpression = {
     <left:Equality> <operator:EqualityOperator> <right:Relational> => {
-        LocatedExpression::new(
+        LocatedExpression::new_boxed(
             left.location.lo,
             right.location.hi,
             Expression::Binary { left, operator, right, }
@@ -63,7 +63,7 @@ Equality: LocatedExpression = {
 
 Relational: LocatedExpression = {
     <left:Relational> <operator:RelationalOperator> <right:Additive> => {
-        LocatedExpression::new(
+        LocatedExpression::new_boxed(
             left.location.lo,
             right.location.hi,
             Expression::Binary { left, operator, right, }
@@ -74,7 +74,7 @@ Relational: LocatedExpression = {
 
 Additive: LocatedExpression = {
     <left:Additive> <operator:AdditiveOperator> <right:Multiplicative> => {
-        LocatedExpression::new(
+        LocatedExpression::new_boxed(
             left.location.lo,
             right.location.hi,
             Expression::Binary { left, operator, right, }
@@ -85,7 +85,7 @@ Additive: LocatedExpression = {
 
 Multiplicative: LocatedExpression = {
     <left:Multiplicative> <operator:MultiplicativeOperator> <right:UnaryPrefix> => {
-        LocatedExpression::new(
+        LocatedExpression::new_boxed(
             left.location.lo,
             right.location.hi,
             Expression::Binary { left, operator, right, }
@@ -96,14 +96,14 @@ Multiplicative: LocatedExpression = {
 
 UnaryPrefix: LocatedExpression = {
     <op:PrefixOperator> <operand:UnaryPrefix> => {
-        LocatedExpression::new(
+        LocatedExpression::new_boxed(
             op.location.lo,
             operand.location.hi,
             Expression::Unary { operator: op, operand, }
         )
     },
     <lo:@L> "unsafe" <operand:UnaryPrefix> => {
-        LocatedExpression::new(lo, operand.location.hi, Expression::Unsafe(operand))
+        LocatedExpression::new_boxed(lo, operand.location.hi, Expression::Unsafe(operand))
     },
     Postfix,
 };
@@ -120,33 +120,32 @@ Postfix: LocatedExpression = {
 
 PostfixSuffix: Box<dyn FnOnce(LocatedExpression) -> LocatedExpression> = {
     <op_lo:@L> "(" <args:ArgList> ")" <op_hi:@R> => Box::new(move |base: LocatedExpression| {
-        LocatedExpression::new(
-            base.location.lo,
-            op_hi,
+        LocatedExpression::new_boxed(
+            base.location.lo, op_hi,
             Expression::Unary {
-                operator: LocatedOperator::new(op_lo, op_hi, Operator::Call(args)),
+                operator: Located::new(op_lo, op_hi, Operator::Call(args)),
                 operand: base,
             }
         )
     }),
     <op_lo:@L> "[" <index:Expr> "]" <op_hi:@R> => Box::new(move |base: LocatedExpression| {
-        LocatedExpression::new(
-            base.location.lo,
-            op_hi,
+        LocatedExpression::new_boxed(
+            base.location.lo, op_hi,
             Expression::Unary {
-                operator: LocatedOperator::new(op_lo, op_hi, Operator::Subscript(index)),
+                operator: Located::new(op_lo, op_hi, Operator::Subscript(index)),
                 operand: base,
             }
         )
     }),
-    <op_lo:@L> "." <op_hi:@R> <member:PathIdentifier> => Box::new(move |base: LocatedExpression| {
-        LocatedExpression::new(
-            base.location.lo,
-            member.location.hi,
-            Expression::Binary {
-                left: base,
-                operator: LocatedOperator::new(op_lo, op_hi, Operator::MemberAccess),
-                right: member,
+    <op_lo:@L> "." <op_hi:@R> <member_lo:@L> <member:IdentifierToken> <member_hi:@R> => Box::new(move |base: LocatedExpression| {
+        LocatedExpression::new_boxed(
+            base.location.lo, member_hi,
+            Expression::Unary {
+                operator: Located::new(
+                    op_lo, op_hi,
+                    Operator::MemberAccess(Located::new(member_lo, member_hi, member))
+                ),
+                operand: base,
             }
         )
     }),
@@ -161,7 +160,7 @@ NamespaceResolution: LocatedExpression = {
     <head:PathIdentifier> <tail:NamespaceStep+> => {
         let mut expr = head;
         for (operator, right) in tail {
-            expr = LocatedExpression::new(
+            expr = LocatedExpression::new_boxed(
                 expr.location.lo,
                 right.location.hi,
                 Expression::Binary { left: expr, operator, right, }
@@ -173,7 +172,7 @@ NamespaceResolution: LocatedExpression = {
 
 NamespaceStep: (LocatedOperator, LocatedExpression) = {
     <op_lo:@L> "::" <op_hi:@R> <rhs:PathIdentifier> => (
-        LocatedOperator::new(op_lo, op_hi, Operator::NamespaceResolution),
+        Located::new(op_lo, op_hi, Operator::NamespaceResolution),
         rhs
     )
 };
@@ -202,10 +201,10 @@ Primary: LocatedExpression = {
 
 List: LocatedExpression = {
     <lo:@L> "[" <items:ExprList> "]" <hi:@R> => {
-        LocatedExpression::new(lo, hi, Expression::List(items))
+        LocatedExpression::new_boxed(lo, hi, Expression::List(items))
     },
     <lo:@L> "[" <value:Assign> ";" <count:ListCount> "]" <hi:@R> => {
-        LocatedExpression::new(lo, hi, Expression::ListInitializer {
+        LocatedExpression::new_boxed(lo, hi, Expression::ListInitializer {
             init_elem: value, n_elements: count,
         })
     },
@@ -216,7 +215,7 @@ ListCount: usize = <count:r"[0-9]+"> => usize::from_str(count).unwrap();
 Brackets: LocatedExpression = "(" <e:Expr> ")" => e;
 
 Identifier: LocatedExpression = {
-    <lo:@L> <id:IdentifierToken> <hi:@R> => LocatedExpression::new(lo, hi, match id.as_str() {
+    <lo:@L> <id:IdentifierToken> <hi:@R> => LocatedExpression::new_boxed(lo, hi, match id.as_str() {
         "true"  => Expression::Literal(Literal::Bool(true)),
         "false" => Expression::Literal(Literal::Bool(false)),
         _       => Expression::Identifier(id),
@@ -224,11 +223,11 @@ Identifier: LocatedExpression = {
 };
 
 PathIdentifier: LocatedExpression = {
-    <lo:@L> <id:IdentifierToken> <hi:@R> => LocatedExpression::new(lo, hi, Expression::Identifier(id))
+    <lo:@L> <id:IdentifierToken> <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier(id))
 };
 
 LiteralExpr: LocatedExpression = {
-    <lo:@L> <l:Lit> <hi:@R> => LocatedExpression::new(lo, hi, Expression::Literal(l))
+    <lo:@L> <l:Lit> <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Literal(l))
 };
 
 // --------------------------------------------------------
@@ -236,42 +235,42 @@ LiteralExpr: LocatedExpression = {
 // --------------------------------------------------------
 
 AssignmentOperator: LocatedOperator =
-    <lo:@L> "=" <hi:@R> => LocatedOperator::new(lo, hi, Operator::Assignment);
+    <lo:@L> "=" <hi:@R> => Located::new(lo, hi, Operator::Assignment);
 
 LogicalOrOperator: LocatedOperator =
-    <lo:@L> "||" <hi:@R> => LocatedOperator::new(lo, hi, Operator::LogicalOr);
+    <lo:@L> "||" <hi:@R> => Located::new(lo, hi, Operator::LogicalOr);
 
 LogicalAndOperator: LocatedOperator =
-    <lo:@L> "&&" <hi:@R> => LocatedOperator::new(lo, hi, Operator::LogicalAnd);
+    <lo:@L> "&&" <hi:@R> => Located::new(lo, hi, Operator::LogicalAnd);
 
 EqualityOperator: LocatedOperator = {
-    <lo:@L> "==" <hi:@R> => LocatedOperator::new(lo, hi, Operator::Equal),
-    <lo:@L> "!=" <hi:@R> => LocatedOperator::new(lo, hi, Operator::NotEqual),
+    <lo:@L> "==" <hi:@R> => Located::new(lo, hi, Operator::Equal),
+    <lo:@L> "!=" <hi:@R> => Located::new(lo, hi, Operator::NotEqual),
 };
 
 RelationalOperator: LocatedOperator = {
-    <lo:@L> ">" <hi:@R> => LocatedOperator::new(lo, hi, Operator::GreaterThan),
-    <lo:@L> "<" <hi:@R> => LocatedOperator::new(lo, hi, Operator::LessThan),
-    <lo:@L> ">=" <hi:@R> => LocatedOperator::new(lo, hi, Operator::GreaterThanOrEqual),
-    <lo:@L> "<=" <hi:@R> => LocatedOperator::new(lo, hi, Operator::LessThanOrEqual),
+    <lo:@L> ">" <hi:@R> => Located::new(lo, hi, Operator::GreaterThan),
+    <lo:@L> "<" <hi:@R> => Located::new(lo, hi, Operator::LessThan),
+    <lo:@L> ">=" <hi:@R> => Located::new(lo, hi, Operator::GreaterThanOrEqual),
+    <lo:@L> "<=" <hi:@R> => Located::new(lo, hi, Operator::LessThanOrEqual),
 };
 
 AdditiveOperator: LocatedOperator = {
-    <lo:@L> "+" <hi:@R> => LocatedOperator::new(lo, hi, Operator::ADD),
-    <lo:@L> "-" <hi:@R> => LocatedOperator::new(lo, hi, Operator::SUBTRACT),
+    <lo:@L> "+" <hi:@R> => Located::new(lo, hi, Operator::ADD),
+    <lo:@L> "-" <hi:@R> => Located::new(lo, hi, Operator::SUBTRACT),
 };
 
 MultiplicativeOperator: LocatedOperator = {
-    <lo:@L> "*" <hi:@R> => LocatedOperator::new(lo, hi, Operator::Multiply),
-    <lo:@L> "/" <hi:@R> => LocatedOperator::new(lo, hi, Operator::Divide),
+    <lo:@L> "*" <hi:@R> => Located::new(lo, hi, Operator::Multiply),
+    <lo:@L> "/" <hi:@R> => Located::new(lo, hi, Operator::Divide),
 };
 
 PrefixOperator: LocatedOperator = {
-    <lo:@L> "*" <hi:@R> => LocatedOperator::new(lo, hi, Operator::Deref),
-    <lo:@L> "&" <hi:@R> => LocatedOperator::new(lo, hi, Operator::AddressOf),
-    <lo:@L> "!" <hi:@R> => LocatedOperator::new(lo, hi, Operator::LogicalNot),
-    <lo:@L> "-" <hi:@R> => LocatedOperator::new(lo, hi, Operator::UnaryMinus),
-    <lo:@L> "new" <hi:@R> => LocatedOperator::new(lo, hi, Operator::New),
+    <lo:@L> "*" <hi:@R> => Located::new(lo, hi, Operator::Deref),
+    <lo:@L> "&" <hi:@R> => Located::new(lo, hi, Operator::AddressOf),
+    <lo:@L> "!" <hi:@R> => Located::new(lo, hi, Operator::LogicalNot),
+    <lo:@L> "-" <hi:@R> => Located::new(lo, hi, Operator::UnaryMinus),
+    <lo:@L> "new" <hi:@R> => Located::new(lo, hi, Operator::New),
 };
 
 // --------------------------------------------------------
