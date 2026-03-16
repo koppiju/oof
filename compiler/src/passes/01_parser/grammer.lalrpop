@@ -11,6 +11,55 @@ match {
 
 IdentifierToken : String = <id:r"[A-Za-z_][A-Za-z0-9_]*"> => id.to_string();
 
+
+// --------------------------------------------------------
+// DATATYPE
+// --------------------------------------------------------
+
+PrimitiveType: PrimitiveDatatype = {
+    "void" => PrimitiveDatatype::Void,
+    "bool" => PrimitiveDatatype::Bool,
+    "char" => PrimitiveDatatype::Char,
+    "int" => PrimitiveDatatype::Int,
+    "float" => PrimitiveDatatype::Float,
+}
+
+CompositeType: CompositeDatatype = {
+    "[" <element_type:Datatype> ";" <size:ListCount> "]" => CompositeDatatype::Array {
+        element_type: element_type,
+        size: size,
+    },
+    "*" <element_type:Datatype> => CompositeDatatype::Pointer(element_type),
+    "&" <element_type:Datatype> => CompositeDatatype::Reference(element_type),
+    "#" <element_type:Datatype> => CompositeDatatype::RawPointer(element_type),
+    "*" "[" <element_type:Datatype> "]" => CompositeDatatype::Vector(element_type),
+    "&" "[" <element_type:Datatype> "]" => CompositeDatatype::Slice(element_type),
+    "?" <element_type:Datatype> => CompositeDatatype::Option(element_type),
+}
+
+Datatype: LocatedDatatype = {
+    <lo:@L> <primitive: PrimitiveType> <hi:@R> => 
+        LocatedDatatype::new(lo, hi, Box::new(Datatype::Primitive(Located::new(lo, hi, primitive)))),
+
+    <lo:@L> <composite: CompositeType> <hi:@R> => 
+        LocatedDatatype::new(lo, hi, Box::new(Datatype::Composite(Located::new(lo, hi, composite)))),
+
+    <lo:@L> <name:IdentifierToken> <hi:@R> => LocatedDatatype::new(lo, hi, Box::new(Datatype::Custom(Located::new(lo, hi, name)))),
+};
+
+// --------------------------------------------------------
+// STATEMENTS
+// --------------------------------------------------------
+
+// LocalVariable: LocatedStatement = {
+//     mutability: "mut"?  <name:IdentifierToken> "=" <value:Expr> ";" => {
+//         LocatedStatement::new_boxed(
+//             lo, value.location.hi,
+//             Statement::LocalVariable { name, value, mutable: mutability.is_some() }
+//         )
+//     }
+// }
+
 // --------------------------------------------------------
 // EXPRESSIONS
 // --------------------------------------------------------

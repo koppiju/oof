@@ -44,15 +44,15 @@ pub enum PrimitiveDatatype {
 #[derive(Debug, Clone)]
 pub enum CompositeDatatype {
     Array {
-        element_type: Box<Located<Datatype>>,
+        element_type: LocatedDatatype,
         size: usize,
     },
-    Pointer ( Located<Box<Datatype>> ),
-    Reference ( Located<Box<Datatype>> ),
-    RawPointer ( Located<Box<Datatype>> ),
-    Vector ( Box<Located<Datatype>> ),
-    Slice ( Box<Located<Datatype>> ),
-    Option ( Box<Located<Datatype>> )
+    Pointer ( LocatedDatatype ),
+    Reference ( LocatedDatatype ),
+    RawPointer ( LocatedDatatype ),
+    Vector ( LocatedDatatype ),
+    Slice ( LocatedDatatype ),
+    Option ( LocatedDatatype )
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +61,8 @@ pub enum Datatype {
     Composite ( Located<CompositeDatatype> ),
     Custom ( Located<String> ),
 }
+
+pub type LocatedDatatype = Located<Box<Datatype>>;
 
 // --------------------------------------------------------
 // DEFINITIONS
