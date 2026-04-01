@@ -70,21 +70,22 @@ pub type LocatedDatatype = Located<Box<Datatype>>;
 
 #[derive(Debug, Clone)]
 pub struct VariableDefinition {
-    is_pub: bool,
-    dtype: Located<Datatype>,
-    name: Located<String>,
-    value: Option<Located<Box<Expression>>>,
+    pub is_pub: bool,
+    pub is_mut: bool,
+    pub dtype: LocatedDatatype,
+    pub name: Located<String>,
+    pub value: Option<Located<Box<Expression>>>,
 }
 
 #[derive(Debug, Clone)]
 pub struct FunctionDefinition {
-    is_pub: bool,
-    is_unsafe: bool,
-    dtype: Located<Datatype>,
-    name: Located<String>,
-    parameters: Vec<Located<VariableDefinition>>,
-    return_type: Located<Datatype>,
-    body: Located<Box<Expression>>,
+    pub is_pub: bool,
+    pub is_unsafe: bool,
+    pub dtype: Located<Datatype>,
+    pub name: Located<String>,
+    pub parameters: Vec<Located<VariableDefinition>>,
+    pub return_type: Located<Datatype>,
+    pub body: Located<Box<Expression>>,
 }
 
 // --------------------------------------------------------
@@ -128,7 +129,7 @@ pub enum Item {
 pub type LocatedItem = Located<Box<Item>>;
 
 // --------------------------------------------------------
-// STATEMENTS
+// EXPRESSIONS
 // --------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -136,27 +137,6 @@ pub struct Conditional {
     pub condition: LocatedExpression,
     pub expression: LocatedExpression,
 }
-
-#[derive(Debug, Clone)]
-pub enum Statement {
-    LocalVariable ( VariableDefinition ),
-    Conditional {
-        conditional_branches: Vec<Located<Conditional>>,
-        else_branch: Option<LocatedExpression>,
-    },
-    Loop {
-        condition: LocatedExpression,
-        body: LocatedExpression,
-    },
-    Return ( Option<LocatedExpression> ),
-    Expression ( LocatedExpression ),
-}
-
-pub type LocatedStatement = Located<Box<Statement>>;
-
-// --------------------------------------------------------
-// EXPRESSIONS
-// --------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub enum Literal {
@@ -177,7 +157,7 @@ pub enum Expression {
         init_elem: LocatedExpression,
         n_elements: usize,
     },
-    Block ( Vec<LocatedStatement> ),
+    Block ( Vec<LocatedExpression> ),
     Unary {
         operator: LocatedOperator,
         operand: LocatedExpression,
@@ -188,6 +168,16 @@ pub enum Expression {
         right: LocatedExpression
     },
     Let ( VariableDefinition ),
+    LocalVariable ( VariableDefinition ),
+    Conditional {
+        conditional_branches: Vec<Located<Conditional>>,
+        else_branch: Option<LocatedExpression>,
+    },
+    Loop {
+        condition: LocatedExpression,
+        body: LocatedExpression,
+    },
+    Return ( Option<LocatedExpression> ),
 }
 
 pub type LocatedExpression = Located<Box<Expression>>;
@@ -206,6 +196,8 @@ pub enum Operator {
 
     Deref,
     AddressOf,
+    RawPointerType,
+    OptionalType,
     UnaryMinus,
     LogicalNot,
 
@@ -214,8 +206,8 @@ pub enum Operator {
     Multiply,
     Divide,
 
-    ADD,
-    SUBTRACT,
+    Add,
+    Subtract,
 
     GreaterThan,
     LessThan,

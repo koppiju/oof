@@ -1,4 +1,5 @@
 use crate::datastructures::ir::ast::*;
+use crate::passes::parser::type_expr_to_type::expr_to_type;
 use std::str::FromStr;
 grammar;
 
@@ -16,58 +17,110 @@ IdentifierToken : String = <id:r"[A-Za-z_][A-Za-z0-9_]*"> => id.to_string();
 // DATATYPE
 // --------------------------------------------------------
 
-PrimitiveType: PrimitiveDatatype = {
-    "void" => PrimitiveDatatype::Void,
-    "bool" => PrimitiveDatatype::Bool,
-    "char" => PrimitiveDatatype::Char,
-    "int" => PrimitiveDatatype::Int,
-    "float" => PrimitiveDatatype::Float,
-}
+Datatype: LocatedDatatype = <expr:TypeExpr> => expr_to_type(expr);
 
-CompositeType: CompositeDatatype = {
-    "[" <element_type:Datatype> ";" <size:ListCount> "]" => CompositeDatatype::Array {
-        element_type: element_type,
-        size: size,
+TypeExpr: LocatedExpression = {
+    <op:TypePrefixOperator> <operand:TypeExpr> => {
+        LocatedExpression::new_boxed(
+            op.location.lo,
+            operand.location.hi,
+            Expression::Unary { operator: op, operand, }
+        )
     },
-    "*" <element_type:Datatype> => CompositeDatatype::Pointer(element_type),
-    "&" <element_type:Datatype> => CompositeDatatype::Reference(element_type),
-    "#" <element_type:Datatype> => CompositeDatatype::RawPointer(element_type),
-    "*" "[" <element_type:Datatype> "]" => CompositeDatatype::Vector(element_type),
-    "&" "[" <element_type:Datatype> "]" => CompositeDatatype::Slice(element_type),
-    "?" <element_type:Datatype> => CompositeDatatype::Option(element_type),
-}
-
-Datatype: LocatedDatatype = {
-    <lo:@L> <primitive: PrimitiveType> <hi:@R> => 
-        LocatedDatatype::new(lo, hi, Box::new(Datatype::Primitive(Located::new(lo, hi, primitive)))),
-
-    <lo:@L> <composite: CompositeType> <hi:@R> => 
-        LocatedDatatype::new(lo, hi, Box::new(Datatype::Composite(Located::new(lo, hi, composite)))),
-
-    <lo:@L> <name:IdentifierToken> <hi:@R> => LocatedDatatype::new(lo, hi, Box::new(Datatype::Custom(Located::new(lo, hi, name)))),
+    <lo:@L> "void" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("void".to_string())),
+    <lo:@L> "bool" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("bool".to_string())),
+    <lo:@L> "char" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("char".to_string())),
+    <lo:@L> "int" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("int".to_string())),
+    <lo:@L> "float" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("float".to_string())),
+    Postfix,
 };
 
 // --------------------------------------------------------
-// STATEMENTS
+// STATEMENTS/EXPRESSIONS
 // --------------------------------------------------------
 
-// LocalVariable: LocatedStatement = {
-//     mutability: "mut"?  <name:IdentifierToken> "=" <value:Expr> ";" => {
-//         LocatedStatement::new_boxed(
-//             lo, value.location.hi,
-//             Statement::LocalVariable { name, value, mutable: mutability.is_some() }
-//         )
-//     }
-// }
+pub StatementExpr: LocatedExpression = {
+    LocalVariableExpr,
+    LoopExpr,
+    ReturnExpr,
+    Expr,
+};
+
+LoopExpr: LocatedExpression = {
+    <lo:@L> "while" <condition:Expr> <body:Block> <hi:@R> => {
+        LocatedExpression::new_boxed(
+            lo, hi, Expression::Loop {
+                condition,
+                body,
+            }
+        )
+    }
+};
+
+ReturnExpr: LocatedExpression = {
+    <lo:@L> "return" <value:Expr> <hi:@R> => {
+        LocatedExpression::new_boxed(
+            lo, hi, Expression::Return(Some(value))
+        )
+    },
+    <lo:@L> "return" <hi:@R> => {
+        LocatedExpression::new_boxed(
+            lo, hi, Expression::Return(None)
+        )
+    },
+};
+
+LocalVariableExpr: LocatedExpression = {
+    <lo:@L> <mutability:"mut"?> <datatype:Datatype> <name_lo:@L> <name:IdentifierToken> <name_hi:@R> "=" <value:Expr> <hi:@R> => {
+        LocatedExpression::new_boxed(
+            lo, hi, Expression::LocalVariable ( VariableDefinition {
+                is_pub: false,
+                is_mut: mutability.is_some(),
+                dtype: datatype,
+                name: Located::new(name_lo, name_hi, name),
+                value: Option::Some(value),
+            } )
+        )
+    }
+};
 
 // --------------------------------------------------------
 // EXPRESSIONS
 // --------------------------------------------------------
 
-pub Expr: LocatedExpression = Assign;
+pub Expr: LocatedExpression = ConditionalExpr;
+
+ConditionalExpr: LocatedExpression = {
+    <lo:@L> "if" <condition:Expr> <then_branch:Block> <elifs:ConditionalElif*> <else_branch:("else" Block)?> <hi:@R> => {
+        let mut conditional_branches = vec![
+            Located::new(lo, then_branch.location.hi, Conditional {
+                condition,
+                expression: then_branch,
+            })
+        ];
+        conditional_branches.extend(elifs);
+
+        LocatedExpression::new_boxed(
+            lo, hi, Expression::Conditional {
+                conditional_branches,
+                else_branch: else_branch.map(|(_, branch)| branch),
+            }
+        )
+    },
+    Assign
+};
+
+ConditionalElif: Located<Conditional> = {
+    <lo:@L> "else" "if" <condition:Expr> <then_branch:Block> => {
+        Located::new(lo, then_branch.location.hi, Conditional {
+            condition,
+            expression: then_branch,
+        })
+    }
+};
 
 Assign: LocatedExpression = {
-    <left:LogicalOr> <operator:AssignmentOperator> <right:Assign> => {
+    <left:LogicalOr> <operator:AssignmentOperator> <right:Expr> => {
         LocatedExpression::new_boxed(
             left.location.lo,
             right.location.hi,
@@ -168,7 +221,16 @@ Postfix: LocatedExpression = {
 };
 
 PostfixSuffix: Box<dyn FnOnce(LocatedExpression) -> LocatedExpression> = {
-    <op_lo:@L> "(" <args:ArgList> ")" <op_hi:@R> => Box::new(move |base: LocatedExpression| {
+    <op_lo:@L> "(" ")" <op_hi:@R> => Box::new(move |base: LocatedExpression| {
+        LocatedExpression::new_boxed(
+            base.location.lo, op_hi,
+            Expression::Unary {
+                operator: Located::new(op_lo, op_hi, Operator::Call(vec![])),
+                operand: base,
+            }
+        )
+    }),
+    <op_lo:@L> "(" <args:NonEmptyExprList> ")" <op_hi:@R> => Box::new(move |base: LocatedExpression| {
         LocatedExpression::new_boxed(
             base.location.lo, op_hi,
             Expression::Unary {
@@ -201,37 +263,21 @@ PostfixSuffix: Box<dyn FnOnce(LocatedExpression) -> LocatedExpression> = {
 };
 
 PostfixBase: LocatedExpression = {
-    NamespaceResolution,
     Primary,
 };
 
-NamespaceResolution: LocatedExpression = {
-    <head:PathIdentifier> <tail:NamespaceStep+> => {
-        let mut expr = head;
-        for (operator, right) in tail {
-            expr = LocatedExpression::new_boxed(
-                expr.location.lo,
-                right.location.hi,
-                Expression::Binary { left: expr, operator, right, }
-            );
-        }
-        expr
-    }
-};
-
 NamespaceStep: (LocatedOperator, LocatedExpression) = {
-    <op_lo:@L> "::" <op_hi:@R> <rhs:PathIdentifier> => (
+    <op_lo:@L> "::" <op_hi:@R> <rhs_lo:@L> <rhs:IdentifierToken> <rhs_hi:@R> => (
         Located::new(op_lo, op_hi, Operator::NamespaceResolution),
-        rhs
+        LocatedExpression::new_boxed(rhs_lo, rhs_hi, Expression::Identifier(rhs))
     )
 };
 
-ExprList: Vec<LocatedExpression> = {
-    <head:Assign?> <tail:("," Assign)*> => {
-        let mut args = Vec::with_capacity(head.as_ref().map(|_| 1).unwrap_or(0) + tail.len());
-        if let Some(head) = head {
-            args.push(head);
-        }
+#[inline]
+NonEmptyExprList: Vec<LocatedExpression> = {
+    <head:Expr> <tail:("," Expr)*> => {
+        let mut args = Vec::with_capacity(1 + tail.len());
+        args.push(head);
         for (_, arg) in tail {
             args.push(arg);
         }
@@ -239,20 +285,44 @@ ExprList: Vec<LocatedExpression> = {
     }
 };
 
-ArgList: Vec<LocatedExpression> = ExprList;
-
 Primary: LocatedExpression = {
     Brackets,
     List,
+    Block,
     Identifier,
     LiteralExpr,
 };
 
+#[inline]
+BlockExprList: Vec<LocatedExpression> = {
+    <first:StatementExpr> <rest:(";" <StatementExpr>)*> => {
+        let mut exprs = Vec::with_capacity(1 + rest.len());
+        exprs.push(first);
+        for expr in rest {
+            exprs.push(expr);
+        }
+        exprs
+    }
+};
+
+Block: LocatedExpression = {
+    <lo:@L> "{" "}" <hi:@R> => {
+        LocatedExpression::new_boxed(lo, hi, Expression::Block(vec![]))
+    },
+    <lo:@L> "{" <exprs:BlockExprList> <last_terminated:";"?> "}" <hi:@R> => {
+        let _ = last_terminated;
+        LocatedExpression::new_boxed(lo, hi, Expression::Block(exprs))
+    }
+};
+
 List: LocatedExpression = {
-    <lo:@L> "[" <items:ExprList> "]" <hi:@R> => {
+    <lo:@L> "[" "]" <hi:@R> => {
+        LocatedExpression::new_boxed(lo, hi, Expression::List(vec![]))
+    },
+    <lo:@L> "[" <items:NonEmptyExprList> "]" <hi:@R> => {
         LocatedExpression::new_boxed(lo, hi, Expression::List(items))
     },
-    <lo:@L> "[" <value:Assign> ";" <count:ListCount> "]" <hi:@R> => {
+    <lo:@L> "[" <value:Expr> ";" <count:ListCount> "]" <hi:@R> => {
         LocatedExpression::new_boxed(lo, hi, Expression::ListInitializer {
             init_elem: value, n_elements: count,
         })
@@ -264,39 +334,52 @@ ListCount: usize = <count:r"[0-9]+"> => usize::from_str(count).unwrap();
 Brackets: LocatedExpression = "(" <e:Expr> ")" => e;
 
 Identifier: LocatedExpression = {
-    <lo:@L> <id:IdentifierToken> <hi:@R> => LocatedExpression::new_boxed(lo, hi, match id.as_str() {
-        "true"  => Expression::Literal(Literal::Bool(true)),
-        "false" => Expression::Literal(Literal::Bool(false)),
-        _       => Expression::Identifier(id),
-    })
-};
+    <head_lo:@L> <head:IdentifierToken> <head_hi:@R> <tail:NamespaceStep*> => {
+        let mut expr = if tail.is_empty() {
+            LocatedExpression::new_boxed(head_lo, head_hi, match head.as_str() {
+                "true"  => Expression::Literal(Literal::Bool(true)),
+                "false" => Expression::Literal(Literal::Bool(false)),
+                _       => Expression::Identifier(head),
+            })
+        } else {
+            LocatedExpression::new_boxed(head_lo, head_hi, Expression::Identifier(head))
+        };
 
-PathIdentifier: LocatedExpression = {
-    <lo:@L> <id:IdentifierToken> <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier(id))
+        for (operator, right) in tail {
+            expr = LocatedExpression::new_boxed(
+                expr.location.lo,
+                right.location.hi,
+                Expression::Binary { left: expr, operator, right, }
+            );
+        }
+
+        expr
+    }
 };
 
 LiteralExpr: LocatedExpression = {
     <lo:@L> <l:Lit> <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Literal(l))
 };
 
-// --------------------------------------------------------
-// OPERATORS
-// --------------------------------------------------------
-
+#[inline]
 AssignmentOperator: LocatedOperator =
     <lo:@L> "=" <hi:@R> => Located::new(lo, hi, Operator::Assignment);
 
+#[inline]
 LogicalOrOperator: LocatedOperator =
     <lo:@L> "||" <hi:@R> => Located::new(lo, hi, Operator::LogicalOr);
 
+#[inline]
 LogicalAndOperator: LocatedOperator =
     <lo:@L> "&&" <hi:@R> => Located::new(lo, hi, Operator::LogicalAnd);
 
+#[inline]
 EqualityOperator: LocatedOperator = {
     <lo:@L> "==" <hi:@R> => Located::new(lo, hi, Operator::Equal),
     <lo:@L> "!=" <hi:@R> => Located::new(lo, hi, Operator::NotEqual),
 };
 
+#[inline]
 RelationalOperator: LocatedOperator = {
     <lo:@L> ">" <hi:@R> => Located::new(lo, hi, Operator::GreaterThan),
     <lo:@L> "<" <hi:@R> => Located::new(lo, hi, Operator::LessThan),
@@ -304,22 +387,33 @@ RelationalOperator: LocatedOperator = {
     <lo:@L> "<=" <hi:@R> => Located::new(lo, hi, Operator::LessThanOrEqual),
 };
 
+#[inline]
 AdditiveOperator: LocatedOperator = {
-    <lo:@L> "+" <hi:@R> => Located::new(lo, hi, Operator::ADD),
-    <lo:@L> "-" <hi:@R> => Located::new(lo, hi, Operator::SUBTRACT),
+    <lo:@L> "+" <hi:@R> => Located::new(lo, hi, Operator::Add),
+    <lo:@L> "-" <hi:@R> => Located::new(lo, hi, Operator::Subtract),
 };
 
+#[inline]
 MultiplicativeOperator: LocatedOperator = {
     <lo:@L> "*" <hi:@R> => Located::new(lo, hi, Operator::Multiply),
     <lo:@L> "/" <hi:@R> => Located::new(lo, hi, Operator::Divide),
 };
 
+#[inline]
 PrefixOperator: LocatedOperator = {
     <lo:@L> "*" <hi:@R> => Located::new(lo, hi, Operator::Deref),
     <lo:@L> "&" <hi:@R> => Located::new(lo, hi, Operator::AddressOf),
     <lo:@L> "!" <hi:@R> => Located::new(lo, hi, Operator::LogicalNot),
     <lo:@L> "-" <hi:@R> => Located::new(lo, hi, Operator::UnaryMinus),
     <lo:@L> "new" <hi:@R> => Located::new(lo, hi, Operator::New),
+};
+
+#[inline]
+TypePrefixOperator: LocatedOperator = {
+    <lo:@L> "*" <hi:@R> => Located::new(lo, hi, Operator::Deref),
+    <lo:@L> "&" <hi:@R> => Located::new(lo, hi, Operator::AddressOf),
+    <lo:@L> "#" <hi:@R> => Located::new(lo, hi, Operator::RawPointerType),
+    <lo:@L> "?" <hi:@R> => Located::new(lo, hi, Operator::OptionalType),
 };
 
 // --------------------------------------------------------
