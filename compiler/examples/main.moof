@@ -1,0 +1,5 @@
+pub class Foo ( int a, bool b ) 
+
+int main() {
+    return 1;
+}

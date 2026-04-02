@@ -85,16 +85,17 @@ pub struct FunctionDefinition {
     pub name: Located<String>,
     pub parameters: Vec<Located<VariableDefinition>>,
     pub return_type: Located<Datatype>,
-    pub body: Located<Box<Expression>>,
+    pub body: Option<Located<Box<Expression>>>,
 }
 
 // --------------------------------------------------------
 // MODULE
 // --------------------------------------------------------
 
+#[derive(Debug, Clone)]
 pub struct Module {
     pub items: Vec<Located<Item>>,
-    pub source_path: PathBuf
+    pub source_path: Option<PathBuf>
 }
 
 // --------------------------------------------------------
@@ -102,7 +103,7 @@ pub struct Module {
 // --------------------------------------------------------
 
 #[derive(Debug, Clone)]
-enum ProductTypeKind {
+pub enum ProductTypeKind {
     Struct,
     Class,
 }

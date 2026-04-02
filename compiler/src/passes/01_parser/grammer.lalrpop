@@ -1,5 +1,6 @@
 use crate::datastructures::ir::ast::*;
 use crate::passes::parser::type_expr_to_type::expr_to_type;
+use lalrpop_util::ParseError;
 use std::str::FromStr;
 grammar;
 
@@ -12,6 +13,213 @@ match {
 
 IdentifierToken : String = <id:r"[A-Za-z_][A-Za-z0-9_]*"> => id.to_string();
 
+// --------------------------------------------------------
+// MODULE
+// --------------------------------------------------------
+
+pub Module: Vec<Located<Item>> = {
+    <items:ModuleItem*> => items
+};
+
+ModuleItem: Located<Item> = {
+    <lo:@L> <item:UseItem> ";" <hi:@R> => Located::new(lo, hi, item),
+    <lo:@L> <item:ProductTypeItem> <hi:@R> => Located::new(lo, hi, item),
+    <lo:@L> <item:GlobalVariableItem> ";" <hi:@R> => Located::new(lo, hi, item),
+    <lo:@L> <item:GlobalFunctionItem> <hi:@R> => Located::new(lo, hi, item),
+    <lo:@L> <item:ExternItem> <hi:@R> => Located::new(lo, hi, item),
+};
+
+
+// --------------------------------------------------------
+// ITEMS
+// --------------------------------------------------------
+
+PathSegment: Located<String> = {
+    <lo:@L> <segment:IdentifierToken> <hi:@R> => Located::new(lo, hi, segment)
+};
+
+ModulePath: Vec<Located<String>> = {
+    <first:PathSegment> <rest:("." PathSegment)*> => {
+        let mut path = Vec::with_capacity(1 + rest.len());
+        path.push(first);
+        for (_, segment) in rest {
+            path.push(segment);
+        }
+        path
+    }
+};
+
+SymbolPath: Vec<Located<String>> = {
+    <first:PathSegment> <rest:("::" PathSegment)*> => {
+        let mut path = Vec::with_capacity(1 + rest.len());
+        path.push(first);
+        for (_, segment) in rest {
+            path.push(segment);
+        }
+        path
+    }
+};
+
+pub UseItem: Item = {
+    <lo:@L> <is_pub:"pub"?> "use" <module_path:ModulePath> <symbol_path:SymbolPath> <hi:@R> => {
+        Item::Use {
+            is_pub: Located::new(lo, hi, is_pub.is_some()),
+            module_path,
+            symbol_path,
+            alias: Option::None,
+        }
+    }
+};
+
+// --------------------------------------------------------
+
+ProductTypeKindToken: ProductTypeKind = {
+    "struct" => ProductTypeKind::Struct,
+    "class" => ProductTypeKind::Class,
+};
+
+ProductTypeField: Located<VariableDefinition> = {
+    <lo:@L> <is_pub:"pub"?> <datatype:Datatype> <name_lo:@L> <name:IdentifierToken> <name_hi:@R> <hi:@R> => {
+        Located::new(
+            lo,
+            hi,
+            VariableDefinition {
+                is_pub: is_pub.is_some(),
+                is_mut: false,
+                dtype: datatype,
+                name: Located::new(name_lo, name_hi, name),
+                value: Option::None,
+            }
+        )
+    }
+};
+
+pub ProductTypeFields: Vec<Located<VariableDefinition>> = {
+    => Vec::new(),
+    <first:ProductTypeField> <rest:("," ProductTypeField)*> => {
+        let mut fields = Vec::with_capacity(1 + rest.len());
+        fields.push(first);
+        for (_, field) in rest {
+            fields.push(field);
+        }
+        fields
+    }
+};
+
+pub ProductTypeItem: Item = {
+    <lo:@L> <is_pub:"pub"?> <kind:ProductTypeKindToken> <name_lo:@L> <name:IdentifierToken> <name_hi:@R> "(" <fields:ProductTypeFields> ")" <hi:@R> => {
+        Item::ProductType {
+            kind,
+            is_pub: Located::new(lo, hi, is_pub.is_some()),
+            name: Located::new(name_lo, name_hi, name),
+            fields,
+        }
+    }
+};
+
+// --------------------------------------------------------
+
+pub GlobalVariableItem: Item = {
+    <lo:@L> <is_pub:"pub"?> <datatype:Datatype> <name_lo:@L> <name:IdentifierToken> <name_hi:@R> "=" <value:Expr> <hi:@R> => {
+        Item::GlobalVariable(Located::new(
+            lo,
+            hi,
+            VariableDefinition {
+                is_pub: is_pub.is_some(),
+                is_mut: false,
+                dtype: datatype,
+                name: Located::new(name_lo, name_hi, name),
+                value: Option::Some(value),
+            }
+        ))
+    }
+};
+
+// --------------------------------------------------------
+
+FunctionParameter: Located<VariableDefinition> = {
+    <lo:@L> <datatype:Datatype> <name_lo:@L> <name:IdentifierToken> <name_hi:@R> <hi:@R> => {
+        Located::new(
+            lo,
+            hi,
+            VariableDefinition {
+                is_pub: false,
+                is_mut: false,
+                dtype: datatype,
+                name: Located::new(name_lo, name_hi, name),
+                value: Option::None,
+            }
+        )
+    }
+};
+
+FunctionParameters: Vec<Located<VariableDefinition>> = {
+    "(" ")" => Vec::new(),
+    "(" <first:FunctionParameter> <rest:("," FunctionParameter)*> ")" => {
+        let mut parameters = Vec::with_capacity(1 + rest.len());
+        parameters.push(first);
+        for (_, parameter) in rest {
+            parameters.push(parameter);
+        }
+        parameters
+    }
+};
+
+FunctionBody: Option<LocatedExpression> = {
+    <body:Block> => Some(body),
+    ";" => None,
+};
+
+pub GlobalFunctionItem: Item = {
+    <lo:@L> <is_pub:"pub"?> <is_unsafe:"unsafe"?> <return_type_boxed:Datatype>
+    <name_lo:@L> <name:IdentifierToken> <name_hi:@R>
+    <parameters:FunctionParameters> <body:FunctionBody> <hi:@R> => {
+        let return_type = {
+            let Located { location, node } = return_type_boxed;
+            Located { location, node: *node }
+        };
+
+        Item::GlobalFunction(Located::new(
+            lo,
+            hi,
+            FunctionDefinition {
+                is_pub: is_pub.is_some(),
+                is_unsafe: is_unsafe.is_some(),
+                dtype: return_type.clone(),
+                name: Located::new(name_lo, name_hi, name),
+                parameters,
+                return_type,
+                body,
+            }
+        ))
+    }
+};
+
+// --------------------------------------------------------
+
+pub ExternItem: Item = {
+    "extern" "{" <first:GlobalFunctionItem> <rest:GlobalFunctionItem*> "}" =>? {
+        let mut functions = Vec::with_capacity(1 + rest.len());
+
+        for item in std::iter::once(first).chain(rest.into_iter()) {
+            match item {
+                Item::GlobalFunction(mut definition) => {
+                    if definition.node.body.is_some() {
+                        return Err(ParseError::User {
+                            error: "extern functions must not have a body",
+                        });
+                    }
+
+                    definition.node.is_unsafe = true;
+                    functions.push(definition);
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        Ok(Item::Extern(functions))
+    },
+};
 
 // --------------------------------------------------------
 // DATATYPE

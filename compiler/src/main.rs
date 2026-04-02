@@ -1,3 +1,5 @@
+use mini_oof_compiler::driver;
+
 fn main() {
-    println!("Hello, world!");
+    driver::run();
 }
