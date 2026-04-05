@@ -1,5 +1,7 @@
-use mini_oof_compiler::driver;
+use mini_oof::driver;
+use mini_oof::utils::configuration::Configuration;
 
 fn main() {
-    driver::run();
+    let configuration = Configuration::parse();
+    driver::run(configuration);
 }

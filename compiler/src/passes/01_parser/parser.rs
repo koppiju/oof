@@ -2,7 +2,6 @@ use crate::datastructures::ir::ast::{Location, Module};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 use crate::datastructures::context::name_path::NamePath;
 
-use std::fmt::Error;
 use std::fs;
 use lalrpop_util::{lalrpop_mod, ParseError};
 lalrpop_mod!(pub grammer, "/passes/01_parser/grammer.rs");
