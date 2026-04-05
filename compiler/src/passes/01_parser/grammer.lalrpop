@@ -39,6 +39,15 @@ PathSegment: Located<String> = {
 };
 
 ModulePath: Vec<Located<String>> = {
+    <root_lo:@L> "." <root_hi:@R> <first:PathSegment> <rest:("." PathSegment)*> => {
+        let mut path = Vec::with_capacity(2 + rest.len());
+        path.push(Located::new(root_lo, root_hi, ".".to_string()));
+        path.push(first);
+        for (_, segment) in rest {
+            path.push(segment);
+        }
+        path
+    },
     <first:PathSegment> <rest:("." PathSegment)*> => {
         let mut path = Vec::with_capacity(1 + rest.len());
         path.push(first);
@@ -60,13 +69,17 @@ SymbolPath: Vec<Located<String>> = {
     }
 };
 
+UseAlias: Located<String> = {
+    "as" <lo:@L> <alias:IdentifierToken> <hi:@R> => Located::new(lo, hi, alias)
+};
+
 pub UseItem: Item = {
-    <lo:@L> <is_pub:"pub"?> "use" <module_path:ModulePath> <symbol_path:SymbolPath> <hi:@R> => {
+    <lo:@L> <is_pub:"pub"?> "use" <module_path:ModulePath> <symbol_path:("::" SymbolPath)?> <alias:UseAlias?> <hi:@R> => {
         Item::Use {
             is_pub: Located::new(lo, hi, is_pub.is_some()),
             module_path,
-            symbol_path,
-            alias: Option::None,
+            symbol_path: symbol_path.map(|(_, path)| path).unwrap_or_default(),
+            alias,
         }
     }
 };
