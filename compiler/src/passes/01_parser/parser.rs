@@ -1,4 +1,4 @@
-use crate::datastructures::ir::ast::{Location, Module};
+use crate::datastructures::ir::ast::{Location, ModuleAst};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 use crate::datastructures::context::name_path::NamePath;
 
@@ -8,7 +8,7 @@ lalrpop_mod!(pub grammer, "/passes/01_parser/grammer.rs");
 
 pub mod type_expr_to_type;
 
-pub fn parse_module(name_path: &NamePath) -> Result<Module, Diagnostic> {
+pub fn parse_module(name_path: &NamePath) -> Result<ModuleAst, Diagnostic> {
     let source_file_bytes: String = match fs::read_to_string(name_path.source_path.clone()) {
         Ok(o) => o,
         Err(e) => {
@@ -22,7 +22,7 @@ pub fn parse_module(name_path: &NamePath) -> Result<Module, Diagnostic> {
     };
 
     match grammer::ModuleParser::new().parse(&source_file_bytes) {
-        Ok(items) => Ok(Module{
+        Ok(items) => Ok(ModuleAst{
             source_path: Some(name_path.source_path.clone()),
             items,
         }),

@@ -32,7 +32,7 @@ impl<T> Located<Box<T>> {
 // DATATYPE
 // --------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PrimitiveDatatype {
     Void,
     Bool,
@@ -93,7 +93,7 @@ pub struct FunctionDefinition {
 // --------------------------------------------------------
 
 #[derive(Debug, Clone)]
-pub struct Module {
+pub struct ModuleAst {
     pub items: Vec<Located<Item>>,
     pub source_path: Option<PathBuf>
 }
