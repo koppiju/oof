@@ -1,5 +1,6 @@
+use std::path::PathBuf;
+
 use crate::datastructures::ir::ast::{Location};
-use crate::datastructures::context::name_path::NamePath;
 
 #[derive(Debug, Clone)]
 pub enum ErrorKind {
@@ -8,6 +9,8 @@ pub enum ErrorKind {
     UnrecognizedEof,
     UnrecognizedToken,
     ExtraToken,
+
+    InvalidModuleRoot,
 }
 
 #[derive(Debug, Clone)]
@@ -26,6 +29,6 @@ pub enum DiagnosticKind {
 pub struct Diagnostic {
     pub msg: String,
     pub loc: Location,
-    pub mod_path: NamePath,
+    pub mod_path: PathBuf,
     pub kind: DiagnosticKind,
 }

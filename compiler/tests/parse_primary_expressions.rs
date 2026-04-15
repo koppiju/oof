@@ -245,7 +245,7 @@ fn parse_primary_brackets_around_composite() {
 
     match *result.unwrap().node {
         Expression::Binary { left, operator, right } => {
-            assert!(matches!(operator.node, Operator::ADD));
+            assert!(matches!(operator.node, Operator::Add));
 
             match *left.node {
                 Expression::Literal( Literal::Int( value ) ) => {
@@ -277,7 +277,7 @@ fn parse_primary_brackets_nested() {
 
             match *left.node {
                 Expression::Binary { left, operator, right } => {
-                    assert!(matches!(operator.node, Operator::ADD));
+                    assert!(matches!(operator.node, Operator::Add));
 
                     match *left.node {
                         Expression::Literal( Literal::Int( value ) ) => {
@@ -298,7 +298,7 @@ fn parse_primary_brackets_nested() {
 
             match *right.node {
                 Expression::Binary { left, operator, right } => {
-                    assert!(matches!(operator.node, Operator::ADD));
+                    assert!(matches!(operator.node, Operator::Add));
 
                     match *left.node {
                         Expression::Literal( Literal::Int( value ) ) => {
@@ -324,7 +324,6 @@ fn parse_primary_brackets_nested() {
 // --------------------------------------------------------
 // LIST
 // --------------------------------------------------------
-
 
 #[test]
 fn parse_primary_list_empty() {

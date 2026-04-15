@@ -94,8 +94,7 @@ pub struct FunctionDefinition {
 
 #[derive(Debug, Clone)]
 pub struct ModuleAst {
-    pub items: Vec<Located<Item>>,
-    pub source_path: Option<PathBuf>
+    pub items: Vec<Located<Item>>
 }
 
 // --------------------------------------------------------
