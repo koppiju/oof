@@ -1,4 +1,19 @@
-use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+// --------------------------------------------------------
+// NODE IDS
+// --------------------------------------------------------
+
+static NEXT_NODE_ID: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+pub struct NodeId(pub usize);
+
+impl NodeId {
+    fn fresh() -> Self {
+        NodeId(NEXT_NODE_ID.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 // --------------------------------------------------------
 // LOCATION
@@ -14,6 +29,7 @@ pub struct Location {
 pub struct Located<T> {
     pub location: Location,
     pub node: T,
+    pub node_id: NodeId,
 }
 
 impl<T> Located<T> {
@@ -21,6 +37,7 @@ impl<T> Located<T> {
         Located {
             node,
             location: Location { lo, hi },
+            node_id: NodeId::fresh(),
         }
     }
 }

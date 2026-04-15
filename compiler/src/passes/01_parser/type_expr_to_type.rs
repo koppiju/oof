@@ -15,7 +15,7 @@ fn primitive_datatype(name: &str) -> Option<PrimitiveDatatype> {
 }
 
 fn type_path_to_string(expr: LocatedExpression) -> String {
-    let Located { location: _, node } = expr;
+    let Located { node, .. } = expr;
 
     match *node {
         Expression::Identifier(name) => name,

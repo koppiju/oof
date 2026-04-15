@@ -188,8 +188,8 @@ pub GlobalFunctionItem: Item = {
     <name_lo:@L> <name:IdentifierToken> <name_hi:@R>
     <parameters:FunctionParameters> <body:FunctionBody> <hi:@R> => {
         let return_type = {
-            let Located { location, node } = return_type_boxed;
-            Located { location, node: *node }
+            let Located { location, node, .. } = return_type_boxed;
+            Located::new(location.lo, location.hi, *node)
         };
 
         Item::GlobalFunction(Located::new(

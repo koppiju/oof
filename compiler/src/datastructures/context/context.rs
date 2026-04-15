@@ -1,16 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::datastructures::ir::ast::{ModuleAst, PrimitiveDatatype};
+use crate::datastructures::ir::ast::{ModuleAst, NodeId, PrimitiveDatatype};
 use crate::utils::configuration::Configuration;
 use crate::utils::diagnostics::Diagnostic;
 
 // --------------------------------------------------------
 // IDS
 // --------------------------------------------------------
-
-#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
-pub struct NodeId(pub usize);
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ModuleId(pub usize);
@@ -49,7 +46,6 @@ pub enum Ty {
 #[derive(Debug)]
 pub struct Context {
     pub configuration: Configuration,
-    next_node_id: usize,
 
     pub root_module: ModuleId,
     pub module_map: HashMap<PathBuf, ModuleId>,
@@ -72,7 +68,6 @@ impl Context {
 
         let mut ctx = Context {
             configuration,
-            next_node_id: 0,
             root_module: ModuleId(0),
             module_map: HashMap::new(),
             modules: Vec::new(),
@@ -86,12 +81,6 @@ impl Context {
 
         ctx.root_module = ctx.alloc_module(ctx.configuration.source_file.clone());
         ctx
-    }
-
-    pub fn next_node_id(&mut self) -> NodeId {
-        let id = self.next_node_id;
-        self.next_node_id += 1;
-        NodeId(id)
     }
 
     pub fn get_or_alloc_module(&mut self, source_path: PathBuf) -> ModuleId {
@@ -261,6 +250,19 @@ pub enum SymbolKind {
 }
 
 #[derive(Debug)]
+pub enum SymbolKindUnresolved {
+    Variable,
+    Function,
+    ProductType,
+}
+
+#[derive(Debug)]
+pub enum SymbolKindState {
+    Unresolved(SymbolKindUnresolved),
+    Resolved(SymbolKind),
+}
+
+#[derive(Debug)]
 pub enum SymbolOrigin {
     Ast(NodeId),
     Builtin,
@@ -274,7 +276,7 @@ pub struct SymbolData {
     pub owning_scope: ScopeId,
     pub origin: SymbolOrigin,
     pub is_pub: bool,
-    pub symbol_kind: SymbolKind,
+    pub symbol_kind: SymbolKindState,
 }
 
 impl SymbolData {
@@ -293,7 +295,7 @@ impl SymbolData {
             owning_scope,
             origin,
             is_pub,
-            symbol_kind: SymbolKind::Variable { ty, is_mut },
+            symbol_kind: SymbolKindState::Resolved(SymbolKind::Variable { ty, is_mut }),
         }
     }
 
@@ -311,7 +313,7 @@ impl SymbolData {
             owning_scope,
             origin,
             is_pub,
-            symbol_kind: SymbolKind::Function(signature),
+            symbol_kind: SymbolKindState::Resolved(SymbolKind::Function(signature)),
         }
     }
 
@@ -330,7 +332,7 @@ impl SymbolData {
             owning_scope,
             origin,
             is_pub,
-            symbol_kind: SymbolKind::ProductType { kind, fields },
+            symbol_kind: SymbolKindState::Resolved(SymbolKind::ProductType { kind, fields }),
         }
     }
 }
