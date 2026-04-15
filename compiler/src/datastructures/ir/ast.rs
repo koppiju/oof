@@ -19,7 +19,7 @@ impl NodeId {
 // LOCATION
 // --------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Copy, Clone)]
 pub struct Location {
     pub lo: usize,
     pub hi: usize,
@@ -121,7 +121,7 @@ pub struct ModuleAst {
 // ITEMS
 // --------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Copy, Clone)]
 pub enum ProductTypeKind {
     Struct,
     Class,

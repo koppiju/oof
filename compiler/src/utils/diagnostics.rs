@@ -11,6 +11,9 @@ pub enum ErrorKind {
     ExtraToken,
 
     InvalidModuleRoot,
+    UnresolvedPath,
+    PrivateSymbol,
+    SymbolAlreadyDeclared { existing_symbol_location: Location },
 }
 
 #[derive(Debug, Clone)]

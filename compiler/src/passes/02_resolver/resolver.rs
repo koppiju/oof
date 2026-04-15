@@ -1,0 +1,270 @@
+use crate::datastructures::context::context::{
+    Binding, Context, ModuleId, ModuleState, SymbolData, SymbolKind, SymbolKindState, SymbolOrigin,
+};
+use crate::datastructures::ir::ast::{Item, Located, Location, NodeId};
+use crate::passes::parser::module_path_to_file_path;
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
+
+pub fn build_context(ctx: &mut Context) {
+    // predeclare all items in all modules,
+    // such that they can be used in any order (including recursive uses)
+    //  -> no forward declaration necessary
+    predeclare_items(ctx);
+
+    // check whether all used items, i.e. items refered to in
+    // `use` items, do actually exist and resolve them to a symbol binding
+    resolve_aliases(ctx);
+
+    // resolve_items(ctx);
+    // resolve_bodies(ctx);
+}
+
+// -------------------------------------------------------------------------------------------------
+
+pub fn predeclare_items(ctx: &mut Context) {
+    let mut symbols = Vec::new();
+
+    for module in &mut ctx.modules {
+        let module_id = *ctx.module_map.get(&module.source_path).unwrap();
+        let owning_scope_id = module.root_scope;
+
+        if let ModuleState::Parsed(module_ast) = &mut module.state {
+            for item in &module_ast.items {
+                match &item.node {
+                    Item::Use {
+                        is_pub,
+                        module_path,
+                        symbol_path,
+                        alias,
+                    } => {
+                        symbols.push(SymbolData::new_predeclared_alias(
+                            alias
+                                .as_ref()
+                                .or_else(|| symbol_path.last())
+                                .or_else(|| module_path.last())
+                                .expect("use items always have a non-empty module path")
+                                .node
+                                .clone(),
+                            module_id,
+                            owning_scope_id,
+                            SymbolOrigin::Ast(item.node_id),
+                            is_pub.node,
+                            item.location,
+                        ));
+                    }
+                    Item::ProductType {
+                        kind,
+                        is_pub,
+                        name,
+                        fields: _,
+                    } => {
+                        symbols.push(SymbolData::new_predeclaration_product_type(
+                            name.node.clone(),
+                            module_id,
+                            owning_scope_id,
+                            SymbolOrigin::Ast(item.node_id),
+                            is_pub.node,
+                            *kind,
+                            name.location,
+                        ));
+                    }
+                    Item::GlobalVariable(var_def) => {
+                        symbols.push(SymbolData::new_predeclaration_variable(
+                            var_def.node.name.node.clone(),
+                            module_id,
+                            owning_scope_id,
+                            SymbolOrigin::Ast(item.node_id),
+                            var_def.node.is_pub,
+                            var_def.node.name.location,
+                        ));
+                    }
+                    Item::GlobalFunction(fn_def) => {
+                        symbols.push(SymbolData::new_predeclaration_function(
+                            fn_def.node.name.node.clone(),
+                            module_id,
+                            owning_scope_id,
+                            SymbolOrigin::Ast(item.node_id),
+                            fn_def.node.is_pub,
+                            fn_def.node.name.location,
+                        ));
+                    }
+                    Item::Extern(fn_defs) => {
+                        for fn_def in fn_defs {
+                            symbols.push(SymbolData::new_predeclaration_function(
+                                fn_def.node.name.node.clone(),
+                                module_id,
+                                owning_scope_id,
+                                SymbolOrigin::Ast(item.node_id),
+                                fn_def.node.is_pub,
+                                fn_def.node.name.location,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for symbol in symbols {
+        if let Err(err) = ctx.declare_symbol(symbol.clone()) {
+            let src_path = ctx.modules[symbol.owning_module.0].source_path.clone();
+            ctx.modules[symbol.owning_module.0]
+                .diagnostics
+                .push(Diagnostic {
+                    msg: format!("Symbol '{}' is already declared in this scope", symbol.name),
+                    loc: symbol.location,
+                    mod_path: src_path,
+                    kind: DiagnosticKind::Error(ErrorKind::SymbolAlreadyDeclared {
+                        existing_symbol_location: ctx.symbols[err.0].location,
+                    }),
+                });
+        }
+    }
+}
+
+// -------------------------------------------------------------------------------------------------
+
+pub fn resolve_aliases(ctx: &mut Context) {
+    for module_index in 0..ctx.modules.len() {
+        let module_id = ModuleId(module_index);
+        let use_items = collect_use_items(ctx, module_id);
+
+        for (use_node_id, module_path, symbol_path) in use_items {
+            match lookup_binding(ctx, module_id, &module_path, &symbol_path) {
+                Ok(binding) => {
+                    ctx.name_resolution_data
+                        .binding_of_use
+                        .insert(use_node_id, binding.clone());
+
+                    if let Some(alias_symbol_id) = ctx
+                        .name_resolution_data
+                        .declared_symbol_of
+                        .get(&use_node_id)
+                        .copied()
+                    {
+                        ctx.symbols[alias_symbol_id.0].symbol_kind =
+                            SymbolKindState::Declared(SymbolKind::Alias(binding));
+                    }
+                }
+                Err(diagnostic) => ctx.modules[module_index].diagnostics.push(diagnostic),
+            }
+        }
+    }
+}
+
+pub fn lookup_binding(
+    ctx: &Context,
+    importing_module_id: ModuleId,
+    module_path: &[Located<String>],
+    symbol_path: &[Located<String>],
+) -> Result<Binding, Diagnostic> {
+    let importing_module = &ctx.modules[importing_module_id.0];
+    let module_file_path =
+        module_path_to_file_path(module_path, &importing_module.source_path, ctx)?;
+    let target_module_id = ctx
+        .module_map
+        .get(&module_file_path)
+        .copied()
+        .ok_or_else(|| Diagnostic {
+            msg: format!(
+                "Module '{}' is not part of the parsed module tree",
+                module_file_path.display()
+            ),
+            loc: Location {
+                lo: module_path
+                    .first()
+                    .map(|segment| segment.location.lo)
+                    .unwrap_or(0),
+                hi: module_path
+                    .last()
+                    .map(|segment| segment.location.hi)
+                    .unwrap_or(0),
+            },
+            mod_path: importing_module.source_path.clone(),
+            kind: DiagnosticKind::Error(ErrorKind::UnresolvedPath),
+        })?;
+
+    if symbol_path.is_empty() {
+        return Ok(Binding::Module(target_module_id));
+    }
+
+    let mut binding = Binding::Module(target_module_id);
+    for segment in symbol_path {
+        binding = lookup_binding_segment(ctx, importing_module_id, binding, segment)?;
+    }
+
+    Ok(binding)
+}
+
+fn lookup_binding_segment(
+    ctx: &Context,
+    importing_module_id: ModuleId,
+    binding: Binding,
+    segment: &Located<String>,
+) -> Result<Binding, Diagnostic> {
+    let source_path = ctx.modules[importing_module_id.0].source_path.clone();
+    let module_id = match binding {
+        Binding::Module(module_id) => module_id,
+        Binding::Symbol(symbol_id) => match &ctx.symbols[symbol_id.0].symbol_kind {
+            SymbolKindState::Declared(SymbolKind::Alias(Binding::Module(module_id))) => *module_id,
+            _ => {
+                return Err(Diagnostic {
+                    msg: format!(
+                        "Cannot resolve path segment '{}' through symbol '{}'",
+                        segment.node, ctx.symbols[symbol_id.0].name
+                    ),
+                    loc: segment.location.clone(),
+                    mod_path: source_path,
+                    kind: DiagnosticKind::Error(ErrorKind::UnresolvedPath),
+                });
+            }
+        },
+    };
+
+    let root_scope_id = ctx.modules[module_id.0].root_scope;
+    let symbol_id = ctx
+        .lookup_symbol_in_scope(root_scope_id, &segment.node)
+        .ok_or_else(|| Diagnostic {
+            msg: format!(
+                "Symbol '{}' does not exist in module '{}'",
+                segment.node,
+                ctx.modules[module_id.0].source_path.display()
+            ),
+            loc: segment.location.clone(),
+            mod_path: source_path.clone(),
+            kind: DiagnosticKind::Error(ErrorKind::UnresolvedPath),
+        })?;
+
+    let symbol = &ctx.symbols[symbol_id.0];
+    if symbol.owning_module != importing_module_id && !symbol.is_pub {
+        return Err(Diagnostic {
+            msg: format!("Use of private symbol '{}'", segment.node),
+            loc: segment.location.clone(),
+            mod_path: source_path,
+            kind: DiagnosticKind::Error(ErrorKind::PrivateSymbol),
+        });
+    }
+
+    Ok(Binding::Symbol(symbol_id))
+}
+
+fn collect_use_items(
+    ctx: &Context,
+    module_id: ModuleId,
+) -> Vec<(NodeId, Vec<Located<String>>, Vec<Located<String>>)> {
+    match &ctx.modules[module_id.0].state {
+        ModuleState::Parsed(module_ast) => module_ast
+            .items
+            .iter()
+            .filter_map(|item| match &item.node {
+                Item::Use {
+                    module_path,
+                    symbol_path,
+                    ..
+                } => Some((item.node_id, module_path.clone(), symbol_path.clone())),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}

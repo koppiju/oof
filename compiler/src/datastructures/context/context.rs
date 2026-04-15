@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::datastructures::ir::ast::{ModuleAst, NodeId, PrimitiveDatatype};
+use crate::datastructures::ir::ast::{
+    Location, ModuleAst, NodeId, PrimitiveDatatype, ProductTypeKind,
+};
 use crate::utils::configuration::Configuration;
 use crate::utils::diagnostics::Diagnostic;
 
@@ -114,10 +116,45 @@ impl Context {
         scope_id
     }
 
-    pub fn alloc_symbol(&mut self, symbol: SymbolData) -> SymbolId {
+    pub fn declare_symbol(&mut self, symbol: SymbolData) -> Result<SymbolId, SymbolId> {
+        let owning_scope = symbol.owning_scope;
+        let name = symbol.name.clone();
+
+        if let Some(existing_symbol) = self.scopes[owning_scope.0].symbol_bindings.get(&name) {
+            return Err(*existing_symbol);
+        }
+
         let symbol_id = SymbolId(self.symbols.len());
+        if let SymbolOrigin::Ast(node_id) = &symbol.origin {
+            self.name_resolution_data
+                .declared_symbol_of
+                .insert(*node_id, symbol_id);
+        }
+
+        self.scopes[owning_scope.0]
+            .symbol_bindings
+            .insert(name, symbol_id);
         self.symbols.push(symbol);
-        symbol_id
+
+        Ok(symbol_id)
+    }
+
+    pub fn lookup_symbol_in_scope(&self, scope_id: ScopeId, name: &str) -> Option<SymbolId> {
+        self.scopes[scope_id.0].symbol_bindings.get(name).copied()
+    }
+
+    pub fn lookup_symbol_visible_from_scope(
+        &self,
+        mut scope_id: ScopeId,
+        name: &str,
+    ) -> Option<SymbolId> {
+        loop {
+            if let Some(symbol_id) = self.lookup_symbol_in_scope(scope_id, name) {
+                return Some(symbol_id);
+            }
+
+            scope_id = self.scopes[scope_id.0].parent?;
+        }
     }
 
     pub fn get_or_alloc_type(&mut self, ty: Ty) -> TypeId {
@@ -134,6 +171,11 @@ impl Context {
 // --------------------------------------------------------
 // DATA
 // --------------------------------------------------------
+
+#[derive(Debug)]
+pub enum DeclareSymbolError {
+    DuplicateSymbol { existing_symbol: SymbolId },
+}
 
 // NOTE: this is a temporary placeholder until cdf is defined.
 #[derive(Debug, Clone)]
@@ -197,7 +239,7 @@ impl ScopeData {
 
 // --------------------------------------------------------
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FunctionSignature {
     pub parameters: Vec<TypeId>,
     pub return_type: TypeId,
@@ -214,7 +256,7 @@ impl FunctionSignature {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FieldData {
     pub name: String,
     pub dtype: TypeId,
@@ -231,12 +273,7 @@ impl FieldData {
     }
 }
 
-#[derive(Debug)]
-pub enum ProductTypeKind {
-    Struct,
-    Class,
-}
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum SymbolKind {
     Variable {
         ty: TypeId,
@@ -247,29 +284,31 @@ pub enum SymbolKind {
         kind: ProductTypeKind,
         fields: Vec<FieldData>,
     },
+    Alias(Binding),
 }
 
-#[derive(Debug)]
-pub enum SymbolKindUnresolved {
+#[derive(Debug, Clone)]
+pub enum PredeclaredSymbolKind {
     Variable,
     Function,
-    ProductType,
+    ProductType(ProductTypeKind),
+    Alias,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum SymbolKindState {
-    Unresolved(SymbolKindUnresolved),
-    Resolved(SymbolKind),
+    Predeclared(PredeclaredSymbolKind),
+    Declared(SymbolKind),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum SymbolOrigin {
     Ast(NodeId),
     Builtin,
     Synthesized,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SymbolData {
     pub name: String,
     pub owning_module: ModuleId,
@@ -277,6 +316,7 @@ pub struct SymbolData {
     pub origin: SymbolOrigin,
     pub is_pub: bool,
     pub symbol_kind: SymbolKindState,
+    pub location: Location,
 }
 
 impl SymbolData {
@@ -288,6 +328,7 @@ impl SymbolData {
         is_pub: bool,
         ty: TypeId,
         is_mut: bool,
+        location: Location,
     ) -> Self {
         SymbolData {
             name,
@@ -295,7 +336,27 @@ impl SymbolData {
             owning_scope,
             origin,
             is_pub,
-            symbol_kind: SymbolKindState::Resolved(SymbolKind::Variable { ty, is_mut }),
+            symbol_kind: SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }),
+            location,
+        }
+    }
+
+    pub fn new_predeclaration_variable(
+        name: String,
+        owning_module: ModuleId,
+        owning_scope: ScopeId,
+        origin: SymbolOrigin,
+        is_pub: bool,
+        location: Location,
+    ) -> Self {
+        SymbolData {
+            name,
+            owning_module,
+            owning_scope,
+            origin,
+            is_pub,
+            symbol_kind: SymbolKindState::Predeclared(PredeclaredSymbolKind::Variable),
+            location,
         }
     }
 
@@ -306,6 +367,7 @@ impl SymbolData {
         origin: SymbolOrigin,
         is_pub: bool,
         signature: FunctionSignature,
+        location: Location,
     ) -> Self {
         SymbolData {
             name,
@@ -313,7 +375,27 @@ impl SymbolData {
             owning_scope,
             origin,
             is_pub,
-            symbol_kind: SymbolKindState::Resolved(SymbolKind::Function(signature)),
+            symbol_kind: SymbolKindState::Declared(SymbolKind::Function(signature)),
+            location,
+        }
+    }
+
+    pub fn new_predeclaration_function(
+        name: String,
+        owning_module: ModuleId,
+        owning_scope: ScopeId,
+        origin: SymbolOrigin,
+        is_pub: bool,
+        location: Location,
+    ) -> Self {
+        SymbolData {
+            name,
+            owning_module,
+            owning_scope,
+            origin,
+            is_pub,
+            symbol_kind: SymbolKindState::Predeclared(PredeclaredSymbolKind::Function),
+            location,
         }
     }
 
@@ -325,6 +407,7 @@ impl SymbolData {
         is_pub: bool,
         kind: ProductTypeKind,
         fields: Vec<FieldData>,
+        location: Location,
     ) -> Self {
         SymbolData {
             name,
@@ -332,14 +415,54 @@ impl SymbolData {
             owning_scope,
             origin,
             is_pub,
-            symbol_kind: SymbolKindState::Resolved(SymbolKind::ProductType { kind, fields }),
+            symbol_kind: SymbolKindState::Declared(SymbolKind::ProductType { kind, fields }),
+            location,
+        }
+    }
+
+    pub fn new_predeclaration_product_type(
+        name: String,
+        owning_module: ModuleId,
+        owning_scope: ScopeId,
+        origin: SymbolOrigin,
+        is_pub: bool,
+        kind: ProductTypeKind,
+        location: Location,
+    ) -> Self {
+        SymbolData {
+            name,
+            owning_module,
+            owning_scope,
+            origin,
+            is_pub,
+            symbol_kind: SymbolKindState::Predeclared(PredeclaredSymbolKind::ProductType(kind)),
+            location,
+        }
+    }
+
+    pub fn new_predeclared_alias(
+        name: String,
+        owning_module: ModuleId,
+        owning_scope: ScopeId,
+        origin: SymbolOrigin,
+        is_pub: bool,
+        location: Location,
+    ) -> Self {
+        SymbolData {
+            name,
+            owning_module,
+            owning_scope,
+            origin,
+            is_pub,
+            symbol_kind: SymbolKindState::Predeclared(PredeclaredSymbolKind::Alias),
+            location,
         }
     }
 }
 
 // --------------------------------------------------------
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Binding {
     Symbol(SymbolId),
     Module(ModuleId),
