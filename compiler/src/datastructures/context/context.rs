@@ -24,57 +24,6 @@ pub struct SymbolId(pub usize);
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct TypeId(pub usize);
 
-#[derive(Debug)]
-pub struct IdGenerator {
-    next_node_id: usize,
-    next_module_id: usize,
-    next_scope_id: usize,
-    next_symbol_id: usize,
-    next_type_id: usize,
-}
-
-impl IdGenerator {
-    pub fn new() -> Self {
-        IdGenerator {
-            next_node_id: 0,
-            next_module_id: 0,
-            next_scope_id: 0,
-            next_symbol_id: 0,
-            next_type_id: 0,
-        }
-    }
-
-    pub fn next_node_id(&mut self) -> NodeId {
-        let id = self.next_node_id;
-        self.next_node_id += 1;
-        NodeId(id)
-    }
-
-    pub fn next_module_id(&mut self) -> ModuleId {
-        let id = self.next_module_id;
-        self.next_module_id += 1;
-        ModuleId(id)
-    }
-
-    pub fn next_scope_id(&mut self) -> ScopeId {
-        let id = self.next_scope_id;
-        self.next_scope_id += 1;
-        ScopeId(id)
-    }
-
-    pub fn next_symbol_id(&mut self) -> SymbolId {
-        let id = self.next_symbol_id;
-        self.next_symbol_id += 1;
-        SymbolId(id)
-    }
-
-    pub fn next_type_id(&mut self) -> TypeId {
-        let id = self.next_type_id;
-        self.next_type_id += 1;
-        TypeId(id)
-    }
-}
-
 // --------------------------------------------------------
 // SEMANTIC TYPES
 // --------------------------------------------------------
@@ -100,7 +49,7 @@ pub enum Ty {
 #[derive(Debug)]
 pub struct Context {
     pub configuration: Configuration,
-    pub id_generator: IdGenerator,
+    next_node_id: usize,
 
     pub root_module: ModuleId,
     pub module_map: HashMap<PathBuf, ModuleId>,
@@ -116,30 +65,81 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn new(configuration: Configuration) -> Self {
-        let mut id_generator = IdGenerator::new();
-        let root_module_id = id_generator.next_module_id();
-        let root_scope_id = id_generator.next_scope_id();
+    pub fn new(mut configuration: Configuration) -> Self {
+        if let Ok(source_file) = std::fs::canonicalize(&configuration.source_file) {
+            configuration.source_file = source_file;
+        }
 
-        let mut module_map = HashMap::new();
-        module_map.insert(configuration.source_file.clone(), root_module_id);
-
-        let root_module_data = ModuleData::new(configuration.source_file.clone(), root_scope_id);
-        let root_scope_data = ScopeData::new(root_module_id, None, ScopeKind::ModuleRoot);
-
-        Context {
+        let mut ctx = Context {
             configuration,
-            id_generator,
-            root_module: root_module_id,
-            module_map,
-            modules: vec![root_module_data],
+            next_node_id: 0,
+            root_module: ModuleId(0),
+            module_map: HashMap::new(),
+            modules: Vec::new(),
             symbols: Vec::new(),
-            scopes: vec![root_scope_data],
+            scopes: Vec::new(),
             name_resolution_data: NameResolutionData::new(),
             types: Vec::new(),
             type_ids: HashMap::new(),
             type_of: HashMap::new(),
+        };
+
+        ctx.root_module = ctx.alloc_module(ctx.configuration.source_file.clone());
+        ctx
+    }
+
+    pub fn next_node_id(&mut self) -> NodeId {
+        let id = self.next_node_id;
+        self.next_node_id += 1;
+        NodeId(id)
+    }
+
+    pub fn get_or_alloc_module(&mut self, source_path: PathBuf) -> ModuleId {
+        if let Some(module_id) = self.module_map.get(&source_path) {
+            *module_id
+        } else {
+            self.alloc_module(source_path)
         }
+    }
+
+    pub fn alloc_module(&mut self, source_path: PathBuf) -> ModuleId {
+        let module_id = ModuleId(self.modules.len());
+        let root_scope_id = self.alloc_scope(module_id, None, ScopeKind::ModuleRoot);
+
+        self.module_map.insert(source_path.clone(), module_id);
+        self.modules
+            .push(ModuleData::new(source_path, root_scope_id));
+
+        module_id
+    }
+
+    pub fn alloc_scope(
+        &mut self,
+        owning_module: ModuleId,
+        parent: Option<ScopeId>,
+        kind: ScopeKind,
+    ) -> ScopeId {
+        let scope_id = ScopeId(self.scopes.len());
+        self.scopes
+            .push(ScopeData::new(owning_module, parent, kind));
+        scope_id
+    }
+
+    pub fn alloc_symbol(&mut self, symbol: SymbolData) -> SymbolId {
+        let symbol_id = SymbolId(self.symbols.len());
+        self.symbols.push(symbol);
+        symbol_id
+    }
+
+    pub fn get_or_alloc_type(&mut self, ty: Ty) -> TypeId {
+        if let Some(type_id) = self.type_ids.get(&ty) {
+            return *type_id;
+        }
+
+        let type_id = TypeId(self.types.len());
+        self.types.push(ty.clone());
+        self.type_ids.insert(ty, type_id);
+        type_id
     }
 }
 // --------------------------------------------------------
@@ -153,7 +153,7 @@ pub struct ModuleCfg {}
 #[derive(Debug, Clone)]
 pub enum ModuleState {
     InResolution,
-    Error,
+    Erroneous,
     Parsed(ModuleAst),
     Resolved(ModuleAst, ModuleCfg),
 }

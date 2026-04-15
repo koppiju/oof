@@ -1,94 +1,75 @@
-use crate::datastructures::context::context::{
-    Context, ModuleData, ModuleState, ScopeData, ScopeKind,
-};
-use crate::datastructures::ir::ast::Item;
-use crate::datastructures::ir::ast::{Located, Location, ModuleAst};
+use crate::datastructures::context::context::{Context, ModuleId, ModuleState};
+use crate::datastructures::ir::ast::{Item, Located, Location, ModuleAst};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 
 use lalrpop_util::{ParseError, lalrpop_mod};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 lalrpop_mod!(pub grammer, "/passes/01_parser/grammer.rs");
 
 pub mod type_expr_to_type;
 
 pub fn parse_module_tree(ctx: &mut Context) {
     // parse root module & all modules used by it recursively
-    match parse_module(&ctx.configuration.source_file.clone()) {
+    parse_module_tree_recursively(ctx, ctx.root_module);
+}
+
+pub fn parse_module_tree_recursively(ctx: &mut Context, module_id: ModuleId) {
+    if !matches!(ctx.modules[module_id.0].state, ModuleState::InResolution) {
+        return;
+    }
+
+    // parse module ast
+    let source_path = ctx.modules[module_id.0].source_path.clone();
+    match parse_module(&source_path) {
         Ok(ast) => {
-            ctx.modules[ctx.root_module.0].state = ModuleState::Parsed(ast);
+            ctx.modules[module_id.0].state = ModuleState::Parsed(ast);
 
             // find used modules and parse them recursively
-            let used_modules = find_used_modules(&ctx.modules[ctx.root_module.0].clone(), ctx);
+            let used_modules = find_used_modules(module_id, ctx);
             for used_module in used_modules {
-                parse_module_tree_recursively(ctx, used_module);
+                let used_module_id = ctx.get_or_alloc_module(used_module);
+                parse_module_tree_recursively(ctx, used_module_id);
             }
         }
         Err(diagnostic) => {
-            ctx.modules[ctx.root_module.0].state = ModuleState::Error;
-            ctx.modules[ctx.root_module.0].diagnostics.push(diagnostic);
+            ctx.modules[module_id.0].state = ModuleState::Erroneous;
+            ctx.modules[module_id.0].diagnostics.push(diagnostic);
         }
     }
 }
 
-pub fn parse_module_tree_recursively(ctx: &mut Context, source_path: PathBuf) {
-    if !ctx.module_map.contains_key(&source_path) {
-        let module_id = ctx.id_generator.next_module_id();
-        let root_scope_id = ctx.id_generator.next_scope_id();
-        ctx.module_map.insert(source_path.clone(), module_id);
-
-        assert!(ctx.modules.len() == module_id.0);
-        assert!(ctx.scopes.len() == root_scope_id.0);
-        ctx.scopes
-            .push(ScopeData::new(module_id, None, ScopeKind::ModuleRoot));
-        ctx.modules
-            .push(ModuleData::new(source_path.clone(), root_scope_id));
-
-        // parse module ast
-        match parse_module(&source_path) {
-            Ok(ast) => {
-                ctx.modules[module_id.0].state = ModuleState::Parsed(ast);
-
-                // find used modules and parse them recursively
-                let used_modules = find_used_modules(&ctx.modules[module_id.0].clone(), ctx);
-                for used_module in used_modules {
-                    parse_module_tree_recursively(ctx, used_module);
-                }
-            }
-            Err(diagnostic) => {
-                ctx.modules[module_id.0].state = ModuleState::Error;
-                ctx.modules[module_id.0].diagnostics.push(diagnostic);
-            }
-        }
-    }
-}
-
-pub fn find_used_modules(module_data: &ModuleData, ctx: &mut Context) -> Vec<PathBuf> {
+pub fn find_used_modules(module_id: ModuleId, ctx: &mut Context) -> Vec<PathBuf> {
     let mut used_modules = Vec::new();
+    let source_path = ctx.modules[module_id.0].source_path.clone();
 
-    match &module_data.state {
+    let module_paths: Vec<_> = match &ctx.modules[module_id.0].state {
         ModuleState::InResolution => return used_modules,
-        ModuleState::Parsed(module_ast) => {
-            for item in &module_ast.items {
-                if let Item::Use { module_path, .. } = &item.node {
-                    match module_path_to_file_path(module_path, &module_data.source_path, ctx) {
-                        Ok(path) => used_modules.push(path),
-                        Err(diagnostic) => {
-                            ctx.modules[ctx.root_module.0].diagnostics.push(diagnostic)
-                        }
-                    }
-                }
-            }
+        ModuleState::Erroneous => return used_modules,
+        ModuleState::Parsed(module_ast) => module_ast
+            .items
+            .iter()
+            .filter_map(|item| match &item.node {
+                Item::Use { module_path, .. } => Some(module_path.clone()),
+                _ => None,
+            })
+            .collect(),
+        ModuleState::Resolved(_, _) => panic!("Invalid module state"),
+    };
+
+    for module_path in module_paths {
+        match module_path_to_file_path(&module_path, &source_path, ctx) {
+            Ok(path) => used_modules.push(path),
+            Err(diagnostic) => ctx.modules[module_id.0].diagnostics.push(diagnostic),
         }
-        _ => panic!("Invalid module state"),
     }
 
     used_modules
 }
 
 pub fn module_path_to_file_path(
-    module_path: &Vec<Located<String>>,
-    source_path: &PathBuf,
+    module_path: &[Located<String>],
+    source_path: &Path,
     ctx: &Context,
 ) -> Result<PathBuf, Diagnostic> {
     let mut path = match module_path.first() {
@@ -111,7 +92,7 @@ pub fn module_path_to_file_path(
                     module_path.first().unwrap().node
                 ),
                 loc: Location { lo: 0, hi: 0 },
-                mod_path: source_path.clone(),
+                mod_path: source_path.to_path_buf(),
                 kind: DiagnosticKind::Error(ErrorKind::InvalidModuleRoot),
             });
         }
@@ -122,17 +103,17 @@ pub fn module_path_to_file_path(
     }
 
     path.set_extension("moof");
-    Ok(fs::canonicalize(path).unwrap())
+    Ok(fs::canonicalize(&path).unwrap_or(path))
 }
 
-pub fn parse_module(source_path: &PathBuf) -> Result<ModuleAst, Diagnostic> {
-    let source_file_bytes: String = match fs::read_to_string(source_path.clone()) {
+pub fn parse_module(source_path: &Path) -> Result<ModuleAst, Diagnostic> {
+    let source_file_bytes: String = match fs::read_to_string(source_path) {
         Ok(o) => o,
         Err(e) => {
             return Err(Diagnostic {
                 msg: e.to_string(),
                 loc: Location { lo: 0, hi: 0 },
-                mod_path: source_path.clone(),
+                mod_path: source_path.to_path_buf(),
                 kind: DiagnosticKind::Error(ErrorKind::FileDoesNotExist),
             });
         }
@@ -140,7 +121,7 @@ pub fn parse_module(source_path: &PathBuf) -> Result<ModuleAst, Diagnostic> {
 
     match grammer::ModuleParser::new().parse(&source_file_bytes) {
         Ok(items) => Ok(ModuleAst { items }),
-        Err(e) => Err(parse_error_to_diagnostic(e, source_path.clone())),
+        Err(e) => Err(parse_error_to_diagnostic(e, source_path.to_path_buf())),
     }
 }
 

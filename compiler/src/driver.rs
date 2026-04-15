@@ -1,5 +1,4 @@
 use crate::datastructures::context::context::Context;
-use crate::datastructures::context::name_path::NamePath;
 use crate::passes::parser;
 use crate::utils::configuration::Configuration;
 
