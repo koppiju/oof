@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::datastructures::ir::ast::{Location};
+use crate::datastructures::ir::ast::Location;
 
 #[derive(Debug, Clone)]
 pub enum ErrorKind {
@@ -16,13 +16,13 @@ pub enum ErrorKind {
 #[derive(Debug, Clone)]
 pub enum WarningKind {
     UnusedVariable,
-    UnusedFunction
+    UnusedFunction,
 }
 
 #[derive(Debug, Clone)]
 pub enum DiagnosticKind {
     Error(ErrorKind),
-    Warning(WarningKind)
+    Warning(WarningKind),
 }
 
 #[derive(Debug, Clone)]

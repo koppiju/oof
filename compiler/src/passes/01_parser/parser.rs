@@ -1,17 +1,18 @@
-use crate::datastructures::ir::ast::{Location, Located, ModuleAst};
-use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
+use crate::datastructures::context::context::{
+    Context, ModuleData, ModuleState, ScopeData, ScopeKind,
+};
 use crate::datastructures::ir::ast::Item;
-use crate::datastructures::context::context::{ Context, ModuleState, ModuleData, ScopeData, ScopeKind };
+use crate::datastructures::ir::ast::{Located, Location, ModuleAst};
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 
+use lalrpop_util::{ParseError, lalrpop_mod};
 use std::fs;
 use std::path::PathBuf;
-use lalrpop_util::{lalrpop_mod, ParseError};
 lalrpop_mod!(pub grammer, "/passes/01_parser/grammer.rs");
 
 pub mod type_expr_to_type;
 
 pub fn parse_module_tree(ctx: &mut Context) {
-    
     // parse root module & all modules used by it recursively
     match parse_module(&ctx.configuration.source_file.clone()) {
         Ok(ast) => {
@@ -32,21 +33,22 @@ pub fn parse_module_tree(ctx: &mut Context) {
 
 pub fn parse_module_tree_recursively(ctx: &mut Context, source_path: PathBuf) {
     if !ctx.module_map.contains_key(&source_path) {
-        
         let module_id = ctx.id_generator.next_module_id();
         let root_scope_id = ctx.id_generator.next_scope_id();
         ctx.module_map.insert(source_path.clone(), module_id);
 
         assert!(ctx.modules.len() == module_id.0);
         assert!(ctx.scopes.len() == root_scope_id.0);
-        ctx.scopes.push(ScopeData::new(module_id, None, ScopeKind::ModuleRoot));
-        ctx.modules.push(ModuleData::new(source_path.clone(), root_scope_id));
+        ctx.scopes
+            .push(ScopeData::new(module_id, None, ScopeKind::ModuleRoot));
+        ctx.modules
+            .push(ModuleData::new(source_path.clone(), root_scope_id));
 
         // parse module ast
         match parse_module(&source_path) {
             Ok(ast) => {
                 ctx.modules[module_id.0].state = ModuleState::Parsed(ast);
-                
+
                 // find used modules and parse them recursively
                 let used_modules = find_used_modules(&ctx.modules[module_id.0].clone(), ctx);
                 for used_module in used_modules {
@@ -71,11 +73,13 @@ pub fn find_used_modules(module_data: &ModuleData, ctx: &mut Context) -> Vec<Pat
                 if let Item::Use { module_path, .. } = &item.node {
                     match module_path_to_file_path(module_path, &module_data.source_path, ctx) {
                         Ok(path) => used_modules.push(path),
-                        Err(diagnostic) => ctx.modules[ctx.root_module.0].diagnostics.push(diagnostic),
+                        Err(diagnostic) => {
+                            ctx.modules[ctx.root_module.0].diagnostics.push(diagnostic)
+                        }
                     }
                 }
             }
-        },
+        }
         _ => panic!("Invalid module state"),
     }
 
@@ -83,32 +87,35 @@ pub fn find_used_modules(module_data: &ModuleData, ctx: &mut Context) -> Vec<Pat
 }
 
 pub fn module_path_to_file_path(
-    module_path: &Vec<Located<String>>, 
+    module_path: &Vec<Located<String>>,
     source_path: &PathBuf,
-    ctx: &Context
+    ctx: &Context,
 ) -> Result<PathBuf, Diagnostic> {
-
     let mut path = match module_path.first() {
         Some(first_segment) if first_segment.node == "std" => {
             panic!("Standard library support is not implemented yet")
-        },
+        }
         Some(first_segment) if first_segment.node == "dep" => {
             panic!("Dependency support is not implemented yet")
-        },
+        }
         Some(first_segment) if first_segment.node == "src" => {
             PathBuf::from(&ctx.configuration.source_file.parent().unwrap())
-        },
+        }
         Some(first_segment) if first_segment.node == "." => {
             source_path.parent().unwrap().to_path_buf()
-        },
-        _ => return Err(Diagnostic{
-            msg: format!("Invalid module path root: {}. Expected 'std', 'dep', 'src', or '.'", module_path.first().unwrap().node),
-            loc: Location { lo: 0, hi: 0 },
-            mod_path: source_path.clone(),
-            kind: DiagnosticKind::Error(ErrorKind::InvalidModuleRoot),
-        })
+        }
+        _ => {
+            return Err(Diagnostic {
+                msg: format!(
+                    "Invalid module path root: {}. Expected 'std', 'dep', 'src', or '.'",
+                    module_path.first().unwrap().node
+                ),
+                loc: Location { lo: 0, hi: 0 },
+                mod_path: source_path.clone(),
+                kind: DiagnosticKind::Error(ErrorKind::InvalidModuleRoot),
+            });
+        }
     };
-
 
     for element in &module_path[1..] {
         path.push(&element.node);
@@ -122,20 +129,18 @@ pub fn parse_module(source_path: &PathBuf) -> Result<ModuleAst, Diagnostic> {
     let source_file_bytes: String = match fs::read_to_string(source_path.clone()) {
         Ok(o) => o,
         Err(e) => {
-            return Err(Diagnostic{
+            return Err(Diagnostic {
                 msg: e.to_string(),
                 loc: Location { lo: 0, hi: 0 },
                 mod_path: source_path.clone(),
                 kind: DiagnosticKind::Error(ErrorKind::FileDoesNotExist),
-            })
+            });
         }
     };
 
     match grammer::ModuleParser::new().parse(&source_file_bytes) {
-        Ok(items) => Ok(ModuleAst{ items }),
-        Err(e) => Err(
-            parse_error_to_diagnostic(e, source_path.clone())
-        ),
+        Ok(items) => Ok(ModuleAst { items }),
+        Err(e) => Err(parse_error_to_diagnostic(e, source_path.clone())),
     }
 }
 
@@ -150,7 +155,7 @@ fn parse_error_to_diagnostic<T, E: ToString>(
                 lo: location,
                 hi: location,
             },
-            ErrorKind::InvalidToken
+            ErrorKind::InvalidToken,
         ),
         ParseError::UnrecognizedEof { location, expected } => (
             format!(
@@ -161,22 +166,29 @@ fn parse_error_to_diagnostic<T, E: ToString>(
                 lo: location,
                 hi: location,
             },
-            ErrorKind::UnrecognizedEof
+            ErrorKind::UnrecognizedEof,
         ),
         ParseError::UnrecognizedToken {
             token: (lo, _, hi),
             expected,
         } => (
-            format!("unexpected token at {}..{} expected one of {:?}", lo, hi, expected),
+            format!(
+                "unexpected token at {}..{} expected one of {:?}",
+                lo, hi, expected
+            ),
             Location { lo, hi },
-            ErrorKind::UnrecognizedToken
+            ErrorKind::UnrecognizedToken,
         ),
         ParseError::ExtraToken { token: (lo, _, hi) } => (
             format!("extra token at {}..{}", lo, hi),
             Location { lo, hi },
-            ErrorKind::ExtraToken
+            ErrorKind::ExtraToken,
         ),
-        ParseError::User { error } => (error.to_string(), Location { lo: 0, hi: 0 }, ErrorKind::InvalidToken),
+        ParseError::User { error } => (
+            error.to_string(),
+            Location { lo: 0, hi: 0 },
+            ErrorKind::InvalidToken,
+        ),
     };
 
     Diagnostic {

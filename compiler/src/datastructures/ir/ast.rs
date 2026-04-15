@@ -18,7 +18,10 @@ pub struct Located<T> {
 
 impl<T> Located<T> {
     pub fn new(lo: usize, hi: usize, node: T) -> Self {
-        Located { node, location: Location { lo, hi } }
+        Located {
+            node,
+            location: Location { lo, hi },
+        }
     }
 }
 
@@ -47,19 +50,19 @@ pub enum CompositeDatatype {
         element_type: LocatedDatatype,
         size: usize,
     },
-    Pointer ( LocatedDatatype ),
-    Reference ( LocatedDatatype ),
-    RawPointer ( LocatedDatatype ),
-    Vector ( LocatedDatatype ),
-    Slice ( LocatedDatatype ),
-    Option ( LocatedDatatype )
+    Pointer(LocatedDatatype),
+    Reference(LocatedDatatype),
+    RawPointer(LocatedDatatype),
+    Vector(LocatedDatatype),
+    Slice(LocatedDatatype),
+    Option(LocatedDatatype),
 }
 
 #[derive(Debug, Clone)]
 pub enum Datatype {
-    Primitive ( Located<PrimitiveDatatype> ),
-    Composite ( Located<CompositeDatatype> ),
-    Custom ( Located<String> ),
+    Primitive(Located<PrimitiveDatatype>),
+    Composite(Located<CompositeDatatype>),
+    Custom(Located<String>),
 }
 
 pub type LocatedDatatype = Located<Box<Datatype>>;
@@ -94,7 +97,7 @@ pub struct FunctionDefinition {
 
 #[derive(Debug, Clone)]
 pub struct ModuleAst {
-    pub items: Vec<Located<Item>>
+    pub items: Vec<Located<Item>>,
 }
 
 // --------------------------------------------------------
@@ -121,9 +124,9 @@ pub enum Item {
         name: Located<String>,
         fields: Vec<Located<VariableDefinition>>,
     },
-    GlobalVariable ( Located<VariableDefinition> ),
-    GlobalFunction ( Located<FunctionDefinition> ),
-    Extern ( Vec<Located<FunctionDefinition>> ),
+    GlobalVariable(Located<VariableDefinition>),
+    GlobalFunction(Located<FunctionDefinition>),
+    Extern(Vec<Located<FunctionDefinition>>),
 }
 
 pub type LocatedItem = Located<Box<Item>>;
@@ -149,26 +152,26 @@ pub enum Literal {
 
 #[derive(Debug, Clone)]
 pub enum Expression {
-    Literal ( Literal ),
-    Identifier ( String ),
-    Unsafe ( LocatedExpression ),
-    List ( Vec<LocatedExpression> ),
+    Literal(Literal),
+    Identifier(String),
+    Unsafe(LocatedExpression),
+    List(Vec<LocatedExpression>),
     ListInitializer {
         init_elem: LocatedExpression,
         n_elements: usize,
     },
-    Block ( Vec<LocatedExpression> ),
+    Block(Vec<LocatedExpression>),
     Unary {
         operator: LocatedOperator,
         operand: LocatedExpression,
     },
     Binary {
-        left: LocatedExpression, 
-        operator: LocatedOperator, 
-        right: LocatedExpression
+        left: LocatedExpression,
+        operator: LocatedOperator,
+        right: LocatedExpression,
     },
-    Let ( VariableDefinition ),
-    LocalVariable ( VariableDefinition ),
+    Let(VariableDefinition),
+    LocalVariable(VariableDefinition),
     Conditional {
         conditional_branches: Vec<Located<Conditional>>,
         else_branch: Option<LocatedExpression>,
@@ -177,7 +180,7 @@ pub enum Expression {
         condition: LocatedExpression,
         body: LocatedExpression,
     },
-    Return ( Option<LocatedExpression> ),
+    Return(Option<LocatedExpression>),
 }
 
 pub type LocatedExpression = Located<Box<Expression>>;
@@ -190,9 +193,9 @@ pub type LocatedExpression = Located<Box<Expression>>;
 pub enum Operator {
     NamespaceResolution,
 
-    Call( Vec<LocatedExpression> ),
-    Subscript( LocatedExpression ),
-    MemberAccess( Located<String>),
+    Call(Vec<LocatedExpression>),
+    Subscript(LocatedExpression),
+    MemberAccess(Located<String>),
 
     Deref,
     AddressOf,

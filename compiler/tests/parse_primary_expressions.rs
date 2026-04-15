@@ -1,5 +1,5 @@
-use mini_oof_compiler::passes::parser::grammer;
 use mini_oof_compiler::datastructures::ir::ast::*;
+use mini_oof_compiler::passes::parser::grammer;
 
 // --------------------------------------------------------
 // LITERALS
@@ -12,9 +12,9 @@ fn parse_primary_literal_bool_true() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Bool( value) ) => {
+        Expression::Literal(Literal::Bool(value)) => {
             assert_eq!(value, true);
-        },
+        }
         _ => panic!("expected boolean literal"),
     }
 }
@@ -26,9 +26,9 @@ fn parse_primary_literal_bool_false() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Bool( value) ) => {
+        Expression::Literal(Literal::Bool(value)) => {
             assert_eq!(value, false);
-        },
+        }
         _ => panic!("expected boolean literal"),
     }
 }
@@ -40,9 +40,9 @@ fn parse_primary_literal_char_letter() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Char( value) ) => {
+        Expression::Literal(Literal::Char(value)) => {
             assert_eq!(value, 'a');
-        },
+        }
         _ => panic!("expected character literal"),
     }
 }
@@ -54,9 +54,9 @@ fn parse_primary_literal_char_num() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Char( value) ) => {
+        Expression::Literal(Literal::Char(value)) => {
             assert_eq!(value, '4');
-        },
+        }
         _ => panic!("expected character literal"),
     }
 }
@@ -68,9 +68,9 @@ fn parse_primary_literal_char_newline() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Char( value) ) => {
+        Expression::Literal(Literal::Char(value)) => {
             assert_eq!(value, '\n');
-        },
+        }
         _ => panic!("expected character literal"),
     }
 }
@@ -82,9 +82,9 @@ fn parse_primary_literal_char_nul() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Char( value) ) => {
+        Expression::Literal(Literal::Char(value)) => {
             assert_eq!(value, '\0');
-        },
+        }
         _ => panic!("expected character literal"),
     }
 }
@@ -96,9 +96,9 @@ fn parse_primary_literal_uint_small() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Int( value) ) => {
+        Expression::Literal(Literal::Int(value)) => {
             assert_eq!(value, 42);
-        },
+        }
         _ => panic!("expected integer literal"),
     }
 }
@@ -110,9 +110,9 @@ fn parse_primary_literal_uint_large() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Int( value) ) => {
+        Expression::Literal(Literal::Int(value)) => {
             assert_eq!(value, 170_141_183_460_469_231_731_687_303_715_884_105_723);
-        },
+        }
         _ => panic!("expected integer literal"),
     }
 }
@@ -124,9 +124,9 @@ fn parse_primary_literal_float() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Float( value) ) => {
+        Expression::Literal(Literal::Float(value)) => {
             assert_eq!(value, 3.1415);
-        },
+        }
         _ => panic!("expected float literal"),
     }
 }
@@ -138,9 +138,9 @@ fn parse_primary_literal_string() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::String( value) ) => {
+        Expression::Literal(Literal::String(value)) => {
             assert_eq!(value, "Hello, world!");
-        },
+        }
         _ => panic!("expected string literal"),
     }
 }
@@ -152,9 +152,9 @@ fn parse_primary_literal_string_empty() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::String( value) ) => {
+        Expression::Literal(Literal::String(value)) => {
             assert_eq!(value, "");
-        },
+        }
         _ => panic!("expected string literal"),
     }
 }
@@ -166,9 +166,9 @@ fn parse_primary_literal_string_with_escapes() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::String( value) ) => {
+        Expression::Literal(Literal::String(value)) => {
             assert_eq!(value, "Hello, \nworld!\0");
-        },
+        }
         _ => panic!("expected string literal"),
     }
 }
@@ -184,9 +184,9 @@ fn parse_primary_identifier_underline() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Identifier( value) => {
+        Expression::Identifier(value) => {
             assert_eq!(value, "_");
-        },
+        }
         _ => panic!("expected identifier"),
     }
 }
@@ -198,9 +198,9 @@ fn parse_primary_identifier_short() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Identifier( value) => {
+        Expression::Identifier(value) => {
             assert_eq!(value, "a");
-        },
+        }
         _ => panic!("expected identifier"),
     }
 }
@@ -212,9 +212,12 @@ fn parse_primary_identifier_long() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Identifier( value) => {
-            assert_eq!(value, "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz");
-        },
+        Expression::Identifier(value) => {
+            assert_eq!(
+                value,
+                "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"
+            );
+        }
         _ => panic!("expected identifier"),
     }
 }
@@ -227,12 +230,12 @@ fn parse_primary_identifier_long() {
 fn parse_primary_brackets_around_primary() {
     let source = "(42)";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap()); 
+    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Literal( Literal::Int( value) ) => {
+        Expression::Literal(Literal::Int(value)) => {
             assert_eq!(value, 42);
-        },
+        }
         _ => panic!("expected integer literal"),
     }
 }
@@ -241,26 +244,30 @@ fn parse_primary_brackets_around_primary() {
 fn parse_primary_brackets_around_composite() {
     let source = "(42 + 23)";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap()); 
+    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Binary { left, operator, right } => {
+        Expression::Binary {
+            left,
+            operator,
+            right,
+        } => {
             assert!(matches!(operator.node, Operator::Add));
 
             match *left.node {
-                Expression::Literal( Literal::Int( value ) ) => {
+                Expression::Literal(Literal::Int(value)) => {
                     assert_eq!(value, 42);
-                },
+                }
                 _ => panic!("expected lhs integer literal"),
             }
 
             match *right.node {
-                Expression::Literal( Literal::Int( value ) ) => {
+                Expression::Literal(Literal::Int(value)) => {
                     assert_eq!(value, 23);
-                },
+                }
                 _ => panic!("expected rhs integer literal"),
             }
-        },
+        }
         _ => panic!("expected binary addition expression"),
     }
 }
@@ -269,54 +276,66 @@ fn parse_primary_brackets_around_composite() {
 fn parse_primary_brackets_nested() {
     let source = "((42 + 23) * (42 + 23))";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap()); 
+    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::Binary { left, operator, right } => {
+        Expression::Binary {
+            left,
+            operator,
+            right,
+        } => {
             assert!(matches!(operator.node, Operator::Multiply));
 
             match *left.node {
-                Expression::Binary { left, operator, right } => {
+                Expression::Binary {
+                    left,
+                    operator,
+                    right,
+                } => {
                     assert!(matches!(operator.node, Operator::Add));
 
                     match *left.node {
-                        Expression::Literal( Literal::Int( value ) ) => {
+                        Expression::Literal(Literal::Int(value)) => {
                             assert_eq!(value, 42);
-                        },
+                        }
                         _ => panic!("expected lhs/lhs integer literal"),
                     }
 
                     match *right.node {
-                        Expression::Literal( Literal::Int( value ) ) => {
+                        Expression::Literal(Literal::Int(value)) => {
                             assert_eq!(value, 23);
-                        },
+                        }
                         _ => panic!("expected lhs/rhs integer literal"),
                     }
-                },
+                }
                 _ => panic!("expected lhs addition expression"),
             }
 
             match *right.node {
-                Expression::Binary { left, operator, right } => {
+                Expression::Binary {
+                    left,
+                    operator,
+                    right,
+                } => {
                     assert!(matches!(operator.node, Operator::Add));
 
                     match *left.node {
-                        Expression::Literal( Literal::Int( value ) ) => {
+                        Expression::Literal(Literal::Int(value)) => {
                             assert_eq!(value, 42);
-                        },
+                        }
                         _ => panic!("expected rhs/lhs integer literal"),
                     }
 
                     match *right.node {
-                        Expression::Literal( Literal::Int( value ) ) => {
+                        Expression::Literal(Literal::Int(value)) => {
                             assert_eq!(value, 23);
-                        },
+                        }
                         _ => panic!("expected rhs/rhs integer literal"),
                     }
-                },
+                }
                 _ => panic!("expected rhs addition expression"),
             }
-        },
+        }
         _ => panic!("expected binary multiplication expression"),
     }
 }
@@ -332,9 +351,9 @@ fn parse_primary_list_empty() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::List( value) => {
+        Expression::List(value) => {
             assert_eq!(value.len(), 0);
-        },
+        }
         _ => panic!("expected identifier"),
     }
 }
@@ -346,9 +365,9 @@ fn parse_primary_list_single_elem() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::List( value) => {
+        Expression::List(value) => {
             assert_eq!(value.len(), 1);
-        },
+        }
         _ => panic!("expected identifier"),
     }
 }
@@ -360,9 +379,9 @@ fn parse_primary_list_multi_elem() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::List( value) => {
+        Expression::List(value) => {
             assert_eq!(value.len(), 4);
-        },
+        }
         _ => panic!("expected identifier"),
     }
 }
@@ -374,9 +393,12 @@ fn parse_primary_list_initializer() {
     assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
 
     match *result.unwrap().node {
-        Expression::ListInitializer { init_elem: _, n_elements } => {
+        Expression::ListInitializer {
+            init_elem: _,
+            n_elements,
+        } => {
             assert_eq!(n_elements, 16);
-        },
+        }
         _ => panic!("expected identifier"),
     }
 }

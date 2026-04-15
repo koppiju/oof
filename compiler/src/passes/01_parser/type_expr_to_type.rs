@@ -19,9 +19,17 @@ fn type_path_to_string(expr: LocatedExpression) -> String {
 
     match *node {
         Expression::Identifier(name) => name,
-        Expression::Binary { left, operator, right } => match operator.node {
+        Expression::Binary {
+            left,
+            operator,
+            right,
+        } => match operator.node {
             Operator::NamespaceResolution => {
-                format!("{}::{}", type_path_to_string(left), type_path_to_string(right))
+                format!(
+                    "{}::{}",
+                    type_path_to_string(left),
+                    type_path_to_string(right)
+                )
             }
             _ => unreachable!("invalid operator in type path"),
         },
@@ -49,14 +57,22 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                 )
             }
         }
-        Expression::Binary { left, operator, right } => match operator.node {
+        Expression::Binary {
+            left,
+            operator,
+            right,
+        } => match operator.node {
             Operator::NamespaceResolution => LocatedDatatype::new(
                 lo,
                 hi,
                 Box::new(Datatype::Custom(Located::new(
                     lo,
                     hi,
-                    format!("{}::{}", type_path_to_string(left), type_path_to_string(right)),
+                    format!(
+                        "{}::{}",
+                        type_path_to_string(left),
+                        type_path_to_string(right)
+                    ),
                 ))),
             ),
             _ => unreachable!("invalid binary operator in type expression"),
@@ -66,7 +82,10 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                 Operator::Deref => match *operand.node {
                     Expression::List(items) => {
                         let mut items = items;
-                        assert!(items.len() == 1, "vector type expects exactly one element type");
+                        assert!(
+                            items.len() == 1,
+                            "vector type expects exactly one element type"
+                        );
                         CompositeDatatype::Vector(expr_to_type(items.remove(0)))
                     }
                     other => CompositeDatatype::Pointer(expr_to_type(LocatedExpression::new(
@@ -78,7 +97,10 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                 Operator::AddressOf => match *operand.node {
                     Expression::List(items) => {
                         let mut items = items;
-                        assert!(items.len() == 1, "slice type expects exactly one element type");
+                        assert!(
+                            items.len() == 1,
+                            "slice type expects exactly one element type"
+                        );
                         CompositeDatatype::Slice(expr_to_type(items.remove(0)))
                     }
                     other => CompositeDatatype::Reference(expr_to_type(LocatedExpression::new(

@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::datastructures::ir::ast::{ModuleAst, PrimitiveDatatype};
 use crate::utils::configuration::Configuration;
-use crate::datastructures::ir::ast::{ ModuleAst, PrimitiveDatatype };
 use crate::utils::diagnostics::Diagnostic;
 
 // --------------------------------------------------------
@@ -155,7 +155,7 @@ pub enum ModuleState {
     InResolution,
     Error,
     Parsed(ModuleAst),
-    Resolved(ModuleAst, ModuleCfg)
+    Resolved(ModuleAst, ModuleCfg),
 }
 
 #[derive(Debug, Clone)]
@@ -182,7 +182,11 @@ impl ModuleData {
 // --------------------------------------------------------
 
 #[derive(Debug)]
-pub enum ScopeKind { ModuleRoot, Function, Block }
+pub enum ScopeKind {
+    ModuleRoot,
+    Function,
+    Block,
+}
 #[derive(Debug)]
 pub struct ScopeData {
     pub owning_module: ModuleId,
@@ -239,12 +243,21 @@ impl FieldData {
 }
 
 #[derive(Debug)]
-pub enum ProductTypeKind { Struct, Class }
+pub enum ProductTypeKind {
+    Struct,
+    Class,
+}
 #[derive(Debug)]
 pub enum SymbolKind {
-    Variable{ ty: TypeId, is_mut: bool, },
-    Function( FunctionSignature ),
-    ProductType{ kind: ProductTypeKind, fields: Vec<FieldData> }
+    Variable {
+        ty: TypeId,
+        is_mut: bool,
+    },
+    Function(FunctionSignature),
+    ProductType {
+        kind: ProductTypeKind,
+        fields: Vec<FieldData>,
+    },
 }
 
 #[derive(Debug)]
@@ -265,7 +278,15 @@ pub struct SymbolData {
 }
 
 impl SymbolData {
-    pub fn new_variable(name: String, owning_module: ModuleId, owning_scope: ScopeId, origin: SymbolOrigin, is_pub: bool, ty: TypeId, is_mut: bool) -> Self {
+    pub fn new_variable(
+        name: String,
+        owning_module: ModuleId,
+        owning_scope: ScopeId,
+        origin: SymbolOrigin,
+        is_pub: bool,
+        ty: TypeId,
+        is_mut: bool,
+    ) -> Self {
         SymbolData {
             name,
             owning_module,
@@ -276,7 +297,14 @@ impl SymbolData {
         }
     }
 
-    pub fn new_function(name: String, owning_module: ModuleId, owning_scope: ScopeId, origin: SymbolOrigin, is_pub: bool, signature: FunctionSignature) -> Self {
+    pub fn new_function(
+        name: String,
+        owning_module: ModuleId,
+        owning_scope: ScopeId,
+        origin: SymbolOrigin,
+        is_pub: bool,
+        signature: FunctionSignature,
+    ) -> Self {
         SymbolData {
             name,
             owning_module,
@@ -287,7 +315,15 @@ impl SymbolData {
         }
     }
 
-    pub fn new_product_type(name: String, owning_module: ModuleId, owning_scope: ScopeId, origin: SymbolOrigin, is_pub: bool, kind: ProductTypeKind, fields: Vec<FieldData>) -> Self {
+    pub fn new_product_type(
+        name: String,
+        owning_module: ModuleId,
+        owning_scope: ScopeId,
+        origin: SymbolOrigin,
+        is_pub: bool,
+        kind: ProductTypeKind,
+        fields: Vec<FieldData>,
+    ) -> Self {
         SymbolData {
             name,
             owning_module,
