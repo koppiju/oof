@@ -33,24 +33,25 @@ pub fn predeclare_items(ctx: &mut Context) {
                 match &item.node {
                     Item::Use {
                         is_pub,
-                        module_path,
+                        module_path: _,
                         symbol_path,
                         alias,
                     } => {
-                        symbols.push(SymbolData::new_predeclared_alias(
-                            alias
-                                .as_ref()
-                                .or_else(|| symbol_path.last())
-                                .or_else(|| module_path.last())
-                                .expect("use items always have a non-empty module path")
-                                .node
-                                .clone(),
-                            module_id,
-                            owning_scope_id,
-                            SymbolOrigin::Ast(item.node_id),
-                            is_pub.node,
-                            item.location,
-                        ));
+                        if !symbol_path.is_empty() {
+                            symbols.push(SymbolData::new_predeclared_alias(
+                                alias
+                                    .as_ref()
+                                    .or_else(|| symbol_path.last())
+                                    .expect("symbol use items always have a symbol path")
+                                    .node
+                                    .clone(),
+                                module_id,
+                                owning_scope_id,
+                                SymbolOrigin::Ast(item.node_id),
+                                is_pub.node,
+                                item.location,
+                            ));
+                        }
                     }
                     Item::ProductType {
                         kind,
@@ -129,12 +130,49 @@ pub fn resolve_aliases(ctx: &mut Context) {
         let module_id = ModuleId(module_index);
         let use_items = collect_use_items(ctx, module_id);
 
-        for (use_node_id, module_path, symbol_path) in use_items {
+        for (use_node_id, module_path, symbol_path, alias) in use_items {
+            let module_binding_name = if symbol_path.is_empty() {
+                alias
+                    .as_ref()
+                    .or_else(|| module_path.last())
+                    .expect("use items always have a non-empty module path")
+                    .node
+                    .clone()
+            } else {
+                module_path
+                    .last()
+                    .expect("use items always have a non-empty module path")
+                    .node
+                    .clone()
+            };
+
+            let target_module_id = match lookup_binding(ctx, module_id, &module_path, &[]) {
+                Ok(Binding::Module(target_module_id)) => {
+                    target_module_id
+                }
+                Ok(_) => unreachable!(),
+                Err(diagnostic) => {
+                    ctx.modules[module_index].diagnostics.push(diagnostic);
+                    continue;
+                }
+            };
+
+            ctx.modules[module_index]
+                .module_bindings
+                .insert(module_binding_name, target_module_id);
+
+            if symbol_path.is_empty() {
+                ctx.name_resolution_data
+                    .binding_of_use
+                    .insert(use_node_id, Binding::Module(target_module_id));
+                continue;
+            }
+
             match lookup_binding(ctx, module_id, &module_path, &symbol_path) {
-                Ok(binding) => {
+                Ok(Binding::Symbol(symbol_binding)) => {
                     ctx.name_resolution_data
                         .binding_of_use
-                        .insert(use_node_id, binding.clone());
+                        .insert(use_node_id, Binding::Symbol(symbol_binding));
 
                     if let Some(alias_symbol_id) = ctx
                         .name_resolution_data
@@ -143,9 +181,12 @@ pub fn resolve_aliases(ctx: &mut Context) {
                         .copied()
                     {
                         ctx.symbols[alias_symbol_id.0].symbol_kind =
-                            SymbolKindState::Declared(SymbolKind::Alias(binding));
+                            SymbolKindState::Declared(SymbolKind::Alias(Binding::Symbol(
+                                symbol_binding,
+                            )));
                     }
                 }
+                Ok(_) => unreachable!(),
                 Err(diagnostic) => ctx.modules[module_index].diagnostics.push(diagnostic),
             }
         }
@@ -251,7 +292,12 @@ fn lookup_binding_segment(
 fn collect_use_items(
     ctx: &Context,
     module_id: ModuleId,
-) -> Vec<(NodeId, Vec<Located<String>>, Vec<Located<String>>)> {
+) -> Vec<(
+    NodeId,
+    Vec<Located<String>>,
+    Vec<Located<String>>,
+    Option<Located<String>>,
+)> {
     match &ctx.modules[module_id.0].state {
         ModuleState::Parsed(module_ast) => module_ast
             .items
@@ -260,8 +306,14 @@ fn collect_use_items(
                 Item::Use {
                     module_path,
                     symbol_path,
+                    alias,
                     ..
-                } => Some((item.node_id, module_path.clone(), symbol_path.clone())),
+                } => Some((
+                    item.node_id,
+                    module_path.clone(),
+                    symbol_path.clone(),
+                    alias.clone(),
+                )),
                 _ => None,
             })
             .collect(),
