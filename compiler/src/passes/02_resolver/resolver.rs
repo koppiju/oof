@@ -1,7 +1,8 @@
 use crate::datastructures::context::context::{
     Binding, Context, ModuleId, ModuleState, SymbolData, SymbolKind, SymbolKindState, SymbolOrigin,
+    Ty, 
 };
-use crate::datastructures::ir::ast::{Item, Located, Location, NodeId};
+use crate::datastructures::ir::ast::{Item, Located, Location, NodeId, PrimitiveDatatype};
 use crate::passes::parser::module_path_to_file_path;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 
@@ -14,6 +15,10 @@ pub fn build_context(ctx: &mut Context) {
     // check whether all used items, i.e. items refered to in
     // `use` items, do actually exist and resolve them to a symbol binding
     resolve_aliases(ctx);
+
+    // declare intrinic primitive types, such that they are known 
+    // when resolving types in later sub-passes.
+    declare_primitive_types(ctx);
 
     // resolve_items(ctx);
     // resolve_bodies(ctx);
@@ -320,3 +325,15 @@ fn collect_use_items(
         _ => Vec::new(),
     }
 }
+
+// -------------------------------------------------------------------------------------------------
+
+pub fn declare_primitive_types(ctx: &mut Context) {
+    ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Void));
+    ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Bool));
+    ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Char));
+    ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Int));
+    ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Float));       
+}
+
+// -------------------------------------------------------------------------------------------------
