@@ -1,10 +1,13 @@
 use crate::datastructures::context::context::{
-    Binding, Context, ModuleId, ModuleState, SymbolData, SymbolKind, SymbolKindState, SymbolOrigin,
-    Ty, 
+    Binding, Context, FieldData, FunctionSignature, ModuleId, ModuleState, SymbolData, SymbolKind,
+    SymbolKindState, SymbolOrigin, Ty,
 };
 use crate::datastructures::ir::ast::{Item, Located, Location, NodeId, PrimitiveDatatype};
 use crate::passes::parser::module_path_to_file_path;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
+
+// mod expr_resolver;
+mod type_resolver;
 
 pub fn build_context(ctx: &mut Context) {
     // predeclare all items in all modules,
@@ -16,11 +19,13 @@ pub fn build_context(ctx: &mut Context) {
     // `use` items, do actually exist and resolve them to a symbol binding
     resolve_aliases(ctx);
 
-    // declare intrinic primitive types, such that they are known 
+    // declare intrinic primitive types, such that they are known
     // when resolving types in later sub-passes.
     declare_primitive_types(ctx);
 
-    // resolve_items(ctx);
+    // totally resolve all predeclared items, (i.e. resolve their types and function signatures)
+    resolve_items(ctx);
+
     // resolve_bodies(ctx);
 }
 
@@ -152,9 +157,7 @@ pub fn resolve_aliases(ctx: &mut Context) {
             };
 
             let target_module_id = match lookup_binding(ctx, module_id, &module_path, &[]) {
-                Ok(Binding::Module(target_module_id)) => {
-                    target_module_id
-                }
+                Ok(Binding::Module(target_module_id)) => target_module_id,
                 Ok(_) => unreachable!(),
                 Err(diagnostic) => {
                     ctx.modules[module_index].diagnostics.push(diagnostic);
@@ -185,10 +188,9 @@ pub fn resolve_aliases(ctx: &mut Context) {
                         .get(&use_node_id)
                         .copied()
                     {
-                        ctx.symbols[alias_symbol_id.0].symbol_kind =
-                            SymbolKindState::Declared(SymbolKind::Alias(Binding::Symbol(
-                                symbol_binding,
-                            )));
+                        ctx.symbols[alias_symbol_id.0].symbol_kind = SymbolKindState::Declared(
+                            SymbolKind::Alias(Binding::Symbol(symbol_binding)),
+                        );
                     }
                 }
                 Ok(_) => unreachable!(),
@@ -333,7 +335,122 @@ pub fn declare_primitive_types(ctx: &mut Context) {
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Bool));
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Char));
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Int));
-    ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Float));       
+    ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Float));
 }
 
 // -------------------------------------------------------------------------------------------------
+
+fn resolve_function_signature(
+    ctx: &mut Context,
+    module_id: ModuleId,
+    fn_def: &crate::datastructures::ir::ast::FunctionDefinition,
+) -> FunctionSignature {
+    let mut parameter_types = Vec::with_capacity(fn_def.parameters.len());
+    for parameter in &fn_def.parameters {
+        let ty =
+            type_resolver::syntactic_type_to_semantic_type(&parameter.node.dtype, ctx, module_id);
+        parameter_types.push(ctx.get_or_alloc_type(ty));
+    }
+
+    let return_ty = type_resolver::syntactic_type_to_semantic_type(
+        &Located::new_boxed(
+            fn_def.return_type.location.lo,
+            fn_def.return_type.location.hi,
+            fn_def.return_type.node.clone(),
+        ),
+        ctx,
+        module_id,
+    );
+    let return_type = ctx.get_or_alloc_type(return_ty);
+
+    FunctionSignature::new(parameter_types, return_type, fn_def.is_unsafe)
+}
+
+pub fn resolve_items(ctx: &mut Context) {
+    for module_index in 0..ctx.modules.len() {
+        let module_id = ModuleId(module_index);
+        let root_scope = ctx.modules[module_index].root_scope;
+        let items = match &ctx.modules[module_index].state {
+            ModuleState::Parsed(ast) => ast.items.clone(),
+            _ => unreachable!(),
+        };
+
+        for item in items {
+            match item.node {
+                Item::Use { .. } => {
+                    // already resolved
+                }
+                Item::ProductType {
+                    kind,
+                    is_pub: _,
+                    name,
+                    fields,
+                } => {
+                    let symbol_id = ctx.lookup_symbol_in_scope(root_scope, &name.node).unwrap();
+
+                    let mut field_data = Vec::with_capacity(fields.len());
+                    for field in fields {
+                        let ty = type_resolver::syntactic_type_to_semantic_type(
+                            &field.node.dtype,
+                            ctx,
+                            module_id,
+                        );
+
+                        let type_id = ctx.get_or_alloc_type(ty);
+
+                        field_data.push(FieldData::new(
+                            field.node.name.node.clone(),
+                            type_id,
+                            field.node.is_pub,
+                        ));
+                    }
+
+                    ctx.symbols[symbol_id.0].symbol_kind =
+                        SymbolKindState::Declared(SymbolKind::ProductType {
+                            kind,
+                            fields: field_data,
+                        });
+                }
+                Item::GlobalVariable(var_def) => {
+                    let symbol_id = ctx
+                        .lookup_symbol_in_scope(root_scope, &var_def.node.name.node)
+                        .unwrap();
+                    let ty = type_resolver::syntactic_type_to_semantic_type(
+                        &var_def.node.dtype,
+                        ctx,
+                        module_id,
+                    );
+                    let type_id = ctx.get_or_alloc_type(ty);
+
+                    ctx.symbols[symbol_id.0].symbol_kind =
+                        SymbolKindState::Declared(SymbolKind::Variable {
+                            ty: type_id,
+                            is_mut: var_def.node.is_mut,
+                        });
+                }
+                Item::GlobalFunction(fn_def) => {
+                    let symbol_id = ctx
+                        .lookup_symbol_in_scope(root_scope, &fn_def.node.name.node)
+                        .unwrap();
+                    let signature = resolve_function_signature(ctx, module_id, &fn_def.node);
+
+                    ctx.symbols[symbol_id.0].symbol_kind =
+                        SymbolKindState::Declared(SymbolKind::Function(signature));
+                }
+                Item::Extern(fn_defs) => {
+                    for fn_def in fn_defs {
+                        let symbol_id = ctx
+                            .lookup_symbol_in_scope(root_scope, &fn_def.node.name.node)
+                            .unwrap();
+
+                        let mut signature = resolve_function_signature(ctx, module_id, &fn_def.node);
+                        signature.is_unsafe = true; // extern functions are always marked unsafe
+
+                        ctx.symbols[symbol_id.0].symbol_kind =
+                            SymbolKindState::Declared(SymbolKind::Function(signature));
+                    }
+                }
+            }
+        }
+    }
+}
