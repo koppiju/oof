@@ -14,6 +14,7 @@ pub enum ErrorKind {
     UnresolvedPath,
     PrivateSymbol,
     SymbolAlreadyDeclared { existing_symbol_location: Location },
+    UndefinedIdentifier(String),
 }
 
 #[derive(Debug, Clone)]

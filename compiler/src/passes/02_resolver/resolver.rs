@@ -6,7 +6,7 @@ use crate::datastructures::ir::ast::{Item, Located, Location, NodeId, PrimitiveD
 use crate::passes::parser::module_path_to_file_path;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 
-// mod expr_resolver;
+mod expr_resolver;
 mod type_resolver;
 
 pub fn build_context(ctx: &mut Context) {
@@ -23,7 +23,7 @@ pub fn build_context(ctx: &mut Context) {
     // when resolving types in later sub-passes.
     declare_primitive_types(ctx);
 
-    // totally resolve all predeclared items, (i.e. resolve their types and function signatures)
+    // totally resolve all predeclared items (i.e. resolve their types and function signatures)
     resolve_items(ctx);
 
     // resolve_bodies(ctx);
@@ -443,7 +443,8 @@ pub fn resolve_items(ctx: &mut Context) {
                             .lookup_symbol_in_scope(root_scope, &fn_def.node.name.node)
                             .unwrap();
 
-                        let mut signature = resolve_function_signature(ctx, module_id, &fn_def.node);
+                        let mut signature =
+                            resolve_function_signature(ctx, module_id, &fn_def.node);
                         signature.is_unsafe = true; // extern functions are always marked unsafe
 
                         ctx.symbols[symbol_id.0].symbol_kind =
@@ -454,3 +455,7 @@ pub fn resolve_items(ctx: &mut Context) {
         }
     }
 }
+
+// -------------------------------------------------------------------------------------------------
+
+pub fn resolve_bodies(_ctx: &mut Context) {}
