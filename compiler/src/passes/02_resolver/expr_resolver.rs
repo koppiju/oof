@@ -1,6 +1,4 @@
-use crate::datastructures::context::context::{
-    Binding, Context, ModuleId, ScopeId, SymbolKind, SymbolKindState, Ty,
-};
+use crate::datastructures::context::context::{Binding, Context, ModuleId, ScopeId};
 use crate::datastructures::ir::ast::*;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 
@@ -10,90 +8,62 @@ pub fn resolve_expression(
     current_module: ModuleId,
     parent_scope: ScopeId,
 ) {
-    // TODO: reconsider whether scope_of_node of node is required!
-    ctx.name_resolution_data
-        .scope_of_node
-        .insert(expr.node_id, parent_scope);
-
     match &*expr.node {
-        Expression::Literal(literal) => resolve_literal(literal, expr.node_id, ctx),
+        Expression::Literal(_) => (),
         Expression::Identifier(id) => {
             resolve_identifier(id, expr, parent_scope, current_module, ctx)
         }
-    }
-}
-
-fn resolve_literal(literal: &Literal, node_id: NodeId, ctx: &mut Context) {
-    match literal {
-        Literal::Int(_) => {
-            let typed_id = ctx
-                .type_ids
-                .get(&Ty::Primitive(PrimitiveDatatype::Int))
-                .unwrap();
-            ctx.type_of.insert(node_id, *typed_id);
+        Expression::Unsafe(unsafe_expr) => {
+            resolve_expression(unsafe_expr, ctx, current_module, parent_scope);
         }
-        Literal::Float(_) => {
-            let typed_id = ctx
-                .type_ids
-                .get(&Ty::Primitive(PrimitiveDatatype::Float))
-                .unwrap();
-            ctx.type_of.insert(node_id, *typed_id);
+        Expression::List(elements) => {
+            resolve_list(elements, ctx, current_module, parent_scope);
         }
-        Literal::Bool(_) => {
-            let typed_id = ctx
-                .type_ids
-                .get(&Ty::Primitive(PrimitiveDatatype::Bool))
-                .unwrap();
-            ctx.type_of.insert(node_id, *typed_id);
-        }
-        Literal::Char(_) => {
-            let typed_id = ctx
-                .type_ids
-                .get(&Ty::Primitive(PrimitiveDatatype::Char))
-                .unwrap();
-            ctx.type_of.insert(node_id, *typed_id);
-        }
-        Literal::String(str_lit) => {
-            let ty = Ty::Array(
-                Box::new(Ty::Primitive(PrimitiveDatatype::Char)),
-                str_lit.len(),
-            );
-            let typed_id = ctx.type_ids.get(&ty).unwrap();
-            ctx.type_of.insert(node_id, *typed_id);
-        }
+        _ => todo!("not implemented yet"),
     }
 }
 
 fn resolve_identifier(
-    id: &String,
+    id: &str,
     expr: &LocatedExpression,
     parent_scope: ScopeId,
     current_module: ModuleId,
     ctx: &mut Context,
 ) {
-    let Some(symbol_id) = ctx.lookup_symbol_visible_from_scope(parent_scope, id) else {
+    let binding = ctx
+        .lookup_symbol_visible_from_scope(parent_scope, id)
+        .map(Binding::Symbol)
+        .or_else(|| {
+            ctx.modules[current_module.0]
+                .module_bindings
+                .get(id)
+                .copied()
+                .map(Binding::Module)
+        });
+
+    let Some(binding) = binding else {
         let mod_path = ctx.modules[current_module.0].source_path.clone();
         ctx.modules[current_module.0].diagnostics.push(Diagnostic {
             msg: format!("Undefined identifier '{}'", id),
             loc: expr.location,
-            mod_path: mod_path,
-            kind: DiagnosticKind::Error(ErrorKind::UndefinedIdentifier(id.clone())),
+            mod_path,
+            kind: DiagnosticKind::Error(ErrorKind::UndefinedIdentifier(id.to_string())),
         });
         return;
     };
 
-    match &ctx.symbols[symbol_id.0].symbol_kind {
-        SymbolKindState::Declared(decl) => match decl {
-            SymbolKind::Variable { ty, .. } => {
-                ctx.type_of.insert(expr.node_id, *ty);
-                ctx.name_resolution_data
-                    .binding_of_use
-                    .insert(expr.node_id, Binding::Symbol(symbol_id));
-            }
-            _ => {
-                unreachable!("only variables should be used as identifiers in expressions")
-            }
-        },
-        _ => unreachable!("predeclared symbols should have been resolved at this stage"),
+    ctx.name_resolution_data
+        .node_bindings
+        .insert(expr.node_id, binding);
+}
+
+fn resolve_list(
+    elements: &[LocatedExpression],
+    ctx: &mut Context,
+    current_module: ModuleId,
+    parent_scope: ScopeId,
+) {
+    for element in elements {
+        resolve_expression(element, ctx, current_module, parent_scope);
     }
 }

@@ -470,17 +470,15 @@ pub enum Binding {
 
 #[derive(Debug)]
 pub struct NameResolutionData {
-    pub binding_of_use: HashMap<NodeId, Binding>,
+    pub node_bindings: HashMap<NodeId, Binding>,
     pub declared_symbol_of: HashMap<NodeId, SymbolId>,
-    pub scope_of_node: HashMap<NodeId, ScopeId>,
 }
 
 impl NameResolutionData {
     pub fn new() -> Self {
         NameResolutionData {
-            binding_of_use: HashMap::new(),
+            node_bindings: HashMap::new(),
             declared_symbol_of: HashMap::new(),
-            scope_of_node: HashMap::new(),
         }
     }
 }

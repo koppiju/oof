@@ -516,7 +516,7 @@ Primary: LocatedExpression = {
 
 #[inline]
 BlockExprList: Vec<LocatedExpression> = {
-    <first:StatementExpr> <rest:(";" <StatementExpr>)*> => {
+    <first:Expr> <rest:(";" <Expr>)*> => {
         let mut exprs = Vec::with_capacity(1 + rest.len());
         exprs.push(first);
         for expr in rest {

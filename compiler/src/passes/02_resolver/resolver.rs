@@ -171,7 +171,7 @@ pub fn resolve_aliases(ctx: &mut Context) {
 
             if symbol_path.is_empty() {
                 ctx.name_resolution_data
-                    .binding_of_use
+                    .node_bindings
                     .insert(use_node_id, Binding::Module(target_module_id));
                 continue;
             }
@@ -179,7 +179,7 @@ pub fn resolve_aliases(ctx: &mut Context) {
             match lookup_binding(ctx, module_id, &module_path, &symbol_path) {
                 Ok(Binding::Symbol(symbol_binding)) => {
                     ctx.name_resolution_data
-                        .binding_of_use
+                        .node_bindings
                         .insert(use_node_id, Binding::Symbol(symbol_binding));
 
                     if let Some(alias_symbol_id) = ctx
@@ -458,4 +458,7 @@ pub fn resolve_items(ctx: &mut Context) {
 
 // -------------------------------------------------------------------------------------------------
 
-pub fn resolve_bodies(_ctx: &mut Context) {}
+pub fn resolve_bodies(_ctx: &mut Context) {
+    // TODO: iterate over functions
+    // for each function add a scope & fn params to that scope!
+}
