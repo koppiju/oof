@@ -11,11 +11,15 @@ pub fn resolve_expression(
     parent_scope: ScopeId,
 ) {
     // TODO: reconsider whether scope_of_node of node is required!
-    ctx.name_resolution_data.scope_of_node.insert(expr.node_id, parent_scope);
+    ctx.name_resolution_data
+        .scope_of_node
+        .insert(expr.node_id, parent_scope);
 
     match &*expr.node {
         Expression::Literal(literal) => resolve_literal(literal, expr.node_id, ctx),
-        Expression::Identifier(id) => resolve_identifier(id, expr, parent_scope, current_module, ctx),
+        Expression::Identifier(id) => {
+            resolve_identifier(id, expr, parent_scope, current_module, ctx)
+        }
     }
 }
 
@@ -67,30 +71,29 @@ fn resolve_identifier(
     current_module: ModuleId,
     ctx: &mut Context,
 ) {
-    match ctx.lookup_symbol_visible_from_scope(parent_scope, id) {
-        None => {
-            let mod_path = ctx.modules[current_module.0].source_path.clone();
-            ctx.modules[current_module.0].diagnostics.push(Diagnostic {
-                msg: format!("Undefined identifier '{}'", id),
-                loc: expr.location,
-                mod_path: mod_path,
-                kind: DiagnosticKind::Error(ErrorKind::UndefinedIdentifier(id.clone())),
-            });
-            return;
-        }
-        Some(symbol_id) => match &ctx.symbols[symbol_id.0].symbol_kind {
-            SymbolKindState::Declared(decl) => match decl {
-                SymbolKind::Variable { ty, .. } => {
-                    ctx.type_of.insert(expr.node_id, *ty);
-                    ctx.name_resolution_data
-                        .binding_of_use
-                        .insert(expr.node_id, Binding::Symbol(symbol_id));
-                }
-                _ => {
-                    unreachable!("only variables should be used as identifiers in expressions")
-                }
-            },
-            _ => unreachable!("a declared symbol should have been declared at this stage"),
-        },
+    let Some(symbol_id) = ctx.lookup_symbol_visible_from_scope(parent_scope, id) else {
+        let mod_path = ctx.modules[current_module.0].source_path.clone();
+        ctx.modules[current_module.0].diagnostics.push(Diagnostic {
+            msg: format!("Undefined identifier '{}'", id),
+            loc: expr.location,
+            mod_path: mod_path,
+            kind: DiagnosticKind::Error(ErrorKind::UndefinedIdentifier(id.clone())),
+        });
+        return;
     };
+
+    match &ctx.symbols[symbol_id.0].symbol_kind {
+        SymbolKindState::Declared(decl) => match decl {
+            SymbolKind::Variable { ty, .. } => {
+                ctx.type_of.insert(expr.node_id, *ty);
+                ctx.name_resolution_data
+                    .binding_of_use
+                    .insert(expr.node_id, Binding::Symbol(symbol_id));
+            }
+            _ => {
+                unreachable!("only variables should be used as identifiers in expressions")
+            }
+        },
+        _ => unreachable!("predeclared symbols should have been resolved at this stage"),
+    }
 }
