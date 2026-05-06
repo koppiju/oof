@@ -1,6 +1,6 @@
 use crate::datastructures::context::context::{
-    Binding, Context, FieldData, FunctionSignature, ModuleId, ModuleState, SymbolData, SymbolKind,
-    SymbolKindState, SymbolOrigin, Ty,
+    Binding, Context, FieldData, FunctionSignature, ModuleId, ModuleState, ScopeKind,
+    SymbolData, SymbolKind, SymbolKindState, SymbolOrigin, Ty,
 };
 use crate::datastructures::ir::ast::{Item, Located, Location, NodeId, PrimitiveDatatype};
 use crate::passes::parser::module_path_to_file_path;
@@ -26,7 +26,8 @@ pub fn build_context(ctx: &mut Context) {
     // totally resolve all predeclared items (i.e. resolve their types and function signatures)
     resolve_items(ctx);
 
-    // resolve_bodies(ctx);
+    // resolve all function bodies and global variable initializers
+    resolve_expressions(ctx);
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -238,7 +239,13 @@ pub fn lookup_binding(
 
     let mut binding = Binding::Module(target_module_id);
     for segment in symbol_path {
-        binding = lookup_binding_segment(ctx, importing_module_id, binding, segment)?;
+        binding = lookup_binding_segment(
+            ctx,
+            importing_module_id,
+            binding,
+            &segment.node,
+            segment.location,
+        )?;
     }
 
     Ok(binding)
@@ -248,7 +255,8 @@ fn lookup_binding_segment(
     ctx: &Context,
     importing_module_id: ModuleId,
     binding: Binding,
-    segment: &Located<String>,
+    segment_name: &str,
+    segment_location: Location,
 ) -> Result<Binding, Diagnostic> {
     let source_path = ctx.modules[importing_module_id.0].source_path.clone();
     let module_id = match binding {
@@ -259,9 +267,9 @@ fn lookup_binding_segment(
                 return Err(Diagnostic {
                     msg: format!(
                         "Cannot resolve path segment '{}' through symbol '{}'",
-                        segment.node, ctx.symbols[symbol_id.0].name
+                        segment_name, ctx.symbols[symbol_id.0].name
                     ),
-                    loc: segment.location.clone(),
+                    loc: segment_location,
                     mod_path: source_path,
                     kind: DiagnosticKind::Error(ErrorKind::UnresolvedPath),
                 });
@@ -271,14 +279,14 @@ fn lookup_binding_segment(
 
     let root_scope_id = ctx.modules[module_id.0].root_scope;
     let symbol_id = ctx
-        .lookup_symbol_in_scope(root_scope_id, &segment.node)
+        .lookup_symbol_in_scope(root_scope_id, segment_name)
         .ok_or_else(|| Diagnostic {
             msg: format!(
                 "Symbol '{}' does not exist in module '{}'",
-                segment.node,
+                segment_name,
                 ctx.modules[module_id.0].source_path.display()
             ),
-            loc: segment.location.clone(),
+            loc: segment_location,
             mod_path: source_path.clone(),
             kind: DiagnosticKind::Error(ErrorKind::UnresolvedPath),
         })?;
@@ -286,8 +294,8 @@ fn lookup_binding_segment(
     let symbol = &ctx.symbols[symbol_id.0];
     if symbol.owning_module != importing_module_id && !symbol.is_pub {
         return Err(Diagnostic {
-            msg: format!("Use of private symbol '{}'", segment.node),
-            loc: segment.location.clone(),
+            msg: format!("Use of private symbol '{}'", segment_name),
+            loc: segment_location,
             mod_path: source_path,
             kind: DiagnosticKind::Error(ErrorKind::PrivateSymbol),
         });
@@ -458,7 +466,44 @@ pub fn resolve_items(ctx: &mut Context) {
 
 // -------------------------------------------------------------------------------------------------
 
-pub fn resolve_bodies(_ctx: &mut Context) {
-    // TODO: iterate over functions
-    // for each function add a scope & fn params to that scope!
+pub fn resolve_expressions(ctx: &mut Context) {
+    for module_index in 0..ctx.modules.len() {
+        let module_id = ModuleId(module_index);
+        let root_scope = ctx.modules[module_index].root_scope;
+        let items = match &ctx.modules[module_index].state {
+            ModuleState::Parsed(ast) => ast.items.clone(),
+            _ => unreachable!(),
+        };
+
+        for item in items {
+            match item.node {
+                Item::GlobalVariable(var_def) => {
+                    if let Some(initializer) = &var_def.node.value {
+                        expr_resolver::resolve_expression(initializer, ctx, module_id, root_scope);
+                    }
+                }
+
+                Item::GlobalFunction(fn_def) => {
+                    if let Some(body) = &fn_def.node.body {
+                        let fn_scope =
+                            ctx.alloc_scope(module_id, Some(root_scope), ScopeKind::Function);
+
+                        for param in &fn_def.node.parameters {
+                            expr_resolver::resolve_variable_definition(
+                                &param.node,
+                                ctx,
+                                module_id,
+                                fn_scope,
+                                param.node_id,
+                            );
+                        }
+
+                        expr_resolver::resolve_expression(body, ctx, module_id, fn_scope);
+                    }
+                }
+
+                _ => {}
+            }
+        }
+    }
 }
