@@ -418,6 +418,8 @@ pub fn resolve_items(ctx: &mut Context) {
                             kind,
                             fields: field_data,
                         });
+
+                    ctx.get_or_alloc_type(Ty::ProductType(symbol_id));
                 }
                 Item::GlobalVariable(var_def) => {
                     let symbol_id = ctx
