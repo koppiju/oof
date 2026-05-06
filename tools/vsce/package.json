@@ -1,0 +1,43 @@
+{
+  "name": "vsce",
+  "displayName": "vsce",
+  "description": "VS Code language support for mini-oof (.moof) files.",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.115.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:moof"
+  ],
+  "categories": [
+    "Programming Languages"
+  ],
+  "scripts": {
+    "package:vsix": "vsce package --no-dependencies"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/koppiju/mini-oof-new-new.git"
+  },
+  "files": [
+    "CHANGELOG.md",
+    "README.md",
+    "extension.js",
+    "language-configuration.json",
+    "syntaxes/**"
+  ],
+  "contributes": {
+    "languages": [{
+      "id": "moof",
+      "aliases": ["mini-oof", "moof"],
+      "extensions": [".moof"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "moof",
+      "scopeName": "moof",
+      "path": "./syntaxes/moof.tmLanguage.json"
+    }]
+  }
+}

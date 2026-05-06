@@ -1,0 +1,77 @@
+{
+	"$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+	"name": "mini-oof",
+	"patterns": [
+		{
+			"include": "#keywords"
+		},
+		{
+			"include": "#keywords_other"
+		},
+		{
+			"include": "#strings"
+		},
+		{
+			"include": "#primitive_types"
+		},
+		{
+			"include": "#identifiers"
+		},
+		{
+			"include": "#numbers"
+		},
+		{
+			"include": "#chars"
+		}
+	],
+	"repository": {
+		"keywords": {
+			"patterns": [{
+				"name": "keyword.control.moof",
+				"match": "\\b(if|while|return|use)\\b"
+			}]
+		},
+		"keywords_other": {
+			"patterns": [{
+				"name": "keyword.other.moof",
+				"match": "\\b(struct|mut|as|false|true|none)\\b"
+			}]
+		},
+		"primitive_types": {
+			"patterns": [{
+				"name": "entity.name.type.struct.moof",
+				"match": "\\b(void|int|bool|char|float)\\b"
+			}]
+		},
+		"identifiers": {
+			"patterns": [{
+				"name": "entity.name.variable.moof",
+				"match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
+			}]
+		},
+		"numbers": {
+			"patterns": [{
+				"name": "constant.numeric.moof",
+				"match": "\\b\\d+\\b"
+			}]
+		},
+		"chars": {
+			"patterns": [{
+				"name": "string.moof",
+				"match": "'.'"
+			}]
+		},
+		"strings": {
+			"name": "string.quoted.double.moof",
+			"begin": "\"",
+			"end": "\"",
+			"patterns": [
+				{
+					"name": "constant.character.escape.moof",
+					"match": "\\\\."
+				}
+			]
+		}
+	},
+	"scopeName": "moof"
+}
