@@ -9,6 +9,9 @@
 			"include": "#keywords_other"
 		},
 		{
+			"include": "#modifiers"
+		},
+		{
 			"include": "#strings"
 		},
 		{
@@ -28,13 +31,19 @@
 		"keywords": {
 			"patterns": [{
 				"name": "keyword.control.moof",
-				"match": "\\b(if|while|return|use)\\b"
+				"match": "\\b(if|while|return|use|with)\\b"
 			}]
 		},
 		"keywords_other": {
 			"patterns": [{
 				"name": "keyword.other.moof",
-				"match": "\\b(struct|mut|as|false|true|none)\\b"
+				"match": "\\b(struct|class|mut|as|false|true|none)\\b"
+			}]
+		},
+		"modifiers": {
+			"patterns": [{
+				"name": "variable.other.enummember",
+				"match": "\\b(pub|explicit)\\b"
 			}]
 		},
 		"primitive_types": {
