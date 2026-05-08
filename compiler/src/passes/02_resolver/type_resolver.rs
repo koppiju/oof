@@ -1,6 +1,6 @@
 use super::lookup_binding_segment;
 use crate::datastructures::context::context::{
-    Binding, Context, ModuleId, SymbolId, SymbolKind, SymbolKindState, Ty, PredeclaredSymbolKind
+    Binding, Context, ModuleId, PredeclaredSymbolKind, SymbolId, SymbolKind, SymbolKindState, Ty,
 };
 use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, LocatedDatatype, Location};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
@@ -126,23 +126,17 @@ fn canonical_product_type_symbol(
 
         match &ctx.symbols[symbol_id.0].symbol_kind {
             SymbolKindState::Declared(SymbolKind::ProductType { .. })
-            | SymbolKindState::Predeclared(
-                PredeclaredSymbolKind::ProductType(_),
-            ) => return Some(symbol_id),
+            | SymbolKindState::Predeclared(PredeclaredSymbolKind::ProductType(_)) => {
+                return Some(symbol_id);
+            }
             SymbolKindState::Declared(SymbolKind::Alias(next_binding)) => {
                 binding = next_binding.clone();
             }
             SymbolKindState::Declared(SymbolKind::Variable { .. })
             | SymbolKindState::Declared(SymbolKind::Function(_))
-            | SymbolKindState::Predeclared(
-                PredeclaredSymbolKind::Variable,
-            )
-            | SymbolKindState::Predeclared(
-                PredeclaredSymbolKind::Function,
-            )
-            | SymbolKindState::Predeclared(
-                PredeclaredSymbolKind::Alias,
-            ) => {
+            | SymbolKindState::Predeclared(PredeclaredSymbolKind::Variable)
+            | SymbolKindState::Predeclared(PredeclaredSymbolKind::Function)
+            | SymbolKindState::Predeclared(PredeclaredSymbolKind::Alias) => {
                 let mod_path = ctx.modules[current_module.0].source_path.clone();
                 ctx.modules[current_module.0].diagnostics.push(Diagnostic {
                     msg: format!("'{}' does not refer to a type", type_name),

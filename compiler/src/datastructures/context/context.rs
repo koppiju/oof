@@ -140,7 +140,12 @@ impl Context {
     }
 
     pub fn lookup_symbol_in_scope(&self, scope_id: ScopeId, name: &str) -> Option<SymbolId> {
-        self.scopes[scope_id.0].symbol_bindings.get(name).copied()
+        let symbol_id = self.scopes[scope_id.0].symbol_bindings.get(name).copied()?;
+
+        match self.symbols[symbol_id.0].symbol_kind {
+            SymbolKindState::Predeclared(PredeclaredSymbolKind::Alias) => None,
+            _ => Some(symbol_id),
+        }
     }
 
     pub fn lookup_symbol_visible_from_scope(
@@ -177,7 +182,7 @@ pub enum DeclareSymbolError {
     DuplicateSymbol { existing_symbol: SymbolId },
 }
 
-// NOTE: this is a temporary placeholder until cdf is defined.
+// NOTE: this is a temporary placeholder until cfg is defined.
 #[derive(Debug, Clone)]
 pub struct ModuleCfg {}
 
