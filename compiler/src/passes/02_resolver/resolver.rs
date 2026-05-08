@@ -380,7 +380,7 @@ pub fn resolve_items(ctx: &mut Context) {
         let root_scope = ctx.modules[module_index].root_scope;
         let items = match &ctx.modules[module_index].state {
             ModuleState::Parsed(ast) => ast.items.clone(),
-            _ => unreachable!(),
+            _ => continue,
         };
 
         for item in items {
@@ -474,7 +474,7 @@ pub fn resolve_expressions(ctx: &mut Context) {
         let root_scope = ctx.modules[module_index].root_scope;
         let items = match &ctx.modules[module_index].state {
             ModuleState::Parsed(ast) => ast.items.clone(),
-            _ => unreachable!(),
+            _ => continue,
         };
 
         for item in items {
