@@ -15,6 +15,8 @@ pub enum ErrorKind {
     PrivateSymbol,
     SymbolAlreadyDeclared { existing_symbol_location: Location },
     UndefinedIdentifier(String),
+    UndefinedType(String),
+    SymbolIsNotAType(String),
 }
 
 #[derive(Debug, Clone)]

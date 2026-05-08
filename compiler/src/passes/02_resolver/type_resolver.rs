@@ -1,9 +1,13 @@
-use crate::datastructures::context::context::{Context, ModuleId, Ty};
-use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, LocatedDatatype};
+use super::lookup_binding_segment;
+use crate::datastructures::context::context::{
+    Binding, Context, ModuleId, SymbolId, SymbolKind, SymbolKindState, Ty, PredeclaredSymbolKind
+};
+use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, LocatedDatatype, Location};
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 
 pub fn syntactic_type_to_semantic_type(
     dtype: &LocatedDatatype,
-    ctx: &Context,
+    ctx: &mut Context,
     current_module: ModuleId,
 ) -> Ty {
     match &*dtype.node {
@@ -42,11 +46,112 @@ pub fn syntactic_type_to_semantic_type(
             )),
         },
         Datatype::Custom(identifier) => {
-            let scope_id = ctx.modules.get(current_module.0).unwrap().root_scope;
-            let sym_id = ctx
-                .lookup_symbol_in_scope(scope_id, &identifier.node)
-                .unwrap();
-            Ty::ProductType(sym_id)
+            match resolve_custom_type_symbol(
+                &identifier.node,
+                identifier.location,
+                ctx,
+                current_module,
+            ) {
+                Some(symbol_id) => Ty::ProductType(symbol_id),
+                None => Ty::Error,
+            }
+        }
+    }
+}
+
+fn resolve_custom_type_symbol(
+    type_name: &str,
+    location: Location,
+    ctx: &mut Context,
+    current_module: ModuleId,
+) -> Option<SymbolId> {
+    let mut segments = type_name.split("::");
+    let first_segment = segments.next().expect("custom type names are never empty");
+
+    let root_scope = ctx.modules[current_module.0].root_scope;
+    let mut binding = if let Some(symbol_id) = ctx.lookup_symbol_in_scope(root_scope, first_segment)
+    {
+        Binding::Symbol(symbol_id)
+    } else if let Some(module_id) = ctx.modules[current_module.0]
+        .module_bindings
+        .get(first_segment)
+        .copied()
+    {
+        Binding::Module(module_id)
+    } else {
+        let mod_path = ctx.modules[current_module.0].source_path.clone();
+        ctx.modules[current_module.0].diagnostics.push(Diagnostic {
+            msg: format!("Use of undefined type '{}'", type_name),
+            loc: location,
+            mod_path,
+            kind: DiagnosticKind::Error(ErrorKind::UndefinedType(type_name.to_string())),
+        });
+        return None;
+    };
+
+    for segment in segments {
+        match lookup_binding_segment(ctx, current_module, binding, segment, location) {
+            Ok(next_binding) => binding = next_binding,
+            Err(diagnostic) => {
+                ctx.modules[current_module.0].diagnostics.push(diagnostic);
+                return None;
+            }
+        }
+    }
+
+    canonical_product_type_symbol(binding, type_name, location, ctx, current_module)
+}
+
+fn canonical_product_type_symbol(
+    mut binding: Binding,
+    type_name: &str,
+    location: Location,
+    ctx: &mut Context,
+    current_module: ModuleId,
+) -> Option<SymbolId> {
+    loop {
+        let symbol_id = match binding {
+            Binding::Symbol(symbol_id) => symbol_id,
+            Binding::Module(_) => {
+                let mod_path = ctx.modules[current_module.0].source_path.clone();
+                ctx.modules[current_module.0].diagnostics.push(Diagnostic {
+                    msg: format!("'{}' does not refer to a type", type_name),
+                    loc: location,
+                    mod_path,
+                    kind: DiagnosticKind::Error(ErrorKind::SymbolIsNotAType(type_name.to_string())),
+                });
+                return None;
+            }
+        };
+
+        match &ctx.symbols[symbol_id.0].symbol_kind {
+            SymbolKindState::Declared(SymbolKind::ProductType { .. })
+            | SymbolKindState::Predeclared(
+                PredeclaredSymbolKind::ProductType(_),
+            ) => return Some(symbol_id),
+            SymbolKindState::Declared(SymbolKind::Alias(next_binding)) => {
+                binding = next_binding.clone();
+            }
+            SymbolKindState::Declared(SymbolKind::Variable { .. })
+            | SymbolKindState::Declared(SymbolKind::Function(_))
+            | SymbolKindState::Predeclared(
+                PredeclaredSymbolKind::Variable,
+            )
+            | SymbolKindState::Predeclared(
+                PredeclaredSymbolKind::Function,
+            )
+            | SymbolKindState::Predeclared(
+                PredeclaredSymbolKind::Alias,
+            ) => {
+                let mod_path = ctx.modules[current_module.0].source_path.clone();
+                ctx.modules[current_module.0].diagnostics.push(Diagnostic {
+                    msg: format!("'{}' does not refer to a type", type_name),
+                    loc: location,
+                    mod_path,
+                    kind: DiagnosticKind::Error(ErrorKind::SymbolIsNotAType(type_name.to_string())),
+                });
+                return None;
+            }
         }
     }
 }
