@@ -1,6 +1,6 @@
 use crate::datastructures::context::context::{Context, ModuleId, ModuleState};
 use crate::datastructures::ir::ast::{Item, Located, Location, ModuleAst};
-use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ParserError};
 
 use lalrpop_util::{ParseError, lalrpop_mod};
 use std::fs;
@@ -93,7 +93,7 @@ pub fn module_path_to_file_path(
                 ),
                 loc: Location { lo: 0, hi: 0 },
                 mod_path: source_path.to_path_buf(),
-                kind: DiagnosticKind::Error(ErrorKind::InvalidModuleRoot),
+                kind: DiagnosticKind::Error(ErrorKind::ParserError(ParserError::InvalidModuleRoot)),
             });
         }
     };
@@ -114,7 +114,7 @@ pub fn parse_module(source_path: &Path) -> Result<ModuleAst, Diagnostic> {
                 msg: e.to_string(),
                 loc: Location { lo: 0, hi: 0 },
                 mod_path: source_path.to_path_buf(),
-                kind: DiagnosticKind::Error(ErrorKind::FileDoesNotExist),
+                kind: DiagnosticKind::Error(ErrorKind::ParserError(ParserError::FileDoesNotExist)),
             });
         }
     };
@@ -136,7 +136,7 @@ fn parse_error_to_diagnostic<T, E: ToString>(
                 lo: location,
                 hi: location,
             },
-            ErrorKind::InvalidToken,
+            ErrorKind::ParserError(ParserError::InvalidToken),
         ),
         ParseError::UnrecognizedEof { location, expected } => (
             format!(
@@ -147,7 +147,7 @@ fn parse_error_to_diagnostic<T, E: ToString>(
                 lo: location,
                 hi: location,
             },
-            ErrorKind::UnrecognizedEof,
+            ErrorKind::ParserError(ParserError::UnrecognizedEof),
         ),
         ParseError::UnrecognizedToken {
             token: (lo, _, hi),
@@ -158,17 +158,17 @@ fn parse_error_to_diagnostic<T, E: ToString>(
                 lo, hi, expected
             ),
             Location { lo, hi },
-            ErrorKind::UnrecognizedToken,
+            ErrorKind::ParserError(ParserError::UnrecognizedToken),
         ),
         ParseError::ExtraToken { token: (lo, _, hi) } => (
             format!("extra token at {}..{}", lo, hi),
             Location { lo, hi },
-            ErrorKind::ExtraToken,
+            ErrorKind::ParserError(ParserError::ExtraToken),
         ),
         ParseError::User { error } => (
             error.to_string(),
             Location { lo: 0, hi: 0 },
-            ErrorKind::InvalidToken,
+            ErrorKind::ParserError(ParserError::InvalidToken),
         ),
     };
 

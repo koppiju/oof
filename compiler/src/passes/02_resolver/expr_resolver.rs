@@ -3,7 +3,7 @@ use crate::datastructures::context::context::{
     Binding, Context, ModuleId, ScopeId, ScopeKind, SymbolData, SymbolOrigin,
 };
 use crate::datastructures::ir::ast::*;
-use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ResolverError};
 
 pub fn resolve_expression(
     expr: &LocatedExpression,
@@ -137,9 +137,9 @@ pub fn resolve_variable_definition(
                 ),
                 loc: variable_def.name.location,
                 mod_path,
-                kind: DiagnosticKind::Error(ErrorKind::SymbolAlreadyDeclared {
+                kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::SymbolAlreadyDeclared {
                     existing_symbol_location: existing_sym_loc,
-                }),
+                })),
             });
         }
     }
@@ -297,7 +297,7 @@ fn resolve_identifier_name(
             msg: format!("Undefined identifier '{}'", id),
             loc: location,
             mod_path,
-            kind: DiagnosticKind::Error(ErrorKind::UndefinedIdentifier(id.to_string())),
+            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UndefinedIdentifier(id.to_string()))),
         });
         return None;
     };

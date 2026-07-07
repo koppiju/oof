@@ -3,20 +3,33 @@ use std::path::PathBuf;
 use crate::datastructures::ir::ast::Location;
 
 #[derive(Debug, Clone)]
-pub enum ErrorKind {
+pub enum ParserError {
     FileDoesNotExist,
     InvalidToken,
     UnrecognizedEof,
     UnrecognizedToken,
     ExtraToken,
-
     InvalidModuleRoot,
+}
+
+#[derive(Debug, Clone)]
+pub enum ResolverError {
     UnresolvedPath,
     PrivateSymbol,
     SymbolAlreadyDeclared { existing_symbol_location: Location },
     UndefinedIdentifier(String),
     UndefinedType(String),
     SymbolIsNotAType(String),
+}
+
+#[derive(Debug, Clone)]
+pub enum TypeError {}
+
+#[derive(Debug, Clone)]
+pub enum ErrorKind {
+    ParserError(ParserError),
+    ResolverError(ResolverError),
+    TypeError(TypeError),
 }
 
 #[derive(Debug, Clone)]

@@ -1,10 +1,11 @@
 use crate::datastructures::context::context::{
-    Binding, Context, FieldData, FunctionSignature, ModuleId, ModuleState, ScopeKind,
-    SymbolData, SymbolKind, SymbolKindState, SymbolOrigin, Ty,
+    Binding, Context, FieldData, FunctionSignature, ModuleId, ModuleState, ScopeKind, SymbolData,
+    SymbolKind, SymbolKindState, SymbolOrigin, Ty,
 };
 use crate::datastructures::ir::ast::{Item, Located, Location, NodeId, PrimitiveDatatype};
 use crate::passes::parser::module_path_to_file_path;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
+use crate::utils::diagnostics::ResolverError;
 
 mod expr_resolver;
 mod type_resolver;
@@ -126,9 +127,9 @@ pub fn predeclare_items(ctx: &mut Context) {
                     msg: format!("Symbol '{}' is already declared in this scope", symbol.name),
                     loc: symbol.location,
                     mod_path: src_path,
-                    kind: DiagnosticKind::Error(ErrorKind::SymbolAlreadyDeclared {
+                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::SymbolAlreadyDeclared {
                         existing_symbol_location: ctx.symbols[err.0].location,
-                    }),
+                    })),
                 });
         }
     }
@@ -136,6 +137,14 @@ pub fn predeclare_items(ctx: &mut Context) {
 
 // -------------------------------------------------------------------------------------------------
 
+/**
+ * handled errors:
+ *  - empty module path
+ *  - empty symbol path
+ *  - target module does not exist
+ *  - target symbol does not exist
+ *  - target symbol is not public and is used from another module
+ */
 pub fn resolve_aliases(ctx: &mut Context) {
     for module_index in 0..ctx.modules.len() {
         let module_id = ModuleId(module_index);
@@ -230,7 +239,7 @@ pub fn lookup_binding(
                     .unwrap_or(0),
             },
             mod_path: importing_module.source_path.clone(),
-            kind: DiagnosticKind::Error(ErrorKind::UnresolvedPath),
+            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath)),
         })?;
 
     if symbol_path.is_empty() {
@@ -271,7 +280,7 @@ fn lookup_binding_segment(
                     ),
                     loc: segment_location,
                     mod_path: source_path,
-                    kind: DiagnosticKind::Error(ErrorKind::UnresolvedPath),
+                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath)),
                 });
             }
         },
@@ -288,7 +297,7 @@ fn lookup_binding_segment(
             ),
             loc: segment_location,
             mod_path: source_path.clone(),
-            kind: DiagnosticKind::Error(ErrorKind::UnresolvedPath),
+            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath)),
         })?;
 
     let symbol = &ctx.symbols[symbol_id.0];
@@ -297,7 +306,7 @@ fn lookup_binding_segment(
             msg: format!("Use of private symbol '{}'", segment_name),
             loc: segment_location,
             mod_path: source_path,
-            kind: DiagnosticKind::Error(ErrorKind::PrivateSymbol),
+            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::PrivateSymbol)),
         });
     }
 

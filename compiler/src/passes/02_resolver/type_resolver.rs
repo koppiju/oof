@@ -3,7 +3,7 @@ use crate::datastructures::context::context::{
     Binding, Context, ModuleId, PredeclaredSymbolKind, SymbolId, SymbolKind, SymbolKindState, Ty,
 };
 use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, LocatedDatatype, Location};
-use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ResolverError};
 
 pub fn syntactic_type_to_semantic_type(
     dtype: &LocatedDatatype,
@@ -84,7 +84,7 @@ fn resolve_custom_type_symbol(
             msg: format!("Use of undefined type '{}'", type_name),
             loc: location,
             mod_path,
-            kind: DiagnosticKind::Error(ErrorKind::UndefinedType(type_name.to_string())),
+            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UndefinedType(type_name.to_string()))),
         });
         return None;
     };
@@ -118,7 +118,7 @@ fn canonical_product_type_symbol(
                     msg: format!("'{}' does not refer to a type", type_name),
                     loc: location,
                     mod_path,
-                    kind: DiagnosticKind::Error(ErrorKind::SymbolIsNotAType(type_name.to_string())),
+                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::SymbolIsNotAType(type_name.to_string()))),
                 });
                 return None;
             }
@@ -142,7 +142,7 @@ fn canonical_product_type_symbol(
                     msg: format!("'{}' does not refer to a type", type_name),
                     loc: location,
                     mod_path,
-                    kind: DiagnosticKind::Error(ErrorKind::SymbolIsNotAType(type_name.to_string())),
+                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::SymbolIsNotAType(type_name.to_string()))),
                 });
                 return None;
             }
