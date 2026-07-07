@@ -137,9 +137,11 @@ pub fn resolve_variable_definition(
                 ),
                 loc: variable_def.name.location,
                 mod_path,
-                kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::SymbolAlreadyDeclared {
-                    existing_symbol_location: existing_sym_loc,
-                })),
+                kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                    ResolverError::SymbolAlreadyDeclared {
+                        existing_symbol_location: existing_sym_loc,
+                    },
+                )),
             });
         }
     }
@@ -297,7 +299,9 @@ fn resolve_identifier_name(
             msg: format!("Undefined identifier '{}'", id),
             loc: location,
             mod_path,
-            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UndefinedIdentifier(id.to_string()))),
+            kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                ResolverError::UndefinedIdentifier(id.to_string()),
+            )),
         });
         return None;
     };

@@ -23,7 +23,10 @@ pub enum ResolverError {
 }
 
 #[derive(Debug, Clone)]
-pub enum TypeError {}
+pub enum TypeError {
+    MultipleFieldsOfSameProductTypeHaveTheSameName(Location),
+    ProductTypeFieldIsOfTypeVoid,
+}
 
 #[derive(Debug, Clone)]
 pub enum ErrorKind {

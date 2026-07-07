@@ -4,8 +4,8 @@ use crate::datastructures::context::context::{
 };
 use crate::datastructures::ir::ast::{Item, Located, Location, NodeId, PrimitiveDatatype};
 use crate::passes::parser::module_path_to_file_path;
-use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 use crate::utils::diagnostics::ResolverError;
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 
 mod expr_resolver;
 mod type_resolver;
@@ -127,9 +127,11 @@ pub fn predeclare_items(ctx: &mut Context) {
                     msg: format!("Symbol '{}' is already declared in this scope", symbol.name),
                     loc: symbol.location,
                     mod_path: src_path,
-                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::SymbolAlreadyDeclared {
-                        existing_symbol_location: ctx.symbols[err.0].location,
-                    })),
+                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                        ResolverError::SymbolAlreadyDeclared {
+                            existing_symbol_location: ctx.symbols[err.0].location,
+                        },
+                    )),
                 });
         }
     }
@@ -280,7 +282,9 @@ fn lookup_binding_segment(
                     ),
                     loc: segment_location,
                     mod_path: source_path,
-                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath)),
+                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                        ResolverError::UnresolvedPath,
+                    )),
                 });
             }
         },

@@ -84,7 +84,9 @@ fn resolve_custom_type_symbol(
             msg: format!("Use of undefined type '{}'", type_name),
             loc: location,
             mod_path,
-            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UndefinedType(type_name.to_string()))),
+            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UndefinedType(
+                type_name.to_string(),
+            ))),
         });
         return None;
     };
@@ -118,7 +120,9 @@ fn canonical_product_type_symbol(
                     msg: format!("'{}' does not refer to a type", type_name),
                     loc: location,
                     mod_path,
-                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::SymbolIsNotAType(type_name.to_string()))),
+                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                        ResolverError::SymbolIsNotAType(type_name.to_string()),
+                    )),
                 });
                 return None;
             }
@@ -142,7 +146,9 @@ fn canonical_product_type_symbol(
                     msg: format!("'{}' does not refer to a type", type_name),
                     loc: location,
                     mod_path,
-                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::SymbolIsNotAType(type_name.to_string()))),
+                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                        ResolverError::SymbolIsNotAType(type_name.to_string()),
+                    )),
                 });
                 return None;
             }
