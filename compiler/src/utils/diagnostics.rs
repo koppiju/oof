@@ -31,6 +31,7 @@ pub enum TypeError {
     VariableTypeIsVoid,
     MutableGlobalVariable,
     UninitializedGlobalVariable,
+    InvalidListElement
 }
 
 #[derive(Debug, Clone)]

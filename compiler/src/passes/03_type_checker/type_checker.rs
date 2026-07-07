@@ -1,11 +1,13 @@
 use crate::datastructures::context::context::{
-    Context, ModuleId, ModuleState, PredeclaredSymbolKind, ScopeId, SymbolKind, SymbolKindState,
-    Ty, TypeId,
+    Binding, Context, ModuleId, ModuleState, PredeclaredSymbolKind, ScopeId, SymbolId, SymbolKind,
+    SymbolKindState, Ty, TypeId,
 };
 use crate::datastructures::ir::ast::*;
 use crate::passes::resolver::type_resolver::syntactic_type_to_semantic_type;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, TypeError};
 use core::panic;
+
+mod type_conversions;
 
 pub fn check(ctx: &mut Context) {
     for module_index in 0..ctx.modules.len() {
@@ -183,4 +185,199 @@ fn check_extern(ctx: &mut Context, e: &Vec<Located<FunctionDefinition>>) {}
 // EXPRESSSIONS
 // --------------------------------------------------------
 
-// fn type_of()
+fn type_of(ctx: &mut Context, expr: &LocatedExpression, parent_scope: ScopeId) -> TypeId {
+    if ctx.type_of.contains_key(&expr.node_id) {
+        return ctx.type_of[&expr.node_id];
+    }
+
+    let ty_id = match &*expr.node {
+        Expression::Literal(l) => type_of_literal(ctx, expr, parent_scope, l),
+        Expression::Identifier(i) => {
+            let Some(sym_id) = ctx.lookup_symbol_visible_from_scope(parent_scope, i) else {
+                panic!("symbol must have already been defined during resolver pass");
+            };
+
+            type_of_identifier(ctx, expr, parent_scope, sym_id)
+        }
+        Expression::Unsafe(uexpr) => type_of(ctx, uexpr, parent_scope),
+        Expression::List(l) => type_of_list(ctx, expr, parent_scope, l),
+        Expression::ListInitializer {
+            init_elem,
+            n_elements,
+        } => type_of_list_initializer(ctx, init_elem, *n_elements),
+        Expression::Block(exprs) => type_of_block(ctx, expr, parent_scope, exprs),
+        Expression::Unary { operator, operand } => {
+            type_of_unary(ctx, expr, parent_scope, operator, operand)
+        }
+        Expression::Binary {
+            left,
+            operator,
+            right,
+        } => type_of_binary(ctx, expr, parent_scope, operator, left, right),
+        Expression::LocalVariable(v) => type_of_local_variable(ctx, expr, parent_scope, v),
+        Expression::Conditional {
+            conditional_branches,
+            else_branch,
+        } => type_of_conditional(ctx, expr, parent_scope, conditional_branches, else_branch),
+        Expression::Loop { condition, body } => {
+            type_of_loop(ctx, expr, parent_scope, condition, body)
+        }
+        Expression::Return(r) => type_of_return(ctx, expr, parent_scope, r),
+    };
+
+    ctx.type_of.insert(expr.node_id, ty_id);
+    ty_id
+}
+
+fn type_of_literal(
+    ctx: &mut Context,
+    _expr: &LocatedExpression,
+    _parent_scope: ScopeId,
+    l: &Literal,
+) -> TypeId {
+    match l {
+        Literal::Bool(_) => ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Bool)),
+        Literal::Char(_) => ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Char)),
+        Literal::Int(_) => ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Int)),
+        Literal::Float(_) => ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Float)),
+        Literal::String(s) => {
+            let ty = Ty::Array(Box::new(Ty::Primitive(PrimitiveDatatype::Char)), s.len());
+            ctx.get_or_alloc_type(ty)
+        }
+    }
+}
+
+fn type_of_identifier(
+    ctx: &mut Context,
+    expr: &LocatedExpression,
+    parent_scope: ScopeId,
+    sym_id: SymbolId,
+) -> TypeId {
+    match ctx.symbols[sym_id.0].symbol_kind.clone() {
+        SymbolKindState::Declared(s) => match s {
+            SymbolKind::Variable { ty, is_mut } => ty,
+            SymbolKind::Function(sig) => ctx.get_or_alloc_type(Ty::Function(sig.clone())),
+            SymbolKind::ProductType { kind, fields } => ctx.get_or_alloc_type(Ty::Error),
+            SymbolKind::Alias(binding) => match binding {
+                Binding::Symbol(alias_sym_id) => {
+                    type_of_identifier(ctx, expr, parent_scope, alias_sym_id)
+                }
+                _ => ctx.get_or_alloc_type(Ty::Error),
+            },
+        },
+        _ => ctx.get_or_alloc_type(Ty::Error),
+    };
+
+    ctx.get_or_alloc_type(Ty::Error)
+}
+
+fn type_of_list(
+    ctx: &mut Context,
+    expr: &LocatedExpression,
+    parent_scope: ScopeId,
+    l: &Vec<LocatedExpression>,
+) -> TypeId {
+
+    if l.len() == 0 {
+        return ctx.get_or_alloc_type(Ty::EmptySet);
+    }
+
+    let mut base_type_id: TypeId = type_of(ctx, &l[0], parent_scope);
+    for elem in 1 .. l.len() {
+        let elem_ty_id = type_of(ctx, &l[elem], parent_scope);
+        if elem_ty_id != base_type_id {
+            if !type_conversions::is_implicitly_convertable(ctx, elem_ty_id, base_type_id) {
+                if type_conversions::is_implicitly_convertable(ctx, base_type_id, elem_ty_id) {
+                    base_type_id = elem_ty_id;
+                } else {
+                    let module_id: ModuleId = ctx.scopes[parent_scope.0].owning_module;
+                    let mod_path = ctx.modules[module_id.0].source_path.clone();
+                    ctx.modules[module_id.0].diagnostics.push(Diagnostic{
+                        msg: String::from("wrong element type"),
+                        loc: l[elem].location.clone(),
+                        mod_path: mod_path,
+                        kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidListElement))
+                    });
+                }
+            }
+        }
+    }
+
+    base_type_id
+}
+
+fn type_of_list_initializer(
+    ctx: &mut Context,
+    init_elem: &LocatedExpression,
+    n_elems: usize,
+) -> TypeId {
+    ctx.get_or_alloc_type(Ty::Error)
+}
+
+fn type_of_block(
+    ctx: &mut Context,
+    expr: &LocatedExpression,
+    parent_scope: ScopeId,
+    exprs: &Vec<LocatedExpression>,
+) -> TypeId {
+    ctx.get_or_alloc_type(Ty::Error)
+}
+
+fn type_of_unary(
+    ctx: &mut Context,
+    expr: &LocatedExpression,
+    parent_scope: ScopeId,
+    operator: &LocatedOperator,
+    operand: &LocatedExpression,
+) -> TypeId {
+    ctx.get_or_alloc_type(Ty::Error)
+}
+
+fn type_of_binary(
+    ctx: &mut Context,
+    expr: &LocatedExpression,
+    parent_scope: ScopeId,
+    operator: &LocatedOperator,
+    l_operand: &LocatedExpression,
+    r_operand: &LocatedExpression,
+) -> TypeId {
+    ctx.get_or_alloc_type(Ty::Error)
+}
+
+fn type_of_local_variable(
+    ctx: &mut Context,
+    expr: &LocatedExpression,
+    parent_scope: ScopeId,
+    v: &VariableDefinition,
+) -> TypeId {
+    ctx.get_or_alloc_type(Ty::Error)
+}
+
+fn type_of_conditional(
+    ctx: &mut Context,
+    expr: &LocatedExpression,
+    parent_scope: ScopeId,
+    conditional_branches: &Vec<Located<Conditional>>,
+    else_branch: &Option<LocatedExpression>,
+) -> TypeId {
+    ctx.get_or_alloc_type(Ty::Error)
+}
+
+fn type_of_loop(
+    ctx: &mut Context,
+    expr: &LocatedExpression,
+    parent_scope: ScopeId,
+    condition: &LocatedExpression,
+    body: &LocatedExpression,
+) -> TypeId {
+    ctx.get_or_alloc_type(Ty::Error)
+}
+
+fn type_of_return(
+    ctx: &mut Context,
+    expr: &LocatedExpression,
+    parent_scope: ScopeId,
+    value: &Option<LocatedExpression>,
+) -> TypeId {
+    ctx.get_or_alloc_type(Ty::Error)
+}

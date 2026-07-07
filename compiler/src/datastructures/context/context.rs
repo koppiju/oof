@@ -38,7 +38,9 @@ pub enum Ty {
     Option(Box<Ty>),
     Array(Box<Ty>, usize),
     ProductType(SymbolId),
+    Function(FunctionSignature),
     Error,
+    EmptySet
 }
 
 // --------------------------------------------------------
@@ -277,7 +279,7 @@ impl ScopeData {
 
 // --------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct FunctionSignature {
     pub parameters: Vec<TypeId>,
     pub return_type: TypeId,
