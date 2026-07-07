@@ -8,7 +8,7 @@ use crate::utils::diagnostics::ResolverError;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 
 mod expr_resolver;
-mod type_resolver;
+pub mod type_resolver;
 
 pub fn build_context(ctx: &mut Context) {
     // predeclare all items in all modules,

@@ -5,7 +5,7 @@ use crate::datastructures::ir::ast::{
     Location, ModuleAst, NodeId, PrimitiveDatatype, ProductTypeKind,
 };
 use crate::utils::configuration::Configuration;
-use crate::utils::diagnostics::Diagnostic;
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind};
 
 // --------------------------------------------------------
 // IDS
@@ -171,6 +171,39 @@ impl Context {
         self.types.push(ty.clone());
         self.type_ids.insert(ty, type_id);
         type_id
+    }
+
+    pub fn print_diagnostics(&self) {
+        for m in &self.modules {
+            for diagnostic in &m.diagnostics {
+                println!("{diagnostic}");
+            }
+        }
+    }
+
+    pub fn count_errors(&self) -> usize {
+        let mut n_errors = 0;
+
+        for m in &self.modules {
+            for diagnostic in &m.diagnostics {
+                if let DiagnosticKind::Error(_) = &diagnostic.kind {
+                    n_errors += 1;
+                }
+            }
+        }
+
+        return n_errors;
+    }
+
+    pub fn apply_passes(&mut self, passes: Vec<fn(&mut Context) -> ()>) {
+        for pass in passes {
+            pass(self);
+
+            if self.count_errors() > 0 {
+                self.print_diagnostics();
+                std::process::exit(1);
+            }
+        }
     }
 }
 // --------------------------------------------------------
@@ -487,3 +520,5 @@ impl NameResolutionData {
         }
     }
 }
+
+// --------------------------------------------------------
