@@ -177,7 +177,7 @@ pub enum Expression {
         init_elem: LocatedExpression,
         n_elements: usize,
     },
-    Block(Vec<LocatedExpression>),
+    Block(Vec<LocatedExpression>, bool),
     Unary {
         operator: LocatedOperator,
         operand: LocatedExpression,

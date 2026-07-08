@@ -3,6 +3,7 @@ use crate::datastructures::context::context::{
     SymbolKindState, Ty, TypeId,
 };
 use crate::datastructures::ir::ast::*;
+use crate::passes::resolver;
 use crate::passes::resolver::type_resolver::syntactic_type_to_semantic_type;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, TypeError};
 use core::panic;
@@ -45,9 +46,9 @@ fn check_item(ctx: &mut Context, item: &Located<Item>, module_id: ModuleId) {
             is_pub,
             name,
             fields,
-        } => check_product_type(ctx, module_id, kind, is_pub, name, fields),
+        } => check_product_type(ctx, module_id, kind, is_pub, name, fields, &item.location),
         Item::GlobalVariable(v) => check_global_variable(ctx, module_id, v),
-        Item::GlobalFunction(f) => check_global_function(ctx, f),
+        Item::GlobalFunction(f) => check_global_function(ctx, module_id, f),
         Item::Extern(e) => check_extern(ctx, e),
     }
 }
@@ -59,6 +60,7 @@ fn check_product_type(
     is_pub: &Located<bool>,
     name: &Located<String>,
     node_fields: &Vec<Located<VariableDefinition>>,
+    item_location: &Location,
 ) {
     // checked during resolver pass:
     // - the type of each field must be a valid type (i.e. it must be resolvable to a semantic type)
@@ -73,7 +75,7 @@ fn check_product_type(
     let SymbolKindState::Declared(SymbolKind::ProductType { kind, fields }) =
         ctx.symbols[sym_id.0].symbol_kind.clone()
     else {
-        panic!("product type must be declared with kind and fields");
+        panic!("product type must be declared during resolver pass");
     };
 
     // multiple fields of the same struct can not have the same identifier
@@ -90,6 +92,7 @@ fn check_product_type(
                     mod_path: mod_path,
                     kind: DiagnosticKind::Error(ErrorKind::TypeError(
                         TypeError::MultipleFieldsOfSameProductTypeHaveTheSameName(
+                            node_fields[i].node.name.node.clone(),
                             node_fields[i].node.name.location,
                         ),
                     )),
@@ -177,7 +180,38 @@ fn check_global_variable(ctx: &mut Context, module_id: ModuleId, v: &Located<Var
     // typecheck
 }
 
-fn check_global_function(ctx: &mut Context, f: &Located<FunctionDefinition>) {}
+fn check_global_function(ctx: &mut Context, module_id: ModuleId, f: &Located<FunctionDefinition>) {
+    let root_scope = ctx.modules[module_id.0].root_scope;
+    let symbol_id = ctx
+        .lookup_symbol_in_scope(root_scope, &f.node.name.node)
+        .unwrap();
+
+    let SymbolKindState::Declared(SymbolKind::Function(signature)) =
+        &ctx.symbols[symbol_id.0].symbol_kind
+    else {
+        panic!("function signature must be declared during the resolver pass");
+    };
+
+    // function parameters must not be of type void
+    for param_i in 0..signature.parameters.len() {
+        if signature.parameters[param_i].0 == resolver::void_ty_id {
+            let mod_path = ctx.modules[module_id.0].source_path.clone();
+            ctx.modules[module_id.0].diagnostics.push(Diagnostic {
+                msg: String::from("function parameters must not be of type void"),
+                loc: f.node.parameters[param_i].node.dtype.location,
+                mod_path: mod_path,
+                kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::VariableTypeIsVoid)),
+            });
+        }
+    }
+
+    // evaluate body
+    let _body_eval: TypeId = if f.node.body.is_some() {
+        type_of(ctx, &f.node.body.clone().unwrap(), ScopeId(0))
+    } else {
+        TypeId(resolver::void_ty_id)
+    };
+}
 
 fn check_extern(ctx: &mut Context, e: &Vec<Located<FunctionDefinition>>) {}
 
@@ -205,7 +239,9 @@ fn type_of(ctx: &mut Context, expr: &LocatedExpression, parent_scope: ScopeId) -
             init_elem,
             n_elements,
         } => type_of_list_initializer(ctx, init_elem, *n_elements),
-        Expression::Block(exprs) => type_of_block(ctx, expr, parent_scope, exprs),
+        Expression::Block(exprs, last_terminated) => {
+            type_of_block(ctx, expr, parent_scope, exprs, *last_terminated)
+        }
         Expression::Unary { operator, operand } => {
             type_of_unary(ctx, expr, parent_scope, operator, operand)
         }
@@ -277,13 +313,12 @@ fn type_of_list(
     parent_scope: ScopeId,
     l: &Vec<LocatedExpression>,
 ) -> TypeId {
-
     if l.len() == 0 {
         return ctx.get_or_alloc_type(Ty::EmptySet);
     }
 
     let mut base_type_id: TypeId = type_of(ctx, &l[0], parent_scope);
-    for elem in 1 .. l.len() {
+    for elem in 1..l.len() {
         let elem_ty_id = type_of(ctx, &l[elem], parent_scope);
         if elem_ty_id != base_type_id {
             if !type_conversions::is_implicitly_convertable(ctx, elem_ty_id, base_type_id) {
@@ -292,11 +327,13 @@ fn type_of_list(
                 } else {
                     let module_id: ModuleId = ctx.scopes[parent_scope.0].owning_module;
                     let mod_path = ctx.modules[module_id.0].source_path.clone();
-                    ctx.modules[module_id.0].diagnostics.push(Diagnostic{
+                    ctx.modules[module_id.0].diagnostics.push(Diagnostic {
                         msg: String::from("wrong element type"),
                         loc: l[elem].location.clone(),
                         mod_path: mod_path,
-                        kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidListElement))
+                        kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                            TypeError::InvalidListElement,
+                        )),
                     });
                 }
             }
@@ -319,8 +356,28 @@ fn type_of_block(
     expr: &LocatedExpression,
     parent_scope: ScopeId,
     exprs: &Vec<LocatedExpression>,
+    last_terminated: bool,
 ) -> TypeId {
-    ctx.get_or_alloc_type(Ty::Error)
+    if exprs.len() == 0 {
+        return TypeId(resolver::void_ty_id);
+    }
+
+    let block_scope_id = ctx.scope_map[&expr.node_id];
+    let mut last_eval = type_of(ctx, &exprs[0], block_scope_id);
+    for expr_i in 1..exprs.len() {
+        last_eval = type_of(ctx, &exprs[expr_i], block_scope_id);
+
+        let err_ty_id = ctx.get_or_alloc_type(Ty::Error);
+        if last_eval == err_ty_id {
+            return err_ty_id;
+        }
+    }
+
+    if !last_terminated {
+        last_eval
+    } else {
+        TypeId(resolver::void_ty_id)
+    }
 }
 
 fn type_of_unary(

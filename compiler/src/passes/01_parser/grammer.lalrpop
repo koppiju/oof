@@ -528,11 +528,10 @@ BlockExprList: Vec<LocatedExpression> = {
 
 Block: LocatedExpression = {
     <lo:@L> "{" "}" <hi:@R> => {
-        LocatedExpression::new_boxed(lo, hi, Expression::Block(vec![]))
+        LocatedExpression::new_boxed(lo, hi, Expression::Block(vec![], false))
     },
     <lo:@L> "{" <exprs:BlockExprList> <last_terminated:";"?> "}" <hi:@R> => {
-        let _ = last_terminated;
-        LocatedExpression::new_boxed(lo, hi, Expression::Block(exprs))
+        LocatedExpression::new_boxed(lo, hi, Expression::Block(exprs, last_terminated.is_some()))
     }
 };
 

@@ -11,12 +11,12 @@ pub enum ParserError {
     UnrecognizedEof,
     UnrecognizedToken,
     ExtraToken,
-    InvalidModuleRoot,
 }
 
 #[derive(Debug, Clone)]
 pub enum ResolverError {
-    UnresolvedPath,
+    InvalidModuleRoot,
+    UnresolvedPath(Option<(String, Location)>),
     PrivateSymbol,
     SymbolAlreadyDeclared { existing_symbol_location: Location },
     UndefinedIdentifier(String),
@@ -26,12 +26,12 @@ pub enum ResolverError {
 
 #[derive(Debug, Clone)]
 pub enum TypeError {
-    MultipleFieldsOfSameProductTypeHaveTheSameName(Location),
+    MultipleFieldsOfSameProductTypeHaveTheSameName(String, Location),
     ProductTypeFieldIsOfTypeVoid,
     VariableTypeIsVoid,
     MutableGlobalVariable,
     UninitializedGlobalVariable,
-    InvalidListElement
+    InvalidListElement,
 }
 
 #[derive(Debug, Clone)]
@@ -74,8 +74,7 @@ impl fmt::Display for Diagnostic {
 
         let path = self.mod_path.to_string_lossy().into_owned();
         let span = self.loc.lo..self.loc.hi;
-
-        let report = Report::build(
+        let mut report = Report::build(
             match &self.kind {
                 DiagnosticKind::Warning(_) => ReportKind::Warning,
                 DiagnosticKind::Error(_) => ReportKind::Error,
@@ -83,13 +82,48 @@ impl fmt::Display for Diagnostic {
             (path.clone(), span.clone()),
         )
         .with_message(format!("{kind}"))
-        .with_label(Label::new((path.clone(), span)).with_message(&self.msg))
-        .finish();
+        .with_label(Label::new((path.clone(), span)).with_message(&self.msg));
 
+        match &self.kind {
+            DiagnosticKind::Error(ErrorKind::ResolverError(
+                ResolverError::SymbolAlreadyDeclared {
+                    existing_symbol_location,
+                },
+            )) => {
+                let other_span = existing_symbol_location.lo..existing_symbol_location.hi;
+                report = report.with_label(
+                    Label::new((path.clone(), other_span)).with_message("Already declared here"),
+                );
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::MultipleFieldsOfSameProductTypeHaveTheSameName(
+                    s,
+                    existing_field_location,
+                ),
+            )) => {
+                let other_span = existing_field_location.lo..existing_field_location.hi;
+                report = report.with_label(
+                    Label::new((path.clone(), other_span))
+                        .with_message(format!("Field '{s}' already defined here")),
+                );
+            }
+            DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath(
+                Some((s, l)),
+            ))) => {
+                let other_span = l.lo..l.hi;
+                report = report.with_label(
+                    Label::new((path.clone(), other_span))
+                        .with_message(format!("Symbol '{s}' was defined here")),
+                );
+            }
+            _ => {}
+        }
+
+        let final_report = report.finish();
         let mut bytes = Vec::new();
         let source = fs::read_to_string(&self.mod_path).unwrap_or_default();
 
-        report
+        final_report
             .write((path, Source::from(source)), &mut bytes)
             .map_err(|_| fmt::Error)?;
 

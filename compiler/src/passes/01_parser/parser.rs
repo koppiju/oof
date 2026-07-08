@@ -1,6 +1,8 @@
 use crate::datastructures::context::context::{Context, ModuleId, ModuleState};
 use crate::datastructures::ir::ast::{Item, Located, Location, ModuleAst};
-use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ParserError};
+use crate::utils::diagnostics::{
+    Diagnostic, DiagnosticKind, ErrorKind, ParserError, ResolverError,
+};
 
 use lalrpop_util::{ParseError, lalrpop_mod};
 use std::fs;
@@ -88,12 +90,14 @@ pub fn module_path_to_file_path(
         _ => {
             return Err(Diagnostic {
                 msg: format!(
-                    "Invalid module path root: {}. Expected 'std', 'dep', 'src', or '.'",
+                    "Invalid module path root: '{}'. Expected 'std', 'dep', 'src', or '.'",
                     module_path.first().unwrap().node
                 ),
-                loc: Location { lo: 0, hi: 0 },
+                loc: module_path.first().unwrap().location,
                 mod_path: source_path.to_path_buf(),
-                kind: DiagnosticKind::Error(ErrorKind::ParserError(ParserError::InvalidModuleRoot)),
+                kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                    ResolverError::InvalidModuleRoot,
+                )),
             });
         }
     };

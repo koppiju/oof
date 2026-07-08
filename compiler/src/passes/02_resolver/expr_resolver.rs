@@ -30,8 +30,9 @@ pub fn resolve_expression(
         } => {
             resolve_expression(init_elem, ctx, current_module, parent_scope);
         }
-        Expression::Block(expressions) => {
+        Expression::Block(expressions, _last_terminated) => {
             let scope_id = ctx.alloc_scope(current_module, Some(parent_scope), ScopeKind::Block);
+            ctx.scope_map.insert(expr.node_id, scope_id.clone());
             for expr in expressions {
                 resolve_expression(expr, ctx, current_module, scope_id);
             }

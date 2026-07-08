@@ -241,7 +241,9 @@ pub fn lookup_binding(
                     .unwrap_or(0),
             },
             mod_path: importing_module.source_path.clone(),
-            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath)),
+            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath(
+                None,
+            ))),
         })?;
 
     if symbol_path.is_empty() {
@@ -283,7 +285,10 @@ fn lookup_binding_segment(
                     loc: segment_location,
                     mod_path: source_path,
                     kind: DiagnosticKind::Error(ErrorKind::ResolverError(
-                        ResolverError::UnresolvedPath,
+                        ResolverError::UnresolvedPath(Some((
+                            ctx.symbols[symbol_id.0].name.clone(),
+                            ctx.symbols[symbol_id.0].location.clone(),
+                        ))),
                     )),
                 });
             }
@@ -301,7 +306,9 @@ fn lookup_binding_segment(
             ),
             loc: segment_location,
             mod_path: source_path.clone(),
-            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath)),
+            kind: DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath(
+                None,
+            ))),
         })?;
 
     let symbol = &ctx.symbols[symbol_id.0];
@@ -461,8 +468,8 @@ pub fn resolve_items(ctx: &mut Context) {
                     let symbol_id = ctx
                         .lookup_symbol_in_scope(root_scope, &fn_def.node.name.node)
                         .unwrap();
-                    let signature = resolve_function_signature(ctx, module_id, &fn_def.node);
 
+                    let signature = resolve_function_signature(ctx, module_id, &fn_def.node);
                     ctx.symbols[symbol_id.0].symbol_kind =
                         SymbolKindState::Declared(SymbolKind::Function(signature));
                 }

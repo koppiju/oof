@@ -40,7 +40,7 @@ pub enum Ty {
     ProductType(SymbolId),
     Function(FunctionSignature),
     Error,
-    EmptySet
+    EmptySet,
 }
 
 // --------------------------------------------------------
@@ -56,6 +56,7 @@ pub struct Context {
     pub modules: Vec<ModuleData>,
 
     pub symbols: Vec<SymbolData>,
+    pub scope_map: HashMap<NodeId, ScopeId>,
     pub scopes: Vec<ScopeData>,
     pub name_resolution_data: NameResolutionData,
 
@@ -76,6 +77,7 @@ impl Context {
             module_map: HashMap::new(),
             modules: Vec::new(),
             symbols: Vec::new(),
+            scope_map: HashMap::new(),
             scopes: Vec::new(),
             name_resolution_data: NameResolutionData::new(),
             types: Vec::new(),
