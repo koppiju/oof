@@ -1,5 +1,6 @@
 use crate::datastructures::ir::ast::Location;
-use ariadne::{Label, Report, ReportKind, Source};
+use ariadne::Fmt;
+use ariadne::{Color, ColorGenerator, Label, Report, ReportKind, Source};
 use std::fmt;
 use std::fs;
 use std::path::PathBuf;
@@ -32,6 +33,11 @@ pub enum TypeError {
     MutableGlobalVariable,
     UninitializedGlobalVariable,
     InvalidListElement,
+    TypeMismatch {
+        expected: (String, Location),
+        actual: (String, Location),
+    },
+    EachConditionalBlockMustEvaluateToAValueOfTheSameType((String, Location), (String, Location)),
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +69,123 @@ pub struct Diagnostic {
 
 // --------------------------------------------------------
 
+impl Diagnostic {
+    fn no_root_msg(&self) -> bool {
+        match &self.kind {
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::MultipleFieldsOfSameProductTypeHaveTheSameName(_, _),
+            )) => true,
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch {
+                expected,
+                actual,
+            })) => true,
+            _ => false,
+        }
+    }
+
+    fn extended_diagnostics<'a>(
+        &self,
+        mut report: ariadne::ReportBuilder<'a, (String, std::ops::Range<usize>)>,
+    ) -> ariadne::ReportBuilder<'a, (String, std::ops::Range<usize>)> {
+        let path = self.mod_path.to_string_lossy().into_owned();
+        let mut colors = ColorGenerator::new();
+
+        match &self.kind {
+            DiagnosticKind::Error(ErrorKind::ResolverError(
+                ResolverError::SymbolAlreadyDeclared {
+                    existing_symbol_location,
+                },
+            )) => {
+                let other_span = existing_symbol_location.lo..existing_symbol_location.hi;
+                report.with_label(
+                    Label::new((path.clone(), other_span)).with_message("Already declared here"),
+                )
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::MultipleFieldsOfSameProductTypeHaveTheSameName(
+                    s,
+                    existing_field_location,
+                ),
+            )) => {
+                let color_b = Color::Fixed(3);
+                let span = self.loc.lo..self.loc.hi;
+                let other_span = existing_field_location.lo..existing_field_location.hi;
+
+                report = report.with_label(
+                    Label::new((path.clone(), span))
+                        .with_message(format!(
+                            "Multiple fields of the same product type must not have the same name"
+                        ))
+                        .with_color(color_b),
+                );
+
+                report.with_label(
+                    Label::new((path.clone(), other_span))
+                        .with_message(format!("Field '{}' already defined here", s.fg(color_b)))
+                        .with_color(color_b),
+                )
+            }
+            DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath(
+                Some((s, l)),
+            ))) => {
+                let other_span = l.lo..l.hi;
+                report.with_label(
+                    Label::new((path.clone(), other_span))
+                        .with_message(format!("Symbol '{s}' was defined here")),
+                )
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::EachConditionalBlockMustEvaluateToAValueOfTheSameType(a, b),
+            )) => {
+                let span_a = a.1.lo..a.1.hi;
+                let span_b = b.1.lo..b.1.hi;
+                let color_a = Color::Fixed(71);
+                let color_b = Color::Fixed(3);
+
+                report = report.with_label(
+                    Label::new((path.clone(), span_a))
+                        .with_message(format!(
+                            "but this block evaluates to a value of type '{}'",
+                            &a.clone().0.fg(color_a)
+                        ))
+                        .with_color(color_a),
+                );
+
+                report.with_label(
+                    Label::new((path.clone(), span_b))
+                        .with_message(format!(
+                            "and this block evaluates to a value of type '{}'",
+                            &b.clone().0.fg(color_b)
+                        ))
+                        .with_color(color_b),
+                )
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch {
+                expected: (eid, eloc),
+                actual: (aid, aloc),
+            })) => {
+                let span_a = eloc.lo..eloc.hi;
+                let span_b = aloc.lo..aloc.hi;
+                let color_a = Color::Fixed(71);
+                let color_b = Color::Fixed(3);
+
+                report = report.with_label(
+                    Label::new((path.clone(), span_a))
+                        .with_message(format!("expected value of type '{}'", eid.fg(color_a)))
+                        .with_color(color_a),
+                );
+
+                report.with_label(
+                    Label::new((path.clone(), span_b))
+                        .with_message(format!("but got value of type '{}'", aid.fg(color_b)))
+                        .with_color(color_b),
+                )
+            }
+            _ => report,
+        }
+    }
+}
+
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = match &self.kind {
@@ -73,51 +196,23 @@ impl fmt::Display for Diagnostic {
         };
 
         let path = self.mod_path.to_string_lossy().into_owned();
+        // let span = self.loc.lo..self.loc.hi;
         let span = self.loc.lo..self.loc.hi;
-        let mut report = Report::build(
-            match &self.kind {
-                DiagnosticKind::Warning(_) => ReportKind::Warning,
-                DiagnosticKind::Error(_) => ReportKind::Error,
-            },
-            (path.clone(), span.clone()),
-        )
-        .with_message(format!("{kind}"))
-        .with_label(Label::new((path.clone(), span)).with_message(&self.msg));
-
-        match &self.kind {
-            DiagnosticKind::Error(ErrorKind::ResolverError(
-                ResolverError::SymbolAlreadyDeclared {
-                    existing_symbol_location,
+        let mut report: ariadne::ReportBuilder<'_, (String, std::ops::Range<usize>)> =
+            Report::build(
+                match &self.kind {
+                    DiagnosticKind::Warning(_) => ReportKind::Warning,
+                    DiagnosticKind::Error(_) => ReportKind::Error,
                 },
-            )) => {
-                let other_span = existing_symbol_location.lo..existing_symbol_location.hi;
-                report = report.with_label(
-                    Label::new((path.clone(), other_span)).with_message("Already declared here"),
-                );
-            }
-            DiagnosticKind::Error(ErrorKind::TypeError(
-                TypeError::MultipleFieldsOfSameProductTypeHaveTheSameName(
-                    s,
-                    existing_field_location,
-                ),
-            )) => {
-                let other_span = existing_field_location.lo..existing_field_location.hi;
-                report = report.with_label(
-                    Label::new((path.clone(), other_span))
-                        .with_message(format!("Field '{s}' already defined here")),
-                );
-            }
-            DiagnosticKind::Error(ErrorKind::ResolverError(ResolverError::UnresolvedPath(
-                Some((s, l)),
-            ))) => {
-                let other_span = l.lo..l.hi;
-                report = report.with_label(
-                    Label::new((path.clone(), other_span))
-                        .with_message(format!("Symbol '{s}' was defined here")),
-                );
-            }
-            _ => {}
+                (path.clone(), span.clone()),
+            )
+            .with_message(format!("{kind}"));
+
+        if !self.no_root_msg() {
+            report = report.with_label(Label::new((path.clone(), span)).with_message(&self.msg));
         }
+
+        report = self.extended_diagnostics(report);
 
         let final_report = report.finish();
         let mut bytes = Vec::new();

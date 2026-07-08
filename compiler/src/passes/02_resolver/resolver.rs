@@ -358,11 +358,11 @@ fn collect_use_items(
 
 // -------------------------------------------------------------------------------------------------
 
-pub static void_ty_id: usize = 0;
-pub static bool_ty_id: usize = 1;
-pub static char_ty_id: usize = 2;
-pub static int_ty_id: usize = 3;
-pub static float_ty_id: usize = 4;
+pub static VOID_TY_ID: usize = 0;
+pub static BOOL_TY_ID: usize = 1;
+pub static CHAR_TY_ID: usize = 2;
+pub static INT_TY_ID: usize = 3;
+pub static FLOAT_TY_ID: usize = 4;
 
 pub fn declare_primitive_types(ctx: &mut Context) {
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Void));

@@ -194,7 +194,7 @@ fn check_global_function(ctx: &mut Context, module_id: ModuleId, f: &Located<Fun
 
     // function parameters must not be of type void
     for param_i in 0..signature.parameters.len() {
-        if signature.parameters[param_i].0 == resolver::void_ty_id {
+        if signature.parameters[param_i].0 == resolver::VOID_TY_ID {
             let mod_path = ctx.modules[module_id.0].source_path.clone();
             ctx.modules[module_id.0].diagnostics.push(Diagnostic {
                 msg: String::from("function parameters must not be of type void"),
@@ -209,7 +209,7 @@ fn check_global_function(ctx: &mut Context, module_id: ModuleId, f: &Located<Fun
     let _body_eval: TypeId = if f.node.body.is_some() {
         type_of(ctx, &f.node.body.clone().unwrap(), ScopeId(0))
     } else {
-        TypeId(resolver::void_ty_id)
+        TypeId(resolver::VOID_TY_ID)
     };
 }
 
@@ -238,7 +238,7 @@ fn type_of(ctx: &mut Context, expr: &LocatedExpression, parent_scope: ScopeId) -
         Expression::ListInitializer {
             init_elem,
             n_elements,
-        } => type_of_list_initializer(ctx, init_elem, *n_elements),
+        } => type_of_list_initializer(ctx, init_elem, *n_elements, parent_scope),
         Expression::Block(exprs, last_terminated) => {
             type_of_block(ctx, expr, parent_scope, exprs, *last_terminated)
         }
@@ -347,8 +347,14 @@ fn type_of_list_initializer(
     ctx: &mut Context,
     init_elem: &LocatedExpression,
     n_elems: usize,
+    parent_scope: ScopeId,
 ) -> TypeId {
-    ctx.get_or_alloc_type(Ty::Error)
+    // TODO: base_type must implement clone!
+
+    let base_type_id = type_of(ctx, init_elem, parent_scope);
+    let base_type = ctx.types[base_type_id.0].clone();
+    let ty = Ty::Array(Box::new(base_type), n_elems);
+    ctx.get_or_alloc_type(ty)
 }
 
 fn type_of_block(
@@ -359,7 +365,7 @@ fn type_of_block(
     last_terminated: bool,
 ) -> TypeId {
     if exprs.len() == 0 {
-        return TypeId(resolver::void_ty_id);
+        return TypeId(resolver::VOID_TY_ID);
     }
 
     let block_scope_id = ctx.scope_map[&expr.node_id];
@@ -376,7 +382,7 @@ fn type_of_block(
     if !last_terminated {
         last_eval
     } else {
-        TypeId(resolver::void_ty_id)
+        TypeId(resolver::VOID_TY_ID)
     }
 }
 
@@ -407,7 +413,43 @@ fn type_of_local_variable(
     parent_scope: ScopeId,
     v: &VariableDefinition,
 ) -> TypeId {
-    ctx.get_or_alloc_type(Ty::Error)
+    let sym_id = ctx
+        .lookup_symbol_in_scope(parent_scope, &v.name.node)
+        .unwrap();
+    let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }) =
+        ctx.symbols[sym_id.0].symbol_kind
+    else {
+        panic!("symbol must have already been defined during resolver pass");
+    };
+
+    if let Some(val) = &v.value {
+        let value_ty = type_of(ctx, val, parent_scope);
+        let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+            .source_path
+            .clone();
+        let span = Location {
+            lo: v.name.location.hi,
+            hi: v.value.clone().unwrap().location.lo,
+        };
+
+        if value_ty != ty && !type_conversions::is_implicitly_convertable(ctx, value_ty, ty) {
+            let expected_ty = ctx.types[ty.0].fmt(ctx);
+            let actual_ty = ctx.types[value_ty.0].fmt(ctx);
+            ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                .diagnostics
+                .push(Diagnostic {
+                    msg: format!("type mismatch"),
+                    loc: span,
+                    mod_path: mod_path,
+                    kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch {
+                        expected: (expected_ty, v.dtype.location),
+                        actual: (actual_ty, v.value.clone().unwrap().location),
+                    })),
+                })
+        }
+    }
+
+    ty
 }
 
 fn type_of_conditional(
@@ -417,6 +459,110 @@ fn type_of_conditional(
     conditional_branches: &Vec<Located<Conditional>>,
     else_branch: &Option<LocatedExpression>,
 ) -> TypeId {
+    let mut branch_eval_expected_ty: Option<TypeId> = None;
+    let mut branch_eval_location: Option<Location> = None;
+    for conditional_branch in conditional_branches {
+        let condition_type = type_of(ctx, &conditional_branch.node.condition, parent_scope);
+        let branch_eval_type = type_of(ctx, &conditional_branch.node.expression, parent_scope);
+
+        // condition must eval to bool
+        if condition_type.0 != resolver::BOOL_TY_ID {
+            let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                .source_path
+                .clone();
+            let ty_a = &ctx.types[condition_type.0].fmt(ctx);
+
+            ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                .diagnostics
+                .push(Diagnostic {
+                    msg: String::from("a condition must evaluate to a value of type bool"),
+                    loc: expr.location.clone(),
+                    mod_path: mod_path,
+                    kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch {
+                        expected: (
+                            String::from("bool"),
+                            conditional_branch.node.condition.location,
+                        ),
+                        actual: (ty_a.clone(), conditional_branch.node.condition.location),
+                    })),
+                })
+        }
+
+        // each conditional block must evaluate to a value of the same type
+        if let Some(expected_ty) = branch_eval_expected_ty {
+            if branch_eval_type != expected_ty
+                && !type_conversions::is_implicitly_convertable(ctx, branch_eval_type, expected_ty)
+            {
+                if type_conversions::is_implicitly_convertable(ctx, expected_ty, branch_eval_type) {
+                    branch_eval_expected_ty = Some(branch_eval_type);
+                    branch_eval_location = Some(conditional_branch.location.clone());
+                } else {
+                    let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                        .source_path
+                        .clone();
+                    let ty_a = &ctx.types[branch_eval_expected_ty.unwrap().0].fmt(ctx);
+                    let ty_b = &ctx.types[branch_eval_type.0].fmt(ctx);
+
+                    ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                        .diagnostics
+                        .push(Diagnostic {
+                            msg: String::from(
+                                "Each conditional block must evaluate to a value of the same type",
+                            ),
+                            loc: expr.location.clone(),
+                            mod_path: mod_path,
+                            kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                                TypeError::EachConditionalBlockMustEvaluateToAValueOfTheSameType(
+                                    (format!("{}", ty_a), branch_eval_location.unwrap()),
+                                    (format!("{}", ty_b), conditional_branch.location.clone()),
+                                ),
+                            )),
+                        })
+                }
+            }
+        } else {
+            branch_eval_expected_ty = Some(branch_eval_type);
+            branch_eval_location = Some(conditional_branch.location.clone());
+        }
+    }
+
+    // else block
+    if let Some(else_block) = else_branch {
+        let else_ty = type_of(ctx, else_block, parent_scope);
+        let expected_ty = branch_eval_expected_ty.unwrap();
+
+        if else_ty != expected_ty
+            && !type_conversions::is_implicitly_convertable(ctx, else_ty, expected_ty)
+        {
+            if type_conversions::is_implicitly_convertable(ctx, expected_ty, else_ty) {
+                branch_eval_expected_ty = Some(else_ty);
+                branch_eval_location = Some(else_block.location.clone());
+            } else {
+                let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                    .source_path
+                    .clone();
+                let ty_a = &ctx.types[branch_eval_expected_ty.unwrap().0].fmt(ctx);
+                let ty_b = &ctx.types[else_ty.0].fmt(ctx);
+
+                ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                    .diagnostics
+                    .push(Diagnostic {
+                        msg: String::from(
+                            "Each conditional block must evaluate to a value of the same type",
+                        ),
+                        loc: expr.location.clone(),
+                        mod_path: mod_path,
+                        kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                            TypeError::EachConditionalBlockMustEvaluateToAValueOfTheSameType(
+                                (format!("{}", ty_a), branch_eval_location.unwrap()),
+                                (format!("{}", ty_b), else_block.location.clone()),
+                            ),
+                        )),
+                    })
+            }
+        }
+    }
+
     ctx.get_or_alloc_type(Ty::Error)
 }
 

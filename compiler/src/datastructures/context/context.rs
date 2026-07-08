@@ -43,6 +43,46 @@ pub enum Ty {
     EmptySet,
 }
 
+impl Ty {
+    pub fn fmt(&self, ctx: &Context) -> String {
+        match self {
+            Ty::Primitive(PrimitiveDatatype::Void) => String::from("void"),
+            Ty::Primitive(PrimitiveDatatype::Bool) => String::from("bool"),
+            Ty::Primitive(PrimitiveDatatype::Char) => String::from("char"),
+            Ty::Primitive(PrimitiveDatatype::Int) => String::from("int"),
+            Ty::Primitive(PrimitiveDatatype::Float) => String::from("float"),
+            Ty::Pointer(t) => format!("*{}", t.fmt(ctx)),
+            Ty::Reference(t) => format!("&{}", t.fmt(ctx)),
+            Ty::RawPointer(t) => format!("#{}", t.fmt(ctx)),
+            Ty::Vector(t) => format!("[{}]", t.fmt(ctx)),
+            Ty::Slice(t) => format!("[]{}", t.fmt(ctx)),
+            Ty::Option(t) => format!("?{}", t.fmt(ctx)),
+            Ty::Array(t, size) => format!("[{}; {}]", t.fmt(ctx), size),
+            Ty::ProductType(t) => ctx.symbols[t.0].name.clone(),
+            Ty::Function(t) => {
+                let ret_ty = ctx.types[t.return_type.0].fmt(ctx);
+                let mut fmt = format!("{} (", ret_ty);
+
+                if t.parameters.len() > 0 {
+                    for i in 0..t.parameters.len() - 1 {
+                        let param_ty = ctx.types[t.parameters[i].0].fmt(ctx);
+                        fmt = format!("{} {},", fmt, param_ty);
+                    }
+
+                    let param_ty = ctx.types[t.parameters[t.parameters.len() - 1].0].fmt(ctx);
+                    fmt = format!("{} {} )", fmt, param_ty);
+                } else {
+                    fmt = format!("{} )", fmt);
+                }
+
+                return fmt;
+            }
+            Ty::Error => String::from("TypeError"),
+            Ty::EmptySet => String::from("[]"),
+        }
+    }
+}
+
 // --------------------------------------------------------
 // CONTEXT
 // --------------------------------------------------------
