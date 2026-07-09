@@ -48,6 +48,7 @@ pub enum TypeError {
     InvalidFunctionInvocationWrongArgumentTypes(Vec<(Location, String, String)>),
     InvalidSubscriptType,
     TypeIsNotSubscriptable,
+    InvalidMemberAccess((String, Location), (String, Location)),
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +104,9 @@ impl Diagnostic {
             DiagnosticKind::Error(ErrorKind::TypeError(
                 TypeError::InvalidFunctionInvocationWrongArgumentTypes(_),
             )) => true,
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidMemberAccess(_, _))) => {
+                true
+            }
             _ => false,
         }
     }
@@ -122,7 +126,9 @@ impl Diagnostic {
             )) => {
                 let other_span = existing_symbol_location.lo..existing_symbol_location.hi;
                 report.with_label(
-                    Label::new((path.clone(), other_span)).with_message("Already declared here"),
+                    Label::new((path.clone(), other_span))
+                        .with_message("Already declared here")
+                        .with_color(Color::Fixed(71)),
                 )
             }
             DiagnosticKind::Error(ErrorKind::TypeError(
@@ -307,6 +313,24 @@ impl Diagnostic {
                 }
 
                 report
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidMemberAccess(a, b))) => {
+                let color_a = Color::Fixed(3);
+                let color_b = Color::Fixed(81);
+                let span_a = a.1.lo..a.1.hi;
+                let span_b = b.1.lo..b.1.hi;
+
+                report = report.with_label(
+                    Label::new((path.clone(), span_a.clone()))
+                        .with_message(a.0.clone())
+                        .with_color(color_b),
+                );
+
+                report.with_label(
+                    Label::new((path.clone(), span_b))
+                        .with_message(b.0.clone())
+                        .with_color(color_a),
+                )
             }
             _ => report,
         }

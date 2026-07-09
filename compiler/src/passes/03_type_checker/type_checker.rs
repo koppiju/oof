@@ -569,7 +569,83 @@ fn type_of_unary(
                 }
             }
         }
-        Operator::MemberAccess(id) => err_ty,
+        Operator::MemberAccess(id) => {
+            let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                .source_path
+                .clone();
+
+            let op_ty_s = ctx.types[operand_ty.0].fmt(ctx);
+            let Ty::ProductType(sym_id) = ctx.types[operand_ty.0].clone() else {
+                ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                    .diagnostics
+                    .push(Diagnostic {
+                        msg: String::from(format!(
+                            "type '{}' has no field named '{}'",
+                            op_ty_s.clone().fg(Color::Fixed(3)),
+                            id.node
+                        )),
+                        loc: operand.location.clone(),
+                        mod_path: mod_path,
+                        kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                            TypeError::InvalidMemberAccess(
+                                (
+                                    format!("type '{}'", op_ty_s.clone().fg(Color::Fixed(81))),
+                                    operand.location.clone(),
+                                ),
+                                (
+                                    format!(
+                                        "has no field named '{}'",
+                                        id.node.clone().fg(Color::Fixed(3))
+                                    ),
+                                    id.location.clone(),
+                                ),
+                            ),
+                        )),
+                    });
+                return ctx.get_or_alloc_type(Ty::Error);
+            };
+
+            let SymbolKindState::Declared(SymbolKind::ProductType { kind, fields }) =
+                &ctx.symbols[sym_id.0].symbol_kind
+            else {
+                panic!("must already be declared during resolver pass");
+            };
+
+            for field_it in fields {
+                if field_it.name == id.node {
+                    return field_it.dtype;
+                }
+            }
+
+            ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                .diagnostics
+                .push(Diagnostic {
+                    msg: String::from(format!(
+                        "type '{}' has no field named '{}'",
+                        ctx.symbols[sym_id.0].name.clone().fg(Color::Fixed(3)),
+                        id.node
+                    )),
+                    loc: operand.location.clone(),
+                    mod_path: mod_path,
+                    kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                        TypeError::InvalidMemberAccess(
+                            (
+                                format!("type '{}'", op_ty_s.clone().fg(Color::Fixed(81))),
+                                operand.location.clone(),
+                            ),
+                            (
+                                format!(
+                                    "has no field named '{}'",
+                                    id.node.clone().fg(Color::Fixed(3))
+                                ),
+                                id.location.clone(),
+                            ),
+                        ),
+                    )),
+                });
+
+            return ctx.get_or_alloc_type(Ty::Error);
+        }
         Operator::Deref => {
             let t = match &ctx.types[operand_ty.0] {
                 Ty::Pointer(sub_ty) => *sub_ty.clone(),

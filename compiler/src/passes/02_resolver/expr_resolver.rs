@@ -4,6 +4,7 @@ use crate::datastructures::context::context::{
 };
 use crate::datastructures::ir::ast::*;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ResolverError};
+use ariadne::{Color, Fmt};
 
 pub fn resolve_expression(
     expr: &LocatedExpression,
@@ -132,7 +133,7 @@ pub fn resolve_variable_definition(
             ctx.modules[current_module.0].diagnostics.push(Diagnostic {
                 msg: format!(
                     "Symbol '{}' is already declared in this scope",
-                    variable_def.name.node
+                    variable_def.name.node.clone().fg(Color::Fixed(3))
                 ),
                 loc: variable_def.name.location,
                 mod_path,
