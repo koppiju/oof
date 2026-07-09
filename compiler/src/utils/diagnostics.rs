@@ -38,11 +38,14 @@ pub enum TypeError {
         actual: (String, Location),
     },
     EachConditionalBlockMustEvaluateToAValueOfTheSameType((String, Location), (String, Location)),
-    InvalidBinaryOperation{
+    InvalidBinaryOperation {
         l_operand: (String, Location),
-        r_operand: (String, Location)
+        r_operand: (String, Location),
     },
-    InvalidUnaryOperation(String, Location, String)
+    InvalidUnaryOperation(String, Location, String),
+    InvalidFunctionInvocationInvokingANonCallable(String, Location),
+    InvalidFunctionInvocationWrongAmountOfArguments(String, Location),
+    InvalidFunctionInvocationWrongArgumentTypes(Vec<(Location, String, String)>),
 }
 
 #[derive(Debug, Clone)]
@@ -84,7 +87,20 @@ impl Diagnostic {
                 expected,
                 actual,
             })) => true,
-            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidUnaryOperation(_, _, _))) => true,
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidUnaryOperation(
+                _,
+                _,
+                _,
+            ))) => true,
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::InvalidFunctionInvocationInvokingANonCallable(_, _),
+            )) => true,
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::InvalidFunctionInvocationWrongAmountOfArguments(_, _),
+            )) => true,
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::InvalidFunctionInvocationWrongArgumentTypes(_),
+            )) => true,
             _ => false,
         }
     }
@@ -186,10 +202,10 @@ impl Diagnostic {
                         .with_message(format!("but got value of type '{}'", aid.fg(color_b)))
                         .with_color(color_b),
                 )
-            },
-            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidBinaryOperation { 
-                l_operand, 
-                r_operand 
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidBinaryOperation {
+                l_operand,
+                r_operand,
             })) => {
                 let span_a = l_operand.1.lo..l_operand.1.hi;
                 let span_b = r_operand.1.lo..r_operand.1.hi;
@@ -208,8 +224,10 @@ impl Diagnostic {
                         .with_color(color_b),
                 )
             }
-            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidUnaryOperation (
-                ty, loc, hint
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidUnaryOperation(
+                ty,
+                loc,
+                hint,
             ))) => {
                 let span_a = loc.lo..loc.hi;
                 let color_a = Color::Fixed(3);
@@ -225,8 +243,67 @@ impl Diagnostic {
                         .with_message(format!("but expression is of type '{}'", ty.fg(color_a)))
                         .with_color(color_a),
                 )
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::InvalidFunctionInvocationInvokingANonCallable(t, l),
+            )) => {
+                let span_a = l.lo..l.hi;
+                let color_a = Color::Fixed(3);
 
-                // report.with_note(hint)
+                report = report.with_label(
+                    Label::new((path.clone(), span_a.clone()))
+                        .with_message("invoking a non callable")
+                        .with_color(color_a),
+                );
+
+                report.with_label(
+                    Label::new((path.clone(), span_a))
+                        .with_message(format!(
+                            "trying to invoke an expression of type '{}'",
+                            t.fg(color_a)
+                        ))
+                        .with_color(color_a),
+                )
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::InvalidFunctionInvocationWrongAmountOfArguments(s, l),
+            )) => {
+                let span_a = l.lo..l.hi;
+                let color_a = Color::Fixed(3);
+                let color_b = Color::Fixed(71);
+
+                report = report.with_label(
+                    Label::new((path.clone(), span_a.clone()))
+                        .with_message("wrong amount of arguments")
+                        .with_color(color_a),
+                );
+
+                report.with_label(
+                    Label::new((path.clone(), span_a))
+                        .with_message(format!("expected argument types {}", s.fg(color_b)))
+                        .with_color(color_b),
+                )
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::InvalidFunctionInvocationWrongArgumentTypes(s),
+            )) => {
+                let color_a = Color::Fixed(3);
+                let color_b = Color::Fixed(71);
+
+                for invalid_argument_type in s {
+                    let span = invalid_argument_type.0.lo..invalid_argument_type.0.hi;
+
+                    report = report.with_label(
+                        Label::new((path.clone(), span))
+                            .with_message(format!("expected value of type '{}', but got value of type '{}'", 
+                                invalid_argument_type.2.clone().fg(color_b), invalid_argument_type.1.clone().fg(color_a) ))
+                            .with_color(color_a),
+                    );
+
+                    
+                }
+
+                report
             }
             _ => report,
         }

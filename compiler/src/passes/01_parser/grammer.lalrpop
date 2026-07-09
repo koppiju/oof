@@ -542,9 +542,9 @@ List: LocatedExpression = {
     <lo:@L> "[" <items:NonEmptyExprList> "]" <hi:@R> => {
         LocatedExpression::new_boxed(lo, hi, Expression::List(items))
     },
-    <lo:@L> "[" <value:Expr> ";" <count:ListCount> "]" <hi:@R> => {
+    <lo:@L> "[" <element_type:TypeExpr> ";" <count:ListCount> "]" <hi:@R> => {
         LocatedExpression::new_boxed(lo, hi, Expression::ListInitializer {
-            init_elem: value, n_elements: count,
+            init_elem: element_type, n_elements: count,
         })
     },
 };
