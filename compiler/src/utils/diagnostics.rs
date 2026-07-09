@@ -38,6 +38,11 @@ pub enum TypeError {
         actual: (String, Location),
     },
     EachConditionalBlockMustEvaluateToAValueOfTheSameType((String, Location), (String, Location)),
+    InvalidBinaryOperation{
+        l_operand: (String, Location),
+        r_operand: (String, Location)
+    },
+    InvalidUnaryOperation(String, Location, String)
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +84,7 @@ impl Diagnostic {
                 expected,
                 actual,
             })) => true,
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidUnaryOperation(_, _, _))) => true,
             _ => false,
         }
     }
@@ -180,6 +186,47 @@ impl Diagnostic {
                         .with_message(format!("but got value of type '{}'", aid.fg(color_b)))
                         .with_color(color_b),
                 )
+            },
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidBinaryOperation { 
+                l_operand, 
+                r_operand 
+            })) => {
+                let span_a = l_operand.1.lo..l_operand.1.hi;
+                let span_b = r_operand.1.lo..r_operand.1.hi;
+                let color_a = Color::Fixed(3);
+                let color_b = Color::Fixed(3);
+
+                report = report.with_label(
+                    Label::new((path.clone(), span_a))
+                        .with_message(format!("lhs of type '{}'", l_operand.0.clone().fg(color_a)))
+                        .with_color(color_a),
+                );
+
+                report.with_label(
+                    Label::new((path.clone(), span_b))
+                        .with_message(format!("rhs of type '{}'", r_operand.0.clone().fg(color_b)))
+                        .with_color(color_b),
+                )
+            }
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidUnaryOperation (
+                ty, loc, hint
+            ))) => {
+                let span_a = loc.lo..loc.hi;
+                let color_a = Color::Fixed(3);
+
+                report = report.with_label(
+                    Label::new((path.clone(), span_a.clone()))
+                        .with_message(hint)
+                        .with_color(color_a),
+                );
+
+                report.with_label(
+                    Label::new((path.clone(), span_a))
+                        .with_message(format!("but expression is of type '{}'", ty.fg(color_a)))
+                        .with_color(color_a),
+                )
+
+                // report.with_note(hint)
             }
             _ => report,
         }

@@ -1,13 +1,16 @@
+use ariadne::Fmt;
+
 use crate::datastructures::context::context::{
     Binding, Context, ModuleId, ModuleState, PredeclaredSymbolKind, ScopeId, SymbolId, SymbolKind,
     SymbolKindState, Ty, TypeId,
 };
+use crate::datastructures::ir::ast::Operator::NamespaceResolution;
 use crate::datastructures::ir::ast::*;
 use crate::passes::resolver;
 use crate::passes::resolver::type_resolver::syntactic_type_to_semantic_type;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, TypeError};
 use core::panic;
-
+use ariadne::Color;
 mod type_conversions;
 
 pub fn check(ctx: &mut Context) {
@@ -302,9 +305,7 @@ fn type_of_identifier(
             },
         },
         _ => ctx.get_or_alloc_type(Ty::Error),
-    };
-
-    ctx.get_or_alloc_type(Ty::Error)
+    }
 }
 
 fn type_of_list(
@@ -372,11 +373,6 @@ fn type_of_block(
     let mut last_eval = type_of(ctx, &exprs[0], block_scope_id);
     for expr_i in 1..exprs.len() {
         last_eval = type_of(ctx, &exprs[expr_i], block_scope_id);
-
-        let err_ty_id = ctx.get_or_alloc_type(Ty::Error);
-        if last_eval == err_ty_id {
-            return err_ty_id;
-        }
     }
 
     if !last_terminated {
@@ -393,7 +389,92 @@ fn type_of_unary(
     operator: &LocatedOperator,
     operand: &LocatedExpression,
 ) -> TypeId {
-    ctx.get_or_alloc_type(Ty::Error)
+    let operand_ty = type_of(ctx, operand, parent_scope);
+    let err_ty = ctx.get_or_alloc_type(Ty::Error);
+
+    if operand_ty == err_ty {
+        return err_ty
+    }
+
+    let mut note: String = String::new();
+    let ty: TypeId = match &operator.node {
+        Operator::NamespaceResolution => {
+            err_ty
+        },
+        Operator::Call(arguments) => {
+            err_ty
+        },
+        Operator::Subscript(subscript) => {
+            err_ty
+        },
+        Operator::MemberAccess(id) => {
+            err_ty
+        },
+        Operator::Deref => {
+            let t = match &ctx.types[operand_ty.0] {
+                Ty::Pointer(sub_ty) => *sub_ty.clone(),
+                Ty::Reference(sub_ty) => *sub_ty.clone(),
+                Ty::RawPointer(sub_ty) => *sub_ty.clone(),
+                _ => { 
+                    let color = Color::Fixed(71);
+                    note.push_str(&format!("Only values of types {}, {}, {} can be dereferenced", "#T".fg(color), "*T".fg(color), "&T".fg(color)));
+                    Ty::Error
+                }
+            };
+
+            ctx.get_or_alloc_type(t)
+        },
+        Operator::AddressOf => {
+            let base: Box<Ty> = Box::new(ctx.types[operand_ty.0].clone());
+            let ref_ty = Ty::Reference(base);
+            ctx.get_or_alloc_type(ref_ty)
+        },
+        Operator::RawPointerType | Operator::OptionalType => {
+            panic!("invalid operator within unary expressions!");
+        },
+        Operator::UnaryMinus => {
+            match &ctx.types[operand_ty.0] {
+                Ty::Primitive(PrimitiveDatatype::Int) => TypeId(resolver::INT_TY_ID),
+                Ty::Primitive(PrimitiveDatatype::Float) => TypeId(resolver::FLOAT_TY_ID),
+                _ => { 
+                    let color = Color::Fixed(71);
+                    note.push_str(&format!("Only numeric types {}, {} can be prefixed with '-'", "int".fg(color), "float".fg(color),));
+                    err_ty
+                }
+            }
+        },
+        Operator::LogicalNot => {
+            match &ctx.types[operand_ty.0] {
+                Ty::Primitive(PrimitiveDatatype::Bool) => TypeId(resolver::BOOL_TY_ID),
+                _ => { 
+                    let color = Color::Fixed(71);
+                    note.push_str(&format!("Only values of type {} can be prefixed with '!'", "bool".fg(color)));
+                    err_ty
+                }
+            }
+        },
+        Operator::New => {
+            err_ty
+        }
+        _ => {
+            panic!("not an anuary operator!")
+        }
+    };
+
+    let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0].source_path.clone();
+    if ty == err_ty {
+        let oty = ctx.types[operand_ty.0].fmt(ctx);
+        ctx.modules[ctx.scopes[parent_scope.0].owning_module.0].diagnostics.push(Diagnostic { 
+            msg: String::from("invalid operation"),
+            loc: operator.location.clone(), 
+            mod_path: mod_path, 
+            kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidUnaryOperation(
+                oty, operand.location, note
+            ))) 
+        });
+    }
+
+    ty
 }
 
 fn type_of_binary(
@@ -404,7 +485,96 @@ fn type_of_binary(
     l_operand: &LocatedExpression,
     r_operand: &LocatedExpression,
 ) -> TypeId {
-    ctx.get_or_alloc_type(Ty::Error)
+    let l_op_ty = type_of(ctx, l_operand, parent_scope);
+    let r_op_ty = type_of(ctx, r_operand, parent_scope);
+    let err_ty = ctx.get_or_alloc_type(Ty::Error);
+
+    if l_op_ty == err_ty || r_op_ty == err_ty {
+        return err_ty
+    }
+
+    let ty = match &operator.node {
+        Operator::Multiply | Operator::Divide => {
+            if l_op_ty.0 == resolver::INT_TY_ID && r_op_ty.0 == resolver::INT_TY_ID {
+                TypeId(resolver::INT_TY_ID)
+            } else if l_op_ty.0 == resolver::FLOAT_TY_ID && r_op_ty.0 == resolver::FLOAT_TY_ID {
+                TypeId(resolver::FLOAT_TY_ID)
+            } else if (l_op_ty.0 == resolver::FLOAT_TY_ID || l_op_ty.0 == resolver::INT_TY_ID)
+                && (r_op_ty.0 == resolver::INT_TY_ID || r_op_ty.0 == resolver::FLOAT_TY_ID)
+            {
+                TypeId(resolver::FLOAT_TY_ID)
+            } else {
+                err_ty
+            }
+        },
+        Operator::Add | Operator::Subtract => {
+            if l_op_ty.0 == resolver::INT_TY_ID && r_op_ty.0 == resolver::INT_TY_ID {
+                TypeId(resolver::INT_TY_ID)
+            } else if l_op_ty.0 == resolver::FLOAT_TY_ID && r_op_ty.0 == resolver::FLOAT_TY_ID {
+                TypeId(resolver::FLOAT_TY_ID)
+            } else if (l_op_ty.0 == resolver::FLOAT_TY_ID || l_op_ty.0 == resolver::INT_TY_ID)
+                && (r_op_ty.0 == resolver::INT_TY_ID || r_op_ty.0 == resolver::FLOAT_TY_ID)
+            {
+                TypeId(resolver::FLOAT_TY_ID)
+            } else {
+                err_ty
+            }
+        },
+        Operator::GreaterThan | Operator::LessThan | Operator::GreaterThanOrEqual | Operator::LessThanOrEqual => {
+            if l_op_ty.0 == resolver::INT_TY_ID && r_op_ty.0 == resolver::INT_TY_ID {
+                TypeId(resolver::BOOL_TY_ID)
+            } else if l_op_ty.0 == resolver::FLOAT_TY_ID && r_op_ty.0 == resolver::FLOAT_TY_ID {
+                TypeId(resolver::BOOL_TY_ID)
+            } else if (l_op_ty.0 == resolver::FLOAT_TY_ID || r_op_ty.0 == resolver::FLOAT_TY_ID)
+                && (l_op_ty.0 == resolver::INT_TY_ID || r_op_ty.0 == resolver::INT_TY_ID)
+            {
+                TypeId(resolver::BOOL_TY_ID)
+            } else {
+                err_ty
+            }
+        },
+        Operator::Equal | Operator::NotEqual => {
+            if l_op_ty.0 == resolver::INT_TY_ID && r_op_ty.0 == resolver::INT_TY_ID {
+                TypeId(resolver::BOOL_TY_ID)
+            } else if l_op_ty.0 == resolver::BOOL_TY_ID && r_op_ty.0 == resolver::BOOL_TY_ID {
+                TypeId(resolver::BOOL_TY_ID)
+            } else if l_op_ty.0 == resolver::CHAR_TY_ID && r_op_ty.0 == resolver::CHAR_TY_ID {
+                TypeId(resolver::BOOL_TY_ID)
+            } else {
+                err_ty
+            }
+        },
+        Operator::LogicalAnd | Operator::LogicalOr => {
+            if l_op_ty.0 == resolver::BOOL_TY_ID && r_op_ty.0 == resolver::BOOL_TY_ID {
+                TypeId(resolver::BOOL_TY_ID)
+            } else {
+                err_ty
+            }
+        },
+        _ => {
+            panic!(
+                "operator {:?} is either not a binary operator or not implemtned yet!",
+                operator.node
+            );
+        }
+    };
+
+    let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0].source_path.clone();
+    if ty == err_ty {
+        let l_ty = ctx.types[l_op_ty.0].fmt(ctx);
+        let r_ty = ctx.types[r_op_ty.0].fmt(ctx);
+        ctx.modules[ctx.scopes[parent_scope.0].owning_module.0].diagnostics.push(Diagnostic { 
+            msg: String::from("invalid operation"),
+            loc: operator.location.clone(), 
+            mod_path: mod_path, 
+            kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidBinaryOperation{
+                l_operand: (l_ty, l_operand.location),
+                r_operand: (r_ty, r_operand.location),
+            })) 
+        });
+    }
+
+    ty
 }
 
 fn type_of_local_variable(
@@ -573,7 +743,34 @@ fn type_of_loop(
     condition: &LocatedExpression,
     body: &LocatedExpression,
 ) -> TypeId {
-    ctx.get_or_alloc_type(Ty::Error)
+    let condition_ty = type_of(ctx, condition, parent_scope);
+    if condition_ty.0 != resolver::BOOL_TY_ID {
+        let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+            .source_path
+            .clone();
+        let ty_a = &ctx.types[condition_ty.0].fmt(ctx);
+
+        ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+            .diagnostics
+            .push(Diagnostic {
+                msg: String::from("a condition must evaluate to a value of type bool"),
+                loc: expr.location.clone(),
+                mod_path: mod_path,
+                kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch {
+                    expected: (String::from("bool"), condition.location),
+                    actual: (ty_a.clone(), condition.location),
+                })),
+            })
+    }
+
+    let block_ty = type_of(ctx, body, parent_scope);
+    let error_ty = ctx.get_or_alloc_type(Ty::Error);
+
+    if block_ty != error_ty {
+        TypeId(resolver::VOID_TY_ID)
+    } else {
+        error_ty
+    }
 }
 
 fn type_of_return(
@@ -582,5 +779,9 @@ fn type_of_return(
     parent_scope: ScopeId,
     value: &Option<LocatedExpression>,
 ) -> TypeId {
-    ctx.get_or_alloc_type(Ty::Error)
+    if let Some(v) = value {
+        type_of(ctx, v, parent_scope)
+    } else {
+        TypeId(resolver::VOID_TY_ID)
+    }
 }
