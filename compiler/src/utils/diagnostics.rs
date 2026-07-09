@@ -46,6 +46,8 @@ pub enum TypeError {
     InvalidFunctionInvocationInvokingANonCallable(String, Location),
     InvalidFunctionInvocationWrongAmountOfArguments(String, Location),
     InvalidFunctionInvocationWrongArgumentTypes(Vec<(Location, String, String)>),
+    InvalidSubscriptType,
+    TypeIsNotSubscriptable,
 }
 
 #[derive(Debug, Clone)]
@@ -295,12 +297,13 @@ impl Diagnostic {
 
                     report = report.with_label(
                         Label::new((path.clone(), span))
-                            .with_message(format!("expected value of type '{}', but got value of type '{}'", 
-                                invalid_argument_type.2.clone().fg(color_b), invalid_argument_type.1.clone().fg(color_a) ))
+                            .with_message(format!(
+                                "expected value of type '{}', but got value of type '{}'",
+                                invalid_argument_type.2.clone().fg(color_b),
+                                invalid_argument_type.1.clone().fg(color_a)
+                            ))
                             .with_color(color_a),
                     );
-
-                    
                 }
 
                 report
@@ -333,7 +336,11 @@ impl fmt::Display for Diagnostic {
             .with_message(format!("{kind}"));
 
         if !self.no_root_msg() {
-            report = report.with_label(Label::new((path.clone(), span)).with_message(&self.msg));
+            report = report.with_label(
+                Label::new((path.clone(), span))
+                    .with_message(&self.msg)
+                    .with_color(Color::Fixed(3)),
+            );
         }
 
         report = self.extended_diagnostics(report);

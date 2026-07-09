@@ -514,10 +514,61 @@ fn type_of_unary(
             fn_sig.return_type
         }
         Operator::Subscript(subscript) => {
-            
-            
-            err_ty
-        },
+            let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                .source_path
+                .clone();
+
+            let subscript_ty = type_of(ctx, subscript, parent_scope);
+            let subscript_ty_s = ctx.types[subscript_ty.0].fmt(ctx);
+
+            if subscript_ty.0 != resolver::INT_TY_ID {
+                ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                    .diagnostics
+                    .push(Diagnostic {
+                        msg: String::from(format!(
+                            "invalid subscript type '{}'; subscript must be of type '{}'",
+                            subscript_ty_s.fg(Color::Fixed(3)),
+                            "int".fg(Color::Fixed(71))
+                        )),
+                        loc: subscript.location.clone(),
+                        mod_path: mod_path,
+                        kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                            TypeError::InvalidSubscriptType,
+                        )),
+                    });
+            }
+
+            match &ctx.types[operand_ty.0] {
+                Ty::Array(base_ty, _) => ctx.get_or_alloc_type(*base_ty.clone()),
+                Ty::Vector(base_ty) => ctx.get_or_alloc_type(*base_ty.clone()),
+                Ty::Slice(base_ty) => ctx.get_or_alloc_type(*base_ty.clone()),
+                _ => {
+                    let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                        .source_path
+                        .clone();
+
+                    let tys = ctx.types[operand_ty.0].fmt(ctx);
+
+                    ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                        .diagnostics
+                        .push(Diagnostic {
+                            msg: String::from(format!(
+                                "type '{}' is not subscriptable, subscriptable types: '{}', '{}', '{}'",
+                                tys.fg(Color::Fixed(3)),
+                                "[T; N]".fg(Color::Fixed(71)), 
+                                "[T]".fg(Color::Fixed(71)),
+                                "[]T".fg(Color::Fixed(71)),
+                            )),
+                            loc: operand.location.clone(),
+                            mod_path: mod_path,
+                            kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                                TypeError::TypeIsNotSubscriptable
+                            )),
+                        });
+                    return ctx.get_or_alloc_type(Ty::Error);
+                }
+            }
+        }
         Operator::MemberAccess(id) => err_ty,
         Operator::Deref => {
             let t = match &ctx.types[operand_ty.0] {

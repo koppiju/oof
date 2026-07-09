@@ -60,7 +60,7 @@ impl Ty {
             Ty::Array(t, size) => format!("[{}; {}]", t.fmt(ctx), size),
             Ty::ProductType(t) => ctx.symbols[t.0].name.clone(),
             Ty::Function(t) => {
-                let ret_ty = ctx.types[t.return_type.0].fmt(ctx);
+                let ret_ty = format!("fn[{}", ctx.types[t.return_type.0].fmt(ctx));
                 let mut fmt = format!("{} (", ret_ty);
 
                 if t.parameters.len() > 0 {
@@ -70,9 +70,9 @@ impl Ty {
                     }
 
                     let param_ty = ctx.types[t.parameters[t.parameters.len() - 1].0].fmt(ctx);
-                    fmt = format!("{} {} )", fmt, param_ty);
+                    fmt = format!("{} {} )]", fmt, param_ty);
                 } else {
-                    fmt = format!("{} )", fmt);
+                    fmt = format!("{} )]", fmt);
                 }
 
                 return fmt;
