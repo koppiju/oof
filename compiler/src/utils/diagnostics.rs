@@ -49,6 +49,7 @@ pub enum TypeError {
     InvalidSubscriptType,
     TypeIsNotSubscriptable,
     InvalidMemberAccess((String, Location), (String, Location)),
+    InvalidReturnValue,
 }
 
 #[derive(Debug, Clone)]

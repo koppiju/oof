@@ -512,9 +512,16 @@ pub fn resolve_expressions(ctx: &mut Context) {
                 }
 
                 Item::GlobalFunction(fn_def) => {
+                    let symbol_id = ctx
+                        .lookup_symbol_in_scope(root_scope, &fn_def.node.name.node)
+                        .unwrap();
+
                     if let Some(body) = &fn_def.node.body {
-                        let fn_scope =
-                            ctx.alloc_scope(module_id, Some(root_scope), ScopeKind::Function);
+                        let fn_scope = ctx.alloc_scope(
+                            module_id,
+                            Some(root_scope),
+                            ScopeKind::Function(symbol_id),
+                        );
 
                         for param in &fn_def.node.parameters {
                             expr_resolver::resolve_variable_definition(

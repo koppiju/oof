@@ -296,7 +296,7 @@ fn resolve_identifier_name(
     let Some(binding) = binding else {
         let mod_path = ctx.modules[current_module.0].source_path.clone();
         ctx.modules[current_module.0].diagnostics.push(Diagnostic {
-            msg: format!("Undefined identifier '{}'", id),
+            msg: format!("Undefined identifier '{}'", id.fg(Color::Fixed(3))),
             loc: location,
             mod_path,
             kind: DiagnosticKind::Error(ErrorKind::ResolverError(

@@ -297,7 +297,7 @@ impl ModuleData {
 #[derive(Debug)]
 pub enum ScopeKind {
     ModuleRoot,
-    Function,
+    Function(SymbolId),
     Block,
 }
 #[derive(Debug)]

@@ -1,8 +1,8 @@
 use ariadne::Fmt;
 
 use crate::datastructures::context::context::{
-    Binding, Context, ModuleId, ModuleState, ScopeId, SymbolId, SymbolKind, SymbolKindState, Ty,
-    TypeId,
+    Binding, Context, ModuleId, ModuleState, ScopeId, ScopeKind, SymbolId, SymbolKind,
+    SymbolKindState, Ty, TypeId,
 };
 use crate::datastructures::ir::ast::*;
 use crate::passes::parser::type_expr_to_type::expr_to_type;
@@ -11,6 +11,7 @@ use crate::passes::resolver::type_resolver::syntactic_type_to_semantic_type;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, TypeError};
 use ariadne::Color;
 use core::panic;
+use std::iter;
 mod type_conversions;
 
 pub fn check(ctx: &mut Context) {
@@ -31,6 +32,13 @@ pub fn check(ctx: &mut Context) {
         }
     }
 }
+
+/**
+ * TODO:
+ *  - type constructors
+ *  - function return types
+ *  - discard
+ */
 
 // --------------------------------------------------------
 // ITEMS
@@ -403,6 +411,9 @@ fn type_of_block(
     let mut last_eval = type_of(ctx, &exprs[0], block_scope_id);
     for expr_i in 1..exprs.len() {
         last_eval = type_of(ctx, &exprs[expr_i], block_scope_id);
+        if let Expression::Return(r) = *exprs[expr_i].node.clone() {
+            break;
+        }
     }
 
     if !last_terminated {
@@ -1077,9 +1088,53 @@ fn type_of_return(
     parent_scope: ScopeId,
     value: &Option<LocatedExpression>,
 ) -> TypeId {
-    if let Some(v) = value {
+    let mut iterator_scope = parent_scope.clone();
+    let value_ty = if let Some(v) = value {
         type_of(ctx, v, parent_scope)
     } else {
         TypeId(resolver::VOID_TY_ID)
+    };
+
+    loop {
+        let ScopeKind::Function(sym_id) = ctx.scopes[iterator_scope.0].kind else {
+            iterator_scope = ctx.scopes[iterator_scope.0].parent.unwrap();
+            continue;
+        };
+
+        let SymbolKindState::Declared(SymbolKind::Function(f)) = &ctx.symbols[sym_id.0].symbol_kind
+        else {
+            panic!("must be a function signature!");
+        };
+
+        if f.return_type != value_ty {
+            let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                .source_path
+                .clone();
+
+            let expected_ty = ctx.types[f.return_type.0].fmt(ctx);
+            let actual_ty = ctx.types[value_ty.0].fmt(ctx);
+
+            ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                .diagnostics
+                .push(Diagnostic {
+                    msg: String::from("a condition must evaluate to a value of type bool"),
+                    loc: expr.location.clone(),
+                    mod_path: mod_path,
+                    kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch {
+                        expected: (
+                            expected_ty,
+                            Location {
+                                lo: expr.clone().location.lo,
+                                hi: expr.clone().location.lo + 6,
+                            },
+                        ),
+                        actual: (actual_ty, value.clone().unwrap().location),
+                    })),
+                });
+        }
+
+        break;
     }
+
+    value_ty
 }
