@@ -474,32 +474,12 @@ pub fn resolve_items(ctx: &mut Context) {
                 Item::GlobalVariable(var_def) => {
                     // global variables are always immutable
                     // NOTE: also subtype mutability has to be checked, i.e.
-                    //       the type `*mut T` or `&mut T` would also not be permitted.
+                    //       the type `*mut T` or `&mut T` should also not be permitted.
                     //       => check for subtype mutability in here, move this check to resolver!
-                    if var_def.node.is_mut {
-                        let mod_path = ctx.modules[module_id.0].source_path.clone();
-                        ctx.modules[module_id.0].diagnostics.push(Diagnostic {
-                            msg: String::from("a global variable must never be mutable"),
-                            loc: var_def.node.dtype.location,
-                            mod_path: mod_path,
-                            kind: DiagnosticKind::Error(ErrorKind::ResolverError(
-                                ResolverError::MutableGlobalVariable,
-                            )),
-                        });
-                    }
+                    assert!(var_def.node.is_mut, "ensured by parser");
 
                     // global variables must be initialized
-                    if var_def.node.value.is_none() {
-                        let mod_path = ctx.modules[module_id.0].source_path.clone();
-                        ctx.modules[module_id.0].diagnostics.push(Diagnostic {
-                            msg: String::from("a global variable must alwayes be initialized"),
-                            loc: var_def.node.dtype.location,
-                            mod_path: mod_path,
-                            kind: DiagnosticKind::Error(ErrorKind::ResolverError(
-                                ResolverError::UninitializedGlobalVariable,
-                            )),
-                        });
-                    }
+                    assert!(var_def.node.value.is_some(), "ensure by parser");
 
                     let symbol_id = ctx
                         .lookup_symbol_in_scope(root_scope, &var_def.node.name.node)
