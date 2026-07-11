@@ -422,6 +422,30 @@ pub fn resolve_items(ctx: &mut Context) {
                 } => {
                     let symbol_id = ctx.lookup_symbol_in_scope(root_scope, &name.node).unwrap();
 
+                    // multiple fields of the same struct can not have the same identifier
+                    for i in 0..fields.len() {
+                        for j in 0..fields.len() {
+                            if i != j && fields[i].node.name.node == fields[j].node.name.node {
+                                let mod_path = ctx.modules[module_id.0].source_path.clone();
+                                ctx.modules[module_id.0].diagnostics.push(Diagnostic {
+                                    msg: String::from(
+                                        "Multiple fields of the same product type must not have the same name",
+                                    ),
+                                    loc: fields[j].node.name.location,
+                                    mod_path: mod_path,
+                                    kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                                        ResolverError::MultipleFieldsOfSameProductTypeHaveTheSameName(
+                                            fields[i].node.name.node.clone(),
+                                            fields[i].node.name.location,
+                                        ),
+                                    )),
+                                });
+
+                                return;
+                            }
+                        }
+                    }
+
                     let mut field_data = Vec::with_capacity(fields.len());
                     for field in fields {
                         let ty = type_resolver::syntactic_type_to_semantic_type(
@@ -448,6 +472,35 @@ pub fn resolve_items(ctx: &mut Context) {
                     ctx.get_or_alloc_type(Ty::ProductType(symbol_id));
                 }
                 Item::GlobalVariable(var_def) => {
+                    // global variables are always immutable
+                    // NOTE: also subtype mutability has to be checked, i.e.
+                    //       the type `*mut T` or `&mut T` would also not be permitted.
+                    //       => check for subtype mutability in here, move this check to resolver!
+                    if var_def.node.is_mut {
+                        let mod_path = ctx.modules[module_id.0].source_path.clone();
+                        ctx.modules[module_id.0].diagnostics.push(Diagnostic {
+                            msg: String::from("a global variable must never be mutable"),
+                            loc: var_def.node.dtype.location,
+                            mod_path: mod_path,
+                            kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                                ResolverError::MutableGlobalVariable,
+                            )),
+                        });
+                    }
+
+                    // global variables must be initialized
+                    if var_def.node.value.is_none() {
+                        let mod_path = ctx.modules[module_id.0].source_path.clone();
+                        ctx.modules[module_id.0].diagnostics.push(Diagnostic {
+                            msg: String::from("a global variable must alwayes be initialized"),
+                            loc: var_def.node.dtype.location,
+                            mod_path: mod_path,
+                            kind: DiagnosticKind::Error(ErrorKind::ResolverError(
+                                ResolverError::UninitializedGlobalVariable,
+                            )),
+                        });
+                    }
+
                     let symbol_id = ctx
                         .lookup_symbol_in_scope(root_scope, &var_def.node.name.node)
                         .unwrap();

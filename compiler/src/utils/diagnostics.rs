@@ -23,15 +23,15 @@ pub enum ResolverError {
     UndefinedIdentifier(String),
     UndefinedType(String),
     SymbolIsNotAType(String),
+    MultipleFieldsOfSameProductTypeHaveTheSameName(String, Location),
+    MutableGlobalVariable,
+    UninitializedGlobalVariable,
 }
 
 #[derive(Debug, Clone)]
 pub enum TypeError {
-    MultipleFieldsOfSameProductTypeHaveTheSameName(String, Location),
     ProductTypeFieldIsOfTypeVoid,
     VariableTypeIsVoid,
-    MutableGlobalVariable,
-    UninitializedGlobalVariable,
     InvalidListElement,
     TypeMismatch {
         expected: (String, Location),
@@ -84,8 +84,8 @@ pub struct Diagnostic {
 impl Diagnostic {
     fn no_root_msg(&self) -> bool {
         match &self.kind {
-            DiagnosticKind::Error(ErrorKind::TypeError(
-                TypeError::MultipleFieldsOfSameProductTypeHaveTheSameName(_, _),
+            DiagnosticKind::Error(ErrorKind::ResolverError(
+                ResolverError::MultipleFieldsOfSameProductTypeHaveTheSameName(_, _),
             )) => true,
             DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch {
                 expected,
@@ -132,8 +132,8 @@ impl Diagnostic {
                         .with_color(Color::Fixed(71)),
                 )
             }
-            DiagnosticKind::Error(ErrorKind::TypeError(
-                TypeError::MultipleFieldsOfSameProductTypeHaveTheSameName(
+            DiagnosticKind::Error(ErrorKind::ResolverError(
+                ResolverError::MultipleFieldsOfSameProductTypeHaveTheSameName(
                     s,
                     existing_field_location,
                 ),

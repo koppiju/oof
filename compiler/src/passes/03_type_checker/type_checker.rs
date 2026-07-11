@@ -38,6 +38,7 @@ pub fn check(ctx: &mut Context) {
  *  - type constructors
  *  - function return types
  *  - discard
+ *  - assignments: can only assign to lvalue
  */
 
 // --------------------------------------------------------
@@ -89,31 +90,6 @@ fn check_product_type(
         panic!("product type must be declared during resolver pass");
     };
 
-    // multiple fields of the same struct can not have the same identifier
-    // NOTE: maybe move this into resolver since not directly type related!
-    for i in 0..node_fields.len() {
-        for j in 0..node_fields.len() {
-            if i != j && node_fields[i].node.name.node == node_fields[j].node.name.node {
-                let mod_path = ctx.modules[module_id.0].source_path.clone();
-                ctx.modules[module_id.0].diagnostics.push(Diagnostic {
-                    msg: String::from(
-                        "Multiple fields of the same product type must not have the same name",
-                    ),
-                    loc: node_fields[j].node.name.location,
-                    mod_path: mod_path,
-                    kind: DiagnosticKind::Error(ErrorKind::TypeError(
-                        TypeError::MultipleFieldsOfSameProductTypeHaveTheSameName(
-                            node_fields[i].node.name.node.clone(),
-                            node_fields[i].node.name.location,
-                        ),
-                    )),
-                });
-
-                return;
-            }
-        }
-    }
-
     // the type of a struct field must never be void
     let void_ty_id = ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Void));
     for field_i in 0..fields.len() {
@@ -153,35 +129,6 @@ fn check_global_variable(ctx: &mut Context, module_id: ModuleId, v: &Located<Var
             loc: v.node.dtype.location,
             mod_path: mod_path,
             kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::VariableTypeIsVoid)),
-        });
-    }
-
-    // global variables are always immutable
-    // NOTE: maybe move this into resolver since not directly type related!
-    // NOTE: however also subtype mutability has to checked, i.e.
-    //       the type `*mut T` or `&mut T` would also not be permitted.
-    //       => check for subtype mutability in here, move this check to resolver!
-    if is_mut {
-        let mod_path = ctx.modules[module_id.0].source_path.clone();
-        ctx.modules[module_id.0].diagnostics.push(Diagnostic {
-            msg: String::from("a global variable must never be mutable"),
-            loc: v.node.dtype.location,
-            mod_path: mod_path,
-            kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::MutableGlobalVariable)),
-        });
-    }
-
-    // global variables must be initialized
-    // NOTE: maybe move this into resolver since not directly type related!
-    if v.node.value.is_none() {
-        let mod_path = ctx.modules[module_id.0].source_path.clone();
-        ctx.modules[module_id.0].diagnostics.push(Diagnostic {
-            msg: String::from("a global variable must alwayes be initialized"),
-            loc: v.node.dtype.location,
-            mod_path: mod_path,
-            kind: DiagnosticKind::Error(ErrorKind::TypeError(
-                TypeError::UninitializedGlobalVariable,
-            )),
         });
     }
 
