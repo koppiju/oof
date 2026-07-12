@@ -6,3 +6,6 @@ pub mod resolver;
 
 #[path = "03_type_checker/type_checker.rs"]
 pub mod type_checker;
+
+#[path = "04_fact_extractor/fact_extractor.rs"]
+pub mod fact_extractor;

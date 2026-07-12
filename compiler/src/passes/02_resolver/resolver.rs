@@ -140,7 +140,7 @@ pub fn predeclare_items(ctx: &mut Context) {
 // -------------------------------------------------------------------------------------------------
 
 /**
- * handled errors:
+ * handled error cases:
  *  - empty module path
  *  - empty symbol path
  *  - target module does not exist
