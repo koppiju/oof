@@ -217,6 +217,14 @@ impl Context {
         type_id
     }
 
+    pub fn get_type(&self, ty: Ty) -> Option<TypeId> {
+        if let Some(type_id) = self.type_ids.get(&ty) {
+            return Some(*type_id);
+        } 
+        
+        return None
+    }
+
     pub fn print_diagnostics(&self) {
         for m in &self.modules {
             for diagnostic in &m.diagnostics {

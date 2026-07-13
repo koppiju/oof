@@ -20,5 +20,6 @@ enum Operation {
     Move{ from: Option<PlaceId>, to: Option<PlaceId> },
     Borrow{ from: Option<PlaceId>, to: Option<PlaceId>, is_mut: bool },
     Read{ from: Option<PlaceId> },
-    Write{ to: Option<PlaceId> }    
+    Write{ to: Option<PlaceId> } ,   
+    Drop{ from: Option<PlaceId> }
 }
