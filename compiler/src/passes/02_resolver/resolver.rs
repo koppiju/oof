@@ -476,7 +476,7 @@ pub fn resolve_items(ctx: &mut Context) {
                     // NOTE: also subtype mutability has to be checked, i.e.
                     //       the type `*mut T` or `&mut T` should also not be permitted.
                     //       => check for subtype mutability in here, move this check to resolver!
-                    assert!(var_def.node.is_mut, "ensured by parser");
+                    assert!(!var_def.node.is_mut, "ensured by parser");
 
                     // global variables must be initialized
                     assert!(var_def.node.value.is_some(), "ensure by parser");
