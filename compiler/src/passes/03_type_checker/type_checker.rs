@@ -21,7 +21,7 @@ pub fn check(ctx: &mut Context) {
         match &ctx.modules[module_index].state {
             ModuleState::Parsed(_) => (),
             ModuleState::InResolution => panic!("Invalid module state"),
-            ModuleState::Resolved(_, _) => panic!("Invalid module state"),
+            ModuleState::AstAndOir(_, _) => panic!("Invalid module state"),
             ModuleState::Erroneous => continue,
         }
 
@@ -39,6 +39,7 @@ pub fn check(ctx: &mut Context) {
  *  - function return types
  *  - discard
  *  - assignments: can only assign to lvalue
+ *  - const expr eval ?
  */
 
 // --------------------------------------------------------

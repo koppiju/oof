@@ -56,7 +56,7 @@ pub fn find_used_modules(module_id: ModuleId, ctx: &mut Context) -> Vec<PathBuf>
                 _ => None,
             })
             .collect(),
-        ModuleState::Resolved(_, _) => panic!("Invalid module state"),
+        ModuleState::AstAndOir(_, _) => panic!("Invalid module state"),
     };
 
     for module_path in module_paths {

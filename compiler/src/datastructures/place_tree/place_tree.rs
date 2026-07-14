@@ -1,8 +1,11 @@
-use crate::datastructures::place_tree::place::{ Place, PlaceId, Lifetime, PlaceState };
+use crate::datastructures::place_tree::place::{ Place, PlaceId, Lifetime };
 use crate::datastructures::context::context::{ TypeId, Context, Ty, SymbolKindState, SymbolKind};
+use crate::datastructures::place_tree::loan::Loan;
 
-struct PlaceTree {
+#[derive(Debug, Clone)]
+pub struct PlaceTree {
     places: Vec<Place>,
+    loans: Vec<Loan>,
     pub root: PlaceId
 }
 
@@ -15,6 +18,39 @@ impl PlaceTree {
         &mut self.places[id.0]
     }
 
+    pub fn loan(&mut self, from: PlaceId, to: PlaceId, lifetime: Lifetime, mutable: bool) {
+        assert!(from.0 < self.places.len());
+        assert!(to.0 < self.places.len());
+        self.loans.push(Loan{mutable, from, to, lifetime});
+    }
+
+    pub fn is_loaned(&self, from: PlaceId) -> bool {
+        for loan in &self.loans {
+            if loan.from == from {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+pub struct PlaceTreeBuilder {
+    places: Vec<Place>,
+    pub root: PlaceId
+}
+
+impl PlaceTreeBuilder {
+    pub fn new() -> PlaceTreeBuilder {
+        PlaceTreeBuilder{
+            places: Vec::new(),
+            root: PlaceId(0)
+        }
+    }
+
+    pub fn build(self) -> PlaceTree {
+        PlaceTree { places: self.places, loans: Vec::new(), root: self.root }
+    }
+
     pub fn create_place(&mut self, name: String, ty: TypeId, lifetime: Lifetime, is_mut: bool, parent: Option<PlaceId>, ctx: &Context) -> PlaceId {
         assert!( if parent.is_none() { self.places.len() == 0 } else { true } );
         
@@ -23,7 +59,7 @@ impl PlaceTree {
             name,
             ty,
             lifetime: lifetime.clone(),
-            state: PlaceState::Empty,
+            available: false,
             children: Vec::new(),
             parent,
             is_mut: is_mut
@@ -40,13 +76,13 @@ impl PlaceTree {
 
     fn insert_place(&mut self, as_child_of: PlaceId, place_id: PlaceId) -> PlaceId {
         assert!(as_child_of.0 < self.places.len());
-        assert!(self.place(place_id).parent.is_none() || (self.place(place_id).parent.is_some() && self.place(place_id).parent.unwrap() == as_child_of));
+        assert!(self.places[place_id.0].parent.is_none() || (self.places[place_id.0].parent.is_some() && self.places[place_id.0].parent.unwrap() == as_child_of));
         self.places[as_child_of.0].children.push(place_id);
         place_id
     }
 
     fn populate_place(&mut self, place_id: PlaceId, ctx: &Context, lifetime: Lifetime, is_mut: bool) {
-        let place_ty = ctx.types[self.place(place_id).ty.0].clone();
+        let place_ty = ctx.types[self.places[place_id.0].ty.0].clone();
         match place_ty {
             Ty::Array( sub_ty, size) => {
                 let sub_ty_id = ctx.get_type(*sub_ty.clone()).unwrap();
@@ -66,5 +102,5 @@ impl PlaceTree {
             }
             _ => {}
         }
-    }    
+    }
 }

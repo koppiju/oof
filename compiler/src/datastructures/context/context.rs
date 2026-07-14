@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::datastructures::ir::oir::ModuleOir;
 use crate::datastructures::ir::ast::{
     Location, ModuleAst, NodeId, PrimitiveDatatype, ProductTypeKind,
 };
@@ -276,7 +277,7 @@ pub enum ModuleState {
     InResolution,
     Erroneous,
     Parsed(ModuleAst),
-    Resolved(ModuleAst, ModuleCfg),
+    AstAndOir(ModuleAst, ModuleOir),
 }
 
 #[derive(Debug, Clone)]
