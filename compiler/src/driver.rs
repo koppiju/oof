@@ -1,5 +1,5 @@
 use crate::datastructures::context::context::Context;
-use crate::passes::{parser, resolver, type_checker, data_flow_analysis };
+use crate::passes::{data_flow_analysis, parser, resolver, type_checker};
 use crate::utils::configuration::Configuration;
 
 pub fn run(configuration: Configuration) {

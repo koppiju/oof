@@ -10,7 +10,7 @@ pub fn syntactic_type_to_semantic_type(
     ctx: &mut Context,
     current_module: ModuleId,
 ) -> Ty {
-    match &*dtype.node {
+    let ty = match &*dtype.node {
         Datatype::Primitive(primitive) => Ty::Primitive(primitive.node.clone()),
         Datatype::Composite(composite) => match &composite.node {
             CompositeDatatype::Array { element_type, size } => Ty::Array(
@@ -56,7 +56,12 @@ pub fn syntactic_type_to_semantic_type(
                 None => Ty::Error,
             }
         }
-    }
+    };
+
+    let ty_id = ctx.get_or_alloc_type(ty.clone());
+    ctx.type_of.insert(dtype.node_id, ty_id);
+
+    ty
 }
 
 fn resolve_custom_type_symbol(

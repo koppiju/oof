@@ -1,8 +1,11 @@
 use crate::datastructures::ir::oir;
-use crate::datastructures::context::context::{Context, ModuleState};
-use crate::datastructures::ir::ast::{FunctionDefinition, Item};
-use crate::datastructures::ir::oir::{ FunctionOir, ModuleOir };
+use crate::datastructures::context::context::{Context, ModuleState, TypeId, ScopeId};
+use crate::datastructures::ir::ast::{FunctionDefinition, Item, Expression, Operator};
+use crate::datastructures::ir::oir::{ FunctionOir, ModuleOir, ControlFlowPrimitive, Operation };
+use crate::datastructures::place_tree::place::{Lifetime, NodeOrEos, PlaceId, PlacePath, PointInTime};
 use crate::datastructures::place_tree::place_tree::{PlaceTree, PlaceTreeBuilder};
+use crate::passes::data_flow_analysis::expr_to_place::expr_to_place;
+use crate::passes::resolver::FLOAT_TY_ID;
 
 pub fn ast_to_oir(ctx: &mut Context) {
     for mod_id in 0..ctx.modules.len() {
@@ -15,11 +18,11 @@ pub fn ast_to_oir(ctx: &mut Context) {
         for item in &ast.items {
             match &item.node {
                 Item::GlobalFunction(f) => {
-                    functions.push(fn_to_oir(&f.node));
+                    functions.push(fn_to_oir(&f.node, ctx, module.root_scope));
                 }
                 Item::Extern(e) => {
                     for f in e {
-                        functions.push(fn_to_oir(&f.node));
+                        functions.push(fn_to_oir(&f.node, ctx, module.root_scope));
                     }
                 }
                 _ => {}
@@ -31,11 +34,134 @@ pub fn ast_to_oir(ctx: &mut Context) {
     }
 }
 
-pub fn fn_to_oir(fn_def: &FunctionDefinition) -> FunctionOir {
-    let control_flow_graph = Vec::new();
-    let ptb = PlaceTreeBuilder::new();
+pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: ScopeId) -> FunctionOir {
+    let mut control_flow_graph: Vec<ControlFlowPrimitive> = Vec::new();
+    let mut ptb: PlaceTreeBuilder = PlaceTreeBuilder::new();
 
-    // todo: do transformations
+    // todo: set-up ptb based on parameters!
+
+    if fn_def.body.is_some() {
+
+        control_flow_graph = expression_to_oir(&fn_def.body.clone().unwrap().node, &mut ptb, ctx, root_scope);
+    }
 
     return FunctionOir { control_flow_graph, place_tree: ptb.build() };
+}
+
+pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mut Context, parent_scope: ScopeId) -> Vec<ControlFlowPrimitive> {
+    match expr {
+        Expression::Literal(l) => vec![],
+        Expression::Identifier(i) => {
+            let place_id = ptb.lookup(i);
+            vec![
+                ControlFlowPrimitive::Operation( Operation::Read { from: Some(PlacePath{
+                    base: place_id.expect("identifier must eval to place"),
+                    projections: vec![]
+                })})
+            ]
+        },
+        Expression::Unsafe(e) => expression_to_oir(expr, ptb, ctx, parent_scope),
+        Expression::List(l) => {
+            let mut cfps = vec![];
+
+            for elem in l {
+                cfps.extend(expression_to_oir(&elem.node, ptb, ctx, parent_scope));
+            }
+
+            cfps
+        },
+        Expression::ListInitializer { init_elem, n_elements } => {
+            expression_to_oir(&*init_elem.node, ptb, ctx, parent_scope)
+        },
+        Expression::Block(exprs, last_terminated) => {
+            let mut cfps = vec![];
+
+            // FIXME pass block scope instead parent_scope!
+
+            for elem in exprs {
+                cfps.extend(expression_to_oir(&elem.node, ptb, ctx, parent_scope));
+            }
+
+            cfps
+        },
+        Expression::Unary { operator, operand } => {
+            match &operator.node {
+                Operator::Call (args) => {
+                    let mut cfps = expression_to_oir(&operand.node, ptb, ctx, parent_scope);
+
+                    for arg in args {
+                        cfps.extend(expression_to_oir(&arg.node, ptb, ctx, parent_scope));
+                    }
+
+                    cfps
+                },
+                Operator::Subscript ( subscript ) => {
+                    let mut v= vec![];
+                    v.extend(expression_to_oir(&operand.node, ptb, ctx, parent_scope));
+                    v.extend(expression_to_oir(&subscript.node, ptb, ctx, parent_scope));
+                    v
+                },
+                _ => {
+                    expression_to_oir(&operand.node, ptb, ctx, parent_scope)
+                }
+            }
+        },
+        Expression::Binary { left, operator, right } => {
+            let mut v= vec![];
+            v.extend(expression_to_oir(&left.node, ptb, ctx, parent_scope));
+            v.extend(expression_to_oir(&right.node, ptb, ctx, parent_scope));
+
+            let type_is_affine = ctx.type_of[&left.node_id].0 <= FLOAT_TY_ID;
+            if matches!(operator.node, Operator::Assignment) {
+                let from = expr_to_place(left, ctx, ptb);
+                let to = expr_to_place(left, ctx, ptb);
+
+                if type_is_affine {
+                    v.push(ControlFlowPrimitive::Operation(Operation::Move{ from, to }));
+                } else {
+                    v.push(ControlFlowPrimitive::Operation(Operation::Read { from }));
+                    v.push(ControlFlowPrimitive::Operation(Operation::Write{ to }));
+                }
+            }
+
+            v
+        },
+        Expression::LocalVariable(v) => {
+            ptb.declare_variable(v, parent_scope, ctx);
+            vec![]
+        },
+        Expression::Conditional { conditional_branches, else_branch } => {
+            let mut v= vec![];
+
+            for branch in conditional_branches {
+                let mut b= vec![];
+                b.extend(expression_to_oir(&branch.node.condition.node, ptb, ctx, parent_scope));
+                b.extend(expression_to_oir(&branch.node.expression.node, ptb, ctx, parent_scope));
+                v.push(ControlFlowPrimitive::Block { facts: b });
+            }
+
+            if let Some(eb) = else_branch {
+                let block = ControlFlowPrimitive::Block { 
+                    facts: expression_to_oir(&eb.node, ptb, ctx, parent_scope) 
+                };
+                v.push(block);
+            }
+
+            vec![ControlFlowPrimitive::Condition { branches: v }]
+        },
+        Expression::Loop { condition, body } => {
+            let mut v = vec![];
+            v.extend(expression_to_oir(&condition.node, ptb, ctx, parent_scope));
+            v.extend(expression_to_oir(&body.node, ptb, ctx, parent_scope));
+
+            vec![ControlFlowPrimitive::Loop{ body: Box::new(ControlFlowPrimitive::Block { facts: v }) }]
+        }
+        Expression::Return(v) => {
+            if let Some(val) = v {
+                expression_to_oir(&val.node, ptb, ctx, parent_scope)
+            } else {
+                vec![]
+            }
+        }
+    }
 }

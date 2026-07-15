@@ -1,6 +1,7 @@
-use crate::datastructures::place_tree::place::{ Place, PlaceId, Lifetime };
-use crate::datastructures::context::context::{ TypeId, Context, Ty, SymbolKindState, SymbolKind};
+use crate::datastructures::place_tree::place::{ Place, PlaceId, Lifetime, PointInTime, NodeOrEos };
+use crate::datastructures::context::context::{ TypeId, Context, Ty, SymbolKindState, SymbolKind, ScopeId };
 use crate::datastructures::place_tree::loan::Loan;
+use crate::datastructures::ir::ast::VariableDefinition;
 
 #[derive(Debug, Clone)]
 pub struct PlaceTree {
@@ -49,6 +50,26 @@ impl PlaceTreeBuilder {
 
     pub fn build(self) -> PlaceTree {
         PlaceTree { places: self.places, loans: Vec::new(), root: self.root }
+    }
+
+    pub fn declare_variable(&mut self, v: &VariableDefinition, parent_scope: ScopeId, ctx: &Context) {
+        self.create_place(
+            v.name.node.clone(),
+            ctx.type_of[&v.dtype.node_id],
+            Lifetime{
+                lo: PointInTime{
+                    scope: parent_scope,
+                    node: NodeOrEos::Node(v.dtype.node_id)
+                },
+                hi: PointInTime{
+                    scope: parent_scope,
+                    node: NodeOrEos::EndOfScope
+                },
+            }, 
+            v.is_mut, 
+            None, 
+            ctx
+        );
     }
 
     pub fn create_place(&mut self, name: String, ty: TypeId, lifetime: Lifetime, is_mut: bool, parent: Option<PlaceId>, ctx: &Context) -> PlaceId {
@@ -102,5 +123,15 @@ impl PlaceTreeBuilder {
             }
             _ => {}
         }
+    }
+
+    pub fn lookup(&self, s: &str) -> Option<PlaceId> {
+        for place_id in 0..self.places.len() {
+            if self.places[place_id].name == s {
+                return Some(PlaceId(place_id));
+            }
+        }
+
+        return None
     }
 }
