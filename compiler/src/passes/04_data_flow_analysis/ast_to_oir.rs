@@ -154,9 +154,16 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
             let var_place = ptb.declare_variable(v, parent_scope, ctx);
             
             if let Some(val) = &v.value {
-                let expr_place = expr_to_place(val, ctx, ptb);
+                let expr_place = match &*val.node {
+                    Expression::Unary { operator, operand }
+                        if matches!(&operator.node, Operator::AddressOf) =>
+                    {
+                        expr_to_place(operand, ctx, ptb)
+                    }
+                    _ => expr_to_place(val, ctx, ptb),
+                };
 
-                if matches!(ctx.types[ctx.type_of[&val.node_id].0].clone(), Ty::Reference(s)) {
+                if matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Reference(_)) {
                     stmts.push(ControlFlowPrimitive::Operation(Operation::Borrow { 
                         from: expr_place, 
                         to: Some(var_place), 
@@ -168,7 +175,7 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
             // here + in call -> create borrow, move, ...
             
            
-            vec![]
+            stmts
         },
         Expression::Conditional { conditional_branches, else_branch } => {
             let mut v= vec![];
