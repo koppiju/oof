@@ -119,19 +119,12 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
             // v.extend(expression_to_oir(&left.node, ptb, ctx, parent_scope));
             // v.extend(expression_to_oir(&right.node, ptb, ctx, parent_scope));
 
-            let a = ctx.type_of[&right.node_id].0;
-            println!("a = {a}");
-
-            use crate::passes::type_checker::type_of;
-            let b = type_of(ctx, &right, parent_scope);
-            println!("b = {}", b.0);
-
             let type_is_primitive = ctx.type_of[&right.node_id].0 <= FLOAT_TY_ID;
             if matches!(operator.node, Operator::Assignment) {
-                let from = expr_to_place(right, ctx, ptb);
                 let to = expr_to_place(left, ctx, ptb);
 
                 if type_is_primitive {
+                    let from = expr_to_place(right, ctx, ptb);
                     if from.is_some() {
                         v.push(ControlFlowPrimitive::Operation(Operation::Read { from }));
                     }
@@ -140,9 +133,18 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
                         v.push(ControlFlowPrimitive::Operation(Operation::Write{ to }));
                     }
                 } else if matches!(ctx.types[ctx.type_of[&left.node_id].0], Ty::Reference(_)) {
-                    v.push(ControlFlowPrimitive::Operation(Operation::Borrow{ from, to, is_mut: true }));
+                    let from = match &*right.node {
+                        Expression::Unary { operator, operand }
+                            if matches!(&operator.node, Operator::AddressOf) =>
+                        {
+                            expr_to_place(operand, ctx, ptb)
+                        }
+                        _ => expr_to_place(right, ctx, ptb),
+                    };
+                    v.push(ControlFlowPrimitive::Operation(Operation::Borrow{ from, to, is_mut: false }));
                 }                
                 else {
+                    let from = expr_to_place(right, ctx, ptb);
                     v.push(ControlFlowPrimitive::Operation(Operation::Move{ from, to }));
                 }
             }
