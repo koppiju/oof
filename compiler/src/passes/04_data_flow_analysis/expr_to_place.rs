@@ -23,26 +23,25 @@ pub fn expr_to_place(expr: &LocatedExpression, ctx: &mut Context, ptb: &PlaceTre
             }
         }
         Expression::Unary { operator, operand } => {
-            let base = expr_to_place(&operand, ctx, ptb);
+            if matches!(&operator.node, Operator::Call(_)) {
+                return None
+            }
 
+            let base = expr_to_place(&operand, ctx, ptb);
             match &operator.node {
-                Operator::Call(args) => None,
                 Operator::Subscript(args) => {
-                    // TODO: diagnostic!
                     // TODO: constant indices require const-expr analysis
-                    let mut base_place_path = base.expect("base is a place");
+                    let mut base_place_path = base.expect("base is a place [type error otherwise]");
                     base_place_path.projections.push(Projection::Index(Index::Dynamic));
                     Some(base_place_path)
                 },
                 Operator::MemberAccess(id) => {
-                    // TODO: diagnostic!
-                    let mut base_place_path = base.expect("base is a place");
+                    let mut base_place_path = base.expect("base is a place [type error otherwise]");
                     base_place_path.projections.push(Projection::Field(id.node.clone()));
                     Some(base_place_path)
                 },
                 Operator::Deref => {
-                    // TODO: diagnostic!
-                    let mut base_place_path = base.expect("base is a place");
+                    let mut base_place_path = base.expect("base is a place [type error otherwise]");
                     base_place_path.projections.push(Projection::Deref);
                     Some(base_place_path)
                 }

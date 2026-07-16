@@ -133,6 +133,10 @@ fn check_global_variable(ctx: &mut Context, module_id: ModuleId, v: &Located<Var
         });
     }
 
+    if let Some(val) = &v.node.value {
+        type_of(ctx, val, root_scope);
+    }    
+
     // global variables can only be initialized with constant expressions
     // TODO: requires const-expr checks
 
@@ -206,7 +210,7 @@ fn type_of_binding(ctx: &mut Context, binding: &Binding) -> TypeId {
     }
 }
 
-fn type_of(ctx: &mut Context, expr: &LocatedExpression, parent_scope: ScopeId) -> TypeId {
+pub fn type_of(ctx: &mut Context, expr: &LocatedExpression, parent_scope: ScopeId) -> TypeId {
     if ctx.type_of.contains_key(&expr.node_id) {
         return ctx.type_of[&expr.node_id];
     }
@@ -799,6 +803,21 @@ fn type_of_binary(
                 err_ty
             }
         }
+        Operator::Assignment => {
+            let Some((l_op_ty, r_op_ty)) = operand_types(ctx, l_operand, r_operand, parent_scope)
+            else {
+                return err_ty;
+            };
+
+            if l_op_ty.0 == r_op_ty.0 {
+                l_op_ty
+            } else {
+
+                // TODO diagnostic
+
+                err_ty
+            }
+        },
         _ => {
             panic!(
                 "operator {:?} is either not a binary operator or not implemtned yet!",

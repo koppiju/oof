@@ -1,4 +1,4 @@
-use crate::datastructures::context::context::Context;
+use crate::datastructures::context::context::{Context, ModuleState};
 use crate::passes::{data_flow_analysis, parser, resolver, type_checker};
 use crate::utils::configuration::Configuration;
 
@@ -9,9 +9,20 @@ pub fn run(configuration: Configuration) {
         parser::parse_module_tree,
         resolver::build_context,
         type_checker::check,
-        data_flow_analysis::analyse
+        data_flow_analysis::analyse,
     ]));
 
+    // print oir
+    for module in &ctx.modules {
+        let ModuleState::AstAndOir(_, oir) = &module.state else {
+            panic!("");
+        };
+
+        for function in &oir.functions {
+            println!("--------------------------------------------------------");
+            println!("{function}");
+        }
+    }
+
     ctx.print_diagnostics();
-    // println!("{:#?}", ctx);
 }

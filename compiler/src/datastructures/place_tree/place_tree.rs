@@ -1,7 +1,10 @@
-use crate::datastructures::place_tree::place::{ Place, PlaceId, Lifetime, PointInTime, NodeOrEos };
+use crate::datastructures::place_tree::place::{
+    Lifetime, NodeOrEos, Place, PlaceId, PlacePath, PointInTime,
+};
 use crate::datastructures::context::context::{ TypeId, Context, Ty, SymbolKindState, SymbolKind, ScopeId };
 use crate::datastructures::place_tree::loan::Loan;
 use crate::datastructures::ir::ast::VariableDefinition;
+use crate::passes::resolver::VOID_TY_ID;
 
 #[derive(Debug, Clone)]
 pub struct PlaceTree {
@@ -11,8 +14,12 @@ pub struct PlaceTree {
 }
 
 impl PlaceTree {
+    pub(crate) fn get(&self, id: PlaceId) -> Option<&Place> {
+        self.places.get(id.0)
+    }
+
     pub fn place(&self, id: PlaceId) -> &Place {
-        &self.places[id.0]
+        self.get(id).expect("place-id must belong to this tree")
     }
 
     pub fn place_mut(&mut self, id: PlaceId) -> &mut Place {
@@ -41,35 +48,52 @@ pub struct PlaceTreeBuilder {
 }
 
 impl PlaceTreeBuilder {
-    pub fn new() -> PlaceTreeBuilder {
-        PlaceTreeBuilder{
+    pub fn new(ctx: &mut Context, parent_scope: ScopeId) -> PlaceTreeBuilder {
+        let mut ptb= PlaceTreeBuilder{
             places: Vec::new(),
             root: PlaceId(0)
-        }
+        };
+
+        ptb.create_place(
+            String::from("intern"), 
+            TypeId(VOID_TY_ID), 
+            Lifetime { 
+                lo: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope }, 
+                hi: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope } 
+            }, 
+            true, 
+            None, 
+            ctx
+        );
+
+        ptb
     }
 
     pub fn build(self) -> PlaceTree {
         PlaceTree { places: self.places, loans: Vec::new(), root: self.root }
     }
 
-    pub fn declare_variable(&mut self, v: &VariableDefinition, parent_scope: ScopeId, ctx: &Context) {
-        self.create_place(
-            v.name.node.clone(),
-            ctx.type_of[&v.dtype.node_id],
-            Lifetime{
-                lo: PointInTime{
-                    scope: parent_scope,
-                    node: NodeOrEos::Node(v.dtype.node_id)
-                },
-                hi: PointInTime{
-                    scope: parent_scope,
-                    node: NodeOrEos::EndOfScope
-                },
-            }, 
-            v.is_mut, 
-            None, 
-            ctx
-        );
+    pub fn declare_variable(&mut self, v: &VariableDefinition, parent_scope: ScopeId, ctx: &Context) -> PlacePath {
+        PlacePath {
+            base: self.create_place(
+                v.name.node.clone(),
+                ctx.type_of[&v.dtype.node_id],
+                Lifetime{
+                    lo: PointInTime{
+                        scope: parent_scope,
+                        node: NodeOrEos::Node(v.dtype.node_id)
+                    },
+                    hi: PointInTime{
+                        scope: parent_scope,
+                        node: NodeOrEos::EndOfScope
+                    },
+                }, 
+                v.is_mut, 
+                Some(PlaceId(0)), 
+                ctx
+            ),
+            projections: vec![]
+        }       
     }
 
     pub fn create_place(&mut self, name: String, ty: TypeId, lifetime: Lifetime, is_mut: bool, parent: Option<PlaceId>, ctx: &Context) -> PlaceId {

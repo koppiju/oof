@@ -7,6 +7,8 @@ pub struct ModuleOir {
 
 #[derive(Debug, Clone)]
 pub struct FunctionOir {
+    pub name: String,
+    pub parameters: Vec<String>,
     pub control_flow_graph: Vec<ControlFlowPrimitive>,
     pub place_tree: PlaceTree,
 }

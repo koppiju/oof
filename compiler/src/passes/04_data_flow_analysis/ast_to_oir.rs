@@ -1,5 +1,5 @@
 use crate::datastructures::ir::oir;
-use crate::datastructures::context::context::{Context, ModuleState, TypeId, ScopeId};
+use crate::datastructures::context::context::{Context, ModuleState, TypeId, ScopeId, Ty};
 use crate::datastructures::ir::ast::{FunctionDefinition, Item, Expression, Operator};
 use crate::datastructures::ir::oir::{ FunctionOir, ModuleOir, ControlFlowPrimitive, Operation };
 use crate::datastructures::place_tree::place::{Lifetime, NodeOrEos, PlaceId, PlacePath, PointInTime};
@@ -36,16 +36,24 @@ pub fn ast_to_oir(ctx: &mut Context) {
 
 pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: ScopeId) -> FunctionOir {
     let mut control_flow_graph: Vec<ControlFlowPrimitive> = Vec::new();
-    let mut ptb: PlaceTreeBuilder = PlaceTreeBuilder::new();
+    let mut ptb: PlaceTreeBuilder = PlaceTreeBuilder::new(ctx, root_scope);
 
     // todo: set-up ptb based on parameters!
 
     if fn_def.body.is_some() {
-
         control_flow_graph = expression_to_oir(&fn_def.body.clone().unwrap().node, &mut ptb, ctx, root_scope);
     }
 
-    return FunctionOir { control_flow_graph, place_tree: ptb.build() };
+    return FunctionOir {
+        name: fn_def.name.node.clone(),
+        parameters: fn_def
+            .parameters
+            .iter()
+            .map(|parameter| parameter.node.name.node.clone())
+            .collect(),
+        control_flow_graph,
+        place_tree: ptb.build(),
+    };
 }
 
 pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mut Context, parent_scope: ScopeId) -> Vec<ControlFlowPrimitive> {
@@ -108,26 +116,58 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
         },
         Expression::Binary { left, operator, right } => {
             let mut v= vec![];
-            v.extend(expression_to_oir(&left.node, ptb, ctx, parent_scope));
-            v.extend(expression_to_oir(&right.node, ptb, ctx, parent_scope));
+            // v.extend(expression_to_oir(&left.node, ptb, ctx, parent_scope));
+            // v.extend(expression_to_oir(&right.node, ptb, ctx, parent_scope));
 
-            let type_is_affine = ctx.type_of[&left.node_id].0 <= FLOAT_TY_ID;
+            let a = ctx.type_of[&right.node_id].0;
+            println!("a = {a}");
+
+            use crate::passes::type_checker::type_of;
+            let b = type_of(ctx, &right, parent_scope);
+            println!("b = {}", b.0);
+
+            let type_is_primitive = ctx.type_of[&right.node_id].0 <= FLOAT_TY_ID;
             if matches!(operator.node, Operator::Assignment) {
-                let from = expr_to_place(left, ctx, ptb);
+                let from = expr_to_place(right, ctx, ptb);
                 let to = expr_to_place(left, ctx, ptb);
 
-                if type_is_affine {
+                if type_is_primitive {
+                    if from.is_some() {
+                        v.push(ControlFlowPrimitive::Operation(Operation::Read { from }));
+                    }
+
+                    if to.is_some() {
+                        v.push(ControlFlowPrimitive::Operation(Operation::Write{ to }));
+                    }
+                } else if matches!(ctx.types[ctx.type_of[&left.node_id].0], Ty::Reference(_)) {
+                    v.push(ControlFlowPrimitive::Operation(Operation::Borrow{ from, to, is_mut: true }));
+                }                
+                else {
                     v.push(ControlFlowPrimitive::Operation(Operation::Move{ from, to }));
-                } else {
-                    v.push(ControlFlowPrimitive::Operation(Operation::Read { from }));
-                    v.push(ControlFlowPrimitive::Operation(Operation::Write{ to }));
                 }
             }
 
             v
         },
         Expression::LocalVariable(v) => {
-            ptb.declare_variable(v, parent_scope, ctx);
+            let mut stmts= vec![];
+            let var_place = ptb.declare_variable(v, parent_scope, ctx);
+            
+            if let Some(val) = &v.value {
+                let expr_place = expr_to_place(val, ctx, ptb);
+
+                if matches!(ctx.types[ctx.type_of[&val.node_id].0].clone(), Ty::Reference(s)) {
+                    stmts.push(ControlFlowPrimitive::Operation(Operation::Borrow { 
+                        from: expr_place, 
+                        to: Some(var_place), 
+                        is_mut: false
+                    }));
+                }
+            }
+
+            // here + in call -> create borrow, move, ...
+            
+           
             vec![]
         },
         Expression::Conditional { conditional_branches, else_branch } => {
