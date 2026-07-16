@@ -171,6 +171,20 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
                         to: Some(var_place), 
                         is_mut: false
                     }));
+                } else if matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Primitive(_)) {
+                    if expr_place.is_some() {
+                        stmts.push(ControlFlowPrimitive::Operation(Operation::Read {
+                            from: expr_place,
+                        }));
+                    }
+                    stmts.push(ControlFlowPrimitive::Operation(Operation::Write {
+                        to: Some(var_place),
+                    }));
+                } else {
+                    stmts.push(ControlFlowPrimitive::Operation(Operation::Move {
+                        from: expr_place,
+                        to: Some(var_place),
+                    }));
                 }
             }
 
