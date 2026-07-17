@@ -1,5 +1,7 @@
 use crate::datastructures::ir::oir;
-use crate::datastructures::context::context::{Context, ModuleState, TypeId, ScopeId, Ty};
+use crate::datastructures::context::context::{
+    Context, ModuleState, ScopeId, SymbolKind, SymbolKindState, Ty, TypeId,
+};
 use crate::datastructures::ir::ast::{FunctionDefinition, Item, Expression, Operator};
 use crate::datastructures::ir::oir::{ FunctionOir, ModuleOir, ControlFlowPrimitive, Operation };
 use crate::datastructures::place_tree::place::{Lifetime, NodeOrEos, PlaceId, PlacePath, PointInTime, Projection};
@@ -37,9 +39,19 @@ pub fn ast_to_oir(ctx: &mut Context) {
 pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: ScopeId) -> FunctionOir {
     let mut control_flow_graph: Vec<ControlFlowPrimitive> = Vec::new();
     let mut ptb: PlaceTreeBuilder = PlaceTreeBuilder::new(ctx, root_scope);
+    let symbol = ctx
+        .lookup_symbol_in_scope(root_scope, &fn_def.name.node)
+        .expect("function must have been declared");
+    let SymbolKindState::Declared(SymbolKind::Function(signature)) =
+        &ctx.symbols[symbol.0].symbol_kind
+    else {
+        panic!("function signature must have been resolved");
+    };
+    let return_type = signature.return_type;
+    let mut parameter_places = Vec::with_capacity(fn_def.parameters.len());
 
     for param in &fn_def.parameters {
-        ptb.declare_parameter(&param.node, root_scope, ctx);
+        parameter_places.push(ptb.declare_parameter(&param.node, root_scope, ctx));
     }
 
     if fn_def.body.is_some() {
@@ -47,12 +59,15 @@ pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: Sco
     }
 
     return FunctionOir {
+        symbol,
         name: fn_def.name.node.clone(),
         parameters: fn_def
             .parameters
             .iter()
             .map(|parameter| parameter.node.name.node.clone())
             .collect(),
+        parameter_places,
+        return_type,
         control_flow_graph,
         place_tree: ptb.build(),
     };

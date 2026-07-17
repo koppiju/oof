@@ -1,4 +1,4 @@
-use crate::datastructures::context::context::SymbolId;
+use crate::datastructures::context::context::{SymbolId, TypeId};
 use crate::datastructures::place_tree::{
     place::{PlacePath, Projection},
     place_tree::PlaceTree,
@@ -11,8 +11,11 @@ pub struct ModuleOir {
 
 #[derive(Debug, Clone)]
 pub struct FunctionOir {
+    pub symbol: SymbolId,
     pub name: String,
     pub parameters: Vec<String>,
+    pub parameter_places: Vec<PlacePath>,
+    pub return_type: TypeId,
     pub control_flow_graph: Vec<ControlFlowPrimitive>,
     pub place_tree: PlaceTree,
 }
