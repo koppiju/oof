@@ -41,21 +41,21 @@ impl Place {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub enum Projection {
     Field(String),
     Index(Index),
-    Deref
+    Deref,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub enum Index {
     Constant(usize),
-    Dynamic
+    Dynamic,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct PlacePath {
     pub base: PlaceId,
-    pub projections: Vec<Projection>
+    pub projections: Vec<Projection>,
 }

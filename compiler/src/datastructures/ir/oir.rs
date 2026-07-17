@@ -1,4 +1,8 @@
-use crate::datastructures::place_tree::{place::PlacePath, place_tree::PlaceTree};
+use crate::datastructures::context::context::SymbolId;
+use crate::datastructures::place_tree::{
+    place::{PlacePath, Projection},
+    place_tree::PlaceTree,
+};
 
 #[derive(Debug, Clone)]
 pub struct ModuleOir {
@@ -11,6 +15,60 @@ pub struct FunctionOir {
     pub parameters: Vec<String>,
     pub control_flow_graph: Vec<ControlFlowPrimitive>,
     pub place_tree: PlaceTree,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct FunctionSummary {
+    pub return_provenance: Option<ReturnProvenance>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum ReturnProvenance {
+    Owned,
+    Borrowed {
+        possible_origins: Vec<ArgumentOrigin>,
+        is_mut: bool,
+    },
+    UnknownBorrow {
+        is_mut: bool,
+    },
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
+pub struct ArgumentOrigin {
+    pub argument: usize,
+    pub projections: Vec<Projection>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FunctionReference {
+    pub symbol: SymbolId,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum CallArgument {
+    Value(Option<PlacePath>),
+    Borrow { from: PlacePath, is_mut: bool },
+}
+
+#[derive(Debug, Clone)]
+pub struct CallResult {
+    pub place: PlacePath,
+    pub effect: CallResultEffect,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum CallResultEffect {
+    Unresolved,
+    Owned,
+    Borrowed {
+        possible_origins: Vec<PlacePath>,
+        is_mut: bool,
+    },
+    UnknownBorrow {
+        is_mut: bool,
+    },
 }
 
 #[derive(Debug, Clone)]

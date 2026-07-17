@@ -19,7 +19,7 @@ pub fn run(configuration: Configuration) {
         };
 
         for function in &oir.functions {
-            println!("--------------------------------------------------------");
+            println!("\n────────────────────────────────────────────────────────────────────");
             println!("{function}");
         }
     }
