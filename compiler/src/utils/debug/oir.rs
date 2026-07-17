@@ -11,7 +11,7 @@ impl fmt::Display for FunctionOir {
         writeln!(f)?;
         writeln!(
             f,
-            "function {}({}) {{",
+            "{}({}) {{",
             self.name,
             self.parameters.join(", ")
         )?;
@@ -112,7 +112,7 @@ impl FunctionOir {
     fn format_optional_path(&self, path: &Option<PlacePath>) -> String {
         path.as_ref()
             .map(|path| format_path(&self.place_tree, path))
-            .unwrap_or_else(|| "<none>".to_owned())
+            .unwrap_or_else(|| "rvalue".to_owned())
     }
 
     fn write_indentation(f: &mut fmt::Formatter<'_>, indentation: usize) -> fmt::Result {

@@ -55,7 +55,7 @@ impl PlaceTreeBuilder {
         };
 
         ptb.create_place(
-            String::from("intern"), 
+            String::from("root"), 
             TypeId(VOID_TY_ID), 
             Lifetime { 
                 lo: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope }, 
@@ -63,6 +63,30 @@ impl PlaceTreeBuilder {
             }, 
             true, 
             None, 
+            ctx
+        );
+
+        ptb.create_place(
+            String::from("intern"), 
+            TypeId(VOID_TY_ID), 
+            Lifetime { 
+                lo: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope }, 
+                hi: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope } 
+            }, 
+            true, 
+            Some(PlaceId(0)), 
+            ctx
+        );
+
+        ptb.create_place(
+            String::from("extern"), 
+            TypeId(VOID_TY_ID), 
+            Lifetime { 
+                lo: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope }, 
+                hi: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope } 
+            }, 
+            true, 
+            Some(PlaceId(0)), 
             ctx
         );
 
@@ -89,15 +113,59 @@ impl PlaceTreeBuilder {
                     },
                 }, 
                 v.is_mut, 
-                Some(PlaceId(0)), 
+                Some(PlaceId(1)), 
                 ctx
             ),
             projections: vec![]
         }       
     }
 
+    pub fn declare_parameter(&mut self, v: &VariableDefinition, parent_scope: ScopeId, ctx: &Context) -> PlacePath {      
+        let pid = PlacePath {
+            base: self.create_place(
+                v.name.node.clone(),
+                ctx.type_of[&v.dtype.node_id],
+                Lifetime{
+                    lo: PointInTime{
+                        scope: parent_scope,
+                        node: NodeOrEos::Node(v.dtype.node_id)
+                    },
+                    hi: PointInTime{
+                        scope: parent_scope,
+                        node: NodeOrEos::EndOfScope
+                    },
+                }, 
+                v.is_mut, 
+                Some(PlaceId(1)), 
+                ctx
+            ),
+            projections: vec![]
+        };
+
+        if matches!(ctx.types[ctx.type_of[&v.dtype.node_id].0], Ty::Reference(_)) {
+            self.create_place(
+                v.name.node.clone(),
+                ctx.type_of[&v.dtype.node_id],
+                Lifetime{
+                    lo: PointInTime{
+                        scope: parent_scope,
+                        node: NodeOrEos::Node(v.dtype.node_id)
+                    },
+                    hi: PointInTime{
+                        scope: parent_scope,
+                        node: NodeOrEos::EndOfScope
+                    },
+                }, 
+                v.is_mut, 
+                Some(PlaceId(2)), 
+                ctx
+            );
+        }
+
+        pid
+    }
+
     pub fn create_place(&mut self, name: String, ty: TypeId, lifetime: Lifetime, is_mut: bool, parent: Option<PlaceId>, ctx: &Context) -> PlaceId {
-        assert!( if parent.is_none() { self.places.len() == 0 } else { true } );
         
         let place_id = PlaceId(self.places.len());
         self.places.push(Place{ 

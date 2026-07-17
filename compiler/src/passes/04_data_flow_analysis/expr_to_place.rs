@@ -11,7 +11,13 @@ pub fn expr_to_place(expr: &LocatedExpression, ctx: &mut Context, ptb: &PlaceTre
     
     let place_path = match &*expr.node {
         Expression::Literal(_) => None,
-        Expression::Identifier(i) => Some(PlacePath{ base: ptb.lookup(i).unwrap(), projections: vec![] }),
+        Expression::Identifier(i) => Some(PlacePath{ 
+            base: { 
+                println!("!! id = {}", i);
+                ptb.lookup(i).unwrap()
+            }, 
+            projections: vec![] 
+        }),
         Expression::Unsafe(u) => expr_to_place(&u, ctx, ptb),
         Expression::List(_) => None,
         Expression::ListInitializer{ init_elem: _, n_elements: _} => None,

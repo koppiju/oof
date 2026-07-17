@@ -2,7 +2,7 @@ use crate::datastructures::ir::oir;
 use crate::datastructures::context::context::{Context, ModuleState, TypeId, ScopeId, Ty};
 use crate::datastructures::ir::ast::{FunctionDefinition, Item, Expression, Operator};
 use crate::datastructures::ir::oir::{ FunctionOir, ModuleOir, ControlFlowPrimitive, Operation };
-use crate::datastructures::place_tree::place::{Lifetime, NodeOrEos, PlaceId, PlacePath, PointInTime};
+use crate::datastructures::place_tree::place::{Lifetime, NodeOrEos, PlaceId, PlacePath, PointInTime, Projection};
 use crate::datastructures::place_tree::place_tree::{PlaceTree, PlaceTreeBuilder};
 use crate::passes::data_flow_analysis::expr_to_place::expr_to_place;
 use crate::passes::resolver::FLOAT_TY_ID;
@@ -38,7 +38,9 @@ pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: Sco
     let mut control_flow_graph: Vec<ControlFlowPrimitive> = Vec::new();
     let mut ptb: PlaceTreeBuilder = PlaceTreeBuilder::new(ctx, root_scope);
 
-    // todo: set-up ptb based on parameters!
+    for param in &fn_def.parameters {
+        ptb.declare_parameter(&param.node, root_scope, ctx);
+    }
 
     if fn_def.body.is_some() {
         control_flow_graph = expression_to_oir(&fn_def.body.clone().unwrap().node, &mut ptb, ctx, root_scope);
@@ -109,6 +111,13 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
                     v.extend(expression_to_oir(&subscript.node, ptb, ctx, parent_scope));
                     v
                 },
+                Operator::Deref => {
+                    let from = expr_to_place(operand, ctx, ptb).map(|mut path| {
+                        path.projections.push(Projection::Deref);
+                        path
+                    });
+                    vec![ControlFlowPrimitive::Operation(Operation::Read { from })]
+                },
                 _ => {
                     expression_to_oir(&operand.node, ptb, ctx, parent_scope)
                 }
@@ -116,8 +125,12 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
         },
         Expression::Binary { left, operator, right } => {
             let mut v= vec![];
-            // v.extend(expression_to_oir(&left.node, ptb, ctx, parent_scope));
-            // v.extend(expression_to_oir(&right.node, ptb, ctx, parent_scope));
+
+            if !matches!(operator.node, Operator::Assignment) {
+                v.extend(expression_to_oir(&left.node, ptb, ctx, parent_scope));
+            }
+
+            v.extend(expression_to_oir(&right.node, ptb, ctx, parent_scope));
 
             let type_is_primitive = ctx.type_of[&right.node_id].0 <= FLOAT_TY_ID;
             if matches!(operator.node, Operator::Assignment) {
@@ -172,11 +185,7 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
                         is_mut: false
                     }));
                 } else if matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Primitive(_)) {
-                    if expr_place.is_some() {
-                        stmts.push(ControlFlowPrimitive::Operation(Operation::Read {
-                            from: expr_place,
-                        }));
-                    }
+                    stmts.extend(expression_to_oir(&val.node, ptb, ctx, parent_scope));
                     stmts.push(ControlFlowPrimitive::Operation(Operation::Write {
                         to: Some(var_place),
                     }));
