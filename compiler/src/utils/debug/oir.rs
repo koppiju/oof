@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use crate::datastructures::ir::oir::{ControlFlowPrimitive, FunctionOir, Operation};
+use crate::datastructures::ir::oir::{
+    CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir, Operation,
+};
 use crate::datastructures::place_tree::place::{Index, PlaceId, PlacePath, Projection};
 use crate::datastructures::place_tree::place_tree::PlaceTree;
 
@@ -9,12 +11,7 @@ impl fmt::Display for FunctionOir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt_place_tree(&self.place_tree, f)?;
         writeln!(f)?;
-        writeln!(
-            f,
-            "{}({}) {{",
-            self.name,
-            self.parameters.join(", ")
-        )?;
+        writeln!(f, "{}({}) {{", self.name, self.parameters.join(", "))?;
         for primitive in &self.control_flow_graph {
             self.fmt_primitive(f, primitive, 1)?;
         }
@@ -58,6 +55,40 @@ impl FunctionOir {
                 }
                 Self::write_indentation(f, indentation)?;
                 writeln!(f, "}}")
+            }
+            ControlFlowPrimitive::Call {
+                callee,
+                arguments,
+                result,
+            } => {
+                Self::write_indentation(f, indentation)?;
+                writeln!(f, "call {}(", callee.name)?;
+                for (index, argument) in arguments.iter().enumerate() {
+                    Self::write_indentation(f, indentation + 1)?;
+                    match argument {
+                        CallArgument::Value(from) => {
+                            writeln!(f, "{index}: value from {}", self.format_optional_path(from))?
+                        }
+                        CallArgument::Borrow { from, is_mut } => {
+                            let kind = if *is_mut { "mut borrow" } else { "borrow" };
+                            writeln!(
+                                f,
+                                "{index}: {kind} from {}",
+                                format_path(&self.place_tree, from)
+                            )?;
+                        }
+                    }
+                }
+                if let Some(result) = result {
+                    Self::write_indentation(f, indentation + 1)?;
+                    writeln!(f, "result: {}", self.format_call_result(result))?;
+                }
+                Self::write_indentation(f, indentation)?;
+                writeln!(f, ")")
+            }
+            ControlFlowPrimitive::Return => {
+                Self::write_indentation(f, indentation)?;
+                writeln!(f, "return")
             }
             ControlFlowPrimitive::Operation(operation) => {
                 Self::write_indentation(f, indentation)?;
@@ -105,6 +136,37 @@ impl FunctionOir {
             }
             Operation::Drop { from } => {
                 format!("drop from {}", self.format_optional_path(from))
+            }
+        }
+    }
+
+    fn format_call_result(&self, result: &CallResult) -> String {
+        let destination = format_path(&self.place_tree, &result.place);
+        match &result.effect {
+            CallResultEffect::Unresolved => format!("unresolved to {destination}"),
+            CallResultEffect::Owned => format!("value to {destination}"),
+            CallResultEffect::Borrowed {
+                possible_origins,
+                is_mut,
+            } => {
+                let kind = if *is_mut { "mut borrow" } else { "borrow" };
+                if possible_origins.len() == 1 {
+                    format!(
+                        "{kind} from {} to {destination}",
+                        format_path(&self.place_tree, &possible_origins[0])
+                    )
+                } else {
+                    let origins = possible_origins
+                        .iter()
+                        .map(|origin| format_path(&self.place_tree, origin))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{kind} from one_of {{{origins}}} to {destination}")
+                }
+            }
+            CallResultEffect::UnknownBorrow { is_mut } => {
+                let kind = if *is_mut { "mut borrow" } else { "borrow" };
+                format!("{kind} from unknown to {destination}")
             }
         }
     }

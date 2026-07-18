@@ -77,9 +77,21 @@ pub enum CallResultEffect {
 
 #[derive(Debug, Clone)]
 pub enum ControlFlowPrimitive {
-    Loop { body: Box<ControlFlowPrimitive> },
-    Condition { branches: Vec<ControlFlowPrimitive> },
-    Block { facts: Vec<ControlFlowPrimitive> },
+    Loop {
+        body: Box<ControlFlowPrimitive>,
+    },
+    Condition {
+        branches: Vec<ControlFlowPrimitive>,
+    },
+    Block {
+        facts: Vec<ControlFlowPrimitive>,
+    },
+    Call {
+        callee: FunctionReference,
+        arguments: Vec<CallArgument>,
+        result: Option<CallResult>,
+    },
+    Return,
     Operation(Operation),
 }
 
