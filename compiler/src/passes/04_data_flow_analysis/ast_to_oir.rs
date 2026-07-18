@@ -137,7 +137,7 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
         Expression::Unary { operator, operand } => {
             match &operator.node {
                 Operator::Call (args) => {
-                    call_to_oir(operand, args, ptb, ctx, parent_scope).0
+                    call_to_oir(operand, args, None, ptb, ctx, parent_scope).0
                 },
                 Operator::Subscript ( subscript ) => {
                     let mut v= vec![];
@@ -159,16 +159,24 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
         },
         Expression::Binary { left, operator, right } => {
             let mut v= vec![];
+            let is_assignment = matches!(operator.node, Operator::Assignment);
 
-            if !matches!(operator.node, Operator::Assignment) {
+            if !is_assignment {
                 v.extend(expression_to_oir(&left.node, ptb, ctx, parent_scope));
             }
 
-            v.extend(expression_to_oir(&right.node, ptb, ctx, parent_scope));
-
             let type_is_primitive = ctx.type_of[&right.node_id].0 <= FLOAT_TY_ID;
-            if matches!(operator.node, Operator::Assignment) {
+            if is_assignment {
                 let to = expr_to_place(left, ctx, ptb);
+
+                if let Expression::Unary { operator, operand } = &*right.node {
+                    if let Operator::Call(args) = &operator.node {
+                        v.extend(call_to_oir(operand, args, to, ptb, ctx, parent_scope).0);
+                        return v;
+                    }
+                }
+
+                v.extend(expression_to_oir(&right.node, ptb, ctx, parent_scope));
 
                 if type_is_primitive {
                     let from = expr_to_place(right, ctx, ptb);
@@ -179,7 +187,11 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
                     if to.is_some() {
                         v.push(ControlFlowPrimitive::Operation(Operation::Write{ to }));
                     }
-                } else if matches!(ctx.types[ctx.type_of[&left.node_id].0], Ty::Reference(_)) {
+                } else if matches!(
+                    &*right.node,
+                    Expression::Unary { operator, .. }
+                        if matches!(operator.node, Operator::AddressOf)
+                ) {
                     let from = match &*right.node {
                         Expression::Unary { operator, operand }
                             if matches!(&operator.node, Operator::AddressOf) =>
@@ -194,6 +206,8 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
                     let from = expr_to_place(right, ctx, ptb);
                     v.push(ControlFlowPrimitive::Operation(Operation::Move{ from, to }));
                 }
+            } else {
+                v.extend(expression_to_oir(&right.node, ptb, ctx, parent_scope));
             }
 
             v
@@ -203,6 +217,23 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
             let var_place = ptb.declare_variable(v, parent_scope, ctx);
             
             if let Some(val) = &v.value {
+                if let Expression::Unary { operator, operand } = &*val.node {
+                    if let Operator::Call(args) = &operator.node {
+                        stmts.extend(
+                            call_to_oir(
+                                operand,
+                                args,
+                                Some(var_place),
+                                ptb,
+                                ctx,
+                                parent_scope,
+                            )
+                            .0,
+                        );
+                        return stmts;
+                    }
+                }
+
                 let expr_place = match &*val.node {
                     Expression::Unary { operator, operand }
                         if matches!(&operator.node, Operator::AddressOf) =>
@@ -212,7 +243,11 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
                     _ => expr_to_place(val, ctx, ptb),
                 };
 
-                if matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Reference(_)) {
+                if matches!(
+                    &*val.node,
+                    Expression::Unary { operator, .. }
+                        if matches!(operator.node, Operator::AddressOf)
+                ) {
                     stmts.push(ControlFlowPrimitive::Operation(Operation::Borrow { 
                         from: expr_place, 
                         to: Some(var_place), 
@@ -275,6 +310,7 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
 fn call_to_oir(
     callee: &LocatedExpression,
     args: &[LocatedExpression],
+    destination: Option<PlacePath>,
     ptb: &mut PlaceTreeBuilder,
     ctx: &mut Context,
     parent_scope: ScopeId,
@@ -303,7 +339,7 @@ fn call_to_oir(
             Expression::Unary { operator, operand } => {
                 if let Operator::Call(args) = &operator.node {
                     let (nested_call, nested_result) =
-                        call_to_oir(operand, args, ptb, ctx, parent_scope);
+                        call_to_oir(operand, args, None, ptb, ctx, parent_scope);
                     primitives.extend(nested_call);
                     arguments.push(CallArgument::Value(nested_result));
                 } else {
@@ -339,6 +375,22 @@ fn call_to_oir(
         arguments,
         result,
     });
+
+    if let (Some(from), Some(to)) = (result_place.clone(), destination) {
+        if matches!(ctx.types[return_type.0], Ty::Primitive(_)) {
+            primitives.push(ControlFlowPrimitive::Operation(Operation::Read {
+                from: Some(from),
+            }));
+            primitives.push(ControlFlowPrimitive::Operation(Operation::Write {
+                to: Some(to),
+            }));
+        } else {
+            primitives.push(ControlFlowPrimitive::Operation(Operation::Move {
+                from: Some(from),
+                to: Some(to),
+            }));
+        }
+    }
 
     (primitives, result_place)
 }
