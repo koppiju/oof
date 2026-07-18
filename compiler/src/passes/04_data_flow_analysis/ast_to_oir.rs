@@ -1,9 +1,14 @@
 use crate::datastructures::ir::oir;
 use crate::datastructures::context::context::{
-    Context, ModuleState, ScopeId, SymbolKind, SymbolKindState, Ty, TypeId,
+    Binding, Context, ModuleState, ScopeId, SymbolKind, SymbolKindState, Ty, TypeId,
 };
-use crate::datastructures::ir::ast::{FunctionDefinition, Item, Expression, Operator};
-use crate::datastructures::ir::oir::{ FunctionOir, ModuleOir, ControlFlowPrimitive, Operation };
+use crate::datastructures::ir::ast::{
+    Expression, FunctionDefinition, Item, LocatedExpression, Operator,
+};
+use crate::datastructures::ir::oir::{
+    CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
+    FunctionReference, ModuleOir, Operation,
+};
 use crate::datastructures::place_tree::place::{Lifetime, NodeOrEos, PlaceId, PlacePath, PointInTime, Projection};
 use crate::datastructures::place_tree::place_tree::{PlaceTree, PlaceTreeBuilder};
 use crate::passes::data_flow_analysis::expr_to_place::expr_to_place;
@@ -51,7 +56,15 @@ pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: Sco
     let mut parameter_places = Vec::with_capacity(fn_def.parameters.len());
 
     for param in &fn_def.parameters {
-        parameter_places.push(ptb.declare_parameter(&param.node, root_scope, ctx));
+        let (internal, external) = ptb.declare_parameter(&param.node, root_scope, ctx);
+        parameter_places.push(internal.clone());
+        if let Some(external) = external {
+            control_flow_graph.push(ControlFlowPrimitive::Operation(Operation::Borrow {
+                from: Some(external),
+                to: Some(internal),
+                is_mut: false,
+            }));
+        }
     }
 
     let return_place = if return_type.0 == VOID_TY_ID {
@@ -61,7 +74,12 @@ pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: Sco
     };
 
     if fn_def.body.is_some() {
-        control_flow_graph = expression_to_oir(&fn_def.body.clone().unwrap().node, &mut ptb, ctx, root_scope);
+        control_flow_graph.extend(expression_to_oir(
+            &fn_def.body.clone().unwrap().node,
+            &mut ptb,
+            ctx,
+            root_scope,
+        ));
     }
 
     return FunctionOir {
@@ -119,13 +137,7 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
         Expression::Unary { operator, operand } => {
             match &operator.node {
                 Operator::Call (args) => {
-                    let mut cfps = expression_to_oir(&operand.node, ptb, ctx, parent_scope);
-
-                    for arg in args {
-                        cfps.extend(expression_to_oir(&arg.node, ptb, ctx, parent_scope));
-                    }
-
-                    cfps
+                    call_to_oir(operand, args, ptb, ctx, parent_scope).0
                 },
                 Operator::Subscript ( subscript ) => {
                     let mut v= vec![];
@@ -258,4 +270,88 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
             }
         }
     }
+}
+
+fn call_to_oir(
+    callee: &LocatedExpression,
+    args: &[LocatedExpression],
+    ptb: &mut PlaceTreeBuilder,
+    ctx: &mut Context,
+    parent_scope: ScopeId,
+) -> (Vec<ControlFlowPrimitive>, Option<PlacePath>) {
+    let mut primitives = vec![];
+    let mut arguments = Vec::with_capacity(args.len());
+    let callee = callee_reference(callee, ctx);
+    let SymbolKindState::Declared(SymbolKind::Function(signature)) =
+        &ctx.symbols[callee.symbol.0].symbol_kind
+    else {
+        panic!("call target must have a function signature");
+    };
+    let return_type = signature.return_type;
+
+    for arg in args {
+        match &*arg.node {
+            Expression::Unary { operator, operand }
+                if matches!(operator.node, Operator::AddressOf) =>
+            {
+                arguments.push(CallArgument::Borrow {
+                    from: expr_to_place(operand, ctx, ptb)
+                        .expect("borrow argument must originate from a place"),
+                    is_mut: false,
+                });
+            }
+            Expression::Unary { operator, operand } => {
+                if let Operator::Call(args) = &operator.node {
+                    let (nested_call, nested_result) =
+                        call_to_oir(operand, args, ptb, ctx, parent_scope);
+                    primitives.extend(nested_call);
+                    arguments.push(CallArgument::Value(nested_result));
+                } else {
+                    let from = expr_to_place(arg, ctx, ptb);
+                    if from.is_none() {
+                        primitives.extend(expression_to_oir(&arg.node, ptb, ctx, parent_scope));
+                    }
+                    arguments.push(CallArgument::Value(from));
+                }
+            }
+            _ => {
+                let from = expr_to_place(arg, ctx, ptb);
+                if from.is_none() {
+                    primitives.extend(expression_to_oir(&arg.node, ptb, ctx, parent_scope));
+                }
+                arguments.push(CallArgument::Value(from));
+            }
+        }
+    }
+
+    let result_place = if return_type.0 == VOID_TY_ID {
+        None
+    } else {
+        Some(ptb.declare_call_result(return_type, parent_scope, ctx))
+    };
+    let result = result_place.clone().map(|place| CallResult {
+        place,
+        effect: CallResultEffect::Unresolved,
+    });
+
+    primitives.push(ControlFlowPrimitive::Call {
+        callee,
+        arguments,
+        result,
+    });
+
+    (primitives, result_place)
+}
+
+fn callee_reference(callee: &LocatedExpression, ctx: &Context) -> FunctionReference {
+    if let Some(Binding::Symbol(symbol_id)) =
+        ctx.name_resolution_data.node_bindings.get(&callee.node_id)
+    {
+        return FunctionReference {
+            symbol: *symbol_id,
+            name: ctx.symbols[symbol_id.0].name.clone(),
+        };
+    }
+
+    panic!("call target must resolve to a function symbol")
 }

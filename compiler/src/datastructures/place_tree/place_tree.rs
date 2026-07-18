@@ -192,8 +192,13 @@ impl PlaceTreeBuilder {
         }
     }
 
-    pub fn declare_parameter(&mut self, v: &VariableDefinition, parent_scope: ScopeId, ctx: &Context) -> PlacePath {      
-        let pid = PlacePath {
+    pub fn declare_parameter(
+        &mut self,
+        v: &VariableDefinition,
+        parent_scope: ScopeId,
+        ctx: &Context,
+    ) -> (PlacePath, Option<PlacePath>) {
+        let internal = PlacePath {
             base: self.create_place(
                 v.name.node.clone(),
                 ctx.type_of[&v.dtype.node_id],
@@ -214,27 +219,35 @@ impl PlaceTreeBuilder {
             projections: vec![]
         };
 
-        if matches!(ctx.types[ctx.type_of[&v.dtype.node_id].0], Ty::Reference(_)) {
-            self.create_place(
-                v.name.node.clone(),
-                ctx.type_of[&v.dtype.node_id],
-                Lifetime{
-                    lo: PointInTime{
-                        scope: parent_scope,
-                        node: NodeOrEos::Node(v.dtype.node_id)
+        let external = if let Ty::Reference(target_type) =
+            &ctx.types[ctx.type_of[&v.dtype.node_id].0]
+        {
+            Some(PlacePath {
+                base: self.create_place(
+                    format!("*{}", v.name.node),
+                    ctx.get_type(*target_type.clone())
+                        .expect("reference target type must be registered"),
+                    Lifetime{
+                        lo: PointInTime{
+                            scope: parent_scope,
+                            node: NodeOrEos::Node(v.dtype.node_id)
+                        },
+                        hi: PointInTime{
+                            scope: parent_scope,
+                            node: NodeOrEos::EndOfScope
+                        },
                     },
-                    hi: PointInTime{
-                        scope: parent_scope,
-                        node: NodeOrEos::EndOfScope
-                    },
-                }, 
-                v.is_mut, 
-                Some(PlaceId(2)), 
-                ctx
-            );
-        }
+                    v.is_mut,
+                    Some(PlaceId(2)),
+                    ctx
+                ),
+                projections: vec![],
+            })
+        } else {
+            None
+        };
 
-        pid
+        (internal, external)
     }
 
     pub fn create_place(&mut self, name: String, ty: TypeId, lifetime: Lifetime, is_mut: bool, parent: Option<PlaceId>, ctx: &Context) -> PlaceId {
