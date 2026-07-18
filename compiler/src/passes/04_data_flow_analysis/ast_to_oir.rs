@@ -7,7 +7,7 @@ use crate::datastructures::ir::oir::{ FunctionOir, ModuleOir, ControlFlowPrimiti
 use crate::datastructures::place_tree::place::{Lifetime, NodeOrEos, PlaceId, PlacePath, PointInTime, Projection};
 use crate::datastructures::place_tree::place_tree::{PlaceTree, PlaceTreeBuilder};
 use crate::passes::data_flow_analysis::expr_to_place::expr_to_place;
-use crate::passes::resolver::FLOAT_TY_ID;
+use crate::passes::resolver::{FLOAT_TY_ID, VOID_TY_ID};
 
 pub fn ast_to_oir(ctx: &mut Context) {
     for mod_id in 0..ctx.modules.len() {
@@ -54,6 +54,12 @@ pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: Sco
         parameter_places.push(ptb.declare_parameter(&param.node, root_scope, ctx));
     }
 
+    let return_place = if return_type.0 == VOID_TY_ID {
+        None
+    } else {
+        Some(ptb.declare_return_place(return_type, root_scope, ctx))
+    };
+
     if fn_def.body.is_some() {
         control_flow_graph = expression_to_oir(&fn_def.body.clone().unwrap().node, &mut ptb, ctx, root_scope);
     }
@@ -68,6 +74,7 @@ pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: Sco
             .collect(),
         parameter_places,
         return_type,
+        return_place,
         control_flow_graph,
         place_tree: ptb.build(),
     };

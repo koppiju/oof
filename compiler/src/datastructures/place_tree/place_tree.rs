@@ -44,14 +44,18 @@ impl PlaceTree {
 
 pub struct PlaceTreeBuilder {
     places: Vec<Place>,
-    pub root: PlaceId
+    pub root: PlaceId,
+    return_place: Option<PlacePath>,
+    next_call_index: usize,
 }
 
 impl PlaceTreeBuilder {
     pub fn new(ctx: &mut Context, parent_scope: ScopeId) -> PlaceTreeBuilder {
         let mut ptb= PlaceTreeBuilder{
             places: Vec::new(),
-            root: PlaceId(0)
+            root: PlaceId(0),
+            return_place: None,
+            next_call_index: 0,
         };
 
         ptb.create_place(
@@ -118,6 +122,74 @@ impl PlaceTreeBuilder {
             ),
             projections: vec![]
         }       
+    }
+
+    pub fn declare_return_place(
+        &mut self,
+        ty: TypeId,
+        parent_scope: ScopeId,
+        ctx: &Context,
+    ) -> PlacePath {
+        let place = PlacePath {
+            base: self.create_place(
+                "$return".to_owned(),
+                ty,
+                Self::synthetic_lifetime(parent_scope),
+                true,
+                Some(PlaceId(1)),
+                ctx,
+            ),
+            projections: vec![],
+        };
+        self.return_place = Some(place.clone());
+        place
+    }
+
+    pub fn return_place(&self) -> Option<PlacePath> {
+        self.return_place.clone()
+    }
+
+    pub fn declare_call_result(
+        &mut self,
+        ty: TypeId,
+        parent_scope: ScopeId,
+        ctx: &Context,
+    ) -> PlacePath {
+        let call_name = format!("$call_{}", self.next_call_index);
+        self.next_call_index += 1;
+        let call = self.create_place(
+            call_name,
+            TypeId(VOID_TY_ID),
+            Self::synthetic_lifetime(parent_scope),
+            true,
+            Some(PlaceId(1)),
+            ctx,
+        );
+
+        PlacePath {
+            base: self.create_place(
+                "return".to_owned(),
+                ty,
+                Self::synthetic_lifetime(parent_scope),
+                true,
+                Some(call),
+                ctx,
+            ),
+            projections: vec![],
+        }
+    }
+
+    fn synthetic_lifetime(scope: ScopeId) -> Lifetime {
+        Lifetime {
+            lo: PointInTime {
+                scope,
+                node: NodeOrEos::EndOfScope,
+            },
+            hi: PointInTime {
+                scope,
+                node: NodeOrEos::EndOfScope,
+            },
+        }
     }
 
     pub fn declare_parameter(&mut self, v: &VariableDefinition, parent_scope: ScopeId, ctx: &Context) -> PlacePath {      
