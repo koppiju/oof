@@ -17,6 +17,7 @@ pub struct FunctionOir {
     pub parameter_places: Vec<PlacePath>,
     pub return_type: TypeId,
     pub return_place: Option<PlacePath>,
+    pub summary: FunctionSummary,
     pub control_flow_graph: Vec<ControlFlowPrimitive>,
     pub place_tree: PlaceTree,
 }

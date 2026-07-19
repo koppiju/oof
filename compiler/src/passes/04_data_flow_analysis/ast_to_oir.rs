@@ -14,6 +14,8 @@ use crate::datastructures::place_tree::place_tree::{PlaceTree, PlaceTreeBuilder}
 use crate::passes::data_flow_analysis::expr_to_place::expr_to_place;
 use crate::passes::resolver::{FLOAT_TY_ID, VOID_TY_ID};
 
+use super::function_summary::summarize_return;
+
 pub fn ast_to_oir(ctx: &mut Context) {
     for mod_id in 0..ctx.modules.len() {
         let mut module = ctx.modules.remove(mod_id);
@@ -53,6 +55,7 @@ pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: Sco
         panic!("function signature must have been resolved");
     };
     let return_type = signature.return_type;
+    let parameter_types = signature.parameters.clone();
     let mut parameter_places = Vec::with_capacity(fn_def.parameters.len());
 
     for param in &fn_def.parameters {
@@ -83,6 +86,15 @@ pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: Sco
         ));
     }
 
+    let summary = summarize_return(
+        return_type,
+        return_place.as_ref(),
+        &parameter_places,
+        &parameter_types,
+        &control_flow_graph,
+        ctx,
+    );
+
     return FunctionOir {
         symbol,
         name: fn_def.name.node.clone(),
@@ -94,6 +106,7 @@ pub fn fn_to_oir(fn_def: &FunctionDefinition, ctx: &mut Context, root_scope: Sco
         parameter_places,
         return_type,
         return_place,
+        summary,
         control_flow_graph,
         place_tree: ptb.build(),
     };
@@ -337,6 +350,8 @@ pub fn expression_to_oir(expr: &Expression, ptb: &mut PlaceTreeBuilder, ctx: &mu
                     facts: expression_to_oir(&eb.node, ptb, ctx, parent_scope) 
                 };
                 v.push(block);
+            } else {
+                v.push(ControlFlowPrimitive::Block { facts: vec![] });
             }
 
             vec![ControlFlowPrimitive::Condition { branches: v }]
