@@ -1,6 +1,6 @@
 use crate::datastructures::context::context::Context;
-use crate::datastructures::ir::ast::{Expression, Literal, LocatedExpression, Operator};
-use crate::datastructures::place_tree::place::{Index, PlaceId, PlacePath, Projection};
+use crate::datastructures::ir::ast::{Expression, LocatedExpression, Operator};
+use crate::datastructures::place_tree::place::{Index, PlacePath, Projection};
 use crate::datastructures::place_tree::place_tree::PlaceTreeBuilder;
 
 pub fn expr_to_place(
@@ -15,10 +15,7 @@ pub fn expr_to_place(
     let place_path = match &*expr.node {
         Expression::Literal(_) => None,
         Expression::Identifier(i) => Some(PlacePath {
-            base: {
-                println!("!! id = {}", i);
-                ptb.lookup(i).unwrap()
-            },
+            base: ptb.lookup(i).unwrap(),
             projections: vec![],
         }),
         Expression::Unsafe(u) => expr_to_place(&u, ctx, ptb),

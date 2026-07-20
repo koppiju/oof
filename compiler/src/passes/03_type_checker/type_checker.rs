@@ -135,7 +135,7 @@ fn check_global_variable(ctx: &mut Context, module_id: ModuleId, v: &Located<Var
 
     if let Some(val) = &v.node.value {
         type_of(ctx, val, root_scope);
-    }    
+    }
 
     // global variables can only be initialized with constant expressions
     // TODO: requires const-expr checks
@@ -812,12 +812,11 @@ fn type_of_binary(
             if l_op_ty.0 == r_op_ty.0 {
                 l_op_ty
             } else {
-
                 // TODO diagnostic
 
                 err_ty
             }
-        },
+        }
         _ => {
             panic!(
                 "operator {:?} is either not a binary operator or not implemtned yet!",

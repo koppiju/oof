@@ -5,9 +5,9 @@ use crate::datastructures::ir::ast::{
     Location, ModuleAst, NodeId, PrimitiveDatatype, ProductTypeKind,
 };
 use crate::datastructures::ir::oir::ModuleOir;
+use crate::datastructures::place_tree::place::PlacePath;
 use crate::utils::configuration::Configuration;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind};
-use crate::datastructures::place_tree::place::PlacePath;
 
 // --------------------------------------------------------
 // IDS
@@ -106,7 +106,7 @@ pub struct Context {
     pub type_ids: HashMap<Ty, TypeId>,
     pub type_of: HashMap<NodeId, TypeId>,
 
-    pub place_path_of: HashMap<NodeId, PlacePath>
+    pub place_path_of: HashMap<NodeId, PlacePath>,
 }
 
 impl Context {
@@ -127,7 +127,7 @@ impl Context {
             types: Vec::new(),
             type_ids: HashMap::new(),
             type_of: HashMap::new(),
-            place_path_of: HashMap::new()
+            place_path_of: HashMap::new(),
         };
 
         ctx.root_module = ctx.alloc_module(ctx.configuration.source_file.clone());

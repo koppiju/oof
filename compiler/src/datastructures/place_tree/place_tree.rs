@@ -1,16 +1,18 @@
+use crate::datastructures::context::context::{
+    Context, ScopeId, SymbolKind, SymbolKindState, Ty, TypeId,
+};
+use crate::datastructures::ir::ast::VariableDefinition;
+use crate::datastructures::place_tree::loan::Loan;
 use crate::datastructures::place_tree::place::{
     Lifetime, NodeOrEos, Place, PlaceId, PlacePath, PointInTime,
 };
-use crate::datastructures::context::context::{ TypeId, Context, Ty, SymbolKindState, SymbolKind, ScopeId };
-use crate::datastructures::place_tree::loan::Loan;
-use crate::datastructures::ir::ast::VariableDefinition;
 use crate::passes::resolver::VOID_TY_ID;
 
 #[derive(Debug, Clone)]
 pub struct PlaceTree {
     places: Vec<Place>,
     loans: Vec<Loan>,
-    pub root: PlaceId
+    pub root: PlaceId,
 }
 
 impl PlaceTree {
@@ -29,7 +31,12 @@ impl PlaceTree {
     pub fn loan(&mut self, from: PlaceId, to: PlaceId, lifetime: Lifetime, mutable: bool) {
         assert!(from.0 < self.places.len());
         assert!(to.0 < self.places.len());
-        self.loans.push(Loan{mutable, from, to, lifetime});
+        self.loans.push(Loan {
+            mutable,
+            from,
+            to,
+            lifetime,
+        });
     }
 
     pub fn is_loaned(&self, from: PlaceId) -> bool {
@@ -51,7 +58,7 @@ pub struct PlaceTreeBuilder {
 
 impl PlaceTreeBuilder {
     pub fn new(ctx: &mut Context, parent_scope: ScopeId) -> PlaceTreeBuilder {
-        let mut ptb= PlaceTreeBuilder{
+        let mut ptb = PlaceTreeBuilder {
             places: Vec::new(),
             root: PlaceId(0),
             return_place: None,
@@ -59,69 +66,96 @@ impl PlaceTreeBuilder {
         };
 
         ptb.create_place(
-            String::from("root"), 
-            TypeId(VOID_TY_ID), 
-            Lifetime { 
-                lo: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope }, 
-                hi: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope } 
-            }, 
-            true, 
-            None, 
-            ctx
+            String::from("root"),
+            TypeId(VOID_TY_ID),
+            Lifetime {
+                lo: PointInTime {
+                    scope: ScopeId(0),
+                    node: NodeOrEos::EndOfScope,
+                },
+                hi: PointInTime {
+                    scope: ScopeId(0),
+                    node: NodeOrEos::EndOfScope,
+                },
+            },
+            true,
+            None,
+            ctx,
         );
 
         ptb.create_place(
-            String::from("intern"), 
-            TypeId(VOID_TY_ID), 
-            Lifetime { 
-                lo: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope }, 
-                hi: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope } 
-            }, 
-            true, 
-            Some(PlaceId(0)), 
-            ctx
+            String::from("intern"),
+            TypeId(VOID_TY_ID),
+            Lifetime {
+                lo: PointInTime {
+                    scope: ScopeId(0),
+                    node: NodeOrEos::EndOfScope,
+                },
+                hi: PointInTime {
+                    scope: ScopeId(0),
+                    node: NodeOrEos::EndOfScope,
+                },
+            },
+            true,
+            Some(PlaceId(0)),
+            ctx,
         );
 
         ptb.create_place(
-            String::from("extern"), 
-            TypeId(VOID_TY_ID), 
-            Lifetime { 
-                lo: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope }, 
-                hi: PointInTime { scope: ScopeId(0), node: NodeOrEos::EndOfScope } 
-            }, 
-            true, 
-            Some(PlaceId(0)), 
-            ctx
+            String::from("extern"),
+            TypeId(VOID_TY_ID),
+            Lifetime {
+                lo: PointInTime {
+                    scope: ScopeId(0),
+                    node: NodeOrEos::EndOfScope,
+                },
+                hi: PointInTime {
+                    scope: ScopeId(0),
+                    node: NodeOrEos::EndOfScope,
+                },
+            },
+            true,
+            Some(PlaceId(0)),
+            ctx,
         );
 
         ptb
     }
 
     pub fn build(self) -> PlaceTree {
-        PlaceTree { places: self.places, loans: Vec::new(), root: self.root }
+        PlaceTree {
+            places: self.places,
+            loans: Vec::new(),
+            root: self.root,
+        }
     }
 
-    pub fn declare_variable(&mut self, v: &VariableDefinition, parent_scope: ScopeId, ctx: &Context) -> PlacePath {
+    pub fn declare_variable(
+        &mut self,
+        v: &VariableDefinition,
+        parent_scope: ScopeId,
+        ctx: &Context,
+    ) -> PlacePath {
         PlacePath {
             base: self.create_place(
                 v.name.node.clone(),
                 ctx.type_of[&v.dtype.node_id],
-                Lifetime{
-                    lo: PointInTime{
+                Lifetime {
+                    lo: PointInTime {
                         scope: parent_scope,
-                        node: NodeOrEos::Node(v.dtype.node_id)
+                        node: NodeOrEos::Node(v.dtype.node_id),
                     },
-                    hi: PointInTime{
+                    hi: PointInTime {
                         scope: parent_scope,
-                        node: NodeOrEos::EndOfScope
+                        node: NodeOrEos::EndOfScope,
                     },
-                }, 
-                v.is_mut, 
-                Some(PlaceId(1)), 
-                ctx
+                },
+                v.is_mut,
+                Some(PlaceId(1)),
+                ctx,
             ),
-            projections: vec![]
-        }       
+            projections: vec![],
+        }
     }
 
     pub fn declare_return_place(
@@ -202,65 +236,71 @@ impl PlaceTreeBuilder {
             base: self.create_place(
                 v.name.node.clone(),
                 ctx.type_of[&v.dtype.node_id],
-                Lifetime{
-                    lo: PointInTime{
+                Lifetime {
+                    lo: PointInTime {
                         scope: parent_scope,
-                        node: NodeOrEos::Node(v.dtype.node_id)
+                        node: NodeOrEos::Node(v.dtype.node_id),
                     },
-                    hi: PointInTime{
+                    hi: PointInTime {
                         scope: parent_scope,
-                        node: NodeOrEos::EndOfScope
+                        node: NodeOrEos::EndOfScope,
                     },
-                }, 
-                v.is_mut, 
-                Some(PlaceId(1)), 
-                ctx
+                },
+                v.is_mut,
+                Some(PlaceId(1)),
+                ctx,
             ),
-            projections: vec![]
+            projections: vec![],
         };
 
-        let external = if let Ty::Reference(target_type) =
-            &ctx.types[ctx.type_of[&v.dtype.node_id].0]
-        {
-            Some(PlacePath {
-                base: self.create_place(
-                    format!("*{}", v.name.node),
-                    ctx.get_type(*target_type.clone())
-                        .expect("reference target type must be registered"),
-                    Lifetime{
-                        lo: PointInTime{
-                            scope: parent_scope,
-                            node: NodeOrEos::Node(v.dtype.node_id)
+        let external =
+            if let Ty::Reference(target_type) = &ctx.types[ctx.type_of[&v.dtype.node_id].0] {
+                Some(PlacePath {
+                    base: self.create_place(
+                        format!("*{}", v.name.node),
+                        ctx.get_type(*target_type.clone())
+                            .expect("reference target type must be registered"),
+                        Lifetime {
+                            lo: PointInTime {
+                                scope: parent_scope,
+                                node: NodeOrEos::Node(v.dtype.node_id),
+                            },
+                            hi: PointInTime {
+                                scope: parent_scope,
+                                node: NodeOrEos::EndOfScope,
+                            },
                         },
-                        hi: PointInTime{
-                            scope: parent_scope,
-                            node: NodeOrEos::EndOfScope
-                        },
-                    },
-                    v.is_mut,
-                    Some(PlaceId(2)),
-                    ctx
-                ),
-                projections: vec![],
-            })
-        } else {
-            None
-        };
+                        v.is_mut,
+                        Some(PlaceId(2)),
+                        ctx,
+                    ),
+                    projections: vec![],
+                })
+            } else {
+                None
+            };
 
         (internal, external)
     }
 
-    pub fn create_place(&mut self, name: String, ty: TypeId, lifetime: Lifetime, is_mut: bool, parent: Option<PlaceId>, ctx: &Context) -> PlaceId {
-        
+    pub fn create_place(
+        &mut self,
+        name: String,
+        ty: TypeId,
+        lifetime: Lifetime,
+        is_mut: bool,
+        parent: Option<PlaceId>,
+        ctx: &Context,
+    ) -> PlaceId {
         let place_id = PlaceId(self.places.len());
-        self.places.push(Place{ 
+        self.places.push(Place {
             name,
             ty,
             lifetime: lifetime.clone(),
             available: false,
             children: Vec::new(),
             parent,
-            is_mut: is_mut
+            is_mut: is_mut,
         });
 
         self.populate_place(place_id, ctx, lifetime, is_mut);
@@ -274,28 +314,54 @@ impl PlaceTreeBuilder {
 
     fn insert_place(&mut self, as_child_of: PlaceId, place_id: PlaceId) -> PlaceId {
         assert!(as_child_of.0 < self.places.len());
-        assert!(self.places[place_id.0].parent.is_none() || (self.places[place_id.0].parent.is_some() && self.places[place_id.0].parent.unwrap() == as_child_of));
+        assert!(
+            self.places[place_id.0].parent.is_none()
+                || (self.places[place_id.0].parent.is_some()
+                    && self.places[place_id.0].parent.unwrap() == as_child_of)
+        );
         self.places[as_child_of.0].children.push(place_id);
         place_id
     }
 
-    fn populate_place(&mut self, place_id: PlaceId, ctx: &Context, lifetime: Lifetime, is_mut: bool) {
+    fn populate_place(
+        &mut self,
+        place_id: PlaceId,
+        ctx: &Context,
+        lifetime: Lifetime,
+        is_mut: bool,
+    ) {
         let place_ty = ctx.types[self.places[place_id.0].ty.0].clone();
         match place_ty {
-            Ty::Array( sub_ty, size) => {
+            Ty::Array(sub_ty, size) => {
                 let sub_ty_id = ctx.get_type(*sub_ty.clone()).unwrap();
 
                 for i in 0..size {
-                    let _ = self.create_place(format!("{i}"), sub_ty_id, lifetime, is_mut, Some(place_id), ctx);
+                    let _ = self.create_place(
+                        format!("{i}"),
+                        sub_ty_id,
+                        lifetime,
+                        is_mut,
+                        Some(place_id),
+                        ctx,
+                    );
                 }
             }
             Ty::ProductType(sym_id) => {
-                let SymbolKindState::Declared(SymbolKind::ProductType { kind: _, fields }) = &ctx.symbols[sym_id.0].symbol_kind else {
+                let SymbolKindState::Declared(SymbolKind::ProductType { kind: _, fields }) =
+                    &ctx.symbols[sym_id.0].symbol_kind
+                else {
                     panic!("must be a product type");
                 };
 
                 for field in fields {
-                    self.create_place(field.name.clone(), field.dtype, lifetime, is_mut, Some(place_id), ctx);
+                    self.create_place(
+                        field.name.clone(),
+                        field.dtype,
+                        lifetime,
+                        is_mut,
+                        Some(place_id),
+                        ctx,
+                    );
                 }
             }
             _ => {}
@@ -309,6 +375,6 @@ impl PlaceTreeBuilder {
             }
         }
 
-        return None
+        return None;
     }
 }
