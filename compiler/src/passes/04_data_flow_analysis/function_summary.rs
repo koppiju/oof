@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use crate::datastructures::context::context::{Context, Ty, TypeId};
+use crate::datastructures::context::context::{Context, ModuleState, SymbolId, Ty, TypeId};
 use crate::datastructures::ir::oir::{
-    ArgumentOrigin, CallResultEffect, ControlFlowPrimitive, FunctionSummary, Operation,
-    ReturnProvenance,
+    ArgumentOrigin, CallArgument, CallResultEffect, ControlFlowPrimitive, FunctionOir,
+    FunctionSummary, Operation, ReturnProvenance,
 };
 use crate::datastructures::place_tree::place::{PlacePath, Projection};
 use crate::passes::resolver::VOID_TY_ID;
@@ -16,7 +16,7 @@ enum AbstractProvenance {
 
 type ProvenanceState = HashMap<PlacePath, AbstractProvenance>;
 
-pub(super) fn summarize_return(
+pub fn summarize_return(
     return_type: TypeId,
     return_place: Option<&PlacePath>,
     parameter_places: &[PlacePath],
@@ -34,6 +34,22 @@ pub(super) fn summarize_return(
     )
 }
 
+fn summarize_function(function: &FunctionOir, types: &[Ty]) -> FunctionSummary {
+    let parameter_types = function
+        .parameter_places
+        .iter()
+        .map(|place| function.place_tree.place(place.base).ty)
+        .collect::<Vec<_>>();
+    summarize(
+        function.return_type,
+        function.return_place.as_ref(),
+        &function.parameter_places,
+        &parameter_types,
+        &function.control_flow_graph,
+        types,
+    )
+}
+
 fn summarize(
     return_type: TypeId,
     return_place: Option<&PlacePath>,
@@ -47,11 +63,13 @@ fn summarize(
             return_provenance: None,
         };
     }
+
     if !matches!(types[return_type.0], Ty::Reference(_)) {
         return FunctionSummary {
             return_provenance: Some(ReturnProvenance::Owned),
         };
     }
+
     let Some(return_place) = return_place else {
         return unknown_borrow_summary();
     };
@@ -64,6 +82,7 @@ fn summarize(
             matches!(types[ty.0], Ty::Reference(_)).then_some((place.clone(), index))
         })
         .collect::<Vec<_>>();
+
     let state = reference_parameters
         .iter()
         .map(|(place, argument)| {
@@ -84,6 +103,7 @@ fn summarize(
         &reference_parameters,
         &mut return_states,
     );
+
     let mut possible_origins = vec![];
     let mut has_unknown_origin = return_states.is_empty();
     for state in return_states {
@@ -98,6 +118,7 @@ fn summarize(
             _ => has_unknown_origin = true,
         }
     }
+
     let return_provenance = if has_unknown_origin || possible_origins.is_empty() {
         ReturnProvenance::UnknownBorrow { is_mut: false }
     } else {
@@ -120,6 +141,7 @@ fn analyze_primitives(
 ) -> Vec<ProvenanceState> {
     for primitive in primitives {
         let mut next_states = vec![];
+
         for state in states {
             next_states.extend(analyze_primitive(
                 primitive,
@@ -128,6 +150,7 @@ fn analyze_primitives(
                 return_states,
             ));
         }
+
         states = next_states;
         if states.is_empty() {
             break;
@@ -281,6 +304,160 @@ fn origins_from_places(
         }
     }
     AbstractProvenance::Origins(origins)
+}
+
+pub fn resolve_call_results(ctx: &mut Context) {
+    let function_count = ctx
+        .modules
+        .iter()
+        .filter_map(|module| match &module.state {
+            ModuleState::AstAndOir(_, oir) => Some(oir.functions.len()),
+            _ => None,
+        })
+        .sum::<usize>();
+    let types = ctx.types.clone();
+
+    for _ in 0..=function_count {
+        let summaries = collect_summaries(ctx);
+        resolve_all_calls(ctx, &summaries);
+
+        let mut changed = false;
+        for module in &mut ctx.modules {
+            let ModuleState::AstAndOir(_, oir) = &mut module.state else {
+                continue;
+            };
+            for function in &mut oir.functions {
+                let summary = summarize_function(function, &types);
+                changed |= summary != function.summary;
+                function.summary = summary;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let summaries = collect_summaries(ctx);
+    resolve_all_calls(ctx, &summaries);
+}
+
+fn collect_summaries(ctx: &Context) -> HashMap<SymbolId, FunctionSummary> {
+    ctx.modules
+        .iter()
+        .filter_map(|module| match &module.state {
+            ModuleState::AstAndOir(_, oir) => Some(&oir.functions),
+            _ => None,
+        })
+        .flatten()
+        .map(|function| (function.symbol, function.summary.clone()))
+        .collect()
+}
+
+fn resolve_all_calls(ctx: &mut Context, summaries: &HashMap<SymbolId, FunctionSummary>) {
+    for module in &mut ctx.modules {
+        let ModuleState::AstAndOir(_, oir) = &mut module.state else {
+            continue;
+        };
+
+        for function in &mut oir.functions {
+            resolve_primitives(
+                &mut function.control_flow_graph,
+                summaries,
+                &mut HashMap::new(),
+            );
+        }
+    }
+}
+
+fn resolve_primitives(
+    primitives: &mut [ControlFlowPrimitive],
+    summaries: &HashMap<SymbolId, FunctionSummary>,
+    known_results: &mut HashMap<PlacePath, CallResultEffect>,
+) {
+    for primitive in primitives {
+        match primitive {
+            ControlFlowPrimitive::Loop { body } => resolve_primitives(
+                std::slice::from_mut(body.as_mut()),
+                summaries,
+                known_results,
+            ),
+            ControlFlowPrimitive::Condition { branches } => {
+                resolve_primitives(branches, summaries, known_results)
+            }
+            ControlFlowPrimitive::Block { facts } => {
+                resolve_primitives(facts, summaries, known_results)
+            }
+            ControlFlowPrimitive::Call {
+                callee,
+                arguments,
+                result,
+            } => {
+                let Some(result) = result else {
+                    continue;
+                };
+                let Some(summary) = summaries.get(&callee.symbol) else {
+                    result.effect = CallResultEffect::Unresolved;
+                    continue;
+                };
+                result.effect = instantiate_return_effect(summary, arguments, known_results);
+                known_results.insert(result.place.clone(), result.effect.clone());
+            }
+            ControlFlowPrimitive::Return | ControlFlowPrimitive::Operation(_) => {}
+        }
+    }
+}
+
+fn instantiate_return_effect(
+    summary: &FunctionSummary,
+    arguments: &[CallArgument],
+    known_results: &HashMap<PlacePath, CallResultEffect>,
+) -> CallResultEffect {
+    match &summary.return_provenance {
+        None => CallResultEffect::Unresolved,
+        Some(ReturnProvenance::Owned) => CallResultEffect::Owned,
+        Some(ReturnProvenance::UnknownBorrow { is_mut }) => {
+            CallResultEffect::UnknownBorrow { is_mut: *is_mut }
+        }
+        Some(ReturnProvenance::Borrowed {
+            possible_origins,
+            is_mut,
+        }) => {
+            let mut instantiated_origins = vec![];
+
+            for origin in possible_origins {
+                let places = match arguments.get(origin.argument) {
+                    Some(CallArgument::Borrow { from, .. }) => vec![from.clone()],
+                    Some(CallArgument::Value(Some(from))) => match known_results.get(from) {
+                        Some(CallResultEffect::Borrowed {
+                            possible_origins, ..
+                        }) => possible_origins.clone(),
+                        Some(CallResultEffect::UnknownBorrow { .. })
+                        | Some(CallResultEffect::Unresolved) => {
+                            return CallResultEffect::UnknownBorrow { is_mut: *is_mut };
+                        }
+                        _ => vec![from.clone()],
+                    },
+                    _ => return CallResultEffect::UnknownBorrow { is_mut: *is_mut },
+                };
+
+                for mut place in places {
+                    place.projections.extend(origin.projections.clone());
+                    if !instantiated_origins.contains(&place) {
+                        instantiated_origins.push(place);
+                    }
+                }
+            }
+
+            if instantiated_origins.is_empty() {
+                CallResultEffect::UnknownBorrow { is_mut: *is_mut }
+            } else {
+                CallResultEffect::Borrowed {
+                    possible_origins: instantiated_origins,
+                    is_mut: *is_mut,
+                }
+            }
+        }
+    }
 }
 
 fn unknown_borrow_summary() -> FunctionSummary {

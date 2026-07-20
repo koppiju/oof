@@ -5,4 +5,5 @@ mod function_summary;
 
 pub fn analyse(ctx: &mut Context) {
     ast_to_oir::ast_to_oir(ctx);
+    function_summary::resolve_call_results(ctx);
 }

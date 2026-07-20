@@ -14,7 +14,7 @@ pub struct PlaceTree {
 }
 
 impl PlaceTree {
-    pub(crate) fn get(&self, id: PlaceId) -> Option<&Place> {
+    pub fn get(&self, id: PlaceId) -> Option<&Place> {
         self.places.get(id.0)
     }
 
