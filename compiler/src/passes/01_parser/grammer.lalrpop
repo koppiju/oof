@@ -292,14 +292,14 @@ ReturnExpr: LocatedExpression = {
 };
 
 LocalVariableExpr: LocatedExpression = {
-    <lo:@L> <mutability:"mut"?> <datatype:Datatype> <name_lo:@L> <name:IdentifierToken> <name_hi:@R> "=" <value:Expr> <hi:@R> => {
+    <lo:@L> <mutability:"mut"?> <datatype:Datatype> <name_lo:@L> <name:IdentifierToken> <name_hi:@R> <rhs:("=" <Expr>)?> <hi:@R> => {
         LocatedExpression::new_boxed(
             lo, hi, Expression::LocalVariable ( VariableDefinition {
                 is_pub: false,
                 is_mut: mutability.is_some(),
                 dtype: datatype,
                 name: Located::new(name_lo, name_hi, name),
-                value: Option::Some(value),
+                value: if rhs.is_some() { Some(rhs.unwrap()) } else { None },
             } )
         )
     }
