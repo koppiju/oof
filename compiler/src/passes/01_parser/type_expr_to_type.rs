@@ -135,6 +135,23 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                 },
             ))),
         ),
+        Expression::List(mut init_elem) => {
+            assert!(
+                init_elem.len() == 1,
+                "invalid vector type -> should become a diagnostic!",
+            );
+
+            let base_type = expr_to_type(init_elem.remove(0));
+            LocatedDatatype::new(
+                lo,
+                hi,
+                Box::new(Datatype::Composite(Located::new(
+                    lo,
+                    hi,
+                    CompositeDatatype::Vector(base_type),
+                ))),
+            )
+        }
         _ => unreachable!("invalid expression in type expression"),
     }
 }
