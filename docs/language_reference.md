@@ -482,8 +482,8 @@ and are independent of the semantics of its subtype `T`.
 | Pointer    | `*T`     | where `T` is the type of the memory pointed to                             | affine       |
 | Reference  | `&T`     | where `T` is the type of the memory pointed to                             | unrestricted |
 | RawPointer | `#T`     | where `T` is the type of the memory pointed to                             | unrestricted |
-| Vector     | `*[T]`   | where `T` is the type of the memory pointed to                             | affine       |
-| Slice      | `&[T]`   | where `T` is the type of the memory pointed to                             | unrestricted |
+| Vector     | `[T]`   | where `T` is the type of the memory pointed to                             | affine       |
+| Slice      | `[]T`   | where `T` is the type of the memory pointed to                             | unrestricted |
 | Option     | `?T`     | can be `T` or `none`                                                       | affine       |
 
 
@@ -505,13 +505,13 @@ having a direct implicit conversion.
 | 3  | `int`    | `float` |
 | 4  | `*T`     | `&T`    |
 | 5  | `&T`     | `#T`    |
-| 6  | `*[T]`   | `&[T]`  |
-| 7  | `[T; N]` | `&[T]`  |
-| 8  | `&[T]`   | `#T`    |
+| 6  | `[T]`    | `[]T`   |
+| 7  | `[T; N]` | `[]T`   |
+| 8  | `[]T`    | `#T`    |
 | 9  | `T`      | `?T`    |
 | 10 | `none`   | `?T`    |
 
-No implicit conversions **except for 6 (T -> ?T)** transfers ownership:
+No implicit conversions **except for 9 (T -> ?T)** transfers ownership:
 - 1,2,3 have copy semantics
 - 4,6,7 implicitly create a borrow
 - 5,8 raw pointer conversions
