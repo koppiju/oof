@@ -4,11 +4,10 @@
 2. [Modules](#2-modules)
 3. [Items](#3-items)
     1. [`use`](#31-use)
-    2. [`struct`](#32-struct)
-    3. [`class`](#33-class)
-    4. [global variables](#34-global-variables)
-    5. [global functions](#35-global-functions)
-    6. [`extern`](#36-extern)
+    2. [`class`](#33-class)
+    3. [global variables](#34-global-variables)
+    4. [global functions](#35-global-functions)
+    5. [`extern`](#36-extern)
 4. [Statements](#4-statements)
     1. [local variables](#41-local-variables)
     2. [`if`, `else`](#43-if-else)  
@@ -93,27 +92,7 @@ Path Resolution:
 * Each `.` in the `module_path` acts as a directory separator.  
     The final segment refers to a file with a `.oof` extension.
 
-## 3.2 `struct`
-
-**Syntax**
-
-```ebnf
-struct_field = ["pub"], datatype, id;
-struct       = ["pub"] "struct", id, "(", 
-               [struct_field], { ",", struct_field }, ")";
-```
-
-**Semantics**
-
-- the structs identifier must not already be in use by any other item within the same module
-- structs marked as [`pub`](#71-pub) can be used by importing modules
-- multiple fields of the same struct can not have the same identifier
-- the type of a struct field must never be [`void`]()
-- struct fields marked as [`pub`](#71-pub) can be accessed by importing modules
-- struct types are considered as unrestricted types and have **copy semantics**
-- struct field types must be unrestricted types (i.e. either be [primitive](#711-primitive-types) or struct types themselfes)
-
-## 3.3 `class`
+## 3.2 `class`
 
 **Syntax**
 
@@ -138,7 +117,7 @@ class       = ["pub"] "class", id, "(",
     it is called whenever a value of that type goes out of scope
 
 
-## 3.4 global variables
+## 3.3 global variables
 
 **Syntax**
 
@@ -155,7 +134,7 @@ global_variable = datatype, identifier, "=", expression, ";";
     (i.e. expressions that can be evaluated at compile time)
 - global variables are always immutable
 
-## 3.5 global functions
+## 3.4 global functions
 
 **Syntax**
 
@@ -175,7 +154,7 @@ function  = ['pub'], ['unsafe'], datatype, identifier,
 - a function that has a return-type different to [`void`](), must return in any case.  
 - the type of a function parameter must never be [`void`]()
 
-## 3.6 `extern`
+## 3.5 `extern`
 
 `extern` blocks allow to declare functions whose sigantures are not mangled.
 This provides the functionality to use extern symbols such as functions written in other languages. 
