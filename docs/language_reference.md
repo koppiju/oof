@@ -462,7 +462,7 @@ and are independent of the semantics of its subtype `T`.
 | Reference  | `&T`     | where `T` is the type of the memory pointed to                             | unrestricted |
 | RawPointer | `#T`     | where `T` is the type of the memory pointed to                             | unrestricted |
 | Vector     | `[T]`   | where `T` is the type of the memory pointed to                             | affine       |
-| Slice      | `[]T`   | where `T` is the type of the memory pointed to                             | unrestricted |
+| Slice      | `[]T`   | where `T` is the type of the memory pointed to                             | affine |
 | Option     | `?T`     | can be `T` or `none`                                                       | affine       |
 
 
@@ -516,7 +516,7 @@ types in mini-oof can either bei unrestricted (copy semantics + duplications are
 or affine (move semantics + no duplications). The semantics of a value depend on it's type. 
 Each types semantics are listed in the tables [primitive types](#711-primitive-types) 
 and [composite types](#712-composite-types).
-In addition any value of super type [struct](#32-struct) is considered to be unrestricted. Any value of super type [class](#33-class) is considered to be affine.
+In addition any value of super type [class](#33-class) is considered to be affine.
 
 
 ## 8.2 memory safety policy
@@ -588,7 +588,7 @@ Two possible implementations for this runtime verification are considered:
     However the defining module can itself provide utility functions that provide a file, e.g.:
 
     ```rust
-    pub File? create(&[char] fname) { 
+    pub ?File create(&[char] fname) { 
         .. 
         return File(fd);
     }
@@ -597,7 +597,7 @@ Two possible implementations for this runtime verification are considered:
     or 
 
     ```rust
-    pub File? open(&[char] fname) { 
+    pub ?File open(&[char] fname) { 
         ..
         return File(fd);
     }
