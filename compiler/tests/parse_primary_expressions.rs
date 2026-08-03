@@ -1,5 +1,5 @@
-use mini_oof_compiler::datastructures::ir::ast::*;
-use mini_oof_compiler::passes::parser::grammer;
+use mini_oof::datastructures::ir::ast::*;
+use mini_oof::passes::parser::grammer;
 
 // --------------------------------------------------------
 // LITERALS
