@@ -29,7 +29,7 @@ pub fn run(configuration: Configuration) {
     }
 }
 
-fn apply_passes(ctx: &mut Context, passes: Vec<fn(&mut Context)>) -> Result<(), Vec<Diagnostic>>{    
+pub fn apply_passes(ctx: &mut Context, passes: Vec<fn(&mut Context)>) -> Result<(), Vec<Diagnostic>>{    
     for pass in passes {
         pass(ctx);
 
