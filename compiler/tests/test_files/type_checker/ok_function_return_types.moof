@@ -1,0 +1,7 @@
+void a() {}
+char b() {}
+bool c() {}
+int d() {}
+float e() {}
+
+int main() {}
