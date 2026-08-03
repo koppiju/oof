@@ -230,14 +230,6 @@ impl Context {
         return None;
     }
 
-    pub fn print_diagnostics(&self) {
-        for m in &self.modules {
-            for diagnostic in &m.diagnostics {
-                println!("{diagnostic}");
-            }
-        }
-    }
-
     pub fn count_errors(&self) -> usize {
         let mut n_errors = 0;
 
@@ -252,15 +244,14 @@ impl Context {
         return n_errors;
     }
 
-    pub fn apply_passes(&mut self, passes: Vec<fn(&mut Context) -> ()>) {
-        for pass in passes {
-            pass(self);
+    pub fn collect_diagnostics(&self) -> Vec<Diagnostic> {
+        let mut diagnostics = vec![];
 
-            if self.count_errors() > 0 {
-                self.print_diagnostics();
-                std::process::exit(1);
-            }
+        for m in &self.modules {
+            diagnostics.extend(m.diagnostics.clone());
         }
+
+        diagnostics
     }
 }
 // --------------------------------------------------------
