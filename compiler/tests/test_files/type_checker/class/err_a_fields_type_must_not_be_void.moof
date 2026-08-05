@@ -1,0 +1,5 @@
+class Foo ( void i )
+
+int main() {
+    return 0;
+}
