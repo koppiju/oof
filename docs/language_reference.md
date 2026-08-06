@@ -128,6 +128,7 @@ global_variable = datatype, identifier, "=", expression, ";";
 **Semantics**
 
 - the variables identifier must not already be in use by any other item within the same module
+- a variables type must never be `void`
 - global variables marked as [`pub`](#71-pub) can be used by importing modules
 - global variables must be initialized
 - global variables can only be initialized with constant expressions  
@@ -198,7 +199,7 @@ local_variable = ["mut"], datatype, identifier, "=", expression, ";";
     the [`mut`](#72-mut) modifier permits reassignment and in-place mutation.
 - the assigned expression must either match the variables type,   
     or must be [implicitly convertable](#621-implicit-conversions) to the variables type.
-- local variables must always be initialized.
+- a variables type must never be void.
 
 ## 4.2 `if`, `else`
 
