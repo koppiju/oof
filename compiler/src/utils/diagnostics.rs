@@ -41,6 +41,7 @@ pub enum TypeError {
     InvalidBinaryOperation {
         l_operand: (String, Location),
         r_operand: (String, Location),
+        operator: Location
     },
     InvalidUnaryOperation(String, Location, String),
     InvalidFunctionInvocationInvokingANonCallable(String, Location),
@@ -108,6 +109,11 @@ impl Diagnostic {
             DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidMemberAccess(_, _))) => {
                 true
             }
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidBinaryOperation {
+                l_operand: _,
+                r_operand: _,
+                operator: _
+            })) => true,
             _ => false,
         }
     }
@@ -215,16 +221,25 @@ impl Diagnostic {
             DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidBinaryOperation {
                 l_operand,
                 r_operand,
+                operator
             })) => {
                 let span_a = l_operand.1.lo..l_operand.1.hi;
                 let span_b = r_operand.1.lo..r_operand.1.hi;
+                let span_op = operator.lo.. operator.hi;
                 let color_a = Color::Fixed(3);
                 let color_b = Color::Fixed(3);
+                let color_op = Color::Fixed(1);
 
                 report = report.with_label(
                     Label::new((path.clone(), span_a))
                         .with_message(format!("lhs of type '{}'", l_operand.0.clone().fg(color_a)))
                         .with_color(color_a),
+                );
+
+                report = report.with_label(
+                    Label::new((path.clone(), span_op))
+                        .with_message(format!("invalid operation"))
+                        .with_color(color_op),
                 );
 
                 report.with_label(
