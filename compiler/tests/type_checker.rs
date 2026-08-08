@@ -133,7 +133,8 @@ mod item {
         // TODO: test: a value of super type class is affine
     }
 
-    mod variable {
+    mod global_variable {
+        use mini_oof::utils::diagnostics::ParserError;
         use super::*;
     
         #[test]
@@ -150,11 +151,11 @@ mod item {
         #[test]
         fn err_a_global_variable_must_never_be_mut() {
             // a global variable must never be mutable 
-            // => `mut int x = 3` currently produces a parser error..
+            // NOTE: this resolves to a parser error not a type error!
             if let Some(errors) = get_errors("item/variable/err_a_global_variable_must_never_be_mut.moof".into()) {
-                assert!(false, "TODO");
+                assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ParserError(ParserError::UnrecognizedToken))));
             } else {
-                assert!(false, "TODO");
+                assert!(false, "expected 1 error but got none");
             }
         }
 
@@ -166,4 +167,104 @@ mod item {
             };
         }
     }
+}
+
+mod statement {
+    use super::*;
+
+    mod local_variable {
+        use super::*;
+
+        #[test]
+        fn ok_a_local_variable_can_be_initialized_with_a_value_of_the_same_type() {
+            // a local variable can be initialized with a value of the same type
+            if let Some(errors) = get_errors("statement/local_variable/ok_a_local_variable_can_be_initialized_with_a_value_of_the_same_type.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };
+        }
+
+        #[test]
+        fn ok_a_mut_local_variable_can_be_reassigned() {
+            // a local variable can be initialized with a value of the same type
+            if let Some(errors) = get_errors("statement/local_variable/ok_a_mut_local_variable_can_be_reassigned.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };
+        }
+
+        #[test]
+        fn err_a_local_variable_cannot_be_reassigned_with_a_value_of_a_different_type() {
+            // a local variable cannot be reassigned with a value of a different type
+            if let Some(errors) = get_errors("statement/local_variable/err_a_local_variable_cannot_be_reassigned_with_a_value_of_a_different_type.moof".into()) {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidBinaryOperation{l_operand: _, r_operand: _, operator: _}))));
+            } else {
+                assert!(false, "expected 1 error but got none");
+            }
+        }
+
+        #[test]
+        fn err_a_local_variable_cannot_be_reassigned_if_it_is_not_mut() {
+            // a local variable cannot be reassigned if it is not mutable
+            if let Some(errors) = get_errors("statement/local_variable/err_a_local_variable_cannot_be_reassigned_if_it_is_not_mut.moof".into()) {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                // TODO: matches! 
+            } else {
+                assert!(false, "expected 1 error but got none");
+            }
+        }
+
+        #[test]
+        fn err_a_local_variable_cannot_be_of_type_void() {
+            // a local variable cannot be of type void
+            if let Some(errors) = get_errors("statement/local_variable/err_a_local_variable_cannot_be_of_type_void.moof".into()) {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::VariableTypeIsVoid))));
+            } else {
+                assert!(false, "expected 1 error but got none");
+            }
+        }
+    }
+
+    mod conditionals {
+        use super::*;
+
+        #[test]
+        fn ok_a_conditional_expression_must_be_of_type_bool() {
+            // a conditional expression must be of type bool
+            if let Some(errors) = get_errors("statement/conditional/ok_a_conditional_expression_must_be_of_type_bool.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };  
+        }
+
+        #[test]
+        fn err_a_conditional_expression_must_be_of_type_bool() {
+            // a conditional expression must be of type bool
+            if let Some(errors) = get_errors("statement/conditional/err_a_conditional_expression_must_be_of_type_bool.moof".into()) {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(&errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+            };  
+        }
+    }
+
+    mod loops {
+        use super::*;
+
+        #[test]
+        fn ok_a_loop_expression_must_be_of_type_bool() {
+            // a loop expression must be of type bool
+            if let Some(errors) = get_errors("statement/loop/ok_a_loop_expression_must_be_of_type_bool.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };  
+        }
+
+        #[test]
+        fn err_a_loop_expression_must_be_of_type_bool() {
+            // a loop expression must be of type bool
+            if let Some(errors) = get_errors("statement/loop/err_a_loop_expression_must_be_of_type_bool.moof".into()) {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(&errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+            };  
+        }
+    }
+
 }
