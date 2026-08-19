@@ -309,9 +309,12 @@ LocalVariableExpr: LocatedExpression = {
 // EXPRESSIONS
 // --------------------------------------------------------
 
-pub Expr: LocatedExpression = ConditionalExpr;
+pub Expr: LocatedExpression = {
+    IfExpr,
+    Assign,
+};
 
-ConditionalExpr: LocatedExpression = {
+IfExpr: LocatedExpression = {
     <lo:@L> "if" <condition:Expr> <then_branch:Block> <elifs:ConditionalElif*> <else_branch:("else" Block)?> <hi:@R> => {
         let mut conditional_branches = vec![
             Located::new(lo, then_branch.location.hi, Conditional {
@@ -328,7 +331,6 @@ ConditionalExpr: LocatedExpression = {
             }
         )
     },
-    Assign
 };
 
 ConditionalElif: Located<Conditional> = {
@@ -515,23 +517,48 @@ Primary: LocatedExpression = {
 };
 
 #[inline]
-BlockExprList: Vec<LocatedExpression> = {
-    <first:StatementExpr> <rest:(";" <StatementExpr>)*> => {
-        let mut exprs = Vec::with_capacity(1 + rest.len());
-        exprs.push(first);
-        for expr in rest {
-            exprs.push(expr);
+SemicolonStatement: LocatedExpression = {
+    LocalVariableExpr,
+    ReturnExpr,
+    Assign,
+};
+
+BlockExprList: (Vec<LocatedExpression>, bool) = {
+    <statement:SemicolonStatement> ";" <rest:BlockExprList?> => {
+        match rest {
+            Some((mut exprs, last_terminated)) => {
+                exprs.insert(0, statement);
+                (exprs, last_terminated)
+            }
+            None => (vec![statement], true),
         }
-        exprs
-    }
+    },
+    <statement:LoopExpr> <rest:BlockExprList?> => {
+        match rest {
+            Some((mut exprs, last_terminated)) => {
+                exprs.insert(0, statement);
+                (exprs, last_terminated)
+            }
+            None => (vec![statement], true),
+        }
+    },
+    <statement:IfExpr> <rest:BlockExprList> => {
+        let (mut exprs, last_terminated) = rest;
+        exprs.insert(0, statement);
+        (exprs, last_terminated)
+    },
+    <last:Expr> => {
+        (vec![last], false)
+    },
 };
 
 Block: LocatedExpression = {
     <lo:@L> "{" "}" <hi:@R> => {
         LocatedExpression::new_boxed(lo, hi, Expression::Block(vec![], false))
     },
-    <lo:@L> "{" <exprs:BlockExprList> <last_terminated:";"?> "}" <hi:@R> => {
-        LocatedExpression::new_boxed(lo, hi, Expression::Block(exprs, last_terminated.is_some()))
+    <lo:@L> "{" <body:BlockExprList> "}" <hi:@R> => {
+        let (exprs, last_terminated) = body;
+        LocatedExpression::new_boxed(lo, hi, Expression::Block(exprs, last_terminated))
     }
 };
 
