@@ -2,7 +2,7 @@ int main() {
     mut bool x = true;
     while x {
         x = false;
-    };
+    }
 
     return 0;
 }
