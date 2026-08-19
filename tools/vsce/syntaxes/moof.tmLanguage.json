@@ -3,6 +3,9 @@
 	"name": "mini-oof",
 	"patterns": [
 		{
+			"include": "#comments"
+		},
+		{
 			"include": "#keywords"
 		},
 		{
@@ -28,16 +31,29 @@
 		}
 	],
 	"repository": {
+		"comments": {
+			"patterns": [
+				{
+					"name": "comment.line.double-slash.moof",
+					"match": "//.*$"
+				},
+				{
+					"name": "comment.block.moof",
+					"begin": "/\\*",
+					"end": "\\*/"
+				}
+			]
+		},
 		"keywords": {
 			"patterns": [{
 				"name": "keyword.control.moof",
-				"match": "\\b(if|while|return|use|with)\\b"
+				"match": "\\b(if|while|return|with|unsafe)\\b"
 			}]
 		},
 		"keywords_other": {
 			"patterns": [{
 				"name": "keyword.other.moof",
-				"match": "\\b(struct|class|mut|as|false|true|none)\\b"
+				"match": "\\b(struct|class|mut|as|false|true|none|use|ext|impl)\\b"
 			}]
 		},
 		"modifiers": {
