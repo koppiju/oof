@@ -8,6 +8,7 @@
     3. [global variables](#34-global-variables)
     4. [global functions](#35-global-functions)
     5. [`extern`](#36-extern)
+    6. [`impl`](#37-impl)
 4. [Statements](#4-statements)
     1. [local variables](#41-local-variables)
     2. [`if`, `else`](#43-if-else)  
@@ -178,6 +179,83 @@ extern = "extern", "{", function, { function }, "}";
 - all functions declared within an extern block are called using the ["ccc" calling convention](https://llvm.org/docs/LangRef.html#calling-conventions)
 
 <br>
+
+## 3.6 `impl`
+
+**Syntax**
+
+```ebnf
+impl = "impl", identifier, "{", function, { function } "}";
+```
+
+**Semantics**
+
+- function ids prefixed with `.`, like
+    ```rs
+
+    struct Number ( int x )
+
+    impl Number {
+        int .get() {
+            return this.x ;
+        }
+    }
+
+    int main() {
+        Number n = Number(7);
+        int i = n.get();
+    }
+    ```
+
+    are named 'mutable methods', i.e. they give reading access and writing access to `this`
+
+- function ids prefixed with `mut.`, like
+    ```rs
+
+    struct Number ( int x )
+
+    impl Number {
+        void mut.increment() {
+            this.x = this.x + 1;
+        }
+    }
+
+    // ----------------------------
+
+    int main() {
+        Number n = Number(7);
+        n.increment(); // compiler error => n is immutable
+                       // but trying to call a mutating method
+    }
+
+    // ----------------------------
+
+    int main() {
+        mut Number n = Number(7); 
+        n.increment(); // ok, n is mutable
+    }
+    ```
+
+    are named 'immutable methods', i.e. they give reading access but not writing access to `this`,  
+    but can only be called on mutable variables.
+
+- function ids with no prefix are named 'static methods' and are bound to the type name.
+
+    ```rs
+
+    struct Number ( int x )
+
+    impl Number {
+        Number from_int(int i) {
+            return Number(i)
+        }
+    }
+
+    int main() {
+        Number n = Number::from_int(7);
+    }
+
+    ```
 
 # 4 Statements
 
@@ -524,18 +602,18 @@ In addition any value of super type [class](#33-class) is considered to be affin
 
 mini-oof implements a memory safety policy inspired by Rust’s ownership model, but with a different treatment of references.
 
-Rust classifies references (aliases) into two categories at compile time:
+Rust classifies reference uses into two categories at compile time:
 - statically provable sound
 - statically unsound
 
-In mini-oof, references are classified into three categories during compilation:
+In mini-oof, reference uses are classified into three categories during compilation:
 - statically provable sound
 - statically provable unsound
 - neither (i.e. neither statically provable sound nor statically provable unsound)
 
-If a reference falls into category 1, the compiler has proven that dereferencing it can never lead to a memory safety violation.
+If the use of a reference falls into category 1, the compiler has proven that dereferencing it can never lead to a memory safety violation.
 
-If a reference falls into category 2, the compiler has proven that a memory safety violation would occur.
+If a reference use falls into category 2, the compiler has proven that a memory safety violation would occur.
 In this case the program is rejected and a compile-time error is produced.
 
 References that fall into category 3 cannot be classified statically.
@@ -548,11 +626,12 @@ Two possible implementations for this runtime verification are considered:
     Instead, mini-oof assigns a single owner to each allocation.
     Non-owning references to the allocation are tracked using a reference counter.
     The following conditions are enforced at runtime:
-    - When the owner goes out of scope and is destroyed, the reference counter must be 0.
-        If the counter is greater than 0, a runtime error is produced.
+    - Creating an instrumented pointer sets the reference count to 1
+    - Borrowing from an instrumented pointer increments the reference count
+    - When the owner goes out of scope and is destroyed, the reference counter must be 1.
+        If the counter is greater than 1, a runtime error is produced.
     - When a non-owning reference goes out of scope, the reference counter is decremented.
         If this operation causes the counter to reach 0 while the owner still exists, a runtime error is produced.
-
 
 - ### Option 2 – CHERI capabilities
 
@@ -571,8 +650,8 @@ Two possible implementations for this runtime verification are considered:
     - When the owner deallocates the object, the validity tag is cleared.
     - If a non-owning reference attempts to dereference the object after the owner has been destroyed, the invalid capability triggers a hardware exception.
 
-    This approach may eliminate the runtime overhead required by option 1.
-
+    This approach eliminates the runtime overhead required by option 1 but requires
+    an additional CHERI backend + Hardware / Emulator, i.e. can only be used in a specific environment.
 
 ## 8.3 object lifecycle
 
@@ -589,7 +668,7 @@ Two possible implementations for this runtime verification are considered:
     However the defining module can itself provide utility functions that provide a file, e.g.:
 
     ```rust
-    pub ?File create(&[char] fname) { 
+    pub ?File create([]char fname) { 
         .. 
         return File(fd);
     }
@@ -598,7 +677,7 @@ Two possible implementations for this runtime verification are considered:
     or 
 
     ```rust
-    pub ?File open(&[char] fname) { 
+    pub ?File open([]char fname) { 
         ..
         return File(fd);
     }
@@ -640,15 +719,21 @@ Two possible implementations for this runtime verification are considered:
 
 - ### object destruction
 
-    Destructors are restricted to affine types and can be defined using the `with drop`
-    syntax after a [class definition](#33-class), e.g.:
+    - Destructors are restricted to affine types and can be defined within an impl block:
 
-    ```cpp
-    class File ( int fd )
-    with drop (File self) {
-        ... // close self.fd in here
-    }
-    ```
+        ```cpp
+        class File ( int fd )
+        
+        impl File {
+            void drop(File f) {
+                ..
+            }
+        }
+        ```
 
-    the attached drop function is then called automatically when the corresponding 
-    objects lifetime ends.
+        the defined drop function is then called automatically when the corresponding 
+        objects lifetime ends.
+
+    - drop must always have the return type void
+    - when implementing drop for type `T`, `drop` must take a single argument of type `T`
+    - borrowing variables of a scope (i.e. variables either of type `[]T` or of type `&T`) are always destroyed before owning variables
