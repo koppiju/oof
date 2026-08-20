@@ -268,3 +268,112 @@ mod statement {
     }
 
 }
+
+mod expression {
+    use super::*;
+
+    mod literals {
+        use super::*;
+
+        #[test]
+        fn ok_bool_lit_can_be_assigned_to_vars_of_types_bool_char_int_float() {
+            if let Some(errors) = get_errors("expression/literal/ok_bool_lit_can_be_assigned_to_vars_of_types_bool_char_int_float.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };   
+        }
+
+        #[test]
+        fn ok_char_lit_can_be_assigned_to_vars_of_type_char_int_float() {
+            if let Some(errors) = get_errors("expression/literal/ok_char_lit_can_be_assigned_to_vars_of_type_char_int_float.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };  
+        }
+
+        #[test]
+        fn err_char_lit_can_not_be_assigned_to_vars_of_type_float() {
+            if let Some(errors) = get_errors("expression/literal/err_char_lit_can_not_be_assigned_to_vars_of_type_float.moof".into()) {
+                assert!(errors.len() == 1, "expected 3 error but got: {:?}", errors);
+                assert!(matches!(&errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+            };  
+        }
+
+        // TODO: add escape char tests!
+
+        #[test]
+        fn ok_int_lit_can_be_assigned_to_vars_of_types_int_float() {
+            if let Some(errors) = get_errors("expression/literal/ok_int_lit_can_be_assigned_to_vars_of_types_int_float.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };  
+        }
+
+        #[test]
+        fn err_int_lit_can_not_be_assigned_to_vars_of_types_bool_char() {
+            if let Some(errors) = get_errors("expression/literal/err_int_lit_can_not_be_assigned_to_vars_of_types_bool_char.moof".into()) {
+                assert!(errors.len() == 2, "expected 2 error but got: {:?}", errors);
+                assert!(matches!(&errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+                assert!(matches!(&errors[1].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+            };  
+        }
+
+        #[test]
+        fn ok_float_lit_can_be_assigned_to_vars_of_types_float() {
+            if let Some(errors) = get_errors("expression/literal/ok_float_lit_can_be_assigned_to_vars_of_types_float.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };  
+        }
+
+        #[test]
+        fn err_float_lit_can_not_be_assigned_to_vars_of_types_bool_char_int() {
+            if let Some(errors) = get_errors("expression/literal/err_float_lit_can_not_be_assigned_to_vars_of_types_bool_char_int.moof".into()) {
+                assert!(errors.len() == 3, "expected 2 error but got: {:?}", errors);
+                assert!(matches!(&errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+                assert!(matches!(&errors[1].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+                assert!(matches!(&errors[2].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+            };  
+        }
+    }
+
+    mod identifier {
+        use super::*;
+
+        #[test]
+        fn ok_identifier_evaluates_to_its_definition_type() {
+            if let Some(errors) = get_errors("expression/identifier/ok_identifier_evaluates_to_its_definition_type.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            }; 
+        }
+    }
+
+    mod lists {
+        use super::*;
+
+        #[test]
+        fn ok_arrays_can_be_constructed_from_list() {
+            if let Some(errors) = get_errors("expression/lists/ok_arrays_can_be_constructed_from_list.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            }; 
+        }
+
+        #[test]
+        fn ok_arrays_can_be_constructed_from_list_initializer() {
+            if let Some(errors) = get_errors("expression/lists/ok_arrays_can_be_constructed_from_list_initializer.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            }; 
+        }
+
+
+        #[test]
+        fn ok_vectors_can_be_constructed_from_list() {
+            if let Some(errors) = get_errors("expression/lists/ok_vectors_can_be_constructed_from_list.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            }; 
+        }
+
+        #[test]
+        fn ok_vectors_can_be_constructed_from_list_initializer() {
+            if let Some(errors) = get_errors("expression/lists/ok_vectors_can_be_constructed_from_list_initializer.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            }; 
+        }
+    }
+}

@@ -1,0 +1,5 @@
+int main() {
+    bool b = 3;
+    char c = 4;
+    return 0;
+}

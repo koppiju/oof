@@ -1,0 +1,6 @@
+int main() {
+    char c = 'c';
+    int i = 'i';
+    float f = 'f';
+    return 0;
+}

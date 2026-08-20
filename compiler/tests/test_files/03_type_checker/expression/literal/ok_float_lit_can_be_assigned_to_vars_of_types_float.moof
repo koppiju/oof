@@ -1,0 +1,4 @@
+int main() {
+    float f = 6.32;
+    return 0;
+}
