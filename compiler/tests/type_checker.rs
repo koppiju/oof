@@ -376,4 +376,31 @@ mod expression {
             }; 
         }
     }
+
+    mod blocks {
+        use super::*;
+
+        #[test]
+        fn ok_a_block_evaluates_to_its_last_value_if_not_semicolon_terminated() {
+            if let Some(errors) = get_errors("expression/blocks/ok_a_block_evaluates_to_its_last_value_if_not_semicolon_terminated.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            }; 
+        }
+
+        #[test]
+        fn err_a_block_evaluates_to_its_last_value_if_not_semicolon_terminated() {
+            if let Some(errors) = get_errors("expression/blocks/err_a_block_evaluates_to_its_last_value_if_not_semicolon_terminated.moof".into()) {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(&errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+            };  
+        }
+
+        #[test]
+        fn err_a_block_evaluates_to_void_if_its_last_expr_is_semicolon_terminated() {
+            if let Some(errors) = get_errors("expression/blocks/err_a_block_evaluates_to_void_if_its_last_expr_is_semicolon_terminated.moof".into()) {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(&errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { expected, actual }))));
+            };  
+        }
+    }
 }
