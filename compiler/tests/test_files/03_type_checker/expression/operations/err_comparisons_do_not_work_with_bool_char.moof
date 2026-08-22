@@ -1,0 +1,11 @@
+int main() {
+    bool ab = true > false;
+    bool bb = false < true;
+    bool cb = false >= true;
+    bool db = true <= false;
+
+    bool ac = 'a' > 'b';
+    bool bc = 'c' < 'a';
+    bool cc = 'k' >= 'r';
+    bool dc = 'f' <= 'f';
+}

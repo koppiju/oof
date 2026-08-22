@@ -718,25 +718,7 @@ fn type_of_binary(
             let binding = ctx.name_resolution_data.node_bindings[&expr.node_id].clone();
             type_of_binding(ctx, &binding)
         }
-        Operator::Multiply | Operator::Divide => {
-            let Some((l_op_ty, r_op_ty)) = operand_types(ctx, l_operand, r_operand, parent_scope)
-            else {
-                return err_ty;
-            };
-
-            if l_op_ty.0 == resolver::INT_TY_ID && r_op_ty.0 == resolver::INT_TY_ID {
-                TypeId(resolver::INT_TY_ID)
-            } else if l_op_ty.0 == resolver::FLOAT_TY_ID && r_op_ty.0 == resolver::FLOAT_TY_ID {
-                TypeId(resolver::FLOAT_TY_ID)
-            } else if (l_op_ty.0 == resolver::FLOAT_TY_ID || l_op_ty.0 == resolver::INT_TY_ID)
-                && (r_op_ty.0 == resolver::INT_TY_ID || r_op_ty.0 == resolver::FLOAT_TY_ID)
-            {
-                TypeId(resolver::FLOAT_TY_ID)
-            } else {
-                err_ty
-            }
-        }
-        Operator::Add | Operator::Subtract => {
+        Operator::Add | Operator::Subtract | Operator::Multiply | Operator::Divide => {
             let Some((l_op_ty, r_op_ty)) = operand_types(ctx, l_operand, r_operand, parent_scope)
             else {
                 return err_ty;

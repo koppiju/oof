@@ -1,0 +1,11 @@
+int main() {
+    bool ab = true + false;
+    bool bb = false - true;
+    bool cb = false * true;
+    bool db = true / false;
+
+    char ac = 'a' + 'b';
+    char bc = 'c' - 'a';
+    char cc = 'k' * 'r';
+    char dc = 'f' / 'f';
+}

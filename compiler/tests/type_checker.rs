@@ -403,4 +403,36 @@ mod expression {
             };  
         }
     }
+
+    mod operations {
+        use super::*;
+
+        #[test]
+        fn ok_add_sub_mul_div_work_with_numbers() {
+            if let Some(errors) = get_errors("expression/operations/ok_add_sub_mul_div_work_with_numbers.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            }; 
+        }
+
+        #[test]
+        fn err_add_sub_mul_div_do_not_work_with_bool_char() {
+            if let Some(errors) = get_errors("expression/operations/err_add_sub_mul_div_do_not_work_with_bool_char.moof".into()) {
+                assert!(errors.len() == 16, "expected 16 errors but got: {:?}", errors.len());
+            };  
+        }
+
+        #[test]
+        fn ok_comparison_works_with_numbers() {
+            if let Some(errors) = get_errors("expression/operations/ok_comparison_works_with_numbers.moof".into()) {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            }; 
+        }
+
+        #[test]
+        fn err_comparisons_do_not_work_with_bool_char() {
+            if let Some(errors) = get_errors("expression/operations/err_comparisons_do_not_work_with_bool_char.moof".into()) {
+                assert!(errors.len() == 16, "expected 16 errors but got: {:?}", errors.len());
+            };
+        }
+    }
 }
