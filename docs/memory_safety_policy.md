@@ -5,12 +5,13 @@
     2. [Runtime Verification](#runtime-verification)
         1. [Owner-based reference counting](#option-1--owner-based-reference-counting)
         2. [CHERI capabilities](#option-2--cheri-capabilities)
-    3. [Examples]()
-2. [Place Analysis]()
-    1. [Datastructures]()  
-        1. [Place Tree]()  
-        2. [OIR]()
-    2. [Analysis]()
+    3. [Examples](#examples)
+2. [Place Analysis](#place-analysis)
+    1. [Datastructures](#datastructures)  
+        1. [Place Tree](#place-tree)
+        2. [Loan](#loans)
+        3. [OIR](#oir)
+    2. [Analysis](#analysis)
 
 <br>
 
@@ -151,7 +152,7 @@ but rusts static borrow checker rejects:
 
 # Place Analysis
 
-Now that you have got a general understanding of what hybrid borow checking is, 
+Now that you have got a general understanding of what hybrid borrow checking is, 
 let's dive into a more detailed description of how hybrid borrow checking is implemented.
 
 ## Datastructures
@@ -161,10 +162,10 @@ the analysis is performed on.
 
 ### Place Tree
 
-A place tree represents all places (= memory locations) that exist around a function.  
+A place tree represents all places (= staticly known memory locations) that exist around a function.  
 This means it does not only represent all places that exist within a function itself (like root.intern.a, root.intern.x, root.intern.r.0 .. root.intern.r.3  in the example below),
-but also surrounding places like `this`, or the places references passed as arguments
-refer to (like extern.*a in the example below). 
+but also surrounding places like the one `this` borrows from, or the places references passed as arguments
+borrow from (like root.extern.*a in the example below). 
 
 the place tree of the following program:
 
@@ -194,6 +195,74 @@ looks like this:
     └── extern
         └── *a
 ```
+
+Place trees also contain call results, i.e. the following programs place tree
+
+```rs
+int foo(&int x) {
+    return 0;
+}
+
+int main() {
+    int arg = 0;
+    int result = foo(&arg);
+    return 0;
+}
+```
+looks like this:
+
+```
+.
+└── root
+    ├── intern
+    │   ├── $return
+    │   ├── arg
+    │   ├── result
+    │   └── $call_0
+    │       └── return
+    └── extern
+```
+
+where `$call_0` refers to the call to `foo`.
+Each place is then defined as 
+
+```rs
+struct Place {
+    name: String,
+    ty: TypeId,
+    lifetime: Lifetime,
+    available: bool,
+    children: Vec<PlaceId>,
+    parent: Option<PlaceId>,
+    is_mut: bool,
+}
+```
+
+### Loans
+
+A loan is defined as
+
+```rs
+struct Loan {
+    mutable: bool,
+    from: PlaceId,
+    to: PlaceId,
+    lifetime: Lifetime,
+}
+```
+
+When borrowing from one place to another, like so:
+
+```cpp
+int main() {
+    int x = 0;
+    &int y = &x;
+    return 0;
+}
+```
+
+a loan `{ mutable: false, from: root.intern.x, to: root.intern.y, lifetime: <lifetime> }` is created. The loans lifetime implies from which program point to which program point the borrow is life. 
+
 
 ### OIR
 
@@ -239,3 +308,15 @@ main() {
   return
 }
 ```
+
+## Analysis
+
+The analysis pass walks through the [oir](#oir) and and checks for obligation violations. It focuses on 4 core obligations in particular:
+
+- lifetime
+- bounds
+- available (initialized / expired)
+- permission
+
+TODO: joins
+TODO: explain each obligation and when it's violated.
