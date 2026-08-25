@@ -9,12 +9,16 @@ use crate::datastructures::place_tree::place::{PlacePath, Projection};
 use crate::passes::resolver::VOID_TY_ID;
 
 #[derive(Clone)]
-enum AbstractProvenance {
+enum PlaceProvenance {
     Origins(Vec<ArgumentOrigin>),
     Unknown,
 }
 
-type ProvenanceState = HashMap<PlacePath, AbstractProvenance>;
+type ProvenanceState = HashMap<PlacePath, PlaceProvenance>;
+
+// --------------------------------------------------------
+// FUNCTION SUMMARIES
+// --------------------------------------------------------
 
 pub fn summarize_return(
     return_type: TypeId,
@@ -24,7 +28,7 @@ pub fn summarize_return(
     control_flow_graph: &[ControlFlowPrimitive],
     ctx: &Context,
 ) -> FunctionSummary {
-    summarize(
+    summarize_return_from_oir(
         return_type,
         return_place,
         parameter_places,
@@ -40,7 +44,7 @@ fn summarize_function(function: &FunctionOir, types: &[Ty]) -> FunctionSummary {
         .iter()
         .map(|place| function.place_tree.place(place.base).ty)
         .collect::<Vec<_>>();
-    summarize(
+    summarize_return_from_oir(
         function.return_type,
         function.return_place.as_ref(),
         &function.parameter_places,
@@ -50,7 +54,7 @@ fn summarize_function(function: &FunctionOir, types: &[Ty]) -> FunctionSummary {
     )
 }
 
-fn summarize(
+fn summarize_return_from_oir(
     return_type: TypeId,
     return_place: Option<&PlacePath>,
     parameter_places: &[PlacePath],
@@ -88,7 +92,7 @@ fn summarize(
         .map(|(place, argument)| {
             (
                 place.clone(),
-                AbstractProvenance::Origins(vec![ArgumentOrigin {
+                PlaceProvenance::Origins(vec![ArgumentOrigin {
                     argument: *argument,
                     projections: vec![],
                 }]),
@@ -97,7 +101,7 @@ fn summarize(
         .collect::<ProvenanceState>();
 
     let mut return_states = vec![];
-    analyze_primitives(
+    analyze_control_flow(
         control_flow_graph,
         vec![state],
         &reference_parameters,
@@ -108,7 +112,7 @@ fn summarize(
     let mut has_unknown_origin = return_states.is_empty();
     for state in return_states {
         match state.get(return_place) {
-            Some(AbstractProvenance::Origins(origins)) if !origins.is_empty() => {
+            Some(PlaceProvenance::Origins(origins)) if !origins.is_empty() => {
                 for origin in origins {
                     if !possible_origins.contains(origin) {
                         possible_origins.push(origin.clone());
@@ -133,7 +137,11 @@ fn summarize(
     }
 }
 
-fn analyze_primitives(
+// --------------------------------------------------------
+// RETURN PROVENANCE ANALYSIS
+// --------------------------------------------------------
+
+fn analyze_control_flow(
     primitives: &[ControlFlowPrimitive],
     mut states: Vec<ProvenanceState>,
     reference_parameters: &[(PlacePath, usize)],
@@ -143,7 +151,7 @@ fn analyze_primitives(
         let mut next_states = vec![];
 
         for state in states {
-            next_states.extend(analyze_primitive(
+            next_states.extend(analyze_control_flow_primitive(
                 primitive,
                 state,
                 reference_parameters,
@@ -159,7 +167,7 @@ fn analyze_primitives(
     states
 }
 
-fn analyze_primitive(
+fn analyze_control_flow_primitive(
     primitive: &ControlFlowPrimitive,
     mut state: ProvenanceState,
     reference_parameters: &[(PlacePath, usize)],
@@ -168,7 +176,7 @@ fn analyze_primitive(
     match primitive {
         ControlFlowPrimitive::Loop { body } => {
             let mut states = vec![state.clone()];
-            states.extend(analyze_primitives(
+            states.extend(analyze_control_flow(
                 std::slice::from_ref(body.as_ref()),
                 vec![state],
                 reference_parameters,
@@ -179,7 +187,7 @@ fn analyze_primitive(
         ControlFlowPrimitive::Condition { branches } => branches
             .iter()
             .flat_map(|branch| {
-                analyze_primitives(
+                analyze_control_flow(
                     std::slice::from_ref(branch),
                     vec![state.clone()],
                     reference_parameters,
@@ -188,7 +196,7 @@ fn analyze_primitive(
             })
             .collect(),
         ControlFlowPrimitive::Block { facts } => {
-            analyze_primitives(facts, vec![state], reference_parameters, return_states)
+            analyze_control_flow(facts, vec![state], reference_parameters, return_states)
         }
         ControlFlowPrimitive::Call { result, .. } => {
             if let Some(result) = result {
@@ -197,7 +205,7 @@ fn analyze_primitive(
                         possible_origins, ..
                     } => origins_from_places(possible_origins, &state, reference_parameters),
                     CallResultEffect::UnknownBorrow { .. } | CallResultEffect::Unresolved => {
-                        AbstractProvenance::Unknown
+                        PlaceProvenance::Unknown
                     }
                     CallResultEffect::Owned => return vec![state],
                 };
@@ -228,7 +236,7 @@ fn analyze_primitive(
                     if !(reference_parameters
                         .iter()
                         .any(|(parameter, _)| parameter == to)
-                        && matches!(provenance, AbstractProvenance::Unknown))
+                        && matches!(provenance, PlaceProvenance::Unknown))
                     {
                         state.insert(to.clone(), provenance);
                     }
@@ -244,11 +252,11 @@ fn provenance_from_path(
     path: &PlacePath,
     state: &ProvenanceState,
     reference_parameters: &[(PlacePath, usize)],
-) -> AbstractProvenance {
+) -> PlaceProvenance {
     state.get(path).cloned().unwrap_or_else(|| {
         origins_from_parameter_projection(path, reference_parameters)
-            .map(|origin| AbstractProvenance::Origins(vec![origin]))
-            .unwrap_or(AbstractProvenance::Unknown)
+            .map(|origin| PlaceProvenance::Origins(vec![origin]))
+            .unwrap_or(PlaceProvenance::Unknown)
     })
 }
 
@@ -256,9 +264,9 @@ fn provenance_from_borrow(
     path: &PlacePath,
     state: &ProvenanceState,
     reference_parameters: &[(PlacePath, usize)],
-) -> AbstractProvenance {
+) -> PlaceProvenance {
     origins_from_parameter_projection(path, reference_parameters)
-        .map(|origin| AbstractProvenance::Origins(vec![origin]))
+        .map(|origin| PlaceProvenance::Origins(vec![origin]))
         .unwrap_or_else(|| provenance_from_path(path, state, reference_parameters))
 }
 
@@ -289,13 +297,13 @@ fn origins_from_places(
     places: &[PlacePath],
     state: &ProvenanceState,
     reference_parameters: &[(PlacePath, usize)],
-) -> AbstractProvenance {
+) -> PlaceProvenance {
     let mut origins = vec![];
     for place in places {
-        let AbstractProvenance::Origins(place_origins) =
+        let PlaceProvenance::Origins(place_origins) =
             provenance_from_path(place, state, reference_parameters)
         else {
-            return AbstractProvenance::Unknown;
+            return PlaceProvenance::Unknown;
         };
         for origin in place_origins {
             if !origins.contains(&origin) {
@@ -303,8 +311,12 @@ fn origins_from_places(
             }
         }
     }
-    AbstractProvenance::Origins(origins)
+    PlaceProvenance::Origins(origins)
 }
+
+// --------------------------------------------------------
+// CALL RESULTS
+// --------------------------------------------------------
 
 pub fn resolve_call_results(ctx: &mut Context) {
     let function_count = ctx
@@ -319,7 +331,7 @@ pub fn resolve_call_results(ctx: &mut Context) {
 
     for _ in 0..=function_count {
         let summaries = collect_summaries(ctx);
-        resolve_all_calls(ctx, &summaries);
+        resolve_calls_in_functions(ctx, &summaries);
 
         let mut changed = false;
         for module in &mut ctx.modules {
@@ -338,7 +350,7 @@ pub fn resolve_call_results(ctx: &mut Context) {
     }
 
     let summaries = collect_summaries(ctx);
-    resolve_all_calls(ctx, &summaries);
+    resolve_calls_in_functions(ctx, &summaries);
 }
 
 fn collect_summaries(ctx: &Context) -> HashMap<SymbolId, FunctionSummary> {
@@ -353,14 +365,14 @@ fn collect_summaries(ctx: &Context) -> HashMap<SymbolId, FunctionSummary> {
         .collect()
 }
 
-fn resolve_all_calls(ctx: &mut Context, summaries: &HashMap<SymbolId, FunctionSummary>) {
+fn resolve_calls_in_functions(ctx: &mut Context, summaries: &HashMap<SymbolId, FunctionSummary>) {
     for module in &mut ctx.modules {
         let ModuleState::AstAndOir(_, oir) = &mut module.state else {
             continue;
         };
 
         for function in &mut oir.functions {
-            resolve_primitives(
+            resolve_calls(
                 &mut function.control_flow_graph,
                 summaries,
                 &mut HashMap::new(),
@@ -369,24 +381,22 @@ fn resolve_all_calls(ctx: &mut Context, summaries: &HashMap<SymbolId, FunctionSu
     }
 }
 
-fn resolve_primitives(
+fn resolve_calls(
     primitives: &mut [ControlFlowPrimitive],
     summaries: &HashMap<SymbolId, FunctionSummary>,
     known_results: &mut HashMap<PlacePath, CallResultEffect>,
 ) {
     for primitive in primitives {
         match primitive {
-            ControlFlowPrimitive::Loop { body } => resolve_primitives(
+            ControlFlowPrimitive::Loop { body } => resolve_calls(
                 std::slice::from_mut(body.as_mut()),
                 summaries,
                 known_results,
             ),
             ControlFlowPrimitive::Condition { branches } => {
-                resolve_primitives(branches, summaries, known_results)
+                resolve_calls(branches, summaries, known_results)
             }
-            ControlFlowPrimitive::Block { facts } => {
-                resolve_primitives(facts, summaries, known_results)
-            }
+            ControlFlowPrimitive::Block { facts } => resolve_calls(facts, summaries, known_results),
             ControlFlowPrimitive::Call {
                 callee,
                 arguments,
