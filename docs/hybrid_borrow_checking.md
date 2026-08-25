@@ -224,7 +224,7 @@ looks like this:
 ```
 
 where `$call_0` refers to the call to `foo`.
-Each place is then defined as 
+Each (leaf) place is then defined as 
 
 ```rs
 struct Place {
@@ -261,7 +261,7 @@ int main() {
 }
 ```
 
-a loan `{ mutable: false, from: root.intern.x, to: root.intern.y, lifetime: <lifetime> }` is created. The loans lifetime implies from which program point to which program point the borrow is life. 
+a loan `{ mutable: false, from: root.intern.x, to: root.intern.y, lifetime: <lifetime> }` is created.
 
 
 ### OIR
@@ -313,10 +313,31 @@ main() {
 
 The analysis pass walks through the [oir](#oir) and and checks for obligation violations. It focuses on 4 core obligations in particular:
 
-- lifetime
-- bounds
-- available (initialized / expired)
-- permission
+- lifetime: a reference must not outlive its owner
+- bounds: an index must point inside its collection
+- available: a place must be initialized and not moved
+- permission: a place must not be written to or moved while borrowed
 
-TODO: joins
-TODO: explain each obligation and when it's violated.
+### Joins
+
+Each branch is analysed with its own place tree state. When branches join, the
+following facts are combined for every place:
+
+- availability (initialized or moved)
+- active loans from the place
+- the loan a reference points to
+
+Equal facts stay definite. A loan that is active on every branch stays active.  
+A loan that is absent on every branch stays absent. Otherwise it is maybe active.  
+If a reference borrows from `a` in one branch and `b` in another, it points to
+both of the two corresponding loans after the join.
+
+Each following operation is checked against every possible joined state:
+
+- sound in every state: no runtime check
+- unsound in every state: compile-time error
+- sound in some states and unsound in others: runtime verification
+
+For example, moving from `x` in only one branch makes a later use (e.g. borrow, read, write,..) of
+`x` require runtime verification. Moving from `x` in every branch makes that
+borrow a compile-time error.
