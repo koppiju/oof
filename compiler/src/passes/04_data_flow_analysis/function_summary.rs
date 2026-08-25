@@ -39,11 +39,11 @@ pub fn summarize_return(
 }
 
 fn summarize_function(function: &FunctionOir, types: &[Ty]) -> FunctionSummary {
-    let parameter_types = function
-        .parameter_places
-        .iter()
-        .map(|place| function.place_tree.place(place.base).ty)
-        .collect::<Vec<_>>();
+    let mut parameter_types: Vec<TypeId> = Vec::new();
+    for place in &function.parameter_places {
+        parameter_types.push(function.place_tree.place(place.base).ty);
+    }
+
     summarize_return_from_oir(
         function.return_type,
         function.return_place.as_ref(),
@@ -62,12 +62,14 @@ fn summarize_return_from_oir(
     control_flow_graph: &[ControlFlowPrimitive],
     types: &[Ty],
 ) -> FunctionSummary {
+    // void functions do not have a return provenance
     if return_type.0 == VOID_TY_ID {
         return FunctionSummary {
             return_provenance: None,
         };
     }
 
+    // values which are not references are owned by the caller
     if !matches!(types[return_type.0], Ty::Reference(_)) {
         return FunctionSummary {
             return_provenance: Some(ReturnProvenance::Owned),
@@ -75,40 +77,41 @@ fn summarize_return_from_oir(
     }
 
     let Some(return_place) = return_place else {
-        return unknown_borrow_summary();
+        return FunctionSummary {
+            return_provenance: Some(ReturnProvenance::UnknownBorrow { is_mut: false }),
+        };
     };
 
-    let reference_parameters = parameter_places
-        .iter()
-        .zip(parameter_types)
-        .enumerate()
-        .filter_map(|(index, (place, ty))| {
-            matches!(types[ty.0], Ty::Reference(_)).then_some((place.clone(), index))
-        })
-        .collect::<Vec<_>>();
+    // find all reference parameters
+    let mut reference_parameters: Vec<(PlacePath, usize)> = Vec::new();
+    for (param_i, (place, ty)) in parameter_places.iter().zip(parameter_types).enumerate() {
+        if matches!(types[ty.0], Ty::Reference(_)) {
+            reference_parameters.push((place.clone(), param_i));
+        }
+    }
 
-    let state = reference_parameters
-        .iter()
-        .map(|(place, argument)| {
-            (
-                place.clone(),
-                PlaceProvenance::Origins(vec![ArgumentOrigin {
-                    argument: *argument,
-                    projections: vec![],
-                }]),
-            )
-        })
-        .collect::<ProvenanceState>();
+    // each reference parameter initially points to its corresponding argument
+    let mut initial_state = ProvenanceState::new();
+    for (place, param_i) in &reference_parameters {
+        initial_state.insert(
+            place.clone(),
+            PlaceProvenance::Origins(vec![ArgumentOrigin {
+                argument: *param_i,
+                projections: Vec::new(),
+            }]),
+        );
+    }
 
-    let mut return_states = vec![];
+    // follow all paths through the function and collect the states at each return
+    let mut return_states: Vec<ProvenanceState> = Vec::new();
     analyze_control_flow(
         control_flow_graph,
-        vec![state],
+        vec![initial_state],
         &reference_parameters,
         &mut return_states,
     );
 
-    let mut possible_origins = vec![];
+    let mut possible_origins: Vec<ArgumentOrigin> = Vec::new();
     let mut has_unknown_origin = return_states.is_empty();
     for state in return_states {
         match state.get(return_place) {
@@ -467,11 +470,5 @@ fn instantiate_return_effect(
                 }
             }
         }
-    }
-}
-
-fn unknown_borrow_summary() -> FunctionSummary {
-    FunctionSummary {
-        return_provenance: Some(ReturnProvenance::UnknownBorrow { is_mut: false }),
     }
 }
