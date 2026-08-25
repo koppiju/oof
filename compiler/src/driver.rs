@@ -6,12 +6,15 @@ use crate::utils::diagnostics::{self, Diagnostic};
 pub fn run(configuration: Configuration) {
     let mut ctx = Context::new(configuration);
 
-    if let Err(diagnostics) = apply_passes(&mut ctx, vec![
-        parser::parse_module_tree,
-        resolver::build_context,
-        type_checker::check,
-        data_flow_analysis::analyse,
-    ]) {
+    if let Err(diagnostics) = apply_passes(
+        &mut ctx,
+        vec![
+            parser::parse_module_tree,
+            resolver::build_context,
+            type_checker::check,
+            data_flow_analysis::analyse,
+        ],
+    ) {
         print_diagnostics(diagnostics);
         return;
     }
@@ -29,12 +32,15 @@ pub fn run(configuration: Configuration) {
     }
 }
 
-pub fn apply_passes(ctx: &mut Context, passes: Vec<fn(&mut Context)>) -> Result<(), Vec<Diagnostic>>{    
+pub fn apply_passes(
+    ctx: &mut Context,
+    passes: Vec<fn(&mut Context)>,
+) -> Result<(), Vec<Diagnostic>> {
     for pass in passes {
         pass(ctx);
 
         if ctx.count_errors() > 0 {
-            return Err(ctx.collect_diagnostics())
+            return Err(ctx.collect_diagnostics());
         }
     }
 

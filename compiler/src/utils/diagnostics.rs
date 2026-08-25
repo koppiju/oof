@@ -41,7 +41,7 @@ pub enum TypeError {
     InvalidBinaryOperation {
         l_operand: (String, Location),
         r_operand: (String, Location),
-        operator: Location
+        operator: Location,
     },
     InvalidUnaryOperation(String, Location, String),
     InvalidFunctionInvocationInvokingANonCallable(String, Location),
@@ -112,7 +112,7 @@ impl Diagnostic {
             DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidBinaryOperation {
                 l_operand: _,
                 r_operand: _,
-                operator: _
+                operator: _,
             })) => true,
             _ => false,
         }
@@ -221,11 +221,11 @@ impl Diagnostic {
             DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidBinaryOperation {
                 l_operand,
                 r_operand,
-                operator
+                operator,
             })) => {
                 let span_a = l_operand.1.lo..l_operand.1.hi;
                 let span_b = r_operand.1.lo..r_operand.1.hi;
-                let span_op = operator.lo.. operator.hi;
+                let span_op = operator.lo..operator.hi;
                 let color_a = Color::Fixed(3);
                 let color_b = Color::Fixed(3);
                 let color_op = Color::Fixed(1);

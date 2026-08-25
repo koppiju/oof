@@ -826,7 +826,7 @@ fn type_of_binary(
                     TypeError::InvalidBinaryOperation {
                         l_operand: (l_ty, l_operand.location),
                         r_operand: (r_ty, r_operand.location),
-                        operator: operator.location.clone()
+                        operator: operator.location.clone(),
                     },
                 )),
             });
