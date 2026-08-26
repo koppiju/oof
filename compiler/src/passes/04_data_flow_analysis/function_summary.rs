@@ -151,7 +151,7 @@ fn analyze_control_flow(
     return_states: &mut Vec<ProvenanceState>,
 ) -> Vec<ProvenanceState> {
     for primitive in primitives {
-        let mut next_states = vec![];
+        let mut next_states: Vec<ProvenanceState> = Vec::new();
 
         for state in states {
             next_states.extend(analyze_control_flow_primitive(
@@ -167,6 +167,7 @@ fn analyze_control_flow(
             break;
         }
     }
+
     states
 }
 
@@ -187,17 +188,19 @@ fn analyze_control_flow_primitive(
             ));
             states
         }
-        ControlFlowPrimitive::Condition { branches } => branches
-            .iter()
-            .flat_map(|branch| {
-                analyze_control_flow(
+        ControlFlowPrimitive::Condition { branches } => {
+            let mut branch_states: Vec<ProvenanceState> = Vec::new();
+            for branch in branches {
+                branch_states.extend(analyze_control_flow(
                     std::slice::from_ref(branch),
                     vec![state.clone()],
                     reference_parameters,
                     return_states,
-                )
-            })
-            .collect(),
+                ));
+            }
+
+            branch_states
+        }
         ControlFlowPrimitive::Block { facts } => {
             analyze_control_flow(facts, vec![state], reference_parameters, return_states)
         }
@@ -206,7 +209,7 @@ fn analyze_control_flow_primitive(
                 let provenance = match &result.effect {
                     CallResultEffect::Borrowed {
                         possible_origins, ..
-                    } => origins_from_places(possible_origins, &state, reference_parameters),
+                    } => provenance_from_places(possible_origins, &state, reference_parameters),
                     CallResultEffect::UnknownBorrow { .. } | CallResultEffect::Unresolved => {
                         PlaceProvenance::Unknown
                     }
@@ -214,6 +217,7 @@ fn analyze_control_flow_primitive(
                 };
                 state.insert(result.place.clone(), provenance);
             }
+
             vec![state]
         }
         ControlFlowPrimitive::Return => {
@@ -236,16 +240,17 @@ fn analyze_control_flow_primitive(
                     ..
                 } => {
                     let provenance = provenance_from_borrow(from, &state, reference_parameters);
-                    if !(reference_parameters
+                    let is_reference_parameter = reference_parameters
                         .iter()
-                        .any(|(parameter, _)| parameter == to)
-                        && matches!(provenance, PlaceProvenance::Unknown))
-                    {
+                        .any(|(parameter, _)| parameter == to);
+
+                    if !is_reference_parameter || !matches!(provenance, PlaceProvenance::Unknown) {
                         state.insert(to.clone(), provenance);
                     }
                 }
                 _ => {}
             }
+
             vec![state]
         }
     }
@@ -256,11 +261,15 @@ fn provenance_from_path(
     state: &ProvenanceState,
     reference_parameters: &[(PlacePath, usize)],
 ) -> PlaceProvenance {
-    state.get(path).cloned().unwrap_or_else(|| {
-        origins_from_parameter_projection(path, reference_parameters)
-            .map(|origin| PlaceProvenance::Origins(vec![origin]))
-            .unwrap_or(PlaceProvenance::Unknown)
-    })
+    if let Some(provenance) = state.get(path) {
+        return provenance.clone();
+    }
+
+    if let Some(origin) = origin_from_parameter_projection(path, reference_parameters) {
+        return PlaceProvenance::Origins(vec![origin]);
+    }
+
+    PlaceProvenance::Unknown
 }
 
 fn provenance_from_borrow(
@@ -268,52 +277,66 @@ fn provenance_from_borrow(
     state: &ProvenanceState,
     reference_parameters: &[(PlacePath, usize)],
 ) -> PlaceProvenance {
-    origins_from_parameter_projection(path, reference_parameters)
-        .map(|origin| PlaceProvenance::Origins(vec![origin]))
-        .unwrap_or_else(|| provenance_from_path(path, state, reference_parameters))
+    if let Some(origin) = origin_from_parameter_projection(path, reference_parameters) {
+        return PlaceProvenance::Origins(vec![origin]);
+    }
+
+    provenance_from_path(path, state, reference_parameters)
 }
 
-fn origins_from_parameter_projection(
+fn origin_from_parameter_projection(
     path: &PlacePath,
     reference_parameters: &[(PlacePath, usize)],
 ) -> Option<ArgumentOrigin> {
-    let (_, argument) = reference_parameters
-        .iter()
-        .find(|(parameter, _)| parameter.base == path.base)?;
+    let mut argument: Option<usize> = None;
+    for (parameter, param_i) in reference_parameters {
+        if parameter.base == path.base {
+            argument = Some(*param_i);
+            break;
+        }
+    }
+
+    let Some(argument) = argument else {
+        return None;
+    };
+
     if path.projections.is_empty() {
         return Some(ArgumentOrigin {
-            argument: *argument,
-            projections: vec![],
+            argument,
+            projections: Vec::new(),
         });
     }
+
     if !matches!(path.projections.first(), Some(Projection::Deref)) {
         return None;
     }
 
     Some(ArgumentOrigin {
-        argument: *argument,
+        argument,
         projections: path.projections[1..].to_vec(),
     })
 }
 
-fn origins_from_places(
+fn provenance_from_places(
     places: &[PlacePath],
     state: &ProvenanceState,
     reference_parameters: &[(PlacePath, usize)],
 ) -> PlaceProvenance {
-    let mut origins = vec![];
+    let mut origins: Vec<ArgumentOrigin> = Vec::new();
     for place in places {
         let PlaceProvenance::Origins(place_origins) =
             provenance_from_path(place, state, reference_parameters)
         else {
             return PlaceProvenance::Unknown;
         };
+
         for origin in place_origins {
             if !origins.contains(&origin) {
                 origins.push(origin);
             }
         }
     }
+
     PlaceProvenance::Origins(origins)
 }
 
