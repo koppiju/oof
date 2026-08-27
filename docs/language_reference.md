@@ -600,7 +600,7 @@ In addition any value of super type [class](#33-class) is considered to be affin
 
 ## 8.2 memory safety policy
 
-mini-oof implements a memory safety policy inspired by Rust’s ownership model, but with a different treatment of references.
+mini-oof implements a memory safety policy inspired by Rust’s ownership model, but with a different treatment of reference uses.
 
 Rust classifies reference uses into two categories at compile time:
 - statically provable sound
