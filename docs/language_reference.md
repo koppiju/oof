@@ -8,7 +8,6 @@
     3. [global variables](#34-global-variables)
     4. [global functions](#35-global-functions)
     5. [`extern`](#36-extern)
-    6. [`impl`](#37-impl)
 4. [Statements](#4-statements)
     1. [local variables](#41-local-variables)
     2. [`if`, `else`](#43-if-else)  
@@ -21,7 +20,6 @@
     4. [lists](#54-lists)
     5. [blocks](#55-blocks)
     6. [operations](#56-operations)
-    7. [`let`](#57-let)
 6. [Modifiers](#6-modifiers)
     1. [`pub`](#61-pub)
     2. [`mut`](#62-mut)
@@ -179,83 +177,6 @@ extern = "extern", "{", function, { function }, "}";
 - all functions declared within an extern block are called using the ["ccc" calling convention](https://llvm.org/docs/LangRef.html#calling-conventions)
 
 <br>
-
-## 3.6 `impl`
-
-**Syntax**
-
-```ebnf
-impl = "impl", identifier, "{", function, { function } "}";
-```
-
-**Semantics**
-
-- function ids prefixed with `.`, like
-    ```rs
-
-    struct Number ( int x )
-
-    impl Number {
-        int .get() {
-            return this.x ;
-        }
-    }
-
-    int main() {
-        Number n = Number(7);
-        int i = n.get();
-    }
-    ```
-
-    are named 'mutable methods', i.e. they give reading access and writing access to `this`
-
-- function ids prefixed with `mut.`, like
-    ```rs
-
-    struct Number ( int x )
-
-    impl Number {
-        void mut.increment() {
-            this.x = this.x + 1;
-        }
-    }
-
-    // ----------------------------
-
-    int main() {
-        Number n = Number(7);
-        n.increment(); // compiler error => n is immutable
-                       // but trying to call a mutating method
-    }
-
-    // ----------------------------
-
-    int main() {
-        mut Number n = Number(7); 
-        n.increment(); // ok, n is mutable
-    }
-    ```
-
-    are named 'immutable methods', i.e. they give reading access but not writing access to `this`,  
-    but can only be called on mutable variables.
-
-- function ids with no prefix are named 'static methods' and are bound to the type name.
-
-    ```rs
-
-    struct Number ( int x )
-
-    impl Number {
-        Number from_int(int i) {
-            return Number(i)
-        }
-    }
-
-    int main() {
-        Number n = Number::from_int(7);
-    }
-
-    ```
 
 # 4 Statements
 
@@ -441,25 +362,6 @@ block      = "{" block_elem, { block_elem } "}"
 | 9          | `a \|\| b`                     | logical or                 | left-to-right |
 | 10         | `a = b`                        | assignment                 | right-to-left |
 
-## 5.7 `let`
-
-**Syntax**
-
-```ebnf
-let_expression = `let`, ["mut"], [datatype], identifier, "=", expression;
-```
-
-**Semantics**
-- the expression on the right hand side of `=` must evaluate to `?T`
-- the let expression itself evaluates to:
-    - `true` if the expression on the right hand side of the `=` does not evaluate to `none`
-    - `false` if the expression on the right hand side of the `=` evaluates to `none`
-- can only be used as condition for `if` and `while` loops - nowhere else!
-- if used as condition the condition must not be composite, i.e. it must only constist of a single let expression.  
-    conjunctions, disjunctions or any other form of compositions with let expressions are not allowed.
-- the let expression defines the defined variable within it's sub block, i.e. within the [`if`](#42-if-else) or [`while`](#43-while) block.
-
-<br>
 
 # 6 Modifiers
 
@@ -541,9 +443,6 @@ and are independent of the semantics of its subtype `T`.
 | Reference  | `&T`     | where `T` is the type of the memory pointed to                             | unrestricted |
 | RawPointer | `#T`     | where `T` is the type of the memory pointed to                             | unrestricted |
 | Vector     | `[T]`   | where `T` is the type of the memory pointed to                             | affine       |
-| Slice      | `[]T`   | where `T` is the type of the memory pointed to                             | affine |
-| Option     | `?T`     | can be `T` or `none`                                                       | affine       |
-
 
 
 **NOTE:** raw pointers (i.e. `#T`) are required for c interop. Dereferencing a raw pointer
@@ -563,18 +462,11 @@ having a direct implicit conversion.
 | 3  | `int`    | `float` |
 | 4  | `*T`     | `&T`    |
 | 5  | `&T`     | `#T`    |
-| 6  | `[T]`    | `[]T`   |
-| 7  | `[T; N]` | `[]T`   |
-| 8  | `[]T`    | `#T`    |
-| 9  | `T`      | `?T`    |
-| 10 | `none`   | `?T`    |
 
 No implicit conversions **except for 9 (T -> ?T)** transfers ownership:
 - 1,2,3 have copy semantics
 - 4,6,7 implicitly create a borrow
 - 5,8 raw pointer conversions
-- 9 transfers ownership in case `T` has move semantics 
-- 10 `none` is a constant and can always be assigned to variables of type `?T`
 
 ### 7.2.2 explicit conversions
 
@@ -584,7 +476,7 @@ Explicit conversions are type conversions that might lead to loss of information
 |---|---------------------------|----------------------------------------------------------------------------------------------------|
 | 1 | `bool(<char_expression>)` | `true` if the numeric value is != 0, `false` otherwise                                             |
 | 2 | `bool(<int_expression>)`  | `true` if the numeric value is != 0, `false` otherwise                                             |
-| 3 | `char(<int_expression>)`  | returns `?char`: `none` if the numeric value is > i8::max, or < i8::min                            |
+| 3 | `char(<int_expression>)`  | returns `char`. panics if the numeric value is > i8::max, or < i8::min                            |
 | 4 | `int(<float_expression>)` | truncates the fractional part (rounds toward zero), discarding everything after the decimal point. |
 
 # 8 Concepts
@@ -668,7 +560,7 @@ Two possible implementations for this runtime verification are considered:
     However the defining module can itself provide utility functions that provide a file, e.g.:
 
     ```rust
-    pub ?File create([]char fname) { 
+    pub File create([]char fname) { 
         .. 
         return File(fd);
     }
@@ -677,7 +569,7 @@ Two possible implementations for this runtime verification are considered:
     or 
 
     ```rust
-    pub ?File open([]char fname) { 
+    pub File open([]char fname) { 
         ..
         return File(fd);
     }
