@@ -6,7 +6,7 @@ use crate::datastructures::context::context::{
 };
 use crate::datastructures::ir::ast::*;
 use crate::passes::parser::type_expr_to_type::expr_to_type;
-use crate::passes::resolver;
+use crate::passes::resolver::{self, VOID_TY_ID};
 use crate::passes::resolver::type_resolver::syntactic_type_to_semantic_type;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, TypeError};
 use ariadne::Color;
@@ -850,15 +850,26 @@ fn type_of_local_variable(
         panic!("symbol must have already been defined during resolver pass");
     };
 
-    if let Some(val) = &v.value {
-        let value_ty = type_of(ctx, val, parent_scope);
-        let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+    let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
             .source_path
             .clone();
-        let span = Location {
-            lo: v.name.location.hi,
-            hi: v.value.clone().unwrap().location.lo,
-        };
+
+    if ty.0 == VOID_TY_ID {
+        ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+            .diagnostics
+            .push(Diagnostic {
+                msg: format!("type mismatch"),
+                loc: Location {
+                    lo: v.dtype.location.lo,
+                    hi: v.dtype.location.hi,
+                },
+                mod_path: mod_path.clone(),
+                kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::VariableTypeIsVoid)),
+            });
+    }
+
+    if let Some(val) = &v.value {
+        let value_ty = type_of(ctx, val, parent_scope);
 
         if value_ty != ty && !type_conversions::is_implicitly_convertable(ctx, value_ty, ty) {
             let expected_ty = ctx.types[ty.0].fmt(ctx);
@@ -867,7 +878,10 @@ fn type_of_local_variable(
                 .diagnostics
                 .push(Diagnostic {
                     msg: format!("type mismatch"),
-                    loc: span,
+                    loc: Location {
+                        lo: v.name.location.hi,
+                        hi: v.value.clone().unwrap().location.lo,
+                    },
                     mod_path: mod_path,
                     kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch {
                         expected: (expected_ty, v.dtype.location),
