@@ -345,16 +345,16 @@ fn provenance_from_places(
 // --------------------------------------------------------
 
 pub fn resolve_call_results(ctx: &mut Context) {
-    let function_count = ctx
-        .modules
-        .iter()
-        .filter_map(|module| match &module.state {
-            ModuleState::AstAndOir(_, oir) => Some(oir.functions.len()),
-            _ => None,
-        })
-        .sum::<usize>();
+    let mut function_count = 0;
+    for module in &ctx.modules {
+        if let ModuleState::AstAndOir(_, oir) = &module.state {
+            function_count += oir.functions.len();
+        }
+    }
+
     let types = ctx.types.clone();
 
+    // summaries can depend on summaries of functions called by them
     for _ in 0..=function_count {
         let summaries = collect_summaries(ctx);
         resolve_calls_in_functions(ctx, &summaries);
@@ -375,20 +375,24 @@ pub fn resolve_call_results(ctx: &mut Context) {
         }
     }
 
+    // update every call with the final summaries
     let summaries = collect_summaries(ctx);
     resolve_calls_in_functions(ctx, &summaries);
 }
 
 fn collect_summaries(ctx: &Context) -> HashMap<SymbolId, FunctionSummary> {
-    ctx.modules
-        .iter()
-        .filter_map(|module| match &module.state {
-            ModuleState::AstAndOir(_, oir) => Some(&oir.functions),
-            _ => None,
-        })
-        .flatten()
-        .map(|function| (function.symbol, function.summary.clone()))
-        .collect()
+    let mut summaries: HashMap<SymbolId, FunctionSummary> = HashMap::new();
+    for module in &ctx.modules {
+        let ModuleState::AstAndOir(_, oir) = &module.state else {
+            continue;
+        };
+
+        for function in &oir.functions {
+            summaries.insert(function.symbol, function.summary.clone());
+        }
+    }
+
+    summaries
 }
 
 fn resolve_calls_in_functions(ctx: &mut Context, summaries: &HashMap<SymbolId, FunctionSummary>) {
