@@ -245,6 +245,14 @@ CollectionTypePrefixOperator: LocatedOperator = {
     <lo:@L> "&[" <hi:@R> => Located::new(lo, hi, Operator::AddressOf),
 };
 
+PrimitiveTypeExpr: LocatedExpression = {
+    <lo:@L> "void" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("void".to_string())),
+    <lo:@L> "bool" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("bool".to_string())),
+    <lo:@L> "char" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("char".to_string())),
+    <lo:@L> "int" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("int".to_string())),
+    <lo:@L> "float" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("float".to_string())),
+};
+
 TypeExpr: LocatedExpression = {
     <op:CollectionTypePrefixOperator> <element_type:TypeExpr> "]" <hi:@R> => {
         let operand = LocatedExpression::new_boxed(
@@ -268,11 +276,6 @@ TypeExpr: LocatedExpression = {
             Expression::Unary { operator: op, operand, }
         )
     },
-    <lo:@L> "void" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("void".to_string())),
-    <lo:@L> "bool" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("bool".to_string())),
-    <lo:@L> "char" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("char".to_string())),
-    <lo:@L> "int" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("int".to_string())),
-    <lo:@L> "float" <hi:@R> => LocatedExpression::new_boxed(lo, hi, Expression::Identifier("float".to_string())),
     Postfix,
 };
 
@@ -532,6 +535,7 @@ Primary: LocatedExpression = {
     Brackets,
     List,
     Block,
+    PrimitiveTypeExpr,
     Identifier,
     LiteralExpr,
 };

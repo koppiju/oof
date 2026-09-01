@@ -402,3 +402,24 @@ fn parse_primary_list_initializer() {
         _ => panic!("expected identifier"),
     }
 }
+
+// --------------------------------------------------------
+// CONSTRUCTORS
+// --------------------------------------------------------
+
+#[test]
+fn parse_primitive_ctor() {
+    let source = "int(3)";
+    let result = grammer::ExprParser::new().parse(source);
+    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+
+    let Expression::Unary {
+        operator: call_operator,
+        operand: constructor,
+    } = *result.unwrap().node
+    else {
+        panic!("expected constructor call");
+    };
+    assert!(matches!(call_operator.node, Operator::Call(arguments) if arguments.len() == 1));
+    assert!(matches!(*constructor.node, Expression::Identifier(name) if name == "int"));
+}
