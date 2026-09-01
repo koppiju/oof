@@ -1,6 +1,6 @@
 int main() {
     [int; 4] a = [1,2,3,4];
     &[int] s = a;
-    #int = s;
+    #int r = s;
     return 0;
 }
