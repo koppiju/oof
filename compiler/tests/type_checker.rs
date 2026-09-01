@@ -493,6 +493,15 @@ mod expression {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }
+
+        #[test]
+        fn ok_slices_can_be_defined() {
+            if let Some(errors) =
+                get_errors("expression/lists/ok_slices_can_be_defined.moof".into())
+            {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };
+        }
     }
 
     mod blocks {
