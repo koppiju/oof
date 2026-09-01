@@ -240,7 +240,27 @@ pub ExternItem: Item = {
 
 Datatype: LocatedDatatype = <expr:TypeExpr> => expr_to_type(expr);
 
+CollectionTypePrefixOperator: LocatedOperator = {
+    <lo:@L> "*[" <hi:@R> => Located::new(lo, hi, Operator::Deref),
+    <lo:@L> "&[" <hi:@R> => Located::new(lo, hi, Operator::AddressOf),
+};
+
 TypeExpr: LocatedExpression = {
+    <op:CollectionTypePrefixOperator> <element_type:TypeExpr> "]" <hi:@R> => {
+        let operand = LocatedExpression::new_boxed(
+            element_type.location.lo,
+            hi,
+            Expression::List(vec![element_type]),
+        );
+        LocatedExpression::new_boxed(
+            op.location.lo,
+            hi,
+            Expression::Unary {
+                operator: op,
+                operand,
+            },
+        )
+    },
     <op:TypePrefixOperator> <operand:TypeExpr> => {
         LocatedExpression::new_boxed(
             op.location.lo,

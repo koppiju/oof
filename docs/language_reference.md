@@ -442,7 +442,8 @@ and are independent of the semantics of its subtype `T`.
 | Pointer    | `*T`     | where `T` is the type of the memory pointed to                             | affine       |
 | Reference  | `&T`     | where `T` is the type of the memory pointed to                             | unrestricted |
 | RawPointer | `#T`     | where `T` is the type of the memory pointed to                             | unrestricted |
-| Vector     | `[T]`   | where `T` is the type of the memory pointed to                             | affine       |
+| Vector     | `*[T]`   | where `T` is the type of the vector's elements                             | affine       |
+| Slice      | `&[T]`   | where `T` is the type of the slice's elements                              | unrestricted |
 
 
 **NOTE:** raw pointers (i.e. `#T`) are required for c interop. Dereferencing a raw pointer
@@ -462,11 +463,17 @@ having a direct implicit conversion.
 | 3  | `int`    | `float` |
 | 4  | `*T`     | `&T`    |
 | 5  | `&T`     | `#T`    |
+| 6  | `*[T]`   | `&[T]`  |
+| 7  | `[T; N]` | `&[T]`  |
+| 8  | `&[T]`   | `#T`    |
+| 9  | `[T; N]` | `*[T]`    |
 
-No implicit conversions **except for 9 (T -> ?T)** transfers ownership:
+No implicit conversions **except for 9 ([T; N] -> \*[T])** transfers ownership:
 - 1,2,3 have copy semantics
 - 4,6,7 implicitly create a borrow
 - 5,8 raw pointer conversions
+- 9 array to vector
+
 
 ### 7.2.2 explicit conversions
 
@@ -628,4 +635,4 @@ Two possible implementations for this runtime verification are considered:
 
     - drop must always have the return type void
     - when implementing drop for type `T`, `drop` must take a single argument of type `T`
-    - borrowing variables of a scope (i.e. variables either of type `[]T` or of type `&T`) are always destroyed before owning variables
+    - borrowing variables of a scope (i.e. variables either of type `&[T]` or of type `&T`) are always destroyed before owning variables

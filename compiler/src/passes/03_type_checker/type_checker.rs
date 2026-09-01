@@ -519,9 +519,9 @@ fn type_of_unary(
                             msg: String::from(format!(
                                 "type '{}' is not subscriptable, subscriptable types: '{}', '{}', '{}'",
                                 tys.fg(Color::Fixed(3)),
-                                "[T; N]".fg(Color::Fixed(71)), 
-                                "[T]".fg(Color::Fixed(71)),
-                                "[]T".fg(Color::Fixed(71)),
+                                "[T; N]".fg(Color::Fixed(71)),
+                                "*[T]".fg(Color::Fixed(71)),
+                                "&[T]".fg(Color::Fixed(71)),
                             )),
                             loc: operand.location.clone(),
                             mod_path: mod_path,
