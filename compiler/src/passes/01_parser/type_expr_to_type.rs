@@ -152,6 +152,6 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                 ))),
             )
         }
-        _ => unreachable!("invalid expression in type expression"),
+        _ => unreachable!("invalid expression in type expression {:?}", expr),
     }
 }

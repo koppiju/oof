@@ -332,7 +332,9 @@ fn type_of_list(
         }
     }
 
-    base_type_id
+    let base_type = ctx.types[base_type_id.0].clone();
+    let ty = Ty::Array(Box::new(base_type), l.len());
+    ctx.get_or_alloc_type(ty)
 }
 
 fn type_of_list_initializer(
