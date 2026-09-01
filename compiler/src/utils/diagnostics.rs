@@ -51,6 +51,7 @@ pub enum TypeError {
     TypeIsNotSubscriptable,
     InvalidMemberAccess((String, Location), (String, Location)),
     InvalidReturnValue,
+    CanOnlyAssignToMutableVariable,
 }
 
 #[derive(Debug, Clone)]

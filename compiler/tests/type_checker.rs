@@ -26,6 +26,11 @@ fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagno
     None
 }
 
+/**
+ * TODO: mutability tests => only mutable refs/ptr can be written to
+ *                        => only refs/ptr to mutable data can update the data they point to
+ */
+
 mod item {
     use super::*;
 
@@ -271,6 +276,21 @@ mod statement {
                 assert!(matches!(
                     errors[0].kind,
                     DiagnosticKind::Error(ErrorKind::TypeError(TypeError::VariableTypeIsVoid))
+                ));
+            } else {
+                assert!(false, "expected 1 error but got none");
+            }
+        }
+
+        #[test]
+        fn err_can_only_assign_to_variables() {
+            if let Some(errors) = get_errors(
+                "item/function/err_can_only_assign_to_variables.moof".into(),
+            ) {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(
+                    errors[0].kind,
+                    DiagnosticKind::Error(ErrorKind::TypeError(TypeError::CanOnlyAssignToMutableVariable))
                 ));
             } else {
                 assert!(false, "expected 1 error but got none");
