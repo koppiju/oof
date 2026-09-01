@@ -791,11 +791,40 @@ fn type_of_binary(
                 return err_ty;
             };
 
+            // can only assign to mutable variables
+            let binding = ctx.name_resolution_data.node_bindings[&l_operand.node_id].clone();
+            let Binding::Symbol(symbol) = binding else {
+                // TODO: should be a diagnostic
+                panic!("lhs of assignment must be a symbol");
+            };
+
+            let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }) = ctx.symbols[symbol.0].symbol_kind else {
+                // TODO: should be a diagnostic
+                panic!("lhs of assignment must be a variable");
+            };
+
+            if !is_mut {
+                let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                    .source_path
+                    .clone();
+                
+                ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                    .diagnostics
+                    .push(Diagnostic {
+                        msg: String::from("can not assign to immutable variable"),
+                        loc: operator.location.clone(),
+                        mod_path: mod_path,
+                        kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                            TypeError::AssignmentToImmutableVariable,
+                        )),
+                    });
+            }
+            
+            // TODO lhs must be lvalue
+
             if l_op_ty.0 == r_op_ty.0 {
                 l_op_ty
             } else {
-                // TODO diagnostic
-
                 err_ty
             }
         }
