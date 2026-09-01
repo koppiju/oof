@@ -15,7 +15,10 @@ pub fn expr_to_place(
     let place_path = match &*expr.node {
         Expression::Literal(_) => None,
         Expression::Identifier(i) => Some(PlacePath {
-            base: ptb.lookup(i).unwrap(),
+            base: match ptb.lookup(i) {
+                Some(base) => base,
+                None => return None,
+            },
             projections: vec![],
         }),
         Expression::Unsafe(u) => expr_to_place(&u, ctx, ptb),

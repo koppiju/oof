@@ -712,6 +712,9 @@ fn type_of_binary(
     r_operand: &LocatedExpression,
 ) -> TypeId {
     let err_ty = ctx.get_or_alloc_type(Ty::Error);
+    let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+        .source_path
+        .clone();
 
     let ty = match &operator.node {
         Operator::NamespaceResolution => {
@@ -799,23 +802,29 @@ fn type_of_binary(
             };
 
             let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }) = ctx.symbols[symbol.0].symbol_kind else {
-                // TODO: should be a diagnostic
-                panic!("lhs of assignment must be a variable");
+                ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                    .diagnostics
+                    .push(Diagnostic {
+                        msg: String::from("can only assign to variables"),
+                        loc: operator.location.clone(),
+                        mod_path: mod_path.clone(),
+                        kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                            TypeError::CanOnlyAssignToMutableVariable,
+                        )),
+                    });
+
+                return err_ty;
             };
 
             if !is_mut {
-                let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
-                    .source_path
-                    .clone();
-                
                 ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                     .diagnostics
                     .push(Diagnostic {
                         msg: String::from("can not assign to immutable variable"),
                         loc: operator.location.clone(),
-                        mod_path: mod_path,
+                        mod_path: mod_path.clone(),
                         kind: DiagnosticKind::Error(ErrorKind::TypeError(
-                            TypeError::AssignmentToImmutableVariable,
+                            TypeError::CanOnlyAssignToMutableVariable,
                         )),
                     });
             }
@@ -835,10 +844,6 @@ fn type_of_binary(
             );
         }
     };
-
-    let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
-        .source_path
-        .clone();
 
     if ty == err_ty {
         let l_op_ty = type_of(ctx, l_operand, parent_scope);
