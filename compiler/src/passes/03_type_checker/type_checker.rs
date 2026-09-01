@@ -341,9 +341,8 @@ fn type_of_list_initializer(
     n_elems: usize,
     parent_scope: ScopeId,
 ) -> TypeId {
-    let module_id = ctx.scopes[parent_scope.0].owning_module;
-    let dtype = expr_to_type(init_elem.clone());
-    let base_type = syntactic_type_to_semantic_type(&dtype, ctx, module_id);
+    let base_type_id = type_of(ctx, init_elem, parent_scope);
+    let base_type = ctx.types[base_type_id.0].clone();
     let ty = Ty::Array(Box::new(base_type), n_elems);
     ctx.get_or_alloc_type(ty)
 }
