@@ -439,7 +439,8 @@ fn resolve_calls(
                     result.effect = CallResultEffect::Unresolved;
                     continue;
                 };
-                result.effect = instantiate_return_effect(summary, arguments, known_results);
+
+                result.effect = call_result_from_summary(summary, arguments, known_results);
                 known_results.insert(result.place.clone(), result.effect.clone());
             }
             ControlFlowPrimitive::Return | ControlFlowPrimitive::Operation(_) => {}
@@ -447,7 +448,7 @@ fn resolve_calls(
     }
 }
 
-fn instantiate_return_effect(
+fn call_result_from_summary(
     summary: &FunctionSummary,
     arguments: &[CallArgument],
     known_results: &HashMap<PlacePath, CallResultEffect>,
@@ -462,10 +463,10 @@ fn instantiate_return_effect(
             possible_origins,
             is_mut,
         }) => {
-            let mut instantiated_origins = vec![];
+            let mut result_origins: Vec<PlacePath> = Vec::new();
 
             for origin in possible_origins {
-                let places = match arguments.get(origin.argument) {
+                let argument_places = match arguments.get(origin.argument) {
                     Some(CallArgument::Borrow { from, .. }) => vec![from.clone()],
                     Some(CallArgument::Value(Some(from))) => match known_results.get(from) {
                         Some(CallResultEffect::Borrowed {
@@ -480,19 +481,19 @@ fn instantiate_return_effect(
                     _ => return CallResultEffect::UnknownBorrow { is_mut: *is_mut },
                 };
 
-                for mut place in places {
+                for mut place in argument_places {
                     place.projections.extend(origin.projections.clone());
-                    if !instantiated_origins.contains(&place) {
-                        instantiated_origins.push(place);
+                    if !result_origins.contains(&place) {
+                        result_origins.push(place);
                     }
                 }
             }
 
-            if instantiated_origins.is_empty() {
+            if result_origins.is_empty() {
                 CallResultEffect::UnknownBorrow { is_mut: *is_mut }
             } else {
                 CallResultEffect::Borrowed {
-                    possible_origins: instantiated_origins,
+                    possible_origins: result_origins,
                     is_mut: *is_mut,
                 }
             }
