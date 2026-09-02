@@ -6,7 +6,7 @@ use crate::datastructures::ir::ast::VariableDefinition;
 use crate::datastructures::ir::oir::{
     ControlFlowPrimitive, LocatedOperation, Operation, OperationId,
 };
-use crate::datastructures::place_tree::loan::Loan;
+use crate::datastructures::place_tree::loan::{Loan, LoanId};
 use crate::datastructures::place_tree::place::{
     Lifetime, NodeOrEos, Place, PlaceId, PlacePath, PointInTime,
 };
@@ -32,24 +32,38 @@ impl PlaceTree {
         &mut self.places[id.0]
     }
 
-    pub fn loan(&mut self, from: PlaceId, to: PlaceId, lifetime: Lifetime, mutable: bool) {
-        assert!(from.0 < self.places.len());
-        assert!(to.0 < self.places.len());
-        self.loans.push(Loan {
-            mutable,
-            from,
-            to,
-            lifetime,
-        });
+    pub fn loans(&self) -> &[Loan] {
+        &self.loans
     }
 
-    pub fn is_loaned(&self, from: PlaceId) -> bool {
+    pub fn loan(
+        &mut self,
+        origin: PlacePath,
+        destination: PlacePath,
+        lifetime: Lifetime,
+        mutable: bool,
+    ) -> LoanId {
+        assert!(origin.base.0 < self.places.len());
+        assert!(destination.base.0 < self.places.len());
+        let id = LoanId(self.loans.len());
+        self.loans.push(Loan {
+            id,
+            mutable,
+            origin,
+            destination,
+            lifetime,
+        });
+        id
+    }
+
+    pub fn is_loaned(&self, path: &PlacePath) -> bool {
         for loan in &self.loans {
-            if loan.from == from {
+            if loan.origin == *path {
                 return true;
             }
         }
-        return false;
+
+        false
     }
 }
 

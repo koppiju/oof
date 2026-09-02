@@ -1,12 +1,13 @@
-use crate::datastructures::place_tree::place::{Lifetime, PlaceId};
+use crate::datastructures::place_tree::place::{Lifetime, PlacePath};
 
-#[derive(Copy, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct Loan {
+    pub id: LoanId,
     pub mutable: bool,
-    pub from: PlaceId,
-    pub to: PlaceId,
+    pub origin: PlacePath,
+    pub destination: PlacePath,
     pub lifetime: Lifetime,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
-pub struct LoandId(pub usize);
+pub struct LoanId(pub usize);
