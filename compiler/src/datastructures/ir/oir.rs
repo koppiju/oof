@@ -1,4 +1,5 @@
 use crate::datastructures::context::context::{SymbolId, TypeId};
+use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::place_tree::{
     place::{PlacePath, Projection},
     place_tree::PlaceTree,
@@ -93,7 +94,17 @@ pub enum ControlFlowPrimitive {
         result: Option<CallResult>,
     },
     Return,
-    Operation(Operation),
+    Operation(LocatedOperation),
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+pub struct OperationId(pub usize);
+
+#[derive(Debug, Clone)]
+pub struct LocatedOperation {
+    pub id: OperationId,
+    pub source: NodeId,
+    pub operation: Operation,
 }
 
 #[derive(Debug, Clone)]

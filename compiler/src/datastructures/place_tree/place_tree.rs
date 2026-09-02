@@ -1,7 +1,11 @@
 use crate::datastructures::context::context::{
     Context, ScopeId, SymbolKind, SymbolKindState, Ty, TypeId,
 };
+use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::ast::VariableDefinition;
+use crate::datastructures::ir::oir::{
+    ControlFlowPrimitive, LocatedOperation, Operation, OperationId,
+};
 use crate::datastructures::place_tree::loan::Loan;
 use crate::datastructures::place_tree::place::{
     Lifetime, NodeOrEos, Place, PlaceId, PlacePath, PointInTime,
@@ -54,6 +58,7 @@ pub struct PlaceTreeBuilder {
     pub root: PlaceId,
     return_place: Option<PlacePath>,
     next_call_index: usize,
+    next_operation_index: usize,
 }
 
 impl PlaceTreeBuilder {
@@ -63,6 +68,7 @@ impl PlaceTreeBuilder {
             root: PlaceId(0),
             return_place: None,
             next_call_index: 0,
+            next_operation_index: 0,
         };
 
         ptb.create_place(
@@ -128,6 +134,16 @@ impl PlaceTreeBuilder {
             loans: Vec::new(),
             root: self.root,
         }
+    }
+
+    pub fn operation(&mut self, source: NodeId, operation: Operation) -> ControlFlowPrimitive {
+        let id = OperationId(self.next_operation_index);
+        self.next_operation_index += 1;
+        ControlFlowPrimitive::Operation(LocatedOperation {
+            id,
+            source,
+            operation,
+        })
     }
 
     pub fn declare_variable(

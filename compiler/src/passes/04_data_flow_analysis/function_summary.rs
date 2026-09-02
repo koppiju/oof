@@ -225,7 +225,7 @@ fn analyze_control_flow_primitive(
             vec![]
         }
         ControlFlowPrimitive::Operation(operation) => {
-            match operation {
+            match &operation.operation {
                 Operation::Move {
                     from: Some(from),
                     to: Some(to),

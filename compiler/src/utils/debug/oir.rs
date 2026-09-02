@@ -92,7 +92,12 @@ impl FunctionOir {
             }
             ControlFlowPrimitive::Operation(operation) => {
                 Self::write_indentation(f, indentation)?;
-                writeln!(f, "{}", self.format_operation(operation))
+                writeln!(
+                    f,
+                    "op#{} {}",
+                    operation.id.0,
+                    self.format_operation(&operation.operation)
+                )
             }
         }
     }
@@ -268,7 +273,11 @@ fn fmt_place(
     let Some(place) = tree.get(place_id) else {
         return writeln!(f, "{prefix}{connector}<invalid place #{}>", place_id.0);
     };
-    writeln!(f, "{prefix}{connector}{}", place.name)?;
+    writeln!(
+        f,
+        "{prefix}{connector}{} [{:?}]",
+        place.name, place.lifetime
+    )?;
 
     let child_connector = if is_last { "    " } else { "│   " };
     let child_prefix = format!("{prefix}{child_connector}");
