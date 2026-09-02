@@ -8,7 +8,7 @@ use crate::datastructures::ir::oir::{
 };
 use crate::datastructures::place_tree::loan::{Loan, LoanId};
 use crate::datastructures::place_tree::place::{
-    Lifetime, NodeOrEos, Place, PlaceId, PlacePath, PointInTime,
+    Index, Lifetime, NodeOrEos, Place, PlaceId, PlaceOverlap, PlacePath, PointInTime, Projection,
 };
 use crate::passes::resolver::VOID_TY_ID;
 
@@ -59,6 +59,92 @@ impl PlaceTree {
     pub fn is_loaned(&self, path: &PlacePath) -> bool {
         for loan in &self.loans {
             if loan.origin == *path {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    pub fn do_places_overlap(&self, left: &PlacePath, right: &PlacePath) -> PlaceOverlap {
+        let left = self.make_canonical(left);
+        let right = self.make_canonical(right);
+        let common_len = left.len().min(right.len());
+
+        for projection_i in 0..common_len {
+            let left_projection = &left[projection_i];
+            let right_projection = &right[projection_i];
+
+            match (left_projection, right_projection) {
+                // field overlap -> both fields have the same name
+                (Projection::Field(left), Projection::Field(right)) if left == right => {}
+                
+                // constant index overlap -> both indices are the same
+                (Projection::Index(Index::Constant(left)), Projection::Index(Index::Constant(right))) if left == right => {}
+                
+                // both indices are different constants -> no overlap
+                // both indices are different contants, but at least one is a deref -> maybe overlap
+                (Projection::Index(Index::Constant(_)), Projection::Index(Index::Constant(_))) => {
+                    if Self::contains_deref(&left[projection_i..]) || Self::contains_deref(&right[projection_i..]) {
+                        return PlaceOverlap::Maybe;
+                    }
+
+                    return PlaceOverlap::DefinitelyNot;
+                }
+
+                // both projections are derefs -> maybe overlap (handled after this match case)
+                (Projection::Deref, Projection::Deref) => {}
+
+                // both indices are dynamic -> maybe overlap
+                (Projection::Index(_), Projection::Index(_)) => return PlaceOverlap::Maybe,
+
+                // ..
+                _ => {
+                    if Self::contains_deref(&left[projection_i..]) || Self::contains_deref(&right[projection_i..]) {
+                        return PlaceOverlap::Maybe;
+                    }
+
+                    return PlaceOverlap::DefinitelyNot;
+                }
+            }
+        }
+
+        if Self::contains_deref(&left[common_len..]) || Self::contains_deref(&right[common_len..]) {
+            // dereferencing leaves the place represented by its prefix
+            // (provenance would be required to decide aliasing)
+            PlaceOverlap::Maybe
+        } else {
+            // a place always overlaps itself and each of its subplaces
+            // (even when the remaining projection is dynamic)
+            PlaceOverlap::Definitely
+        }
+    }
+
+    fn make_canonical(&self, path: &PlacePath) -> Vec<Projection> {
+        let mut base_path = Vec::new();
+        let mut current = Some(path.base);
+
+        while let Some(place_id) = current {
+            let place = self.place(place_id);
+            if let Ok(index) = place.name.parse::<usize>() {
+                base_path.push(Projection::Index(Index::Constant(index)));
+            } else {
+                base_path.push(Projection::Field(place.name.clone()));
+            }
+            current = place.parent;
+        }
+
+        base_path.reverse();
+        for projection in &path.projections {
+            base_path.push(projection.clone());
+        }
+
+        base_path
+    }
+
+    fn contains_deref(projections: &[Projection]) -> bool {
+        for projection in projections {
+            if matches!(projection, Projection::Deref) {
                 return true;
             }
         }

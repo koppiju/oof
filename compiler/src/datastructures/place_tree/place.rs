@@ -59,3 +59,10 @@ pub struct PlacePath {
     pub base: PlaceId,
     pub projections: Vec<Projection>,
 }
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum PlaceOverlap {
+    Definitely,
+    DefinitelyNot,
+    Maybe,
+}
