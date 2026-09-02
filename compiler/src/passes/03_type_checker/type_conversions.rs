@@ -21,22 +21,23 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
 
     let from_ty = &ctx.types[from.0];
     let to_ty = &ctx.types[to.0];
-    
+
     match from_ty {
         Ty::Array(from_base, _) => {
             let base_from_id = ctx.get_type(*from_base.clone());
-            
+
             // arr -> vec
             if let Ty::Vector(to_base) = to_ty {
                 let base_to_id = ctx.get_type(*to_base.clone());
-                return base_from_id == base_to_id
+                return base_from_id == base_to_id;
             }
             // arr -> slice
             else if let Ty::Slice(to_base) = to_ty {
                 let base_to_id = ctx.get_type(*to_base.clone());
-                return base_from_id == base_to_id
+                return base_from_id == base_to_id;
+            } else {
+                false
             }
-            else { false }
         }
         Ty::Pointer(from_base) => {
             // ptr -> ref
@@ -44,8 +45,9 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
                 let base_from_id = ctx.get_type(*from_base.clone());
                 let base_to_id = ctx.get_type(*to_base.clone());
                 base_from_id == base_to_id
+            } else {
+                false
             }
-            else { false }
         }
         Ty::Reference(from_base) => {
             // ref -> raw ptr
@@ -53,8 +55,9 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
                 let base_from_id = ctx.get_type(*from_base.clone());
                 let base_to_id = ctx.get_type(*to_base.clone());
                 base_from_id == base_to_id
+            } else {
+                false
             }
-            else { false }
         }
         Ty::Slice(from_base) => {
             // slice -> raw ptr
@@ -62,8 +65,9 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
                 let base_from_id = ctx.get_type(*from_base.clone());
                 let base_to_id = ctx.get_type(*to_base.clone());
                 base_from_id == base_to_id
+            } else {
+                false
             }
-            else { false }
         }
         Ty::Vector(from_base) => {
             // vec -> slice
@@ -71,8 +75,9 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
                 let base_from_id = ctx.get_type(*from_base.clone());
                 let base_to_id = ctx.get_type(*to_base.clone());
                 base_from_id == base_to_id
-            }           
-            else { false }
+            } else {
+                false
+            }
         }
         _ => false,
     }

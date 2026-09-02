@@ -284,13 +284,15 @@ mod statement {
 
         #[test]
         fn err_can_only_assign_to_variables() {
-            if let Some(errors) = get_errors(
-                "item/function/err_can_only_assign_to_variables.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("item/function/err_can_only_assign_to_variables.moof".into())
+            {
                 assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
                 assert!(matches!(
                     errors[0].kind,
-                    DiagnosticKind::Error(ErrorKind::TypeError(TypeError::CanOnlyAssignToMutableVariable))
+                    DiagnosticKind::Error(ErrorKind::TypeError(
+                        TypeError::CanOnlyAssignToMutableVariable
+                    ))
                 ));
             } else {
                 assert!(false, "expected 1 error but got none");
@@ -588,81 +590,81 @@ mod conversions {
 
         #[test]
         fn ok_convert_bool_to_char() {
-            if let Some(errors) = get_errors(
-                "conversions/implicit/ok_convert_bool_to_char.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("conversions/implicit/ok_convert_bool_to_char.moof".into())
+            {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }
 
         #[test]
         fn ok_convert_char_to_int() {
-            if let Some(errors) = get_errors(
-                "conversions/implicit/ok_convert_char_to_int.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("conversions/implicit/ok_convert_char_to_int.moof".into())
+            {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }
 
         #[test]
         fn ok_convert_int_to_float() {
-            if let Some(errors) = get_errors(
-                "conversions/implicit/ok_convert_int_to_float.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("conversions/implicit/ok_convert_int_to_float.moof".into())
+            {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }
 
         #[test]
         fn ok_convert_ptr_to_ref() {
-            if let Some(errors) = get_errors(
-                "conversions/implicit/ok_convert_ptr_to_ref.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("conversions/implicit/ok_convert_ptr_to_ref.moof".into())
+            {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }
 
         #[test]
         fn ok_convert_ref_to_raw_ptr() {
-            if let Some(errors) = get_errors(
-                "conversions/implicit/ok_convert_ref_to_raw_ptr.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("conversions/implicit/ok_convert_ref_to_raw_ptr.moof".into())
+            {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }
 
         #[test]
         fn ok_convert_vec_to_slice() {
-            if let Some(errors) = get_errors(
-                "conversions/implicit/ok_convert_vec_to_slice.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("conversions/implicit/ok_convert_vec_to_slice.moof".into())
+            {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }
 
         #[test]
         fn ok_convert_arr_to_slice() {
-            if let Some(errors) = get_errors(
-                "conversions/implicit/ok_convert_arr_to_slice.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("conversions/implicit/ok_convert_arr_to_slice.moof".into())
+            {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }
 
         #[test]
         fn ok_convert_slice_to_raw_ptr() {
-            if let Some(errors) = get_errors(
-                "conversions/implicit/ok_convert_slice_to_raw_ptr.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("conversions/implicit/ok_convert_slice_to_raw_ptr.moof".into())
+            {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }
 
         #[test]
         fn ok_convert_arr_to_vec() {
-            if let Some(errors) = get_errors(
-                "conversions/implicit/ok_convert_arr_to_vec.moof".into(),
-            ) {
+            if let Some(errors) =
+                get_errors("conversions/implicit/ok_convert_arr_to_vec.moof".into())
+            {
                 assert!(false, "expected no errors but got: {:?}", errors);
             };
         }

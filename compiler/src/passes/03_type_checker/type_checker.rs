@@ -6,8 +6,8 @@ use crate::datastructures::context::context::{
 };
 use crate::datastructures::ir::ast::*;
 use crate::passes::parser::type_expr_to_type::expr_to_type;
-use crate::passes::resolver::{self, VOID_TY_ID};
 use crate::passes::resolver::type_resolver::syntactic_type_to_semantic_type;
+use crate::passes::resolver::{self, VOID_TY_ID};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, TypeError};
 use ariadne::Color;
 use core::panic;
@@ -802,7 +802,9 @@ fn type_of_binary(
                 panic!("lhs of assignment must be a symbol");
             };
 
-            let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }) = ctx.symbols[symbol.0].symbol_kind else {
+            let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }) =
+                ctx.symbols[symbol.0].symbol_kind
+            else {
                 ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                     .diagnostics
                     .push(Diagnostic {
@@ -829,7 +831,7 @@ fn type_of_binary(
                         )),
                     });
             }
-            
+
             // TODO lhs must be lvalue
 
             if l_op_ty.0 == r_op_ty.0 {
@@ -886,8 +888,8 @@ fn type_of_local_variable(
     };
 
     let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
-            .source_path
-            .clone();
+        .source_path
+        .clone();
 
     if ty.0 == VOID_TY_ID {
         ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
