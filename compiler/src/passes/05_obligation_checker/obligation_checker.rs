@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::datastructures::ir::oir::{LocatedOperation, Operation};
 use crate::datastructures::place_tree::loan::LoanId;
-use crate::datastructures::place_tree::place::PlacePath;
+use crate::datastructures::place_tree::place::{PlaceOverlap, PlacePath};
+use crate::datastructures::place_tree::place_tree::PlaceTree;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct Fact {
@@ -144,7 +146,7 @@ impl AnalysisState {
             let right = other.reference_targets(path);
             joined.set_reference_targets(path.clone(), left.join(&right));
         }
-        
+
         for (path, right) in &other.reference_targets {
             if !self.reference_targets.contains_key(path) {
                 joined.set_reference_targets(path.clone(), ReferenceTargets::none().join(right));
@@ -152,5 +154,140 @@ impl AnalysisState {
         }
 
         joined
+    }
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum ObligationKind {
+    Available,
+    Permission,
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum Verdict {
+    ProvenSafe,
+    ProvenUnsafe,
+    RequiresRuntimeCheck,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObligationResult {
+    pub kind: ObligationKind,
+    pub path: PlacePath,
+    pub verdict: Verdict,
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum AccessKind {
+    Read,
+    Write,
+}
+
+pub fn apply_operation(
+    tree: &PlaceTree,
+    state: &mut AnalysisState,
+    located: &LocatedOperation,
+) -> Vec<ObligationResult> {
+    let mut results = Vec::new();
+
+    match &located.operation {
+        Operation::Read { from } => {
+            if let Some(from) = from {
+                results.push(availability_obligation(state, from));
+                results.push(permission_obligation(tree, state, from, AccessKind::Read));
+            }
+        }
+        Operation::Write { to } => {
+            if let Some(to) = to {
+                results.push(permission_obligation(tree, state, to, AccessKind::Write));
+                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+            }
+        }
+        Operation::Move { from, to } => {
+            if let Some(from) = from {
+                results.push(availability_obligation(state, from));
+                results.push(permission_obligation(tree, state, from, AccessKind::Write));
+                state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
+            }
+            if let Some(to) = to {
+                results.push(permission_obligation(tree, state, to, AccessKind::Write));
+                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+            }
+        }
+        Operation::Borrow { from, to, is_mut } => {
+            if let Some(from) = from {
+                results.push(availability_obligation(state, from));
+                let access = if *is_mut {
+                    AccessKind::Write
+                } else {
+                    AccessKind::Read
+                };
+                results.push(permission_obligation(tree, state, from, access));
+            }
+            if let Some(to) = to {
+                results.push(permission_obligation(tree, state, to, AccessKind::Write));
+                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+            }
+            if let Some(loan) = tree.loan_created_at(located.id) {
+                state.set_loan_activity(loan.id, Fact::DEFINITELY_TRUE);
+            }
+        }
+        Operation::Drop { .. } => {}
+    }
+
+    results
+}
+
+fn availability_obligation(state: &AnalysisState, path: &PlacePath) -> ObligationResult {
+    let fact = state.availability(path);
+    let verdict = if fact.must() {
+        Verdict::ProvenSafe
+    } else if fact.may() {
+        Verdict::RequiresRuntimeCheck
+    } else {
+        Verdict::ProvenUnsafe
+    };
+
+    ObligationResult {
+        kind: ObligationKind::Available,
+        path: path.clone(),
+        verdict,
+    }
+}
+
+fn permission_obligation(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    access: AccessKind,
+) -> ObligationResult {
+    let mut verdict = Verdict::ProvenSafe;
+
+    for loan in tree.loans() {
+        let activity = state.loan_activity(loan.id);
+        if !activity.may() {
+            continue;
+        }
+        if access == AccessKind::Read && !loan.mutable {
+            continue;
+        }
+
+        let overlap = tree.do_places_overlap(path, &loan.origin);
+        if overlap == PlaceOverlap::DefinitelyNot {
+            continue;
+        }
+
+        if activity.must() && overlap == PlaceOverlap::Definitely {
+            verdict = Verdict::ProvenUnsafe;
+            break;
+        }
+
+        verdict = Verdict::RequiresRuntimeCheck;
+    }
+
+    ObligationResult {
+        kind: ObligationKind::Permission,
+        path: path.clone(),
+        verdict,
     }
 }

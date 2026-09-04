@@ -20,6 +20,30 @@ pub struct PlaceTree {
 }
 
 impl PlaceTree {
+    #[cfg(test)]
+    pub(crate) fn for_test(place_count: usize) -> PlaceTree {
+        let lifetime = PlaceTreeBuilder::synthetic_lifetime(ScopeId(0));
+        let mut places = Vec::new();
+
+        for place_i in 0..place_count {
+            places.push(Place {
+                name: format!("place_{place_i}"),
+                ty: TypeId(VOID_TY_ID),
+                lifetime,
+                available: false,
+                children: Vec::new(),
+                parent: None,
+                is_mut: true,
+            });
+        }
+
+        PlaceTree {
+            places,
+            loans: Vec::new(),
+            root: PlaceId(0),
+        }
+    }
+
     pub fn get(&self, id: PlaceId) -> Option<&Place> {
         self.places.get(id.0)
     }
@@ -38,6 +62,7 @@ impl PlaceTree {
 
     pub fn loan(
         &mut self,
+        created_at: OperationId,
         origin: PlacePath,
         destination: PlacePath,
         lifetime: Lifetime,
@@ -48,12 +73,23 @@ impl PlaceTree {
         let id = LoanId(self.loans.len());
         self.loans.push(Loan {
             id,
+            created_at,
             mutable,
             origin,
             destination,
             lifetime,
         });
         id
+    }
+
+    pub fn loan_created_at(&self, operation: OperationId) -> Option<&Loan> {
+        for loan in &self.loans {
+            if loan.created_at == operation {
+                return Some(loan);
+            }
+        }
+
+        None
     }
 
     pub fn is_loaned(&self, path: &PlacePath) -> bool {
@@ -78,14 +114,19 @@ impl PlaceTree {
             match (left_projection, right_projection) {
                 // field overlap -> both fields have the same name
                 (Projection::Field(left), Projection::Field(right)) if left == right => {}
-                
+
                 // constant index overlap -> both indices are the same
-                (Projection::Index(Index::Constant(left)), Projection::Index(Index::Constant(right))) if left == right => {}
-                
+                (
+                    Projection::Index(Index::Constant(left)),
+                    Projection::Index(Index::Constant(right)),
+                ) if left == right => {}
+
                 // both indices are different constants -> no overlap
                 // both indices are different contants, but at least one is a deref -> maybe overlap
                 (Projection::Index(Index::Constant(_)), Projection::Index(Index::Constant(_))) => {
-                    if Self::contains_deref(&left[projection_i..]) || Self::contains_deref(&right[projection_i..]) {
+                    if Self::contains_deref(&left[projection_i..])
+                        || Self::contains_deref(&right[projection_i..])
+                    {
                         return PlaceOverlap::Maybe;
                     }
 
@@ -100,7 +141,9 @@ impl PlaceTree {
 
                 // ..
                 _ => {
-                    if Self::contains_deref(&left[projection_i..]) || Self::contains_deref(&right[projection_i..]) {
+                    if Self::contains_deref(&left[projection_i..])
+                        || Self::contains_deref(&right[projection_i..])
+                    {
                         return PlaceOverlap::Maybe;
                     }
 
