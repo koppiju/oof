@@ -125,6 +125,11 @@ impl FunctionOir {
                 self.format_optional_path(from),
                 self.format_optional_path(to)
             ),
+            Operation::Copy { from, to } => format!(
+                "copy from {} to {}",
+                self.format_optional_path(from),
+                self.format_optional_path(to)
+            ),
             Operation::Borrow { from, to, is_mut } => {
                 let kind = if *is_mut { "mut borrow" } else { "borrow" };
                 format!(

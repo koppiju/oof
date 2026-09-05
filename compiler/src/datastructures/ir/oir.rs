@@ -113,6 +113,10 @@ pub enum Operation {
         from: Option<PlacePath>,
         to: Option<PlacePath>,
     },
+    Copy {
+        from: Option<PlacePath>,
+        to: Option<PlacePath>,
+    },
     Borrow {
         from: Option<PlacePath>,
         to: Option<PlacePath>,

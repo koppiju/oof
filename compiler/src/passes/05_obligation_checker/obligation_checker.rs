@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::datastructures::ir::oir::{LocatedOperation, Operation};
+use crate::datastructures::ir::oir::{
+    ControlFlowPrimitive, FunctionOir, LocatedOperation, Operation, OperationId,
+};
 use crate::datastructures::place_tree::loan::LoanId;
 use crate::datastructures::place_tree::place::{PlaceOverlap, PlacePath};
 use crate::datastructures::place_tree::place_tree::PlaceTree;
@@ -117,6 +119,43 @@ impl AnalysisState {
         self.reference_targets.insert(path, targets);
     }
 
+    fn replace_reference_targets(&mut self, path: PlacePath, targets: ReferenceTargets) {
+        let old_targets = self.reference_targets(&path);
+        self.reference_targets.insert(path, targets);
+
+        let ReferenceTargets::Known(old_loans) = old_targets else {
+            return;
+        };
+        for loan in old_loans {
+            if !self.has_live_reference_to(loan) {
+                self.set_loan_activity(loan, Fact::DEFINITELY_FALSE);
+            }
+        }
+    }
+
+    fn remove_reference_targets(&mut self, path: &PlacePath) {
+        self.replace_reference_targets(path.clone(), ReferenceTargets::none());
+    }
+
+    fn has_live_reference_to(&self, loan: LoanId) -> bool {
+        for (path, targets) in &self.reference_targets {
+            if !self.availability(path).may() {
+                continue;
+            }
+
+            match targets {
+                ReferenceTargets::Known(loans) => {
+                    if loans.contains(&loan) {
+                        return true;
+                    }
+                }
+                ReferenceTargets::Unknown => return true,
+            }
+        }
+
+        false
+    }
+
     pub fn join(&self, other: &AnalysisState) -> AnalysisState {
         let mut joined = AnalysisState::new();
 
@@ -200,6 +239,7 @@ pub fn apply_operation(
         Operation::Write { to } => {
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
+                state.remove_reference_targets(to);
                 state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
             }
         }
@@ -211,7 +251,24 @@ pub fn apply_operation(
             }
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
+                state.remove_reference_targets(to);
                 state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+            }
+        }
+        Operation::Copy { from, to } => {
+            let targets = match from {
+                Some(from) => {
+                    results.push(availability_obligation(state, from));
+                    results.push(permission_obligation(tree, state, from, AccessKind::Read));
+                    state.reference_targets(from)
+                }
+                None => ReferenceTargets::none(),
+            };
+
+            if let Some(to) = to {
+                results.push(permission_obligation(tree, state, to, AccessKind::Write));
+                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+                state.replace_reference_targets(to.clone(), targets);
             }
         }
         Operation::Borrow { from, to, is_mut } => {
@@ -224,18 +281,77 @@ pub fn apply_operation(
                 };
                 results.push(permission_obligation(tree, state, from, access));
             }
+            let loan = tree.loan_created_at(located.id);
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
                 state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+                let targets = match loan {
+                    Some(loan) => {
+                        let mut loans = HashSet::new();
+                        loans.insert(loan.id);
+                        ReferenceTargets::Known(loans)
+                    }
+                    None => ReferenceTargets::Unknown,
+                };
+                state.replace_reference_targets(to.clone(), targets);
             }
-            if let Some(loan) = tree.loan_created_at(located.id) {
+            if let Some(loan) = loan {
                 state.set_loan_activity(loan.id, Fact::DEFINITELY_TRUE);
             }
         }
-        Operation::Drop { .. } => {}
+        Operation::Drop { from } => {
+            if let Some(from) = from {
+                results.push(availability_obligation(state, from));
+                results.push(permission_obligation(tree, state, from, AccessKind::Write));
+                state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
+                state.remove_reference_targets(from);
+            }
+        }
     }
 
     results
+}
+
+pub fn discover_loans(function: &mut FunctionOir) {
+    let mut borrows = Vec::new();
+    collect_borrows(&function.control_flow_graph, &mut borrows);
+
+    for (operation, origin, destination, mutable) in borrows {
+        if function.place_tree.loan_created_at(operation).is_some() {
+            continue;
+        }
+
+        let lifetime = function.place_tree.place(destination.base).lifetime;
+        function
+            .place_tree
+            .loan(operation, origin, destination, lifetime, mutable);
+    }
+}
+
+fn collect_borrows(
+    primitives: &[ControlFlowPrimitive],
+    borrows: &mut Vec<(OperationId, PlacePath, PlacePath, bool)>,
+) {
+    for primitive in primitives {
+        match primitive {
+            ControlFlowPrimitive::Loop { body } => {
+                collect_borrows(std::slice::from_ref(body.as_ref()), borrows);
+            }
+            ControlFlowPrimitive::Condition { branches } => collect_borrows(branches, borrows),
+            ControlFlowPrimitive::Block { facts } => collect_borrows(facts, borrows),
+            ControlFlowPrimitive::Operation(located) => {
+                if let Operation::Borrow {
+                    from: Some(from),
+                    to: Some(to),
+                    is_mut,
+                } = &located.operation
+                {
+                    borrows.push((located.id, from.clone(), to.clone(), *is_mut));
+                }
+            }
+            ControlFlowPrimitive::Call { .. } | ControlFlowPrimitive::Return => {}
+        }
+    }
 }
 
 fn availability_obligation(state: &AnalysisState, path: &PlacePath) -> ObligationResult {

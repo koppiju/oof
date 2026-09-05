@@ -234,6 +234,13 @@ fn analyze_control_flow_primitive(
                     state.remove(from);
                     state.insert(to.clone(), provenance);
                 }
+                Operation::Copy {
+                    from: Some(from),
+                    to: Some(to),
+                } => {
+                    let provenance = provenance_from_path(from, &state, reference_parameters);
+                    state.insert(to.clone(), provenance);
+                }
                 Operation::Borrow {
                     from: Some(from),
                     to: Some(to),
