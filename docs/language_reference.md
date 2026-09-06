@@ -40,7 +40,8 @@
 
 # 1 Introduction
 
-mini-oof is a minimal c-like programming language designed to proof the concept of a new [memory safety policy](#82-memory-safety-policy).  
+mini-oof is a minimal c-like programming language designed to proof the concept of [hybrid borrow checking](https://github.com/koppiju/mini-oof/blob/main/docs/hybrid_borrow_checking.md).
+  
 This document describes the syntax, semantics & concepts of mini-oof. 
 
 Syntax is denoted in [extended backus naur form](https://en.wikipedia.org/wiki/Extended_Backus%E2%80%93Naur_form).

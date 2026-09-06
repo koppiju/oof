@@ -269,6 +269,7 @@ a loan `{ mutable: false, from: root.intern.x, to: root.intern.y, lifetime: <lif
 OIR stands for 'operation intermediate representation' and is control flow graph representation
 of each function that focuses on 6 operations:
 - move(from, to) 
+- copy(from, to)
 - borrow(from, to) 
 - read(from)
 - write(to)
