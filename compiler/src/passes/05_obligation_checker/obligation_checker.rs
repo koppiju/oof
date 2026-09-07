@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::oir::{
     ControlFlowPrimitive, FunctionOir, LocatedOperation, Operation, OperationId,
 };
@@ -216,6 +217,19 @@ pub struct ObligationResult {
     pub verdict: Verdict,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedOperation {
+    pub id: OperationId,
+    pub source: NodeId,
+    pub obligations: Vec<ObligationResult>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ControlFlowAnalysis {
+    pub exit_state: Option<AnalysisState>,
+    pub operations: Vec<CheckedOperation>,
+}
+
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 enum AccessKind {
     Read,
@@ -325,6 +339,111 @@ pub fn discover_loans(function: &mut FunctionOir) {
         function
             .place_tree
             .loan(operation, origin, destination, lifetime, mutable);
+    }
+}
+
+pub fn analyze_function(function: &mut FunctionOir) -> ControlFlowAnalysis {
+    discover_loans(function);
+
+    let mut initial_state = AnalysisState::new();
+    for parameter in &function.parameter_places {
+        initial_state.set_availability(parameter.clone(), Fact::DEFINITELY_TRUE);
+    }
+
+    // reference parameters start with a synthetic loan from their external
+    // referent. that external place is available on function entry.
+    for loan in function.place_tree.loans() {
+        for parameter in &function.parameter_places {
+            if loan.destination == *parameter {
+                initial_state.set_availability(loan.origin.clone(), Fact::DEFINITELY_TRUE);
+                break;
+            }
+        }
+    }
+
+    analyze_control_flow(
+        &function.place_tree,
+        &function.control_flow_graph,
+        initial_state,
+    )
+}
+
+pub fn analyze_control_flow(
+    tree: &PlaceTree,
+    primitives: &[ControlFlowPrimitive],
+    mut state: AnalysisState,
+) -> ControlFlowAnalysis {
+    let mut operations = Vec::new();
+
+    for primitive in primitives {
+        match primitive {
+            ControlFlowPrimitive::Operation(located) => {
+                let obligations = apply_operation(tree, &mut state, located);
+                operations.push(CheckedOperation {
+                    id: located.id,
+                    source: located.source,
+                    obligations,
+                });
+            }
+            ControlFlowPrimitive::Block { facts } => {
+                let analysis = analyze_control_flow(tree, facts, state);
+                operations.extend(analysis.operations);
+                let Some(exit_state) = analysis.exit_state else {
+                    return ControlFlowAnalysis {
+                        exit_state: None,
+                        operations,
+                    };
+                };
+                state = exit_state;
+            }
+            ControlFlowPrimitive::Condition { branches } => {
+                let mut joined_state: Option<AnalysisState> = None;
+
+                for branch in branches {
+                    let analysis =
+                        analyze_control_flow(tree, std::slice::from_ref(branch), state.clone());
+                    operations.extend(analysis.operations);
+
+                    if let Some(branch_state) = analysis.exit_state {
+                        joined_state = match joined_state {
+                            Some(previous) => Some(previous.join(&branch_state)),
+                            None => Some(branch_state),
+                        };
+                    }
+                }
+
+                let Some(condition_state) = joined_state else {
+                    return ControlFlowAnalysis {
+                        exit_state: None,
+                        operations,
+                    };
+                };
+                state = condition_state;
+            }
+            ControlFlowPrimitive::Loop { body } => {
+                // TODO: replaces this zero-or-one-iteration approximation with fixed-point computation!
+                let analysis =
+                    analyze_control_flow(tree, std::slice::from_ref(body.as_ref()), state.clone());
+                operations.extend(analysis.operations);
+                if let Some(body_state) = analysis.exit_state {
+                    state = state.join(&body_state);
+                }
+            }
+            ControlFlowPrimitive::Call { .. } => {
+                // call effects and call-result loans are handled in step 9.
+            }
+            ControlFlowPrimitive::Return => {
+                return ControlFlowAnalysis {
+                    exit_state: None,
+                    operations,
+                };
+            }
+        }
+    }
+
+    ControlFlowAnalysis {
+        exit_state: Some(state),
+        operations,
     }
 }
 
