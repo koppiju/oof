@@ -421,13 +421,11 @@ pub fn analyze_control_flow(
                 state = condition_state;
             }
             ControlFlowPrimitive::Loop { body } => {
-                // TODO: replaces this zero-or-one-iteration approximation with fixed-point computation!
-                let analysis =
-                    analyze_control_flow(tree, std::slice::from_ref(body.as_ref()), state.clone());
+                let analysis = analyze_loop(tree, body, state);
                 operations.extend(analysis.operations);
-                if let Some(body_state) = analysis.exit_state {
-                    state = state.join(&body_state);
-                }
+                state = analysis
+                    .exit_state
+                    .expect("a loop always has its zero-iteration exit");
             }
             ControlFlowPrimitive::Call { .. } => {
                 // call effects and call-result loans are handled in step 9.
@@ -444,6 +442,35 @@ pub fn analyze_control_flow(
     ControlFlowAnalysis {
         exit_state: Some(state),
         operations,
+    }
+}
+
+fn analyze_loop(
+    tree: &PlaceTree,
+    body: &ControlFlowPrimitive,
+    entry_state: AnalysisState,
+) -> ControlFlowAnalysis {
+    let mut header_state = entry_state.clone();
+
+    loop {
+        let analysis = analyze_control_flow(tree, std::slice::from_ref(body), header_state.clone());
+        let next_header = match analysis.exit_state {
+            Some(body_exit) => entry_state.join(&body_exit),
+            None => entry_state.clone(),
+        };
+
+        if next_header == header_state {
+            break;
+        }
+        header_state = next_header;
+    }
+
+    // analyze once at the fixed point.
+    let analysis = analyze_control_flow(tree, std::slice::from_ref(body), header_state.clone());
+
+    ControlFlowAnalysis {
+        exit_state: Some(header_state),
+        operations: analysis.operations,
     }
 }
 
