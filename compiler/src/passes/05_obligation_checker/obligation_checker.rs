@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::oir::{
-    ControlFlowPrimitive, FunctionOir, LocatedOperation, Operation, OperationId,
+    CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
+    LocatedOperation, Operation, OperationId,
 };
 use crate::datastructures::place_tree::loan::LoanId;
 use crate::datastructures::place_tree::place::{PlaceOverlap, PlacePath};
@@ -49,7 +50,7 @@ impl Fact {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReferenceTargets {
     Known(HashSet<LoanId>),
-    Unknown,
+    Unknown { mutable: bool },
 }
 
 impl ReferenceTargets {
@@ -59,7 +60,16 @@ impl ReferenceTargets {
 
     pub fn join(&self, other: &ReferenceTargets) -> ReferenceTargets {
         let (ReferenceTargets::Known(left), ReferenceTargets::Known(right)) = (self, other) else {
-            return ReferenceTargets::Unknown;
+            let mutable = match (self, other) {
+                (ReferenceTargets::Unknown { mutable }, ReferenceTargets::Known(_))
+                | (ReferenceTargets::Known(_), ReferenceTargets::Unknown { mutable }) => *mutable,
+                (
+                    ReferenceTargets::Unknown { mutable: left },
+                    ReferenceTargets::Unknown { mutable: right },
+                ) => *left || *right,
+                _ => unreachable!(),
+            };
+            return ReferenceTargets::Unknown { mutable };
         };
 
         let mut joined = left.clone();
@@ -150,7 +160,7 @@ impl AnalysisState {
                         return true;
                     }
                 }
-                ReferenceTargets::Unknown => return true,
+                ReferenceTargets::Unknown { .. } => return true,
             }
         }
 
@@ -305,7 +315,7 @@ pub fn apply_operation(
                         loans.insert(loan.id);
                         ReferenceTargets::Known(loans)
                     }
-                    None => ReferenceTargets::Unknown,
+                    None => ReferenceTargets::Unknown { mutable: *is_mut },
                 };
                 state.replace_reference_targets(to.clone(), targets);
             }
@@ -328,10 +338,14 @@ pub fn apply_operation(
 
 pub fn discover_loans(function: &mut FunctionOir) {
     let mut borrows = Vec::new();
-    collect_borrows(&function.control_flow_graph, &mut borrows);
+    collect_loans(&function.control_flow_graph, &mut borrows);
 
     for (operation, origin, destination, mutable) in borrows {
-        if function.place_tree.loan_created_at(operation).is_some() {
+        if function
+            .place_tree
+            .loan_created_at_from(operation, &origin)
+            .is_some()
+        {
             continue;
         }
 
@@ -427,8 +441,19 @@ pub fn analyze_control_flow(
                     .exit_state
                     .expect("a loop always has its zero-iteration exit");
             }
-            ControlFlowPrimitive::Call { .. } => {
-                // call effects and call-result loans are handled in step 9.
+            ControlFlowPrimitive::Call {
+                id,
+                source,
+                arguments,
+                result,
+                ..
+            } => {
+                let obligations = apply_call(tree, &mut state, *id, arguments, result.as_ref());
+                operations.push(CheckedOperation {
+                    id: *id,
+                    source: *source,
+                    obligations,
+                });
             }
             ControlFlowPrimitive::Return => {
                 return ControlFlowAnalysis {
@@ -474,17 +499,17 @@ fn analyze_loop(
     }
 }
 
-fn collect_borrows(
+fn collect_loans(
     primitives: &[ControlFlowPrimitive],
     borrows: &mut Vec<(OperationId, PlacePath, PlacePath, bool)>,
 ) {
     for primitive in primitives {
         match primitive {
             ControlFlowPrimitive::Loop { body } => {
-                collect_borrows(std::slice::from_ref(body.as_ref()), borrows);
+                collect_loans(std::slice::from_ref(body.as_ref()), borrows);
             }
-            ControlFlowPrimitive::Condition { branches } => collect_borrows(branches, borrows),
-            ControlFlowPrimitive::Block { facts } => collect_borrows(facts, borrows),
+            ControlFlowPrimitive::Condition { branches } => collect_loans(branches, borrows),
+            ControlFlowPrimitive::Block { facts } => collect_loans(facts, borrows),
             ControlFlowPrimitive::Operation(located) => {
                 if let Operation::Borrow {
                     from: Some(from),
@@ -495,9 +520,120 @@ fn collect_borrows(
                     borrows.push((located.id, from.clone(), to.clone(), *is_mut));
                 }
             }
+            ControlFlowPrimitive::Call {
+                id,
+                result:
+                    Some(CallResult {
+                        place,
+                        effect:
+                            CallResultEffect::Borrowed {
+                                possible_origins,
+                                is_mut,
+                            },
+                    }),
+                ..
+            } => {
+                for origin in possible_origins {
+                    borrows.push((*id, origin.clone(), place.clone(), *is_mut));
+                }
+            }
             ControlFlowPrimitive::Call { .. } | ControlFlowPrimitive::Return => {}
         }
     }
+}
+
+fn apply_call(
+    tree: &PlaceTree,
+    state: &mut AnalysisState,
+    id: OperationId,
+    arguments: &[CallArgument],
+    result: Option<&CallResult>,
+) -> Vec<ObligationResult> {
+    let mut obligations = Vec::new();
+
+    for argument in arguments {
+        match argument {
+            CallArgument::Value(Some(from)) => {
+                obligations.push(availability_obligation(state, from));
+                obligations.push(permission_obligation(tree, state, from, AccessKind::Read));
+            }
+            CallArgument::Value(None) => {}
+            CallArgument::Borrow { from, is_mut } => {
+                obligations.push(availability_obligation(state, from));
+                let access = if *is_mut {
+                    AccessKind::Write
+                } else {
+                    AccessKind::Read
+                };
+                obligations.push(permission_obligation(tree, state, from, access));
+            }
+        }
+    }
+
+    let Some(result) = result else {
+        return obligations;
+    };
+
+    state.set_availability(result.place.clone(), Fact::DEFINITELY_TRUE);
+    match &result.effect {
+        CallResultEffect::Owned => {
+            state.replace_reference_targets(result.place.clone(), ReferenceTargets::none());
+        }
+        CallResultEffect::Borrowed {
+            possible_origins,
+            is_mut,
+        } => {
+            let mut targets = HashSet::new();
+            let mut unknown_mutability = None;
+            let candidate_activity = if possible_origins.len() == 1 {
+                Fact::DEFINITELY_TRUE
+            } else {
+                Fact::MAYBE
+            };
+
+            for origin in possible_origins {
+                match state.reference_targets(origin) {
+                    ReferenceTargets::Known(existing) if !existing.is_empty() => {
+                        for loan in existing {
+                            targets.insert(loan);
+                        }
+                    }
+                    ReferenceTargets::Known(_) => {
+                        if let Some(loan) = tree.loan_created_at_from(id, origin) {
+                            targets.insert(loan.id);
+                            state.set_loan_activity(loan.id, candidate_activity);
+                        } else {
+                            unknown_mutability = Some(*is_mut);
+                        }
+                    }
+                    ReferenceTargets::Unknown { mutable } => {
+                        unknown_mutability = Some(mutable || *is_mut);
+                    }
+                }
+            }
+
+            let reference_targets = match unknown_mutability {
+                Some(mutable) => ReferenceTargets::Unknown { mutable },
+                None if targets.is_empty() => ReferenceTargets::Unknown { mutable: *is_mut },
+                None => ReferenceTargets::Known(targets),
+            };
+            state.replace_reference_targets(result.place.clone(), reference_targets);
+        }
+        CallResultEffect::UnknownBorrow { is_mut } => {
+            state.replace_reference_targets(
+                result.place.clone(),
+                ReferenceTargets::Unknown { mutable: *is_mut },
+            );
+        }
+        CallResultEffect::Unresolved => {
+            state.replace_reference_targets(
+                result.place.clone(),
+                ReferenceTargets::Unknown { mutable: true },
+            );
+        }
+    }
+
+    obligations
 }
 
 fn availability_obligation(state: &AnalysisState, path: &PlacePath) -> ObligationResult {
@@ -524,6 +660,20 @@ fn permission_obligation(
     access: AccessKind,
 ) -> ObligationResult {
     let mut verdict = Verdict::ProvenSafe;
+
+    for (reference, targets) in &state.reference_targets {
+        let ReferenceTargets::Unknown { mutable } = targets else {
+            continue;
+        };
+        if !state.availability(reference).may() {
+            continue;
+        }
+        if access == AccessKind::Read && !mutable {
+            continue;
+        }
+        verdict = Verdict::RequiresRuntimeCheck;
+        break;
+    }
 
     for loan in tree.loans() {
         let activity = state.loan_activity(loan.id);

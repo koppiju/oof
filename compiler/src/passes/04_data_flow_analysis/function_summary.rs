@@ -438,6 +438,7 @@ fn resolve_calls(
                 callee,
                 arguments,
                 result,
+                ..
             } => {
                 let Some(result) = result else {
                     continue;

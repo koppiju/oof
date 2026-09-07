@@ -712,6 +712,8 @@ fn call_to_oir(
     });
 
     primitives.push(ControlFlowPrimitive::Call {
+        id: ptb.next_operation_id(),
+        source: call_source,
         callee,
         arguments,
         result,

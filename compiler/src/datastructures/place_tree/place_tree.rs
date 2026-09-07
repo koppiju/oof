@@ -92,6 +92,20 @@ impl PlaceTree {
         None
     }
 
+    pub fn loan_created_at_from(
+        &self,
+        operation: OperationId,
+        origin: &PlacePath,
+    ) -> Option<&Loan> {
+        for loan in &self.loans {
+            if loan.created_at == operation && loan.origin == *origin {
+                return Some(loan);
+            }
+        }
+
+        None
+    }
+
     pub fn is_loaned(&self, path: &PlacePath) -> bool {
         for loan in &self.loans {
             if loan.origin == *path {
@@ -280,13 +294,18 @@ impl PlaceTreeBuilder {
     }
 
     pub fn operation(&mut self, source: NodeId, operation: Operation) -> ControlFlowPrimitive {
-        let id = OperationId(self.next_operation_index);
-        self.next_operation_index += 1;
+        let id = self.next_operation_id();
         ControlFlowPrimitive::Operation(LocatedOperation {
             id,
             source,
             operation,
         })
+    }
+
+    pub fn next_operation_id(&mut self) -> OperationId {
+        let id = OperationId(self.next_operation_index);
+        self.next_operation_index += 1;
+        id
     }
 
     pub fn declare_variable(

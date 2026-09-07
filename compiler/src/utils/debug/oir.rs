@@ -57,12 +57,14 @@ impl FunctionOir {
                 writeln!(f, "}}")
             }
             ControlFlowPrimitive::Call {
+                id,
                 callee,
                 arguments,
                 result,
+                ..
             } => {
                 Self::write_indentation(f, indentation)?;
-                writeln!(f, "call {}(", callee.name)?;
+                writeln!(f, "op#{} call {}(", id.0, callee.name)?;
                 for (index, argument) in arguments.iter().enumerate() {
                     Self::write_indentation(f, indentation + 1)?;
                     match argument {
