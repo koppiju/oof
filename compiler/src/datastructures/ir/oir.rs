@@ -94,6 +94,7 @@ pub enum ControlFlowPrimitive {
         callee: FunctionReference,
         arguments: Vec<CallArgument>,
         result: Option<CallResult>,
+        runtime_checks: Vec<RuntimeCheck>,
     },
     Return,
     Operation(LocatedOperation),
@@ -107,6 +108,19 @@ pub struct LocatedOperation {
     pub id: OperationId,
     pub source: NodeId,
     pub operation: Operation,
+    pub runtime_checks: Vec<RuntimeCheck>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct RuntimeCheck {
+    pub kind: RuntimeCheckKind,
+    pub path: PlacePath,
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum RuntimeCheckKind {
+    Availability,
+    Permission,
 }
 
 #[derive(Debug, Clone)]

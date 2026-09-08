@@ -299,6 +299,7 @@ impl PlaceTreeBuilder {
             id,
             source,
             operation,
+            runtime_checks: Vec::new(),
         })
     }
 

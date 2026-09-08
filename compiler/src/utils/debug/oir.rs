@@ -61,6 +61,7 @@ impl FunctionOir {
                 callee,
                 arguments,
                 result,
+                runtime_checks,
                 ..
             } => {
                 Self::write_indentation(f, indentation)?;
@@ -85,6 +86,15 @@ impl FunctionOir {
                     Self::write_indentation(f, indentation + 1)?;
                     writeln!(f, "result: {}", self.format_call_result(result))?;
                 }
+                for check in runtime_checks {
+                    Self::write_indentation(f, indentation + 1)?;
+                    writeln!(
+                        f,
+                        "runtime check: {:?} on {}",
+                        check.kind,
+                        format_path(&self.place_tree, &check.path)
+                    )?;
+                }
                 Self::write_indentation(f, indentation)?;
                 writeln!(f, ")")
             }
@@ -94,12 +104,21 @@ impl FunctionOir {
             }
             ControlFlowPrimitive::Operation(operation) => {
                 Self::write_indentation(f, indentation)?;
-                writeln!(
+                write!(
                     f,
                     "op#{} {}",
                     operation.id.0,
                     self.format_operation(&operation.operation)
-                )
+                )?;
+                for check in &operation.runtime_checks {
+                    write!(
+                        f,
+                        " [runtime check: {:?} on {}]",
+                        check.kind,
+                        format_path(&self.place_tree, &check.path)
+                    )?;
+                }
+                writeln!(f)
             }
         }
     }

@@ -1,5 +1,5 @@
 use crate::datastructures::context::context::{Context, ModuleState};
-use crate::passes::{data_flow_analysis, parser, resolver, type_checker};
+use crate::passes::{data_flow_analysis, obligation_checker, parser, resolver, type_checker};
 use crate::utils::configuration::Configuration;
 use crate::utils::diagnostics::{self, Diagnostic};
 
@@ -13,6 +13,7 @@ pub fn run(configuration: Configuration) {
             resolver::build_context,
             type_checker::check,
             data_flow_analysis::analyse,
+            obligation_checker::check,
         ],
     ) {
         print_diagnostics(diagnostics);

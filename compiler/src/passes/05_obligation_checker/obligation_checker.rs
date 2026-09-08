@@ -1,13 +1,17 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::datastructures::ir::ast::NodeId;
+use crate::datastructures::context::context::{Context, ModuleState};
+use crate::datastructures::ir::ast::{
+    Expression, FunctionDefinition, Item, LocatedExpression, Location, ModuleAst, NodeId, Operator,
+};
 use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
-    LocatedOperation, Operation, OperationId,
+    LocatedOperation, Operation, OperationId, RuntimeCheck, RuntimeCheckKind,
 };
 use crate::datastructures::place_tree::loan::LoanId;
 use crate::datastructures::place_tree::place::{PlaceOverlap, PlacePath};
 use crate::datastructures::place_tree::place_tree::PlaceTree;
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ObligationError};
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct Fact {
@@ -244,6 +248,52 @@ pub struct ControlFlowAnalysis {
 enum AccessKind {
     Read,
     Write,
+}
+
+pub fn check(ctx: &mut Context) {
+    for module in &mut ctx.modules {
+        let ModuleState::AstAndOir(ast, oir) = &mut module.state else {
+            continue;
+        };
+
+        let mut source_locations = HashMap::new();
+        collect_source_locations(ast, &mut source_locations);
+        let mut diagnostics = Vec::new();
+
+        for function in &mut oir.functions {
+            let analysis = analyze_function(function);
+            annotate_runtime_checks(&mut function.control_flow_graph, &analysis.operations);
+
+            for operation in analysis.operations {
+                for obligation in operation.obligations {
+                    if obligation.verdict != Verdict::ProvenUnsafe {
+                        continue;
+                    }
+
+                    let error = match obligation.kind {
+                        ObligationKind::Available => ObligationError::UnavailablePlace,
+                        ObligationKind::Permission => ObligationError::PermissionDenied,
+                    };
+                    let msg = match obligation.kind {
+                        ObligationKind::Available => "place is not available",
+                        ObligationKind::Permission => "access conflicts with an active borrow",
+                    };
+                    let location = match source_locations.get(&operation.source) {
+                        Some(location) => *location,
+                        None => Location { lo: 0, hi: 0 },
+                    };
+                    diagnostics.push(Diagnostic {
+                        msg: msg.to_owned(),
+                        loc: location,
+                        mod_path: module.source_path.clone(),
+                        kind: DiagnosticKind::Error(ErrorKind::ObligationError(error)),
+                    });
+                }
+            }
+        }
+
+        module.diagnostics.extend(diagnostics);
+    }
 }
 
 pub fn apply_operation(
@@ -701,5 +751,172 @@ fn permission_obligation(
         kind: ObligationKind::Permission,
         path: path.clone(),
         verdict,
+    }
+}
+
+fn annotate_runtime_checks(
+    primitives: &mut [ControlFlowPrimitive],
+    operations: &[CheckedOperation],
+) {
+    let mut checks_by_operation = HashMap::new();
+    for operation in operations {
+        let mut checks = Vec::new();
+        for obligation in &operation.obligations {
+            if obligation.verdict != Verdict::RequiresRuntimeCheck {
+                continue;
+            }
+            let kind = match obligation.kind {
+                ObligationKind::Available => RuntimeCheckKind::Availability,
+                ObligationKind::Permission => RuntimeCheckKind::Permission,
+            };
+            checks.push(RuntimeCheck {
+                kind,
+                path: obligation.path.clone(),
+            });
+        }
+        checks_by_operation.insert(operation.id, checks);
+    }
+
+    annotate_primitives(primitives, &checks_by_operation);
+}
+
+fn annotate_primitives(
+    primitives: &mut [ControlFlowPrimitive],
+    checks_by_operation: &HashMap<OperationId, Vec<RuntimeCheck>>,
+) {
+    for primitive in primitives {
+        match primitive {
+            ControlFlowPrimitive::Loop { body } => {
+                annotate_primitives(std::slice::from_mut(body.as_mut()), checks_by_operation);
+            }
+            ControlFlowPrimitive::Condition { branches } => {
+                annotate_primitives(branches, checks_by_operation);
+            }
+            ControlFlowPrimitive::Block { facts } => {
+                annotate_primitives(facts, checks_by_operation);
+            }
+            ControlFlowPrimitive::Call {
+                id, runtime_checks, ..
+            } => {
+                *runtime_checks = match checks_by_operation.get(id) {
+                    Some(checks) => checks.clone(),
+                    None => Vec::new(),
+                };
+            }
+            ControlFlowPrimitive::Operation(operation) => {
+                operation.runtime_checks = match checks_by_operation.get(&operation.id) {
+                    Some(checks) => checks.clone(),
+                    None => Vec::new(),
+                };
+            }
+            ControlFlowPrimitive::Return => {}
+        }
+    }
+}
+
+fn collect_source_locations(ast: &ModuleAst, locations: &mut HashMap<NodeId, Location>) {
+    for item in &ast.items {
+        match &item.node {
+            Item::GlobalFunction(function) => collect_function_locations(&function.node, locations),
+            Item::Extern(functions) => {
+                for function in functions {
+                    collect_function_locations(&function.node, locations);
+                }
+            }
+            Item::GlobalVariable(variable) => {
+                locations.insert(variable.node.dtype.node_id, variable.node.dtype.location);
+                if let Some(value) = &variable.node.value {
+                    collect_expression_locations(value, locations);
+                }
+            }
+            Item::Use { .. } | Item::ProductType { .. } => {}
+        }
+    }
+}
+
+fn collect_function_locations(
+    function: &FunctionDefinition,
+    locations: &mut HashMap<NodeId, Location>,
+) {
+    for parameter in &function.parameters {
+        locations.insert(parameter.node.dtype.node_id, parameter.node.dtype.location);
+        if let Some(value) = &parameter.node.value {
+            collect_expression_locations(value, locations);
+        }
+    }
+    if let Some(body) = &function.body {
+        collect_expression_locations(body, locations);
+    }
+}
+
+fn collect_expression_locations(
+    expression: &LocatedExpression,
+    locations: &mut HashMap<NodeId, Location>,
+) {
+    locations.insert(expression.node_id, expression.location);
+
+    match &*expression.node {
+        Expression::Unsafe(inner) => collect_expression_locations(inner, locations),
+        Expression::List(elements) | Expression::Block(elements, _) => {
+            for element in elements {
+                collect_expression_locations(element, locations);
+            }
+        }
+        Expression::ListInitializer { init_elem, .. } => {
+            collect_expression_locations(init_elem, locations);
+        }
+        Expression::Unary { operator, operand } => {
+            collect_operator_locations(&operator.node, locations);
+            collect_expression_locations(operand, locations);
+        }
+        Expression::Binary {
+            left,
+            operator,
+            right,
+        } => {
+            collect_expression_locations(left, locations);
+            collect_operator_locations(&operator.node, locations);
+            collect_expression_locations(right, locations);
+        }
+        Expression::LocalVariable(variable) => {
+            locations.insert(variable.dtype.node_id, variable.dtype.location);
+            if let Some(value) = &variable.value {
+                collect_expression_locations(value, locations);
+            }
+        }
+        Expression::Conditional {
+            conditional_branches,
+            else_branch,
+        } => {
+            for branch in conditional_branches {
+                collect_expression_locations(&branch.node.condition, locations);
+                collect_expression_locations(&branch.node.expression, locations);
+            }
+            if let Some(else_branch) = else_branch {
+                collect_expression_locations(else_branch, locations);
+            }
+        }
+        Expression::Loop { condition, body } => {
+            collect_expression_locations(condition, locations);
+            collect_expression_locations(body, locations);
+        }
+        Expression::Return(value) => {
+            if let Some(value) = value {
+                collect_expression_locations(value, locations);
+            }
+        }
+        Expression::Literal(_) | Expression::Identifier(_) => {}
+    }
+}
+
+fn collect_operator_locations(operator: &Operator, locations: &mut HashMap<NodeId, Location>) {
+    match operator {
+        Operator::Call(arguments) => {
+            for argument in arguments {
+                collect_expression_locations(argument, locations);
+            }
+        }
+        Operator::Subscript(index) => collect_expression_locations(index, locations),
+        _ => {}
     }
 }

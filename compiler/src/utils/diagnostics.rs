@@ -55,10 +55,17 @@ pub enum TypeError {
 }
 
 #[derive(Debug, Clone)]
+pub enum ObligationError {
+    UnavailablePlace,
+    PermissionDenied,
+}
+
+#[derive(Debug, Clone)]
 pub enum ErrorKind {
     ParserError(ParserError),
     ResolverError(ResolverError),
     TypeError(TypeError),
+    ObligationError(ObligationError),
 }
 
 #[derive(Debug, Clone)]
@@ -360,6 +367,7 @@ impl fmt::Display for Diagnostic {
             DiagnosticKind::Error(ErrorKind::ParserError(_)) => "PARSER ERROR",
             DiagnosticKind::Error(ErrorKind::ResolverError(_)) => "RESOLVER ERROR",
             DiagnosticKind::Error(ErrorKind::TypeError(_)) => "TYPE ERROR",
+            DiagnosticKind::Error(ErrorKind::ObligationError(_)) => "MEMORY ERROR",
             DiagnosticKind::Warning(_) => "WARNING",
         };
 

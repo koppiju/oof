@@ -717,6 +717,7 @@ fn call_to_oir(
         callee,
         arguments,
         result,
+        runtime_checks: Vec::new(),
     });
 
     if let (Some(from), Some(to)) = (result_place.clone(), destination) {
