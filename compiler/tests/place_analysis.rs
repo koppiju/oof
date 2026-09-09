@@ -1,0 +1,49 @@
+use mini_oof::driver::apply_passes;
+use mini_oof::passes::{parser, resolver, type_checker, data_flow_analysis, obligation_checker};
+use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, TypeError};
+
+fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagnostic>> {
+    let mut ctx = mini_oof::datastructures::context::context::Context::new(
+        mini_oof::utils::configuration::Configuration {
+            source_file: std::path::PathBuf::from(format!(
+                "tests/test_files/04_place_analysis/{}",
+                source
+            )),
+        },
+    );
+
+    if let Err(diagnostics) = apply_passes(
+        &mut ctx,
+        vec![
+            parser::parse_module_tree,
+            resolver::build_context,
+            type_checker::check,
+            data_flow_analysis::analyse,
+            obligation_checker::check
+        ],
+    ) {
+        return Some(diagnostics);
+    }
+
+    None
+}
+
+// -------------------------------------------------------------------------------------------------
+
+#[test]
+fn err_borrow_after_local_move() {
+    if let Some(errors) = get_errors("err_borrow_after_local_move.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_borrow_argument_after_move() {
+    if let Some(errors) = get_errors("err_borrow_argument_after_move.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}

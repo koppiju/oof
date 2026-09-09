@@ -1,0 +1,8 @@
+class Point(int x, int y)
+
+void inspect(&Point p) {}
+
+void test(Point p) {
+    Point moved = p;
+    inspect(&p);
+}
