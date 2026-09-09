@@ -1,0 +1,9 @@
+class Point(int x, int y)
+
+void consume(Point p) {}
+
+void test(Point p) 
+{
+    consume(p);
+    &Point pr = &p;
+}

@@ -49,6 +49,15 @@ fn err_borrow_argument_after_move() {
 }
 
 #[test]
+fn err_borrow_argument_after_move_to_call() {
+    if let Some(errors) = get_errors("err_borrow_argument_after_move_to_call.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
 fn err_call_after_local_move() {
     if let Some(errors) = get_errors("err_call_after_local_move.moof".into()) {
         assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
