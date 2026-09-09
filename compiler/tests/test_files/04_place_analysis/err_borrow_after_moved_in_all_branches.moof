@@ -1,0 +1,13 @@
+class Point(int x, int y)
+
+void test(Point p, bool condition) 
+{
+    if (condition) {
+        Point first = p;
+    } 
+    else {
+        Point second = p;
+    }
+
+    &Point pr = &p;
+}

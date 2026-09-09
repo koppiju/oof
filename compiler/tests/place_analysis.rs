@@ -74,3 +74,21 @@ fn err_loop_move_after_move() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_move_while_borrowed() {
+    if let Some(errors) = get_errors("err_move_while_borrowed.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_borrow_after_moved_in_all_branches() {
+    if let Some(errors) = get_errors("err_borrow_after_moved_in_all_branches.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}

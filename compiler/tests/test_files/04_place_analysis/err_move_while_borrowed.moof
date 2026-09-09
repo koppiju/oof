@@ -1,0 +1,6 @@
+class Point(int x, int y)
+
+void test(Point p) {
+    &Point pr = &p;
+    Point moved = p;
+}
