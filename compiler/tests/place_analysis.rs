@@ -47,3 +47,30 @@ fn err_borrow_argument_after_move() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_call_after_local_move() {
+    if let Some(errors) = get_errors("err_call_after_local_move.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_move_after_move() {
+    if let Some(errors) = get_errors("err_move_after_move.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_loop_move_after_move() {
+    if let Some(errors) = get_errors("err_loop_move_after_move.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
