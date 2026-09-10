@@ -476,7 +476,7 @@ fn call_result_from_summary(
             for origin in possible_origins {
                 let argument_places = match arguments.get(origin.argument) {
                     Some(CallArgument::Borrow { from, .. }) => vec![from.clone()],
-                    Some(CallArgument::Value(Some(from))) => match known_results.get(from) {
+                    Some(CallArgument::Copy(Some(from))) => match known_results.get(from) {
                         Some(CallResultEffect::Borrowed {
                             possible_origins, ..
                         }) => possible_origins.clone(),

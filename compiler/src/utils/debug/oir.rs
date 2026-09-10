@@ -69,8 +69,11 @@ impl FunctionOir {
                 for (index, argument) in arguments.iter().enumerate() {
                     Self::write_indentation(f, indentation + 1)?;
                     match argument {
-                        CallArgument::Value(from) => {
-                            writeln!(f, "{index}: value from {}", self.format_optional_path(from))?
+                        CallArgument::Copy(from) => {
+                            writeln!(f, "{index}: copy from {}", self.format_optional_path(from))?
+                        }
+                        CallArgument::Move(from) => {
+                            writeln!(f, "{index}: move from {}", self.format_optional_path(from))?
                         }
                         CallArgument::Borrow { from, is_mut } => {
                             let kind = if *is_mut { "mut borrow" } else { "borrow" };

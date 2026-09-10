@@ -603,11 +603,16 @@ fn apply_call(
 
     for argument in arguments {
         match argument {
-            CallArgument::Value(Some(from)) => {
+            CallArgument::Copy(Some(from)) => {
                 obligations.push(availability_obligation(state, from));
                 obligations.push(permission_obligation(tree, state, from, AccessKind::Read));
             }
-            CallArgument::Value(None) => {}
+            CallArgument::Move(Some(from)) => {
+                obligations.push(availability_obligation(state, from));
+                obligations.push(permission_obligation(tree, state, from, AccessKind::Write));
+                state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
+            }
+            CallArgument::Copy(None) | CallArgument::Move(None) => {}
             CallArgument::Borrow { from, is_mut } => {
                 obligations.push(availability_obligation(state, from));
                 let access = if *is_mut {

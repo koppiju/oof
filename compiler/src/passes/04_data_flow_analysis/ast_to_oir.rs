@@ -655,7 +655,7 @@ fn call_to_oir(
     let return_type = signature.return_type;
 
     for arg in args {
-        match &*arg.node {
+        let from = match &*arg.node {
             Expression::Unary { operator, operand }
                 if matches!(operator.node, Operator::AddressOf) =>
             {
@@ -664,13 +664,14 @@ fn call_to_oir(
                         .expect("borrow argument must originate from a place"),
                     is_mut: false,
                 });
+                continue;
             }
             Expression::Unary { operator, operand } => {
                 if let Operator::Call(args) = &operator.node {
                     let (nested_call, nested_result) =
                         call_to_oir(operand, args, None, ptb, ctx, parent_scope);
                     primitives.extend(nested_call);
-                    arguments.push(CallArgument::Value(nested_result));
+                    nested_result
                 } else {
                     let from = expr_to_place(arg, ctx, ptb);
                     if from.is_none() {
@@ -682,7 +683,7 @@ fn call_to_oir(
                             parent_scope,
                         ));
                     }
-                    arguments.push(CallArgument::Value(from));
+                    from
                 }
             }
             _ => {
@@ -696,9 +697,17 @@ fn call_to_oir(
                         parent_scope,
                     ));
                 }
-                arguments.push(CallArgument::Value(from));
+                from
             }
-        }
+        };
+
+        let argument = match &ctx.types[ctx.type_of[&arg.node_id].0] {
+            Ty::Primitive(_) | Ty::Reference(_) | Ty::RawPointer(_) | Ty::Slice(_) => {
+                CallArgument::Copy(from)
+            }
+            _ => CallArgument::Move(from),
+        };
+        arguments.push(argument);
     }
 
     let result_place = if return_type.0 == VOID_TY_ID {
