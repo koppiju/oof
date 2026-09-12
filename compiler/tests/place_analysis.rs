@@ -112,8 +112,17 @@ fn err_read_after_move() {
 }
 
 #[test]
-fn err_return_borrow() {
-    if let Some(errors) = get_errors("err_return_borrow.moof".into()) {
+fn err_return_borrowed_argument() {
+    if let Some(errors) = get_errors("err_return_borrowed_argument.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_return_borrowed_local() {
+    if let Some(errors) = get_errors("err_return_borrowed_local.moof".into()) {
         assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
     } else {
         assert!(false, "expected 1 error but got none");
