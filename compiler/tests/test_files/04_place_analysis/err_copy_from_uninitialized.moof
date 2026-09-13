@@ -1,0 +1,4 @@
+void main() {
+    int value;
+    int copy = value;
+}

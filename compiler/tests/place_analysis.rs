@@ -128,3 +128,30 @@ fn err_return_borrowed_local() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_borrow_from_uninitialized() {
+    if let Some(errors) = get_errors("err_borrow_from_uninitialized.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_move_from_uninitialized() {
+    if let Some(errors) = get_errors("err_move_from_uninitialized.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_copy_from_uninitialized() {
+    if let Some(errors) = get_errors("err_copy_from_uninitialized.moof".into()) {
+        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
