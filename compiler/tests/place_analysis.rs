@@ -1,6 +1,6 @@
 use mini_oof::driver::apply_passes;
 use mini_oof::passes::{parser, resolver, type_checker, data_flow_analysis, obligation_checker};
-use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, TypeError};
+use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, ObligationError, TypeError};
 
 fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagnostic>> {
     let mut ctx = mini_oof::datastructures::context::context::Context::new(
@@ -123,7 +123,12 @@ fn err_return_borrowed_argument() {
 #[test]
 fn err_return_borrowed_local() {
     if let Some(errors) = get_errors("err_return_borrowed_local.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::EscapingLocalReference
+            ))
+        ));
     } else {
         assert!(false, "expected 1 error but got none");
     }

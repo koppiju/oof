@@ -97,7 +97,12 @@ pub enum ControlFlowPrimitive {
         result: Option<CallResult>,
         runtime_checks: Vec<RuntimeCheck>,
     },
-    Return,
+    Return {
+        id: OperationId,
+        source: NodeId,
+        reference: Option<PlacePath>,
+        runtime_checks: Vec<RuntimeCheck>,
+    },
     Operation(LocatedOperation),
 }
 
@@ -122,6 +127,7 @@ pub struct RuntimeCheck {
 pub enum RuntimeCheckKind {
     Availability,
     Permission,
+    Lifetime,
 }
 
 #[derive(Debug, Clone)]

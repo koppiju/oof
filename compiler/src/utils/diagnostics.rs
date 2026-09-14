@@ -58,6 +58,7 @@ pub enum TypeError {
 pub enum ObligationError {
     UnavailablePlace,
     PermissionDenied,
+    EscapingLocalReference,
 }
 
 #[derive(Debug, Clone)]

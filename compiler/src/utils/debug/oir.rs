@@ -101,9 +101,20 @@ impl FunctionOir {
                 Self::write_indentation(f, indentation)?;
                 writeln!(f, ")")
             }
-            ControlFlowPrimitive::Return => {
+            ControlFlowPrimitive::Return {
+                id, runtime_checks, ..
+            } => {
                 Self::write_indentation(f, indentation)?;
-                writeln!(f, "return")
+                write!(f, "op#{} return", id.0)?;
+                for check in runtime_checks {
+                    write!(
+                        f,
+                        " [runtime check: {:?} on {}]",
+                        check.kind,
+                        format_path(&self.place_tree, &check.path)
+                    )?;
+                }
+                writeln!(f)
             }
             ControlFlowPrimitive::Operation(operation) => {
                 Self::write_indentation(f, indentation)?;

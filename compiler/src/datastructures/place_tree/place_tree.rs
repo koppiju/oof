@@ -17,6 +17,7 @@ pub struct PlaceTree {
     places: Vec<Place>,
     loans: Vec<Loan>,
     pub root: PlaceId,
+    external_root: PlaceId,
 }
 
 impl PlaceTree {
@@ -41,6 +42,7 @@ impl PlaceTree {
             places,
             loans: Vec::new(),
             root: PlaceId(0),
+            external_root: PlaceId(0),
         }
     }
 
@@ -54,6 +56,16 @@ impl PlaceTree {
 
     pub fn place_mut(&mut self, id: PlaceId) -> &mut Place {
         &mut self.places[id.0]
+    }
+
+    pub fn is_external(&self, mut place: PlaceId) -> bool {
+        while let Some(parent) = self.place(place).parent {
+            if parent == self.external_root {
+                return true;
+            }
+            place = parent;
+        }
+        false
     }
 
     pub fn loans(&self) -> &[Loan] {
@@ -213,6 +225,7 @@ impl PlaceTree {
 pub struct PlaceTreeBuilder {
     places: Vec<Place>,
     pub root: PlaceId,
+    external_root: PlaceId,
     return_place: Option<PlacePath>,
     next_call_index: usize,
     next_operation_index: usize,
@@ -223,6 +236,7 @@ impl PlaceTreeBuilder {
         let mut ptb = PlaceTreeBuilder {
             places: Vec::new(),
             root: PlaceId(0),
+            external_root: PlaceId(0),
             return_place: None,
             next_call_index: 0,
             next_operation_index: 0,
@@ -264,7 +278,7 @@ impl PlaceTreeBuilder {
             ctx,
         );
 
-        ptb.create_place(
+        ptb.external_root = ptb.create_place(
             String::from("extern"),
             TypeId(VOID_TY_ID),
             Lifetime {
@@ -290,6 +304,7 @@ impl PlaceTreeBuilder {
             places: self.places,
             loans: Vec::new(),
             root: self.root,
+            external_root: self.external_root,
         }
     }
 
@@ -307,6 +322,19 @@ impl PlaceTreeBuilder {
         let id = OperationId(self.next_operation_index);
         self.next_operation_index += 1;
         id
+    }
+
+    pub fn return_from(&mut self, source: NodeId, ctx: &Context) -> ControlFlowPrimitive {
+        let reference = self
+            .return_place
+            .clone()
+            .filter(|path| matches!(ctx.types[self.places[path.base.0].ty.0], Ty::Reference(_)));
+        ControlFlowPrimitive::Return {
+            id: self.next_operation_id(),
+            source,
+            reference,
+            runtime_checks: Vec::new(),
+        }
     }
 
     pub fn declare_variable(
@@ -450,7 +478,7 @@ impl PlaceTreeBuilder {
                             },
                         },
                         v.is_mut,
-                        Some(PlaceId(2)),
+                        Some(self.external_root),
                         ctx,
                     ),
                     projections: vec![],

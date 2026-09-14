@@ -132,18 +132,18 @@ fn function_body_to_oir(
         } else {
             expression_to_oir(&body.node, body.node_id, ptb, ctx, parent_scope)
         };
-        primitives.push(ControlFlowPrimitive::Return);
+        primitives.push(ptb.return_from(body.node_id, ctx));
         return primitives;
     };
 
     let Some((last, preceding)) = expressions.split_last() else {
-        return vec![ControlFlowPrimitive::Return];
+        return vec![ptb.return_from(body.node_id, ctx)];
     };
 
     if *last_terminated {
         let mut primitives = expression_to_oir(&body.node, body.node_id, ptb, ctx, parent_scope);
-        if !matches!(primitives.last(), Some(ControlFlowPrimitive::Return)) {
-            primitives.push(ControlFlowPrimitive::Return);
+        if !matches!(primitives.last(), Some(ControlFlowPrimitive::Return { .. })) {
+            primitives.push(ptb.return_from(body.node_id, ctx));
         }
         return primitives;
     }
@@ -171,7 +171,7 @@ fn function_body_to_oir(
         ));
     }
 
-    primitives.push(ControlFlowPrimitive::Return);
+    primitives.push(ptb.return_from(last.node_id, ctx));
     primitives
 }
 
@@ -491,7 +491,7 @@ pub fn expression_to_oir(
                 ));
             }
 
-            primitives.push(ControlFlowPrimitive::Return);
+            primitives.push(ptb.return_from(source, ctx));
             primitives
         }
     }

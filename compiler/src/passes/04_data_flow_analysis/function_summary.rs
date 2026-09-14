@@ -220,7 +220,7 @@ fn analyze_control_flow_primitive(
 
             vec![state]
         }
-        ControlFlowPrimitive::Return => {
+        ControlFlowPrimitive::Return { .. } => {
             return_states.push(state);
             vec![]
         }
@@ -451,7 +451,7 @@ fn resolve_calls(
                 result.effect = call_result_from_summary(summary, arguments, known_results);
                 known_results.insert(result.place.clone(), result.effect.clone());
             }
-            ControlFlowPrimitive::Return | ControlFlowPrimitive::Operation(_) => {}
+            ControlFlowPrimitive::Return { .. } | ControlFlowPrimitive::Operation(_) => {}
         }
     }
 }

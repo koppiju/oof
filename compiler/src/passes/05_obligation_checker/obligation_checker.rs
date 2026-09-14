@@ -9,7 +9,7 @@ use crate::datastructures::ir::oir::{
     LocatedOperation, Operation, OperationId, RuntimeCheck, RuntimeCheckKind,
 };
 use crate::datastructures::place_tree::loan::LoanId;
-use crate::datastructures::place_tree::place::{PlaceOverlap, PlacePath};
+use crate::datastructures::place_tree::place::{PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ObligationError};
 
@@ -89,6 +89,8 @@ impl ReferenceTargets {
 pub struct AnalysisState {
     availability: HashMap<PlacePath, Fact>,
     active_loans: HashMap<LoanId, Fact>,
+    // Captured at loan creation: reassigning a reference does not retarget a reborrow.
+    loan_outlives_function: HashMap<LoanId, Fact>,
     reference_targets: HashMap<PlacePath, ReferenceTargets>,
 }
 
@@ -97,6 +99,7 @@ impl AnalysisState {
         AnalysisState {
             availability: HashMap::new(),
             active_loans: HashMap::new(),
+            loan_outlives_function: HashMap::new(),
             reference_targets: HashMap::new(),
         }
     }
@@ -196,6 +199,18 @@ impl AnalysisState {
             }
         }
 
+        // A loan absent from one branch contributes no possible referent there.
+        for (loan, left) in &self.loan_outlives_function {
+            let fact = match other.loan_outlives_function.get(loan) {
+                Some(right) => left.join(*right),
+                None => *left,
+            };
+            joined.loan_outlives_function.insert(*loan, fact);
+        }
+        for (loan, right) in &other.loan_outlives_function {
+            joined.loan_outlives_function.entry(*loan).or_insert(*right);
+        }
+
         for (path, left) in &self.reference_targets {
             let right = other.reference_targets(path);
             joined.set_reference_targets(path.clone(), left.join(&right));
@@ -213,6 +228,7 @@ impl AnalysisState {
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum ObligationKind {
+    Lifetime,
     Available,
     Permission,
 }
@@ -272,10 +288,14 @@ pub fn check(ctx: &mut Context) {
 
                     let error = match obligation.kind {
                         ObligationKind::Available => ObligationError::UnavailablePlace,
+                        ObligationKind::Lifetime => ObligationError::EscapingLocalReference,
                         ObligationKind::Permission => ObligationError::PermissionDenied,
                     };
                     let msg = match obligation.kind {
                         ObligationKind::Available => "place is not available",
+                        ObligationKind::Lifetime => {
+                            "returned reference outlives function-owned storage"
+                        }
                         ObligationKind::Permission => "access conflicts with an active borrow",
                     };
                     let location = match source_locations.get(&operation.source) {
@@ -347,7 +367,19 @@ pub fn apply_operation(
         }
         Operation::Borrow { from, to, is_mut } => {
             if let Some(from) = from {
-                results.push(availability_obligation(state, from));
+                let fact = borrowed_place_availability(tree, state, from, &mut HashSet::new());
+                let verdict = if fact.must() {
+                    Verdict::ProvenSafe
+                } else if fact.may() {
+                    Verdict::RequiresRuntimeCheck
+                } else {
+                    Verdict::ProvenUnsafe
+                };
+                results.push(ObligationResult {
+                    kind: ObligationKind::Available,
+                    path: from.clone(),
+                    verdict,
+                });
                 let access = if *is_mut {
                     AccessKind::Write
                 } else {
@@ -356,6 +388,10 @@ pub fn apply_operation(
                 results.push(permission_obligation(tree, state, from, access));
             }
             let loan = tree.loan_created_at(located.id);
+            if let Some(loan) = loan {
+                let outlives = place_outlives_function(tree, state, &loan.origin);
+                state.loan_outlives_function.insert(loan.id, outlives);
+            }
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
                 state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
@@ -505,7 +541,21 @@ pub fn analyze_control_flow(
                     obligations,
                 });
             }
-            ControlFlowPrimitive::Return => {
+            ControlFlowPrimitive::Return {
+                id,
+                source,
+                reference,
+                ..
+            } => {
+                let obligations = reference
+                    .iter()
+                    .map(|path| return_lifetime_obligation(&state, path))
+                    .collect();
+                operations.push(CheckedOperation {
+                    id: *id,
+                    source: *source,
+                    obligations,
+                });
                 return ControlFlowAnalysis {
                     exit_state: None,
                     operations,
@@ -587,7 +637,7 @@ fn collect_loans(
                     borrows.push((*id, origin.clone(), place.clone(), *is_mut));
                 }
             }
-            ControlFlowPrimitive::Call { .. } | ControlFlowPrimitive::Return => {}
+            ControlFlowPrimitive::Call { .. } | ControlFlowPrimitive::Return { .. } => {}
         }
     }
 }
@@ -656,6 +706,8 @@ fn apply_call(
                     ReferenceTargets::Known(_) => {
                         if let Some(loan) = tree.loan_created_at_from(id, origin) {
                             targets.insert(loan.id);
+                            let outlives = place_outlives_function(tree, state, origin);
+                            state.loan_outlives_function.insert(loan.id, outlives);
                             state.set_loan_activity(loan.id, candidate_activity);
                         } else {
                             unknown_mutability = Some(*is_mut);
@@ -689,6 +741,107 @@ fn apply_call(
     }
 
     obligations
+}
+
+fn borrowed_place_availability(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    visited: &mut HashSet<LoanId>,
+) -> Fact {
+    let Some(index) = path
+        .projections
+        .iter()
+        .position(|p| *p == Projection::Deref)
+    else {
+        return state.availability(path);
+    };
+    let reference = PlacePath {
+        base: path.base,
+        projections: path.projections[..index].to_vec(),
+    };
+    let available = state.availability(&reference);
+    let targets = match state.reference_targets(&reference) {
+        ReferenceTargets::Known(loans) => loans
+            .into_iter()
+            .map(|id| {
+                if !visited.insert(id) {
+                    return Fact::MAYBE;
+                }
+                let mut origin = tree.loans()[id.0].origin.clone();
+                origin
+                    .projections
+                    .extend_from_slice(&path.projections[index + 1..]);
+                let fact = borrowed_place_availability(tree, state, &origin, visited);
+                visited.remove(&id);
+                fact
+            })
+            .reduce(Fact::join)
+            .unwrap_or(Fact::MAYBE),
+        ReferenceTargets::Unknown { .. } => Fact::MAYBE,
+    };
+    Fact {
+        may: available.may() && targets.may(),
+        must: available.must() && targets.must(),
+    }
+}
+
+// dereferencing changes the storage owner. 
+// fields and indices within that storage keep its lifetime.
+// deeper indirection needs further provenance.
+fn place_outlives_function(tree: &PlaceTree, state: &AnalysisState, path: &PlacePath) -> Fact {
+    if let Some(index) = path
+        .projections
+        .iter()
+        .position(|p| *p == Projection::Deref)
+    {
+        if path.projections[index + 1..].contains(&Projection::Deref) {
+            return Fact::MAYBE;
+        }
+        let reference = PlacePath {
+            base: path.base,
+            projections: path.projections[..index].to_vec(),
+        };
+        return reference_outlives_function(state, &reference);
+    }
+    if tree.is_external(path.base) {
+        Fact::DEFINITELY_TRUE
+    } else {
+        Fact::DEFINITELY_FALSE
+    }
+}
+
+fn reference_outlives_function(state: &AnalysisState, path: &PlacePath) -> Fact {
+    let ReferenceTargets::Known(loans) = state.reference_targets(path) else {
+        return Fact::MAYBE;
+    };
+    loans
+        .iter()
+        .map(|loan| {
+            state
+                .loan_outlives_function
+                .get(loan)
+                .copied()
+                .unwrap_or(Fact::MAYBE)
+        })
+        .reduce(Fact::join)
+        .unwrap_or(Fact::MAYBE)
+}
+
+fn return_lifetime_obligation(state: &AnalysisState, path: &PlacePath) -> ObligationResult {
+    let outlives = reference_outlives_function(state, path);
+    let verdict = if outlives.must() {
+        Verdict::ProvenSafe
+    } else if outlives.may() {
+        Verdict::RequiresRuntimeCheck
+    } else {
+        Verdict::ProvenUnsafe
+    };
+    ObligationResult {
+        kind: ObligationKind::Lifetime,
+        path: path.clone(),
+        verdict,
+    }
 }
 
 fn availability_obligation(state: &AnalysisState, path: &PlacePath) -> ObligationResult {
@@ -772,6 +925,7 @@ fn annotate_runtime_checks(
             }
             let kind = match obligation.kind {
                 ObligationKind::Available => RuntimeCheckKind::Availability,
+                ObligationKind::Lifetime => RuntimeCheckKind::Lifetime,
                 ObligationKind::Permission => RuntimeCheckKind::Permission,
             };
             checks.push(RuntimeCheck {
@@ -802,6 +956,9 @@ fn annotate_primitives(
             }
             ControlFlowPrimitive::Call {
                 id, runtime_checks, ..
+            }
+            | ControlFlowPrimitive::Return {
+                id, runtime_checks, ..
             } => {
                 *runtime_checks = match checks_by_operation.get(id) {
                     Some(checks) => checks.clone(),
@@ -814,7 +971,6 @@ fn annotate_primitives(
                     None => Vec::new(),
                 };
             }
-            ControlFlowPrimitive::Return => {}
         }
     }
 }
