@@ -11,7 +11,8 @@ use crate::datastructures::ir::oir::{
 use crate::datastructures::place_tree::loan::LoanId;
 use crate::datastructures::place_tree::place::{PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::place_tree::place_tree::PlaceTree;
-use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ObligationError};
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ObligationError, WarningKind};
+use std::path::PathBuf;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct Fact {
@@ -199,7 +200,7 @@ impl AnalysisState {
             }
         }
 
-        // A loan absent from one branch contributes no possible referent there.
+        // a loan absent from one branch contributes no possible referent there
         for (loan, left) in &self.loan_outlives_function {
             let fact = match other.loan_outlives_function.get(loan) {
                 Some(right) => left.join(*right),
@@ -272,13 +273,20 @@ pub fn check(ctx: &mut Context) {
             continue;
         };
 
-        let mut source_locations = HashMap::new();
+        let mut source_locations: HashMap<NodeId, Location> = HashMap::new();
         collect_source_locations(ast, &mut source_locations);
         let mut diagnostics = Vec::new();
 
         for function in &mut oir.functions {
             let analysis = analyze_function(function);
-            annotate_runtime_checks(&mut function.control_flow_graph, &analysis.operations);
+            let warnings = annotate_runtime_checks(
+                &mut function.control_flow_graph, 
+                &analysis.operations,
+                &source_locations,
+                &module.source_path
+            );
+
+            diagnostics.extend(warnings);
 
             for operation in analysis.operations {
                 for obligation in operation.obligations {
@@ -915,28 +923,50 @@ fn permission_obligation(
 fn annotate_runtime_checks(
     primitives: &mut [ControlFlowPrimitive],
     operations: &[CheckedOperation],
-) {
+    source_locations: &HashMap<NodeId, Location>,
+    mod_path: &PathBuf
+) -> Vec<Diagnostic> {
+
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let mut checks_by_operation = HashMap::new();
+
     for operation in operations {
         let mut checks = Vec::new();
         for obligation in &operation.obligations {
             if obligation.verdict != Verdict::RequiresRuntimeCheck {
                 continue;
             }
+            
             let kind = match obligation.kind {
                 ObligationKind::Available => RuntimeCheckKind::Availability,
                 ObligationKind::Lifetime => RuntimeCheckKind::Lifetime,
                 ObligationKind::Permission => RuntimeCheckKind::Permission,
             };
+            
             checks.push(RuntimeCheck {
                 kind,
                 path: obligation.path.clone(),
             });
+
+            let kind = match obligation.kind {
+                ObligationKind::Available => "availability",
+                ObligationKind::Lifetime => "lifetime",
+                ObligationKind::Permission => "permission",
+            };
+
+            diagnostics.push(Diagnostic { 
+                msg: format!("requires runtime {} check", kind), 
+                loc: source_locations.get(&operation.source).unwrap().clone(), 
+                mod_path: mod_path.clone(), 
+                kind: DiagnosticKind::Warning(WarningKind::RequiresRuntimeCheck)
+            })
         }
+
         checks_by_operation.insert(operation.id, checks);
     }
 
     annotate_primitives(primitives, &checks_by_operation);
+    diagnostics
 }
 
 fn annotate_primitives(

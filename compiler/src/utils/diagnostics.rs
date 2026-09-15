@@ -73,6 +73,7 @@ pub enum ErrorKind {
 pub enum WarningKind {
     UnusedVariable,
     UnusedFunction,
+    RequiresRuntimeCheck
 }
 
 #[derive(Debug, Clone)]
