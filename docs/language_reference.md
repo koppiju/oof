@@ -31,10 +31,10 @@
     2. [type conversions](#72-type-conversions)
         1. [implicit conversions](#721-implicit-conversions)
         2. [explicit conversions](#722-explicit-conversions)
-8. [Concepts](#8-concepts)
-    1. [value semantics](#81-value-semantics)
-    2. [memory safety policy](#82-memory-safety-policy)
-    3. [object lifecycle](#83-object-lifecycle)
+    3. [type semantics](#73-type-semantics)  
+8. [Concepts](#8-concepts)  
+    1. [memory safety policy](#82-memory-safety-policy)
+    2. [object lifecycle](#83-object-lifecycle)
 
 <br>
 
@@ -434,7 +434,7 @@ Types that are part of the language and known by the compiler.
 
 ### 7.1.2 composite types
 
-For simplicity the semantics of composite types are determined by the composite type itself
+For simplicity the [semantics](#73-type-semantics) of composite types are determined by the composite type itself
 and are independent of the semantics of its subtype `T`.
 
 | Type       | Syntax   | Description                                                                | Semantics    |
@@ -444,7 +444,7 @@ and are independent of the semantics of its subtype `T`.
 | Reference  | `&T`     | where `T` is the type of the memory pointed to                             | unrestricted |
 | RawPointer | `#T`     | where `T` is the type of the memory pointed to                             | unrestricted |
 | Vector     | `*[T]`   | where `T` is the type of the vector's elements                             | affine       |
-| Slice      | `&[T]`   | where `T` is the type of the slice's elements                              | unrestricted |
+| Slice      | `&[T]`   | where `T` is the type of the slice's elements                              | affine       |
 
 
 **NOTE:** raw pointers (i.e. `#T`) are required for c interop. Dereferencing a raw pointer
@@ -454,7 +454,7 @@ is considered [`unsafe`](#63-unsafe), and can only be done in an [`unsafe`](#63-
 ### 7.2.1 implicit conversions
 
 Implicit conversions are type conversions that guarantee that no information is lost and can therefore automatically performed by the compiler.
-The compiler can chain at most 3 implicit conversions together. This which allows e.g. to implicitly convert a bool to a float, without 
+The compiler can chain at most 3 implicit conversions together. This allows e.g. to implicitly convert a bool to a float, without 
 having a direct implicit conversion.
 
 |    | From     | To      |
@@ -487,16 +487,18 @@ Explicit conversions are type conversions that might lead to loss of information
 | 3 | `char(<int_expression>)`  | returns `char`. panics if the numeric value is > i8::max, or < i8::min                            |
 | 4 | `int(<float_expression>)` | truncates the fractional part (rounds toward zero), discarding everything after the decimal point. |
 
+## 7.3 type semantics
+
+Types in mini-oof can either be:
+- unrestricted (i.e. have copy semantics) 
+- or affine (i.e. have move semantics).  
+
+The semantics of a value depend on it's type.   
+- All intrinsic type semantics are listed in the tables [primitive types](#711-primitive-types) 
+and [composite types](#712-composite-types).  
+- any value of super type [class](#33-class) is considered to be affine.
+
 # 8 Concepts
-## 8.1 value semantics
-
-As already mentioned in the [type system](#7-type-system) section,
-types in mini-oof can either bei unrestricted (copy semantics + duplications are allowed) 
-or affine (move semantics + no duplications). The semantics of a value depend on it's type. 
-Each types semantics are listed in the tables [primitive types](#711-primitive-types) 
-and [composite types](#712-composite-types).
-In addition any value of super type [class](#33-class) is considered to be affine.
-
 
 ## 8.2 memory safety policy
 
