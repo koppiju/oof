@@ -50,7 +50,7 @@ Syntax is denoted in [extended backus naur form](https://en.wikipedia.org/wiki/E
 
 # 2 Modules
 
-Modules are organizational units represented by `.oof` files.  
+Modules are organizational units represented by `.moof` files.  
 They act as namespaces, grouping one or multiple [items](#3-items).
 
 A module can import other modules using the [`use`](#31-use) item.  
