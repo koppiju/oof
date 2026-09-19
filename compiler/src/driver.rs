@@ -17,18 +17,6 @@ pub fn run(configuration: Configuration) {
     for diagnostic in ctx.collect_diagnostics() {
         println!("{diagnostic}");
     }
-
-    // // print oir
-    // for module in &ctx.modules {
-    //     let ModuleState::AstAndOir(_, oir) = &module.state else {
-    //         panic!("");
-    //     };
-
-    //     for function in &oir.functions {
-    //         println!("\n────────────────────────────────────────────────────────────────────");
-    //         println!("{function}");
-    //     }
-    // }
 }
 
 pub fn apply_passes(
