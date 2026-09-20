@@ -32,9 +32,10 @@
         1. [implicit conversions](#721-implicit-conversions)
         2. [explicit conversions](#722-explicit-conversions)
     3. [type semantics](#73-type-semantics)  
-8. [Concepts](#8-concepts)  
-    1. [memory safety policy](#82-memory-safety-policy)
-    2. [object lifecycle](#83-object-lifecycle)
+        1. [object lifecycle](#83-object-lifecycle)
+            1. [object construction](#7311-object-construction)
+            2. [object lifetime](#7312-object-lifetime)
+            3. [`__drop__`](#7313-object-destruction)
 
 <br>
 
@@ -498,66 +499,10 @@ The semantics of a value depend on it's type.
 and [composite types](#712-composite-types).  
 - any value of super type [class](#33-class) is considered to be affine.
 
-# 8 Concepts
 
-## 8.2 memory safety policy
+## 7.3.1 object lifecycle
 
-mini-oof implements a memory safety policy inspired by Rust’s ownership model, but with a different treatment of reference uses.
-
-Rust classifies reference uses into two categories at compile time:
-- statically provable sound
-- statically unsound
-
-In mini-oof, reference uses are classified into three categories during compilation:
-- statically provable sound
-- statically provable unsound
-- neither (i.e. neither statically provable sound nor statically provable unsound)
-
-If the use of a reference falls into category 1, the compiler has proven that dereferencing it can never lead to a memory safety violation.
-
-If a reference use falls into category 2, the compiler has proven that a memory safety violation would occur.
-In this case the program is rejected and a compile-time error is produced.
-
-References that fall into category 3 cannot be classified statically.
-Such references are therefore instrumented so that violations can be detected at runtime.
-Two possible implementations for this runtime verification are considered:
-
-- ### Option 1 – Owner-based reference counting
-
-    Traditional reference counting is not an option, since cyclic references may lead to memory leaks.
-    Instead, mini-oof assigns a single owner to each allocation.
-    Non-owning references to the allocation are tracked using a reference counter.
-    The following conditions are enforced at runtime:
-    - Creating an instrumented pointer sets the reference count to 1
-    - Borrowing from an instrumented pointer increments the reference count
-    - When the owner goes out of scope and is destroyed, the reference counter must be 1.
-        If the counter is greater than 1, a runtime error is produced.
-    - When a non-owning reference goes out of scope, the reference counter is decremented.
-        If this operation causes the counter to reach 0 while the owner still exists, a runtime error is produced.
-
-- ### Option 2 – CHERI capabilities
-
-    An alternative approach is based on [CHERI](https://www.cl.cam.ac.uk/research/security/ctsrd/cheri/) capabilities.
-    A capability is a pointer that additionally stores metadata such as:
-    - memory bounds (lower and upper limit)
-    - permissions (read, write, execute)
-    - a validity tag
-
-    Conceptually, capabilities can be seen as a form of hardware-supported fat pointers.
-    Using the validity tag, the concept of owner-based reference tracking 
-    (as described in option 1) can be partially delegated to the hardware.
-
-    The following scheme can be used:
-    - When the owner allocates an object, the capability’s validity tag is set.
-    - When the owner deallocates the object, the validity tag is cleared.
-    - If a non-owning reference attempts to dereference the object after the owner has been destroyed, the invalid capability triggers a hardware exception.
-
-    This approach eliminates the runtime overhead required by option 1 but requires
-    an additional CHERI backend + Hardware / Emulator, i.e. can only be used in a specific environment.
-
-## 8.3 object lifecycle
-
-- ### object construction
+- ### 7.3.1.1 object construction
     In mini-oof objects can only be constructed by fully initializing all of its fields.  
     To allow the construction of an object outside its declaring module, all of its fields must be public.
     For example an instance of:
@@ -570,7 +515,7 @@ Two possible implementations for this runtime verification are considered:
     However the defining module can itself provide utility functions that provide a file, e.g.:
 
     ```rust
-    pub File create([]char fname) { 
+    pub File create(&[char] fname) { 
         .. 
         return File(fd);
     }
@@ -579,7 +524,7 @@ Two possible implementations for this runtime verification are considered:
     or 
 
     ```rust
-    pub File open([]char fname) { 
+    pub File open(&[char] fname) { 
         ..
         return File(fd);
     }
@@ -601,7 +546,7 @@ Two possible implementations for this runtime verification are considered:
     }
     ```
 
-- ### object lifetime
+- ### 7.3.1.2 object lifetime
 
     An objects lifetime corresponds exactly to its [lexical scope](https://en.wikipedia.org/wiki/Scope_(computer_programming)).  
     I.e. its lifetime starts on declaration and its lifetime ends at the end of the scope it's defined in, e.g.:
@@ -619,23 +564,20 @@ Two possible implementations for this runtime verification are considered:
 
     ```
 
-- ### object destruction
+- ### 7.3.1.3 object destruction
 
-    - Destructors are restricted to affine types and can be defined within an impl block:
+    - Destructors are restricted to affine types, and can only be defined in their defining module:
 
         ```cpp
         class File ( int fd )
         
-        impl File {
-            void drop(File f) {
-                ..
-            }
+        void __drop__(File f) {
+            ..
         }
         ```
 
-        the defined drop function is then called automatically when the corresponding 
-        objects lifetime ends.
+        the defined `__drop__` function is then called automatically when the corresponding objects lifetime ends.
 
-    - drop must always have the return type void
-    - when implementing drop for type `T`, `drop` must take a single argument of type `T`
+    - `__drop__` must always have the return type void
+    - when implementing drop for type `T`, `__drop__` must take a single argument of type `T`
     - borrowing variables of a scope (i.e. variables either of type `&[T]` or of type `&T`) are always destroyed before owning variables
