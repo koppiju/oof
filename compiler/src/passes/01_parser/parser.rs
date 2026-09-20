@@ -4,6 +4,9 @@ use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, ParserError, ResolverError,
 };
 
+use crate::utils::configuration::Verbosity;
+use crate::utils::out_dir;
+
 use lalrpop_util::{ParseError, lalrpop_mod};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,6 +17,13 @@ pub mod type_expr_to_type;
 pub fn parse_module_tree(ctx: &mut Context) {
     // parse root module & all modules used by it recursively
     parse_module_tree_recursively(ctx, ctx.root_module);
+
+    // if the verbosity mode requires it, write the entire ast
+    // into the '<project>/out/' directory ( for compiler debug )
+    if matches!(ctx.configuration.verbosity, Verbosity::DA) 
+    || matches!(ctx.configuration.verbosity, Verbosity::DAO) {
+        out_dir::persist_ast(ctx);
+    }
 }
 
 pub fn parse_module_tree_recursively(ctx: &mut Context, module_id: ModuleId) {
