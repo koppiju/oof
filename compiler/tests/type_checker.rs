@@ -5,6 +5,8 @@ use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, TypeError};
 fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagnostic>> {
     let mut ctx = mini_oof::datastructures::context::context::Context::new(
         mini_oof::utils::configuration::Configuration {
+            mode: mini_oof::utils::configuration::Mode::Compile,
+            verbosity: mini_oof::utils::configuration::Verbosity::D,
             source_file: std::path::PathBuf::from(format!(
                 "tests/test_files/03_type_checker/{}",
                 source
@@ -12,15 +14,18 @@ fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagno
         },
     );
 
-    if let Err(diagnostics) = apply_passes(
+    apply_passes(
         &mut ctx,
         vec![
             parser::parse_module_tree,
             resolver::build_context,
             type_checker::check,
         ],
-    ) {
-        return Some(diagnostics);
+    );
+
+    let diagnostics = ctx.collect_diagnostics();
+    if diagnostics.len() > 0 {
+        return Some(diagnostics)
     }
 
     None
