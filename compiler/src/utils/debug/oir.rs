@@ -313,11 +313,7 @@ fn fmt_place(
     let Some(place) = tree.get(place_id) else {
         return writeln!(f, "{prefix}{connector}<invalid place #{}>", place_id.0);
     };
-    writeln!(
-        f,
-        "{prefix}{connector}{} [{:?}]",
-        place.name, place.lifetime
-    )?;
+    writeln!(f, "{prefix}{connector}{}", place.name)?;
 
     let child_connector = if is_last { "    " } else { "│   " };
     let child_prefix = format!("{prefix}{child_connector}");
