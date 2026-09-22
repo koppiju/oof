@@ -10,7 +10,7 @@ pub fn analyse(ctx: &mut Context) {
     ast_to_oir::ast_to_oir(ctx);
     function_summary::resolve_call_results(ctx);
 
-    // if the verbosity mode requires it, write the entire ast
+    // if the verbosity mode requires it, write the entire oir
     // into the '<project>/out/' directory ( for compiler debug )
     if matches!(ctx.configuration.verbosity, Verbosity::DO) 
     || matches!(ctx.configuration.verbosity, Verbosity::DAO) {
