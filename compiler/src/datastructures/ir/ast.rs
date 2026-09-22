@@ -1,3 +1,4 @@
+use serde::Serialize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // --------------------------------------------------------
@@ -19,7 +20,7 @@ impl NodeId {
 // LOCATION
 // --------------------------------------------------------
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, Serialize)]
 pub struct Location {
     pub lo: usize,
     pub hi: usize,

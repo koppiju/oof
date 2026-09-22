@@ -1,11 +1,12 @@
 use crate::datastructures::ir::ast::Location;
 use ariadne::Fmt;
 use ariadne::{Color, ColorGenerator, Label, Report, ReportKind, Source};
+use serde::Serialize;
 use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum ParserError {
     FileDoesNotExist,
     InvalidToken,
@@ -14,7 +15,7 @@ pub enum ParserError {
     ExtraToken,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum ResolverError {
     InvalidModuleRoot,
     UnresolvedPath(Option<(String, Location)>),
@@ -28,7 +29,7 @@ pub enum ResolverError {
     UninitializedGlobalVariable,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum TypeError {
     ProductTypeFieldIsOfTypeVoid,
     VariableTypeIsVoid,
@@ -54,14 +55,14 @@ pub enum TypeError {
     CanOnlyAssignToMutableVariable,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum ObligationError {
     UnavailablePlace,
     PermissionDenied,
     EscapingLocalReference,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum ErrorKind {
     ParserError(ParserError),
     ResolverError(ResolverError),
@@ -69,20 +70,20 @@ pub enum ErrorKind {
     ObligationError(ObligationError),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum WarningKind {
     UnusedVariable,
     UnusedFunction,
-    RequiresRuntimeCheck
+    RequiresRuntimeCheck,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum DiagnosticKind {
     Error(ErrorKind),
     Warning(WarningKind),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Diagnostic {
     pub msg: String,
     pub loc: Location,

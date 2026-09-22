@@ -244,6 +244,29 @@ impl Context {
         return n_errors;
     }
 
+    pub fn collect_errors(&self) -> Vec<Diagnostic> {
+        let mut diagnostics = vec![];
+
+        for m in &self.modules {
+            for diagnostic in &m.diagnostics {
+                match &diagnostic.kind {
+                    DiagnosticKind::Error(_) => {
+                        diagnostics.push(diagnostic.clone());
+                    }
+                    _ => (),
+                }
+            }
+        }
+
+        diagnostics
+    }
+
+    pub fn collect_warnings_and_errors(&self) -> Vec<Diagnostic> {
+        // currently no INFO, only warnings and errors.
+        // therefore collect_diagnostics == collect_warnings_and_errors
+        self.collect_diagnostics()
+    }
+
     pub fn collect_diagnostics(&self) -> Vec<Diagnostic> {
         let mut diagnostics = vec![];
 

@@ -11,7 +11,9 @@ use crate::datastructures::ir::oir::{
 use crate::datastructures::place_tree::loan::LoanId;
 use crate::datastructures::place_tree::place::{PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::place_tree::place_tree::PlaceTree;
-use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ObligationError, WarningKind};
+use crate::utils::diagnostics::{
+    Diagnostic, DiagnosticKind, ErrorKind, ObligationError, WarningKind,
+};
 use std::path::PathBuf;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -280,10 +282,10 @@ pub fn check(ctx: &mut Context) {
         for function in &mut oir.functions {
             let analysis = analyze_function(function);
             let warnings = annotate_runtime_checks(
-                &mut function.control_flow_graph, 
+                &mut function.control_flow_graph,
                 &analysis.operations,
                 &source_locations,
-                &module.source_path
+                &module.source_path,
             );
 
             diagnostics.extend(warnings);
@@ -794,7 +796,7 @@ fn borrowed_place_availability(
     }
 }
 
-// dereferencing changes the storage owner. 
+// dereferencing changes the storage owner.
 // fields and indices within that storage keep its lifetime.
 // deeper indirection needs further provenance.
 fn place_outlives_function(tree: &PlaceTree, state: &AnalysisState, path: &PlacePath) -> Fact {
@@ -896,6 +898,7 @@ fn permission_obligation(
         if !activity.may() {
             continue;
         }
+
         if access == AccessKind::Read && !loan.mutable {
             continue;
         }
@@ -924,9 +927,8 @@ fn annotate_runtime_checks(
     primitives: &mut [ControlFlowPrimitive],
     operations: &[CheckedOperation],
     source_locations: &HashMap<NodeId, Location>,
-    mod_path: &PathBuf
+    mod_path: &PathBuf,
 ) -> Vec<Diagnostic> {
-
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let mut checks_by_operation = HashMap::new();
 
@@ -936,13 +938,13 @@ fn annotate_runtime_checks(
             if obligation.verdict != Verdict::RequiresRuntimeCheck {
                 continue;
             }
-            
+
             let kind = match obligation.kind {
                 ObligationKind::Available => RuntimeCheckKind::Availability,
                 ObligationKind::Lifetime => RuntimeCheckKind::Lifetime,
                 ObligationKind::Permission => RuntimeCheckKind::Permission,
             };
-            
+
             checks.push(RuntimeCheck {
                 kind,
                 path: obligation.path.clone(),
@@ -954,11 +956,11 @@ fn annotate_runtime_checks(
                 ObligationKind::Permission => "permission",
             };
 
-            diagnostics.push(Diagnostic { 
-                msg: format!("requires runtime {} check", kind), 
-                loc: source_locations.get(&operation.source).unwrap().clone(), 
-                mod_path: mod_path.clone(), 
-                kind: DiagnosticKind::Warning(WarningKind::RequiresRuntimeCheck)
+            diagnostics.push(Diagnostic {
+                msg: format!("requires runtime {} check", kind),
+                loc: source_locations.get(&operation.source).unwrap().clone(),
+                mod_path: mod_path.clone(),
+                kind: DiagnosticKind::Warning(WarningKind::RequiresRuntimeCheck),
             })
         }
 
