@@ -11,12 +11,6 @@ use std::ops::Add;
  *  
  * All functions of this module are driven by crate::utils::configuration::Verbosity,
  * i.e. the compilers '--verbosity' / '-v' flag, that defines what is written where and how.
- *
- * Each output function than uses the 3 utility functions { filter, location, format }
- * to answer 3 questions:
- *   - should the output be written?
- *   - in which format should the output be written?
- *   - where should the output be written to?
  */
 
 // -------------------------------------------------------------------------------------------------
@@ -354,7 +348,7 @@ pub fn oir(ctx: &Context) {
             .join(relative_path.file_name().unwrap());
 
         if let ModuleState::AstAndOir(_, oir) = &module.state {
-            if let Location::File = location.ast {
+            if let Location::File = location.oir {
                 fs::create_dir_all(output_path.clone().parent().unwrap()).unwrap();
 
                 for function in &oir.functions {
