@@ -1,6 +1,6 @@
 use clap::{Parser, ValueEnum};
-use std::path::PathBuf;
 use serde::Serialize;
+use std::path::PathBuf;
 
 /**
  * Controls the compilers mode,
@@ -23,7 +23,7 @@ pub enum Mode {
  * - all sorts of diagnostics { errors, warnings, info } are written to stderr
  * - all outputted irs are written to files in the <project-dir>/out/oir directory
  *
- * note: if verbosity is set to AP (= all persistant), everything written to
+ * note: if verbosity is set to DBGP (= dbg persistant), everything written to
  *       std streams (stdout, stderr), i.e. the compiler configuration as well as
  *       diagnostics are also written to files (configuration.json, diagnostics.json)
  *       in <project-dir>/out/.
@@ -40,9 +40,10 @@ pub enum Verbosity {
     DO,   // diagnostics + oir
     DAO,  // diagnostics + ast + oir
     DAOC, // diagnostics + ast + oir + configuration
-    A,    // all (= { diagnostics, configuration, irs (= {ast, oir})})
-    AP,   // all persistant: writes everything, including
-          // compiler configuration & diagnostics to <project-dir>/out/
+    DBG,  // writes compiler internal dbg msgs to stdout + DAOC
+    // (= { diagnostics, configuration, irs (= {ast, oir}), compiler-debug-msgs})
+    DBGP, // DBG persistant: writes everything, including
+          // compiler configuration, debugs & diagnostics to <project-dir>/out/
 }
 
 #[derive(Debug, Clone, Parser, Serialize)]
