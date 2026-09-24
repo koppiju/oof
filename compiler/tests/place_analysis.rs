@@ -1,5 +1,5 @@
 use mini_oof::driver::apply_passes;
-use mini_oof::passes::{parser, resolver, type_checker, data_flow_analysis, obligation_checker};
+use mini_oof::passes::{data_flow_analysis, obligation_checker, parser, resolver, type_checker};
 use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, ObligationError, TypeError};
 
 fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagnostic>> {
@@ -21,7 +21,7 @@ fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagno
             resolver::build_context,
             type_checker::check,
             data_flow_analysis::analyse,
-            obligation_checker::check
+            obligation_checker::check,
         ],
     );
 
@@ -38,7 +38,10 @@ fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagno
 #[test]
 fn err_borrow_after_local_move() {
     if let Some(errors) = get_errors("err_borrow_after_local_move.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -47,7 +50,10 @@ fn err_borrow_after_local_move() {
 #[test]
 fn err_borrow_argument_after_move() {
     if let Some(errors) = get_errors("err_borrow_argument_after_move.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -56,7 +62,10 @@ fn err_borrow_argument_after_move() {
 #[test]
 fn err_borrow_argument_after_move_to_call() {
     if let Some(errors) = get_errors("err_borrow_argument_after_move_to_call.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -65,7 +74,10 @@ fn err_borrow_argument_after_move_to_call() {
 #[test]
 fn err_call_after_local_move() {
     if let Some(errors) = get_errors("err_call_after_local_move.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -74,7 +86,10 @@ fn err_call_after_local_move() {
 #[test]
 fn err_move_after_move() {
     if let Some(errors) = get_errors("err_move_after_move.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -83,7 +98,10 @@ fn err_move_after_move() {
 #[test]
 fn err_loop_move_after_move() {
     if let Some(errors) = get_errors("err_loop_move_after_move.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -92,7 +110,10 @@ fn err_loop_move_after_move() {
 #[test]
 fn err_move_while_borrowed() {
     if let Some(errors) = get_errors("err_move_while_borrowed.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -101,7 +122,10 @@ fn err_move_while_borrowed() {
 #[test]
 fn err_borrow_after_moved_in_all_branches() {
     if let Some(errors) = get_errors("err_borrow_after_moved_in_all_branches.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -110,7 +134,10 @@ fn err_borrow_after_moved_in_all_branches() {
 #[test]
 fn err_read_after_move() {
     if let Some(errors) = get_errors("err_read_after_move.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -119,7 +146,10 @@ fn err_read_after_move() {
 #[test]
 fn err_return_borrowed_argument() {
     if let Some(errors) = get_errors("err_return_borrowed_argument.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -142,7 +172,10 @@ fn err_return_borrowed_local() {
 #[test]
 fn err_borrow_from_uninitialized() {
     if let Some(errors) = get_errors("err_borrow_from_uninitialized.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -151,7 +184,10 @@ fn err_borrow_from_uninitialized() {
 #[test]
 fn err_move_from_uninitialized() {
     if let Some(errors) = get_errors("err_move_from_uninitialized.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }
@@ -160,7 +196,10 @@ fn err_move_from_uninitialized() {
 #[test]
 fn err_copy_from_uninitialized() {
     if let Some(errors) = get_errors("err_copy_from_uninitialized.moof".into()) {
-        assert!(matches!(errors[0].kind, DiagnosticKind::Error(ErrorKind::ObligationError(_))))
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+        ))
     } else {
         assert!(false, "expected 1 error but got none");
     }

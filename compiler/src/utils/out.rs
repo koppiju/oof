@@ -1,5 +1,10 @@
 use crate::datastructures::context::context::{Context, ModuleState};
 use crate::utils::configuration::Verbosity;
+use std::fs;
+use std::fs::File;
+use std::io::prelude::*;
+use std::ops::Add;
+
 /**
  * Everything the compiler outputs ( diagnostics, configuration, irs, .. )
  * should run through utilitiy functions of this module.
@@ -7,18 +12,15 @@ use crate::utils::configuration::Verbosity;
  * All functions of this module are driven by crate::utils::configuration::Verbosity,
  * i.e. the compilers '--verbosity' / '-v' flag, that defines what is written where and how.
  *
- * Each output function than uses the 2 utility functions ( filter, location )
- * to answer 2 questions:
+ * Each output function than uses the 3 utility functions { filter, location, format }
+ * to answer 3 questions:
  *   - should the output be written?
- *   - where should the output be written?
+ *   - in which format should the output be written?
+ *   - where should the output be written to?
  */
-use std::fs;
-use std::fs::File;
-use std::io::prelude::*;
-use std::ops::Add;
 
 // -------------------------------------------------------------------------------------------------
-// what
+// should the output be written?
 
 struct OutputFilter {
     errors: bool,
@@ -111,7 +113,7 @@ fn output_filter(ctx: &Context) -> OutputFilter {
             ast: true,
             oir: true,
         },
-        Verbosity::A => OutputFilter {
+        Verbosity::DBG => OutputFilter {
             errors: true,
             warnings: true,
             info: true,
@@ -119,7 +121,7 @@ fn output_filter(ctx: &Context) -> OutputFilter {
             ast: true,
             oir: true,
         },
-        Verbosity::AP => OutputFilter {
+        Verbosity::DBGP => OutputFilter {
             errors: true,
             warnings: true,
             info: true,
@@ -131,7 +133,7 @@ fn output_filter(ctx: &Context) -> OutputFilter {
 }
 
 // -------------------------------------------------------------------------------------------------
-// where
+// where should the output be written to?
 
 enum Location {
     File,
@@ -158,13 +160,13 @@ fn output_location(ctx: &Context) -> OutputLocation {
         | Verbosity::DO
         | Verbosity::DAO
         | Verbosity::DAOC
-        | Verbosity::A => OutputLocation {
+        | Verbosity::DBG => OutputLocation {
             diagnostics: Location::Stderr,
             configuration: Location::Stdout,
             ast: Location::File,
             oir: Location::File,
         },
-        Verbosity::AP => OutputLocation {
+        Verbosity::DBGP => OutputLocation {
             diagnostics: Location::File,
             configuration: Location::File,
             ast: Location::File,
@@ -174,7 +176,7 @@ fn output_location(ctx: &Context) -> OutputLocation {
 }
 
 // -------------------------------------------------------------------------------------------------
-// how
+// in which format should the output be written?
 
 #[derive(Debug, Clone)]
 enum OutFmt {
@@ -201,8 +203,8 @@ fn output_format(ctx: &Context) -> OutputFormat {
         | Verbosity::DO
         | Verbosity::DAO
         | Verbosity::DAOC
-        | Verbosity::A
-        | Verbosity::AP => OutputFormat {
+        | Verbosity::DBG
+        | Verbosity::DBGP => OutputFormat {
             diagnostics: OutFmt::HumanReadable,
             configuration: OutFmt::HumanReadable,
             ast: OutFmt::HumanReadable,
@@ -220,14 +222,19 @@ fn output_format(ctx: &Context) -> OutputFormat {
 // -------------------------------------------------------------------------------------------------
 
 fn output_matrix(ctx: &Context) -> (OutputFilter, OutputLocation, OutputFormat) {
-    let output = output_filter(ctx);
-    let location = output_location(ctx);
-    let fmt = output_format(ctx);
-
-    return (output, location, fmt);
+    (output_filter(ctx), output_location(ctx), output_format(ctx))
 }
 
 // -------------------------------------------------------------------------------------------------
+
+pub fn dbg(ctx: &Context, msg: &str) {
+    if !matches!(
+        ctx.configuration.verbosity,
+        Verbosity::DBG | Verbosity::DBGP
+    ) {
+        return;
+    }
+}
 
 pub fn configuration(ctx: &Context) {
     let (output, location, _) = output_matrix(ctx);
@@ -241,7 +248,7 @@ pub fn configuration(ctx: &Context) {
         let project_outd = project_root.join("out/");
         let filename = project_outd.join("configuration.json");
         fs::create_dir_all(filename.clone().parent().unwrap()).unwrap();
-        
+
         let mut file = File::create(filename).unwrap();
         file.write_all(format!("{}", data).as_bytes()).unwrap();
     } else {
@@ -278,7 +285,7 @@ pub fn diagnostics(ctx: &Context) {
         let project_outd = project_root.join("out/");
         let filename = project_outd.join("diagnostics.txt");
         fs::create_dir_all(filename.clone().parent().unwrap()).unwrap();
-        
+
         let mut file = File::create(filename).unwrap();
         file.write_all(format!("{}", data).as_bytes()).unwrap();
     } else {
@@ -310,13 +317,15 @@ pub fn ast(ctx: &Context) {
         if let ModuleState::Parsed(ast) = &module.state {
             if let Location::File = location.ast {
                 fs::create_dir_all(output_path.clone().parent().unwrap()).unwrap();
-    
-                let mut file =
-                    File::create(output_path.with_extension("ast")).unwrap();
-    
+
+                let mut file = File::create(output_path.with_extension("ast")).unwrap();
+
                 file.write_all(format!("{:#?}", ast).as_bytes()).unwrap();
             } else {
-                println!("----------------------- {} ------------------------", output_path.to_str().unwrap());
+                println!(
+                    "----------------------- {} ------------------------",
+                    output_path.to_str().unwrap()
+                );
                 println!("{:#?}", ast);
             }
         }
@@ -325,7 +334,7 @@ pub fn ast(ctx: &Context) {
 
 pub fn oir(ctx: &Context) {
     let (output, location, fmt) = output_matrix(ctx);
-    if !output.ast {
+    if !output.oir {
         return;
     }
 
@@ -347,7 +356,7 @@ pub fn oir(ctx: &Context) {
         if let ModuleState::AstAndOir(_, oir) = &module.state {
             if let Location::File = location.ast {
                 fs::create_dir_all(output_path.clone().parent().unwrap()).unwrap();
-    
+
                 for function in &oir.functions {
                     let mut file = File::create(
                         output_path
@@ -355,12 +364,15 @@ pub fn oir(ctx: &Context) {
                             .with_extension("oir"),
                     )
                     .unwrap();
-    
+
                     file.write_all(format!("{}", function).as_bytes()).unwrap();
                 }
             } else {
                 for function in &oir.functions {
-                    println!("----------------------- {} ------------------------", output_path.to_str().unwrap());
+                    println!(
+                        "----------------------- {} ------------------------",
+                        output_path.to_str().unwrap()
+                    );
                     println!("{}", function)
                 }
             }

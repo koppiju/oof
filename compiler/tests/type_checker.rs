@@ -25,7 +25,7 @@ fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagno
 
     let diagnostics = ctx.collect_diagnostics();
     if diagnostics.len() > 0 {
-        return Some(diagnostics)
+        return Some(diagnostics);
     }
 
     None
