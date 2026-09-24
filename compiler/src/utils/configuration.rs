@@ -21,7 +21,7 @@ pub enum Verbosity {
     DAO,  // diagnostics + ast + oir
     DAOC, // diagnostics + ast + oir + configuration
     DBG,  // writes compiler internal dbg msgs to stdout + DAOC
-    // (= { diagnostics, configuration, irs (= {ast, oir}), compiler-debug-msgs})
+          // (= { diagnostics, configuration, irs (= {ast, oir}), compiler-debug-msgs})
     DBGP, // DBG persistant: writes everything, including
           // compiler configuration, debugs & diagnostics to <project-dir>/out/
 }
