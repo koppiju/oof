@@ -11,6 +11,7 @@ fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagno
                 "tests/test_files/03_type_checker/{}",
                 source
             )),
+            out: None
         },
     );
 

@@ -11,6 +11,7 @@ fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagno
                 "tests/test_files/04_place_analysis/{}",
                 source
             )),
+            out: None
         },
     );
 
