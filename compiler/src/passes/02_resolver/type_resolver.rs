@@ -1,9 +1,14 @@
 use super::lookup_binding_segment;
 use crate::datastructures::context::context::{
-    Binding, Context, ModuleId, PredeclaredSymbolKind, SymbolId, SymbolKind, SymbolKindState, Ty,
+    Binding, Context, FunctionSignature, ModuleId, PredeclaredSymbolKind, SymbolId, SymbolKind, SymbolKindState, Ty,
 };
-use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, LocatedDatatype, Location};
+use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, LocatedDatatype, Location, VariableDefinition};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ResolverError};
+use crate::datastructures::ir::ast;
+use crate::datastructures::ir::ast::{ Located, PrimitiveDatatype };
+use crate::datastructures::context::context;
+use crate::utils::out;
+
 
 pub fn syntactic_type_to_semantic_type(
     dtype: &LocatedDatatype,
@@ -159,4 +164,91 @@ fn canonical_product_type_symbol(
             }
         }
     }
+}
+
+
+/**
+ * Adds 
+ *  - int(int i) -> int
+ *  - char(char c) -> char
+ *  - bool(bool b) -> bool
+ *  - float(float f) -> float
+ */
+pub fn add_constructors_for_primitive_types(ctx: &mut Context) {
+    for (name, primitive) in [
+        ("bool", PrimitiveDatatype::Bool),
+        ("char", PrimitiveDatatype::Char),
+        ("int", PrimitiveDatatype::Int),
+        ("float", PrimitiveDatatype::Float),
+    ] {
+        add_primitive_identity_constructor(ctx, name, primitive);
+    }
+}
+
+fn add_primitive_identity_constructor(
+    ctx: &mut Context,
+    name: &str,
+    primitive: PrimitiveDatatype,
+) {
+    let semantic_type = ctx.get_type(Ty::Primitive(primitive.clone())).unwrap();
+
+    for module_id in 0..ctx.modules.len() {
+        let syntactic_type = Located::new(
+            0,
+            0,
+            ast::Datatype::Primitive(Located::new(0, 0, primitive.clone())),
+        );
+        let parameter_type = Located::new_boxed(
+            0,
+            0,
+            ast::Datatype::Primitive(Located::new(0, 0, primitive.clone())),
+        );
+        let function = ast::FunctionDefinition {
+            is_pub: true,
+            is_unsafe: false,
+            dtype: syntactic_type.clone(),
+            name: Located::new(0, 0, name.into()),
+            parameters: vec![Located::new(0, 0, ast::VariableDefinition {
+                is_pub: false,
+                is_mut: false,
+                dtype: parameter_type,
+                name: Located::new(0, 0, "value".into()),
+                value: None,
+            })],
+            return_type: syntactic_type,
+            body: None,
+        };
+        let item = ast::Item::GlobalFunction(Located::new(0, 0, function));
+
+        let module = &mut ctx.modules[module_id];
+        let root_scope = module.root_scope;
+        if let context::ModuleState::Parsed(ast) = &mut module.state {
+            ast.items.push(Located::new(0, 0, item));
+        } else {
+            panic!("wrong state!");
+        }
+
+        let symbol = context::SymbolData {
+            name: name.into(),
+            owning_module: ModuleId(module_id),
+            owning_scope: root_scope,
+            origin: context::SymbolOrigin::Builtin,
+            is_pub: true,
+            symbol_kind: SymbolKindState::Declared(SymbolKind::Function(FunctionSignature::new(
+                vec![semantic_type],
+                semantic_type,
+                false,
+            ))),
+            location: Location { lo: 0, hi: 0 },
+        };
+
+        ctx.declare_symbol(symbol).expect("symbol already exists!");
+    }
+}
+
+
+// TODO: add constructors for user defined product types
+
+pub fn add_constructors_for_user_defined_product_types(ctx: &mut Context) {
+
 }

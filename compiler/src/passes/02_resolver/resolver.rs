@@ -2,10 +2,12 @@ use crate::datastructures::context::context::{
     Binding, Context, FieldData, FunctionSignature, ModuleId, ModuleState, ScopeKind, SymbolData,
     SymbolKind, SymbolKindState, SymbolOrigin, Ty,
 };
-use crate::datastructures::ir::ast::{Item, Located, Location, NodeId, PrimitiveDatatype};
+use crate::datastructures::ir::ast::{Datatype, Item, Located, Location, NodeId, PrimitiveDatatype, VariableDefinition};
+use crate::datastructures::ir::ast;
 use crate::passes::parser::module_path_to_file_path;
 use crate::utils::diagnostics::ResolverError;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
+use crate::utils::out;
 
 mod expr_resolver;
 pub mod type_resolver;
@@ -370,6 +372,9 @@ pub fn declare_primitive_types(ctx: &mut Context) {
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Char));
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Int));
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Float));
+
+    type_resolver::add_constructors_for_primitive_types(ctx);
+    type_resolver::add_constructors_for_user_defined_product_types(ctx);
 }
 
 // -------------------------------------------------------------------------------------------------
