@@ -26,9 +26,11 @@ pub fn resolve_expression(
             }
         }
         Expression::ListInitializer {
-            init_elem: _,
+            init_elem,
             n_elements: _,
-        } => {}
+        } => {
+            resolve_expression(init_elem, ctx, current_module, parent_scope);
+        }
         Expression::Block(expressions, _last_terminated) => {
             let scope_id = ctx.alloc_scope(current_module, Some(parent_scope), ScopeKind::Block);
             ctx.scope_map.insert(expr.node_id, scope_id.clone());
