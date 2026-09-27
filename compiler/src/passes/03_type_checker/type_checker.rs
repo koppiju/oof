@@ -685,9 +685,7 @@ fn type_of_unary(
                 if let Operator::Call(_) = &operator.node {
                     if let Expression::Identifier(identifier) = &*operand.node {
                         let sym_id = ctx.lookup_symbol_visible_from_scope(parent_scope, identifier);
-
                         assert!(sym_id.is_some(), "must already been checked at the top of this function!"); 
-                        // see type_of(ctx, operand, parent_scope);
 
                         let sym_data = &ctx.symbols[sym_id.unwrap().0];
                         if let SymbolKindState::Declared(SymbolKind::Function(f)) = &sym_data.symbol_kind {
@@ -702,6 +700,12 @@ fn type_of_unary(
                         }
                     }
                 }
+            }
+            else if let Expression::ListInitializer { init_elem, n_elements } = &*operand.node {
+                let ty_id = type_of(ctx, init_elem, parent_scope);
+                let ty_sub = ctx.types[ty_id.0].clone();
+                let ty_root = Ty::Vector(Box::new(ty_sub));
+                return ctx.get_or_alloc_type(ty_root);
             }
 
             if !rhs_is_initializer {
