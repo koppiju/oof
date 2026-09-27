@@ -32,10 +32,13 @@
         1. [implicit conversions](#721-implicit-conversions)
         2. [explicit conversions](#722-explicit-conversions)
     3. [type semantics](#73-type-semantics)  
-        1. [object lifecycle](#83-object-lifecycle)
-            1. [object construction](#7311-object-construction)
-            2. [object lifetime](#7312-object-lifetime)
-            3. [`__drop__`](#7313-object-destruction)
+        1. [linear, affine, unrestricted]()
+        2. [object lifecycle](#83-object-lifecycle)
+            1. [lifetime](#7313-object-lifetime)
+            2. [lifecycle functions]()
+                1. [`__init__`](#7311-object-construction-__init__)
+                2. [`__clone__`](#7312-object-duplication-__clone__)
+                3. [`__drop__`](#7314-object-destruction-__drop__)
 
 <br>
 
@@ -499,54 +502,11 @@ The semantics of a value depend on it's type.
 and [composite types](#712-composite-types).  
 - any value of super type [class](#33-class) is considered to be affine.
 
+## 7.3.1 linear, affine, unrestricted
 
-## 7.3.1 object lifecycle
+## 7.3.2 object lifecycle
 
-- ### 7.3.1.1 object construction
-    In mini-oof objects can only be constructed by fully initializing all of its fields.  
-    To allow the construction of an object outside its declaring module, all of its fields must be public.
-    For example an instance of:
-
-    ```rust
-    pub struct File ( int fd )
-    ```
-
-    can only be constructed within the module that defines `File`. 
-    However the defining module can itself provide utility functions that provide a file, e.g.:
-
-    ```rust
-    pub File create(&[char] fname) { 
-        .. 
-        return File(fd);
-    }
-    ```
-
-    or 
-
-    ```rust
-    pub File open(&[char] fname) { 
-        ..
-        return File(fd);
-    }
-    ```
-
-    However, when defining a struct with all fields public, e.g.:
-
-    ```rust
-    pub Point ( pub int x, pub int y )
-    ```
-
-    it can also be constructed outside its defining module, e.g.:
-
-    ```rust
-    use src.point::Point;
-
-    int main() {
-        Point p1 = Point(45, 67);
-    }
-    ```
-
-- ### 7.3.1.2 object lifetime
+- ### 7.3.2.1 object lifetime
 
     An objects lifetime corresponds exactly to its [lexical scope](https://en.wikipedia.org/wiki/Scope_(computer_programming)).  
     I.e. its lifetime starts on declaration and its lifetime ends at the end of the scope it's defined in, e.g.:
@@ -564,20 +524,93 @@ and [composite types](#712-composite-types).
 
     ```
 
-- ### 7.3.1.3 object destruction
+- ### 7.3.2.2 lifecycle functions
 
-    - Destructors are restricted to affine types, and can only be defined in their defining module:
-
-        ```cpp
-        class File ( int fd )
+    - ### 7.3.2.2.1 object construction `__init__`
         
-        void __drop__(File f) {
-            ..
+        The mini-oof compiler synthesizes an initializer for each defined type automatically.  
+        The initializer is to be called as the types constructor, e.g. 
+
+        ```c++
+        class Point(int x, int y)
+
+        int main()
+        {
+            Point p = Point(1, 2);
+            return 0;
         }
         ```
 
-        the defined `__drop__` function is then called automatically when the corresponding objects lifetime ends.
+        The synthesized initializer is defined private unless all of the product types fields are [`pub`](#61-pub).  
+        I.e. to allow the construction of an object outside its declaring module, all of its fields must be public.
+        For example an instance of:
 
-    - `__drop__` must always have the return type void
-    - when implementing drop for type `T`, `__drop__` must take a single argument of type `T`
-    - borrowing variables of a scope (i.e. variables either of type `&[T]` or of type `&T`) are always destroyed before owning variables
+        ```rust
+        pub struct File ( int fd )
+        ```
+
+        can only be constructed within the module that defines `File`.   
+        However the defining module can itself provide utility functions that provide a file, e.g.:
+
+        ```rust
+        pub File create(&[char] fname) { 
+            .. 
+            return File(fd);
+        }
+        ```
+
+        or 
+
+        ```rust
+        pub File open(&[char] fname) { 
+            ..
+            return File(fd);
+        }
+        ```
+
+        However, when defining a struct with all fields public, e.g.:
+
+        ```rust
+        pub Point ( pub int x, pub int y )
+        ```
+
+        it can also be constructed outside its defining module, e.g.:
+
+        ```rust
+        use src.point::Point;
+
+        int main() {
+            Point p1 = Point(45, 67);
+        }
+        ```
+
+        **NOTE**: the terms 'initializer' & 'constructor' are used interchangably in mini-oof,  
+        since they refer to the same process of constructing/initializing an object by initializing
+        all of it's fields
+
+        **NOTE**: as mentioned in the top section, the `__init__` function is synthesized by the compiler.  
+        It should therefore not by defined by the user themself.   
+        Also note that the `__init__` function is usually called `__init__<SymbolId>`,   
+        where `<SymbolId>` is replaced with the symbol-id of the type the initializer corresponds to.
+
+    - ### 7.3.2.2.2 object duplication `__clone__`
+
+        **TODO**
+
+    - ### 7.3.2.2.3 object destruction `__drop__`
+
+        - Destructors are restricted to affine types, and can only be defined in their defining module:
+
+            ```cpp
+            class File ( int fd )
+            
+            void __drop__(File f) {
+                ..
+            }
+            ```
+
+            the defined `__drop__` function is then called automatically when the corresponding objects lifetime ends.
+
+        - `__drop__` must always have the return type void
+        - when implementing drop for type `T`, `__drop__` must take a single argument of type `T`
+        - borrowing variables of a scope (i.e. variables either of type `&[T]` or of type `&T`) are always destroyed before owning variables
