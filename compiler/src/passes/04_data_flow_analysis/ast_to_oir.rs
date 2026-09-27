@@ -1,4 +1,4 @@
-use crate::datastructures::context::context::{
+use crate::datastructures::context::{
     Binding, Context, ModuleState, ScopeId, SymbolKind, SymbolKindState, Ty,
 };
 use crate::datastructures::ir::ast::{

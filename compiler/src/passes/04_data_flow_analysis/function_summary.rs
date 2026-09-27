@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::datastructures::context::context::{Context, ModuleState, SymbolId, Ty, TypeId};
+use crate::datastructures::context::{Context, ModuleState, SymbolId, Ty, TypeId};
 use crate::datastructures::ir::oir::{
     ArgumentOrigin, CallArgument, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     FunctionSummary, Operation, ReturnProvenance,

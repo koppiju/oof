@@ -1,4 +1,4 @@
-use crate::datastructures::context::context::Context;
+use crate::datastructures::context::Context;
 use crate::datastructures::ir::ast::{Expression, Literal, LocatedExpression, Operator};
 use crate::datastructures::place_tree::place::{Index, PlacePath, Projection};
 use crate::datastructures::place_tree::place_tree::PlaceTreeBuilder;

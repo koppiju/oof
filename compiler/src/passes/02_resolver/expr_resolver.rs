@@ -1,5 +1,5 @@
 use super::{lookup_binding_segment, type_resolver};
-use crate::datastructures::context::context::{
+use crate::datastructures::context::{
     Binding, Context, ModuleId, ScopeId, ScopeKind, SymbolData, SymbolOrigin,
 };
 use crate::datastructures::ir::ast::*;

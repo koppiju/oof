@@ -3,7 +3,7 @@ use mini_oof::passes::{data_flow_analysis, obligation_checker, parser, resolver,
 use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, ObligationError, TypeError};
 
 fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagnostic>> {
-    let mut ctx = mini_oof::datastructures::context::context::Context::new(
+    let mut ctx = mini_oof::datastructures::context::Context::new(
         mini_oof::utils::configuration::Configuration {
             mode: mini_oof::utils::configuration::Mode::Compile,
             verbosity: mini_oof::utils::configuration::Verbosity::D,

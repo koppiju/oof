@@ -1,4 +1,4 @@
-use crate::datastructures::context::context::{Context, ModuleState};
+use crate::datastructures::context::{Context, ModuleState};
 use crate::utils::configuration::Verbosity;
 use std::fs;
 use std::fs::File;

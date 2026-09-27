@@ -1,6 +1,6 @@
 use std::thread::Scope;
 
-use crate::datastructures::context::context::{ScopeId, TypeId};
+use crate::datastructures::context::{ScopeId, TypeId};
 use crate::datastructures::ir::ast::NodeId;
 
 #[derive(Copy, Clone, Debug)]

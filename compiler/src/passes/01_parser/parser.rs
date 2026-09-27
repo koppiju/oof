@@ -1,4 +1,4 @@
-use crate::datastructures::context::context::{Context, ModuleId, ModuleState};
+use crate::datastructures::context::{Context, ModuleId, ModuleState};
 use crate::datastructures::ir::ast::{Item, Located, Location, ModuleAst};
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, ParserError, ResolverError,

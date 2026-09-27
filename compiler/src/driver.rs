@@ -1,4 +1,4 @@
-use crate::datastructures::context::context::Context;
+use crate::datastructures::context::Context;
 use crate::passes::{data_flow_analysis, obligation_checker, parser, resolver, type_checker};
 use crate::utils::configuration::Configuration;
 use crate::utils::out;

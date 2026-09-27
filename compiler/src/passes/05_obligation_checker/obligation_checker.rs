@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::datastructures::context::context::{Context, ModuleState};
+use crate::datastructures::context::{Context, ModuleState};
 use crate::datastructures::ir::ast::{
     Expression, FunctionDefinition, Item, LocatedExpression, Location, ModuleAst, NodeId, Operator,
 };
@@ -1036,7 +1036,7 @@ fn permission_verdict(
             base: path.base,
             projections: path.projections[..index].to_vec(),
         };
-        
+
         if let ReferenceTargets::Known(loans) = state.reference_targets(&reference) {
             if !loans.is_empty() {
                 return loans
@@ -1073,12 +1073,15 @@ fn permission_verdict(
         let ReferenceTargets::Unknown { mutable } = targets else {
             continue;
         };
+
         if !state.availability(reference).may() {
             continue;
         }
+
         if access == AccessKind::Read && !mutable {
             continue;
         }
+        
         verdict = Verdict::RequiresRuntimeCheck;
         break;
     }

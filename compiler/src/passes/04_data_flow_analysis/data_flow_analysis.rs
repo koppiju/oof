@@ -1,4 +1,4 @@
-use crate::datastructures::context::context::Context;
+use crate::datastructures::context::Context;
 mod ast_to_oir;
 pub mod expr_to_place;
 mod function_summary;
