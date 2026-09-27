@@ -238,14 +238,8 @@ pub fn type_of(ctx: &mut Context, expr: &LocatedExpression, parent_scope: ScopeI
     let ty_id = match &*expr.node {
         Expression::Literal(l) => type_of_literal(ctx, expr, parent_scope, l),
         Expression::Identifier(i) => {
-            // let Some(sym_id) = ctx.lookup_symbol_visible_from_scope(parent_scope, i) else {
-            //     panic!("symbol must have already been defined during resolver pass; but '{:?}' wasn't", i);
-            // };
-
             let binding = ctx.name_resolution_data.node_bindings[&expr.node_id].clone();
             type_of_binding(ctx, &binding)
-
-            // type_of_identifier(ctx, expr, parent_scope, sym_id)
         }
         Expression::Unsafe(uexpr) => type_of(ctx, uexpr, parent_scope),
         Expression::List(l) => type_of_list(ctx, expr, parent_scope, l),
@@ -684,9 +678,54 @@ fn type_of_unary(
                 err_ty
             }
         },
-        Operator::New => err_ty,
+        Operator::New => {
+            let mut rhs_is_initializer: bool = false;
+
+            if let Expression::Unary{ operator, operand} = &*operand.node {
+                if let Operator::Call(_) = &operator.node {
+                    if let Expression::Identifier(identifier) = &*operand.node {
+                        let sym_id = ctx.lookup_symbol_visible_from_scope(parent_scope, identifier);
+
+                        assert!(sym_id.is_some(), "must already been checked at the top of this function!"); 
+                        // see type_of(ctx, operand, parent_scope);
+
+                        let sym_data = &ctx.symbols[sym_id.unwrap().0];
+                        if let SymbolKindState::Declared(SymbolKind::Function(f)) = &sym_data.symbol_kind {
+                            let name = sym_data.name.clone();
+                            if name == "bool" || name == "char" || name == "int" || name == "float" {
+                                rhs_is_initializer = true;
+                            }
+                        }
+
+                        else if let SymbolKindState::Declared(SymbolKind::ProductType{ .. }) = &sym_data.symbol_kind {
+                            rhs_is_initializer = true;
+                        }
+                    }
+                }
+            }
+
+            if !rhs_is_initializer {
+                let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                    .source_path
+                    .clone();
+
+                ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
+                    .diagnostics
+                    .push(Diagnostic {
+                        msg: String::from("invalid operand for 'new'"),
+                        loc: operand.location.clone(),
+                        mod_path: mod_path,
+                        kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                            TypeError::InvalidNewExpression,
+                        )),
+                    });
+            }
+
+            let t = ctx.types[operand_ty.0].clone();
+            ctx.get_or_alloc_type(Ty::Pointer(Box::new(t)))
+        },
         _ => {
-            panic!("not an anuary operator!")
+            panic!("not an unary operator!")
         }
     };
 
@@ -904,6 +943,7 @@ fn type_of_local_variable(
     let sym_id = ctx
         .lookup_symbol_in_scope(parent_scope, &v.name.node)
         .unwrap();
+
     let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }) =
         ctx.symbols[sym_id.0].symbol_kind
     else {

@@ -49,6 +49,7 @@ pub enum TypeError {
     InvalidMemberAccess((String, Location), (String, Location)),
     InvalidReturnValue,
     CanOnlyAssignToMutableVariable,
+    InvalidNewExpression,
 }
 
 #[derive(Debug, Clone, Serialize)]
