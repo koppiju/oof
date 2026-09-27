@@ -4,8 +4,8 @@ use std::fmt;
 use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir, Operation,
 };
-use crate::datastructures::place_tree::place::{Index, PlaceId, PlacePath, Projection};
-use crate::datastructures::place_tree::place_tree::PlaceTree;
+use crate::datastructures::ir::oir::place_tree::place::{Index, PlaceId, PlacePath, Projection};
+use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 
 impl fmt::Display for FunctionOir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

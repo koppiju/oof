@@ -8,9 +8,9 @@ use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     LocatedOperation, Operation, OperationId, RuntimeCheck, RuntimeCheckKind,
 };
-use crate::datastructures::place_tree::loan::LoanId;
-use crate::datastructures::place_tree::place::{Index, PlaceOverlap, PlacePath, Projection};
-use crate::datastructures::place_tree::place_tree::PlaceTree;
+use crate::datastructures::ir::oir::place_tree::loan::LoanId;
+use crate::datastructures::ir::oir::place_tree::place::{Index, PlaceOverlap, PlacePath, Projection};
+use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, ObligationError, WarningKind,
 };

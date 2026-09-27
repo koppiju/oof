@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use crate::datastructures::ir::ast::{
     Location, ModuleAst, NodeId, PrimitiveDatatype, ProductTypeKind,
 };
+
 use crate::datastructures::ir::oir::ModuleOir;
-use crate::datastructures::place_tree::place::PlacePath;
+use crate::datastructures::ir::oir::place_tree::place::PlacePath;
 use crate::utils::configuration::Configuration;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind};
 

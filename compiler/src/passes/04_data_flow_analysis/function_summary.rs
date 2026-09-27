@@ -5,7 +5,7 @@ use crate::datastructures::ir::oir::{
     ArgumentOrigin, CallArgument, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     FunctionSummary, Operation, ReturnProvenance,
 };
-use crate::datastructures::place_tree::place::{PlacePath, Projection};
+use crate::datastructures::ir::oir::place_tree::place::{PlacePath, Projection};
 use crate::passes::resolver::VOID_TY_ID;
 
 #[derive(Clone)]

@@ -8,8 +8,8 @@ use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     FunctionReference, ModuleOir, Operation,
 };
-use crate::datastructures::place_tree::place::PlacePath;
-use crate::datastructures::place_tree::place_tree::PlaceTreeBuilder;
+use crate::datastructures::ir::oir::place_tree::place::PlacePath;
+use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTreeBuilder;
 use crate::passes::data_flow_analysis::expr_to_place::{
     dereferenced_place, expr_to_place, index_projection,
 };

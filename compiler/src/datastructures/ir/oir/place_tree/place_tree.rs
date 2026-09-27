@@ -3,11 +3,11 @@ use crate::datastructures::context::{
 };
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::ast::VariableDefinition;
-use crate::datastructures::ir::oir::{
+use crate::datastructures::ir::oir::oir::{
     ControlFlowPrimitive, LocatedOperation, Operation, OperationId,
 };
-use crate::datastructures::place_tree::loan::{Loan, LoanId};
-use crate::datastructures::place_tree::place::{
+use crate::datastructures::ir::oir::place_tree::loan::{Loan, LoanId};
+use crate::datastructures::ir::oir::place_tree::place::{
     Index, Lifetime, NodeOrEos, Place, PlaceId, PlaceOverlap, PlacePath, PointInTime, Projection,
 };
 use crate::passes::resolver::VOID_TY_ID;

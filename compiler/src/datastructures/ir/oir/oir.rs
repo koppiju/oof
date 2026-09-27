@@ -1,6 +1,6 @@
 use crate::datastructures::context::{SymbolId, TypeId};
 use crate::datastructures::ir::ast::NodeId;
-use crate::datastructures::place_tree::{
+use crate::datastructures::ir::oir::place_tree::{
     place::{PlacePath, Projection},
     place_tree::PlaceTree,
 };
