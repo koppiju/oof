@@ -586,6 +586,47 @@ mod expression {
             };
         }
     }
+
+    mod constructors {
+        use super::*;
+
+        #[test]
+        fn ok_call_bool_constructor_with_bool() {
+            if let Some(errors) =
+                get_errors("expression/constructors/ok_call_bool_constructor_with_bool.moof".into())
+            {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };
+        }
+
+        #[test]
+        fn ok_call_char_constructor_with_char() {
+            if let Some(errors) =
+                get_errors("expression/constructors/ok_call_char_constructor_with_char.moof".into())
+            {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };
+        }
+
+        #[test]
+        fn ok_call_int_constructor_with_int() {
+            if let Some(errors) =
+                get_errors("expression/constructors/ok_call_int_constructor_with_int.moof".into())
+            {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };
+        }
+
+        #[test]
+        fn ok_call_float_constructor_with_float() {
+            if let Some(errors) =
+                get_errors("expression/constructors/ok_call_float_constructor_with_float.moof".into())
+            {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };
+        }
+
+    }
 }
 
 mod conversions {
