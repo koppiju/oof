@@ -504,6 +504,108 @@ and [composite types](#712-composite-types).
 
 ## 7.3.1 linear, affine, unrestricted
 
+This chapter explains when a type is linear, affine, unrestricted and what that means in mini-oof.
+
+- A type is considered unrestricted / normal if it's content can memcopied without further considerations.  
+    This is true for primitive types such as { `bool`, `char`, `int`, `float` }
+
+    ```c++
+    int main()
+    {
+        int x = 3;
+        int y = x; // simple memcpy
+
+        // x, & y simply go out of scope 
+        // -> they don't have/require a destructor
+        return 0;
+    }
+    ```
+
+- A type is considered affine, if it requires a destructor.  
+    However for affine types the destructor is invoked implicitly when the object goes out of scope.  
+    
+    ```c++
+    struct Point(int x, int y)
+
+    pub void __drop__(Point p) 
+    {
+        x, y := p;
+        // x & y are values of unrestricted types that simply go out of scope
+        // -> they don't have/require a destructor
+    }
+
+    int main()
+    {
+        Point p = Point(1,2);
+
+        // p's destructor __drop__ is invoked implicitly
+        return 0;
+    }
+    ```
+
+- A type is considered linear, if it requires a destructor.  
+    However for linear types the destructor must be invoke explicitly.  
+    Linear types can have multiple destructors (e.g. join & cancel).
+    
+    *thread.moof*
+    ```c++
+    class Thread(int tid)
+
+    // a private destructor can only be invoked
+    // from functions within this module. 
+    void __drop__(Thread t) 
+    {
+        tid := t
+    }
+
+    pub void join(Thread t) 
+    {
+        ...
+        // implicitly invokes __drop__
+    }
+
+    pub void cancel(Thread t) 
+    {
+        ...
+        // implicitly invokes __drop__
+    }
+
+    Thread make(..) {
+        ..
+    }
+    ```
+
+    *main.moof* v0: error
+    ```c++
+    use src.thread::Thread;
+
+    int main()
+    {
+        Thread t = thread::make(..);
+
+        // compiler error -> the `Thread` destructor is private
+        // i.e. may only be invoked by methods of the thread module.
+        // this forces us to call thread::cancel(t) or thread::join(t)
+        return 0;
+    }
+    ```
+
+    *main.moof* v1: success
+    ```c++
+    use src.thread::Thread;
+
+    int main()
+    {
+        Thread t = thread::make(..);
+
+        // we move thread into join,
+        // t is allowed to go out of scope implicitly in join
+        // since join is defined within Threads defining module.
+        thread::join(t);
+        return 0;
+    }
+    ```
+
 ## 7.3.2 object lifecycle
 
 - ### 7.3.2.1 object lifetime
