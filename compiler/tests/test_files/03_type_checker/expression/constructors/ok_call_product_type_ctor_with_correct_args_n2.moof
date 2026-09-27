@@ -1,0 +1,7 @@
+class Point(int x, int y)
+
+int main()
+{
+    Point p = Point(1,2);
+    return 0;
+}

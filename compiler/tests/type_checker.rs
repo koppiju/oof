@@ -626,6 +626,50 @@ mod expression {
             };
         }
 
+        #[test]
+        fn ok_call_product_type_ctor_with_correct_args_n2() {
+            if let Some(errors) =
+                get_errors("expression/constructors/ok_call_product_type_ctor_with_correct_args_n2.moof".into())
+            {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };
+        }
+
+        #[test]
+        fn ok_call_product_type_ctor_with_correct_args_n4() {
+            if let Some(errors) =
+                get_errors("expression/constructors/ok_call_product_type_ctor_with_correct_args_n4.moof".into())
+            {
+                assert!(false, "expected no errors but got: {:?}", errors);
+            };
+        }
+
+        #[test]
+        fn err_call_product_type_ctor_with_wrong_argument_count() {
+            if let Some(errors) =
+                get_errors("expression/constructors/err_call_product_type_ctor_with_wrong_argument_count.moof".into())
+            {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(&errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidFunctionInvocationWrongAmountOfArguments { .. }))));
+            } else {
+                assert!(false, "expected 1 error but got none");
+            }
+        }
+
+        #[test]
+        fn err_call_product_type_ctor_with_invalid_argument_type() {
+            if let Some(errors) =
+                get_errors("expression/constructors/err_call_product_type_ctor_with_invalid_argument_type.moof".into())
+            {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(&errors[0].kind, DiagnosticKind::Error(ErrorKind::TypeError(TypeError::InvalidFunctionInvocationWrongArgumentTypes{ .. } ))));
+
+                
+            } else {
+                assert!(false, "expected 1 error but got none");
+            }
+        }
+
     }
 }
 
