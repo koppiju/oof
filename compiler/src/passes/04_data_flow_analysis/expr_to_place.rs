@@ -1,5 +1,5 @@
 use crate::datastructures::context::context::Context;
-use crate::datastructures::ir::ast::{Expression, LocatedExpression, Operator};
+use crate::datastructures::ir::ast::{Expression, Literal, LocatedExpression, Operator};
 use crate::datastructures::place_tree::place::{Index, PlacePath, Projection};
 use crate::datastructures::place_tree::place_tree::PlaceTreeBuilder;
 
@@ -42,11 +42,8 @@ pub fn expr_to_place(
             let base = expr_to_place(&operand, ctx, ptb);
             match &operator.node {
                 Operator::Subscript(args) => {
-                    // TODO: constant indices require const-expr analysis
                     let mut base_place_path = base.expect("base is a place [type error otherwise]");
-                    base_place_path
-                        .projections
-                        .push(Projection::Index(Index::Dynamic));
+                    base_place_path.projections.push(index_projection(args));
                     Some(base_place_path)
                 }
                 Operator::MemberAccess(id) => {
@@ -56,11 +53,7 @@ pub fn expr_to_place(
                         .push(Projection::Field(id.node.clone()));
                     Some(base_place_path)
                 }
-                Operator::Deref => {
-                    let mut base_place_path = base.expect("base is a place [type error otherwise]");
-                    base_place_path.projections.push(Projection::Deref);
-                    Some(base_place_path)
-                }
+                Operator::Deref => dereferenced_place(operand, ctx, ptb),
                 Operator::AddressOf => {
                     // TODO: diagnostic!
                     assert!(base.is_some(), "base is a place");
@@ -120,4 +113,34 @@ pub fn expr_to_place(
     }
 
     place_path
+}
+
+pub fn index_projection(index: &LocatedExpression) -> Projection {
+    let index = match &*index.node {
+        Expression::Literal(Literal::Int(value)) => usize::try_from(*value)
+            .map(Index::Constant)
+            .unwrap_or(Index::Dynamic),
+        _ => Index::Dynamic,
+    };
+    
+    Projection::Index(index)
+}
+
+pub fn dereferenced_place(
+    operand: &LocatedExpression,
+    ctx: &mut Context,
+    ptb: &PlaceTreeBuilder,
+) -> Option<PlacePath> {
+    if let Expression::Unsafe(inner) = &*operand.node {
+        return dereferenced_place(inner, ctx, ptb);
+    }
+
+    let mut path = expr_to_place(operand, ctx, ptb)?;
+    if !matches!(&*operand.node, Expression::Unary { operator, .. }
+        if matches!(operator.node, Operator::Subscript(_)))
+    {
+        path.projections.push(Projection::Deref);
+    }
+
+    Some(path)
 }

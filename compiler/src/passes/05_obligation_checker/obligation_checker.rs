@@ -9,7 +9,7 @@ use crate::datastructures::ir::oir::{
     LocatedOperation, Operation, OperationId, RuntimeCheck, RuntimeCheckKind,
 };
 use crate::datastructures::place_tree::loan::LoanId;
-use crate::datastructures::place_tree::place::{PlaceOverlap, PlacePath, Projection};
+use crate::datastructures::place_tree::place::{Index, PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, ObligationError, WarningKind,
@@ -88,6 +88,37 @@ impl ReferenceTargets {
     }
 }
 
+fn contains_place(parent: &PlacePath, child: &PlacePath) -> bool {
+    parent.base == child.base
+        && !parent
+            .projections
+            .contains(&Projection::Index(Index::Dynamic))
+        && child.projections.starts_with(&parent.projections)
+        && !child.projections[parent.projections.len()..].contains(&Projection::Deref)
+}
+
+fn may_overlap_place(left: &PlacePath, right: &PlacePath) -> bool {
+    if left.base != right.base {
+        return false;
+    }
+
+    for (left, right) in left.projections.iter().zip(&right.projections) {
+        if left != right
+            && !matches!(
+                (left, right),
+                (Projection::Index(Index::Dynamic), Projection::Index(_))
+                    | (Projection::Index(_), Projection::Index(Index::Dynamic))
+            )
+        {
+            return false;
+        }
+    }
+
+    let common = left.projections.len().min(right.projections.len());
+    !left.projections[common..].contains(&Projection::Deref)
+        && !right.projections[common..].contains(&Projection::Deref)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AnalysisState {
     availability: HashMap<PlacePath, Fact>,
@@ -107,14 +138,63 @@ impl AnalysisState {
         }
     }
 
+    fn inherited_availability(&self, path: &PlacePath) -> Fact {
+        self.availability
+            .iter()
+            .filter(|(parent, _)| contains_place(parent, path))
+            .max_by_key(|(parent, _)| parent.projections.len())
+            .map(|(_, fact)| *fact)
+            .unwrap_or(Fact::DEFINITELY_FALSE)
+    }
+
     pub fn availability(&self, path: &PlacePath) -> Fact {
-        match self.availability.get(path) {
-            Some(fact) => *fact,
-            None => Fact::DEFINITELY_FALSE,
+        let mut available = self.inherited_availability(path);
+        let mut descendants = Fact::DEFINITELY_TRUE;
+
+        for (other, fact) in &self.availability {
+            if contains_place(other, path) {
+                continue;
+            }
+
+            if contains_place(path, other) {
+                // reading an aggregate requires all of its tracked subplaces.
+                descendants.may &= fact.may;
+                descendants.must &= fact.must;
+            } else if may_overlap_place(path, other) {
+                // a dynamic index may select either this element or another one
+                available.may |= fact.may;
+                available.must &= fact.must;
+            }
+        }
+
+        Fact {
+            may: available.may && descendants.may,
+            must: available.must && descendants.must,
         }
     }
 
-    pub fn set_availability(&mut self, path: PlacePath, fact: Fact) {
+    pub fn set_availability(&mut self, path: PlacePath, mut fact: Fact) {
+        let dynamic = path
+            .projections
+            .contains(&Projection::Index(Index::Dynamic));
+
+        if dynamic {
+            // a write through an unknown index cannot initialize the whole array
+            if fact.may {
+                fact = self.availability(&path).join(fact);
+            }
+
+            for (other, previous) in &mut self.availability {
+                if !contains_place(other, &path) && may_overlap_place(&path, other) {
+                    *previous = previous.join(fact);
+                }
+            }
+        } else {
+            // replacing an aggregate substitues its old partial-move facts
+            self.availability
+                .retain(|other, _| !contains_place(&path, other));
+        }
+
         self.availability.insert(path, fact);
     }
 
@@ -180,15 +260,20 @@ impl AnalysisState {
     pub fn join(&self, other: &AnalysisState) -> AnalysisState {
         let mut joined = AnalysisState::new();
 
-        for (path, left) in &self.availability {
-            let right = other.availability(path);
-            joined.set_availability(path.clone(), left.join(right));
-        }
+        for path in self.availability.keys().chain(other.availability.keys()) {
+            let left = self
+                .availability
+                .get(path)
+                .copied()
+                .unwrap_or_else(|| self.inherited_availability(path));
 
-        for (path, right) in &other.availability {
-            if !self.availability.contains_key(path) {
-                joined.set_availability(path.clone(), Fact::DEFINITELY_FALSE.join(*right));
-            }
+            let right = other
+                .availability
+                .get(path)
+                .copied()
+                .unwrap_or_else(|| other.inherited_availability(path));
+
+            joined.availability.insert(path.clone(), left.join(right));
         }
 
         for (loan, left) in &self.active_loans {
@@ -210,6 +295,7 @@ impl AnalysisState {
             };
             joined.loan_outlives_function.insert(*loan, fact);
         }
+
         for (loan, right) in &other.loan_outlives_function {
             joined.loan_outlives_function.entry(*loan).or_insert(*right);
         }
@@ -336,7 +422,7 @@ pub fn apply_operation(
     match &located.operation {
         Operation::Read { from } => {
             if let Some(from) = from {
-                results.push(availability_obligation(state, from));
+                results.push(availability_obligation(tree, state, from));
                 results.push(permission_obligation(tree, state, from, AccessKind::Read));
             }
         }
@@ -349,7 +435,7 @@ pub fn apply_operation(
         }
         Operation::Move { from, to } => {
             if let Some(from) = from {
-                results.push(availability_obligation(state, from));
+                results.push(availability_obligation(tree, state, from));
                 results.push(permission_obligation(tree, state, from, AccessKind::Write));
                 state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
             }
@@ -362,7 +448,7 @@ pub fn apply_operation(
         Operation::Copy { from, to } => {
             let targets = match from {
                 Some(from) => {
-                    results.push(availability_obligation(state, from));
+                    results.push(availability_obligation(tree, state, from));
                     results.push(permission_obligation(tree, state, from, AccessKind::Read));
                     state.reference_targets(from)
                 }
@@ -377,7 +463,7 @@ pub fn apply_operation(
         }
         Operation::Borrow { from, to, is_mut } => {
             if let Some(from) = from {
-                let fact = borrowed_place_availability(tree, state, from, &mut HashSet::new());
+                let fact = place_availability(tree, state, from, &mut HashSet::new());
                 let verdict = if fact.must() {
                     Verdict::ProvenSafe
                 } else if fact.may() {
@@ -421,7 +507,7 @@ pub fn apply_operation(
         }
         Operation::Drop { from } => {
             if let Some(from) = from {
-                results.push(availability_obligation(state, from));
+                results.push(availability_obligation(tree, state, from));
                 results.push(permission_obligation(tree, state, from, AccessKind::Write));
                 state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
                 state.remove_reference_targets(from);
@@ -664,17 +750,17 @@ fn apply_call(
     for argument in arguments {
         match argument {
             CallArgument::Copy(Some(from)) => {
-                obligations.push(availability_obligation(state, from));
+                obligations.push(availability_obligation(tree, state, from));
                 obligations.push(permission_obligation(tree, state, from, AccessKind::Read));
             }
             CallArgument::Move(Some(from)) => {
-                obligations.push(availability_obligation(state, from));
+                obligations.push(availability_obligation(tree, state, from));
                 obligations.push(permission_obligation(tree, state, from, AccessKind::Write));
                 state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
             }
             CallArgument::Copy(None) | CallArgument::Move(None) => {}
             CallArgument::Borrow { from, is_mut } => {
-                obligations.push(availability_obligation(state, from));
+                obligations.push(availability_obligation(tree, state, from));
                 let access = if *is_mut {
                     AccessKind::Write
                 } else {
@@ -753,7 +839,7 @@ fn apply_call(
     obligations
 }
 
-fn borrowed_place_availability(
+fn place_availability(
     tree: &PlaceTree,
     state: &AnalysisState,
     path: &PlacePath,
@@ -782,7 +868,7 @@ fn borrowed_place_availability(
                 origin
                     .projections
                     .extend_from_slice(&path.projections[index + 1..]);
-                let fact = borrowed_place_availability(tree, state, &origin, visited);
+                let fact = place_availability(tree, state, &origin, visited);
                 visited.remove(&id);
                 fact
             })
@@ -854,8 +940,12 @@ fn return_lifetime_obligation(state: &AnalysisState, path: &PlacePath) -> Obliga
     }
 }
 
-fn availability_obligation(state: &AnalysisState, path: &PlacePath) -> ObligationResult {
-    let fact = state.availability(path);
+fn availability_obligation(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+) -> ObligationResult {
+    let fact = place_availability(tree, state, path, &mut HashSet::new());
     let verdict = if fact.must() {
         Verdict::ProvenSafe
     } else if fact.may() {
@@ -877,6 +967,106 @@ fn permission_obligation(
     path: &PlacePath,
     access: AccessKind,
 ) -> ObligationResult {
+    ObligationResult {
+        kind: ObligationKind::Permission,
+        path: path.clone(),
+        verdict: permission_verdict(tree, state, path, access, &mut HashSet::new()),
+    }
+}
+
+fn loan_overlap(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    origin: &PlacePath,
+    visited: &mut HashSet<LoanId>,
+) -> PlaceOverlap {
+    if let Some(index) = origin
+        .projections
+        .iter()
+        .position(|p| *p == Projection::Deref)
+    {
+        let reference = PlacePath {
+            base: origin.base,
+            projections: origin.projections[..index].to_vec(),
+        };
+        if let ReferenceTargets::Known(loans) = state.reference_targets(&reference) {
+            if !loans.is_empty() {
+                return loans
+                    .into_iter()
+                    .map(|id| {
+                        if !visited.insert(id) {
+                            return PlaceOverlap::Maybe;
+                        }
+                        let mut target = tree.loans()[id.0].origin.clone();
+                        target
+                            .projections
+                            .extend_from_slice(&origin.projections[index + 1..]);
+                        let overlap = loan_overlap(tree, state, path, &target, visited);
+                        visited.remove(&id);
+                        overlap
+                    })
+                    .reduce(|left, right| {
+                        if left == right {
+                            left
+                        } else {
+                            PlaceOverlap::Maybe
+                        }
+                    })
+                    .unwrap();
+            }
+        }
+    }
+    tree.do_places_overlap(path, origin)
+}
+
+fn permission_verdict(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    access: AccessKind,
+    visited: &mut HashSet<LoanId>,
+) -> Verdict {
+    if let Some(index) = path
+        .projections
+        .iter()
+        .position(|p| *p == Projection::Deref)
+    {
+        let reference = PlacePath {
+            base: path.base,
+            projections: path.projections[..index].to_vec(),
+        };
+        
+        if let ReferenceTargets::Known(loans) = state.reference_targets(&reference) {
+            if !loans.is_empty() {
+                return loans
+                    .into_iter()
+                    .map(|id| {
+                        if !visited.insert(id) {
+                            return Verdict::RequiresRuntimeCheck;
+                        }
+
+                        let mut origin = tree.loans()[id.0].origin.clone();
+                        origin
+                            .projections
+                            .extend_from_slice(&path.projections[index + 1..]);
+
+                        let verdict = permission_verdict(tree, state, &origin, access, visited);
+                        visited.remove(&id);
+                        verdict
+                    })
+                    .reduce(|left, right| {
+                        if left == right {
+                            left
+                        } else {
+                            Verdict::RequiresRuntimeCheck
+                        }
+                    })
+                    .unwrap();
+            }
+        }
+    }
+
     let mut verdict = Verdict::ProvenSafe;
 
     for (reference, targets) in &state.reference_targets {
@@ -903,7 +1093,7 @@ fn permission_obligation(
             continue;
         }
 
-        let overlap = tree.do_places_overlap(path, &loan.origin);
+        let overlap = loan_overlap(tree, state, path, &loan.origin, &mut HashSet::new());
         if overlap == PlaceOverlap::DefinitelyNot {
             continue;
         }
@@ -916,11 +1106,7 @@ fn permission_obligation(
         verdict = Verdict::RequiresRuntimeCheck;
     }
 
-    ObligationResult {
-        kind: ObligationKind::Permission,
-        path: path.clone(),
-        verdict,
-    }
+    verdict
 }
 
 fn annotate_runtime_checks(
