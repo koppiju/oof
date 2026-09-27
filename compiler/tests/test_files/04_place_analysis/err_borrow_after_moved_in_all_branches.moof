@@ -2,7 +2,7 @@ class Point(int x, int y)
 
 void test(Point p, bool condition) 
 {
-    if (condition) {
+    if condition {
         Point first = p;
     } 
     else {
