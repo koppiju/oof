@@ -519,10 +519,10 @@ fn type_of_unary(
                     });
             }
 
-            match &ctx.types[operand_ty.0] {
-                Ty::Array(base_ty, _) => ctx.get_or_alloc_type(*base_ty.clone()),
-                Ty::Vector(base_ty) => ctx.get_or_alloc_type(*base_ty.clone()),
-                Ty::Slice(base_ty) => ctx.get_or_alloc_type(*base_ty.clone()),
+            let base_ty = match &ctx.types[operand_ty.0] {
+                Ty::Array(base_ty, _) => *base_ty.clone(),
+                Ty::Vector(base_ty) => *base_ty.clone(),
+                Ty::Slice(base_ty) => *base_ty.clone(),
                 _ => {
                     let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                         .source_path
@@ -548,7 +548,9 @@ fn type_of_unary(
                         });
                     return ctx.get_or_alloc_type(Ty::Error);
                 }
-            }
+            };  
+
+            ctx.get_or_alloc_type(Ty::Reference(Box::new(base_ty)))
         }
         Operator::MemberAccess(id) => {
             let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
