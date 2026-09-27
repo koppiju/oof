@@ -759,6 +759,7 @@ fn callee_reference(callee: &LocatedExpression, ctx: &Context) -> FunctionRefere
     if let Some(Binding::Symbol(symbol_id)) =
         ctx.name_resolution_data.node_bindings.get(&callee.node_id)
     {
+        let symbol_id = ctx.constructor_symbols.get(symbol_id).unwrap_or(symbol_id);
         return FunctionReference {
             symbol: *symbol_id,
             name: ctx.symbols[symbol_id.0].name.clone(),

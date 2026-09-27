@@ -98,6 +98,7 @@ pub struct Context {
     pub modules: Vec<ModuleData>,
 
     pub symbols: Vec<SymbolData>,
+    pub constructor_symbols: HashMap<SymbolId, SymbolId>,
     pub scope_map: HashMap<NodeId, ScopeId>,
     pub scopes: Vec<ScopeData>,
     pub name_resolution_data: NameResolutionData,
@@ -121,6 +122,7 @@ impl Context {
             module_map: HashMap::new(),
             modules: Vec::new(),
             symbols: Vec::new(),
+            constructor_symbols: HashMap::new(),
             scope_map: HashMap::new(),
             scopes: Vec::new(),
             name_resolution_data: NameResolutionData::new(),

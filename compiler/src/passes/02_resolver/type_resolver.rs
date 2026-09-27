@@ -2,7 +2,7 @@ use super::lookup_binding_segment;
 use crate::datastructures::context::context::{
     Binding, Context, FunctionSignature, ModuleId, PredeclaredSymbolKind, SymbolId, SymbolKind, SymbolKindState, Ty,
 };
-use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, LocatedDatatype, Location, VariableDefinition};
+use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, FunctionDefinition, LocatedDatatype, Location, VariableDefinition};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ResolverError};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::ast::{ Located, PrimitiveDatatype };
@@ -191,18 +191,19 @@ fn add_primitive_identity_constructor(
     primitive: PrimitiveDatatype,
 ) {
     let semantic_type = ctx.get_type(Ty::Primitive(primitive.clone())).unwrap();
-
     for module_id in 0..ctx.modules.len() {
         let syntactic_type = Located::new(
             0,
             0,
             ast::Datatype::Primitive(Located::new(0, 0, primitive.clone())),
         );
+
         let parameter_type = Located::new_boxed(
             0,
             0,
             ast::Datatype::Primitive(Located::new(0, 0, primitive.clone())),
         );
+
         let function = ast::FunctionDefinition {
             is_pub: true,
             is_unsafe: false,
@@ -218,8 +219,8 @@ fn add_primitive_identity_constructor(
             return_type: syntactic_type,
             body: None,
         };
-        let item = ast::Item::GlobalFunction(Located::new(0, 0, function));
 
+        let item = ast::Item::GlobalFunction(Located::new(0, 0, function));
         let module = &mut ctx.modules[module_id];
         let root_scope = module.root_scope;
         if let context::ModuleState::Parsed(ast) = &mut module.state {
@@ -244,11 +245,4 @@ fn add_primitive_identity_constructor(
 
         ctx.declare_symbol(symbol).expect("symbol already exists!");
     }
-}
-
-
-// TODO: add constructors for user defined product types
-
-pub fn add_constructors_for_user_defined_product_types(ctx: &mut Context) {
-
 }

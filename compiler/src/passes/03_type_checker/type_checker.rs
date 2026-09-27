@@ -1,14 +1,14 @@
 use ariadne::Fmt;
 
 use crate::datastructures::context::context::{
-    Binding, Context, ModuleId, ModuleState, ScopeId, ScopeKind, SymbolId, SymbolKind,
-    SymbolKindState, Ty, TypeId,
+    Binding, Context, FunctionSignature, ModuleId, ModuleState, ScopeId, ScopeKind, SymbolId, SymbolKind, SymbolKindState, Ty, TypeId,
 };
 use crate::datastructures::ir::ast::*;
 use crate::passes::parser::type_expr_to_type::expr_to_type;
 use crate::passes::resolver::type_resolver::syntactic_type_to_semantic_type;
 use crate::passes::resolver::{self, VOID_TY_ID};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, TypeError};
+use crate::datastructures::context::context;
 use ariadne::Color;
 use core::panic;
 use std::iter;
@@ -194,10 +194,30 @@ fn type_of_binding(ctx: &mut Context, binding: &Binding) -> TypeId {
                 SymbolKind::Variable { ty, is_mut: _ } => *ty,
                 SymbolKind::Function(f) => ctx.get_or_alloc_type(Ty::Function(f.clone())),
                 SymbolKind::Alias(sub_binding) => type_of_binding(ctx, sub_binding),
-                SymbolKind::ProductType { kind, fields } => {
-                    // TODO: return function type, with arguments same to fields,
-                    //       return type matches this ProductType
-                    panic!("not implemented yet!");
+                SymbolKind::ProductType { fields, .. } => {
+                    let parameters = fields.iter().map(|field| field.dtype).collect();
+                    let return_type = ctx.get_or_alloc_type(Ty::ProductType(*sym_id));
+                    let signature = FunctionSignature::new(parameters, return_type, false);
+                    let function_type = ctx.get_or_alloc_type(Ty::Function(signature.clone()));
+                    let product = &ctx.symbols[sym_id.0];
+                    let constructor_name = format!("__init__{}", sym_id.0);
+
+                    if !ctx.constructor_symbols.contains_key(sym_id) {
+                        let symbol = context::SymbolData {
+                            name: constructor_name,
+                            owning_module: product.owning_module,
+                            owning_scope: product.owning_scope,
+                            origin: context::SymbolOrigin::Synthesized,
+                            is_pub: product.is_pub,
+                            symbol_kind: SymbolKindState::Declared(SymbolKind::Function(signature)),
+                            location: product.location,
+                        };
+                        let constructor = ctx.declare_symbol(symbol)
+                            .expect("constructor symbol must not already exist");
+                        ctx.constructor_symbols.insert(*sym_id, constructor);
+                    }
+
+                    function_type
                 }
             }
         }
@@ -422,13 +442,16 @@ fn type_of_unary(
 
             if fn_sig.parameters.len() != arguments.len() {
                 let mut param_list = String::from("(");
-                for param_i in 1..fn_sig.parameters.len() {
-                    let s = ctx.types[fn_sig.parameters[param_i].0].fmt(ctx);
-                    param_list = format!("{} {},", param_list, s);
-                }
                 if fn_sig.parameters.len() > 0 {
+                    for param_i in 0..fn_sig.parameters.len() - 1 {
+                        let s = ctx.types[fn_sig.parameters[param_i].0].fmt(ctx);
+                        param_list = format!("{} {},", param_list, s);
+                    }
+
                     let s = ctx.types[fn_sig.parameters[fn_sig.parameters.len() - 1].0].fmt(ctx);
                     param_list = format!("{} {} )", param_list, s);
+                } else {
+                    param_list = format!("{})", param_list);
                 }
 
                 ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]

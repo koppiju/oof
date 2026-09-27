@@ -372,9 +372,7 @@ pub fn declare_primitive_types(ctx: &mut Context) {
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Char));
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Int));
     ctx.get_or_alloc_type(Ty::Primitive(PrimitiveDatatype::Float));
-
     type_resolver::add_constructors_for_primitive_types(ctx);
-    type_resolver::add_constructors_for_user_defined_product_types(ctx);
 }
 
 // -------------------------------------------------------------------------------------------------

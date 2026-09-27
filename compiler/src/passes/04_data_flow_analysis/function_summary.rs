@@ -389,6 +389,14 @@ pub fn resolve_call_results(ctx: &mut Context) {
 
 fn collect_summaries(ctx: &Context) -> HashMap<SymbolId, FunctionSummary> {
     let mut summaries: HashMap<SymbolId, FunctionSummary> = HashMap::new();
+
+    // synthesized constructors have no OIR body to summarize
+    for constructor in ctx.constructor_symbols.values() {
+        summaries.insert(*constructor, FunctionSummary {
+            return_provenance: Some(ReturnProvenance::Owned),
+        });
+    }
+
     for module in &ctx.modules {
         let ModuleState::AstAndOir(_, oir) = &module.state else {
             continue;
