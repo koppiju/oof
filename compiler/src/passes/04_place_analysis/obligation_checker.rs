@@ -115,6 +115,7 @@ fn may_overlap_place(left: &PlacePath, right: &PlacePath) -> bool {
     }
 
     let common = left.projections.len().min(right.projections.len());
+    
     !left.projections[common..].contains(&Projection::Deref)
         && !right.projections[common..].contains(&Projection::Deref)
 }
@@ -123,7 +124,7 @@ fn may_overlap_place(left: &PlacePath, right: &PlacePath) -> bool {
 pub struct AnalysisState {
     availability: HashMap<PlacePath, Fact>,
     active_loans: HashMap<LoanId, Fact>,
-    // Captured at loan creation: reassigning a reference does not retarget a reborrow.
+    // captured at loan creation: reassigning a reference does not retarget a reborrow.
     loan_outlives_function: HashMap<LoanId, Fact>,
     reference_targets: HashMap<PlacePath, ReferenceTargets>,
 }
@@ -190,9 +191,10 @@ impl AnalysisState {
                 }
             }
         } else {
-            // replacing an aggregate substitues its old partial-move facts
-            self.availability
-                .retain(|other, _| !contains_place(&path, other));
+            // replacing a slot clears its subplaces, including an old pointee.
+            self.availability.retain(|other, _| {
+                !(other.base == path.base && other.projections.starts_with(&path.projections))
+            });
         }
 
         self.availability.insert(path, fact);
@@ -387,6 +389,7 @@ pub fn check(ctx: &mut Context) {
                         ObligationKind::Lifetime => ObligationError::EscapingLocalReference,
                         ObligationKind::Permission => ObligationError::PermissionDenied,
                     };
+
                     let msg = match obligation.kind {
                         ObligationKind::Available => "place is not available",
                         ObligationKind::Lifetime => {
@@ -394,10 +397,12 @@ pub fn check(ctx: &mut Context) {
                         }
                         ObligationKind::Permission => "access conflicts with an active borrow",
                     };
+
                     let location = match source_locations.get(&operation.source) {
                         Some(location) => *location,
                         None => Location { lo: 0, hi: 0 },
                     };
+
                     diagnostics.push(Diagnostic {
                         msg: msg.to_owned(),
                         loc: location,
@@ -420,6 +425,17 @@ pub fn apply_operation(
     let mut results = Vec::new();
 
     match &located.operation {
+        Operation::Allocate { to } => {
+            if let Some(to) = to {
+                results.push(permission_obligation(tree, state, to, AccessKind::Write));
+                state.remove_reference_targets(to);
+                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+
+                let mut pointee = to.clone();
+                pointee.projections.push(Projection::Deref);
+                state.set_availability(pointee, Fact::DEFINITELY_TRUE);
+            }
+        }
         Operation::Read { from } => {
             if let Some(from) = from {
                 results.push(availability_obligation(tree, state, from));
@@ -471,16 +487,19 @@ pub fn apply_operation(
                 } else {
                     Verdict::ProvenUnsafe
                 };
+
                 results.push(ObligationResult {
                     kind: ObligationKind::Available,
                     path: from.clone(),
                     verdict,
                 });
+
                 let access = if *is_mut {
                     AccessKind::Write
                 } else {
                     AccessKind::Read
                 };
+
                 results.push(permission_obligation(tree, state, from, access));
             }
             let loan = tree.loan_created_at(located.id);
@@ -491,6 +510,7 @@ pub fn apply_operation(
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
                 state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+
                 let targets = match loan {
                     Some(loan) => {
                         let mut loans = HashSet::new();
@@ -499,6 +519,7 @@ pub fn apply_operation(
                     }
                     None => ReferenceTargets::Unknown { mutable: *is_mut },
                 };
+
                 state.replace_reference_targets(to.clone(), targets);
             }
             if let Some(loan) = loan {
@@ -584,12 +605,14 @@ pub fn analyze_control_flow(
             ControlFlowPrimitive::Block { facts } => {
                 let analysis = analyze_control_flow(tree, facts, state);
                 operations.extend(analysis.operations);
+
                 let Some(exit_state) = analysis.exit_state else {
                     return ControlFlowAnalysis {
                         exit_state: None,
                         operations,
                     };
                 };
+
                 state = exit_state;
             }
             ControlFlowPrimitive::Condition { branches } => {
@@ -614,6 +637,7 @@ pub fn analyze_control_flow(
                         operations,
                     };
                 };
+
                 state = condition_state;
             }
             ControlFlowPrimitive::Loop { body } => {
@@ -647,11 +671,13 @@ pub fn analyze_control_flow(
                     .iter()
                     .map(|path| return_lifetime_obligation(&state, path))
                     .collect();
+
                 operations.push(CheckedOperation {
                     id: *id,
                     source: *source,
                     obligations,
                 });
+
                 return ControlFlowAnalysis {
                     exit_state: None,
                     operations,
@@ -761,11 +787,13 @@ fn apply_call(
             CallArgument::Copy(None) | CallArgument::Move(None) => {}
             CallArgument::Borrow { from, is_mut } => {
                 obligations.push(availability_obligation(tree, state, from));
+
                 let access = if *is_mut {
                     AccessKind::Write
                 } else {
                     AccessKind::Read
                 };
+
                 obligations.push(permission_obligation(tree, state, from, access));
             }
         }
@@ -820,6 +848,7 @@ fn apply_call(
                 None if targets.is_empty() => ReferenceTargets::Unknown { mutable: *is_mut },
                 None => ReferenceTargets::Known(targets),
             };
+
             state.replace_reference_targets(result.place.clone(), reference_targets);
         }
         CallResultEffect::UnknownBorrow { is_mut } => {
@@ -852,12 +881,21 @@ fn place_availability(
     else {
         return state.availability(path);
     };
+
     let reference = PlacePath {
         base: path.base,
         projections: path.projections[..index].to_vec(),
     };
+
     let available = state.availability(&reference);
     let targets = match state.reference_targets(&reference) {
+        ReferenceTargets::Known(loans) if loans.is_empty() => {
+            if state.availability.keys().any(|parent| contains_place(parent, path)) {
+                state.availability(path)
+            } else {
+                Fact::MAYBE
+            }
+        }
         ReferenceTargets::Known(loans) => loans
             .into_iter()
             .map(|id| {
@@ -1226,6 +1264,7 @@ fn collect_function_locations(
             collect_expression_locations(value, locations);
         }
     }
+
     if let Some(body) = &function.body {
         collect_expression_locations(body, locations);
     }

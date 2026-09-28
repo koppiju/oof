@@ -177,6 +177,34 @@ fn function_body_to_oir(
     primitives
 }
 
+fn constructor_to_oir(
+    arguments: &[LocatedExpression],
+    ptb: &mut PlaceTreeBuilder,
+    ctx: &mut Context,
+    parent_scope: ScopeId,
+) -> Vec<ControlFlowPrimitive> {
+    let mut facts = vec![];
+    for argument in arguments {
+        facts.extend(expression_to_oir(
+            &argument.node,
+            argument.node_id,
+            ptb,
+            ctx,
+            parent_scope,
+        ));
+
+        if matches!(
+            ctx.types[ctx.type_of[&argument.node_id].0],
+            Ty::Pointer(_) | Ty::Vector(_) | Ty::ProductType(_)
+        ) {
+            let from = expr_to_place(argument, ctx, ptb);
+            facts.push(ptb.operation(argument.node_id, Operation::Move { from, to: None }));
+        }
+    }
+
+    facts
+}
+
 pub fn expression_to_oir(
     expr: &Expression,
     source: crate::datastructures::ir::ast::NodeId,
@@ -253,6 +281,9 @@ pub fn expression_to_oir(
                 v.push(ptb.operation(source, Operation::Read { from }));
                 v
             }
+            Operator::New => {
+                expression_to_oir(&operand.node, operand.node_id, ptb, ctx, parent_scope)
+            }
             Operator::Deref => {
                 let from = dereferenced_place(operand, ctx, ptb);
                 vec![ptb.operation(operand.node_id, Operation::Read { from })]
@@ -282,6 +313,18 @@ pub fn expression_to_oir(
                 matches!(ctx.types[ctx.type_of[&right.node_id].0], Ty::Reference(_));
             if is_assignment {
                 let to = expr_to_place(left, ctx, ptb);
+
+                if matches!(&*right.node, Expression::Unary { operator, .. }
+                    if matches!(operator.node, Operator::New))
+                    && matches!(ctx.types[ctx.type_of[&right.node_id].0], Ty::Pointer(_))
+                {
+                    v.extend(expression_to_oir(
+                        &right.node, right.node_id, ptb, ctx, parent_scope,
+                    ));
+
+                    v.push(ptb.operation(right.node_id, Operation::Allocate { to }));
+                    return v;
+                }
 
                 if let Expression::Unary { operator, operand } = &*right.node {
                     if let Operator::Call(args) = &operator.node {
@@ -352,6 +395,22 @@ pub fn expression_to_oir(
             let var_place = ptb.declare_variable(v, parent_scope, ctx);
 
             if let Some(val) = &v.value {
+                if matches!(&*val.node, Expression::Unary { operator, .. }
+                    if matches!(operator.node, Operator::New))
+                    && matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Pointer(_))
+                {
+                    stmts.extend(expression_to_oir(
+                        &val.node, val.node_id, ptb, ctx, parent_scope,
+                    ));
+
+                    stmts.push(ptb.operation(
+                        val.node_id,
+                        Operation::Allocate { to: Some(var_place) },
+                    ));
+
+                    return stmts;
+                }
+
                 if let Expression::Unary { operator, operand } = &*val.node {
                     if let Operator::Call(args) = &operator.node {
                         stmts.extend(
@@ -626,7 +685,7 @@ fn return_value_to_oir(
                 is_mut: false,
             },
         ));
-        
+
         return primitives;
     }
     if matches!(ctx.types[ctx.type_of[&value.node_id].0], Ty::Primitive(_)) {
@@ -665,6 +724,7 @@ fn call_to_oir(
     ctx: &mut Context,
     parent_scope: ScopeId,
 ) -> (Vec<ControlFlowPrimitive>, Option<PlacePath>) {
+    let is_initializer = ctx.is_initializer(callee);
     let mut primitives = vec![];
     let mut arguments = Vec::with_capacity(args.len());
     let call_source = callee.node_id;
@@ -674,45 +734,67 @@ fn call_to_oir(
     else {
         panic!("call target must have a function signature");
     };
+
     let return_type = signature.return_type;
-
-    for arg in args {
-        if matches!(&*arg.node, Expression::Unary { operator, .. } if matches!(operator.node, Operator::Subscript(_)))
-        {
-            primitives.extend(expression_to_oir(
-                &arg.node,
-                arg.node_id,
-                ptb,
-                ctx,
-                parent_scope,
-            ));
-
-            arguments.push(CallArgument::Borrow {
-                from: expr_to_place(arg, ctx, ptb)
-                    .expect("indexed argument must originate from a place"),
-                is_mut: false,
-            });
-
-            continue;
-        }
-        let from = match &*arg.node {
-            Expression::Unary { operator, operand }
-                if matches!(operator.node, Operator::AddressOf) =>
+    if is_initializer {
+        primitives.extend(constructor_to_oir(args, ptb, ctx, parent_scope));
+    } else {
+        for arg in args {
+            
+            if matches!(&*arg.node, Expression::Unary { operator, .. } if matches!(operator.node, Operator::Subscript(_)))
             {
+                primitives.extend(expression_to_oir(
+                    &arg.node,
+                    arg.node_id,
+                    ptb,
+                    ctx,
+                    parent_scope,
+                ));
+
                 arguments.push(CallArgument::Borrow {
-                    from: expr_to_place(operand, ctx, ptb)
-                        .expect("borrow argument must originate from a place"),
+                    from: expr_to_place(arg, ctx, ptb)
+                        .expect("indexed argument must originate from a place"),
                     is_mut: false,
                 });
+
                 continue;
             }
-            Expression::Unary { operator, operand } => {
-                if let Operator::Call(args) = &operator.node {
-                    let (nested_call, nested_result) =
-                        call_to_oir(operand, args, None, ptb, ctx, parent_scope);
-                    primitives.extend(nested_call);
-                    nested_result
-                } else {
+
+            let from = match &*arg.node {
+                Expression::Unary { operator, operand }
+                    if matches!(operator.node, Operator::AddressOf) =>
+                {
+                    arguments.push(CallArgument::Borrow {
+                        from: expr_to_place(operand, ctx, ptb)
+                            .expect("borrow argument must originate from a place"),
+                        is_mut: false,
+                    });
+
+                    continue;
+                }
+                Expression::Unary { operator, operand } => {
+                    if let Operator::Call(args) = &operator.node {
+                        let (nested_call, nested_result) =
+                            call_to_oir(operand, args, None, ptb, ctx, parent_scope);
+
+                        primitives.extend(nested_call);
+                        nested_result
+                    } else {
+                        let from = expr_to_place(arg, ctx, ptb);
+                        if from.is_none() {
+                            primitives.extend(expression_to_oir(
+                                &arg.node,
+                                arg.node_id,
+                                ptb,
+                                ctx,
+                                parent_scope,
+                            ));
+                        }
+
+                        from
+                    }
+                }
+                _ => {
                     let from = expr_to_place(arg, ctx, ptb);
                     if from.is_none() {
                         primitives.extend(expression_to_oir(
@@ -723,31 +805,20 @@ fn call_to_oir(
                             parent_scope,
                         ));
                     }
+                    
                     from
                 }
-            }
-            _ => {
-                let from = expr_to_place(arg, ctx, ptb);
-                if from.is_none() {
-                    primitives.extend(expression_to_oir(
-                        &arg.node,
-                        arg.node_id,
-                        ptb,
-                        ctx,
-                        parent_scope,
-                    ));
-                }
-                from
-            }
-        };
+            };
 
-        let argument = match &ctx.types[ctx.type_of[&arg.node_id].0] {
-            Ty::Primitive(_) | Ty::Reference(_) | Ty::RawPointer(_) | Ty::Slice(_) => {
-                CallArgument::Copy(from)
-            }
-            _ => CallArgument::Move(from),
-        };
-        arguments.push(argument);
+            let argument = match &ctx.types[ctx.type_of[&arg.node_id].0] {
+                Ty::Primitive(_) | Ty::Reference(_) | Ty::RawPointer(_) | Ty::Slice(_) => {
+                    CallArgument::Copy(from)
+                }
+                _ => CallArgument::Move(from),
+            };
+
+            arguments.push(argument);
+        }
     }
 
     let result_place = if return_type.0 == VOID_TY_ID {
@@ -755,19 +826,27 @@ fn call_to_oir(
     } else {
         Some(ptb.declare_call_result(return_type, parent_scope, ctx))
     };
+
     let result = result_place.clone().map(|place| CallResult {
         place,
         effect: CallResultEffect::Unresolved,
     });
 
-    primitives.push(ControlFlowPrimitive::Call {
-        id: ptb.next_operation_id(),
-        source: call_source,
-        callee,
-        arguments,
-        result,
-        runtime_checks: Vec::new(),
-    });
+    if is_initializer {
+        primitives.push(ptb.operation(
+            call_source,
+            Operation::Write { to: result_place.clone() },
+        ));
+    } else {
+        primitives.push(ControlFlowPrimitive::Call {
+            id: ptb.next_operation_id(),
+            source: call_source,
+            callee,
+            arguments,
+            result,
+            runtime_checks: Vec::new(),
+        });
+    }
 
     if let (Some(from), Some(to)) = (result_place.clone(), destination) {
         if matches!(ctx.types[return_type.0], Ty::Primitive(_)) {

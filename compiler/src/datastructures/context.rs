@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::datastructures::ir::ast::{
-    Location, ModuleAst, NodeId, PrimitiveDatatype, ProductTypeKind,
+    LocatedExpression, Location, ModuleAst, NodeId, PrimitiveDatatype, ProductTypeKind,
 };
 
 use crate::datastructures::ir::oir::ModuleOir;
@@ -211,6 +211,23 @@ impl Context {
             }
 
             scope_id = self.scopes[scope_id.0].parent?;
+        }
+    }
+    
+    pub fn is_initializer(&self, callee: &LocatedExpression) -> bool {
+        let Some(Binding::Symbol(symbol_id)) =
+            self.name_resolution_data.node_bindings.get(&callee.node_id)
+        else {
+            return false;
+        };
+
+        let symbol = &self.symbols[symbol_id.0];
+        match &symbol.symbol_kind {
+            SymbolKindState::Declared(SymbolKind::ProductType { .. }) => true,
+            SymbolKindState::Declared(SymbolKind::Function(_)) => {
+                matches!(symbol.name.as_str(), "bool" | "char" | "int" | "float")
+            }
+            _ => false,
         }
     }
 

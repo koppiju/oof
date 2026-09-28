@@ -132,6 +132,9 @@ pub enum RuntimeCheckKind {
 
 #[derive(Debug, Clone)]
 pub enum Operation {
+    Allocate {
+        to: Option<PlacePath>,
+    },
     Move {
         from: Option<PlacePath>,
         to: Option<PlacePath>,

@@ -681,34 +681,19 @@ fn type_of_unary(
             }
         },
         Operator::New => {
-            let mut rhs_is_initializer: bool = false;
-
-            if let Expression::Unary{ operator, operand} = &*operand.node {
-                if let Operator::Call(_) = &operator.node {
-                    if let Expression::Identifier(identifier) = &*operand.node {
-                        let sym_id = ctx.lookup_symbol_visible_from_scope(parent_scope, identifier);
-                        assert!(sym_id.is_some(), "must already been checked at the top of this function!"); 
-
-                        let sym_data = &ctx.symbols[sym_id.unwrap().0];
-                        if let SymbolKindState::Declared(SymbolKind::Function(f)) = &sym_data.symbol_kind {
-                            let name = sym_data.name.clone();
-                            if name == "bool" || name == "char" || name == "int" || name == "float" {
-                                rhs_is_initializer = true;
-                            }
-                        }
-
-                        else if let SymbolKindState::Declared(SymbolKind::ProductType{ .. }) = &sym_data.symbol_kind {
-                            rhs_is_initializer = true;
-                        }
-                    }
-                }
-            }
-            else if let Expression::ListInitializer { init_elem, n_elements } = &*operand.node {
+            if let Expression::ListInitializer { init_elem, .. } = &*operand.node {
                 let ty_id = type_of(ctx, init_elem, parent_scope);
                 let ty_sub = ctx.types[ty_id.0].clone();
                 let ty_root = Ty::Vector(Box::new(ty_sub));
                 return ctx.get_or_alloc_type(ty_root);
             }
+
+            let rhs_is_initializer = match &*operand.node {
+                Expression::Unary { operator, operand: callee } => {
+                    matches!(operator.node, Operator::Call(_)) && ctx.is_initializer(callee)
+                }
+                _ => false
+            };
 
             if !rhs_is_initializer {
                 let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]

@@ -155,6 +155,9 @@ impl FunctionOir {
 
     fn format_operation(&self, operation: &Operation) -> String {
         match operation {
+            Operation::Allocate { to } => {
+                format!("allocate -> {}", self.format_optional_path(to))
+            }
             Operation::Move { from, to } => format!(
                 "move from {} to {}",
                 self.format_optional_path(from),
