@@ -8,7 +8,7 @@ use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     FunctionReference, ModuleOir, Operation,
 };
-use crate::datastructures::ir::oir::place_tree::place::PlacePath;
+use crate::datastructures::ir::oir::place_tree::place::{PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTreeBuilder;
 use crate::passes::place_analysis::expr_to_place::{
     dereferenced_place, expr_to_place, index_projection,
@@ -809,6 +809,21 @@ fn call_to_oir(
                     from
                 }
             };
+
+            // owning-pointer parameters promise initialized pointees on entry
+            // check that promise before transferring ownership to the callee
+            if let Some(mut pointee) = from.clone() {
+                let mut ty = &ctx.types[ctx.type_of[&arg.node_id].0];
+                while let Ty::Pointer(target) = ty {
+                    pointee.projections.push(Projection::Deref);
+                    primitives.push(ptb.operation(
+                        arg.node_id,
+                        Operation::Read { from: Some(pointee.clone()) },
+                    ));
+                    
+                    ty = target;
+                }
+            }
 
             let argument = match &ctx.types[ctx.type_of[&arg.node_id].0] {
                 Ty::Primitive(_) | Ty::Reference(_) | Ty::RawPointer(_) | Ty::Slice(_) => {

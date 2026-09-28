@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::datastructures::context::{Context, ModuleState};
+use crate::datastructures::context::{Context, ModuleState, Ty};
 use crate::datastructures::ir::ast::{
     Expression, FunctionDefinition, Item, LocatedExpression, Location, ModuleAst, NodeId, Operator,
 };
@@ -115,7 +115,7 @@ fn may_overlap_place(left: &PlacePath, right: &PlacePath) -> bool {
     }
 
     let common = left.projections.len().min(right.projections.len());
-    
+
     !left.projections[common..].contains(&Projection::Deref)
         && !right.projections[common..].contains(&Projection::Deref)
 }
@@ -368,7 +368,7 @@ pub fn check(ctx: &mut Context) {
         let mut diagnostics = Vec::new();
 
         for function in &mut oir.functions {
-            let analysis = analyze_function(function);
+            let analysis = analyze_function(function, &ctx.types);
             let warnings = annotate_runtime_checks(
                 &mut function.control_flow_graph,
                 &analysis.operations,
@@ -450,6 +450,24 @@ pub fn apply_operation(
             }
         }
         Operation::Move { from, to } => {
+            // capture subplace facts before invalidating the source or replacing the destinatin
+            // this includes pointees and partially mved fields
+            let mut transferred = Vec::new();
+            if let (Some(from), Some(to)) = (from, to) {
+                for (path, fact) in &state.availability {
+                    if path.base == from.base
+                        && path.projections.starts_with(&from.projections)
+                        && path.projections.len() > from.projections.len()
+                    {
+                        let mut destination = to.clone();
+                        destination.projections.extend_from_slice(
+                            &path.projections[from.projections.len()..],
+                        );
+                        
+                        transferred.push((destination, *fact));
+                    }
+                }
+            }
             if let Some(from) = from {
                 results.push(availability_obligation(tree, state, from));
                 results.push(permission_obligation(tree, state, from, AccessKind::Write));
@@ -459,6 +477,9 @@ pub fn apply_operation(
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
                 state.remove_reference_targets(to);
                 state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+
+                // insert the snapshot together so a parent can not erase a child's fact
+                state.availability.extend(transferred);
             }
         }
         Operation::Copy { from, to } => {
@@ -559,12 +580,21 @@ pub fn discover_loans(function: &mut FunctionOir) {
     }
 }
 
-pub fn analyze_function(function: &mut FunctionOir) -> ControlFlowAnalysis {
+pub fn analyze_function(function: &mut FunctionOir, types: &[Ty]) -> ControlFlowAnalysis {
     discover_loans(function);
 
     let mut initial_state = AnalysisState::new();
     for parameter in &function.parameter_places {
         initial_state.set_availability(parameter.clone(), Fact::DEFINITELY_TRUE);
+        let mut ty = &types[function.place_tree.place(parameter.base).ty.0];
+        let mut pointee = parameter.clone();
+
+        // an owning-pointer argument transfers an initialized pointee to the callee
+        while let Ty::Pointer(target) = ty {
+            pointee.projections.push(Projection::Deref);
+            initial_state.set_availability(pointee.clone(), Fact::DEFINITELY_TRUE);
+            ty = target;
+        }
     }
 
     // reference parameters start with a synthetic loan from their external
@@ -1119,8 +1149,8 @@ fn permission_verdict(
         if access == AccessKind::Read && !mutable {
             continue;
         }
-        
-        verdict = Verdict::RequiresRuntimeCheck;
+
+       verdict = Verdict::RequiresRuntimeCheck;
         break;
     }
 
