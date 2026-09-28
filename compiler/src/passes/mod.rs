@@ -7,8 +7,5 @@ pub mod resolver;
 #[path = "03_type_checker/type_checker.rs"]
 pub mod type_checker;
 
-#[path = "04_data_flow_analysis/data_flow_analysis.rs"]
-pub mod data_flow_analysis;
-
-#[path = "05_obligation_checker/obligation_checker.rs"]
-pub mod obligation_checker;
+#[path = "04_place_analysis/place_analysis.rs"]
+pub mod place_analysis;

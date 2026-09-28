@@ -1,13 +1,14 @@
-use crate::datastructures::context::Context;
 mod ast_to_oir;
-pub mod expr_to_place;
+mod expr_to_place;
 mod function_summary;
+mod obligation_checker;
 
-use crate::utils::configuration::Verbosity;
+use crate::datastructures::context::Context;
 use crate::utils::out;
 
 pub fn analyse(ctx: &mut Context) {
     ast_to_oir::ast_to_oir(ctx);
     function_summary::resolve_call_results(ctx);
+    obligation_checker::check(ctx);
     out::oir(ctx);
 }

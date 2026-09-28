@@ -1,5 +1,5 @@
 use crate::datastructures::context::Context;
-use crate::passes::{data_flow_analysis, obligation_checker, parser, resolver, type_checker};
+use crate::passes::{place_analysis, parser, resolver, type_checker};
 use crate::utils::configuration::Configuration;
 use crate::utils::out;
 
@@ -13,8 +13,7 @@ pub fn run(configuration: Configuration) {
             parser::parse_module_tree,
             resolver::build_context,
             type_checker::check,
-            data_flow_analysis::analyse,
-            obligation_checker::check,
+            place_analysis::analyse,
         ],
     );
 

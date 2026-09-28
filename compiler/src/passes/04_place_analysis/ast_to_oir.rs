@@ -10,7 +10,7 @@ use crate::datastructures::ir::oir::{
 };
 use crate::datastructures::ir::oir::place_tree::place::PlacePath;
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTreeBuilder;
-use crate::passes::data_flow_analysis::expr_to_place::{
+use crate::passes::place_analysis::expr_to_place::{
     dereferenced_place, expr_to_place, index_projection,
 };
 use crate::passes::resolver::{FLOAT_TY_ID, VOID_TY_ID};
