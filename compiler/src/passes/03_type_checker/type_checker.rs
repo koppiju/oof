@@ -563,7 +563,7 @@ fn type_of_unary(
                     .diagnostics
                     .push(Diagnostic {
                         msg: String::from(format!(
-                            "type '{}' has no field named '{}'",
+                            "type '{}' has no field or method named '{}'",
                             op_ty_s.clone().fg(Color::Fixed(3)),
                             id.node
                         )),
@@ -577,7 +577,7 @@ fn type_of_unary(
                                 ),
                                 (
                                     format!(
-                                        "has no field named '{}'",
+                                        "has no field or method named '{}'",
                                         id.node.clone().fg(Color::Fixed(3))
                                     ),
                                     id.location.clone(),
@@ -604,7 +604,7 @@ fn type_of_unary(
                 .diagnostics
                 .push(Diagnostic {
                     msg: String::from(format!(
-                        "type '{}' has no field named '{}'",
+                        "type '{}' has no field or method named '{}'",
                         ctx.symbols[sym_id.0].name.clone().fg(Color::Fixed(3)),
                         id.node
                     )),
@@ -618,7 +618,7 @@ fn type_of_unary(
                             ),
                             (
                                 format!(
-                                    "has no field named '{}'",
+                                    "has no field or method named '{}'",
                                     id.node.clone().fg(Color::Fixed(3))
                                 ),
                                 id.location.clone(),
