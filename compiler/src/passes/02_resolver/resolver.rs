@@ -17,10 +17,16 @@ pub fn build_context(ctx: &mut Context) {
     // such that they can be used in any order (including recursive uses)
     //  -> no forward declaration necessary
     predeclare_items(ctx);
+    if ctx.count_errors() > 0 {
+        return;
+    }
 
     // check whether all used items, i.e. items refered to in
     // `use` items, do actually exist and resolve them to a symbol binding
     resolve_aliases(ctx);
+    if ctx.count_errors() > 0 {
+        return;
+    }
 
     // declare intrinic primitive types, such that they are known
     // when resolving types in later sub-passes.
@@ -28,6 +34,9 @@ pub fn build_context(ctx: &mut Context) {
 
     // totally resolve all predeclared items (i.e. resolve their types and function signatures)
     resolve_items(ctx);
+    if ctx.count_errors() > 0 {
+        return;
+    }
 
     // resolve all function bodies and global variable initializers
     resolve_expressions(ctx);
