@@ -48,3 +48,10 @@ fn err_double_declaration_of_symbol() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn ok_instrumentation_warning_on_pointer_update_with_argument() {
+    if let Some(errors) = get_errors("ok_instrumentation_warning_on_pointer_update_with_argument.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
