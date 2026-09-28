@@ -1,0 +1,5 @@
+int main()
+{
+    *bool b = new bool(true);
+    return 0;
+}

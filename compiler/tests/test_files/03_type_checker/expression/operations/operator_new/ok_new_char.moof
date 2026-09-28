@@ -1,0 +1,5 @@
+int main()
+{
+    *char c = new char('x');
+    return 0;
+}

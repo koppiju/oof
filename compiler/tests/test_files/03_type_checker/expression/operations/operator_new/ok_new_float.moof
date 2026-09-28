@@ -1,0 +1,5 @@
+int main()
+{
+    *float f = new float(3.32);
+    return 0;
+}

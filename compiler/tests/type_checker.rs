@@ -542,48 +542,138 @@ mod expression {
     mod operations {
         use super::*;
 
-        #[test]
-        fn ok_add_sub_mul_div_work_with_numbers() {
-            if let Some(errors) =
-                get_errors("expression/operations/ok_add_sub_mul_div_work_with_numbers.moof".into())
-            {
-                assert!(false, "expected no errors but got: {:?}", errors);
-            };
+        mod arithmetic_logic_comparison {
+            use super::*;
+
+            #[test]
+            fn ok_add_sub_mul_div_work_with_numbers() {
+                if let Some(errors) =
+                    get_errors("expression/operations/ok_add_sub_mul_div_work_with_numbers.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+    
+            #[test]
+            fn err_add_sub_mul_div_do_not_work_with_bool_char() {
+                if let Some(errors) = get_errors(
+                    "expression/operations/err_add_sub_mul_div_do_not_work_with_bool_char.moof".into(),
+                ) {
+                    assert!(
+                        errors.len() == 16,
+                        "expected 16 errors but got: {:?}",
+                        errors.len()
+                    );
+                };
+            }
+    
+            #[test]
+            fn ok_comparison_works_with_numbers() {
+                if let Some(errors) =
+                    get_errors("expression/operations/ok_comparison_works_with_numbers.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+    
+            #[test]
+            fn err_comparisons_do_not_work_with_bool_char() {
+                if let Some(errors) = get_errors(
+                    "expression/operations/err_comparisons_do_not_work_with_bool_char.moof".into(),
+                ) {
+                    assert!(
+                        errors.len() == 16,
+                        "expected 16 errors but got: {:?}",
+                        errors.len()
+                    );
+                };
+            }
         }
 
-        #[test]
-        fn err_add_sub_mul_div_do_not_work_with_bool_char() {
-            if let Some(errors) = get_errors(
-                "expression/operations/err_add_sub_mul_div_do_not_work_with_bool_char.moof".into(),
-            ) {
-                assert!(
-                    errors.len() == 16,
-                    "expected 16 errors but got: {:?}",
-                    errors.len()
-                );
-            };
-        }
 
-        #[test]
-        fn ok_comparison_works_with_numbers() {
-            if let Some(errors) =
-                get_errors("expression/operations/ok_comparison_works_with_numbers.moof".into())
-            {
-                assert!(false, "expected no errors but got: {:?}", errors);
-            };
-        }
+        mod operator_new {
+            use super::*;
 
-        #[test]
-        fn err_comparisons_do_not_work_with_bool_char() {
-            if let Some(errors) = get_errors(
-                "expression/operations/err_comparisons_do_not_work_with_bool_char.moof".into(),
-            ) {
-                assert!(
-                    errors.len() == 16,
-                    "expected 16 errors but got: {:?}",
-                    errors.len()
-                );
-            };
+            #[test]
+            fn ok_new_bool() {
+                if let Some(errors) =
+                    get_errors("expression/operations/operator_new/ok_new_bool.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+
+            #[test]
+            fn ok_new_char() {
+                if let Some(errors) =
+                    get_errors("expression/operations/operator_new/ok_new_char.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+
+            #[test]
+            fn ok_new_int() {
+                if let Some(errors) =
+                    get_errors("expression/operations/operator_new/ok_new_int.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+
+            #[test]
+            fn ok_new_float() {
+                if let Some(errors) =
+                    get_errors("expression/operations/operator_new/ok_new_float.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+
+            #[test]
+            fn ok_new_class_1() {
+                if let Some(errors) =
+                    get_errors("expression/operations/operator_new/ok_new_class_1.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+
+            #[test]
+            fn ok_new_class_2() {
+                if let Some(errors) =
+                    get_errors("expression/operations/operator_new/ok_new_class_2.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+
+            #[test]
+            fn ok_new_list_initializer_primitive() {
+                if let Some(errors) =
+                    get_errors("expression/operations/operator_new/ok_new_list_initializer_primitive.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+
+            #[test]
+            fn ok_new_list_initializer_primitive_ctor() {
+                if let Some(errors) =
+                    get_errors("expression/operations/operator_new/ok_new_list_initializer_primitive_ctor.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
+
+            #[test]
+            fn ok_new_list_initializer_product_type() {
+                if let Some(errors) =
+                    get_errors("expression/operations/operator_new/ok_new_list_initializer_product_type.moof".into())
+                {
+                    assert!(false, "expected no errors but got: {:?}", errors);
+                };
+            }
         }
     }
 
