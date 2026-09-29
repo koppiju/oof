@@ -1,2 +1,2 @@
-mod diagnostic;
-mod oir;
+pub mod diagnostic;
+pub mod oir;

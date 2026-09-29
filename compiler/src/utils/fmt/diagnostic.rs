@@ -55,6 +55,9 @@ impl fmt::Display for Diagnostic {
 impl Diagnostic {
     fn no_root_msg(&self) -> bool {
         match &self.kind {
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::MoveWhileBorrowed { .. } | ObligationError::BorrowConflict { .. },
+            )) => true,
             DiagnosticKind::Error(ErrorKind::ResolverError(
                 ResolverError::MultipleFieldsOfSameProductTypeHaveTheSameName(_, _),
             )) => true,
@@ -96,6 +99,64 @@ impl Diagnostic {
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::MoveWhileBorrowed {
+                    origin,
+                    declaration,
+                    borrow,
+                    ..
+                }
+                | ObligationError::BorrowConflict {
+                    origin,
+                    declaration,
+                    borrow,
+                    ..
+                },
+            )) => {
+                // report = report.with_note(&self.msg);
+                if let Some(location) = declaration {
+                    report = report.with_label(
+                        Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(format!("'{origin}' was declared here"))
+                            .with_color(Color::Fixed(71)),
+                    );
+                }
+
+                if let Some(location) = borrow {
+                    report = report.with_label(
+                        Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(format!("'{origin}' was borrowed here"))
+                            .with_color(Color::Fixed(71)),
+                    );
+                }
+
+                let message = match &self.kind {
+                    DiagnosticKind::Error(ErrorKind::ObligationError(
+                        ObligationError::MoveWhileBorrowed { destination, .. },
+                    )) => {
+                        let target = destination
+                            .as_ref()
+                            .map(|name| format!(" to '{name}'"))
+                            .unwrap_or_default();
+
+                        format!(
+                            "trying to move from '{origin}'{target}, but '{origin}' is still borrowed"
+                        )
+                    }
+                    DiagnosticKind::Error(ErrorKind::ObligationError(
+                        ObligationError::BorrowConflict { action, .. },
+                    )) => {
+                        format!("trying to {action} while '{origin}' is still borrowed")
+                    }
+                    _ => unreachable!(),
+                };
+                report.with_label(
+                    Label::new((path, self.loc.lo..self.loc.hi))
+                        .with_message(message)
+                        .with_color(Color::Fixed(3)),
+                )
+            }
+
             DiagnosticKind::Error(ErrorKind::ResolverError(
                 ResolverError::SymbolAlreadyDeclared {
                     existing_symbol_location,

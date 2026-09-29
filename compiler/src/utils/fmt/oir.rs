@@ -233,7 +233,15 @@ impl FunctionOir {
     }
 }
 
-fn format_path(tree: &PlaceTree, path: &PlacePath) -> String {
+pub fn format_path(tree: &PlaceTree, path: &PlacePath) -> String {
+    render_path(tree, path, false)
+}
+
+pub fn format_source_path(tree: &PlaceTree, path: &PlacePath) -> String {
+    render_path(tree, path, true)
+}
+
+fn render_path(tree: &PlaceTree, path: &PlacePath, source_names: bool) -> String {
     let mut ancestors = Vec::new();
     let mut visited = HashSet::new();
     let mut current = Some(path.base);
@@ -245,7 +253,11 @@ fn format_path(tree: &PlaceTree, path: &PlacePath) -> String {
         let Some(place) = tree.get(place_id) else {
             return format!("<invalid place #{}>", place_id.0);
         };
-        ancestors.push(place.name.as_str());
+
+        if !source_names || (place_id != tree.root && place.parent != Some(tree.root)) {
+            ancestors.push(place.name.as_str());
+        }
+        
         current = place.parent;
     }
     ancestors.reverse();

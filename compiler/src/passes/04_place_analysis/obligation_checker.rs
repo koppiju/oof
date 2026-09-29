@@ -4,12 +4,13 @@ use crate::datastructures::context::{Context, ModuleState, Ty};
 use crate::datastructures::ir::ast::{
     Expression, FunctionDefinition, Item, LocatedExpression, Location, ModuleAst, NodeId, Operator,
 };
+use crate::utils::fmt::oir;
 use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     LocatedOperation, Operation, OperationId, RuntimeCheck, RuntimeCheckKind,
 };
 use crate::datastructures::ir::oir::place_tree::loan::LoanId;
-use crate::datastructures::ir::oir::place_tree::place::{Index, PlaceOverlap, PlacePath, Projection};
+use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, ObligationError, WarningKind,
@@ -324,10 +325,18 @@ pub enum ObligationKind {
     Permission,
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Verdict {
     ProvenSafe,
-    ProvenUnsafe,
+    ProvenUnsafe(String),
+    BorrowConflict {
+        loan: LoanId,
+        access: AccessKind,
+    },
+    MoveWhileBorrowed {
+        loan: LoanId,
+        destination: Option<PlacePath>,
+    },
     RequiresRuntimeCheck,
 }
 
@@ -352,7 +361,7 @@ pub struct ControlFlowAnalysis {
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-enum AccessKind {
+pub enum AccessKind {
     Read,
     Write,
 }
@@ -378,24 +387,80 @@ pub fn check(ctx: &mut Context) {
 
             diagnostics.extend(warnings);
 
+            let operation_sources: HashMap<OperationId, NodeId> = analysis
+                .operations
+                .iter()
+                .map(|operation| (operation.id, operation.source))
+                .collect();
+
             for operation in analysis.operations {
                 for obligation in operation.obligations {
-                    if obligation.verdict != Verdict::ProvenUnsafe {
-                        continue;
-                    }
+                    let (verdict_msg, error) = match obligation.verdict {
+                        Verdict::ProvenUnsafe(message) => {
+                            let error = match obligation.kind {
+                                ObligationKind::Available => ObligationError::UnavailablePlace,
+                                ObligationKind::Lifetime => ObligationError::EscapingLocalReference,
+                                ObligationKind::Permission => ObligationError::PermissionDenied,
+                            };
 
-                    let error = match obligation.kind {
-                        ObligationKind::Available => ObligationError::UnavailablePlace,
-                        ObligationKind::Lifetime => ObligationError::EscapingLocalReference,
-                        ObligationKind::Permission => ObligationError::PermissionDenied,
-                    };
-
-                    let msg = match obligation.kind {
-                        ObligationKind::Available => "place is not available",
-                        ObligationKind::Lifetime => {
-                            "returned reference outlives function-owned storage"
+                            (message, error)
                         }
-                        ObligationKind::Permission => "access conflicts with an active borrow",
+                        Verdict::BorrowConflict { loan, access } => {
+                            let tree = &function.place_tree;
+                            let loan = &tree.loans()[loan.0];
+                            let declaration =
+                                match tree.place(obligation.path.base).lifetime.lo.node {
+                                    NodeOrEos::Node(node) => source_locations.get(&node).copied(),
+                                    NodeOrEos::EndOfScope => None,
+                                };
+
+                            let borrow = operation_sources
+                                .get(&loan.created_at)
+                                .and_then(|node| source_locations.get(node))
+                                .copied();
+
+                            let action = match access {
+                                AccessKind::Read => "read",
+                                AccessKind::Write => "write",
+                            };
+                            
+                            (
+                                format!("{action} while borrowed"),
+                                ObligationError::BorrowConflict {
+                                    origin: oir::format_source_path(tree, &obligation.path),
+                                    action: action.to_owned(),
+                                    declaration,
+                                    borrow,
+                                },
+                            )
+                        }
+                        Verdict::MoveWhileBorrowed { loan, destination } => {
+                            let tree = &function.place_tree;
+                            let loan = &tree.loans()[loan.0];
+                            let declaration =
+                                match tree.place(obligation.path.base).lifetime.lo.node {
+                                    NodeOrEos::Node(node) => source_locations.get(&node).copied(),
+                                    NodeOrEos::EndOfScope => None,
+                                };
+
+                            let borrow = operation_sources
+                                .get(&loan.created_at)
+                                .and_then(|node| source_locations.get(node))
+                                .copied();
+
+                            (
+                                String::from("move while borrowed"),
+                                ObligationError::MoveWhileBorrowed {
+                                    origin: oir::format_source_path(tree, &obligation.path),
+                                    destination: destination
+                                        .as_ref()
+                                        .map(|path| oir::format_source_path(tree, path)),
+                                    declaration,
+                                    borrow,
+                                },
+                            )
+                        }
+                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck => continue,
                     };
 
                     let location = match source_locations.get(&operation.source) {
@@ -403,8 +468,10 @@ pub fn check(ctx: &mut Context) {
                         None => Location { lo: 0, hi: 0 },
                     };
 
+                    // println!("{:#?}", obligation);
+
                     diagnostics.push(Diagnostic {
-                        msg: msg.to_owned(),
+                        msg: verdict_msg.to_owned(),
                         loc: location,
                         mod_path: module.source_path.clone(),
                         kind: DiagnosticKind::Error(ErrorKind::ObligationError(error)),
@@ -460,17 +527,24 @@ pub fn apply_operation(
                         && path.projections.len() > from.projections.len()
                     {
                         let mut destination = to.clone();
-                        destination.projections.extend_from_slice(
-                            &path.projections[from.projections.len()..],
-                        );
-                        
+                        destination
+                            .projections
+                            .extend_from_slice(&path.projections[from.projections.len()..]);
+
                         transferred.push((destination, *fact));
                     }
                 }
             }
             if let Some(from) = from {
                 results.push(availability_obligation(tree, state, from));
-                results.push(permission_obligation(tree, state, from, AccessKind::Write));
+                let mut permission = permission_obligation(tree, state, from, AccessKind::Write);
+                if let Verdict::BorrowConflict { loan, .. } = permission.verdict {
+                    permission.verdict = Verdict::MoveWhileBorrowed {
+                        loan,
+                        destination: to.clone(),
+                    };
+                }
+                results.push(permission);
                 state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
             }
             if let Some(to) = to {
@@ -506,7 +580,7 @@ pub fn apply_operation(
                 } else if fact.may() {
                     Verdict::RequiresRuntimeCheck
                 } else {
-                    Verdict::ProvenUnsafe
+                    Verdict::ProvenUnsafe(format!("place '{}' might not be available", "<unknown>"))
                 };
 
                 results.push(ObligationResult {
@@ -597,8 +671,8 @@ pub fn analyze_function(function: &mut FunctionOir, types: &[Ty]) -> ControlFlow
         }
     }
 
-    // reference parameters start with a synthetic loan from their external
-    // referent. that external place is available on function entry.
+    // reference parameters start with a synthetic loan from their external referent
+    // that external place is available on function entry
     for loan in function.place_tree.loans() {
         for parameter in &function.parameter_places {
             if loan.destination == *parameter {
@@ -999,7 +1073,7 @@ fn return_lifetime_obligation(state: &AnalysisState, path: &PlacePath) -> Obliga
     } else if outlives.may() {
         Verdict::RequiresRuntimeCheck
     } else {
-        Verdict::ProvenUnsafe
+        Verdict::ProvenUnsafe(format!("reference to '{}' might outlive function", "<unknown>"))
     };
     ObligationResult {
         kind: ObligationKind::Lifetime,
@@ -1019,7 +1093,7 @@ fn availability_obligation(
     } else if fact.may() {
         Verdict::RequiresRuntimeCheck
     } else {
-        Verdict::ProvenUnsafe
+        Verdict::ProvenUnsafe(format!("place '{}' might not be available", "<unknown>"))
     };
 
     ObligationResult {
@@ -1150,7 +1224,7 @@ fn permission_verdict(
             continue;
         }
 
-       verdict = Verdict::RequiresRuntimeCheck;
+        verdict = Verdict::RequiresRuntimeCheck;
         break;
     }
 
@@ -1170,7 +1244,10 @@ fn permission_verdict(
         }
 
         if activity.must() && overlap == PlaceOverlap::Definitely {
-            verdict = Verdict::ProvenUnsafe;
+            verdict = Verdict::BorrowConflict {
+                loan: loan.id,
+                access,
+            };
             break;
         }
 
@@ -1289,7 +1366,13 @@ fn collect_function_locations(
     locations: &mut HashMap<NodeId, Location>,
 ) {
     for parameter in &function.parameters {
-        locations.insert(parameter.node.dtype.node_id, parameter.node.dtype.location);
+        locations.insert(
+            parameter.node.dtype.node_id,
+            Location {
+                lo: parameter.node.dtype.location.lo,
+                hi: parameter.node.name.location.hi,
+            },
+        );
         if let Some(value) = &parameter.node.value {
             collect_expression_locations(value, locations);
         }
@@ -1330,7 +1413,13 @@ fn collect_expression_locations(
             collect_expression_locations(right, locations);
         }
         Expression::LocalVariable(variable) => {
-            locations.insert(variable.dtype.node_id, variable.dtype.location);
+            locations.insert(
+                variable.dtype.node_id,
+                Location {
+                    lo: variable.dtype.location.lo,
+                    hi: variable.name.location.hi,
+                },
+            );
             if let Some(value) = &variable.value {
                 collect_expression_locations(value, locations);
             }

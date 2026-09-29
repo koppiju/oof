@@ -56,6 +56,18 @@ pub enum TypeError {
 pub enum ObligationError {
     UnavailablePlace,
     PermissionDenied,
+    BorrowConflict {
+        origin: String,
+        action: String,
+        declaration: Option<Location>,
+        borrow: Option<Location>,
+    },
+    MoveWhileBorrowed {
+        origin: String,
+        destination: Option<String>,
+        declaration: Option<Location>,
+        borrow: Option<Location>,
+    },
     EscapingLocalReference,
 }
 
