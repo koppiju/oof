@@ -195,7 +195,7 @@ fn constructor_to_oir(
 
         if matches!(
             ctx.types[ctx.type_of[&argument.node_id].0],
-            Ty::Pointer(_) | Ty::Vector(_) | Ty::ProductType(_)
+            Ty::Pointer{..} | Ty::Vector{..} | Ty::ProductType(_)
         ) {
             let from = expr_to_place(argument, ctx, ptb);
             facts.push(ptb.operation(argument.node_id, Operation::Move { from, to: None }));
@@ -310,13 +310,13 @@ pub fn expression_to_oir(
 
             let type_is_primitive = ctx.type_of[&right.node_id].0 <= FLOAT_TY_ID;
             let type_is_reference =
-                matches!(ctx.types[ctx.type_of[&right.node_id].0], Ty::Reference(_));
+                matches!(ctx.types[ctx.type_of[&right.node_id].0], Ty::Reference{..});
             if is_assignment {
                 let to = expr_to_place(left, ctx, ptb);
 
                 if matches!(&*right.node, Expression::Unary { operator, .. }
                     if matches!(operator.node, Operator::New))
-                    && matches!(ctx.types[ctx.type_of[&right.node_id].0], Ty::Pointer(_))
+                    && matches!(ctx.types[ctx.type_of[&right.node_id].0], Ty::Pointer{..})
                 {
                     v.extend(expression_to_oir(
                         &right.node, right.node_id, ptb, ctx, parent_scope,
@@ -397,7 +397,7 @@ pub fn expression_to_oir(
             if let Some(val) = &v.value {
                 if matches!(&*val.node, Expression::Unary { operator, .. }
                     if matches!(operator.node, Operator::New))
-                    && matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Pointer(_))
+                    && matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Pointer{..})
                 {
                     stmts.extend(expression_to_oir(
                         &val.node, val.node_id, ptb, ctx, parent_scope,
@@ -467,7 +467,7 @@ pub fn expression_to_oir(
                             to: Some(var_place),
                         },
                     ));
-                } else if matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Reference(_)) {
+                } else if matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Reference{..}) {
                     stmts.push(ptb.operation(
                         val.node_id,
                         Operation::Copy {
@@ -697,7 +697,7 @@ fn return_value_to_oir(
             },
         ));
         primitives
-    } else if matches!(ctx.types[ctx.type_of[&value.node_id].0], Ty::Reference(_)) {
+    } else if matches!(ctx.types[ctx.type_of[&value.node_id].0], Ty::Reference{..}) {
         vec![ptb.operation(
             value.node_id,
             Operation::Copy {
@@ -814,19 +814,19 @@ fn call_to_oir(
             // check that promise before transferring ownership to the callee
             if let Some(mut pointee) = from.clone() {
                 let mut ty = &ctx.types[ctx.type_of[&arg.node_id].0];
-                while let Ty::Pointer(target) = ty {
+                while let Ty::Pointer{ base: target, is_mut: _ } = ty {
                     pointee.projections.push(Projection::Deref);
                     primitives.push(ptb.operation(
                         arg.node_id,
                         Operation::Read { from: Some(pointee.clone()) },
                     ));
-                    
+
                     ty = target;
                 }
             }
 
             let argument = match &ctx.types[ctx.type_of[&arg.node_id].0] {
-                Ty::Primitive(_) | Ty::Reference(_) | Ty::RawPointer(_) | Ty::Slice(_) => {
+                Ty::Primitive(_) | Ty::Reference{..} | Ty::RawPointer{..} | Ty::Slice{..} => {
                     CallArgument::Copy(from)
                 }
                 _ => CallArgument::Move(from),
@@ -867,7 +867,7 @@ fn call_to_oir(
         if matches!(ctx.types[return_type.0], Ty::Primitive(_)) {
             primitives.push(ptb.operation(call_source, Operation::Read { from: Some(from) }));
             primitives.push(ptb.operation(call_source, Operation::Write { to: Some(to) }));
-        } else if matches!(ctx.types[return_type.0], Ty::Reference(_)) {
+        } else if matches!(ctx.types[return_type.0], Ty::Reference{..}) {
             primitives.push(ptb.operation(
                 call_source,
                 Operation::Copy {

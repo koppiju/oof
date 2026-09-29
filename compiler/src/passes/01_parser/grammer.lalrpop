@@ -674,6 +674,7 @@ MultiplicativeOperator: LocatedOperator = {
 PrefixOperator: LocatedOperator = {
     <lo:@L> "*" <hi:@R> => Located::new(lo, hi, Operator::Deref),
     <lo:@L> "&" <hi:@R> => Located::new(lo, hi, Operator::AddressOf),
+    <lo:@L> "&mut" <hi:@R> => Located::new(lo, hi, Operator::MutableBorrow),
     <lo:@L> "!" <hi:@R> => Located::new(lo, hi, Operator::LogicalNot),
     <lo:@L> "-" <hi:@R> => Located::new(lo, hi, Operator::UnaryMinus),
     <lo:@L> "new" <hi:@R> => Located::new(lo, hi, Operator::New),
@@ -683,6 +684,7 @@ PrefixOperator: LocatedOperator = {
 TypePrefixOperator: LocatedOperator = {
     <lo:@L> "*" <hi:@R> => Located::new(lo, hi, Operator::Deref),
     <lo:@L> "&" <hi:@R> => Located::new(lo, hi, Operator::AddressOf),
+    <lo:@L> "&mut" <hi:@R> => Located::new(lo, hi, Operator::MutableBorrow),
     <lo:@L> "#" <hi:@R> => Located::new(lo, hi, Operator::RawPointerType),
     <lo:@L> "?" <hi:@R> => Located::new(lo, hi, Operator::OptionalType),
 };

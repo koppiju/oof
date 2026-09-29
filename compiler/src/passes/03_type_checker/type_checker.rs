@@ -520,9 +520,9 @@ fn type_of_unary(
             }
 
             let base_ty = match &ctx.types[operand_ty.0] {
-                Ty::Array(base_ty, _) => *base_ty.clone(),
-                Ty::Vector(base_ty) => *base_ty.clone(),
-                Ty::Slice(base_ty) => *base_ty.clone(),
+                Ty::Array( base_ty, _ ) => *base_ty.clone(),
+                Ty::Vector{ base, is_mut: _ } => *base.clone(),
+                Ty::Slice{ base, is_mut: _ } => *base.clone(),
                 _ => {
                     let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                         .source_path
@@ -550,7 +550,7 @@ fn type_of_unary(
                 }
             };  
 
-            ctx.get_or_alloc_type(Ty::Reference(Box::new(base_ty)))
+            ctx.get_or_alloc_type(Ty::Reference{ base: Box::new(base_ty), is_mut: false })
         }
         Operator::MemberAccess(id) => {
             let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
@@ -631,9 +631,9 @@ fn type_of_unary(
         }
         Operator::Deref => {
             let t = match &ctx.types[operand_ty.0] {
-                Ty::Pointer(sub_ty) => *sub_ty.clone(),
-                Ty::Reference(sub_ty) => *sub_ty.clone(),
-                Ty::RawPointer(sub_ty) => *sub_ty.clone(),
+                Ty::Pointer{ base, is_mut: _} => *base.clone(),
+                Ty::Reference{ base, is_mut: _} => *base.clone(),
+                Ty::RawPointer{ base, is_mut: _} => *base.clone(),
                 _ => {
                     let color = Color::Fixed(71);
                     note.push_str(&format!(
@@ -650,7 +650,12 @@ fn type_of_unary(
         }
         Operator::AddressOf => {
             let base: Box<Ty> = Box::new(ctx.types[operand_ty.0].clone());
-            let ref_ty = Ty::Reference(base);
+            let ref_ty = Ty::Reference{ base, is_mut: false };
+            ctx.get_or_alloc_type(ref_ty)
+        }
+        Operator::MutableBorrow => {
+            let base: Box<Ty> = Box::new(ctx.types[operand_ty.0].clone());
+            let ref_ty = Ty::Reference{ base, is_mut: true };
             ctx.get_or_alloc_type(ref_ty)
         }
         Operator::RawPointerType | Operator::OptionalType => {
@@ -684,7 +689,7 @@ fn type_of_unary(
             if let Expression::ListInitializer { init_elem, .. } = &*operand.node {
                 let ty_id = type_of(ctx, init_elem, parent_scope);
                 let ty_sub = ctx.types[ty_id.0].clone();
-                let ty_root = Ty::Vector(Box::new(ty_sub));
+                let ty_root = Ty::Vector{ base: Box::new(ty_sub), is_mut: false };
                 return ctx.get_or_alloc_type(ty_root);
             }
 
@@ -713,7 +718,7 @@ fn type_of_unary(
             }
 
             let t = ctx.types[operand_ty.0].clone();
-            ctx.get_or_alloc_type(Ty::Pointer(Box::new(t)))
+            ctx.get_or_alloc_type(Ty::Pointer{ base: Box::new(t), is_mut: false })
         },
         _ => {
             panic!("not an unary operator!")

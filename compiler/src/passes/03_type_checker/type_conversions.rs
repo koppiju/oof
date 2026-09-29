@@ -27,21 +27,21 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
             let base_from_id = ctx.get_type(*from_base.clone());
 
             // arr -> vec
-            if let Ty::Vector(to_base) = to_ty {
-                let base_to_id = ctx.get_type(*to_base.clone());
+            if let Ty::Vector{base, is_mut: _} = to_ty {
+                let base_to_id = ctx.get_type(*base.clone());
                 return base_from_id == base_to_id;
             }
             // arr -> slice
-            else if let Ty::Slice(to_base) = to_ty {
-                let base_to_id = ctx.get_type(*to_base.clone());
+            else if let Ty::Slice{base, is_mut: _} = to_ty {
+                let base_to_id = ctx.get_type(*base.clone());
                 return base_from_id == base_to_id;
             } else {
                 false
             }
         }
-        Ty::Pointer(from_base) => {
+        Ty::Pointer{base: from_base, is_mut: _} => {
             // ptr -> ref
-            if let Ty::Reference(to_base) = to_ty {
+            if let Ty::Reference{base: to_base, is_mut: _} = to_ty {
                 let base_from_id = ctx.get_type(*from_base.clone());
                 let base_to_id = ctx.get_type(*to_base.clone());
                 base_from_id == base_to_id
@@ -49,9 +49,9 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
                 false
             }
         }
-        Ty::Reference(from_base) => {
+        Ty::Reference{base: from_base, is_mut: _} => {
             // ref -> raw ptr
-            if let Ty::RawPointer(to_base) = to_ty {
+            if let Ty::RawPointer{base: to_base, is_mut} = to_ty {
                 let base_from_id = ctx.get_type(*from_base.clone());
                 let base_to_id = ctx.get_type(*to_base.clone());
                 base_from_id == base_to_id
@@ -59,9 +59,9 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
                 false
             }
         }
-        Ty::Slice(from_base) => {
+        Ty::Slice{base: from_base, is_mut: _} => {
             // slice -> raw ptr
-            if let Ty::RawPointer(to_base) = to_ty {
+            if let Ty::RawPointer{base: to_base, is_mut: _} = to_ty {
                 let base_from_id = ctx.get_type(*from_base.clone());
                 let base_to_id = ctx.get_type(*to_base.clone());
                 base_from_id == base_to_id
@@ -69,9 +69,9 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
                 false
             }
         }
-        Ty::Vector(from_base) => {
+        Ty::Vector{base: from_base, is_mut: _} => {
             // vec -> slice
-            if let Ty::Slice(to_base) = to_ty {
+            if let Ty::Slice{base: to_base, is_mut: _}= to_ty {
                 let base_from_id = ctx.get_type(*from_base.clone());
                 let base_to_id = ctx.get_type(*to_base.clone());
                 base_from_id == base_to_id

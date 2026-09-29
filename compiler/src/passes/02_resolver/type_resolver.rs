@@ -26,26 +26,36 @@ pub fn syntactic_type_to_semantic_type(
                 )),
                 *size,
             ),
-            CompositeDatatype::Pointer(sub_type) => Ty::Pointer(Box::new(
-                syntactic_type_to_semantic_type(&sub_type, ctx, current_module),
-            )),
-
-            CompositeDatatype::Reference(sub_type) => Ty::Reference(Box::new(
-                syntactic_type_to_semantic_type(&sub_type, ctx, current_module),
-            )),
-
-            CompositeDatatype::RawPointer(sub_type) => Ty::RawPointer(Box::new(
-                syntactic_type_to_semantic_type(&sub_type, ctx, current_module),
-            )),
-
-            CompositeDatatype::Vector(sub_type) => Ty::Vector(Box::new(
-                syntactic_type_to_semantic_type(&sub_type, ctx, current_module),
-            )),
-
-            CompositeDatatype::Slice(sub_type) => Ty::Slice(Box::new(
-                syntactic_type_to_semantic_type(&sub_type, ctx, current_module),
-            )),
-
+            CompositeDatatype::Pointer{base, is_mut} => Ty::Pointer{
+                base: Box::new(
+                    syntactic_type_to_semantic_type(&base, ctx, current_module),
+                ),
+                is_mut: *is_mut
+            },
+            CompositeDatatype::Reference{base, is_mut} => Ty::Reference{
+                base: Box::new(
+                    syntactic_type_to_semantic_type(&base, ctx, current_module),
+                ),
+                is_mut: *is_mut
+            },
+            CompositeDatatype::RawPointer{base, is_mut} => Ty::RawPointer{
+                base: Box::new(
+                    syntactic_type_to_semantic_type(&base, ctx, current_module),
+                ),
+                is_mut: *is_mut
+            },
+            CompositeDatatype::Vector{base, is_mut} => Ty::Vector{
+                base: Box::new(
+                    syntactic_type_to_semantic_type(&base, ctx, current_module),
+                ),
+                is_mut: *is_mut
+            },
+            CompositeDatatype::Slice{base, is_mut} => Ty::Slice{
+                base: Box::new(
+                    syntactic_type_to_semantic_type(&base, ctx, current_module),
+                ),
+                is_mut: *is_mut
+            },
             CompositeDatatype::Option(sub_type) => Ty::Option(Box::new(
                 syntactic_type_to_semantic_type(&sub_type, ctx, current_module),
             )),

@@ -70,7 +70,7 @@ fn summarize_return_from_oir(
     }
 
     // values which are not references are owned by the caller
-    if !matches!(types[return_type.0], Ty::Reference(_)) {
+    if !matches!(types[return_type.0], Ty::Reference{..}) {
         return FunctionSummary {
             return_provenance: Some(ReturnProvenance::Owned),
         };
@@ -85,7 +85,7 @@ fn summarize_return_from_oir(
     // find all reference parameters
     let mut reference_parameters: Vec<(PlacePath, usize)> = Vec::new();
     for (param_i, (place, ty)) in parameter_places.iter().zip(parameter_types).enumerate() {
-        if matches!(types[ty.0], Ty::Reference(_)) {
+        if matches!(types[ty.0], Ty::Reference{..}) {
             reference_parameters.push((place.clone(), param_i));
         }
     }

@@ -328,7 +328,7 @@ impl PlaceTreeBuilder {
         let reference = self
             .return_place
             .clone()
-            .filter(|path| matches!(ctx.types[self.places[path.base.0].ty.0], Ty::Reference(_)));
+            .filter(|path| matches!(ctx.types[self.places[path.base.0].ty.0], Ty::Reference{..}));
         ControlFlowPrimitive::Return {
             id: self.next_operation_id(),
             source,
@@ -461,11 +461,11 @@ impl PlaceTreeBuilder {
         };
 
         let external =
-            if let Ty::Reference(target_type) = &ctx.types[ctx.type_of[&v.dtype.node_id].0] {
+            if let Ty::Reference{ base, is_mut:_ } = &ctx.types[ctx.type_of[&v.dtype.node_id].0] {
                 Some(PlacePath {
                     base: self.create_place(
                         format!("*{}", v.name.node),
-                        ctx.get_type(*target_type.clone())
+                        ctx.get_type(*base.clone())
                             .expect("reference target type must be registered"),
                         Lifetime {
                             lo: PointInTime {

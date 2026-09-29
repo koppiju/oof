@@ -590,7 +590,7 @@ pub fn analyze_function(function: &mut FunctionOir, types: &[Ty]) -> ControlFlow
         let mut pointee = parameter.clone();
 
         // an owning-pointer argument transfers an initialized pointee to the callee
-        while let Ty::Pointer(target) = ty {
+        while let Ty::Pointer{base: target, is_mut: _} = ty {
             pointee.projections.push(Projection::Deref);
             initial_state.set_availability(pointee.clone(), Fact::DEFINITELY_TRUE);
             ty = target;

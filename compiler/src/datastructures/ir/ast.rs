@@ -68,11 +68,11 @@ pub enum CompositeDatatype {
         element_type: LocatedDatatype,
         size: usize,
     },
-    Pointer(LocatedDatatype),
-    Reference(LocatedDatatype),
-    RawPointer(LocatedDatatype),
-    Vector(LocatedDatatype),
-    Slice(LocatedDatatype),
+    Pointer{ base: LocatedDatatype, is_mut: bool },
+    Reference{ base: LocatedDatatype, is_mut: bool },
+    RawPointer{ base: LocatedDatatype, is_mut: bool },
+    Vector{ base: LocatedDatatype, is_mut: bool },
+    Slice{ base: LocatedDatatype, is_mut: bool },
     Option(LocatedDatatype),
 }
 
@@ -217,6 +217,7 @@ pub enum Operator {
 
     Deref,
     AddressOf,
+    MutableBorrow,
     RawPointerType,
     OptionalType,
     UnaryMinus,

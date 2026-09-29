@@ -86,13 +86,16 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                             items.len() == 1,
                             "vector type expects exactly one element type"
                         );
-                        CompositeDatatype::Vector(expr_to_type(items.remove(0)))
+                        CompositeDatatype::Vector{ base: expr_to_type(items.remove(0)), is_mut: false }
                     }
-                    other => CompositeDatatype::Pointer(expr_to_type(LocatedExpression::new(
-                        operand.location.lo,
-                        operand.location.hi,
-                        Box::new(other),
-                    ))),
+                    other => CompositeDatatype::Pointer{
+                        base: expr_to_type(LocatedExpression::new(
+                            operand.location.lo,
+                            operand.location.hi,
+                            Box::new(other),
+                        )),
+                        is_mut: false
+                    }
                 },
                 Operator::AddressOf => match *operand.node {
                     Expression::List(items) => {
@@ -101,17 +104,38 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                             items.len() == 1,
                             "slice type expects exactly one element type"
                         );
-                        CompositeDatatype::Slice(expr_to_type(items.remove(0)))
+                        CompositeDatatype::Slice{ base: expr_to_type(items.remove(0)), is_mut: false }
                     }
-                    other => CompositeDatatype::Reference(expr_to_type(LocatedExpression::new(
-                        operand.location.lo,
-                        operand.location.hi,
-                        Box::new(other),
-                    ))),
+                    other => CompositeDatatype::Reference{
+                        base: expr_to_type(LocatedExpression::new(
+                            operand.location.lo,
+                            operand.location.hi,
+                            Box::new(other),
+                        )),
+                        is_mut: false
+                    },
                 },
-                Operator::RawPointerType => CompositeDatatype::RawPointer(expr_to_type(operand)),
+                Operator::MutableBorrow => match *operand.node {
+                    Expression::List(items) => {
+                        let mut items = items;
+                        assert!(
+                            items.len() == 1,
+                            "slice type expects exactly one element type"
+                        );
+                        CompositeDatatype::Slice{ base: expr_to_type(items.remove(0)), is_mut: true }
+                    }
+                    other => CompositeDatatype::Reference{
+                        base: expr_to_type(LocatedExpression::new(
+                            operand.location.lo,
+                            operand.location.hi,
+                            Box::new(other),
+                        )),
+                        is_mut: true
+                    },
+                },
+                Operator::RawPointerType => CompositeDatatype::RawPointer{ base: expr_to_type(operand), is_mut: false },
                 Operator::OptionalType => CompositeDatatype::Option(expr_to_type(operand)),
-                _ => unreachable!("invalid unary operator in type expression"),
+                _ => unreachable!("invalid unary operator '{:#?}' in type expression", operator.node),
             };
 
             LocatedDatatype::new(
@@ -148,7 +172,7 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                 Box::new(Datatype::Composite(Located::new(
                     lo,
                     hi,
-                    CompositeDatatype::Vector(base_type),
+                    CompositeDatatype::Vector{base: base_type, is_mut: false},
                 ))),
             )
         }
