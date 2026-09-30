@@ -115,29 +115,32 @@ impl Diagnostic {
                     ..
                 },
             )) => {
-                // report = report.with_note(&self.msg);
+                let mut labels = Vec::new();
                 if let Some(location) = declaration {
-                    report = report.with_label(
+                    labels.push((
+                        location.hi,
                         Label::new((path.clone(), location.lo..location.hi))
                             .with_message(format!("'{origin}' was declared here"))
                             .with_color(Color::Fixed(71)),
-                    );
+                    ));
                 }
 
                 if let Some(location) = borrow {
-                    report = report.with_label(
+                    labels.push((
+                        location.hi,
                         Label::new((path.clone(), location.lo..location.hi))
                             .with_message(format!("'{origin}' was borrowed here"))
                             .with_color(Color::Fixed(71)),
-                    );
+                    ));
                 }
 
                 if let Some(location) = borrow_end {
-                    report = report.with_label(
+                    labels.push((
+                        location.hi,
                         Label::new((path.clone(), location.lo..location.hi))
-                            .with_message("and is borrowed until here")
+                            .with_message(format!("'{origin}' is borrowed until here"))
                             .with_color(Color::Fixed(71)),
-                    );
+                    ));
                 }
 
                 let message = match &self.kind {
@@ -160,11 +163,17 @@ impl Diagnostic {
                     }
                     _ => unreachable!(),
                 };
-                report.with_label(
+                
+                labels.push((
+                    self.loc.hi,
                     Label::new((path, self.loc.lo..self.loc.hi))
                         .with_message(message)
                         .with_color(Color::Fixed(3)),
-                )
+                ));
+
+                // ariadne starts another source view when labels go backwards in line order.
+                labels.sort_by_key(|(end, _)| *end);
+                report.with_labels(labels.into_iter().map(|(_, label)| label))
             }
 
             DiagnosticKind::Error(ErrorKind::ResolverError(
