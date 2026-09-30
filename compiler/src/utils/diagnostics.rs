@@ -87,6 +87,7 @@ pub enum ObligationError {
     PermissionDenied,
     BorrowConflict {
         origin: String,
+        borrowed: String,
         action: String,
         declaration: Option<Location>,
         borrow: Option<Location>,
@@ -94,6 +95,8 @@ pub enum ObligationError {
     },
     MoveWhileBorrowed {
         origin: String,
+        borrowed: String,
+        callee: Option<String>,
         destination: Option<String>,
         declaration: Option<Location>,
         borrow: Option<Location>,

@@ -182,12 +182,14 @@ impl Diagnostic {
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::MoveWhileBorrowed {
                     origin,
+                    borrowed,
                     borrow,
                     borrow_end,
                     ..
                 }
                 | ObligationError::BorrowConflict {
                     origin,
+                    borrowed,
                     borrow,
                     borrow_end,
                     ..
@@ -198,7 +200,7 @@ impl Diagnostic {
                     labels.push((
                         location.hi,
                         Label::new((path.clone(), location.lo..location.hi))
-                            .with_message(format!("'{origin}' was borrowed here"))
+                            .with_message(format!("'{borrowed}' was borrowed here"))
                             .with_color(Color::Fixed(71)),
                     ));
                 }
@@ -207,28 +209,38 @@ impl Diagnostic {
                     labels.push((
                         location.hi,
                         Label::new((path.clone(), location.lo..location.hi))
-                            .with_message(format!("'{origin}' is borrowed until here"))
+                            .with_message(format!("'{borrowed}' is borrowed until here"))
                             .with_color(Color::Fixed(71)),
                     ));
                 }
 
                 let message = match &self.kind {
                     DiagnosticKind::Error(ErrorKind::ObligationError(
-                        ObligationError::MoveWhileBorrowed { destination, .. },
+                        ObligationError::MoveWhileBorrowed {
+                            destination,
+                            callee,
+                            ..
+                        },
                     )) => {
-                        let target = destination
-                            .as_ref()
-                            .map(|name| format!(" to '{name}'"))
-                            .unwrap_or_default();
+                        if let Some(callee) = callee {
+                            format!(
+                                "trying to move '{origin}' into '{callee}', but '{borrowed}' is still borrowed"
+                            )
+                        } else {
+                            let target = destination
+                                .as_ref()
+                                .map(|name| format!(" to '{name}'"))
+                                .unwrap_or_default();
 
-                        format!(
-                            "trying to move from '{origin}'{target}, but '{origin}' is still borrowed"
-                        )
+                            format!(
+                                "trying to move from '{origin}'{target}, but '{borrowed}' is still borrowed"
+                            )
+                        }
                     }
                     DiagnosticKind::Error(ErrorKind::ObligationError(
                         ObligationError::BorrowConflict { action, .. },
                     )) => {
-                        format!("trying to {action} while '{origin}' is still borrowed")
+                        format!("trying to {action} while '{borrowed}' is still borrowed")
                     }
                     _ => unreachable!(),
                 };

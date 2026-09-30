@@ -484,6 +484,7 @@ pub enum Verdict {
     MoveWhileBorrowed {
         loan: LoanId,
         destination: Option<PlacePath>,
+        callee: Option<String>,
     },
     RequiresRuntimeCheck,
 }
@@ -660,7 +661,7 @@ pub fn check(ctx: &mut Context) {
                                     else {
                                         return None;
                                     };
-                                    
+
                                     let node = operation_sources.get(operation)?;
                                     Some(OwnershipTransfer {
                                         location: *source_locations.get(node)?,
@@ -681,7 +682,7 @@ pub fn check(ctx: &mut Context) {
                                 format!("'{name}' is used here but has never been initialized")
                             } else if !uninitialized && !moves.is_empty() && !dropped {
                                 if partially_moved {
-                                    format!("used '{name}' while partially moved")
+                                    format!("use of '{name}' while partially moved")
                                 } else {
                                     format!("'{name}' was used after move here")
                                 }
@@ -744,6 +745,7 @@ pub fn check(ctx: &mut Context) {
                                 format!("{action} while borrowed"),
                                 ObligationError::BorrowConflict {
                                     origin: oir::format_source_path(tree, &obligation.path),
+                                    borrowed: oir::format_source_path(tree, &loan.origin),
                                     action: action.to_owned(),
                                     declaration,
                                     borrow,
@@ -756,7 +758,11 @@ pub fn check(ctx: &mut Context) {
                                 },
                             )
                         }
-                        Verdict::MoveWhileBorrowed { loan, destination } => {
+                        Verdict::MoveWhileBorrowed {
+                            loan,
+                            destination,
+                            callee,
+                        } => {
                             let tree = &function.place_tree;
                             let loan = &tree.loans()[loan.0];
                             let declaration =
@@ -773,7 +779,9 @@ pub fn check(ctx: &mut Context) {
                             (
                                 String::from("move while borrowed"),
                                 ObligationError::MoveWhileBorrowed {
+                                    callee,
                                     origin: oir::format_source_path(tree, &obligation.path),
+                                    borrowed: oir::format_source_path(tree, &loan.origin),
                                     destination: destination
                                         .as_ref()
                                         .map(|path| oir::format_source_path(tree, path)),
@@ -909,6 +917,7 @@ pub fn apply_operation(
                     permission.verdict = Verdict::MoveWhileBorrowed {
                         loan,
                         destination: to.clone(),
+                        callee: None,
                     };
                 }
 
@@ -1120,6 +1129,7 @@ pub fn analyze_control_flow(
                 arguments,
                 argument_sources,
                 result,
+                callee,
                 ..
             } => {
                 let obligations = apply_call(
@@ -1129,6 +1139,7 @@ pub fn analyze_control_flow(
                     arguments,
                     argument_sources,
                     result.as_ref(),
+                    &callee.name,
                 );
 
                 operations.push(CheckedOperation {
@@ -1248,13 +1259,14 @@ fn apply_call(
     arguments: &[CallArgument],
     argument_sources: &[NodeId],
     result: Option<&CallResult>,
+    callee: &str,
 ) -> Vec<ObligationResult> {
     let mut obligations = Vec::new();
 
     assert_eq!(arguments.len(), argument_sources.len());
     for (argument, source) in arguments.iter().zip(argument_sources) {
         let first_obligation = obligations.len();
-    
+
         match argument {
             CallArgument::Copy(Some(from)) => {
                 obligations.push(availability_obligation(tree, state, from));
@@ -1262,7 +1274,17 @@ fn apply_call(
             }
             CallArgument::Move(Some(from)) => {
                 obligations.push(availability_obligation(tree, state, from));
-                obligations.push(permission_obligation(tree, state, from, AccessKind::Write));
+                
+                let mut permission = permission_obligation(tree, state, from, AccessKind::Write);
+                if let Verdict::BorrowConflict { loan, .. } = permission.verdict {
+                    permission.verdict = Verdict::MoveWhileBorrowed {
+                        loan,
+                        destination: None,
+                        callee: Some(callee.to_owned()),
+                    };
+                }
+
+                obligations.push(permission);
                 state.invalidate(
                     from,
                     UnavailableCause::Moved {
