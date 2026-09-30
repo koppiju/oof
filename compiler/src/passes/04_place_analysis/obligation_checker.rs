@@ -13,7 +13,7 @@ use crate::datastructures::ir::oir::place_tree::loan::LoanId;
 use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PointInTime, PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
-    Diagnostic, DiagnosticKind, ErrorKind, ObligationError, WarningKind,
+    Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, MoveLocation, ObligationError, WarningKind,
 };
 use std::path::PathBuf;
 
@@ -121,9 +121,21 @@ fn may_overlap_place(left: &PlacePath, right: &PlacePath) -> bool {
         && !right.projections[common..].contains(&Projection::Deref)
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub enum UnavailableCause {
+    Uninitialized,
+    Moved {
+        operation: OperationId,
+        source: Option<NodeId>,
+    },
+    Dropped,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AnalysisState {
     availability: HashMap<PlacePath, Fact>,
+    unavailable_causes: HashMap<PlacePath, HashSet<UnavailableCause>>,
+    initializations: HashMap<PlacePath, HashMap<OperationId, Fact>>,
     active_loans: HashMap<LoanId, Fact>,
     // captured at loan creation: reassigning a reference does not retarget a reborrow.
     loan_outlives_function: HashMap<LoanId, Fact>,
@@ -134,6 +146,8 @@ impl AnalysisState {
     pub fn new() -> AnalysisState {
         AnalysisState {
             availability: HashMap::new(),
+            unavailable_causes: HashMap::new(),
+            initializations: HashMap::new(),
             active_loans: HashMap::new(),
             loan_outlives_function: HashMap::new(),
             reference_targets: HashMap::new(),
@@ -193,12 +207,94 @@ impl AnalysisState {
             }
         } else {
             // replacing a slot clears its subplaces, including an old pointee.
+            self.unavailable_causes.retain(|other, _| {
+                !(other.base == path.base && other.projections.starts_with(&path.projections))
+            });
+
             self.availability.retain(|other, _| {
                 !(other.base == path.base && other.projections.starts_with(&path.projections))
             });
         }
 
         self.availability.insert(path, fact);
+    }
+
+    fn initializations(&self, path: &PlacePath) -> HashMap<OperationId, Fact> {
+        self.initializations
+            .iter()
+            .filter(|(parent, _)| contains_place(parent, path))
+            .max_by_key(|(parent, _)| parent.projections.len())
+            .map(|(_, sites)| sites.clone())
+            .unwrap_or_default()
+    }
+
+    fn initialize(&mut self, path: PlacePath, operation: OperationId) {
+        self.set_availability(path.clone(), Fact::DEFINITELY_TRUE);
+        if !path
+            .projections
+            .contains(&Projection::Index(Index::Dynamic))
+        {
+            self.initializations.retain(|other, _| {
+                !(other.base == path.base && other.projections.starts_with(&path.projections))
+            });
+        }
+
+        self.initializations
+            .insert(path, HashMap::from([(operation, Fact::DEFINITELY_TRUE)]));
+    }
+
+    fn unavailable_causes(&self, path: &PlacePath) -> HashSet<UnavailableCause> {
+        let mut causes = HashSet::new();
+        let inherited = self
+            .availability
+            .iter()
+            .filter(|(parent, _)| contains_place(parent, path))
+            .max_by_key(|(parent, _)| parent.projections.len());
+
+        match inherited {
+            Some((parent, fact)) if !fact.must() => {
+                causes.extend(
+                    self.unavailable_causes
+                        .get(parent)
+                        .cloned()
+                        .unwrap_or_else(|| HashSet::from([UnavailableCause::Uninitialized])),
+                );
+            }
+            None => {
+                causes.insert(UnavailableCause::Uninitialized);
+            }
+            _ => {}
+        }
+
+        for (child, fact) in &self.availability {
+            if child != path && contains_place(path, child) && !fact.must() {
+                causes.extend(
+                    self.unavailable_causes
+                        .get(child)
+                        .cloned()
+                        .unwrap_or_else(|| HashSet::from([UnavailableCause::Uninitialized])),
+                );
+            }
+        }
+
+        causes
+    }
+
+    fn invalidate(&mut self, path: &PlacePath, cause: UnavailableCause) {
+        // an invalid second move must not replace the location of the first move.
+        let causes = if self.availability(path).must() {
+            HashSet::from([cause])
+        } else {
+            let mut causes = self.unavailable_causes(path);
+            if self.availability(path).may() {
+                causes.insert(cause);
+            }
+
+            causes
+        };
+
+        self.set_availability(path.clone(), Fact::DEFINITELY_FALSE);
+        self.unavailable_causes.insert(path.clone(), causes);
     }
 
     pub fn loan_activity(&self, loan: LoanId) -> Fact {
@@ -230,6 +326,7 @@ impl AnalysisState {
         let ReferenceTargets::Known(old_loans) = old_targets else {
             return;
         };
+
         for loan in old_loans {
             if !self.has_live_reference_to(loan) {
                 self.set_loan_activity(loan, Fact::DEFINITELY_FALSE);
@@ -277,6 +374,45 @@ impl AnalysisState {
                 .unwrap_or_else(|| other.inherited_availability(path));
 
             joined.availability.insert(path.clone(), left.join(right));
+            let mut causes = HashSet::new();
+
+            if !left.must() {
+                causes.extend(self.unavailable_causes(path));
+            }
+
+            if !right.must() {
+                causes.extend(other.unavailable_causes(path));
+            }
+
+            if !causes.is_empty() {
+                joined.unavailable_causes.insert(path.clone(), causes);
+            }
+        }
+
+        for path in self
+            .initializations
+            .keys()
+            .chain(other.initializations.keys())
+        {
+            let left = self.initializations(path);
+            let right = other.initializations(path);
+            let mut sites = HashMap::new();
+
+            for operation in left.keys().chain(right.keys()) {
+                let left = left
+                    .get(operation)
+                    .copied()
+                    .unwrap_or(Fact::DEFINITELY_FALSE);
+
+                let right = right
+                    .get(operation)
+                    .copied()
+                    .unwrap_or(Fact::DEFINITELY_FALSE);
+
+                sites.insert(*operation, left.join(right));
+            }
+
+            joined.initializations.insert(path.clone(), sites);
         }
 
         for (loan, left) in &self.active_loans {
@@ -329,6 +465,10 @@ pub enum ObligationKind {
 pub enum Verdict {
     ProvenSafe,
     ProvenUnsafe(String),
+    Unavailable {
+        causes: HashSet<UnavailableCause>,
+        initializations: HashMap<OperationId, Fact>,
+    },
     BorrowConflict {
         loan: LoanId,
         access: AccessKind,
@@ -345,6 +485,7 @@ pub struct ObligationResult {
     pub kind: ObligationKind,
     pub path: PlacePath,
     pub verdict: Verdict,
+    pub source: Option<NodeId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -373,7 +514,8 @@ pub fn check(ctx: &mut Context) {
         };
 
         let mut source_locations: HashMap<NodeId, Location> = HashMap::new();
-        collect_source_locations(ast, &mut source_locations);
+        let mut move_destinations = HashMap::new();
+        collect_source_locations(ast, &mut source_locations, &mut move_destinations);
 
         let scope_ends: HashMap<ScopeId, Location> = ctx
             .scope_map
@@ -441,6 +583,95 @@ pub fn check(ctx: &mut Context) {
                             };
 
                             (message, error)
+                        }
+                        Verdict::Unavailable {
+                            causes,
+                            initializations,
+                        } => {
+                            let tree = &function.place_tree;
+                            let name = oir::format_source_path(tree, &obligation.path);
+                            let declaration =
+                                match tree.place(obligation.path.base).lifetime.lo.node {
+                                    NodeOrEos::Node(node) => source_locations.get(&node).copied(),
+                                    NodeOrEos::EndOfScope => None,
+                                };
+
+                            let mut initialization_locations: Vec<_> = initializations
+                                .iter()
+                                .filter_map(|(operation, fact)| {
+                                    let node = operation_sources.get(operation)?;
+                                    Some(InitializationLocation {
+                                        location: *source_locations.get(node)?,
+                                        definite: fact.must(),
+                                    })
+                                })
+                                .collect();
+
+                            initialization_locations
+                                .sort_by_key(|site| (site.location.lo, site.location.hi));
+
+                            initialization_locations
+                                .dedup_by_key(|site| (site.location.lo, site.location.hi));
+
+                            let mut moves: Vec<_> = causes
+                                .iter()
+                                .filter_map(|cause| {
+                                    let UnavailableCause::Moved {
+                                        operation: id,
+                                        source,
+                                    } = cause
+                                    else {
+                                        return None;
+                                    };
+
+                                    let node =
+                                        source.as_ref().or_else(|| operation_sources.get(id))?;
+
+                                    Some(MoveLocation {
+                                        source: *source_locations.get(node)?,
+                                        destination: move_destinations.get(node).cloned(),
+                                    })
+                                })
+                                .collect();
+
+                            moves.sort_by_key(|location| (location.source.lo, location.source.hi));
+                            moves.dedup_by_key(|location| (location.source.lo, location.source.hi));
+
+                            let uninitialized = causes.contains(&UnavailableCause::Uninitialized);
+                            let dropped = causes.contains(&UnavailableCause::Dropped);
+                            let message = if uninitialized && moves.is_empty() && !dropped {
+                                format!("'{name}' is used here but has never been initialized")
+                            } else if !uninitialized && !moves.is_empty() && !dropped {
+                                format!("'{name}' was used after move here")
+                            } else if dropped && !uninitialized && moves.is_empty() {
+                                format!("'{name}' was used after being dropped here")
+                            } else {
+                                let mut reasons = Vec::new();
+
+                                if uninitialized {
+                                    reasons.push("has never been initialized");
+                                }
+
+                                if !moves.is_empty() {
+                                    reasons.push("has been moved from");
+                                }
+
+                                if dropped {
+                                    reasons.push("has been dropped");
+                                }
+
+                                format!("'{name}' is used here but {}", reasons.join(" or "))
+                            };
+
+                            (
+                                message,
+                                ObligationError::UnavailableValue {
+                                    name,
+                                    declaration,
+                                    moves,
+                                    initializations: initialization_locations,
+                                },
+                            )
                         }
                         Verdict::BorrowConflict { loan, access } => {
                             let tree = &function.place_tree;
@@ -512,7 +743,9 @@ pub fn check(ctx: &mut Context) {
                         Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck => continue,
                     };
 
-                    let location = match source_locations.get(&operation.source) {
+                    let location = match source_locations
+                        .get(&obligation.source.unwrap_or(operation.source))
+                    {
                         Some(location) => *location,
                         None => Location { lo: 0, hi: 0 },
                     };
@@ -561,11 +794,11 @@ pub fn apply_operation(
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
                 state.remove_reference_targets(to);
-                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+                state.initialize(to.clone(), located.id);
 
                 let mut pointee = to.clone();
                 pointee.projections.push(Projection::Deref);
-                state.set_availability(pointee, Fact::DEFINITELY_TRUE);
+                state.initialize(pointee, located.id);
             }
         }
         Operation::Read { from } => {
@@ -578,13 +811,15 @@ pub fn apply_operation(
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
                 state.remove_reference_targets(to);
-                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+                state.initialize(to.clone(), located.id);
             }
         }
         Operation::Move { from, to } => {
             // capture subplace facts before invalidating the source or replacing the destinatin
             // this includes pointees and partially mved fields
             let mut transferred = Vec::new();
+            let mut transferred_causes = Vec::new();
+
             if let (Some(from), Some(to)) = (from, to) {
                 for (path, fact) in &state.availability {
                     if path.base == from.base
@@ -596,29 +831,43 @@ pub fn apply_operation(
                             .projections
                             .extend_from_slice(&path.projections[from.projections.len()..]);
 
+                        if let Some(causes) = state.unavailable_causes.get(path) {
+                            transferred_causes.push((destination.clone(), causes.clone()));
+                        }
+
                         transferred.push((destination, *fact));
                     }
                 }
             }
+
             if let Some(from) = from {
                 results.push(availability_obligation(tree, state, from));
                 let mut permission = permission_obligation(tree, state, from, AccessKind::Write);
+
                 if let Verdict::BorrowConflict { loan, .. } = permission.verdict {
                     permission.verdict = Verdict::MoveWhileBorrowed {
                         loan,
                         destination: to.clone(),
                     };
                 }
+
                 results.push(permission);
-                state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
+                state.invalidate(
+                    from,
+                    UnavailableCause::Moved {
+                        operation: located.id,
+                        source: None,
+                    },
+                );
             }
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
                 state.remove_reference_targets(to);
-                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+                state.initialize(to.clone(), located.id);
 
                 // insert the snapshot together so a parent can not erase a child's fact
                 state.availability.extend(transferred);
+                state.unavailable_causes.extend(transferred_causes);
             }
         }
         Operation::Copy { from, to } => {
@@ -633,26 +882,13 @@ pub fn apply_operation(
 
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
-                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+                state.initialize(to.clone(), located.id);
                 state.replace_reference_targets(to.clone(), targets);
             }
         }
         Operation::Borrow { from, to, is_mut } => {
             if let Some(from) = from {
-                let fact = place_availability(tree, state, from, &mut HashSet::new());
-                let verdict = if fact.must() {
-                    Verdict::ProvenSafe
-                } else if fact.may() {
-                    Verdict::RequiresRuntimeCheck
-                } else {
-                    Verdict::ProvenUnsafe(format!("place '{}' might not be available", "<unknown>"))
-                };
-
-                results.push(ObligationResult {
-                    kind: ObligationKind::Available,
-                    path: from.clone(),
-                    verdict,
-                });
+                results.push(availability_obligation(tree, state, from));
 
                 let access = if *is_mut {
                     AccessKind::Write
@@ -669,7 +905,7 @@ pub fn apply_operation(
             }
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
-                state.set_availability(to.clone(), Fact::DEFINITELY_TRUE);
+                state.initialize(to.clone(), located.id);
 
                 let targets = match loan {
                     Some(loan) => {
@@ -690,7 +926,7 @@ pub fn apply_operation(
             if let Some(from) = from {
                 results.push(availability_obligation(tree, state, from));
                 results.push(permission_obligation(tree, state, from, AccessKind::Write));
-                state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
+                state.invalidate(from, UnavailableCause::Dropped);
                 state.remove_reference_targets(from);
             }
         }
@@ -820,10 +1056,19 @@ pub fn analyze_control_flow(
                 id,
                 source,
                 arguments,
+                argument_sources,
                 result,
                 ..
             } => {
-                let obligations = apply_call(tree, &mut state, *id, arguments, result.as_ref());
+                let obligations = apply_call(
+                    tree,
+                    &mut state,
+                    *id,
+                    arguments,
+                    argument_sources,
+                    result.as_ref(),
+                );
+
                 operations.push(CheckedOperation {
                     id: *id,
                     source: *source,
@@ -878,6 +1123,7 @@ fn analyze_loop(
         if next_header == header_state {
             break;
         }
+
         header_state = next_header;
     }
 
@@ -938,11 +1184,15 @@ fn apply_call(
     state: &mut AnalysisState,
     id: OperationId,
     arguments: &[CallArgument],
+    argument_sources: &[NodeId],
     result: Option<&CallResult>,
 ) -> Vec<ObligationResult> {
     let mut obligations = Vec::new();
 
-    for argument in arguments {
+    assert_eq!(arguments.len(), argument_sources.len());
+    for (argument, source) in arguments.iter().zip(argument_sources) {
+        let first_obligation = obligations.len();
+    
         match argument {
             CallArgument::Copy(Some(from)) => {
                 obligations.push(availability_obligation(tree, state, from));
@@ -951,7 +1201,13 @@ fn apply_call(
             CallArgument::Move(Some(from)) => {
                 obligations.push(availability_obligation(tree, state, from));
                 obligations.push(permission_obligation(tree, state, from, AccessKind::Write));
-                state.set_availability(from.clone(), Fact::DEFINITELY_FALSE);
+                state.invalidate(
+                    from,
+                    UnavailableCause::Moved {
+                        operation: id,
+                        source: Some(*source),
+                    },
+                );
             }
             CallArgument::Copy(None) | CallArgument::Move(None) => {}
             CallArgument::Borrow { from, is_mut } => {
@@ -966,13 +1222,16 @@ fn apply_call(
                 obligations.push(permission_obligation(tree, state, from, access));
             }
         }
+        for obligation in &mut obligations[first_obligation..] {
+            obligation.source = Some(*source);
+        }
     }
 
     let Some(result) = result else {
         return obligations;
     };
 
-    state.set_availability(result.place.clone(), Fact::DEFINITELY_TRUE);
+    state.initialize(result.place.clone(), id);
     match &result.effect {
         CallResultEffect::Owned => {
             state.replace_reference_targets(result.place.clone(), ReferenceTargets::none());
@@ -1143,8 +1402,54 @@ fn return_lifetime_obligation(state: &AnalysisState, path: &PlacePath) -> Obliga
     ObligationResult {
         kind: ObligationKind::Lifetime,
         path: path.clone(),
+        source: None,
         verdict,
     }
+}
+
+fn place_unavailable_causes(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    visited: &mut HashSet<LoanId>,
+) -> HashSet<UnavailableCause> {
+    if let Some(index) = path
+        .projections
+        .iter()
+        .position(|p| *p == Projection::Deref)
+    {
+        let reference = PlacePath {
+            base: path.base,
+            projections: path.projections[..index].to_vec(),
+        };
+
+        if !state.availability(&reference).may() {
+            return state.unavailable_causes(&reference);
+        }
+
+        if let ReferenceTargets::Known(loans) = state.reference_targets(&reference) {
+            if !loans.is_empty() {
+                let mut causes = HashSet::new();
+                for id in loans {
+                    if !visited.insert(id) {
+                        continue;
+                    }
+                    
+                    let mut origin = tree.loans()[id.0].origin.clone();
+                    origin
+                        .projections
+                        .extend_from_slice(&path.projections[index + 1..]);
+
+                    causes.extend(place_unavailable_causes(tree, state, &origin, visited));
+                    visited.remove(&id);
+                }
+
+                return causes;
+            }
+        }
+    }
+
+    state.unavailable_causes(path)
 }
 
 fn availability_obligation(
@@ -1158,12 +1463,16 @@ fn availability_obligation(
     } else if fact.may() {
         Verdict::RequiresRuntimeCheck
     } else {
-        Verdict::ProvenUnsafe(format!("place '{}' might not be available", "<unknown>"))
+        Verdict::Unavailable {
+            causes: place_unavailable_causes(tree, state, path, &mut HashSet::new()),
+            initializations: state.initializations(path),
+        }
     };
 
     ObligationResult {
         kind: ObligationKind::Available,
         path: path.clone(),
+        source: None,
         verdict,
     }
 }
@@ -1177,6 +1486,7 @@ fn permission_obligation(
     ObligationResult {
         kind: ObligationKind::Permission,
         path: path.clone(),
+        source: None,
         verdict: permission_verdict(tree, state, path, access, &mut HashSet::new()),
     }
 }
@@ -1357,7 +1667,10 @@ fn annotate_runtime_checks(
 
             diagnostics.push(Diagnostic {
                 msg: format!("requires runtime {} check", kind),
-                loc: source_locations.get(&operation.source).unwrap().clone(),
+                loc: source_locations
+                    .get(&obligation.source.unwrap_or(operation.source))
+                    .unwrap()
+                    .clone(),
                 mod_path: mod_path.clone(),
                 kind: DiagnosticKind::Warning(WarningKind::RequiresRuntimeCheck),
             })
@@ -1406,19 +1719,25 @@ fn annotate_primitives(
     }
 }
 
-fn collect_source_locations(ast: &ModuleAst, locations: &mut HashMap<NodeId, Location>) {
+fn collect_source_locations(
+    ast: &ModuleAst,
+    locations: &mut HashMap<NodeId, Location>,
+    move_destinations: &mut HashMap<NodeId, (String, Location)>,
+) {
     for item in &ast.items {
         match &item.node {
-            Item::GlobalFunction(function) => collect_function_locations(&function.node, locations),
+            Item::GlobalFunction(function) => {
+                collect_function_locations(&function.node, locations, move_destinations)
+            }
             Item::Extern(functions) => {
                 for function in functions {
-                    collect_function_locations(&function.node, locations);
+                    collect_function_locations(&function.node, locations, move_destinations);
                 }
             }
             Item::GlobalVariable(variable) => {
                 locations.insert(variable.node.dtype.node_id, variable.node.dtype.location);
                 if let Some(value) = &variable.node.value {
-                    collect_expression_locations(value, locations);
+                    collect_expression_locations(value, locations, move_destinations);
                 }
             }
             Item::Use { .. } | Item::ProductType { .. } => {}
@@ -1429,6 +1748,7 @@ fn collect_source_locations(ast: &ModuleAst, locations: &mut HashMap<NodeId, Loc
 fn collect_function_locations(
     function: &FunctionDefinition,
     locations: &mut HashMap<NodeId, Location>,
+    move_destinations: &mut HashMap<NodeId, (String, Location)>,
 ) {
     for parameter in &function.parameters {
         locations.insert(
@@ -1439,43 +1759,52 @@ fn collect_function_locations(
             },
         );
         if let Some(value) = &parameter.node.value {
-            collect_expression_locations(value, locations);
+            collect_expression_locations(value, locations, move_destinations);
         }
     }
 
     if let Some(body) = &function.body {
-        collect_expression_locations(body, locations);
+        collect_expression_locations(body, locations, move_destinations);
     }
 }
 
 fn collect_expression_locations(
     expression: &LocatedExpression,
     locations: &mut HashMap<NodeId, Location>,
+    move_destinations: &mut HashMap<NodeId, (String, Location)>,
 ) {
     locations.insert(expression.node_id, expression.location);
 
     match &*expression.node {
-        Expression::Unsafe(inner) => collect_expression_locations(inner, locations),
+        Expression::Unsafe(inner) => {
+            collect_expression_locations(inner, locations, move_destinations)
+        }
         Expression::List(elements) | Expression::Block(elements, _) => {
             for element in elements {
-                collect_expression_locations(element, locations);
+                collect_expression_locations(element, locations, move_destinations);
             }
         }
         Expression::ListInitializer { init_elem, .. } => {
-            collect_expression_locations(init_elem, locations);
+            collect_expression_locations(init_elem, locations, move_destinations);
         }
         Expression::Unary { operator, operand } => {
-            collect_operator_locations(&operator.node, locations);
-            collect_expression_locations(operand, locations);
+            collect_operator_locations(&operator.node, locations, move_destinations);
+            collect_expression_locations(operand, locations, move_destinations);
         }
         Expression::Binary {
             left,
             operator,
             right,
         } => {
-            collect_expression_locations(left, locations);
-            collect_operator_locations(&operator.node, locations);
-            collect_expression_locations(right, locations);
+            if matches!(operator.node, Operator::Assignment) {
+                if let Expression::Identifier(name) = &*left.node {
+                    move_destinations.insert(right.node_id, (name.clone(), left.location));
+                }
+            }
+            
+            collect_expression_locations(left, locations, move_destinations);
+            collect_operator_locations(&operator.node, locations, move_destinations);
+            collect_expression_locations(right, locations, move_destinations);
         }
         Expression::LocalVariable(variable) => {
             locations.insert(
@@ -1486,7 +1815,12 @@ fn collect_expression_locations(
                 },
             );
             if let Some(value) = &variable.value {
-                collect_expression_locations(value, locations);
+                move_destinations.insert(
+                    value.node_id,
+                    (variable.name.node.clone(), variable.name.location),
+                );
+
+                collect_expression_locations(value, locations, move_destinations);
             }
         }
         Expression::Conditional {
@@ -1494,34 +1828,40 @@ fn collect_expression_locations(
             else_branch,
         } => {
             for branch in conditional_branches {
-                collect_expression_locations(&branch.node.condition, locations);
-                collect_expression_locations(&branch.node.expression, locations);
+                collect_expression_locations(&branch.node.condition, locations, move_destinations);
+                collect_expression_locations(&branch.node.expression, locations, move_destinations);
             }
             if let Some(else_branch) = else_branch {
-                collect_expression_locations(else_branch, locations);
+                collect_expression_locations(else_branch, locations, move_destinations);
             }
         }
         Expression::Loop { condition, body } => {
-            collect_expression_locations(condition, locations);
-            collect_expression_locations(body, locations);
+            collect_expression_locations(condition, locations, move_destinations);
+            collect_expression_locations(body, locations, move_destinations);
         }
         Expression::Return(value) => {
             if let Some(value) = value {
-                collect_expression_locations(value, locations);
+                collect_expression_locations(value, locations, move_destinations);
             }
         }
         Expression::Literal(_) | Expression::Identifier(_) => {}
     }
 }
 
-fn collect_operator_locations(operator: &Operator, locations: &mut HashMap<NodeId, Location>) {
+fn collect_operator_locations(
+    operator: &Operator,
+    locations: &mut HashMap<NodeId, Location>,
+    move_destinations: &mut HashMap<NodeId, (String, Location)>,
+) {
     match operator {
         Operator::Call(arguments) => {
             for argument in arguments {
-                collect_expression_locations(argument, locations);
+                collect_expression_locations(argument, locations, move_destinations);
             }
         }
-        Operator::Subscript(index) => collect_expression_locations(index, locations),
+        Operator::Subscript(index) => {
+            collect_expression_locations(index, locations, move_destinations)
+        }
         _ => {}
     }
 }

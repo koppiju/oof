@@ -856,6 +856,7 @@ fn call_to_oir(
         primitives.push(ControlFlowPrimitive::Call {
             id: ptb.next_operation_id(),
             source: call_source,
+            argument_sources: args.iter().map(|argument| argument.node_id).collect(),
             callee,
             arguments,
             result,

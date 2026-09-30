@@ -53,8 +53,26 @@ pub enum TypeError {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct InitializationLocation {
+    pub location: Location,
+    pub definite: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MoveLocation {
+    pub source: Location,
+    pub destination: Option<(String, Location)>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub enum ObligationError {
     UnavailablePlace,
+    UnavailableValue {
+        name: String,
+        declaration: Option<Location>,
+        moves: Vec<MoveLocation>,
+        initializations: Vec<InitializationLocation>,
+    },
     PermissionDenied,
     BorrowConflict {
         origin: String,

@@ -94,6 +94,7 @@ pub enum ControlFlowPrimitive {
         source: NodeId,
         callee: FunctionReference,
         arguments: Vec<CallArgument>,
+        argument_sources: Vec<NodeId>,
         result: Option<CallResult>,
         runtime_checks: Vec<RuntimeCheck>,
     },

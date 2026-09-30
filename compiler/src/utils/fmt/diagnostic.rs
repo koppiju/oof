@@ -37,11 +37,11 @@ impl fmt::Display for Diagnostic {
             );
         }
 
-        report = self.extended_diagnostics(report);
+        let source = fs::read_to_string(&self.mod_path).unwrap_or_default();
+        report = self.extended_diagnostics(report, &source);
 
         let final_report = report.finish();
         let mut bytes = Vec::new();
-        let source = fs::read_to_string(&self.mod_path).unwrap_or_default();
 
         final_report
             .write((path, Source::from(source)), &mut bytes)
@@ -56,7 +56,9 @@ impl Diagnostic {
     fn no_root_msg(&self) -> bool {
         match &self.kind {
             DiagnosticKind::Error(ErrorKind::ObligationError(
-                ObligationError::MoveWhileBorrowed { .. } | ObligationError::BorrowConflict { .. },
+                ObligationError::MoveWhileBorrowed { .. }
+                | ObligationError::BorrowConflict { .. }
+                | ObligationError::UnavailableValue { .. },
             )) => true,
             DiagnosticKind::Error(ErrorKind::ResolverError(
                 ResolverError::MultipleFieldsOfSameProductTypeHaveTheSameName(_, _),
@@ -94,11 +96,112 @@ impl Diagnostic {
     fn extended_diagnostics<'a>(
         &self,
         mut report: ariadne::ReportBuilder<'a, (String, std::ops::Range<usize>)>,
+        source: &str,
     ) -> ariadne::ReportBuilder<'a, (String, std::ops::Range<usize>)> {
         let path = self.mod_path.to_string_lossy().into_owned();
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue {
+                    name,
+                    declaration,
+                    moves,
+                    initializations,
+                },
+            )) => {
+                let mut labels = Vec::new();
+                let line_of = |offset: usize| {
+                    source.as_bytes()[..offset.min(source.len())]
+                        .iter()
+                        .filter(|&&byte| byte == b'\n')
+                        .count()
+                };
+
+                let combined = declaration.as_ref().and_then(|declaration| {
+                    initializations
+                        .iter()
+                        .position(|site| line_of(declaration.lo) == line_of(site.location.lo))
+                });
+
+                if let Some(location) = declaration {
+                    let message = match combined.map(|index| &initializations[index]) {
+                        Some(site) if site.definite => {
+                            format!("'{name}' has been declared and initialized")
+                        }
+                        Some(_) => {
+                            format!("'{name}' has been declared and might have been initialized")
+                        }
+                        None => format!("'{name}' has been declared"),
+                    };
+
+                    labels.push((
+                        location.hi,
+                        Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(message)
+                            .with_color(Color::Fixed(71)),
+                    ));
+                }
+
+                for (index, site) in initializations.iter().enumerate() {
+                    if Some(index) == combined {
+                        continue;
+                    }
+
+                    let message = if site.definite {
+                        format!("'{name}' has been initialized")
+                    } else {
+                        format!("'{name}' might have been initialized")
+                    };
+
+                    labels.push((
+                        site.location.hi,
+                        Label::new((path.clone(), site.location.lo..site.location.hi))
+                            .with_message(message)
+                            .with_color(Color::Fixed(71)),
+                    ));
+                }
+                
+                for moved in moves {
+                    labels.push((
+                        moved.source.hi,
+                        Label::new((path.clone(), moved.source.lo..moved.source.hi))
+                            .with_message(format!("moved from '{name}'"))
+                            .with_color(Color::Fixed(71)),
+                    ));
+
+                    if let Some((destination, location)) = &moved.destination {
+                        labels.push((
+                            location.hi,
+                            Label::new((path.clone(), location.lo..location.hi))
+                                .with_message(format!("to '{destination}'"))
+                                .with_color(Color::Fixed(71)),
+                        ));
+                    }
+                }
+
+                labels.push((
+                    self.loc.hi,
+                    Label::new((path, self.loc.lo..self.loc.hi))
+                        .with_message(&self.msg)
+                        .with_color(Color::Fixed(3)),
+                ));
+
+                labels.sort_by_key(|(end, _)| {
+                    source.as_bytes()[..end.saturating_sub(1).min(source.len())]
+                        .iter()
+                        .filter(|&&byte| byte == b'\n')
+                        .count()
+                });
+
+                report.with_labels(
+                    labels
+                        .into_iter()
+                        .enumerate()
+                        .map(|(order, (_, label))| label.with_order(order as i32)),
+                )
+            }
+
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::MoveWhileBorrowed {
                     origin,
@@ -163,7 +266,7 @@ impl Diagnostic {
                     }
                     _ => unreachable!(),
                 };
-                
+
                 labels.push((
                     self.loc.hi,
                     Label::new((path, self.loc.lo..self.loc.hi))
