@@ -60,8 +60,17 @@ pub struct InitializationLocation {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MoveLocation {
+    pub name: String,
     pub source: Location,
     pub destination: Option<(String, Location)>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OwnershipTransfer {
+    pub location: Location,
+    pub from: String,
+    pub to: String,
+    pub affected: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,6 +78,8 @@ pub enum ObligationError {
     UnavailablePlace,
     UnavailableValue {
         name: String,
+        declaration_name: String,
+        transfers: Vec<OwnershipTransfer>,
         declaration: Option<Location>,
         moves: Vec<MoveLocation>,
         initializations: Vec<InitializationLocation>,

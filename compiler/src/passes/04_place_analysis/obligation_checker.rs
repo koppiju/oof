@@ -13,7 +13,7 @@ use crate::datastructures::ir::oir::place_tree::loan::LoanId;
 use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PointInTime, PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
-    Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, MoveLocation, ObligationError, WarningKind,
+    Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, MoveLocation, OwnershipTransfer, ObligationError, WarningKind,
 };
 use std::path::PathBuf;
 
@@ -127,6 +127,13 @@ pub enum UnavailableCause {
     Moved {
         operation: OperationId,
         source: Option<NodeId>,
+        path: PlacePath,
+    },
+    Transferred {
+        operation: OperationId,
+        from: PlacePath,
+        to: PlacePath,
+        affected: PlacePath,
     },
     Dropped,
 }
@@ -467,6 +474,7 @@ pub enum Verdict {
     ProvenUnsafe(String),
     Unavailable {
         causes: HashSet<UnavailableCause>,
+        partially_moved: bool,
         initializations: HashMap<OperationId, Fact>,
     },
     BorrowConflict {
@@ -586,6 +594,7 @@ pub fn check(ctx: &mut Context) {
                         }
                         Verdict::Unavailable {
                             causes,
+                            partially_moved,
                             initializations,
                         } => {
                             let tree = &function.place_tree;
@@ -619,6 +628,7 @@ pub fn check(ctx: &mut Context) {
                                     let UnavailableCause::Moved {
                                         operation: id,
                                         source,
+                                        path,
                                     } = cause
                                     else {
                                         return None;
@@ -628,6 +638,7 @@ pub fn check(ctx: &mut Context) {
                                         source.as_ref().or_else(|| operation_sources.get(id))?;
 
                                     Some(MoveLocation {
+                                        name: oir::format_source_path(tree, path),
                                         source: *source_locations.get(node)?,
                                         destination: move_destinations.get(node).cloned(),
                                     })
@@ -637,12 +648,43 @@ pub fn check(ctx: &mut Context) {
                             moves.sort_by_key(|location| (location.source.lo, location.source.hi));
                             moves.dedup_by_key(|location| (location.source.lo, location.source.hi));
 
+                            let mut transfers: Vec<_> = causes
+                                .iter()
+                                .filter_map(|cause| {
+                                    let UnavailableCause::Transferred {
+                                        operation,
+                                        from,
+                                        to,
+                                        affected,
+                                    } = cause
+                                    else {
+                                        return None;
+                                    };
+                                    
+                                    let node = operation_sources.get(operation)?;
+                                    Some(OwnershipTransfer {
+                                        location: *source_locations.get(node)?,
+                                        from: oir::format_source_path(tree, from),
+                                        to: oir::format_source_path(tree, to),
+                                        affected: oir::format_source_path(tree, affected),
+                                    })
+                                })
+                                .collect();
+
+                            transfers.sort_by_key(|transfer| {
+                                (transfer.location.lo, transfer.location.hi)
+                            });
+
                             let uninitialized = causes.contains(&UnavailableCause::Uninitialized);
                             let dropped = causes.contains(&UnavailableCause::Dropped);
                             let message = if uninitialized && moves.is_empty() && !dropped {
                                 format!("'{name}' is used here but has never been initialized")
                             } else if !uninitialized && !moves.is_empty() && !dropped {
-                                format!("'{name}' was used after move here")
+                                if partially_moved {
+                                    format!("used '{name}' while partially moved")
+                                } else {
+                                    format!("'{name}' was used after move here")
+                                }
                             } else if dropped && !uninitialized && moves.is_empty() {
                                 format!("'{name}' was used after being dropped here")
                             } else {
@@ -667,9 +709,15 @@ pub fn check(ctx: &mut Context) {
                                 message,
                                 ObligationError::UnavailableValue {
                                     name,
+                                    declaration_name: tree.place(obligation.path.base).name.clone(),
+                                    transfers,
                                     declaration,
                                     moves,
-                                    initializations: initialization_locations,
+                                    initializations: if uninitialized {
+                                        initialization_locations
+                                    } else {
+                                        Vec::new()
+                                    },
                                 },
                             )
                         }
@@ -832,7 +880,20 @@ pub fn apply_operation(
                             .extend_from_slice(&path.projections[from.projections.len()..]);
 
                         if let Some(causes) = state.unavailable_causes.get(path) {
-                            transferred_causes.push((destination.clone(), causes.clone()));
+                            let mut causes = causes.clone();
+                            if causes
+                                .iter()
+                                .any(|cause| matches!(cause, UnavailableCause::Moved { .. }))
+                            {
+                                causes.insert(UnavailableCause::Transferred {
+                                    operation: located.id,
+                                    from: from.clone(),
+                                    to: to.clone(),
+                                    affected: destination.clone(),
+                                });
+                            }
+
+                            transferred_causes.push((destination.clone(), causes));
                         }
 
                         transferred.push((destination, *fact));
@@ -857,6 +918,7 @@ pub fn apply_operation(
                     UnavailableCause::Moved {
                         operation: located.id,
                         source: None,
+                        path: from.clone(),
                     },
                 );
             }
@@ -1206,6 +1268,7 @@ fn apply_call(
                     UnavailableCause::Moved {
                         operation: id,
                         source: Some(*source),
+                        path: from.clone(),
                     },
                 );
             }
@@ -1452,6 +1515,60 @@ fn place_unavailable_causes(
     state.unavailable_causes(path)
 }
 
+fn place_is_partially_moved(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    visited: &mut HashSet<LoanId>,
+) -> bool {
+    if let Some(index) = path
+        .projections
+        .iter()
+        .position(|p| *p == Projection::Deref)
+    {
+        let reference = PlacePath {
+            base: path.base,
+            projections: path.projections[..index].to_vec(),
+        };
+
+        if !state.availability(&reference).must() {
+            return false;
+        }
+
+        if let ReferenceTargets::Known(loans) = state.reference_targets(&reference) {
+            if !loans.is_empty() {
+                return loans.into_iter().all(|id| {
+                    if !visited.insert(id) {
+                        return false;
+                    }
+
+                    let mut origin = tree.loans()[id.0].origin.clone();
+                    origin
+                        .projections
+                        .extend_from_slice(&path.projections[index + 1..]);
+                    
+                    let partial = place_is_partially_moved(tree, state, &origin, visited);
+                    visited.remove(&id);
+                    
+                    partial
+                });
+            }
+        }
+    }
+
+    // the aggregate itself is initialized: a strict subplace was moved out.
+    state.inherited_availability(path).must()
+        && state.availability.iter().any(|(child, fact)| {
+            child != path
+                && contains_place(path, child)
+                && !fact.may()
+                && state
+                    .unavailable_causes(child)
+                    .iter()
+                    .any(|cause| matches!(cause, UnavailableCause::Moved { .. }))
+        })
+}
+
 fn availability_obligation(
     tree: &PlaceTree,
     state: &AnalysisState,
@@ -1465,6 +1582,7 @@ fn availability_obligation(
     } else {
         Verdict::Unavailable {
             causes: place_unavailable_causes(tree, state, path, &mut HashSet::new()),
+            partially_moved: place_is_partially_moved(tree, state, path, &mut HashSet::new()),
             initializations: state.initializations(path),
         }
     };

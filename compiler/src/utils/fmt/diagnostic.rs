@@ -105,49 +105,14 @@ impl Diagnostic {
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::UnavailableValue {
                     name,
-                    declaration,
+                    transfers,
                     moves,
                     initializations,
+                    ..
                 },
             )) => {
                 let mut labels = Vec::new();
-                let line_of = |offset: usize| {
-                    source.as_bytes()[..offset.min(source.len())]
-                        .iter()
-                        .filter(|&&byte| byte == b'\n')
-                        .count()
-                };
-
-                let combined = declaration.as_ref().and_then(|declaration| {
-                    initializations
-                        .iter()
-                        .position(|site| line_of(declaration.lo) == line_of(site.location.lo))
-                });
-
-                if let Some(location) = declaration {
-                    let message = match combined.map(|index| &initializations[index]) {
-                        Some(site) if site.definite => {
-                            format!("'{name}' has been declared and initialized")
-                        }
-                        Some(_) => {
-                            format!("'{name}' has been declared and might have been initialized")
-                        }
-                        None => format!("'{name}' has been declared"),
-                    };
-
-                    labels.push((
-                        location.hi,
-                        Label::new((path.clone(), location.lo..location.hi))
-                            .with_message(message)
-                            .with_color(Color::Fixed(71)),
-                    ));
-                }
-
-                for (index, site) in initializations.iter().enumerate() {
-                    if Some(index) == combined {
-                        continue;
-                    }
-
+                for site in initializations {
                     let message = if site.definite {
                         format!("'{name}' has been initialized")
                     } else {
@@ -161,12 +126,12 @@ impl Diagnostic {
                             .with_color(Color::Fixed(71)),
                     ));
                 }
-                
+
                 for moved in moves {
                     labels.push((
                         moved.source.hi,
                         Label::new((path.clone(), moved.source.lo..moved.source.hi))
-                            .with_message(format!("moved from '{name}'"))
+                            .with_message(format!("moved from '{}'", moved.name))
                             .with_color(Color::Fixed(71)),
                     ));
 
@@ -178,6 +143,18 @@ impl Diagnostic {
                                 .with_color(Color::Fixed(71)),
                         ));
                     }
+                }
+
+                for transfer in transfers {
+                    labels.push((
+                        transfer.location.hi,
+                        Label::new((path.clone(), transfer.location.lo..transfer.location.hi))
+                            .with_message(format!(
+                                "move from '{}' to '{}'",
+                                transfer.from, transfer.to
+                            ))
+                            .with_color(Color::Fixed(71)),
+                    ));
                 }
 
                 labels.push((
@@ -205,29 +182,18 @@ impl Diagnostic {
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::MoveWhileBorrowed {
                     origin,
-                    declaration,
                     borrow,
                     borrow_end,
                     ..
                 }
                 | ObligationError::BorrowConflict {
                     origin,
-                    declaration,
                     borrow,
                     borrow_end,
                     ..
                 },
             )) => {
                 let mut labels = Vec::new();
-                if let Some(location) = declaration {
-                    labels.push((
-                        location.hi,
-                        Label::new((path.clone(), location.lo..location.hi))
-                            .with_message(format!("'{origin}' was declared here"))
-                            .with_color(Color::Fixed(71)),
-                    ));
-                }
-
                 if let Some(location) = borrow {
                     labels.push((
                         location.hi,
