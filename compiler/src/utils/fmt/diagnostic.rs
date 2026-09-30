@@ -104,12 +104,14 @@ impl Diagnostic {
                     origin,
                     declaration,
                     borrow,
+                    borrow_end,
                     ..
                 }
                 | ObligationError::BorrowConflict {
                     origin,
                     declaration,
                     borrow,
+                    borrow_end,
                     ..
                 },
             )) => {
@@ -126,6 +128,14 @@ impl Diagnostic {
                     report = report.with_label(
                         Label::new((path.clone(), location.lo..location.hi))
                             .with_message(format!("'{origin}' was borrowed here"))
+                            .with_color(Color::Fixed(71)),
+                    );
+                }
+
+                if let Some(location) = borrow_end {
+                    report = report.with_label(
+                        Label::new((path.clone(), location.lo..location.hi))
+                            .with_message("and is borrowed until here")
                             .with_color(Color::Fixed(71)),
                     );
                 }

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::datastructures::context::{Context, ModuleState, Ty};
+use crate::datastructures::context::{Context, ModuleState, ScopeId, Ty};
 use crate::datastructures::ir::ast::{
     Expression, FunctionDefinition, Item, LocatedExpression, Location, ModuleAst, NodeId, Operator,
 };
@@ -10,7 +10,7 @@ use crate::datastructures::ir::oir::{
     LocatedOperation, Operation, OperationId, RuntimeCheck, RuntimeCheckKind,
 };
 use crate::datastructures::ir::oir::place_tree::loan::LoanId;
-use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PlaceOverlap, PlacePath, Projection};
+use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PointInTime, PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, ObligationError, WarningKind,
@@ -374,8 +374,45 @@ pub fn check(ctx: &mut Context) {
 
         let mut source_locations: HashMap<NodeId, Location> = HashMap::new();
         collect_source_locations(ast, &mut source_locations);
-        let mut diagnostics = Vec::new();
 
+        let scope_ends: HashMap<ScopeId, Location> = ctx
+            .scope_map
+            .iter()
+            .filter_map(|(node, scope)| {
+                source_locations.get(node).map(|location| {
+                    (
+                        *scope,
+                        Location {
+                            lo: location.hi.saturating_sub(1),
+                            hi: location.hi,
+                        },
+                    )
+                })
+            })
+            .collect();
+
+        let mut function_ends = HashMap::new();
+        for item in &ast.items {
+            let functions = match &item.node {
+                Item::GlobalFunction(function) => std::slice::from_ref(function),
+                Item::Extern(functions) => functions.as_slice(),
+                _ => continue,
+            };
+
+            for function in functions {
+                if let Some(body) = &function.node.body {
+                    function_ends.insert(
+                        function.node.name.node.as_str(),
+                        Location {
+                            lo: body.location.hi.saturating_sub(1),
+                            hi: body.location.hi,
+                        },
+                    );
+                }
+            }
+        }
+
+        let mut diagnostics = Vec::new();
         for function in &mut oir.functions {
             let analysis = analyze_function(function, &ctx.types);
             let warnings = annotate_runtime_checks(
@@ -423,7 +460,7 @@ pub fn check(ctx: &mut Context) {
                                 AccessKind::Read => "read",
                                 AccessKind::Write => "write",
                             };
-                            
+
                             (
                                 format!("{action} while borrowed"),
                                 ObligationError::BorrowConflict {
@@ -431,6 +468,12 @@ pub fn check(ctx: &mut Context) {
                                     action: action.to_owned(),
                                     declaration,
                                     borrow,
+                                    borrow_end: borrow_end_location(
+                                        loan.lifetime.hi,
+                                        &source_locations,
+                                        &scope_ends,
+                                        function_ends.get(function.name.as_str()).copied(),
+                                    ),
                                 },
                             )
                         }
@@ -457,6 +500,12 @@ pub fn check(ctx: &mut Context) {
                                         .map(|path| oir::format_source_path(tree, path)),
                                     declaration,
                                     borrow,
+                                    borrow_end: borrow_end_location(
+                                        loan.lifetime.hi,
+                                        &source_locations,
+                                        &scope_ends,
+                                        function_ends.get(function.name.as_str()).copied(),
+                                    ),
                                 },
                             )
                         }
@@ -481,6 +530,22 @@ pub fn check(ctx: &mut Context) {
         }
 
         module.diagnostics.extend(diagnostics);
+    }
+}
+
+fn borrow_end_location(
+    end: PointInTime,
+    source_locations: &HashMap<NodeId, Location>,
+    scope_ends: &HashMap<ScopeId, Location>,
+    function_end: Option<Location>,
+) -> Option<Location> {
+    match end.node {
+        NodeOrEos::Node(node) => source_locations.get(&node).copied(),
+        // TODO: carry blocks scopes:
+        // oir currently assigns module scope to function-local places
+        // until it carries block scopes, recorded place lifetimes end with the function
+        // scopes end..
+        NodeOrEos::EndOfScope => scope_ends.get(&end.scope).copied().or(function_end),
     }
 }
 

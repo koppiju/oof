@@ -61,12 +61,14 @@ pub enum ObligationError {
         action: String,
         declaration: Option<Location>,
         borrow: Option<Location>,
+        borrow_end: Option<Location>,
     },
     MoveWhileBorrowed {
         origin: String,
         destination: Option<String>,
         declaration: Option<Location>,
         borrow: Option<Location>,
+        borrow_end: Option<Location>,
     },
     EscapingLocalReference,
 }
