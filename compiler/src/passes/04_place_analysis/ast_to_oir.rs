@@ -66,6 +66,12 @@ pub fn fn_to_oir(
 
     for param in &fn_def.parameters {
         let (internal, external) = ptb.declare_parameter(&param.node, root_scope, ctx);
+        
+        // bodyless declarations have no resolved parameter bindings.
+        if let Some(symbol) = ctx.name_resolution_data.declared_symbol_of.get(&param.node_id) {
+            ptb.bind_symbol(*symbol, internal.base);
+        }
+
         parameter_places.push(internal.clone());
         if let Some(external) = external {
             control_flow_graph.push(ptb.operation(
@@ -214,8 +220,12 @@ pub fn expression_to_oir(
 ) -> Vec<ControlFlowPrimitive> {
     match expr {
         Expression::Literal(l) => vec![],
-        Expression::Identifier(i) => {
-            let place_id = ptb.lookup(i);
+        Expression::Identifier(_) => {
+            let Some(Binding::Symbol(symbol)) = ctx.name_resolution_data.node_bindings.get(&source) else {
+                panic!("identifier must resolve to a variable symbol");
+            };
+            
+            let place_id = ptb.lookup_symbol(*symbol);
             vec![ptb.operation(
                 source,
                 Operation::Read {
@@ -393,6 +403,8 @@ pub fn expression_to_oir(
         Expression::LocalVariable(v) => {
             let mut stmts = vec![];
             let var_place = ptb.declare_variable(v, parent_scope, ctx);
+            let symbol = ctx.name_resolution_data.declared_symbol_of[&source];
+            ptb.bind_symbol(symbol, var_place.base);
 
             if let Some(val) = &v.value {
                 if matches!(&*val.node, Expression::Unary { operator, .. }

@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use crate::datastructures::context::{
-    Context, ScopeId, SymbolKind, SymbolKindState, Ty, TypeId,
+    Context, ScopeId, SymbolId, SymbolKind, SymbolKindState, Ty, TypeId,
 };
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::ast::VariableDefinition;
@@ -224,6 +226,7 @@ impl PlaceTree {
 
 pub struct PlaceTreeBuilder {
     places: Vec<Place>,
+    variable_places: HashMap<SymbolId, PlaceId>,
     pub root: PlaceId,
     external_root: PlaceId,
     return_place: Option<PlacePath>,
@@ -235,6 +238,7 @@ impl PlaceTreeBuilder {
     pub fn new(ctx: &mut Context, parent_scope: ScopeId) -> PlaceTreeBuilder {
         let mut ptb = PlaceTreeBuilder {
             places: Vec::new(),
+            variable_places: HashMap::new(),
             root: PlaceId(0),
             external_root: PlaceId(0),
             return_place: None,
@@ -575,13 +579,11 @@ impl PlaceTreeBuilder {
         }
     }
 
-    pub fn lookup(&self, s: &str) -> Option<PlaceId> {
-        for place_id in 0..self.places.len() {
-            if self.places[place_id].name == s {
-                return Some(PlaceId(place_id));
-            }
-        }
+    pub fn bind_symbol(&mut self, symbol: SymbolId, place: PlaceId) {
+        assert!(self.variable_places.insert(symbol, place).is_none());
+    }
 
-        return None;
+    pub fn lookup_symbol(&self, symbol: SymbolId) -> Option<PlaceId> {
+        self.variable_places.get(&symbol).copied()
     }
 }

@@ -1,4 +1,4 @@
-use crate::datastructures::context::Context;
+use crate::datastructures::context::{Binding, Context};
 use crate::datastructures::ir::ast::{Expression, Literal, LocatedExpression, Operator};
 use crate::datastructures::ir::oir::place_tree::place::{Index, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTreeBuilder;
@@ -14,13 +14,16 @@ pub fn expr_to_place(
 
     let place_path = match &*expr.node {
         Expression::Literal(_) => None,
-        Expression::Identifier(i) => Some(PlacePath {
-            base: match ptb.lookup(i) {
-                Some(base) => base,
-                None => return None,
-            },
-            projections: vec![],
-        }),
+        Expression::Identifier(_) => {
+            let Binding::Symbol(symbol) = ctx.name_resolution_data.node_bindings.get(&expr.node_id)? else {
+                return None;
+            };
+            
+            Some(PlacePath {
+                base: ptb.lookup_symbol(*symbol)?,
+                projections: vec![],
+            })
+        }
         Expression::Unsafe(u) => expr_to_place(&u, ctx, ptb),
         Expression::List(_) => None,
         Expression::ListInitializer {
