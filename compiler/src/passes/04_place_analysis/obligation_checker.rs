@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::datastructures::context::{Context, ModuleState, ScopeId, Ty};
+use crate::datastructures::context::{Context, ModuleState, ScopeId, SymbolId, Ty};
 use crate::datastructures::ir::ast::{
     Expression, FunctionDefinition, Item, LocatedExpression, Location, ModuleAst, NodeId, Operator,
 };
@@ -13,7 +13,7 @@ use crate::datastructures::ir::oir::place_tree::loan::LoanId;
 use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PointInTime, PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
-    Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, MoveLocation, OwnershipTransfer, ObligationError, WarningKind,
+    Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, EscapingBorrow, MoveLocation, OwnershipTransfer, ObligationError, WarningKind,
 };
 use std::path::PathBuf;
 
@@ -146,6 +146,7 @@ pub struct AnalysisState {
     active_loans: HashMap<LoanId, Fact>,
     // captured at loan creation: reassigning a reference does not retarget a reborrow.
     loan_outlives_function: HashMap<LoanId, Fact>,
+    loan_owners: HashMap<LoanId, HashSet<PlacePath>>,
     reference_targets: HashMap<PlacePath, ReferenceTargets>,
 }
 
@@ -157,6 +158,7 @@ impl AnalysisState {
             initializations: HashMap::new(),
             active_loans: HashMap::new(),
             loan_outlives_function: HashMap::new(),
+            loan_owners: HashMap::new(),
             reference_targets: HashMap::new(),
         }
     }
@@ -433,6 +435,14 @@ impl AnalysisState {
             }
         }
 
+        for (loan, owners) in self.loan_owners.iter().chain(&other.loan_owners) {
+            joined
+                .loan_owners
+                .entry(*loan)
+                .or_default()
+                .extend(owners.iter().cloned());
+        }
+
         // a loan absent from one branch contributes no possible referent there
         for (loan, left) in &self.loan_outlives_function {
             let fact = match other.loan_outlives_function.get(loan) {
@@ -472,6 +482,7 @@ pub enum ObligationKind {
 pub enum Verdict {
     ProvenSafe,
     ProvenUnsafe(String),
+    EscapingReference(HashMap<LoanId, HashSet<PlacePath>>),
     Unavailable {
         causes: HashSet<UnavailableCause>,
         partially_moved: bool,
@@ -517,6 +528,51 @@ pub enum AccessKind {
 }
 
 pub fn check(ctx: &mut Context) {
+    let mut analyses = HashMap::new();
+    let mut invalid_lifetime_dependencies = HashSet::new();
+    for module in &mut ctx.modules {
+        let ModuleState::AstAndOir(_, oir) = &mut module.state else {
+            continue;
+        };
+
+        for function in &mut oir.functions {
+            let analysis = analyze_function(function, &ctx.types);
+            if analysis
+                .operations
+                .iter()
+                .flat_map(|operation| &operation.obligations)
+                .any(|obligation| matches!(obligation.verdict, Verdict::EscapingReference(_)))
+            {
+                invalid_lifetime_dependencies.insert(function.symbol);
+            }
+
+            analyses.insert(function.symbol, analysis);
+        }
+    }
+
+    loop {
+        let previous_count = invalid_lifetime_dependencies.len();
+
+        for module in &ctx.modules {
+            let ModuleState::AstAndOir(_, oir) = &module.state else {
+                continue;
+            };
+
+            for function in &oir.functions {
+                if calls_invalid_function(
+                    &function.control_flow_graph,
+                    &invalid_lifetime_dependencies,
+                ) {
+                    invalid_lifetime_dependencies.insert(function.symbol);
+                }
+            }
+        }
+
+        if previous_count == invalid_lifetime_dependencies.len() {
+            break;
+        }
+    }
+
     for module in &mut ctx.modules {
         let ModuleState::AstAndOir(ast, oir) = &mut module.state else {
             continue;
@@ -565,15 +621,20 @@ pub fn check(ctx: &mut Context) {
 
         let mut diagnostics = Vec::new();
         for function in &mut oir.functions {
-            let analysis = analyze_function(function, &ctx.types);
-            let warnings = annotate_runtime_checks(
-                &mut function.control_flow_graph,
-                &analysis.operations,
-                &source_locations,
-                &module.source_path,
-            );
-
-            diagnostics.extend(warnings);
+            let analysis = analyses
+                .remove(&function.symbol)
+                .expect("function was analyzed");
+            
+            // no need to emit runtime-annotation warnings for functions 
+            // that are already invalid due to lifetime violations
+            if !invalid_lifetime_dependencies.contains(&function.symbol) {
+                diagnostics.extend(annotate_runtime_checks(
+                    &mut function.control_flow_graph,
+                    &analysis.operations,
+                    &source_locations,
+                    &module.source_path,
+                ));
+            }
 
             let operation_sources: HashMap<OperationId, NodeId> = analysis
                 .operations
@@ -592,6 +653,58 @@ pub fn check(ctx: &mut Context) {
                             };
 
                             (message, error)
+                        }
+                        Verdict::EscapingReference(origins) => {
+                            let tree = &function.place_tree;
+                            let mut borrows = Vec::new();
+
+                            for (id, owners) in origins {
+                                let loan = &tree.loans()[id.0];
+                                let borrow = operation_sources
+                                    .get(&loan.created_at)
+                                    .and_then(|node| source_locations.get(node))
+                                    .copied();
+                                
+                                for owner in owners {
+                                    let place = tree.place(owner.base);
+                                    let owner_start = match place.lifetime.lo.node {
+                                        NodeOrEos::Node(node) => {
+                                            source_locations.get(&node).copied()
+                                        }
+                                        NodeOrEos::EndOfScope => None,
+                                    };
+
+                                    let owner_end = borrow_end_location(
+                                        place.lifetime.hi,
+                                        &source_locations,
+                                        &scope_ends,
+                                        function_ends.get(function.name.as_str()).copied(),
+                                    );
+
+                                    borrows.push(EscapingBorrow {
+                                        borrowed: oir::format_source_path(tree, &loan.origin),
+                                        owner: oir::format_source_path(tree, &owner),
+                                        borrow,
+                                        owner_start,
+                                        owner_end,
+                                    });
+                                }
+                            }
+
+                            borrows.sort_by_key(|borrow| {
+                                (
+                                    borrow.borrow.map(|location| location.lo),
+                                    borrow.owner.clone(),
+                                )
+                            });
+
+                            (
+                                String::from("returned reference outlives its owner"),
+                                ObligationError::EscapingReference {
+                                    function: function.name.clone(),
+                                    borrows,
+                                },
+                            )
                         }
                         Verdict::Unavailable {
                             causes,
@@ -822,6 +935,21 @@ pub fn check(ctx: &mut Context) {
     }
 }
 
+fn calls_invalid_function(
+    primitives: &[ControlFlowPrimitive],
+    invalid: &HashSet<SymbolId>,
+) -> bool {
+    primitives.iter().any(|primitive| match primitive {
+        ControlFlowPrimitive::Call { callee, .. } => invalid.contains(&callee.symbol),
+        ControlFlowPrimitive::Loop { body } => {
+            calls_invalid_function(std::slice::from_ref(body), invalid)
+        }
+        ControlFlowPrimitive::Condition { branches } => calls_invalid_function(branches, invalid),
+        ControlFlowPrimitive::Block { facts } => calls_invalid_function(facts, invalid),
+        _ => false,
+    })
+}
+
 fn borrow_end_location(
     end: PointInTime,
     source_locations: &HashMap<NodeId, Location>,
@@ -973,7 +1101,11 @@ pub fn apply_operation(
             if let Some(loan) = loan {
                 let outlives = place_outlives_function(tree, state, &loan.origin);
                 state.loan_outlives_function.insert(loan.id, outlives);
+
+                let owners = borrowed_owners(state, &loan.origin);
+                state.loan_owners.insert(loan.id, owners);
             }
+
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
                 state.initialize(to.clone(), located.id);
@@ -989,6 +1121,7 @@ pub fn apply_operation(
 
                 state.replace_reference_targets(to.clone(), targets);
             }
+
             if let Some(loan) = loan {
                 state.set_loan_activity(loan.id, Fact::DEFINITELY_TRUE);
             }
@@ -1274,7 +1407,7 @@ fn apply_call(
             }
             CallArgument::Move(Some(from)) => {
                 obligations.push(availability_obligation(tree, state, from));
-                
+
                 let mut permission = permission_obligation(tree, state, from, AccessKind::Write);
                 if let Verdict::BorrowConflict { loan, .. } = permission.verdict {
                     permission.verdict = Verdict::MoveWhileBorrowed {
@@ -1343,8 +1476,12 @@ fn apply_call(
                     ReferenceTargets::Known(_) => {
                         if let Some(loan) = tree.loan_created_at_from(id, origin) {
                             targets.insert(loan.id);
+                            
                             let outlives = place_outlives_function(tree, state, origin);
                             state.loan_outlives_function.insert(loan.id, outlives);
+
+                            let owners = borrowed_owners(state, &loan.origin);
+                            state.loan_owners.insert(loan.id, owners);
                             state.set_loan_activity(loan.id, candidate_activity);
                         } else {
                             unknown_mutability = Some(*is_mut);
@@ -1415,10 +1552,12 @@ fn place_availability(
                 if !visited.insert(id) {
                     return Fact::MAYBE;
                 }
+
                 let mut origin = tree.loans()[id.0].origin.clone();
                 origin
                     .projections
                     .extend_from_slice(&path.projections[index + 1..]);
+
                 let fact = place_availability(tree, state, &origin, visited);
                 visited.remove(&id);
                 fact
@@ -1445,12 +1584,15 @@ fn place_outlives_function(tree: &PlaceTree, state: &AnalysisState, path: &Place
         if path.projections[index + 1..].contains(&Projection::Deref) {
             return Fact::MAYBE;
         }
+
         let reference = PlacePath {
             base: path.base,
             projections: path.projections[..index].to_vec(),
         };
+
         return reference_outlives_function(state, &reference);
     }
+
     if tree.is_external(path.base) {
         Fact::DEFINITELY_TRUE
     } else {
@@ -1458,10 +1600,47 @@ fn place_outlives_function(tree: &PlaceTree, state: &AnalysisState, path: &Place
     }
 }
 
+fn borrowed_owners(state: &AnalysisState, path: &PlacePath) -> HashSet<PlacePath> {
+    if let Some(index) = path
+        .projections
+        .iter()
+        .position(|projection| *projection == Projection::Deref)
+    {
+        let reference = PlacePath {
+            base: path.base,
+            projections: path.projections[..index].to_vec(),
+        };
+
+        if let ReferenceTargets::Known(loans) = state.reference_targets(&reference) {
+            let mut owners = HashSet::new();
+
+            for loan in loans {
+                if let Some(targets) = state.loan_owners.get(&loan) {
+                    for target in targets {
+                        let mut owner = target.clone();
+                        owner
+                            .projections
+                            .extend_from_slice(&path.projections[index + 1..]);
+
+                        owners.insert(owner);
+                    }
+                }
+            }
+
+            if !owners.is_empty() {
+                return owners;
+            }
+        }
+    }
+
+    HashSet::from([path.clone()])
+}
+
 fn reference_outlives_function(state: &AnalysisState, path: &PlacePath) -> Fact {
     let ReferenceTargets::Known(loans) = state.reference_targets(path) else {
         return Fact::MAYBE;
     };
+
     loans
         .iter()
         .map(|loan| {
@@ -1482,8 +1661,20 @@ fn return_lifetime_obligation(state: &AnalysisState, path: &PlacePath) -> Obliga
     } else if outlives.may() {
         Verdict::RequiresRuntimeCheck
     } else {
-        Verdict::ProvenUnsafe(format!("reference to '{}' might outlive function", "<unknown>"))
+        let mut origins = HashMap::new();
+        
+        if let ReferenceTargets::Known(loans) = state.reference_targets(path) {
+            for loan in loans {
+                origins.insert(
+                    loan,
+                    state.loan_owners.get(&loan).cloned().unwrap_or_default(),
+                );
+            }
+        }
+
+        Verdict::EscapingReference(origins)
     };
+
     ObligationResult {
         kind: ObligationKind::Lifetime,
         path: path.clone(),

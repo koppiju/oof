@@ -58,7 +58,8 @@ impl Diagnostic {
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::MoveWhileBorrowed { .. }
                 | ObligationError::BorrowConflict { .. }
-                | ObligationError::UnavailableValue { .. },
+                | ObligationError::UnavailableValue { .. }
+                | ObligationError::EscapingReference { .. },
             )) => true,
             DiagnosticKind::Error(ErrorKind::ResolverError(
                 ResolverError::MultipleFieldsOfSameProductTypeHaveTheSameName(_, _),
@@ -102,6 +103,92 @@ impl Diagnostic {
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::EscapingReference { function, borrows },
+            )) => {
+                let mut labels = Vec::new();
+                let mut owner_labels = std::collections::HashSet::new();
+
+                for borrowed in borrows {
+                    if let Some(location) = borrowed.owner_start {
+                        if owner_labels.insert((
+                            borrowed.owner.clone(),
+                            location.lo,
+                            location.hi,
+                            false,
+                        )) {
+                            labels.push((
+                                location.hi,
+                                Label::new((path.clone(), location.lo..location.hi))
+                                    .with_message(format!(
+                                        "'{}' is owned by '{}'s function scope. its lifetime starts here",
+                                        borrowed.owner, function
+                                    ))
+                                    .with_color(Color::Fixed(71)),
+                            ));
+                        }
+                    }
+
+                    if let Some(location) = borrowed.owner_end {
+                        if owner_labels.insert((
+                            borrowed.owner.clone(),
+                            location.lo,
+                            location.hi,
+                            true,
+                        )) {
+                            labels.push((
+                                location.hi,
+                                Label::new((path.clone(), location.lo..location.hi))
+                                    .with_message(format!(
+                                        "'{}'s lifetime ends here and does not outlive the function scope",
+                                        borrowed.owner
+                                    ))
+                                    .with_color(Color::Fixed(71)),
+                            ));
+                        }
+                    }
+                }
+
+                let mut owners: Vec<_> =
+                    borrows.iter().map(|borrow| borrow.owner.as_str()).collect();
+
+                owners.sort_unstable();
+                owners.dedup();
+
+                let message = if owners.is_empty() {
+                    format!("returned reference would outlive '{function}'s function scope and become dangling")
+                } else {
+                    let owners = owners
+                        .iter()
+                        .map(|owner| format!("'{owner}'"))
+                        .collect::<Vec<_>>()
+                        .join(" or ");
+                    
+                    format!("returned reference to {owners} would outlive '{function}'s function scope and become dangling")
+                };
+
+                labels.push((
+                    self.loc.hi,
+                    Label::new((path, self.loc.lo..self.loc.hi))
+                        .with_message(message)
+                        .with_color(Color::Fixed(3)),
+                ));
+
+                labels.sort_by_key(|(end, _)| {
+                    source.as_bytes()[..end.saturating_sub(1).min(source.len())]
+                        .iter()
+                        .filter(|&&byte| byte == b'\n')
+                        .count()
+                });
+
+                report.with_labels(
+                    labels
+                        .into_iter()
+                        .enumerate()
+                        .map(|(order, (_, label))| label.with_order(order as i32)),
+                )
+            }
+
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::UnavailableValue {
                     name,

@@ -74,6 +74,15 @@ pub struct OwnershipTransfer {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct EscapingBorrow {
+    pub borrowed: String,
+    pub owner: String,
+    pub borrow: Option<Location>,
+    pub owner_start: Option<Location>,
+    pub owner_end: Option<Location>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub enum ObligationError {
     UnavailablePlace,
     UnavailableValue {
@@ -103,6 +112,10 @@ pub enum ObligationError {
         borrow_end: Option<Location>,
     },
     EscapingLocalReference,
+    EscapingReference {
+        function: String,
+        borrows: Vec<EscapingBorrow>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
