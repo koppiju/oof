@@ -120,10 +120,7 @@ impl Diagnostic {
                             labels.push((
                                 location.hi,
                                 Label::new((path.clone(), location.lo..location.hi))
-                                    .with_message(format!(
-                                        "'{}' is owned by '{}'s function scope. its lifetime starts here",
-                                        borrowed.owner, function
-                                    ))
+                                    .with_message(format!("'{}'s lifetime starts here",borrowed.owner))
                                     .with_color(Color::Fixed(71)),
                             ));
                         }
@@ -156,7 +153,7 @@ impl Diagnostic {
                 owners.dedup();
 
                 let message = if owners.is_empty() {
-                    format!("returned reference would outlive '{function}'s function scope and become dangling")
+                    format!("returned reference would outlive the function scope and become dangling")
                 } else {
                     let owners = owners
                         .iter()
@@ -164,7 +161,7 @@ impl Diagnostic {
                         .collect::<Vec<_>>()
                         .join(" or ");
                     
-                    format!("returned reference to {owners} would outlive '{function}'s function scope and become dangling")
+                    format!("returned reference to {owners} would outlive the function scope and become dangling")
                 };
 
                 labels.push((

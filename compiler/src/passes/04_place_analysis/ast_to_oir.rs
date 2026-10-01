@@ -363,11 +363,11 @@ pub fn expression_to_oir(
                 } else if matches!(
                     &*right.node,
                     Expression::Unary { operator, .. }
-                        if matches!(operator.node, Operator::AddressOf | Operator::Subscript(_))
+                        if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow | Operator::Subscript(_))
                 ) {
                     let from = match &*right.node {
                         Expression::Unary { operator, operand }
-                            if matches!(&operator.node, Operator::AddressOf) =>
+                            if matches!(&operator.node, Operator::AddressOf | Operator::MutableBorrow) =>
                         {
                             expr_to_place(operand, ctx, ptb)
                         }
@@ -378,7 +378,7 @@ pub fn expression_to_oir(
                         Operation::Borrow {
                             from,
                             to,
-                            is_mut: false,
+                            is_mut: matches!(&*right.node, Expression::Unary { operator, .. } if matches!(operator.node, Operator::MutableBorrow)),
                         },
                     ));
                 } else if type_is_reference {
@@ -434,7 +434,7 @@ pub fn expression_to_oir(
 
                 let expr_place = match &*val.node {
                     Expression::Unary { operator, operand }
-                        if matches!(&operator.node, Operator::AddressOf) =>
+                        if matches!(&operator.node, Operator::AddressOf | Operator::MutableBorrow) =>
                     {
                         expr_to_place(operand, ctx, ptb)
                     }
@@ -444,7 +444,7 @@ pub fn expression_to_oir(
                 if matches!(
                     &*val.node,
                     Expression::Unary { operator, .. }
-                        if matches!(operator.node, Operator::AddressOf | Operator::Subscript(_))
+                        if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow | Operator::Subscript(_))
                 ) {
                     if let Expression::Unary { operator, .. } = &*val.node {
                         if matches!(operator.node, Operator::Subscript(_)) {
@@ -462,7 +462,7 @@ pub fn expression_to_oir(
                         Operation::Borrow {
                             from: expr_place,
                             to: Some(var_place),
-                            is_mut: false,
+                            is_mut: matches!(&*val.node, Expression::Unary { operator, .. } if matches!(operator.node, Operator::MutableBorrow)),
                         },
                     ));
                 } else if matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Primitive(_)) {
@@ -650,13 +650,13 @@ fn return_expression_to_oir(
 
             vec![ControlFlowPrimitive::Condition { branches }]
         }
-        Expression::Unary { operator, operand } if matches!(operator.node, Operator::AddressOf) => {
+        Expression::Unary { operator, operand } if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) => {
             vec![ptb.operation(
                 value.node_id,
                 Operation::Borrow {
                     from: expr_to_place(operand, ctx, ptb),
                     to: Some(return_place),
-                    is_mut: false,
+                    is_mut: matches!(operator.node, Operator::MutableBorrow),
                 },
             )]
         }
@@ -774,12 +774,12 @@ fn call_to_oir(
 
             let from = match &*arg.node {
                 Expression::Unary { operator, operand }
-                    if matches!(operator.node, Operator::AddressOf) =>
+                    if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) =>
                 {
                     arguments.push(CallArgument::Borrow {
                         from: expr_to_place(operand, ctx, ptb)
                             .expect("borrow argument must originate from a place"),
-                        is_mut: false,
+                        is_mut: matches!(operator.node, Operator::MutableBorrow),
                     });
 
                     continue;

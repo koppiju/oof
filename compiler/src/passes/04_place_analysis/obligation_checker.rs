@@ -449,6 +449,7 @@ impl AnalysisState {
                 Some(right) => left.join(*right),
                 None => *left,
             };
+
             joined.loan_outlives_function.insert(*loan, fact);
         }
 
@@ -481,7 +482,6 @@ pub enum ObligationKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Verdict {
     ProvenSafe,
-    ProvenUnsafe(String),
     EscapingReference(HashMap<LoanId, HashSet<PlacePath>>),
     Unavailable {
         causes: HashSet<UnavailableCause>,
@@ -525,6 +525,8 @@ pub struct ControlFlowAnalysis {
 pub enum AccessKind {
     Read,
     Write,
+    Borrow,
+    BorrowMut,
 }
 
 pub fn check(ctx: &mut Context) {
@@ -645,15 +647,6 @@ pub fn check(ctx: &mut Context) {
             for operation in analysis.operations {
                 for obligation in operation.obligations {
                     let (verdict_msg, error) = match obligation.verdict {
-                        Verdict::ProvenUnsafe(message) => {
-                            let error = match obligation.kind {
-                                ObligationKind::Available => ObligationError::UnavailablePlace,
-                                ObligationKind::Lifetime => ObligationError::EscapingLocalReference,
-                                ObligationKind::Permission => ObligationError::PermissionDenied,
-                            };
-
-                            (message, error)
-                        }
                         Verdict::EscapingReference(origins) => {
                             let tree = &function.place_tree;
                             let mut borrows = Vec::new();
@@ -797,7 +790,7 @@ pub fn check(ctx: &mut Context) {
                                 if partially_moved {
                                     format!("use of '{name}' while partially moved")
                                 } else {
-                                    format!("'{name}' was used after move here")
+                                    format!("use after move")
                                 }
                             } else if dropped && !uninitialized && moves.is_empty() {
                                 format!("'{name}' was used after being dropped here")
@@ -852,6 +845,8 @@ pub fn check(ctx: &mut Context) {
                             let action = match access {
                                 AccessKind::Read => "read",
                                 AccessKind::Write => "write",
+                                AccessKind::Borrow => "borrow",
+                                AccessKind::BorrowMut => "borrow mutably",
                             };
 
                             (
@@ -1090,9 +1085,9 @@ pub fn apply_operation(
                 results.push(availability_obligation(tree, state, from));
 
                 let access = if *is_mut {
-                    AccessKind::Write
+                    AccessKind::BorrowMut
                 } else {
-                    AccessKind::Read
+                    AccessKind::Borrow
                 };
 
                 results.push(permission_obligation(tree, state, from, access));
@@ -1432,9 +1427,9 @@ fn apply_call(
                 obligations.push(availability_obligation(tree, state, from));
 
                 let access = if *is_mut {
-                    AccessKind::Write
+                    AccessKind::BorrowMut
                 } else {
-                    AccessKind::Read
+                    AccessKind::Borrow
                 };
 
                 obligations.push(permission_obligation(tree, state, from, access));
@@ -1926,7 +1921,7 @@ fn permission_verdict(
             continue;
         }
 
-        if access == AccessKind::Read && !mutable {
+        if matches!(access, AccessKind::Read | AccessKind::Borrow) && !mutable {
             continue;
         }
 
@@ -1940,7 +1935,7 @@ fn permission_verdict(
             continue;
         }
 
-        if access == AccessKind::Read && !loan.mutable {
+        if matches!(access, AccessKind::Read | AccessKind::Borrow) && !loan.mutable {
             continue;
         }
 
@@ -2089,6 +2084,7 @@ fn collect_function_locations(
                 hi: parameter.node.name.location.hi,
             },
         );
+
         if let Some(value) = &parameter.node.value {
             collect_expression_locations(value, locations, move_destinations);
         }
