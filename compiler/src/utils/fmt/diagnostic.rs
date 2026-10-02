@@ -322,9 +322,10 @@ impl Diagnostic {
                         }
                     }
                     DiagnosticKind::Error(ErrorKind::ObligationError(
-                        ObligationError::BorrowConflict { action, .. },
+                        ObligationError::BorrowConflict { action, borrowed_mutably, .. },
                     )) => {
-                        format!("trying to {action} while '{borrowed}' is still borrowed")
+                        let qualifier = if *borrowed_mutably { "mutably " } else { "" };
+                        format!("trying to {action} while '{borrowed}' is still {qualifier}borrowed")
                     }
                     _ => unreachable!(),
                 };

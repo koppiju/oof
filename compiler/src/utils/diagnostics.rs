@@ -98,6 +98,7 @@ pub enum ObligationError {
         origin: String,
         borrowed: String,
         action: String,
+        borrowed_mutably: bool,
         declaration: Option<Location>,
         borrow: Option<Location>,
         borrow_end: Option<Location>,

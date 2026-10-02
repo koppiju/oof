@@ -855,6 +855,7 @@ pub fn check(ctx: &mut Context) {
                                     origin: oir::format_source_path(tree, &obligation.path),
                                     borrowed: oir::format_source_path(tree, &loan.origin),
                                     action: action.to_owned(),
+                                    borrowed_mutably: loan.mutable,
                                     declaration,
                                     borrow,
                                     borrow_end: borrow_end_location(
