@@ -128,10 +128,18 @@ pub enum ErrorKind {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct RuntimeBorrowLocation {
+    pub name: String,
+    pub borrow: Option<Location>,
+    pub end: Option<Location>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub enum WarningKind {
     UnusedVariable,
     UnusedFunction,
     RequiresRuntimeCheck,
+    MoveWhilePossiblyBorrowed { borrows: Vec<RuntimeBorrowLocation> },
 }
 
 #[derive(Debug, Clone, Serialize)]

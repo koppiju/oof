@@ -1,5 +1,5 @@
 use crate::utils::diagnostics::{
-    Diagnostic, DiagnosticKind, ErrorKind, ObligationError, ResolverError, TypeError,
+    Diagnostic, DiagnosticKind, ErrorKind, ObligationError, ResolverError, TypeError, WarningKind,
 };
 use ariadne::Fmt;
 use ariadne::{Color, ColorGenerator, Label, Report, ReportKind, Source};
@@ -55,6 +55,7 @@ impl fmt::Display for Diagnostic {
 impl Diagnostic {
     fn no_root_msg(&self) -> bool {
         match &self.kind {
+            DiagnosticKind::Warning(WarningKind::MoveWhilePossiblyBorrowed { .. }) => true,
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::MoveWhileBorrowed { .. }
                 | ObligationError::BorrowConflict { .. }
@@ -103,6 +104,30 @@ impl Diagnostic {
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
+            DiagnosticKind::Warning(WarningKind::MoveWhilePossiblyBorrowed { borrows }) => {
+                let mut labels = Vec::new();
+                
+                for borrow in borrows {
+                    if let Some(location) = borrow.borrow {
+                        labels.push((location.hi, Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(format!("'{}' may be borrowed here", borrow.name))
+                            .with_color(Color::Fixed(71))));
+                    }
+
+                    if let Some(location) = borrow.end {
+                        labels.push((location.hi, Label::new((path.clone(), location.lo..location.hi))
+                            .with_message("if created, the borrow remains active until here")
+                            .with_color(Color::Fixed(71))));
+                    }
+                }
+
+                labels.push((self.loc.hi, Label::new((path, self.loc.lo..self.loc.hi))
+                    .with_message(&self.msg).with_color(Color::Fixed(3))));
+                
+                labels.sort_by_key(|(end, _)| *end);
+                report.with_labels(labels.into_iter().enumerate().map(|(order, (_, label))| label.with_order(order as i32)))
+            }
+
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::EscapingReference { function, borrows },
             )) => {

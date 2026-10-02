@@ -13,7 +13,8 @@ use crate::datastructures::ir::oir::place_tree::loan::LoanId;
 use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PointInTime, PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
-    Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, EscapingBorrow, MoveLocation, OwnershipTransfer, ObligationError, WarningKind,
+    Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, EscapingBorrow, MoveLocation, 
+    OwnershipTransfer, ObligationError, WarningKind, RuntimeBorrowLocation
 };
 use std::path::PathBuf;
 
@@ -497,6 +498,11 @@ pub enum Verdict {
         destination: Option<PlacePath>,
         callee: Option<String>,
     },
+    RuntimeMoveWhileBorrowed {
+        loans: Vec<LoanId>,
+        destination: Option<PlacePath>,
+        callee: Option<String>,
+    },
     RequiresRuntimeCheck,
 }
 
@@ -635,6 +641,9 @@ pub fn check(ctx: &mut Context) {
                     &analysis.operations,
                     &source_locations,
                     &module.source_path,
+                    &function.place_tree,
+                    &scope_ends,
+                    function_ends.get(function.name.as_str()).copied(),
                 ));
             }
 
@@ -905,7 +914,7 @@ pub fn check(ctx: &mut Context) {
                                 },
                             )
                         }
-                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck => continue,
+                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. } => continue,
                     };
 
                     let location = match source_locations
@@ -1043,6 +1052,8 @@ pub fn apply_operation(
                         destination: to.clone(),
                         callee: None,
                     };
+                } else if permission.verdict == Verdict::RequiresRuntimeCheck {
+                    permission.verdict = runtime_move_borrow_context(tree, state, from, to.clone(), None);
                 }
 
                 results.push(permission);
@@ -1411,6 +1422,8 @@ fn apply_call(
                         destination: None,
                         callee: Some(callee.to_owned()),
                     };
+                } else if permission.verdict == Verdict::RequiresRuntimeCheck {
+                    permission.verdict = runtime_move_borrow_context(tree, state, from, None, Some(callee.to_owned()));
                 }
 
                 obligations.push(permission);
@@ -1959,11 +1972,46 @@ fn permission_verdict(
     verdict
 }
 
+// capture only loans whose activity is conditional and whose overlap is certain
+fn runtime_move_borrow_context(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    destination: Option<PlacePath>,
+    callee: Option<String>,
+) -> Verdict {
+    let loans: Vec<_> = tree
+        .loans()
+        .iter()
+        .filter(|loan| {
+            let activity = state.loan_activity(loan.id);
+            activity.may()
+                && !activity.must()
+                && loan_overlap(tree, state, path, &loan.origin, &mut HashSet::new())
+                    == PlaceOverlap::Definitely
+        })
+        .map(|loan| loan.id)
+        .collect();
+
+    if loans.is_empty() {
+        Verdict::RequiresRuntimeCheck
+    } else {
+        Verdict::RuntimeMoveWhileBorrowed {
+            loans,
+            destination,
+            callee,
+        }
+    }
+}
+
 fn annotate_runtime_checks(
     primitives: &mut [ControlFlowPrimitive],
     operations: &[CheckedOperation],
     source_locations: &HashMap<NodeId, Location>,
     mod_path: &PathBuf,
+    tree: &PlaceTree,
+    scope_ends: &HashMap<ScopeId, Location>,
+    function_end: Option<Location>,
 ) -> Vec<Diagnostic> {
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let mut checks_by_operation = HashMap::new();
@@ -1971,7 +2019,10 @@ fn annotate_runtime_checks(
     for operation in operations {
         let mut checks = Vec::new();
         for obligation in &operation.obligations {
-            if obligation.verdict != Verdict::RequiresRuntimeCheck {
+            if !matches!(
+                obligation.verdict,
+                Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. }
+            ) {
                 continue;
             }
 
@@ -1992,14 +2043,67 @@ fn annotate_runtime_checks(
                 ObligationKind::Permission => "permission",
             };
 
+            let (message, warning) = if let Verdict::RuntimeMoveWhileBorrowed {
+                loans,
+                destination,
+                callee,
+            } = &obligation.verdict
+            {
+                let origin = oir::format_source_path(tree, &obligation.path);
+                let target = if let Some(callee) = callee {
+                    format!(" into '{callee}'")
+                } else if let Some(destination) = destination {
+                    format!(" to '{}'", oir::format_source_path(tree, destination))
+                } else {
+                    String::new()
+                };
+
+                let borrows = loans
+                    .iter()
+                    .map(|id| {
+                        let loan = &tree.loans()[id.0];
+                        let borrow = operations
+                            .iter()
+                            .find(|operation| operation.id == loan.created_at)
+                            .and_then(|operation| source_locations.get(&operation.source))
+                            .copied();
+
+                        RuntimeBorrowLocation {
+                            name: oir::format_source_path(tree, &loan.origin),
+                            borrow,
+                            end: borrow_end_location(
+                                loan.lifetime.hi,
+                                source_locations,
+                                scope_ends,
+                                function_end,
+                            ),
+                        }
+                    })
+                    .collect();
+
+                (
+                    
+
+                    format!(
+                        "the compiler implicitly inserts a runtime check to ensure '{origin}' is not borrowed before moving from '{origin}'{target}"
+                    ),
+                    WarningKind::MoveWhilePossiblyBorrowed { borrows },
+                )
+            } else {
+                (
+                    format!("requires runtime {} check", kind),
+                    WarningKind::RequiresRuntimeCheck,
+                )
+            };
+
             diagnostics.push(Diagnostic {
-                msg: format!("requires runtime {} check", kind),
+                msg: message,
                 loc: source_locations
                     .get(&obligation.source.unwrap_or(operation.source))
                     .unwrap()
                     .clone(),
                 mod_path: mod_path.clone(),
-                kind: DiagnosticKind::Warning(WarningKind::RequiresRuntimeCheck),
+                kind: DiagnosticKind::Warning(warning),
             })
         }
 
