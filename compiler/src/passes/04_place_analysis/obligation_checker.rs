@@ -503,6 +503,7 @@ pub enum Verdict {
         destination: Option<PlacePath>,
         callee: Option<String>,
     },
+    RuntimeEscapingReference(HashMap<LoanId, HashSet<PlacePath>>),
     RequiresRuntimeCheck,
 }
 
@@ -914,7 +915,7 @@ pub fn check(ctx: &mut Context) {
                                 },
                             )
                         }
-                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. } => continue,
+                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. } | Verdict::RuntimeEscapingReference(_) => continue,
                     };
 
                     let location = match source_locations
@@ -1668,10 +1669,27 @@ fn return_lifetime_obligation(state: &AnalysisState, path: &PlacePath) -> Obliga
     let verdict = if outlives.must() {
         Verdict::ProvenSafe
     } else if outlives.may() {
-        Verdict::RequiresRuntimeCheck
+        let mut origins = HashMap::new();
+        if let ReferenceTargets::Known(loans) = state.reference_targets(path) {
+            for loan in loans {
+                if !state
+                    .loan_outlives_function
+                    .get(&loan)
+                    .copied()
+                    .unwrap_or(Fact::MAYBE)
+                    .must()
+                {
+                    origins.insert(
+                        loan,
+                        state.loan_owners.get(&loan).cloned().unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        Verdict::RuntimeEscapingReference(origins)
     } else {
         let mut origins = HashMap::new();
-        
+
         if let ReferenceTargets::Known(loans) = state.reference_targets(path) {
             for loan in loans {
                 origins.insert(
@@ -2021,7 +2039,9 @@ fn annotate_runtime_checks(
         for obligation in &operation.obligations {
             if !matches!(
                 obligation.verdict,
-                Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. }
+                Verdict::RequiresRuntimeCheck
+                    | Verdict::RuntimeMoveWhileBorrowed { .. }
+                    | Verdict::RuntimeEscapingReference(_)
             ) {
                 continue;
             }
@@ -2082,13 +2102,69 @@ fn annotate_runtime_checks(
                     .collect();
 
                 (
-                    
-
                     format!(
-                        "the compiler implicitly inserts a runtime check to ensure '{origin}' is not borrowed before moving from '{origin}'{target}"
+                        "moving from '{origin}'{target} may conflict with an active borrow of '{origin}'"
                     ),
                     WarningKind::MoveWhilePossiblyBorrowed { borrows },
                 )
+            } else if let Verdict::RuntimeEscapingReference(origins) = &obligation.verdict {
+                let mut borrows = Vec::new();
+                for (id, owners) in origins {
+                    let loan = &tree.loans()[id.0];
+                    for owner in owners {
+                        let place = tree.place(owner.base);
+                        let owner_start = match place.lifetime.lo.node {
+                            NodeOrEos::Node(node) => source_locations.get(&node).copied(),
+                            NodeOrEos::EndOfScope => None,
+                        };
+
+                        borrows.push(EscapingBorrow {
+                            borrowed: oir::format_source_path(tree, &loan.origin),
+                            owner: oir::format_source_path(tree, owner),
+                            borrow: None,
+                            owner_start,
+                            owner_end: borrow_end_location(
+                                place.lifetime.hi,
+                                source_locations,
+                                scope_ends,
+                                function_end,
+                            ),
+                        });
+                    }
+                }
+
+                borrows.sort_by_key(|borrow| {
+                    (
+                        borrow.owner_start.map(|location| location.lo),
+                        borrow.owner.clone(),
+                    )
+                });
+
+                borrows.dedup_by(|left, right| {
+                    left.owner == right.owner
+                        && left.owner_start.map(|location| (location.lo, location.hi))
+                            == right.owner_start.map(|location| (location.lo, location.hi))
+                        && left.owner_end.map(|location| (location.lo, location.hi))
+                            == right.owner_end.map(|location| (location.lo, location.hi))
+                });
+
+                let owners = borrows
+                    .iter()
+                    .map(|borrow| format!("'{}'", borrow.owner))
+                    .collect::<Vec<_>>()
+                    .join(" or ");
+
+                let message = if owners.is_empty() {
+                    String::from(
+                        "returned reference may outlive its owner and become dangling",                        
+                    )
+                } else {
+                    format!(
+                        "returned reference may point to {owners} and become dangling",                        
+                    )
+                };
+                
+                (message, WarningKind::PossiblyEscapingReference { borrows })
             } else {
                 (
                     format!("requires runtime {} check", kind),

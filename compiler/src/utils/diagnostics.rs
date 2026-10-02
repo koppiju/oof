@@ -140,6 +140,7 @@ pub enum WarningKind {
     UnusedFunction,
     RequiresRuntimeCheck,
     MoveWhilePossiblyBorrowed { borrows: Vec<RuntimeBorrowLocation> },
+    PossiblyEscapingReference { borrows: Vec<EscapingBorrow> },
 }
 
 #[derive(Debug, Clone, Serialize)]

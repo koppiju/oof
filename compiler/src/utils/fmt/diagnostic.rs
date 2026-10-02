@@ -37,6 +37,19 @@ impl fmt::Display for Diagnostic {
             );
         }
 
+        if matches!(
+            &self.kind,
+            DiagnosticKind::Warning(
+                WarningKind::RequiresRuntimeCheck
+                | WarningKind::MoveWhilePossiblyBorrowed { .. }
+                | WarningKind::PossiblyEscapingReference { .. }
+            )
+        ) {
+            report = report.with_note(
+                "the compiler implicitly inserts runtime checks to ensure no memory safety guarantee is violated",
+            );
+        }
+
         let source = fs::read_to_string(&self.mod_path).unwrap_or_default();
         report = self.extended_diagnostics(report, &source);
 
@@ -55,7 +68,7 @@ impl fmt::Display for Diagnostic {
 impl Diagnostic {
     fn no_root_msg(&self) -> bool {
         match &self.kind {
-            DiagnosticKind::Warning(WarningKind::MoveWhilePossiblyBorrowed { .. }) => true,
+            DiagnosticKind::Warning(WarningKind::MoveWhilePossiblyBorrowed { .. } | WarningKind::PossiblyEscapingReference { .. }) => true,
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::MoveWhileBorrowed { .. }
                 | ObligationError::BorrowConflict { .. }
@@ -104,6 +117,29 @@ impl Diagnostic {
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
+            DiagnosticKind::Warning(WarningKind::PossiblyEscapingReference { borrows }) => {
+                let mut labels = Vec::new();
+                for borrow in borrows {
+                    if let Some(location) = borrow.owner_start {
+                        labels.push((location.hi, Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(format!("'{}'s lifetime starts here", borrow.owner))
+                            .with_color(Color::Fixed(71))));
+                    }
+
+                    if let Some(location) = borrow.owner_end {
+                        labels.push((location.hi, Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(format!("'{}'s lifetime ends here. a returned reference to it would become dangling", borrow.owner))
+                            .with_color(Color::Fixed(71))));
+                    }
+                }
+
+                labels.push((self.loc.hi, Label::new((path, self.loc.lo..self.loc.hi))
+                    .with_message(&self.msg).with_color(Color::Fixed(3))));
+
+                labels.sort_by_key(|(end, _)| *end);
+                report.with_labels(labels.into_iter().enumerate().map(|(order, (_, label))| label.with_order(order as i32)))
+            }
+
             DiagnosticKind::Warning(WarningKind::MoveWhilePossiblyBorrowed { borrows }) => {
                 let mut labels = Vec::new();
                 
