@@ -43,10 +43,12 @@ impl fmt::Display for Diagnostic {
                 WarningKind::RequiresRuntimeCheck
                 | WarningKind::MoveWhilePossiblyBorrowed { .. }
                 | WarningKind::PossiblyEscapingReference { .. }
+                | WarningKind::PossiblyUnavailableValue { .. }
+                | WarningKind::PossiblyConflictingAccess { .. }
             )
         ) {
             report = report.with_note(
-                "the compiler implicitly inserts runtime checks to ensure no memory safety guarantee is violated",
+                "the compiler implicitly inserts runtime checks to ensure no memory safety guarantees are violated",
             );
         }
 
@@ -68,7 +70,9 @@ impl fmt::Display for Diagnostic {
 impl Diagnostic {
     fn no_root_msg(&self) -> bool {
         match &self.kind {
-            DiagnosticKind::Warning(WarningKind::MoveWhilePossiblyBorrowed { .. } | WarningKind::PossiblyEscapingReference { .. }) => true,
+            DiagnosticKind::Warning(WarningKind::MoveWhilePossiblyBorrowed { .. } | WarningKind::PossiblyEscapingReference { .. }
+                | WarningKind::PossiblyUnavailableValue { .. }
+                | WarningKind::PossiblyConflictingAccess { .. }) => true,
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::MoveWhileBorrowed { .. }
                 | ObligationError::BorrowConflict { .. }
@@ -117,6 +121,41 @@ impl Diagnostic {
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
+            DiagnosticKind::Warning(WarningKind::PossiblyConflictingAccess { borrows, references }) => {
+                let mut labels = Vec::new();
+                for borrow in borrows {
+                    if let Some(location) = borrow.borrow {
+                        let qualifier = if borrow.mutable { "mutably " } else { "" };
+                        let verb = if borrow.conditional { "may be" } else { "is" };
+                        labels.push((location.hi, Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(format!("'{}' {verb} {qualifier}borrowed here", borrow.name))
+                            .with_color(Color::Fixed(71))));
+                    }
+
+                    if let Some(location) = borrow.end {
+                        let message = if borrow.conditional { "if created, the borrow remains active until here" }
+                            else { "the borrow remains active until here" };
+                            
+                        labels.push((location.hi, Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(message).with_color(Color::Fixed(71))));
+                    }
+                }
+
+                for (name, location) in references {
+                    if let Some(location) = location {
+                        labels.push((location.hi, Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(format!("the target of reference '{name}' cannot be determined statically"))
+                            .with_color(Color::Fixed(71))));
+                    }
+                }
+
+                labels.push((self.loc.hi, Label::new((path, self.loc.lo..self.loc.hi))
+                    .with_message(&self.msg).with_color(Color::Fixed(3))));
+
+                labels.sort_by_key(|(end, _)| *end);
+                report.with_labels(labels.into_iter().enumerate().map(|(order, (_, label))| label.with_order(order as i32)))
+            }
+
             DiagnosticKind::Warning(WarningKind::PossiblyEscapingReference { borrows }) => {
                 let mut labels = Vec::new();
                 for borrow in borrows {
@@ -255,7 +294,10 @@ impl Diagnostic {
                     initializations,
                     ..
                 },
-            )) => {
+            ))
+            | DiagnosticKind::Warning(WarningKind::PossiblyUnavailableValue {
+                name, transfers, moves, initializations,
+            }) => {
                 let mut labels = Vec::new();
                 for site in initializations {
                     let message = if site.definite {

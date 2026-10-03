@@ -503,6 +503,10 @@ pub enum Verdict {
         destination: Option<PlacePath>,
         callee: Option<String>,
     },
+    RuntimeUnavailable {
+        causes: HashSet<UnavailableCause>,
+        initializations: HashMap<OperationId, Fact>,
+    },
     RuntimeEscapingReference(HashMap<LoanId, HashSet<PlacePath>>),
     RequiresRuntimeCheck,
 }
@@ -642,6 +646,7 @@ pub fn check(ctx: &mut Context) {
                     &analysis.operations,
                     &source_locations,
                     &module.source_path,
+                    &move_destinations,
                     &function.place_tree,
                     &scope_ends,
                     function_ends.get(function.name.as_str()).copied(),
@@ -915,7 +920,7 @@ pub fn check(ctx: &mut Context) {
                                 },
                             )
                         }
-                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. } | Verdict::RuntimeEscapingReference(_) => continue,
+                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. } | Verdict::RuntimeEscapingReference(_) | Verdict::RuntimeUnavailable { .. } => continue,
                     };
 
                     let location = match source_locations
@@ -1818,7 +1823,10 @@ fn availability_obligation(
     let verdict = if fact.must() {
         Verdict::ProvenSafe
     } else if fact.may() {
-        Verdict::RequiresRuntimeCheck
+        Verdict::RuntimeUnavailable {
+            causes: place_unavailable_causes(tree, state, path, &mut HashSet::new()),
+            initializations: state.initializations(path),
+        }
     } else {
         Verdict::Unavailable {
             causes: place_unavailable_causes(tree, state, path, &mut HashSet::new()),
@@ -2027,6 +2035,7 @@ fn annotate_runtime_checks(
     operations: &[CheckedOperation],
     source_locations: &HashMap<NodeId, Location>,
     mod_path: &PathBuf,
+    move_destinations: &HashMap<NodeId, (String, Location)>,
     tree: &PlaceTree,
     scope_ends: &HashMap<ScopeId, Location>,
     function_end: Option<Location>,
@@ -2042,6 +2051,7 @@ fn annotate_runtime_checks(
                 Verdict::RequiresRuntimeCheck
                     | Verdict::RuntimeMoveWhileBorrowed { .. }
                     | Verdict::RuntimeEscapingReference(_)
+                    | Verdict::RuntimeUnavailable { .. }
             ) {
                 continue;
             }
@@ -2155,16 +2165,125 @@ fn annotate_runtime_checks(
                     .join(" or ");
 
                 let message = if owners.is_empty() {
-                    String::from(
-                        "returned reference may outlive its owner and become dangling",                        
+                    String::from("returned reference may outlive its owner and become dangling")
+                } else {
+                    format!("returned reference may point to {owners} and become dangling",)
+                };
+
+                (message, WarningKind::PossiblyEscapingReference { borrows })
+            } else if let Verdict::RuntimeUnavailable {
+                causes,
+                initializations,
+            } = &obligation.verdict
+            {
+                let name = oir::format_source_path(tree, &obligation.path);
+                let source_of = |id: &OperationId| {
+                    operations
+                        .iter()
+                        .find(|operation| operation.id == *id)
+                        .map(|operation| operation.source)
+                };
+
+                let mut moves: Vec<_> = causes
+                    .iter()
+                    .filter_map(|cause| {
+                        let UnavailableCause::Moved {
+                            operation,
+                            source,
+                            path,
+                        } = cause
+                        else {
+                            return None;
+                        };
+
+                        let node = source.as_ref().copied().or_else(|| source_of(operation))?;
+                        Some(MoveLocation {
+                            name: oir::format_source_path(tree, path),
+                            source: *source_locations.get(&node)?,
+                            destination: move_destinations.get(&node).cloned(),
+                        })
+                    })
+                    .collect();
+
+                moves.sort_by_key(|site| (site.source.lo, site.source.hi));
+                moves.dedup_by_key(|site| (site.source.lo, site.source.hi));
+
+                let mut transfers: Vec<_> = causes
+                    .iter()
+                    .filter_map(|cause| {
+                        let UnavailableCause::Transferred {
+                            operation,
+                            from,
+                            to,
+                            affected,
+                        } = cause
+                        else {
+                            return None;
+                        };
+                        
+                        let node = source_of(operation)?;
+                        Some(OwnershipTransfer {
+                            location: *source_locations.get(&node)?,
+                            from: oir::format_source_path(tree, from),
+                            to: oir::format_source_path(tree, to),
+                            affected: oir::format_source_path(tree, affected),
+                        })
+                    })
+                    .collect();
+
+                transfers.sort_by_key(|site| (site.location.lo, site.location.hi));
+                let uninitialized = causes.contains(&UnavailableCause::Uninitialized);
+
+                let mut initialization_locations: Vec<_> = if uninitialized {
+                    initializations
+                        .iter()
+                        .filter_map(|(operation, fact)| {
+                            Some(InitializationLocation {
+                                location: *source_locations.get(&source_of(operation)?)?,
+                                definite: fact.must(),
+                            })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+
+                initialization_locations.sort_by_key(|site| (site.location.lo, site.location.hi));
+                initialization_locations.dedup_by_key(|site| (site.location.lo, site.location.hi));
+
+                let mut reasons = Vec::new();
+                if uninitialized {
+                    reasons.push("may not have been initialized");
+                }
+
+                if causes
+                    .iter()
+                    .any(|cause| matches!(cause, UnavailableCause::Moved { .. }))
+                {
+                    reasons.push("may have been moved");
+                }
+
+                if causes.contains(&UnavailableCause::Dropped) {
+                    reasons.push("may have been dropped");
+                }
+
+                let message = if reasons.is_empty() {
+                    format!(
+                        "'{name}' is used here, but its initialization and ownership state cannot be determined statically"
                     )
                 } else {
-                    format!(
-                        "returned reference may point to {owners} and become dangling",                        
-                    )
+                    format!("'{name}' is used here but {}", reasons.join(" or "))
                 };
-                
-                (message, WarningKind::PossiblyEscapingReference { borrows })
+
+                (
+                    message,
+                    WarningKind::PossiblyUnavailableValue {
+                        name,
+                        moves,
+                        transfers,
+                        initializations: initialization_locations,
+                    },
+                )
             } else {
                 (
                     format!("requires runtime {} check", kind),

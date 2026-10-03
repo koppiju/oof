@@ -135,12 +135,31 @@ pub struct RuntimeBorrowLocation {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct RuntimePermissionBorrow {
+    pub name: String,
+    pub mutable: bool,
+    pub conditional: bool,
+    pub borrow: Option<Location>,
+    pub end: Option<Location>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub enum WarningKind {
     UnusedVariable,
     UnusedFunction,
     RequiresRuntimeCheck,
+    PossiblyConflictingAccess {
+        borrows: Vec<RuntimePermissionBorrow>,
+        references: Vec<(String, Option<Location>)>,
+    },
     MoveWhilePossiblyBorrowed { borrows: Vec<RuntimeBorrowLocation> },
     PossiblyEscapingReference { borrows: Vec<EscapingBorrow> },
+    PossiblyUnavailableValue {
+        name: String,
+        moves: Vec<MoveLocation>,
+        transfers: Vec<OwnershipTransfer>,
+        initializations: Vec<InitializationLocation>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
