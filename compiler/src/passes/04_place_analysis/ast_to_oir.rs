@@ -2,7 +2,7 @@ use crate::datastructures::context::{
     Binding, Context, ModuleState, ScopeId, SymbolKind, SymbolKindState, Ty,
 };
 use crate::datastructures::ir::ast::{
-    Expression, FunctionDefinition, Item, LocatedExpression, Operator,
+    Expression, FunctionDefinition, Item, Literal, LocatedExpression, Operator,
 };
 use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
@@ -211,6 +211,65 @@ fn constructor_to_oir(
     facts
 }
 
+fn integer_index(index: &LocatedExpression) -> Option<i128> {
+    match &*index.node {
+        Expression::Literal(Literal::Int(value)) => Some(*value),
+        Expression::Unary { operator, operand }
+            if matches!(operator.node, Operator::UnaryMinus) =>
+        {
+            match &*operand.node {
+                Expression::Literal(Literal::Int(value)) => value.checked_neg(),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+// evaluate indices along a place expression without adding another read of the place.
+fn indexed_place_to_oir(
+    expression: &LocatedExpression,
+    ptb: &mut PlaceTreeBuilder,
+    ctx: &mut Context,
+    parent_scope: ScopeId,
+) -> Vec<ControlFlowPrimitive> {
+    let Expression::Unary { operator, operand } = &*expression.node else {
+        return vec![];
+    };
+
+    let mut facts = indexed_place_to_oir(operand, ptb, ctx, parent_scope);
+    if let Operator::Subscript(index) = &operator.node {
+        facts.extend(index_to_oir(operand, index, ptb, ctx, parent_scope));
+    }
+
+    facts
+}
+
+fn index_to_oir(
+    operand: &LocatedExpression,
+    index: &LocatedExpression,
+    ptb: &mut PlaceTreeBuilder,
+    ctx: &mut Context,
+    parent_scope: ScopeId,
+) -> Vec<ControlFlowPrimitive> {
+    let mut facts = expression_to_oir(&index.node, index.node_id, ptb, ctx, parent_scope);
+    if let Ty::Array(_, length) = ctx.types[ctx.type_of[&operand.node_id].0] {
+        if let Some(array) = expr_to_place(operand, ctx, ptb) {
+            facts.push(ptb.operation(
+                index.node_id,
+                Operation::BoundsCheck {
+                    array,
+                    index: index.node_id,
+                    length,
+                    constant: integer_index(index),
+                },
+            ));
+        }
+    }
+
+    facts
+}
+
 pub fn expression_to_oir(
     expr: &Expression,
     source: crate::datastructures::ir::ast::NodeId,
@@ -276,14 +335,8 @@ pub fn expression_to_oir(
         Expression::Unary { operator, operand } => match &operator.node {
             Operator::Call(args) => call_to_oir(operand, args, None, ptb, ctx, parent_scope).0,
             Operator::Subscript(subscript) => {
-                let mut v = vec![];
-                v.extend(expression_to_oir(
-                    &subscript.node,
-                    subscript.node_id,
-                    ptb,
-                    ctx,
-                    parent_scope,
-                ));
+                let mut v = indexed_place_to_oir(operand, ptb, ctx, parent_scope);
+                v.extend(index_to_oir(operand, subscript, ptb, ctx, parent_scope));
                 let from = expr_to_place(operand, ctx, ptb).map(|mut path| {
                     path.projections.push(index_projection(subscript));
                     path
@@ -296,7 +349,9 @@ pub fn expression_to_oir(
             }
             Operator::Deref => {
                 let from = dereferenced_place(operand, ctx, ptb);
-                vec![ptb.operation(operand.node_id, Operation::Read { from })]
+                let mut facts = indexed_place_to_oir(operand, ptb, ctx, parent_scope);
+                facts.push(ptb.operation(operand.node_id, Operation::Read { from }));
+                facts
             }
             _ => expression_to_oir(&operand.node, operand.node_id, ptb, ctx, parent_scope),
         },
@@ -322,6 +377,7 @@ pub fn expression_to_oir(
             let type_is_reference =
                 matches!(ctx.types[ctx.type_of[&right.node_id].0], Ty::Reference{..});
             if is_assignment {
+                v.extend(indexed_place_to_oir(left, ptb, ctx, parent_scope));
                 let to = expr_to_place(left, ctx, ptb);
 
                 if matches!(&*right.node, Expression::Unary { operator, .. }
@@ -455,6 +511,8 @@ pub fn expression_to_oir(
                                 ctx,
                                 parent_scope,
                             ));
+                        } else {
+                            stmts.extend(indexed_place_to_oir(val, ptb, ctx, parent_scope));
                         }
                     }
                     stmts.push(ptb.operation(
@@ -651,14 +709,17 @@ fn return_expression_to_oir(
             vec![ControlFlowPrimitive::Condition { branches }]
         }
         Expression::Unary { operator, operand } if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) => {
-            vec![ptb.operation(
+            let mut facts = indexed_place_to_oir(operand, ptb, ctx, parent_scope);
+            facts.push(ptb.operation(
                 value.node_id,
                 Operation::Borrow {
                     from: expr_to_place(operand, ctx, ptb),
                     to: Some(return_place),
                     is_mut: matches!(operator.node, Operator::MutableBorrow),
                 },
-            )]
+            ));
+
+            facts
         }
         Expression::Unary { operator, operand } => {
             if let Operator::Call(arguments) = &operator.node {
@@ -776,6 +837,7 @@ fn call_to_oir(
                 Expression::Unary { operator, operand }
                     if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) =>
                 {
+                    primitives.extend(indexed_place_to_oir(operand, ptb, ctx, parent_scope));
                     arguments.push(CallArgument::Borrow {
                         from: expr_to_place(operand, ctx, ptb)
                             .expect("borrow argument must originate from a place"),
@@ -793,6 +855,10 @@ fn call_to_oir(
                         nested_result
                     } else {
                         let from = expr_to_place(arg, ctx, ptb);
+                        if from.is_some() {
+                            primitives.extend(indexed_place_to_oir(arg, ptb, ctx, parent_scope));
+                        }
+                        
                         if from.is_none() {
                             primitives.extend(expression_to_oir(
                                 &arg.node,

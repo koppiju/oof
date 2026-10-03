@@ -478,6 +478,7 @@ pub enum ObligationKind {
     Lifetime,
     Available,
     Permission,
+    Bounds,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -513,6 +514,8 @@ pub enum Verdict {
         loans: HashMap<LoanId, bool>,
         unknown_references: HashSet<PlacePath>,
     },
+    BoundsViolation { index: i128, length: usize },
+    RuntimeBounds { index: NodeId, length: usize },
     RequiresRuntimeCheck,
 }
 
@@ -667,6 +670,30 @@ pub fn check(ctx: &mut Context) {
             for operation in analysis.operations {
                 for obligation in operation.obligations {
                     let (verdict_msg, error) = match obligation.verdict {
+                        Verdict::BoundsViolation { index, length } => {
+                            let array =
+                                oir::format_source_path(&function.place_tree, &obligation.path);
+
+                            let declaration = match function
+                                .place_tree
+                                .place(obligation.path.base)
+                                .lifetime
+                                .lo
+                                .node
+                            {
+                                NodeOrEos::Node(node) => source_locations.get(&node).copied(),
+                                NodeOrEos::EndOfScope => None,
+                            };
+
+                            (
+                                format!("index {index} is outside the bounds of '{array}'"),
+                                ObligationError::IndexOutOfBounds {
+                                    array,
+                                    length,
+                                    declaration,
+                                },
+                            )
+                        }
                         Verdict::EscapingReference(origins) => {
                             let tree = &function.place_tree;
                             let mut borrows = Vec::new();
@@ -925,7 +952,7 @@ pub fn check(ctx: &mut Context) {
                                 },
                             )
                         }
-                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. } | Verdict::RuntimeEscapingReference(_) | Verdict::RuntimeUnavailable { .. } | Verdict::RuntimePermission { .. } => continue,
+                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. } | Verdict::RuntimeEscapingReference(_) | Verdict::RuntimeUnavailable { .. } | Verdict::RuntimePermission { .. } | Verdict::RuntimeBounds { .. } => continue,
                     };
 
                     let location = match source_locations
@@ -990,6 +1017,33 @@ pub fn apply_operation(
     let mut results = Vec::new();
 
     match &located.operation {
+        Operation::BoundsCheck {
+            array,
+            index,
+            length,
+            constant,
+        } => {
+            let verdict = match constant {
+                Some(value) if usize::try_from(*value).is_ok_and(|value| value < *length) => {
+                    Verdict::ProvenSafe
+                }
+                Some(value) => Verdict::BoundsViolation {
+                    index: *value,
+                    length: *length,
+                },
+                None => Verdict::RuntimeBounds {
+                    index: *index,
+                    length: *length,
+                },
+            };
+
+            results.push(ObligationResult {
+                kind: ObligationKind::Bounds,
+                path: array.clone(),
+                source: Some(*index),
+                verdict,
+            });
+        }
         Operation::Allocate { to } => {
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
@@ -2187,6 +2241,7 @@ fn annotate_runtime_checks(
 ) -> Vec<Diagnostic> {
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let mut checks_by_operation = HashMap::new();
+    let mut source_text = None;
 
     for operation in operations {
         let mut checks = Vec::new();
@@ -2198,6 +2253,7 @@ fn annotate_runtime_checks(
                     | Verdict::RuntimeEscapingReference(_)
                     | Verdict::RuntimeUnavailable { .. }
                     | Verdict::RuntimePermission { .. }
+                    | Verdict::RuntimeBounds { .. }
             ) {
                 continue;
             }
@@ -2206,6 +2262,10 @@ fn annotate_runtime_checks(
                 ObligationKind::Available => RuntimeCheckKind::Availability,
                 ObligationKind::Lifetime => RuntimeCheckKind::Lifetime,
                 ObligationKind::Permission => RuntimeCheckKind::Permission,
+                ObligationKind::Bounds => {
+                    let Verdict::RuntimeBounds { index, length } = obligation.verdict else { unreachable!("bounds obligation must retain its index"); };
+                    RuntimeCheckKind::Bounds { index, length }
+                }
             };
 
             checks.push(RuntimeCheck {
@@ -2217,6 +2277,7 @@ fn annotate_runtime_checks(
                 ObligationKind::Available => "availability",
                 ObligationKind::Lifetime => "lifetime",
                 ObligationKind::Permission => "permission",
+                ObligationKind::Bounds => "bounds",
             };
 
             let (message, warning) = if let Verdict::RuntimeMoveWhileBorrowed {
@@ -2492,6 +2553,21 @@ fn annotate_runtime_checks(
                         references,
                     },
                 )
+            } else if let Verdict::RuntimeBounds { index, length } = &obligation.verdict {
+                let array = oir::format_source_path(tree, &obligation.path);
+                let declaration = match tree.place(obligation.path.base).lifetime.lo.node {
+                    NodeOrEos::Node(node) => source_locations.get(&node).copied(),
+                    NodeOrEos::EndOfScope => None,
+                };
+                
+                let source = source_text.get_or_insert_with(|| std::fs::read_to_string(mod_path).unwrap_or_default());
+                let index = source_locations.get(index)
+                    .and_then(|location| source.get(location.lo..location.hi))
+                    .map(|expression| format!("'{}'", expression.split_whitespace().collect::<Vec<_>>().join(" ")))
+                    .unwrap_or_else(|| String::from("index"));
+                
+                (format!("{index} may be outside the bounds of '{array}'"),
+                    HBCRuntimeInstrumentationInfoKind::BoundsCheck { array, length: *length, declaration })
             } else {
                 (
                     format!("requires runtime {} check", kind),

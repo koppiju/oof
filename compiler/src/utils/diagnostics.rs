@@ -84,6 +84,11 @@ pub struct EscapingBorrow {
 
 #[derive(Debug, Clone, Serialize)]
 pub enum ObligationError {
+    IndexOutOfBounds {
+        array: String,
+        length: usize,
+        declaration: Option<Location>,
+    },
     UnavailablePlace,
     UnavailableValue {
         name: String,
@@ -151,6 +156,11 @@ pub struct RuntimePermissionBorrow {
  */
 #[derive(Debug, Clone, Serialize)]
 pub enum HBCRuntimeInstrumentationInfoKind {
+    BoundsCheck {
+        array: String,
+        length: usize,
+        declaration: Option<Location>,
+    },
     UnusedVariable,
     UnusedFunction,
     RequiresRuntimeCheck,

@@ -129,10 +129,17 @@ pub enum RuntimeCheckKind {
     Availability,
     Permission,
     Lifetime,
+    Bounds { index: NodeId, length: usize },
 }
 
 #[derive(Debug, Clone)]
 pub enum Operation {
+    BoundsCheck {
+        array: PlacePath,
+        index: NodeId,
+        length: usize,
+        constant: Option<i128>,
+    },
     Allocate {
         to: Option<PlacePath>,
     },

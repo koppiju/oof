@@ -155,6 +155,9 @@ impl FunctionOir {
 
     fn format_operation(&self, operation: &Operation) -> String {
         match operation {
+            Operation::BoundsCheck { array, index, length, .. } => {
+                format!("bounds check {} at {:?}, length {length}", format_path(&self.place_tree, array), index)
+            }
             Operation::Allocate { to } => {
                 format!("allocate -> {}", self.format_optional_path(to))
             }

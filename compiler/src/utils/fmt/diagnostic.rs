@@ -45,6 +45,7 @@ impl fmt::Display for Diagnostic {
                 | HBCRuntimeInstrumentationInfoKind::PossiblyEscapingReference { .. }
                 | HBCRuntimeInstrumentationInfoKind::PossiblyUnavailableValue { .. }
                 | HBCRuntimeInstrumentationInfoKind::PossiblyConflictingAccess { .. }
+                | HBCRuntimeInstrumentationInfoKind::BoundsCheck { .. }
             )
         ) {
             report = report.with_note(
@@ -72,9 +73,11 @@ impl Diagnostic {
         match &self.kind {
             DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::MoveWhilePossiblyBorrowed { .. } | HBCRuntimeInstrumentationInfoKind::PossiblyEscapingReference { .. }
                 | HBCRuntimeInstrumentationInfoKind::PossiblyUnavailableValue { .. }
-                | HBCRuntimeInstrumentationInfoKind::PossiblyConflictingAccess { .. }) => true,
+                | HBCRuntimeInstrumentationInfoKind::PossiblyConflictingAccess { .. }
+                | HBCRuntimeInstrumentationInfoKind::BoundsCheck { .. }) => true,
             DiagnosticKind::Error(ErrorKind::ObligationError(
-                ObligationError::MoveWhileBorrowed { .. }
+                ObligationError::IndexOutOfBounds { .. }
+                | ObligationError::MoveWhileBorrowed { .. }
                 | ObligationError::BorrowConflict { .. }
                 | ObligationError::UnavailableValue { .. }
                 | ObligationError::EscapingReference { .. },
@@ -121,6 +124,53 @@ impl Diagnostic {
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
+            DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::BoundsCheck {
+                array,
+                length,
+                declaration,
+            })
+            | DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::IndexOutOfBounds {
+                    array,
+                    length,
+                    declaration,
+                },
+            )) => {
+                let mut labels = Vec::new();
+                
+                if let Some(location) = declaration {
+                    let message = if *length == 0 {
+                        format!("'{array}' has no elements; no index is valid")
+                    } else {
+                        format!(
+                            "'{array}' has {length} elements -> valid indices are in 0 .. {}",
+                            length - 1
+                        )
+                    };
+                    labels.push((
+                        location.hi,
+                        Label::new((path.clone(), location.lo..location.hi))
+                            .with_message(message)
+                            .with_color(Color::Fixed(71)),
+                    ));
+                }
+
+                labels.push((
+                    self.loc.hi,
+                    Label::new((path, self.loc.lo..self.loc.hi))
+                        .with_message(&self.msg)
+                        .with_color(Color::Fixed(3)),
+                ));
+
+                labels.sort_by_key(|(end, _)| *end);
+                report.with_labels(
+                    labels
+                        .into_iter()
+                        .enumerate()
+                        .map(|(order, (_, label))| label.with_order(order as i32)),
+                )
+            }
+
             DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::PossiblyConflictingAccess {
                 borrows,
                 references,
