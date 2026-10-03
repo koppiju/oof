@@ -1,5 +1,5 @@
 use crate::utils::diagnostics::{
-    Diagnostic, DiagnosticKind, ErrorKind, ObligationError, ResolverError, TypeError, WarningKind,
+    Diagnostic, DiagnosticKind, ErrorKind, ObligationError, ResolverError, TypeError, HBCRuntimeInstrumentationInfoKind,
 };
 use ariadne::Fmt;
 use ariadne::{Color, ColorGenerator, Label, Report, ReportKind, Source};
@@ -13,7 +13,7 @@ impl fmt::Display for Diagnostic {
             DiagnosticKind::Error(ErrorKind::ResolverError(_)) => "RESOLVER ERROR",
             DiagnosticKind::Error(ErrorKind::TypeError(_)) => "TYPE ERROR",
             DiagnosticKind::Error(ErrorKind::ObligationError(_)) => "MEMORY ERROR",
-            DiagnosticKind::Warning(_) => "WARNING",
+            DiagnosticKind::Info(_) => "IMPLICIT INSTRUMENTATION",
         };
 
         let path = self.mod_path.to_string_lossy().into_owned();
@@ -22,7 +22,7 @@ impl fmt::Display for Diagnostic {
         let mut report: ariadne::ReportBuilder<'_, (String, std::ops::Range<usize>)> =
             Report::build(
                 match &self.kind {
-                    DiagnosticKind::Warning(_) => ReportKind::Warning,
+                    DiagnosticKind::Info(_) => ReportKind::Custom("INFO", Color::Fixed(39)),
                     DiagnosticKind::Error(_) => ReportKind::Error,
                 },
                 (path.clone(), span.clone()),
@@ -39,12 +39,12 @@ impl fmt::Display for Diagnostic {
 
         if matches!(
             &self.kind,
-            DiagnosticKind::Warning(
-                WarningKind::RequiresRuntimeCheck
-                | WarningKind::MoveWhilePossiblyBorrowed { .. }
-                | WarningKind::PossiblyEscapingReference { .. }
-                | WarningKind::PossiblyUnavailableValue { .. }
-                | WarningKind::PossiblyConflictingAccess { .. }
+            DiagnosticKind::Info(
+                HBCRuntimeInstrumentationInfoKind::RequiresRuntimeCheck
+                | HBCRuntimeInstrumentationInfoKind::MoveWhilePossiblyBorrowed { .. }
+                | HBCRuntimeInstrumentationInfoKind::PossiblyEscapingReference { .. }
+                | HBCRuntimeInstrumentationInfoKind::PossiblyUnavailableValue { .. }
+                | HBCRuntimeInstrumentationInfoKind::PossiblyConflictingAccess { .. }
             )
         ) {
             report = report.with_note(
@@ -70,9 +70,9 @@ impl fmt::Display for Diagnostic {
 impl Diagnostic {
     fn no_root_msg(&self) -> bool {
         match &self.kind {
-            DiagnosticKind::Warning(WarningKind::MoveWhilePossiblyBorrowed { .. } | WarningKind::PossiblyEscapingReference { .. }
-                | WarningKind::PossiblyUnavailableValue { .. }
-                | WarningKind::PossiblyConflictingAccess { .. }) => true,
+            DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::MoveWhilePossiblyBorrowed { .. } | HBCRuntimeInstrumentationInfoKind::PossiblyEscapingReference { .. }
+                | HBCRuntimeInstrumentationInfoKind::PossiblyUnavailableValue { .. }
+                | HBCRuntimeInstrumentationInfoKind::PossiblyConflictingAccess { .. }) => true,
             DiagnosticKind::Error(ErrorKind::ObligationError(
                 ObligationError::MoveWhileBorrowed { .. }
                 | ObligationError::BorrowConflict { .. }
@@ -121,7 +121,7 @@ impl Diagnostic {
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
-            DiagnosticKind::Warning(WarningKind::PossiblyConflictingAccess {
+            DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::PossiblyConflictingAccess {
                 borrows,
                 references,
             }) => {
@@ -181,7 +181,7 @@ impl Diagnostic {
                 )
             }
 
-            DiagnosticKind::Warning(WarningKind::PossiblyEscapingReference { borrows }) => {
+            DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::PossiblyEscapingReference { borrows }) => {
                 let mut labels = Vec::new();
                 for borrow in borrows {
                     if let Some(location) = borrow.owner_start {
@@ -204,7 +204,7 @@ impl Diagnostic {
                 report.with_labels(labels.into_iter().enumerate().map(|(order, (_, label))| label.with_order(order as i32)))
             }
 
-            DiagnosticKind::Warning(WarningKind::MoveWhilePossiblyBorrowed { borrows }) => {
+            DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::MoveWhilePossiblyBorrowed { borrows }) => {
                 let mut labels = Vec::new();
                 
                 for borrow in borrows {
@@ -320,7 +320,7 @@ impl Diagnostic {
                     ..
                 },
             ))
-            | DiagnosticKind::Warning(WarningKind::PossiblyUnavailableValue {
+            | DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::PossiblyUnavailableValue {
                 name, transfers, moves, initializations,
             }) => {
                 let mut labels = Vec::new();

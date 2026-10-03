@@ -143,8 +143,14 @@ pub struct RuntimePermissionBorrow {
     pub end: Option<Location>,
 }
 
+/**
+ * please note that 'DiagnosticKind::Info' and all variants 
+ * of 'HBCRuntimeInstrumentationInfoKind' are strictly used for informing
+ * the user about implicit hybrid-borrow-checking runtime instrumentations.
+ * ( see mini-oof/docs/hybrid-borrow-checking.md )
+ */
 #[derive(Debug, Clone, Serialize)]
-pub enum WarningKind {
+pub enum HBCRuntimeInstrumentationInfoKind {
     UnusedVariable,
     UnusedFunction,
     RequiresRuntimeCheck,
@@ -165,7 +171,8 @@ pub enum WarningKind {
 #[derive(Debug, Clone, Serialize)]
 pub enum DiagnosticKind {
     Error(ErrorKind),
-    Warning(WarningKind),
+    // Warning(), // warnings will be introduced later
+    Info(HBCRuntimeInstrumentationInfoKind)
 }
 
 #[derive(Debug, Clone, Serialize)]

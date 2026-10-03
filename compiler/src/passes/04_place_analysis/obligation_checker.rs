@@ -14,7 +14,7 @@ use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PointI
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, EscapingBorrow, MoveLocation, 
-    OwnershipTransfer, ObligationError, WarningKind, RuntimeBorrowLocation
+    OwnershipTransfer, ObligationError, HBCRuntimeInstrumentationInfoKind, RuntimeBorrowLocation
 };
 use std::path::PathBuf;
 
@@ -2017,6 +2017,7 @@ fn loan_overlap(
             base: origin.base,
             projections: origin.projections[..index].to_vec(),
         };
+
         if let ReferenceTargets::Known(loans) = state.reference_targets(&reference) {
             if !loans.is_empty() {
                 return loans
@@ -2260,7 +2261,7 @@ fn annotate_runtime_checks(
                     format!(
                         "moving from '{origin}'{target} may conflict with an active borrow of '{origin}'"
                     ),
-                    WarningKind::MoveWhilePossiblyBorrowed { borrows },
+                    HBCRuntimeInstrumentationInfoKind::MoveWhilePossiblyBorrowed { borrows },
                 )
             } else if let Verdict::RuntimeEscapingReference(origins) = &obligation.verdict {
                 let mut borrows = Vec::new();
@@ -2315,7 +2316,7 @@ fn annotate_runtime_checks(
                     format!("returned reference may point to {owners} and become dangling",)
                 };
 
-                (message, WarningKind::PossiblyEscapingReference { borrows })
+                (message, HBCRuntimeInstrumentationInfoKind::PossiblyEscapingReference { borrows })
             } else if let Verdict::RuntimeUnavailable {
                 causes,
                 initializations,
@@ -2422,7 +2423,7 @@ fn annotate_runtime_checks(
 
                 (
                     message,
-                    WarningKind::PossiblyUnavailableValue {
+                    HBCRuntimeInstrumentationInfoKind::PossiblyUnavailableValue {
                         name,
                         moves,
                         transfers,
@@ -2486,7 +2487,7 @@ fn annotate_runtime_checks(
 
                 (
                     format!("{action} {reason}"),
-                    WarningKind::PossiblyConflictingAccess {
+                    HBCRuntimeInstrumentationInfoKind::PossiblyConflictingAccess {
                         borrows,
                         references,
                     },
@@ -2494,7 +2495,7 @@ fn annotate_runtime_checks(
             } else {
                 (
                     format!("requires runtime {} check", kind),
-                    WarningKind::RequiresRuntimeCheck,
+                    HBCRuntimeInstrumentationInfoKind::RequiresRuntimeCheck,
                 )
             };
 
@@ -2505,7 +2506,7 @@ fn annotate_runtime_checks(
                     .unwrap()
                     .clone(),
                 mod_path: mod_path.clone(),
-                kind: DiagnosticKind::Warning(warning),
+                kind: DiagnosticKind::Info(warning),
             })
         }
 
