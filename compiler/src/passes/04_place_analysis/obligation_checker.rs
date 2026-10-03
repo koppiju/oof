@@ -508,6 +508,11 @@ pub enum Verdict {
         initializations: HashMap<OperationId, Fact>,
     },
     RuntimeEscapingReference(HashMap<LoanId, HashSet<PlacePath>>),
+    RuntimePermission {
+        action: String,
+        loans: HashMap<LoanId, bool>,
+        unknown_references: HashSet<PlacePath>,
+    },
     RequiresRuntimeCheck,
 }
 
@@ -920,7 +925,7 @@ pub fn check(ctx: &mut Context) {
                                 },
                             )
                         }
-                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. } | Verdict::RuntimeEscapingReference(_) | Verdict::RuntimeUnavailable { .. } => continue,
+                        Verdict::ProvenSafe | Verdict::RequiresRuntimeCheck | Verdict::RuntimeMoveWhileBorrowed { .. } | Verdict::RuntimeEscapingReference(_) | Verdict::RuntimeUnavailable { .. } | Verdict::RuntimePermission { .. } => continue,
                     };
 
                     let location = match source_locations
@@ -1058,8 +1063,8 @@ pub fn apply_operation(
                         destination: to.clone(),
                         callee: None,
                     };
-                } else if permission.verdict == Verdict::RequiresRuntimeCheck {
-                    permission.verdict = runtime_move_borrow_context(tree, state, from, to.clone(), None);
+                } else {
+                    describe_move_permission(&mut permission.verdict, tree, state, from, to.clone(), None);
                 }
 
                 results.push(permission);
@@ -1428,8 +1433,8 @@ fn apply_call(
                         destination: None,
                         callee: Some(callee.to_owned()),
                     };
-                } else if permission.verdict == Verdict::RequiresRuntimeCheck {
-                    permission.verdict = runtime_move_borrow_context(tree, state, from, None, Some(callee.to_owned()));
+                } else {
+                    describe_move_permission(&mut permission.verdict, tree, state, from, None, Some(callee.to_owned()));
                 }
 
                 obligations.push(permission);
@@ -1849,11 +1854,150 @@ fn permission_obligation(
     path: &PlacePath,
     access: AccessKind,
 ) -> ObligationResult {
+    let mut verdict = permission_verdict(tree, state, path, access, &mut HashSet::new());
+    if verdict == Verdict::RequiresRuntimeCheck {
+        let mut loans = HashMap::new();
+        let mut unknown_references = HashSet::new();
+        permission_context(
+            tree,
+            state,
+            path,
+            access,
+            &mut HashSet::new(),
+            &mut loans,
+            &mut unknown_references,
+        );
+
+        let action = match access {
+            AccessKind::Read => "reading",
+            AccessKind::Write => "writing to",
+            AccessKind::Borrow => "borrowing",
+            AccessKind::BorrowMut => "mutably borrowing",
+        };
+
+        verdict = Verdict::RuntimePermission {
+            action: format!("{action} '{}'", oir::format_source_path(tree, path)),
+            loans,
+            unknown_references,
+        };
+    }
+
     ObligationResult {
         kind: ObligationKind::Permission,
         path: path.clone(),
         source: None,
-        verdict: permission_verdict(tree, state, path, access, &mut HashSet::new()),
+        verdict,
+    }
+}
+
+// follow the same referent paths as permission_verdict, retaining evidence only.
+fn permission_context(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    access: AccessKind,
+    visited: &mut HashSet<LoanId>,
+    loans: &mut HashMap<LoanId, bool>,
+    unknown_references: &mut HashSet<PlacePath>,
+) {
+    if let Some(index) = path
+        .projections
+        .iter()
+        .position(|projection| *projection == Projection::Deref)
+    {
+        let reference = PlacePath {
+            base: path.base,
+            projections: path.projections[..index].to_vec(),
+        };
+
+        if let ReferenceTargets::Known(targets) = state.reference_targets(&reference) {
+            if !targets.is_empty() {
+                for id in targets {
+                    if !visited.insert(id) {
+                        continue;
+                    }
+
+                    let mut origin = tree.loans()[id.0].origin.clone();
+                    origin
+                        .projections
+                        .extend_from_slice(&path.projections[index + 1..]);
+
+                    permission_context(
+                        tree,
+                        state,
+                        &origin,
+                        access,
+                        visited,
+                        loans,
+                        unknown_references,
+                    );
+                    visited.remove(&id);
+                }
+
+                return;
+            }
+        }
+    }
+
+    for (reference, targets) in &state.reference_targets {
+        if let ReferenceTargets::Unknown { mutable } = targets {
+            if state.availability(reference).may()
+                && (!matches!(access, AccessKind::Read | AccessKind::Borrow) || *mutable)
+            {
+                unknown_references.insert(reference.clone());
+            }
+        }
+    }
+
+    for loan in tree.loans() {
+        let activity = state.loan_activity(loan.id);
+        if activity.may()
+            && (!matches!(access, AccessKind::Read | AccessKind::Borrow) || loan.mutable)
+            && loan_overlap(tree, state, path, &loan.origin, &mut HashSet::new())
+                != PlaceOverlap::DefinitelyNot
+        {
+            loans.insert(loan.id, !activity.must());
+        }
+    }
+}
+
+fn describe_move_permission(
+    verdict: &mut Verdict,
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    destination: Option<PlacePath>,
+    callee: Option<String>,
+) {
+    if let Verdict::RuntimePermission {
+        action,
+        loans,
+        unknown_references,
+    } = verdict
+    {
+        if unknown_references.is_empty() {
+            let specific =
+                runtime_move_borrow_context(tree, state, path, destination.clone(), callee.clone());
+
+            if matches!(&specific, Verdict::RuntimeMoveWhileBorrowed { loans: specific_loans, .. } if specific_loans.len() == loans.len())
+            {
+                *verdict = specific;
+                return;
+            }
+        }
+
+        let target = if let Some(callee) = callee {
+            format!(" into '{callee}'")
+        } else if let Some(destination) = destination {
+            format!(" to '{}'", oir::format_source_path(tree, &destination))
+        } else {
+            String::new()
+        };
+
+        *action = format!(
+            "moving from '{}'{target}",
+            oir::format_source_path(tree, path)
+        );
     }
 }
 
@@ -2052,6 +2196,7 @@ fn annotate_runtime_checks(
                     | Verdict::RuntimeMoveWhileBorrowed { .. }
                     | Verdict::RuntimeEscapingReference(_)
                     | Verdict::RuntimeUnavailable { .. }
+                    | Verdict::RuntimePermission { .. }
             ) {
                 continue;
             }
@@ -2220,7 +2365,7 @@ fn annotate_runtime_checks(
                         else {
                             return None;
                         };
-                        
+
                         let node = source_of(operation)?;
                         Some(OwnershipTransfer {
                             location: *source_locations.get(&node)?,
@@ -2282,6 +2427,68 @@ fn annotate_runtime_checks(
                         moves,
                         transfers,
                         initializations: initialization_locations,
+                    },
+                )
+            } else if let Verdict::RuntimePermission {
+                action,
+                loans,
+                unknown_references,
+            } = &obligation.verdict
+            {
+                let mut borrows: Vec<_> = loans
+                    .iter()
+                    .map(|(id, conditional)| {
+                        let loan = &tree.loans()[id.0];
+                        crate::utils::diagnostics::RuntimePermissionBorrow {
+                            name: oir::format_source_path(tree, &loan.origin),
+                            mutable: loan.mutable,
+                            conditional: *conditional,
+                            borrow: operations
+                                .iter()
+                                .find(|operation| operation.id == loan.created_at)
+                                .and_then(|operation| source_locations.get(&operation.source))
+                                .copied(),
+                            end: borrow_end_location(
+                                loan.lifetime.hi,
+                                source_locations,
+                                scope_ends,
+                                function_end,
+                            ),
+                        }
+                    })
+                    .collect();
+                
+                borrows.sort_by_key(|borrow| {
+                    (
+                        borrow.borrow.map(|location| location.lo),
+                        borrow.name.clone(),
+                    )
+                });
+
+                let mut references: Vec<_> = unknown_references
+                    .iter()
+                    .map(|reference| {
+                        let location = match tree.place(reference.base).lifetime.lo.node {
+                            NodeOrEos::Node(node) => source_locations.get(&node).copied(),
+                            NodeOrEos::EndOfScope => None,
+                        };
+                        (oir::format_source_path(tree, reference), location)
+                    })
+                    .collect();
+
+                references.sort_by_key(|reference| reference.0.clone());
+
+                let reason = if !borrows.is_empty() {
+                    "may conflict with an active borrow"
+                } else {
+                    "cannot be proven safe because reference targets are unknown"
+                };
+
+                (
+                    format!("{action} {reason}"),
+                    WarningKind::PossiblyConflictingAccess {
+                        borrows,
+                        references,
                     },
                 )
             } else {

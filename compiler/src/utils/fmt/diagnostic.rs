@@ -121,23 +121,39 @@ impl Diagnostic {
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
-            DiagnosticKind::Warning(WarningKind::PossiblyConflictingAccess { borrows, references }) => {
+            DiagnosticKind::Warning(WarningKind::PossiblyConflictingAccess {
+                borrows,
+                references,
+            }) => {
                 let mut labels = Vec::new();
                 for borrow in borrows {
                     if let Some(location) = borrow.borrow {
                         let qualifier = if borrow.mutable { "mutably " } else { "" };
                         let verb = if borrow.conditional { "may be" } else { "is" };
-                        labels.push((location.hi, Label::new((path.clone(), location.lo..location.hi))
-                            .with_message(format!("'{}' {verb} {qualifier}borrowed here", borrow.name))
-                            .with_color(Color::Fixed(71))));
+                        labels.push((
+                            location.hi,
+                            Label::new((path.clone(), location.lo..location.hi))
+                                .with_message(format!(
+                                    "'{}' {verb} {qualifier}borrowed here",
+                                    borrow.name
+                                ))
+                                .with_color(Color::Fixed(71)),
+                        ));
                     }
 
                     if let Some(location) = borrow.end {
-                        let message = if borrow.conditional { "if created, the borrow remains active until here" }
-                            else { "the borrow remains active until here" };
-                            
-                        labels.push((location.hi, Label::new((path.clone(), location.lo..location.hi))
-                            .with_message(message).with_color(Color::Fixed(71))));
+                        let message = if borrow.conditional {
+                            "if created, the borrow remains active until here"
+                        } else {
+                            "the borrow remains active until here"
+                        };
+
+                        labels.push((
+                            location.hi,
+                            Label::new((path.clone(), location.lo..location.hi))
+                                .with_message(message)
+                                .with_color(Color::Fixed(71)),
+                        ));
                     }
                 }
 
@@ -149,11 +165,20 @@ impl Diagnostic {
                     }
                 }
 
-                labels.push((self.loc.hi, Label::new((path, self.loc.lo..self.loc.hi))
-                    .with_message(&self.msg).with_color(Color::Fixed(3))));
+                labels.push((
+                    self.loc.hi,
+                    Label::new((path, self.loc.lo..self.loc.hi))
+                        .with_message(&self.msg)
+                        .with_color(Color::Fixed(3)),
+                ));
 
                 labels.sort_by_key(|(end, _)| *end);
-                report.with_labels(labels.into_iter().enumerate().map(|(order, (_, label))| label.with_order(order as i32)))
+                report.with_labels(
+                    labels
+                        .into_iter()
+                        .enumerate()
+                        .map(|(order, (_, label))| label.with_order(order as i32)),
+                )
             }
 
             DiagnosticKind::Warning(WarningKind::PossiblyEscapingReference { borrows }) => {
