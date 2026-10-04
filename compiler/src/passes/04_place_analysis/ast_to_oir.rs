@@ -337,10 +337,12 @@ pub fn expression_to_oir(
             Operator::Subscript(subscript) => {
                 let mut v = indexed_place_to_oir(operand, ptb, ctx, parent_scope);
                 v.extend(index_to_oir(operand, subscript, ptb, ctx, parent_scope));
+                
                 let from = expr_to_place(operand, ctx, ptb).map(|mut path| {
                     path.projections.push(index_projection(subscript));
                     path
                 });
+
                 v.push(ptb.operation(source, Operation::Read { from }));
                 v
             }
@@ -351,6 +353,7 @@ pub fn expression_to_oir(
                 let from = dereferenced_place(operand, ctx, ptb);
                 let mut facts = indexed_place_to_oir(operand, ptb, ctx, parent_scope);
                 facts.push(ptb.operation(operand.node_id, Operation::Read { from }));
+
                 facts
             }
             _ => expression_to_oir(&operand.node, operand.node_id, ptb, ctx, parent_scope),
@@ -376,6 +379,7 @@ pub fn expression_to_oir(
             let type_is_primitive = ctx.type_of[&right.node_id].0 <= FLOAT_TY_ID;
             let type_is_reference =
                 matches!(ctx.types[ctx.type_of[&right.node_id].0], Ty::Reference{..});
+                
             if is_assignment {
                 v.extend(indexed_place_to_oir(left, ptb, ctx, parent_scope));
                 let to = expr_to_place(left, ctx, ptb);
@@ -858,7 +862,7 @@ fn call_to_oir(
                         if from.is_some() {
                             primitives.extend(indexed_place_to_oir(arg, ptb, ctx, parent_scope));
                         }
-                        
+
                         if from.is_none() {
                             primitives.extend(expression_to_oir(
                                 &arg.node,

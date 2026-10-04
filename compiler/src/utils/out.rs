@@ -22,17 +22,17 @@ pub fn configuration(ctx: &Context) {
         return;
     }
 
-    let data = serde_json::to_string_pretty(&ctx.configuration).unwrap();
+    let data = toml::to_string_pretty(&ctx.configuration).unwrap();
     if let Location::File = location.configuration {
         let project_root = ctx.modules[ctx.root_module.0].source_path.parent().unwrap();
         let project_outd = project_root.join("out/");
-        let filename = project_outd.join("configuration.json");
+        let filename = project_outd.join("configuration.toml");
         fs::create_dir_all(filename.clone().parent().unwrap()).unwrap();
 
         let mut file = File::create(filename).unwrap();
         file.write_all(format!("{}", data).as_bytes()).unwrap();
     } else {
-        println!("configurations: {data}");
+        print!("{data}");
     }
 }
 
