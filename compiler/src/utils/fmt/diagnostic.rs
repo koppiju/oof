@@ -2,7 +2,7 @@ use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, ObligationError, ResolverError, TypeError, HBCRuntimeInstrumentationInfoKind,
 };
 use ariadne::Fmt;
-use ariadne::{Color, ColorGenerator, Label, Report, ReportKind, Source};
+use ariadne::{Color, ColorGenerator, Label, Report, ReportKind};
 use std::fmt;
 use std::fs;
 
@@ -59,8 +59,25 @@ impl fmt::Display for Diagnostic {
         let final_report = report.finish();
         let mut bytes = Vec::new();
 
+        let mut sources = vec![(path.clone(), source)];
+        if let DiagnosticKind::Error(ErrorKind::TypeError(
+            TypeError::ImmutableVariableReassignment {
+                initializations, ..
+            },
+        )) = &self.kind
+        {
+            for site in initializations {
+                let site_path = site.mod_path.to_string_lossy().into_owned();
+                if !sources.iter().any(|(path, _)| path == &site_path) {
+                    sources.push((
+                        site_path,
+                        fs::read_to_string(&site.mod_path).unwrap_or_default(),
+                    ));
+                }
+            }
+        }
         final_report
-            .write((path, Source::from(source)), &mut bytes)
+            .write(ariadne::sources(sources), &mut bytes)
             .map_err(|_| fmt::Error)?;
 
         let rendered = str::from_utf8(&bytes).map_err(|_| fmt::Error)?;
@@ -71,6 +88,9 @@ impl fmt::Display for Diagnostic {
 impl Diagnostic {
     fn no_root_msg(&self) -> bool {
         match &self.kind {
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::ImmutableVariableReassignment { .. },
+            )) => true,
             DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::MoveWhilePossiblyBorrowed { .. } | HBCRuntimeInstrumentationInfoKind::PossiblyEscapingReference { .. }
                 | HBCRuntimeInstrumentationInfoKind::PossiblyUnavailableValue { .. }
                 | HBCRuntimeInstrumentationInfoKind::PossiblyConflictingAccess { .. }
@@ -124,6 +144,57 @@ impl Diagnostic {
         let mut colors = ColorGenerator::new();
 
         match &self.kind {
+            DiagnosticKind::Error(ErrorKind::TypeError(
+                TypeError::ImmutableVariableReassignment {
+                    name,
+                    initializations,
+                },
+            )) => {
+                let mut labels = Vec::new();
+                for site in initializations {
+                    let verb = if site.definite {
+                        "has already"
+                    } else {
+                        "may have"
+                    };
+                    
+                    let previous_iteration = if site.mod_path == self.mod_path
+                        && site.location.lo == self.loc.lo
+                        && site.location.hi == self.loc.hi
+                    {
+                        " on a previous loop iteration"
+                    } else {
+                        ""
+                    };
+
+                    let site_path = site.mod_path.to_string_lossy().into_owned();
+                    labels.push((
+                        site_path.clone(),
+                        site.location.hi,
+                        Label::new((site_path, site.location.lo..site.location.hi))
+                            .with_message(format!(
+                                "'{name}' {verb} been initialized here{previous_iteration}"
+                            ))
+                            .with_color(Color::Fixed(71)),
+                    ));
+                }
+
+                labels.push((
+                    path.clone(),
+                    self.loc.hi,
+                    Label::new((path, self.loc.lo..self.loc.hi))
+                        .with_message(&self.msg)
+                        .with_color(Color::Fixed(3)),
+                ));
+
+                labels.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+                report.with_labels(
+                    labels
+                        .into_iter()
+                        .enumerate()
+                        .map(|(order, (_, _, label))| label.with_order(order as i32)),
+                )
+            }
             DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::BoundsCheck {
                 array,
                 length,

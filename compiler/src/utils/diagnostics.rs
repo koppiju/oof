@@ -1,6 +1,7 @@
 use crate::datastructures::ir::ast::Location;
 use serde::Serialize;
 use std::path::PathBuf;
+use crate::passes::type_checker::initialization::VariableInitialization;
 
 #[derive(Debug, Clone, Serialize)]
 pub enum ParserError {
@@ -49,6 +50,10 @@ pub enum TypeError {
     InvalidMemberAccess((String, Location), (String, Location)),
     InvalidReturnValue,
     CanOnlyAssignToMutableVariable,
+    ImmutableVariableReassignment {
+        name: String,
+        initializations: Vec<VariableInitialization>,
+    },
     InvalidNewExpression,
 }
 

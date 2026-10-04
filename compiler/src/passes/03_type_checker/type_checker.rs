@@ -12,6 +12,7 @@ use crate::datastructures::context;
 use ariadne::Color;
 use core::panic;
 use std::iter;
+pub mod initialization;
 mod type_conversions;
 
 pub fn check(ctx: &mut Context) {
@@ -135,6 +136,7 @@ fn check_global_variable(ctx: &mut Context, module_id: ModuleId, v: &Located<Var
 
     if let Some(val) = &v.node.value {
         type_of(ctx, val, root_scope);
+        initialization::check(ctx, val, module_id);
     }
 
     // global variables can only be initialized with constant expressions
@@ -170,7 +172,10 @@ fn check_global_function(ctx: &mut Context, module_id: ModuleId, f: &Located<Fun
 
     // evaluate body
     let _body_eval: TypeId = if f.node.body.is_some() {
-        type_of(ctx, &f.node.body.clone().unwrap(), ScopeId(0))
+        let body = f.node.body.as_ref().unwrap();
+        let ty = type_of(ctx, body, ScopeId(0));
+        initialization::check(ctx, body, module_id);
+        ty
     } else {
         TypeId(resolver::VOID_TY_ID)
     };
@@ -860,7 +865,7 @@ fn type_of_binary(
                 panic!("lhs of assignment must be a symbol");
             };
 
-            let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }) =
+            let SymbolKindState::Declared(SymbolKind::Variable { .. }) =
                 ctx.symbols[symbol.0].symbol_kind
             else {
                 ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
@@ -876,19 +881,6 @@ fn type_of_binary(
 
                 return err_ty;
             };
-
-            if !is_mut {
-                ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
-                    .diagnostics
-                    .push(Diagnostic {
-                        msg: String::from("can not assign to immutable variable"),
-                        loc: operator.location.clone(),
-                        mod_path: mod_path.clone(),
-                        kind: DiagnosticKind::Error(ErrorKind::TypeError(
-                            TypeError::CanOnlyAssignToMutableVariable,
-                        )),
-                    });
-            }
 
             // TODO lhs must be lvalue
 
