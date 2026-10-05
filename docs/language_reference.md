@@ -32,13 +32,11 @@
         1. [implicit conversions](#721-implicit-conversions)
         2. [explicit conversions](#722-explicit-conversions)
     3. [type semantics](#73-type-semantics)  
-        1. [linear, affine, unrestricted]()
-        2. [object lifecycle](#83-object-lifecycle)
-            1. [lifetime](#7313-object-lifetime)
-            2. [lifecycle functions]()
-                1. [`__init__`](#7311-object-construction-__init__)
-                2. [`__clone__`](#7312-object-duplication-__clone__)
-                3. [`__drop__`](#7314-object-destruction-__drop__)
+        1. [lifetime](#7313-object-lifetime)
+        2. [lifecycle functions]()
+            1. [`__init__`](#7311-object-construction-__init__)
+            2. [`__clone__`](#7312-object-duplication-__clone__)
+            3. [`__drop__`](#7314-object-destruction-__drop__)
 
 <br>
 
@@ -80,7 +78,7 @@ symbol_path = id, { "::", id };
 
 **Semantics**
 
-The `use` statement resolves a source file and optionally a specific symbol within that file.  
+The `use` item resolves a source file and optionally a specific symbol within that file.  
 It performs a dual binding into the current scope:
 
 1. The last segment of the `module_path` (or the provided alias) is bound to the resolved module.  
@@ -201,6 +199,8 @@ local_variable = ["mut"], datatype, identifier, "=", expression, ";";
     => no shadowing!
 - local variables are immutable by default.   
     the [`mut`](#72-mut) modifier permits reassignment and in-place mutation.
+    A local declared without an initializer may be initialized once later, including an immutable local.
+    That write is allowed only when the variable has not been initialized on any incoming control-flow path.
 - the assigned expression must either match the variables type,   
     or must be [implicitly convertable](#621-implicit-conversions) to the variables type.
 - a variables type must never be void.
@@ -502,113 +502,9 @@ The semantics of a value depend on it's type.
 and [composite types](#712-composite-types).  
 - any value of super type [class](#33-class) is considered to be affine.
 
-## 7.3.1 linear, affine, unrestricted
+## 7.3.1 object lifecycle
 
-This chapter explains when a type is linear, affine, unrestricted and what that means in mini-oof.
-
-- A type is considered unrestricted / normal if it's content can memcopied without further considerations.  
-    This is true for primitive types such as { `bool`, `char`, `int`, `float` }
-
-    ```c++
-    int main()
-    {
-        int x = 3;
-        int y = x; // simple memcpy
-
-        // x, & y simply go out of scope 
-        // -> they don't have/require a destructor
-        return 0;
-    }
-    ```
-
-- A type is considered affine, if it requires a destructor.  
-    However for affine types the destructor is invoked implicitly when the object goes out of scope.  
-    
-    ```c++
-    struct Point(int x, int y)
-
-    pub void __drop__(Point p) 
-    {
-        x, y := p;
-        // x & y are values of unrestricted types that simply go out of scope
-        // -> they don't have/require a destructor
-    }
-
-    int main()
-    {
-        Point p = Point(1,2);
-
-        // p's destructor __drop__ is invoked implicitly
-        return 0;
-    }
-    ```
-
-- A type is considered linear, if it requires a destructor.  
-    However for linear types the destructor must be invoke explicitly.  
-    Linear types can have multiple destructors (e.g. join & cancel).
-    
-    *thread.moof*
-    ```c++
-    class Thread(int tid)
-
-    // a private destructor can only be invoked
-    // from functions within this module. 
-    void __drop__(Thread t) 
-    {
-        tid := t
-    }
-
-    pub void join(Thread t) 
-    {
-        ...
-        // implicitly invokes __drop__
-    }
-
-    pub void cancel(Thread t) 
-    {
-        ...
-        // implicitly invokes __drop__
-    }
-
-    Thread make(..) {
-        ..
-    }
-    ```
-
-    *main.moof* v0: error
-    ```c++
-    use src.thread::Thread;
-
-    int main()
-    {
-        Thread t = thread::make(..);
-
-        // compiler error -> the `Thread` destructor is private
-        // i.e. may only be invoked by methods of the thread module.
-        // this forces us to call thread::cancel(t) or thread::join(t)
-        return 0;
-    }
-    ```
-
-    *main.moof* v1: success
-    ```c++
-    use src.thread::Thread;
-
-    int main()
-    {
-        Thread t = thread::make(..);
-
-        // we move thread into join,
-        // t is allowed to go out of scope implicitly in join
-        // since join is defined within Threads defining module.
-        thread::join(t);
-        return 0;
-    }
-    ```
-
-## 7.3.2 object lifecycle
-
-- ### 7.3.2.1 object lifetime
+- ### 7.3.1.1 object lifetime
 
     An objects lifetime corresponds exactly to its [lexical scope](https://en.wikipedia.org/wiki/Scope_(computer_programming)).  
     I.e. its lifetime starts on declaration and its lifetime ends at the end of the scope it's defined in, e.g.:
@@ -626,9 +522,9 @@ This chapter explains when a type is linear, affine, unrestricted and what that 
 
     ```
 
-- ### 7.3.2.2 lifecycle functions
+- ### 7.3.1.2 lifecycle functions
 
-    - ### 7.3.2.2.1 object construction `__init__`
+    - ### 7.3.1.2.1 object construction `__init__`
         
         The mini-oof compiler synthesizes an initializer for each defined type automatically.  
         The initializer is to be called as the types constructor, e.g. 
@@ -695,11 +591,11 @@ This chapter explains when a type is linear, affine, unrestricted and what that 
         Also note that the `__init__` function is usually called `__init__<SymbolId>`,   
         where `<SymbolId>` is replaced with the symbol-id of the type the initializer corresponds to.
 
-    - ### 7.3.2.2.2 object duplication `__clone__`
+    - ### 7.3.1.2.2 object duplication `__clone__`
 
         **TODO**
 
-    - ### 7.3.2.2.3 object destruction `__drop__`
+    - ### 7.3.1.2.3 object destruction `__drop__`
 
         - Destructors are restricted to affine types, and can only be defined in their defining module:
 
