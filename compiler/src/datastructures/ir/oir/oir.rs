@@ -1,4 +1,4 @@
-use crate::datastructures::context::{SymbolId, TypeId};
+use crate::datastructures::context::{ScopeId, SymbolId, TypeId};
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::oir::place_tree::{
     place::{PlacePath, Projection},
@@ -134,6 +134,9 @@ pub enum RuntimeCheckKind {
 
 #[derive(Debug, Clone)]
 pub enum Operation {
+    EndScope {
+        scope: ScopeId,
+    },
     BoundsCheck {
         array: PlacePath,
         index: NodeId,

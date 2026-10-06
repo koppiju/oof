@@ -155,6 +155,7 @@ impl FunctionOir {
 
     fn format_operation(&self, operation: &Operation) -> String {
         match operation {
+            Operation::EndScope { scope } => format!("end scope#{}", scope.0),
             Operation::BoundsCheck { array, index, length, .. } => {
                 format!("bounds check {} at {:?}, length {length}", format_path(&self.place_tree, array), index)
             }

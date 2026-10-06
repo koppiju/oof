@@ -367,6 +367,33 @@ impl AnalysisState {
         false
     }
 
+    fn end_scope(&mut self, tree: &PlaceTree, scope: ScopeId) {
+        let locals: HashSet<_> = self
+            .availability
+            .keys()
+            .filter(|path| {
+                let end = tree.place(path.base).lifetime.hi;
+                end.scope == scope
+                    && matches!(end.node, NodeOrEos::EndOfScope)
+                    && !tree.is_external(path.base)
+            })
+            .map(|path| path.base)
+            .collect();
+
+        for base in locals {
+            self.invalidate(
+                &PlacePath { base, projections: vec![] },
+                UnavailableCause::Dropped,
+            );
+        }
+
+        for loan in tree.loans() {
+            if !self.has_live_reference_to(loan.id) {
+                self.set_loan_activity(loan.id, Fact::DEFINITELY_FALSE);
+            }
+        }
+    }
+
     pub fn join(&self, other: &AnalysisState) -> AnalysisState {
         let mut joined = AnalysisState::new();
 
@@ -1001,10 +1028,6 @@ fn borrow_end_location(
 ) -> Option<Location> {
     match end.node {
         NodeOrEos::Node(node) => source_locations.get(&node).copied(),
-        // TODO: carry blocks scopes:
-        // oir currently assigns module scope to function-local places
-        // until it carries block scopes, recorded place lifetimes end with the function
-        // scopes end..
         NodeOrEos::EndOfScope => scope_ends.get(&end.scope).copied().or(function_end),
     }
 }
@@ -1017,6 +1040,7 @@ pub fn apply_operation(
     let mut results = Vec::new();
 
     match &located.operation {
+        Operation::EndScope { scope } => state.end_scope(tree, *scope),
         Operation::BoundsCheck {
             array,
             index,
@@ -1627,12 +1651,12 @@ fn place_availability(
                     return Fact::MAYBE;
                 }
 
-                let mut origin = tree.loans()[id.0].origin.clone();
-                origin
-                    .projections
-                    .extend_from_slice(&path.projections[index + 1..]);
+                let fact = loan_target_paths(tree, state, id, &path.projections[index + 1..])
+                    .iter()
+                    .map(|origin| place_availability(tree, state, origin, visited))
+                    .reduce(Fact::join)
+                    .unwrap_or(Fact::MAYBE);
 
-                let fact = place_availability(tree, state, &origin, visited);
                 visited.remove(&id);
                 fact
             })
@@ -1708,6 +1732,27 @@ fn borrowed_owners(state: &AnalysisState, path: &PlacePath) -> HashSet<PlacePath
     }
 
     HashSet::from([path.clone()])
+}
+
+fn loan_target_paths(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    loan: LoanId,
+    projections: &[Projection],
+) -> Vec<PlacePath> {
+    let owners = state
+        .loan_owners
+        .get(&loan)
+        .cloned()
+        .unwrap_or_else(|| HashSet::from([tree.loans()[loan.0].origin.clone()]));
+
+    owners
+        .into_iter()
+        .map(|mut owner| {
+            owner.projections.extend_from_slice(projections);
+            owner
+        })
+        .collect()
 }
 
 fn reference_outlives_function(state: &AnalysisState, path: &PlacePath) -> Fact {
@@ -1802,12 +1847,10 @@ fn place_unavailable_causes(
                         continue;
                     }
                     
-                    let mut origin = tree.loans()[id.0].origin.clone();
-                    origin
-                        .projections
-                        .extend_from_slice(&path.projections[index + 1..]);
+                    for origin in loan_target_paths(tree, state, id, &path.projections[index + 1..]) {
+                        causes.extend(place_unavailable_causes(tree, state, &origin, visited));
+                    }
 
-                    causes.extend(place_unavailable_causes(tree, state, &origin, visited));
                     visited.remove(&id);
                 }
 
@@ -1846,12 +1889,10 @@ fn place_is_partially_moved(
                         return false;
                     }
 
-                    let mut origin = tree.loans()[id.0].origin.clone();
-                    origin
-                        .projections
-                        .extend_from_slice(&path.projections[index + 1..]);
+                    let partial = loan_target_paths(tree, state, id, &path.projections[index + 1..])
+                        .iter()
+                        .all(|origin| place_is_partially_moved(tree, state, origin, visited));
                     
-                    let partial = place_is_partially_moved(tree, state, &origin, visited);
                     visited.remove(&id);
                     
                     partial

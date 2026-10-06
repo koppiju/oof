@@ -63,9 +63,15 @@ pub fn fn_to_oir(
     let return_type = signature.return_type;
     let parameter_types = signature.parameters.clone();
     let mut parameter_places = Vec::with_capacity(fn_def.parameters.len());
+    let function_scope = fn_def
+        .body
+        .as_ref()
+        .and_then(|body| ctx.scope_map.get(&body.node_id))
+        .and_then(|scope| ctx.scopes[scope.0].parent)
+        .unwrap_or(root_scope);
 
     for param in &fn_def.parameters {
-        let (internal, external) = ptb.declare_parameter(&param.node, root_scope, ctx);
+        let (internal, external) = ptb.declare_parameter(&param.node, function_scope, ctx);
         
         // bodyless declarations have no resolved parameter bindings.
         if let Some(symbol) = ctx.name_resolution_data.declared_symbol_of.get(&param.node_id) {
@@ -88,7 +94,7 @@ pub fn fn_to_oir(
     let return_place = if return_type.0 == VOID_TY_ID {
         None
     } else {
-        Some(ptb.declare_return_place(return_type, root_scope, ctx))
+        Some(ptb.declare_return_place(return_type, function_scope, ctx))
     };
 
     if let Some(body) = &fn_def.body {
@@ -97,7 +103,7 @@ pub fn fn_to_oir(
             return_place.clone(),
             &mut ptb,
             ctx,
-            root_scope,
+            function_scope,
         ));
     }
 
@@ -156,9 +162,10 @@ fn function_body_to_oir(
         return primitives;
     }
 
+    let block_scope = ctx.scope_map[&body.node_id];
     let mut primitives = preceding
         .iter()
-        .flat_map(|expr| expression_to_oir(&expr.node, expr.node_id, ptb, ctx, parent_scope))
+        .flat_map(|expr| expression_to_oir(&expr.node, expr.node_id, ptb, ctx, block_scope))
         .collect::<Vec<_>>();
 
     if let Some(return_place) = return_place {
@@ -167,7 +174,7 @@ fn function_body_to_oir(
             return_place,
             ptb,
             ctx,
-            parent_scope,
+            block_scope,
         ));
     } else {
         primitives.extend(expression_to_oir(
@@ -175,7 +182,7 @@ fn function_body_to_oir(
             last.node_id,
             ptb,
             ctx,
-            parent_scope,
+            block_scope,
         ));
     }
 
@@ -315,10 +322,9 @@ pub fn expression_to_oir(
             init_elem,
             n_elements,
         } => expression_to_oir(&init_elem.node, init_elem.node_id, ptb, ctx, parent_scope),
-        Expression::Block(exprs, last_terminated) => {
+        Expression::Block(exprs, _) => {
             let mut cfps = vec![];
-
-            // FIXME pass block scope instead parent_scope!
+            let block_scope = ctx.scope_map[&source];
 
             for elem in exprs {
                 cfps.extend(expression_to_oir(
@@ -326,10 +332,11 @@ pub fn expression_to_oir(
                     elem.node_id,
                     ptb,
                     ctx,
-                    parent_scope,
+                    block_scope,
                 ));
             }
 
+            cfps.push(ptb.operation(source, Operation::EndScope { scope: block_scope }));
             cfps
         }
         Expression::Unary { operator, operand } => match &operator.node {
@@ -654,10 +661,11 @@ fn return_expression_to_oir(
                 return vec![];
             };
 
+            let block_scope = ctx.scope_map[&value.node_id];
             let mut primitives = preceding
                 .iter()
                 .flat_map(|expr| {
-                    expression_to_oir(&expr.node, expr.node_id, ptb, ctx, parent_scope)
+                    expression_to_oir(&expr.node, expr.node_id, ptb, ctx, block_scope)
                 })
                 .collect::<Vec<_>>();
 
@@ -666,9 +674,14 @@ fn return_expression_to_oir(
                 return_place,
                 ptb,
                 ctx,
-                parent_scope,
+                block_scope,
             ));
 
+            primitives.push(ptb.operation(
+                value.node_id,
+                Operation::EndScope { scope: block_scope },
+            ));
+            
             primitives
         }
         Expression::Conditional {
