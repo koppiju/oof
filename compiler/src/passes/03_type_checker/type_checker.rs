@@ -767,6 +767,28 @@ fn operand_types(
     }
 }
 
+fn is_mutable_place(ctx: &Context, expr: &LocatedExpression) -> bool {
+    match &*expr.node {
+        Expression::Unary { operator, operand } => match &operator.node {
+            Operator::MemberAccess(_) => is_mutable_place(ctx, operand),
+            Operator::Deref => matches!(
+                ctx.types[ctx.type_of[&operand.node_id].0],
+                Ty::Reference { is_mut: true, .. }
+                    | Ty::Pointer { is_mut: true, .. }
+                    | Ty::RawPointer { is_mut: true, .. }
+            ),
+            _ => false,
+        },
+        _ => match ctx.name_resolution_data.node_bindings.get(&expr.node_id) {
+            Some(Binding::Symbol(symbol)) => matches!(
+                ctx.symbols[symbol.0].symbol_kind,
+                SymbolKindState::Declared(SymbolKind::Variable { is_mut: true, .. })
+            ),
+            _ => false,
+        },
+    }
+}
+
 fn type_of_binary(
     ctx: &mut Context,
     expr: &LocatedExpression,
@@ -858,18 +880,12 @@ fn type_of_binary(
                 return err_ty;
             };
 
-            // a dereference denotes storage rather than a named symbol
-            // its pointee mutability is independent of the reference slot's mutability
+            // dereferences use pointee mutability rather than the reference slot's mutability!s
             let assignable = match &*l_operand.node {
-                Expression::Unary { operator, operand }
-                    if matches!(operator.node, Operator::Deref) =>
+                Expression::Unary { operator, .. }
+                    if matches!(operator.node, Operator::Deref | Operator::MemberAccess(_)) =>
                 {
-                    matches!(
-                        ctx.types[ctx.type_of[&operand.node_id].0],
-                        Ty::Reference { is_mut: true, .. }
-                            | Ty::Pointer { is_mut: true, .. }
-                            | Ty::RawPointer { is_mut: true, .. }
-                    )
+                    is_mutable_place(ctx, l_operand)
                 }
                 _ => match ctx.name_resolution_data.node_bindings.get(&l_operand.node_id) {
                     Some(Binding::Symbol(symbol)) => matches!(
@@ -884,7 +900,9 @@ fn type_of_binary(
                 ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                     .diagnostics
                     .push(Diagnostic {
-                        msg: String::from("can only assign to variables or mutable pointees"),
+                        msg: String::from(
+                            "can only assign to variables, mutable fields or mutable pointees",
+                        ),
                         loc: operator.location.clone(),
                         mod_path: mod_path.clone(),
                         kind: DiagnosticKind::Error(ErrorKind::TypeError(
