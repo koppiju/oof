@@ -571,8 +571,19 @@ pub struct ControlFlowAnalysis {
 pub enum AccessKind {
     Read,
     Write,
+    Move,
     Borrow,
     BorrowMut,
+}
+
+impl AccessKind {
+    fn allowed_through_reference(self, mutable: bool) -> bool {
+        match self {
+            Self::Read | Self::Borrow => true,
+            Self::Write | Self::BorrowMut => mutable,
+            Self::Move => false,
+        }
+    }
 }
 
 pub fn check(ctx: &mut Context) {
@@ -919,6 +930,7 @@ pub fn check(ctx: &mut Context) {
                             let action = match access {
                                 AccessKind::Read => "read",
                                 AccessKind::Write => "write",
+                                AccessKind::Move => "move",
                                 AccessKind::Borrow => "borrow",
                                 AccessKind::BorrowMut => "borrow mutably",
                             };
@@ -1133,7 +1145,7 @@ pub fn apply_operation(
 
             if let Some(from) = from {
                 results.push(availability_obligation(tree, state, from));
-                let mut permission = permission_obligation(tree, state, from, AccessKind::Write);
+                let mut permission = permission_obligation(tree, state, from, AccessKind::Move);
 
                 if let Verdict::BorrowConflict { loan, .. } = permission.verdict {
                     permission.verdict = Verdict::MoveWhileBorrowed {
@@ -1504,7 +1516,7 @@ fn apply_call(
             CallArgument::Move(Some(from)) => {
                 obligations.push(availability_obligation(tree, state, from));
 
-                let mut permission = permission_obligation(tree, state, from, AccessKind::Write);
+                let mut permission = permission_obligation(tree, state, from, AccessKind::Move);
                 if let Verdict::BorrowConflict { loan, .. } = permission.verdict {
                     permission.verdict = Verdict::MoveWhileBorrowed {
                         loan,
@@ -1966,6 +1978,7 @@ fn permission_obligation(
         let action = match access {
             AccessKind::Read => "reading",
             AccessKind::Write => "writing to",
+            AccessKind::Move => "moving from",
             AccessKind::Borrow => "borrowing",
             AccessKind::BorrowMut => "mutably borrowing",
         };
@@ -2047,6 +2060,7 @@ fn permission_context(
     for loan in tree.loans() {
         let activity = state.loan_activity(loan.id);
         if activity.may()
+            && !(visited.contains(&loan.id) && access.allowed_through_reference(loan.mutable))
             && (!matches!(access, AccessKind::Read | AccessKind::Borrow) || loan.mutable)
             && loan_overlap(tree, state, path, &loan.origin, &mut HashSet::new())
                 != PlaceOverlap::DefinitelyNot
@@ -2211,7 +2225,9 @@ fn permission_verdict(
 
     for loan in tree.loans() {
         let activity = state.loan_activity(loan.id);
-        if !activity.may() {
+        if !activity.may()
+            || (visited.contains(&loan.id) && access.allowed_through_reference(loan.mutable))
+        {
             continue;
         }
 
