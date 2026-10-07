@@ -79,7 +79,7 @@ symbol_path = id, { "::", id };
 **Semantics**
 
 The `use` item resolves a source file and optionally a specific symbol within that file.  
-It performs a dual binding into the current scope:
+It (possibly) performs a dual binding into the current scope:
 
 1. The last segment of the `module_path` (or the provided alias) is bound to the resolved module.  
 This allows access to all public items of that module using the `module::item` syntax.
