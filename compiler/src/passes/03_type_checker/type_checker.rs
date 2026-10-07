@@ -858,20 +858,33 @@ fn type_of_binary(
                 return err_ty;
             };
 
-            // can only assign to mutable variables
-            let binding = ctx.name_resolution_data.node_bindings[&l_operand.node_id].clone();
-            let Binding::Symbol(symbol) = binding else {
-                // TODO: should be a diagnostic
-                panic!("lhs of assignment must be a symbol");
+            // a dereference denotes storage rather than a named symbol
+            // its pointee mutability is independent of the reference slot's mutability
+            let assignable = match &*l_operand.node {
+                Expression::Unary { operator, operand }
+                    if matches!(operator.node, Operator::Deref) =>
+                {
+                    matches!(
+                        ctx.types[ctx.type_of[&operand.node_id].0],
+                        Ty::Reference { is_mut: true, .. }
+                            | Ty::Pointer { is_mut: true, .. }
+                            | Ty::RawPointer { is_mut: true, .. }
+                    )
+                }
+                _ => match ctx.name_resolution_data.node_bindings.get(&l_operand.node_id) {
+                    Some(Binding::Symbol(symbol)) => matches!(
+                        ctx.symbols[symbol.0].symbol_kind,
+                        SymbolKindState::Declared(SymbolKind::Variable { .. })
+                    ),
+                    _ => false,
+                },
             };
 
-            let SymbolKindState::Declared(SymbolKind::Variable { .. }) =
-                ctx.symbols[symbol.0].symbol_kind
-            else {
+            if !assignable {
                 ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                     .diagnostics
                     .push(Diagnostic {
-                        msg: String::from("can only assign to variables"),
+                        msg: String::from("can only assign to variables or mutable pointees"),
                         loc: operator.location.clone(),
                         mod_path: mod_path.clone(),
                         kind: DiagnosticKind::Error(ErrorKind::TypeError(
@@ -881,8 +894,6 @@ fn type_of_binary(
 
                 return err_ty;
             };
-
-            // TODO lhs must be lvalue
 
             if l_op_ty.0 == r_op_ty.0 {
                 l_op_ty

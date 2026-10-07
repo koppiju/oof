@@ -85,7 +85,10 @@ pub fn fn_to_oir(
                 Operation::Borrow {
                     from: Some(external),
                     to: Some(internal),
-                    is_mut: false,
+                    is_mut: matches!(
+                        ctx.types[ctx.type_of[&param.node.dtype.node_id].0],
+                        Ty::Reference { is_mut: true, .. }
+                    ),
                 },
             ));
         }
