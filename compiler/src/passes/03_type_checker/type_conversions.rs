@@ -1,8 +1,18 @@
 use crate::datastructures::context::{Context, Ty, TypeId};
 use crate::passes::resolver::{BOOL_TY_ID, CHAR_TY_ID, FLOAT_TY_ID, INT_TY_ID};
 
+pub fn can_weaken_pointer_mutability(ctx: &Context, from: TypeId, to: TypeId) -> bool {
+    matches!(
+        (&ctx.types[from.0], &ctx.types[to.0]),
+        (
+            Ty::Pointer { base: from_base, is_mut: true },
+            Ty::Pointer { base: to_base, is_mut: false },
+        ) if from_base == to_base
+    )
+}
+
 pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> bool {
-    if from == to {
+    if from == to || can_weaken_pointer_mutability(ctx, from, to) {
         return true;
     }
 
@@ -39,12 +49,12 @@ pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> boo
                 false
             }
         }
-        Ty::Pointer{base: from_base, is_mut: _} => {
+        Ty::Pointer{base: from_base, is_mut: from_mut} => {
             // ptr -> ref
-            if let Ty::Reference{base: to_base, is_mut: _} = to_ty {
+            if let Ty::Reference{base: to_base, is_mut: to_mut} = to_ty {
                 let base_from_id = ctx.get_type(*from_base.clone());
                 let base_to_id = ctx.get_type(*to_base.clone());
-                base_from_id == base_to_id
+                base_from_id == base_to_id && (!to_mut || *from_mut)
             } else {
                 false
             }

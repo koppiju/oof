@@ -473,7 +473,13 @@ fn type_of_unary(
             let mut wrong_argument_types: Vec<(Location, String, String)> = Vec::new();
             for arg_i in 0..arguments.len() {
                 let arg_ty = type_of(ctx, &arguments[arg_i], parent_scope);
-                if arg_ty != fn_sig.parameters[arg_i] {
+                if arg_ty != fn_sig.parameters[arg_i]
+                    && !type_conversions::can_weaken_pointer_mutability(
+                        ctx,
+                        arg_ty,
+                        fn_sig.parameters[arg_i],
+                    )
+                {
                     wrong_argument_types.push((
                         arguments[arg_i].location.clone(),
                         ctx.types[arg_ty.0].fmt(ctx),
@@ -663,7 +669,7 @@ fn type_of_unary(
             let ref_ty = Ty::Reference{ base, is_mut: true };
             ctx.get_or_alloc_type(ref_ty)
         }
-        Operator::RawPointerType | Operator::OptionalType => {
+        Operator::MutablePointerType | Operator::RawPointerType | Operator::OptionalType => {
             panic!("invalid operator within unary expressions!");
         }
         Operator::UnaryMinus => match &ctx.types[operand_ty.0] {
@@ -723,7 +729,7 @@ fn type_of_unary(
             }
 
             let t = ctx.types[operand_ty.0].clone();
-            ctx.get_or_alloc_type(Ty::Pointer{ base: Box::new(t), is_mut: false })
+            ctx.get_or_alloc_type(Ty::Pointer{ base: Box::new(t), is_mut: true })
         },
         _ => {
             panic!("not an unary operator!")
@@ -913,7 +919,9 @@ fn type_of_binary(
                 return err_ty;
             };
 
-            if l_op_ty.0 == r_op_ty.0 {
+            if l_op_ty == r_op_ty
+                || type_conversions::can_weaken_pointer_mutability(ctx, r_op_ty, l_op_ty)
+            {
                 l_op_ty
             } else {
                 err_ty
@@ -1186,7 +1194,9 @@ fn type_of_return(
             panic!("must be a function signature!");
         };
 
-        if f.return_type != value_ty {
+        if f.return_type != value_ty
+            && !type_conversions::can_weaken_pointer_mutability(ctx, value_ty, f.return_type)
+        {
             let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                 .source_path
                 .clone();

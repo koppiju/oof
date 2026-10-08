@@ -133,6 +133,7 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                         is_mut: true
                     },
                 },
+                Operator::MutablePointerType => CompositeDatatype::Pointer{ base: expr_to_type(operand), is_mut: true },
                 Operator::RawPointerType => CompositeDatatype::RawPointer{ base: expr_to_type(operand), is_mut: false },
                 Operator::OptionalType => CompositeDatatype::Option(expr_to_type(operand)),
                 _ => unreachable!("invalid unary operator '{:#?}' in type expression", operator.node),

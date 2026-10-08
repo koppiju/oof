@@ -218,6 +218,7 @@ pub enum Operator {
     Deref,
     AddressOf,
     MutableBorrow,
+    MutablePointerType,
     RawPointerType,
     OptionalType,
     UnaryMinus,

@@ -683,6 +683,7 @@ PrefixOperator: LocatedOperator = {
 #[inline]
 TypePrefixOperator: LocatedOperator = {
     <lo:@L> "*" <hi:@R> => Located::new(lo, hi, Operator::Deref),
+    <lo:@L> "*mut" <hi:@R> => Located::new(lo, hi, Operator::MutablePointerType),
     <lo:@L> "&" <hi:@R> => Located::new(lo, hi, Operator::AddressOf),
     <lo:@L> "&mut" <hi:@R> => Located::new(lo, hi, Operator::MutableBorrow),
     <lo:@L> "#" <hi:@R> => Located::new(lo, hi, Operator::RawPointerType),
