@@ -70,15 +70,16 @@ fn summarize_return_from_oir(
     }
 
     // values which are not references are owned by the caller
-    if !matches!(types[return_type.0], Ty::Reference{..}) {
+    let Ty::Reference { is_mut, .. } = &types[return_type.0] else {
         return FunctionSummary {
             return_provenance: Some(ReturnProvenance::Owned),
         };
-    }
+    };
 
+    let is_mut = *is_mut;
     let Some(return_place) = return_place else {
         return FunctionSummary {
-            return_provenance: Some(ReturnProvenance::UnknownBorrow { is_mut: false }),
+            return_provenance: Some(ReturnProvenance::UnknownBorrow { is_mut }),
         };
     };
 
@@ -127,11 +128,11 @@ fn summarize_return_from_oir(
     }
 
     let return_provenance = if has_unknown_origin || possible_origins.is_empty() {
-        ReturnProvenance::UnknownBorrow { is_mut: false }
+        ReturnProvenance::UnknownBorrow { is_mut }
     } else {
         ReturnProvenance::Borrowed {
             possible_origins,
-            is_mut: false,
+            is_mut,
         }
     };
 

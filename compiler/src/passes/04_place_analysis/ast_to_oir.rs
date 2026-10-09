@@ -448,7 +448,10 @@ pub fn expression_to_oir(
                         Operation::Borrow {
                             from,
                             to,
-                            is_mut: matches!(&*right.node, Expression::Unary { operator, .. } if matches!(operator.node, Operator::MutableBorrow)),
+                            is_mut: matches!(
+                                ctx.types[ctx.type_of[&right.node_id].0],
+                                Ty::Reference { is_mut: true, .. }
+                            ),
                         },
                     ));
                 } else if type_is_reference {
@@ -534,7 +537,10 @@ pub fn expression_to_oir(
                         Operation::Borrow {
                             from: expr_place,
                             to: Some(var_place),
-                            is_mut: matches!(&*val.node, Expression::Unary { operator, .. } if matches!(operator.node, Operator::MutableBorrow)),
+                            is_mut: matches!(
+                                ctx.types[ctx.type_of[&val.node_id].0],
+                                Ty::Reference { is_mut: true, .. }
+                            ),
                         },
                     ));
                 } else if matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Primitive(_)) {
@@ -775,7 +781,10 @@ fn return_value_to_oir(
             Operation::Borrow {
                 from: expr_to_place(value, ctx, ptb),
                 to: Some(return_place),
-                is_mut: false,
+                is_mut: matches!(
+                    ctx.types[ctx.type_of[&value.node_id].0],
+                    Ty::Reference { is_mut: true, .. }
+                ),
             },
         ));
 
@@ -847,7 +856,10 @@ fn call_to_oir(
                 arguments.push(CallArgument::Borrow {
                     from: expr_to_place(arg, ctx, ptb)
                         .expect("indexed argument must originate from a place"),
-                    is_mut: false,
+                    is_mut: matches!(
+                        ctx.types[ctx.type_of[&arg.node_id].0],
+                        Ty::Reference { is_mut: true, .. }
+                    ),
                 });
 
                 continue;

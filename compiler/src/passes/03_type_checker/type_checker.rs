@@ -548,10 +548,11 @@ fn type_of_unary(
                     });
             }
 
-            let base_ty = match &ctx.types[operand_ty.0] {
-                Ty::Array( base_ty, _ ) => *base_ty.clone(),
-                Ty::Vector{ base, is_mut: _ } => *base.clone(),
-                Ty::Slice{ base, is_mut: _ } => *base.clone(),
+            let (base_ty, is_mut) = match &ctx.types[operand_ty.0] {
+                Ty::Array(base, _) => (*base.clone(), is_mutable_place(ctx, operand)),
+                Ty::Vector { base, is_mut } | Ty::Slice { base, is_mut } => {
+                    (*base.clone(), *is_mut)
+                }
                 _ => {
                     let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                         .source_path
@@ -579,7 +580,10 @@ fn type_of_unary(
                 }
             };  
 
-            ctx.get_or_alloc_type(Ty::Reference{ base: Box::new(base_ty), is_mut: false })
+            ctx.get_or_alloc_type(Ty::Reference {
+                base: Box::new(base_ty),
+                is_mut,
+            })
         }
         Operator::MemberAccess(id) => {
             let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
