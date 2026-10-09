@@ -1,4 +1,4 @@
-use crate::datastructures::context::{Binding, Context};
+use crate::datastructures::context::{Binding, Context, Ty};
 use crate::datastructures::ir::ast::{Expression, Literal, LocatedExpression, Operator};
 use crate::datastructures::ir::oir::place_tree::place::{Index, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTreeBuilder;
@@ -45,9 +45,7 @@ pub fn expr_to_place(
             let base = expr_to_place(&operand, ctx, ptb);
             match &operator.node {
                 Operator::Subscript(args) => {
-                    let mut base_place_path = base.expect("base is a place [type error otherwise]");
-                    base_place_path.projections.push(index_projection(args));
-                    Some(base_place_path)
+                    indexed_place(operand, args, ctx, ptb)
                 }
                 Operator::MemberAccess(id) => {
                     let mut base_place_path = base.expect("base is a place [type error otherwise]");
@@ -116,6 +114,21 @@ pub fn expr_to_place(
     }
 
     place_path
+}
+
+pub fn indexed_place(
+    operand: &LocatedExpression,
+    index: &LocatedExpression,
+    ctx: &mut Context,
+    ptb: &PlaceTreeBuilder,
+) -> Option<PlacePath> {
+    let mut path = expr_to_place(operand, ctx, ptb)?;
+    if matches!(ctx.types[ctx.type_of[&operand.node_id].0], Ty::Slice { .. }) {
+        path.projections.push(Projection::Deref);
+    }
+    
+    path.projections.push(index_projection(index));
+    Some(path)
 }
 
 pub fn index_projection(index: &LocatedExpression) -> Projection {

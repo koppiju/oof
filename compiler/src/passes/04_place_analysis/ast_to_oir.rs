@@ -1,5 +1,5 @@
 use crate::datastructures::context::{
-    Binding, Context, ModuleState, ScopeId, SymbolKind, SymbolKindState, Ty,
+    Binding, Context, ModuleState, ScopeId, SymbolKind, SymbolKindState, Ty, TypeId,
 };
 use crate::datastructures::ir::ast::{
     Expression, FunctionDefinition, Item, Literal, LocatedExpression, Operator,
@@ -11,7 +11,7 @@ use crate::datastructures::ir::oir::{
 use crate::datastructures::ir::oir::place_tree::place::{PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTreeBuilder;
 use crate::passes::place_analysis::expr_to_place::{
-    dereferenced_place, expr_to_place, index_projection,
+    dereferenced_place, expr_to_place, indexed_place,
 };
 use crate::passes::resolver::{FLOAT_TY_ID, VOID_TY_ID};
 
@@ -280,6 +280,60 @@ fn index_to_oir(
     facts
 }
 
+fn implicit_borrow_to_oir(
+    value: &LocatedExpression,
+    destination: PlacePath,
+    destination_type: TypeId,
+    ptb: &mut PlaceTreeBuilder,
+    ctx: &mut Context,
+    parent_scope: ScopeId,
+) -> Option<Vec<ControlFlowPrimitive>> {
+    let source_type = ctx.type_of[&value.node_id];
+    let (dereference, is_mut) = match (
+        &ctx.types[source_type.0],
+        &ctx.types[destination_type.0],
+    ) {
+        (Ty::Pointer { .. }, Ty::Reference { is_mut, .. }) => (true, *is_mut),
+        (Ty::Array(..) | Ty::Vector { .. }, Ty::Slice { is_mut, .. }) => (false, *is_mut),
+        _ => return None,
+    };
+
+    let owns_temporary = match &*value.node {
+        Expression::Unary { operator, .. } => {
+            matches!(operator.node, Operator::Call(_) | Operator::New)
+        }
+        Expression::List(_) | Expression::ListInitializer { .. } => true,
+        _ => false,
+    };
+
+    let (mut facts, source_place) = if owns_temporary {
+        let temporary = ptb.declare_call_result(source_type, parent_scope, ctx);
+        let facts = return_expression_to_oir(value, temporary.clone(), ptb, ctx, parent_scope);
+        (facts, Some(temporary))
+    } else {
+        let facts = expression_to_oir(&value.node, value.node_id, ptb, ctx, parent_scope);
+        (facts, expr_to_place(value, ctx, ptb))
+    };
+
+    let from = source_place.map(|mut place| {
+        if dereference {
+            place.projections.push(Projection::Deref);
+        }
+        place
+    });
+
+    facts.push(ptb.operation(
+        value.node_id,
+        Operation::Borrow {
+            from,
+            to: Some(destination),
+            is_mut,
+        },
+    ));
+    
+    Some(facts)
+}
+
 pub fn expression_to_oir(
     expr: &Expression,
     source: crate::datastructures::ir::ast::NodeId,
@@ -348,10 +402,7 @@ pub fn expression_to_oir(
                 let mut v = indexed_place_to_oir(operand, ptb, ctx, parent_scope);
                 v.extend(index_to_oir(operand, subscript, ptb, ctx, parent_scope));
                 
-                let from = expr_to_place(operand, ctx, ptb).map(|mut path| {
-                    path.projections.push(index_projection(subscript));
-                    path
-                });
+                let from = indexed_place(operand, subscript, ctx, ptb);
 
                 v.push(ptb.operation(source, Operation::Read { from }));
                 v
@@ -480,6 +531,18 @@ pub fn expression_to_oir(
             ptb.bind_symbol(symbol, var_place.base);
 
             if let Some(val) = &v.value {
+                if let Some(borrow) = implicit_borrow_to_oir(
+                    val,
+                    var_place.clone(),
+                    ctx.type_of[&v.dtype.node_id],
+                    ptb,
+                    ctx,
+                    parent_scope,
+                ) {
+                    stmts.extend(borrow);
+                    return stmts;
+                }
+
                 if matches!(&*val.node, Expression::Unary { operator, .. }
                     if matches!(operator.node, Operator::New))
                     && matches!(ctx.types[ctx.type_of[&val.node_id].0], Ty::Pointer{..})

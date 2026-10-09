@@ -1105,6 +1105,11 @@ pub fn apply_operation(
             }
         }
         Operation::Move { from, to } => {
+            let targets = from
+                .as_ref()
+                .map(|from| state.reference_targets(from))
+                .unwrap_or_else(ReferenceTargets::none);
+            
             // capture subplace facts before invalidating the source or replacing the destinatin
             // this includes pointees and partially mved fields
             let mut transferred = Vec::new();
@@ -1169,8 +1174,8 @@ pub fn apply_operation(
             }
             if let Some(to) = to {
                 results.push(permission_obligation(tree, state, to, AccessKind::Write));
-                state.remove_reference_targets(to);
                 state.initialize(to.clone(), located.id);
+                state.replace_reference_targets(to.clone(), targets);
 
                 // insert the snapshot together so a parent can not erase a child's fact
                 state.availability.extend(transferred);
