@@ -683,6 +683,17 @@ fn type_of_unary(
             ctx.get_or_alloc_type(ref_ty)
         }
         Operator::MutableBorrow => {
+            if !is_mutable_place(ctx, operand) {
+                let module = &mut ctx.modules[ctx.scopes[parent_scope.0].owning_module.0];
+                module.diagnostics.push(Diagnostic {
+                    msg: String::from("cannot mutably borrow an immutable place or a temporary value"),
+                    loc: operand.location,
+                    mod_path: module.source_path.clone(),
+                    kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                        TypeError::CanOnlyMutablyBorrowMutablePlace,
+                    )),
+                });
+            }
             let base: Box<Ty> = Box::new(ctx.types[operand_ty.0].clone());
             let ref_ty = Ty::Reference{ base, is_mut: true };
             ctx.get_or_alloc_type(ref_ty)

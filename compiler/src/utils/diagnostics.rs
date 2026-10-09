@@ -50,6 +50,7 @@ pub enum TypeError {
     InvalidMemberAccess((String, Location), (String, Location)),
     InvalidReturnValue,
     CanOnlyAssignToMutableVariable,
+    CanOnlyMutablyBorrowMutablePlace,
     ImmutableVariableReassignment {
         name: String,
         initializations: Vec<VariableInitialization>,
