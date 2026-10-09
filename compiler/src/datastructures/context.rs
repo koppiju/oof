@@ -107,6 +107,7 @@ pub struct Context {
     pub types: Vec<Ty>,
     pub type_ids: HashMap<Ty, TypeId>,
     pub type_of: HashMap<NodeId, TypeId>,
+    pub autoderef_operands: HashMap<NodeId, LocatedExpression>,
 
     pub place_path_of: HashMap<NodeId, PlacePath>,
 }
@@ -130,6 +131,7 @@ impl Context {
             types: Vec::new(),
             type_ids: HashMap::new(),
             type_of: HashMap::new(),
+            autoderef_operands: HashMap::new(),
             place_path_of: HashMap::new(),
         };
 

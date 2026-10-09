@@ -12,6 +12,7 @@ use crate::datastructures::context;
 use ariadne::Color;
 use core::panic;
 use std::iter;
+mod autoderef;
 pub mod initialization;
 mod type_conversions;
 
@@ -26,10 +27,14 @@ pub fn check(ctx: &mut Context) {
             ModuleState::Erroneous => continue,
         }
 
-        if let ModuleState::Parsed(module_ast) = ctx.modules[module_index].state.clone() {
+        if let ModuleState::Parsed(mut module_ast) = ctx.modules[module_index].state.clone() {
             for item in &module_ast.items {
                 check_item(ctx, item, ModuleId(module_index));
             }
+            
+            // desugar autoderefs
+            autoderef::apply(&mut module_ast, &mut ctx.autoderef_operands);
+            ctx.modules[module_index].state = ModuleState::Parsed(module_ast);
         }
     }
 }
@@ -409,6 +414,19 @@ fn type_of_unary(
         return err_ty;
     }
 
+    let resolved_operand = if matches!(
+        operator.node,
+        Operator::MemberAccess(_) | Operator::Subscript(_)
+    ) {
+        Some(autoderef::resolve_operand(ctx, expr, operand, operand_ty))
+    } else {
+        None
+    };
+
+    let (operand, operand_ty) = resolved_operand
+        .as_ref()
+        .map_or((operand, operand_ty), |(operand, ty)| (operand, *ty));
+
     let mut note: String = String::new();
     let ty: TypeId = match &operator.node {
         Operator::Call(arguments) => {
@@ -776,7 +794,10 @@ fn operand_types(
 fn is_mutable_place(ctx: &Context, expr: &LocatedExpression) -> bool {
     match &*expr.node {
         Expression::Unary { operator, operand } => match &operator.node {
-            Operator::MemberAccess(_) => is_mutable_place(ctx, operand),
+            Operator::MemberAccess(_) => is_mutable_place(
+                ctx,
+                ctx.autoderef_operands.get(&expr.node_id).unwrap_or(operand),
+            ),
             Operator::Deref => matches!(
                 ctx.types[ctx.type_of[&operand.node_id].0],
                 Ty::Reference { is_mut: true, .. }
