@@ -1039,7 +1039,7 @@ fn type_of_local_variable(
     if let Some(val) = &v.value {
         let value_ty = type_of(ctx, val, parent_scope);
 
-        if value_ty != ty && !type_conversions::is_implicitly_convertable(ctx, value_ty, ty) {
+        if value_ty != ty && !type_conversions::is_implicitly_convertable_from(ctx, val, ty) {
             let expected_ty = ctx.types[ty.0].fmt(ctx);
             let actual_ty = ctx.types[value_ty.0].fmt(ctx);
             ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
