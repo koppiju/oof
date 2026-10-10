@@ -949,7 +949,7 @@ fn type_of_binary(
                     .diagnostics
                     .push(Diagnostic {
                         msg: String::from(
-                            "can only assign to variables, mutable fields or mutable pointees",
+                            "can only assign to mutable variables, mutable fields or mutable pointees",
                         ),
                         loc: operator.location.clone(),
                         mod_path: mod_path.clone(),
