@@ -16,9 +16,11 @@ use crate::datastructures::ir::ast::{
  *    8:     return 0;
  *    9: }
  * 
- *  for line 6, the ast (in parsed form) contains `p.x` even if interpreted as `(*p).x`.
+ *  for line 6, the ast (in parsed form) contains `p.x` even if interpreted as `(*p).x`
+ *  during type checking (through `resolve_operand`).
  *  however further passes require `(*p).x` for the ast to be correct 
- *      & correctly translate into further irs.
+ *      & correctly translate into further irs. 
+ *  this translation happens through `apply` directly after type checking.
  *  
  *  - `resolve_operand` auto derefs during type checking
  *  - `apply` performs the according ast transformations directly after type checking
