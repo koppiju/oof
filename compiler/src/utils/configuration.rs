@@ -33,11 +33,6 @@ pub enum Verbosity {
 #[serde(deny_unknown_fields)]
 #[command(name = "mini-oof", version, about = "mini-oof compiler")]
 pub struct Configuration {
-    /// Load the compiler configuration from this TOML file instead of CLI settings.
-    #[arg(short = 'c', long, value_name = "FILE")]
-    #[serde(skip)]
-    pub configuration: Option<PathBuf>,
-
     ///
     /// Controls the compilers root source file.
     /// The compiler will scan that file for use of symbols from external modules
@@ -117,6 +112,11 @@ pub struct Configuration {
     ///
     #[arg(short, long, value_name = "out", value_enum, default_value = None, verbatim_doc_comment)]
     pub out: Option<PathBuf>,
+
+    /// Load the compiler configuration from this TOML file instead of CLI settings.
+    #[arg(short = 'c', long, value_name = "FILE")]
+    #[serde(skip)]
+    pub configuration: Option<PathBuf>,
 }
 
 fn default_mode() -> Mode {
