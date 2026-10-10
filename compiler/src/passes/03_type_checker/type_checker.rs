@@ -489,6 +489,7 @@ fn type_of_unary(
             }
 
             let mut wrong_argument_types: Vec<(Location, String, String)> = Vec::new();
+            let is_initializer = ctx.is_initializer(operand);
             for arg_i in 0..arguments.len() {
                 let arg_ty = type_of(ctx, &arguments[arg_i], parent_scope);
                 if arg_ty != fn_sig.parameters[arg_i]
@@ -497,6 +498,11 @@ fn type_of_unary(
                         arg_ty,
                         fn_sig.parameters[arg_i],
                     )
+                    // constructors need borrow provenance in the stored reference field.
+                    && (is_initializer
+                        || !type_conversions::can_borrow_pointer_as_reference(
+                            ctx, arg_ty, fn_sig.parameters[arg_i],
+                        ))
                 {
                     wrong_argument_types.push((
                         arguments[arg_i].location.clone(),
@@ -957,6 +963,7 @@ fn type_of_binary(
 
             if l_op_ty == r_op_ty
                 || type_conversions::can_weaken_pointer_mutability(ctx, r_op_ty, l_op_ty)
+                || type_conversions::can_borrow_pointer_as_reference(ctx, r_op_ty, l_op_ty)
             {
                 l_op_ty
             } else {

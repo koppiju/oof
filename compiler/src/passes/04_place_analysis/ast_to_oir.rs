@@ -298,21 +298,37 @@ fn implicit_borrow_to_oir(
         _ => return None,
     };
 
-    let owns_temporary = match &*value.node {
-        Expression::Unary { operator, .. } => {
-            matches!(operator.node, Operator::Call(_) | Operator::New)
-        }
-        Expression::List(_) | Expression::ListInitializer { .. } => true,
-        _ => false,
-    };
+    let (mut facts, from) =
+        implicit_borrow_source_to_oir(value, dereference, ptb, ctx, parent_scope);
+        
+    facts.push(ptb.operation(
+        value.node_id,
+        Operation::Borrow {
+            from,
+            to: Some(destination),
+            is_mut,
+        },
+    ));
 
-    let (mut facts, source_place) = if owns_temporary {
+    Some(facts)
+}
+
+fn implicit_borrow_source_to_oir(
+    value: &LocatedExpression,
+    dereference: bool,
+    ptb: &mut PlaceTreeBuilder,
+    ctx: &mut Context,
+    parent_scope: ScopeId,
+) -> (Vec<ControlFlowPrimitive>, Option<PlacePath>) {
+    let source_type = ctx.type_of[&value.node_id];
+    let source_place = expr_to_place(value, ctx, ptb);
+    let (facts, source_place) = if source_place.is_none() {
         let temporary = ptb.declare_call_result(source_type, parent_scope, ctx);
         let facts = return_expression_to_oir(value, temporary.clone(), ptb, ctx, parent_scope);
         (facts, Some(temporary))
     } else {
         let facts = expression_to_oir(&value.node, value.node_id, ptb, ctx, parent_scope);
-        (facts, expr_to_place(value, ctx, ptb))
+        (facts, source_place)
     };
 
     let from = source_place.map(|mut place| {
@@ -322,16 +338,7 @@ fn implicit_borrow_to_oir(
         place
     });
 
-    facts.push(ptb.operation(
-        value.node_id,
-        Operation::Borrow {
-            from,
-            to: Some(destination),
-            is_mut,
-        },
-    ));
-    
-    Some(facts)
+    (facts, from)
 }
 
 pub fn expression_to_oir(
@@ -446,6 +453,20 @@ pub fn expression_to_oir(
             if is_assignment {
                 v.extend(indexed_place_to_oir(left, ptb, ctx, parent_scope));
                 let to = expr_to_place(left, ctx, ptb);
+
+                if let Some(destination) = to.clone() {
+                    if let Some(borrow) = implicit_borrow_to_oir(
+                        right,
+                        destination,
+                        ctx.type_of[&left.node_id],
+                        ptb,
+                        ctx,
+                        parent_scope,
+                    ) {
+                        v.extend(borrow);
+                        return v;
+                    }
+                }
 
                 if matches!(&*right.node, Expression::Unary { operator, .. }
                     if matches!(operator.node, Operator::New))
@@ -805,6 +826,20 @@ fn return_expression_to_oir(
 
             vec![ControlFlowPrimitive::Condition { branches }]
         }
+        Expression::Unary { operator, .. }
+            if matches!(operator.node, Operator::New)
+                && matches!(ctx.types[ctx.type_of[&value.node_id].0], Ty::Pointer { .. }) =>
+        {
+            let mut facts = expression_to_oir(&value.node, value.node_id, ptb, ctx, parent_scope);
+            facts.push(ptb.operation(
+                value.node_id,
+                Operation::Allocate {
+                    to: Some(return_place),
+                },
+            ));
+
+            facts
+        }
         Expression::Unary { operator, operand } if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) => {
             let mut facts = indexed_place_to_oir(operand, ptb, ctx, parent_scope);
             facts.push(ptb.operation(
@@ -911,39 +946,59 @@ fn call_to_oir(
     };
 
     let return_type = signature.return_type;
+    let parameter_types = signature.parameters.clone();
     if is_initializer {
         primitives.extend(constructor_to_oir(args, ptb, ctx, parent_scope));
     } else {
-        for arg in args {
-            let borrow = match &*arg.node {
-                Expression::Unary { operator, .. }
-                    if matches!(operator.node, Operator::Subscript(_)) =>
-                {
-                    primitives.extend(indexed_place_to_oir(arg, ptb, ctx, parent_scope));
-                    let is_mut = matches!(
-                        ctx.types[ctx.type_of[&arg.node_id].0],
-                        Ty::Reference { is_mut: true, .. }
-                    );
+        for (arg, parameter_type) in args.iter().zip(parameter_types) {
+            let borrow = if matches!(
+                (
+                    &ctx.types[ctx.type_of[&arg.node_id].0],
+                    &ctx.types[parameter_type.0],
+                ),
+                (Ty::Pointer { .. }, Ty::Reference { .. })
+            ) {
+                let (facts, from) =
+                    implicit_borrow_source_to_oir(arg, true, ptb, ctx, parent_scope);
+                
+                primitives.extend(facts);
+                
+                let is_mut = matches!(
+                    ctx.types[parameter_type.0],
+                    Ty::Reference { is_mut: true, .. }
+                );
 
-                    Some((expr_to_place(arg, ctx, ptb), is_mut))
-                }
-                Expression::Unary { operator, operand }
-                    if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) =>
-                {
-                    primitives.extend(indexed_place_to_oir(operand, ptb, ctx, parent_scope));
+                Some((from, is_mut))
+            } else {
+                match &*arg.node {
+                    Expression::Unary { operator, .. }
+                        if matches!(operator.node, Operator::Subscript(_)) =>
+                    {
+                        primitives.extend(indexed_place_to_oir(arg, ptb, ctx, parent_scope));
+                        let is_mut = matches!(
+                            ctx.types[ctx.type_of[&arg.node_id].0],
+                            Ty::Reference { is_mut: true, .. }
+                        );
 
-                    Some((
-                        expr_to_place(operand, ctx, ptb),
-                        matches!(operator.node, Operator::MutableBorrow),
-                    ))
+                        Some((expr_to_place(arg, ctx, ptb), is_mut))
+                    }
+                    Expression::Unary { operator, operand }
+                        if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) =>
+                    {
+                        primitives.extend(indexed_place_to_oir(operand, ptb, ctx, parent_scope));
+                        Some((
+                            expr_to_place(operand, ctx, ptb),
+                            matches!(operator.node, Operator::MutableBorrow),
+                        ))
+                    }
+                    _ => None,
                 }
-                _ => None,
             };
 
             if let Some((from, is_mut)) = borrow {
                 let from = from.expect("borrow argument must originate from a place");
                 let destination = ptb.declare_call_argument(
-                    ctx.type_of[&arg.node_id],
+                    parameter_type,
                     parent_scope,
                     arg.node_id,
                     call,
