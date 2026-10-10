@@ -214,7 +214,7 @@ impl Diagnostic {
                         format!("'{array}' has no elements; no index is valid")
                     } else {
                         format!(
-                            "'{array}' has {length} elements -> valid indices are in 0 .. {}",
+                            "'{array}' has {length} elements -> valid indices are in 0 .. {} (inclusive)",
                             length - 1
                         )
                     };
