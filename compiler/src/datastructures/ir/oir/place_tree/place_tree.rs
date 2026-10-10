@@ -424,6 +424,38 @@ impl PlaceTreeBuilder {
         }
     }
 
+    pub fn declare_call_argument(
+        &mut self,
+        ty: TypeId,
+        scope: ScopeId,
+        source: NodeId,
+        call: NodeId,
+        ctx: &Context,
+    ) -> PlacePath {
+        let name = format!("$argument_{}", self.next_call_index);
+        self.next_call_index += 1;
+        PlacePath {
+            base: self.create_place(
+                name,
+                ty,
+                Lifetime {
+                    lo: PointInTime {
+                        scope,
+                        node: NodeOrEos::Node(source),
+                    },
+                    hi: PointInTime {
+                        scope,
+                        node: NodeOrEos::Node(call),
+                    },
+                },
+                true,
+                Some(PlaceId(1)),
+                ctx,
+            ),
+            projections: Vec::new(),
+        }
+    }
+
     fn synthetic_lifetime(scope: ScopeId) -> Lifetime {
         Lifetime {
             lo: PointInTime {

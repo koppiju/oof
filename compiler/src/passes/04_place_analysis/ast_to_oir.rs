@@ -2,7 +2,7 @@ use crate::datastructures::context::{
     Binding, Context, ModuleState, ScopeId, SymbolKind, SymbolKindState, Ty, TypeId,
 };
 use crate::datastructures::ir::ast::{
-    Expression, FunctionDefinition, Item, Literal, LocatedExpression, Operator,
+    Expression, FunctionDefinition, Item, Literal, LocatedExpression, NodeId, Operator,
 };
 use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
@@ -397,7 +397,9 @@ pub fn expression_to_oir(
             cfps
         }
         Expression::Unary { operator, operand } => match &operator.node {
-            Operator::Call(args) => call_to_oir(operand, args, None, ptb, ctx, parent_scope).0,
+            Operator::Call(args) => {
+                call_to_oir(source, operand, args, None, ptb, ctx, parent_scope).0
+            }
             Operator::Subscript(subscript) => {
                 let mut v = indexed_place_to_oir(operand, ptb, ctx, parent_scope);
                 v.extend(index_to_oir(operand, subscript, ptb, ctx, parent_scope));
@@ -459,7 +461,10 @@ pub fn expression_to_oir(
 
                 if let Expression::Unary { operator, operand } = &*right.node {
                     if let Operator::Call(args) = &operator.node {
-                        v.extend(call_to_oir(operand, args, to, ptb, ctx, parent_scope).0);
+                        v.extend(
+                            call_to_oir(right.node_id, operand, args, to, ptb, ctx, parent_scope).0,
+                        );
+
                         return v;
                     }
                 }
@@ -562,8 +567,11 @@ pub fn expression_to_oir(
                 if let Expression::Unary { operator, operand } = &*val.node {
                     if let Operator::Call(args) = &operator.node {
                         stmts.extend(
-                            call_to_oir(operand, args, Some(var_place), ptb, ctx, parent_scope).0,
+                            call_to_oir(
+                                val.node_id, operand, args, Some(var_place), ptb, ctx, parent_scope,
+                            ).0,
                         );
+                        
                         return stmts;
                     }
                 }
@@ -813,6 +821,7 @@ fn return_expression_to_oir(
         Expression::Unary { operator, operand } => {
             if let Operator::Call(arguments) = &operator.node {
                 call_to_oir(
+                    value.node_id,
                     operand,
                     arguments,
                     Some(return_place),
@@ -882,6 +891,7 @@ fn return_value_to_oir(
 }
 
 fn call_to_oir(
+    call: NodeId,
     callee: &LocatedExpression,
     args: &[LocatedExpression],
     destination: Option<PlacePath>,
@@ -905,46 +915,56 @@ fn call_to_oir(
         primitives.extend(constructor_to_oir(args, ptb, ctx, parent_scope));
     } else {
         for arg in args {
-            
-            if matches!(&*arg.node, Expression::Unary { operator, .. } if matches!(operator.node, Operator::Subscript(_)))
-            {
-                primitives.extend(expression_to_oir(
-                    &arg.node,
-                    arg.node_id,
-                    ptb,
-                    ctx,
-                    parent_scope,
-                ));
-
-                arguments.push(CallArgument::Borrow {
-                    from: expr_to_place(arg, ctx, ptb)
-                        .expect("indexed argument must originate from a place"),
-                    is_mut: matches!(
+            let borrow = match &*arg.node {
+                Expression::Unary { operator, .. }
+                    if matches!(operator.node, Operator::Subscript(_)) =>
+                {
+                    primitives.extend(indexed_place_to_oir(arg, ptb, ctx, parent_scope));
+                    let is_mut = matches!(
                         ctx.types[ctx.type_of[&arg.node_id].0],
                         Ty::Reference { is_mut: true, .. }
-                    ),
+                    );
+
+                    Some((expr_to_place(arg, ctx, ptb), is_mut))
+                }
+                Expression::Unary { operator, operand }
+                    if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) =>
+                {
+                    primitives.extend(indexed_place_to_oir(operand, ptb, ctx, parent_scope));
+
+                    Some((
+                        expr_to_place(operand, ctx, ptb),
+                        matches!(operator.node, Operator::MutableBorrow),
+                    ))
+                }
+                _ => None,
+            };
+
+            if let Some((from, is_mut)) = borrow {
+                let from = from.expect("borrow argument must originate from a place");
+                let destination = ptb.declare_call_argument(
+                    ctx.type_of[&arg.node_id],
+                    parent_scope,
+                    arg.node_id,
+                    call,
+                    ctx,
+                );
+
+                arguments.push(CallArgument::Borrow {
+                    from,
+                    is_mut,
+                    operation: ptb.next_operation_id(),
+                    destination,
                 });
 
                 continue;
             }
 
             let from = match &*arg.node {
-                Expression::Unary { operator, operand }
-                    if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) =>
-                {
-                    primitives.extend(indexed_place_to_oir(operand, ptb, ctx, parent_scope));
-                    arguments.push(CallArgument::Borrow {
-                        from: expr_to_place(operand, ctx, ptb)
-                            .expect("borrow argument must originate from a place"),
-                        is_mut: matches!(operator.node, Operator::MutableBorrow),
-                    });
-
-                    continue;
-                }
                 Expression::Unary { operator, operand } => {
                     if let Operator::Call(args) = &operator.node {
                         let (nested_call, nested_result) =
-                            call_to_oir(operand, args, None, ptb, ctx, parent_scope);
+                            call_to_oir(arg.node_id, operand, args, None, ptb, ctx, parent_scope);
 
                         primitives.extend(nested_call);
                         nested_result

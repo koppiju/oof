@@ -56,7 +56,12 @@ pub struct FunctionReference {
 pub enum CallArgument {
     Copy(Option<PlacePath>),
     Move(Option<PlacePath>),
-    Borrow { from: PlacePath, is_mut: bool },
+    Borrow {
+        from: PlacePath,
+        is_mut: bool,
+        operation: OperationId,
+        destination: PlacePath,
+    },
 }
 
 #[derive(Debug, Clone)]

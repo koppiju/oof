@@ -9,12 +9,13 @@ use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     LocatedOperation, Operation, OperationId, RuntimeCheck, RuntimeCheckKind,
 };
-use crate::datastructures::ir::oir::place_tree::loan::LoanId;
+use crate::datastructures::ir::oir::place_tree::loan::{Loan, LoanId};
 use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PointInTime, PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, EscapingBorrow, MoveLocation, 
-    OwnershipTransfer, ObligationError, HBCRuntimeInstrumentationInfoKind, RuntimeBorrowLocation
+    OwnershipTransfer, ObligationError, HBCRuntimeInstrumentationInfoKind, RuntimeBorrowLocation,
+    RuntimePermissionBorrow
 };
 use std::path::PathBuf;
 
@@ -922,10 +923,11 @@ pub fn check(ctx: &mut Context) {
                                     NodeOrEos::EndOfScope => None,
                                 };
 
-                            let borrow = operation_sources
-                                .get(&loan.created_at)
-                                .and_then(|node| source_locations.get(node))
-                                .copied();
+                            let borrow = borrow_start_location(
+                                loan,
+                                operation_sources.get(&loan.created_at).copied(),
+                                &source_locations,
+                            );
 
                             let action = match access {
                                 AccessKind::Read => "read",
@@ -966,10 +968,11 @@ pub fn check(ctx: &mut Context) {
                                     NodeOrEos::EndOfScope => None,
                                 };
 
-                            let borrow = operation_sources
-                                .get(&loan.created_at)
-                                .and_then(|node| source_locations.get(node))
-                                .copied();
+                            let borrow = borrow_start_location(
+                                loan,
+                                operation_sources.get(&loan.created_at).copied(),
+                                &source_locations,
+                            );
 
                             (
                                 String::from("move while borrowed"),
@@ -1030,6 +1033,18 @@ fn calls_invalid_function(
         ControlFlowPrimitive::Block { facts } => calls_invalid_function(facts, invalid),
         _ => false,
     })
+}
+
+fn borrow_start_location(
+    loan: &Loan,
+    operation_source: Option<NodeId>,
+    source_locations: &HashMap<NodeId, Location>,
+) -> Option<Location> {
+    let source = operation_source.or_else(|| match loan.lifetime.lo.node {
+        NodeOrEos::Node(node) => Some(node),
+        NodeOrEos::EndOfScope => None,
+    })?;
+    source_locations.get(&source).copied()
 }
 
 fn borrow_end_location(
@@ -1478,22 +1493,30 @@ fn collect_loans(
             }
             ControlFlowPrimitive::Call {
                 id,
-                result:
-                    Some(CallResult {
-                        place,
-                        effect:
-                            CallResultEffect::Borrowed {
-                                possible_origins,
-                                is_mut,
-                            },
-                    }),
+                arguments,
+                result,
                 ..
             } => {
-                for origin in possible_origins {
-                    borrows.push((*id, origin.clone(), place.clone(), *is_mut));
+                for argument in arguments {
+                    if let CallArgument::Borrow {
+                        from, is_mut, operation, destination,
+                    } = argument {
+                        borrows.push((*operation, from.clone(), destination.clone(), *is_mut));
+                    }
+                }
+
+                if let Some(CallResult {
+                    place,
+                    effect: CallResultEffect::Borrowed {
+                        possible_origins, is_mut,
+                    },
+                }) = result {
+                    for origin in possible_origins {
+                        borrows.push((*id, origin.clone(), place.clone(), *is_mut));
+                    }
                 }
             }
-            ControlFlowPrimitive::Call { .. } | ControlFlowPrimitive::Return { .. } => {}
+            ControlFlowPrimitive::Return { .. } => {}
         }
     }
 }
@@ -1508,6 +1531,7 @@ fn apply_call(
     callee: &str,
 ) -> Vec<ObligationResult> {
     let mut obligations = Vec::new();
+    let mut argument_loans = Vec::new();
 
     assert_eq!(arguments.len(), argument_sources.len());
     for (argument, source) in arguments.iter().zip(argument_sources) {
@@ -1543,7 +1567,9 @@ fn apply_call(
                 );
             }
             CallArgument::Copy(None) | CallArgument::Move(None) => {}
-            CallArgument::Borrow { from, is_mut } => {
+            CallArgument::Borrow {
+                from, is_mut, operation, ..
+            } => {
                 obligations.push(availability_obligation(tree, state, from));
 
                 let access = if *is_mut {
@@ -1553,11 +1579,22 @@ fn apply_call(
                 };
 
                 obligations.push(permission_obligation(tree, state, from, access));
+                let loan = tree
+                    .loan_created_at(*operation)
+                    .expect("borrowed call argument must have a loan");
+
+                state.set_loan_activity(loan.id, Fact::DEFINITELY_TRUE);
+                argument_loans.push(loan.id);
             }
         }
         for obligation in &mut obligations[first_obligation..] {
             obligation.source = Some(*source);
         }
+    }
+
+    // Argument loans are call-scoped. Returned references receive their own loans below.
+    for loan in argument_loans {
+        state.set_loan_activity(loan, Fact::DEFINITELY_FALSE);
     }
 
     let Some(result) = result else {
@@ -2361,11 +2398,13 @@ fn annotate_runtime_checks(
                     .iter()
                     .map(|id| {
                         let loan = &tree.loans()[id.0];
-                        let borrow = operations
-                            .iter()
-                            .find(|operation| operation.id == loan.created_at)
-                            .and_then(|operation| source_locations.get(&operation.source))
-                            .copied();
+                        let borrow = borrow_start_location(
+                            loan,
+                            operations.iter()
+                                .find(|operation| operation.id == loan.created_at)
+                                .map(|operation| operation.source),
+                            source_locations,
+                        );
 
                         RuntimeBorrowLocation {
                             name: oir::format_source_path(tree, &loan.origin),
@@ -2563,15 +2602,17 @@ fn annotate_runtime_checks(
                     .iter()
                     .map(|(id, conditional)| {
                         let loan = &tree.loans()[id.0];
-                        crate::utils::diagnostics::RuntimePermissionBorrow {
+                        RuntimePermissionBorrow {
                             name: oir::format_source_path(tree, &loan.origin),
                             mutable: loan.mutable,
                             conditional: *conditional,
-                            borrow: operations
-                                .iter()
-                                .find(|operation| operation.id == loan.created_at)
-                                .and_then(|operation| source_locations.get(&operation.source))
-                                .copied(),
+                            borrow: borrow_start_location(
+                                loan,
+                                operations.iter()
+                                    .find(|operation| operation.id == loan.created_at)
+                                    .map(|operation| operation.source),
+                                source_locations,
+                            ),
                             end: borrow_end_location(
                                 loan.lifetime.hi,
                                 source_locations,

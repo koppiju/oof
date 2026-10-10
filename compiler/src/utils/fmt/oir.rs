@@ -75,7 +75,7 @@ impl FunctionOir {
                         CallArgument::Move(from) => {
                             writeln!(f, "{index}: move from {}", self.format_optional_path(from))?
                         }
-                        CallArgument::Borrow { from, is_mut } => {
+                        CallArgument::Borrow { from, is_mut, .. } => {
                             let kind = if *is_mut { "mut borrow" } else { "borrow" };
                             writeln!(
                                 f,
