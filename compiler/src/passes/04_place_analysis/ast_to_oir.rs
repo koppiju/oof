@@ -341,6 +341,26 @@ fn implicit_borrow_source_to_oir(
     (facts, from)
 }
 
+fn symbol_read_to_oir(
+    source: NodeId,
+    ptb: &mut PlaceTreeBuilder,
+    ctx: &Context,
+) -> Vec<ControlFlowPrimitive> {
+    let Some(Binding::Symbol(symbol)) = ctx.name_resolution_data.node_bindings.get(&source) else {
+        panic!("expression must resolve to a variable symbol");
+    };
+    
+    vec![ptb.operation(
+        source,
+        Operation::Read {
+            from: Some(PlacePath {
+                base: ptb.lookup_symbol(*symbol).expect("variable must eval to place"),
+                projections: vec![],
+            }),
+        },
+    )]
+}
+
 pub fn expression_to_oir(
     expr: &Expression,
     source: crate::datastructures::ir::ast::NodeId,
@@ -350,22 +370,7 @@ pub fn expression_to_oir(
 ) -> Vec<ControlFlowPrimitive> {
     match expr {
         Expression::Literal(l) => vec![],
-        Expression::Identifier(_) => {
-            let Some(Binding::Symbol(symbol)) = ctx.name_resolution_data.node_bindings.get(&source) else {
-                panic!("identifier must resolve to a variable symbol");
-            };
-            
-            let place_id = ptb.lookup_symbol(*symbol);
-            vec![ptb.operation(
-                source,
-                Operation::Read {
-                    from: Some(PlacePath {
-                        base: place_id.expect("identifier must eval to place"),
-                        projections: vec![],
-                    }),
-                },
-            )]
-        }
+        Expression::Identifier(_) => symbol_read_to_oir(source, ptb, ctx),
         Expression::Unsafe(e) => expression_to_oir(&e.node, e.node_id, ptb, ctx, parent_scope),
         Expression::List(l) => {
             let mut cfps = vec![];
@@ -428,6 +433,11 @@ pub fn expression_to_oir(
             }
             _ => expression_to_oir(&operand.node, operand.node_id, ptb, ctx, parent_scope),
         },
+        Expression::Binary { operator, .. }
+            if matches!(operator.node, Operator::NamespaceResolution) =>
+        {
+            symbol_read_to_oir(source, ptb, ctx)
+        }
         Expression::Binary {
             left,
             operator,

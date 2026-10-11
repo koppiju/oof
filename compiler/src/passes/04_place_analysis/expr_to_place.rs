@@ -63,6 +63,18 @@ pub fn expr_to_place(
                 _ => None,
             }
         }
+        Expression::Binary { operator, .. }
+            if matches!(operator.node, Operator::NamespaceResolution) =>
+        {
+            let Binding::Symbol(symbol) = ctx.name_resolution_data.node_bindings.get(&expr.node_id)? else {
+                return None;
+            };
+            
+            Some(PlacePath {
+                base: ptb.lookup_symbol(*symbol)?,
+                projections: vec![],
+            })
+        }
         Expression::Binary {
             left,
             operator,

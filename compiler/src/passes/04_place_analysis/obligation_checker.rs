@@ -1291,12 +1291,18 @@ pub fn analyze_function(function: &mut FunctionOir, types: &[Ty]) -> ControlFlow
     discover_loans(function);
 
     let mut initial_state = AnalysisState::new();
-    for parameter in &function.parameter_places {
-        initial_state.set_availability(parameter.clone(), Fact::DEFINITELY_TRUE);
-        let mut ty = &types[function.place_tree.place(parameter.base).ty.0];
-        let mut pointee = parameter.clone();
+    // global initializers run before function entry
+    for place in function
+        .place_tree
+        .global_places()
+        .iter()
+        .chain(&function.parameter_places)
+    {
+        initial_state.set_availability(place.clone(), Fact::DEFINITELY_TRUE);
+        let mut ty = &types[function.place_tree.place(place.base).ty.0];
+        let mut pointee = place.clone();
 
-        // an owning-pointer argument transfers an initialized pointee to the callee
+        // owning pointers enter with initialized pointees
         while let Ty::Pointer{base: target, is_mut: _} = ty {
             pointee.projections.push(Projection::Deref);
             initial_state.set_availability(pointee.clone(), Fact::DEFINITELY_TRUE);

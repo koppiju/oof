@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::datastructures::context::{
-    Context, ScopeId, SymbolId, SymbolKind, SymbolKindState, Ty, TypeId,
+    Binding, Context, ScopeId, ScopeKind, SymbolId, SymbolKind, SymbolKindState, Ty, TypeId,
 };
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::ast::VariableDefinition;
@@ -20,6 +20,7 @@ pub struct PlaceTree {
     loans: Vec<Loan>,
     pub root: PlaceId,
     external_root: PlaceId,
+    global_places: Vec<PlacePath>,
 }
 
 impl PlaceTree {
@@ -45,6 +46,7 @@ impl PlaceTree {
             loans: Vec::new(),
             root: PlaceId(0),
             external_root: PlaceId(0),
+            global_places: Vec::new(),
         }
     }
 
@@ -68,6 +70,10 @@ impl PlaceTree {
             place = parent;
         }
         false
+    }
+
+    pub fn global_places(&self) -> &[PlacePath] {
+        &self.global_places
     }
 
     pub fn loans(&self) -> &[Loan] {
@@ -229,6 +235,7 @@ pub struct PlaceTreeBuilder {
     variable_places: HashMap<SymbolId, PlaceId>,
     pub root: PlaceId,
     external_root: PlaceId,
+    global_places: Vec<PlacePath>,
     return_place: Option<PlacePath>,
     next_call_index: usize,
     next_operation_index: usize,
@@ -241,6 +248,7 @@ impl PlaceTreeBuilder {
             variable_places: HashMap::new(),
             root: PlaceId(0),
             external_root: PlaceId(0),
+            global_places: Vec::new(),
             return_place: None,
             next_call_index: 0,
             next_operation_index: 0,
@@ -300,6 +308,7 @@ impl PlaceTreeBuilder {
             ctx,
         );
 
+        ptb.declare_globals(ctx);
         ptb
     }
 
@@ -309,6 +318,68 @@ impl PlaceTreeBuilder {
             loans: Vec::new(),
             root: self.root,
             external_root: self.external_root,
+            global_places: self.global_places,
+        }
+    }
+
+    fn declare_globals(&mut self, ctx: &Context) {
+        // globals are external to each function (aliases share their defining place)
+        let mut module_places = HashMap::new();
+        for (index, symbol) in ctx.symbols.iter().enumerate() {
+            if !matches!(ctx.scopes[symbol.owning_scope.0].kind, ScopeKind::ModuleRoot) {
+                continue;
+            }
+
+            let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }) =
+                symbol.symbol_kind
+            else {
+                continue;
+            };
+
+            let lifetime = Self::synthetic_lifetime(symbol.owning_scope);
+            let module_place = *module_places.entry(symbol.owning_module).or_insert_with(|| {
+                self.create_place(
+                    format!("module_{}", symbol.owning_module.0),
+                    TypeId(VOID_TY_ID),
+                    lifetime,
+                    false,
+                    Some(self.external_root),
+                    ctx,
+                )
+            });
+
+            let base = self.create_place(
+                symbol.name.clone(),
+                ty,
+                lifetime,
+                is_mut,
+                Some(module_place),
+                ctx,
+            );
+
+            self.bind_symbol(SymbolId(index), base);
+            self.global_places.push(PlacePath {
+                base,
+                projections: Vec::new(),
+            });
+        }
+
+        for (index, symbol) in ctx.symbols.iter().enumerate() {
+            let SymbolKindState::Declared(SymbolKind::Alias(Binding::Symbol(mut target))) =
+                symbol.symbol_kind
+            else {
+                continue;
+            };
+
+            while let SymbolKindState::Declared(SymbolKind::Alias(Binding::Symbol(next))) =
+                ctx.symbols[target.0].symbol_kind
+            {
+                target = next;
+            }
+
+            if let Some(place) = self.lookup_symbol(target) {
+                self.bind_symbol(SymbolId(index), place);
+            }
         }
     }
 
