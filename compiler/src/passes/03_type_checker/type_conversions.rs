@@ -28,6 +28,16 @@ pub fn can_borrow_pointer_as_reference(ctx: &Context, from: TypeId, to: TypeId) 
     )
 }
 
+pub fn can_weaken_reference_mutability(ctx: &Context, from: TypeId, to: TypeId) -> bool {
+    matches!(
+        (&ctx.types[from.0], &ctx.types[to.0]),
+        (
+            Ty::Reference { base: from_base, is_mut: true },
+            Ty::Reference { base: to_base, is_mut: false },
+        ) if from_base == to_base
+    )
+}
+
 pub fn is_implicitly_convertable_from(ctx: &Context, value: &LocatedExpression, to: TypeId) -> bool {
     match &*value.node {
         Expression::Unsafe(inner) => return is_implicitly_convertable_from(ctx, inner, to),
@@ -55,7 +65,10 @@ pub fn is_implicitly_convertable_from(ctx: &Context, value: &LocatedExpression, 
 }
 
 pub fn is_implicitly_convertable(ctx: &Context, from: TypeId, to: TypeId) -> bool {
-    if from == to || can_weaken_pointer_mutability(ctx, from, to) {
+    if from == to
+        || can_weaken_pointer_mutability(ctx, from, to)
+        || can_weaken_reference_mutability(ctx, from, to)
+    {
         return true;
     }
 

@@ -461,8 +461,10 @@ impl PlaceTreeBuilder {
         place
     }
 
-    pub fn return_place(&self) -> Option<PlacePath> {
-        self.return_place.clone()
+    pub fn return_place(&self) -> Option<(PlacePath, TypeId)> {
+        self.return_place
+            .as_ref()
+            .map(|place| (place.clone(), self.places[place.base.0].ty))
     }
 
     pub fn declare_call_result(

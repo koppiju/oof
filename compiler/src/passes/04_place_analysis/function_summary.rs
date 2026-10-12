@@ -285,6 +285,26 @@ fn provenance_from_borrow(
     state: &ProvenanceState,
     reference_parameters: &[(PlacePath, usize)],
 ) -> PlaceProvenance {
+    if let Some(index) = path
+        .projections
+        .iter()
+        .position(|p| *p == Projection::Deref)
+    {
+        let reference = PlacePath {
+            base: path.base,
+            projections: path.projections[..index].to_vec(),
+        };
+
+        if let Some(PlaceProvenance::Origins(origins)) = state.get(&reference) {
+            let mut origins = origins.clone();
+            for origin in &mut origins {
+                origin.projections.extend_from_slice(&path.projections[index + 1..]);
+            }
+            
+            return PlaceProvenance::Origins(origins);
+        }
+    }
+
     if let Some(origin) = origin_from_parameter_projection(path, reference_parameters) {
         return PlaceProvenance::Origins(vec![origin]);
     }

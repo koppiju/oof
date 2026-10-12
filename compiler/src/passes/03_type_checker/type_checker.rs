@@ -500,9 +500,11 @@ fn type_of_unary(
                     )
                     // constructors need borrow provenance in the stored reference field.
                     && (is_initializer
-                        || !type_conversions::can_borrow_pointer_as_reference(
+                        || (!type_conversions::can_borrow_pointer_as_reference(
                             ctx, arg_ty, fn_sig.parameters[arg_i],
-                        ))
+                        ) && !type_conversions::can_weaken_reference_mutability(
+                            ctx, arg_ty, fn_sig.parameters[arg_i],
+                        )))
                 {
                     wrong_argument_types.push((
                         arguments[arg_i].location.clone(),
@@ -963,6 +965,7 @@ fn type_of_binary(
 
             if l_op_ty == r_op_ty
                 || type_conversions::can_weaken_pointer_mutability(ctx, r_op_ty, l_op_ty)
+                || type_conversions::can_weaken_reference_mutability(ctx, r_op_ty, l_op_ty)
                 || type_conversions::can_borrow_pointer_as_reference(ctx, r_op_ty, l_op_ty)
             {
                 l_op_ty
@@ -1239,6 +1242,7 @@ fn type_of_return(
 
         if f.return_type != value_ty
             && !type_conversions::can_weaken_pointer_mutability(ctx, value_ty, f.return_type)
+            && !type_conversions::can_weaken_reference_mutability(ctx, value_ty, f.return_type)
         {
             let mod_path = ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                 .source_path

@@ -103,7 +103,7 @@ pub fn fn_to_oir(
     if let Some(body) = &fn_def.body {
         control_flow_graph.extend(function_body_to_oir(
             body,
-            return_place.clone(),
+            return_place.clone().map(|place| (place, return_type)),
             &mut ptb,
             ctx,
             function_scope,
@@ -138,7 +138,7 @@ pub fn fn_to_oir(
 
 fn function_body_to_oir(
     body: &LocatedExpression,
-    return_place: Option<PlacePath>,
+    return_place: Option<(PlacePath, TypeId)>,
     ptb: &mut PlaceTreeBuilder,
     ctx: &mut Context,
     parent_scope: ScopeId,
@@ -324,7 +324,9 @@ fn implicit_borrow_source_to_oir(
     let source_place = expr_to_place(value, ctx, ptb);
     let (facts, source_place) = if source_place.is_none() {
         let temporary = ptb.declare_call_result(source_type, parent_scope, ctx);
-        let facts = return_expression_to_oir(value, temporary.clone(), ptb, ctx, parent_scope);
+        let facts = return_expression_to_oir(
+            value, (temporary.clone(), source_type), ptb, ctx, parent_scope,
+        );
         (facts, Some(temporary))
     } else {
         let facts = expression_to_oir(&value.node, value.node_id, ptb, ctx, parent_scope);
@@ -470,12 +472,17 @@ pub fn expression_to_oir(
                         Ty::Reference { is_mut: true, .. }
                     ) && matches!(
                         ctx.types[ctx.type_of[&left.node_id].0],
-                        Ty::Reference { is_mut: true, .. }
+                        Ty::Reference { .. }
                     )
                     {
                         v.extend(return_expression_to_oir(
-                            right, destination, ptb, ctx, parent_scope,
+                            right,
+                            (destination, ctx.type_of[&left.node_id]),
+                            ptb,
+                            ctx,
+                            parent_scope,
                         ));
+
                         return v;
                     }
 
@@ -507,7 +514,15 @@ pub fn expression_to_oir(
                 if let Expression::Unary { operator, operand } = &*right.node {
                     if let Operator::Call(args) = &operator.node {
                         v.extend(
-                            call_to_oir(right.node_id, operand, args, to, ptb, ctx, parent_scope).0,
+                            call_to_oir(
+                                right.node_id,
+                                operand,
+                                args,
+                                to.map(|place| (place, ctx.type_of[&left.node_id])),
+                                ptb,
+                                ctx,
+                                parent_scope,
+                            ).0,
                         );
 
                         return v;
@@ -586,12 +601,17 @@ pub fn expression_to_oir(
                     Ty::Reference { is_mut: true, .. }
                 ) && matches!(
                     ctx.types[ctx.type_of[&v.dtype.node_id].0],
-                    Ty::Reference { is_mut: true, .. }
+                    Ty::Reference { .. }
                 )
                 {
                     stmts.extend(return_expression_to_oir(
-                        val, var_place, ptb, ctx, parent_scope,
+                        val,
+                        (var_place, ctx.type_of[&v.dtype.node_id]),
+                        ptb,
+                        ctx,
+                        parent_scope,
                     ));
+
                     return stmts;
                 }
 
@@ -627,7 +647,13 @@ pub fn expression_to_oir(
                     if let Operator::Call(args) = &operator.node {
                         stmts.extend(
                             call_to_oir(
-                                val.node_id, operand, args, Some(var_place), ptb, ctx, parent_scope,
+                                val.node_id,
+                                operand,
+                                args,
+                                Some((var_place, ctx.type_of[&v.dtype.node_id])),
+                                ptb,
+                                ctx,
+                                parent_scope,
                             ).0,
                         );
                         
@@ -786,14 +812,16 @@ pub fn expression_to_oir(
 
 fn return_expression_to_oir(
     value: &LocatedExpression,
-    return_place: PlacePath,
+    (return_place, destination_type): (PlacePath, TypeId),
     ptb: &mut PlaceTreeBuilder,
     ctx: &mut Context,
     parent_scope: ScopeId,
 ) -> Vec<ControlFlowPrimitive> {
     match &*value.node {
         Expression::Unsafe(inner) => {
-            return_expression_to_oir(inner, return_place, ptb, ctx, parent_scope)
+            return_expression_to_oir(
+                inner, (return_place, destination_type), ptb, ctx, parent_scope,
+            )
         }
         Expression::Block(expressions, last_terminated) if !last_terminated => {
             let Some((last, preceding)) = expressions.split_last() else {
@@ -810,7 +838,7 @@ fn return_expression_to_oir(
 
             primitives.extend(return_expression_to_oir(
                 last,
-                return_place,
+                (return_place, destination_type),
                 ptb,
                 ctx,
                 block_scope,
@@ -839,7 +867,7 @@ fn return_expression_to_oir(
                     );
                     facts.extend(return_expression_to_oir(
                         &branch.node.expression,
-                        return_place.clone(),
+                        (return_place.clone(), destination_type),
                         ptb,
                         ctx,
                         parent_scope,
@@ -852,7 +880,7 @@ fn return_expression_to_oir(
                 branches.push(ControlFlowPrimitive::Block {
                     facts: return_expression_to_oir(
                         else_branch,
-                        return_place,
+                        (return_place, destination_type),
                         ptb,
                         ctx,
                         parent_scope,
@@ -885,7 +913,10 @@ fn return_expression_to_oir(
                 Operation::Borrow {
                     from: expr_to_place(operand, ctx, ptb),
                     to: Some(return_place),
-                    is_mut: matches!(operator.node, Operator::MutableBorrow),
+                    is_mut: matches!(
+                        ctx.types[destination_type.0],
+                        Ty::Reference { is_mut: true, .. }
+                    ),
                 },
             ));
 
@@ -897,23 +928,25 @@ fn return_expression_to_oir(
                     value.node_id,
                     operand,
                     arguments,
-                    Some(return_place),
+                    Some((return_place, destination_type)),
                     ptb,
                     ctx,
                     parent_scope,
                 )
                 .0
             } else {
-                return_value_to_oir(value, return_place, ptb, ctx, parent_scope)
+                return_value_to_oir(
+                    value, (return_place, destination_type), ptb, ctx, parent_scope,
+                )
             }
         }
-        _ => return_value_to_oir(value, return_place, ptb, ctx, parent_scope),
+        _ => return_value_to_oir(value, (return_place, destination_type), ptb, ctx, parent_scope),
     }
 }
 
 fn return_value_to_oir(
     value: &LocatedExpression,
-    return_place: PlacePath,
+    (return_place, destination_type): (PlacePath, TypeId),
     ptb: &mut PlaceTreeBuilder,
     ctx: &mut Context,
     parent_scope: ScopeId,
@@ -927,7 +960,7 @@ fn return_value_to_oir(
                 from: expr_to_place(value, ctx, ptb),
                 to: Some(return_place),
                 is_mut: matches!(
-                    ctx.types[ctx.type_of[&value.node_id].0],
+                    ctx.types[destination_type.0],
                     Ty::Reference { is_mut: true, .. }
                 ),
             },
@@ -958,7 +991,10 @@ fn return_value_to_oir(
                     path
                 }),
                 to: Some(return_place),
-                is_mut: true,
+                is_mut: matches!(
+                    ctx.types[destination_type.0],
+                    Ty::Reference { is_mut: true, .. }
+                ),
             }
         } else {
             Operation::Copy {
@@ -1006,7 +1042,7 @@ fn call_to_oir(
     call: NodeId,
     callee: &LocatedExpression,
     args: &[LocatedExpression],
-    destination: Option<PlacePath>,
+    destination: Option<(PlacePath, TypeId)>,
     ptb: &mut PlaceTreeBuilder,
     ctx: &mut Context,
     parent_scope: ScopeId,
@@ -1071,6 +1107,21 @@ fn call_to_oir(
                         expression_to_oir(&arg.node, arg.node_id, ptb, ctx, scope),
                         Some(place),
                     )
+                } else if temporary_reference
+                    && matches!(
+                        ctx.types[parameter_type.0],
+                        Ty::Reference { is_mut: false, .. }
+                    )
+                {
+                    let temporary = ptb.declare_call_result(parameter_type, scope, ctx);
+                    let facts = return_expression_to_oir(
+                        arg, (temporary.clone(), parameter_type), ptb, ctx, scope,
+                    );
+
+                    let mut pointee = temporary;
+                    pointee.projections.push(Projection::Deref);
+
+                    (facts, Some(pointee))
                 } else {
                     implicit_borrow_source_to_oir(arg, true, ptb, ctx, scope)
                 };
@@ -1090,7 +1141,7 @@ fn call_to_oir(
                     {
                         primitives.extend(indexed_place_to_oir(arg, ptb, ctx, parent_scope));
                         let is_mut = matches!(
-                            ctx.types[ctx.type_of[&arg.node_id].0],
+                            ctx.types[parameter_type.0],
                             Ty::Reference { is_mut: true, .. }
                         );
 
@@ -1102,7 +1153,10 @@ fn call_to_oir(
                         primitives.extend(indexed_place_to_oir(operand, ptb, ctx, parent_scope));
                         Some((
                             expr_to_place(operand, ctx, ptb),
-                            matches!(operator.node, Operator::MutableBorrow),
+                            matches!(
+                                ctx.types[parameter_type.0],
+                                Ty::Reference { is_mut: true, .. }
+                            ),
                         ))
                     }
                     _ => None,
@@ -1230,10 +1284,32 @@ fn call_to_oir(
         primitives.push(ptb.operation(call_source, Operation::EndScope { scope }));
     }
 
-    if let (Some(from), Some(to)) = (result_place.clone(), destination) {
+    if let (Some(from), Some((to, destination_type))) = (result_place.clone(), destination) {
         if matches!(ctx.types[return_type.0], Ty::Primitive(_)) {
             primitives.push(ptb.operation(call_source, Operation::Read { from: Some(from) }));
             primitives.push(ptb.operation(call_source, Operation::Write { to: Some(to) }));
+        } else if matches!(
+            (&ctx.types[return_type.0], &ctx.types[destination_type.0]),
+            (
+                Ty::Reference { is_mut: true, .. },
+                Ty::Reference { is_mut: false, .. },
+            )
+        ) {
+            let mut pointee = from.clone();
+            pointee.projections.push(Projection::Deref);
+            primitives.push(ptb.operation(
+                call_source,
+                Operation::Borrow {
+                    from: Some(pointee),
+                    to: Some(to),
+                    is_mut: false,
+                },
+            ));
+
+            primitives.push(ptb.operation(
+                call_source,
+                Operation::Drop { from: Some(from) },
+            ));
         } else if matches!(
             ctx.types[return_type.0],
             Ty::Reference { is_mut: true, .. }
