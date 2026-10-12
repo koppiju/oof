@@ -367,6 +367,10 @@ block      = "{" block_elem, { block_elem } "}"
 | 9          | `a \|\| b`                     | logical or                 | left-to-right |
 | 10         | `a = b`                        | assignment                 | right-to-left |
 
+<br>
+
+**NOTE:** Field access (`a.b`) and indexing (`a[i]`) automatically dereference owning  
+pointers and references as many times as needed to reach a product type or an indexable collection. 
 
 # 6 Modifiers
 
@@ -400,6 +404,9 @@ The following examples list all mutability combinations:
 4. `*T variable = <expr>` neither writing a new poinetr/address to `variable` nor writing to
     the memory location `variable` points to is allowed.
     - c equivalent: `const int* const variable = <expr>`
+  
+Allocating a constructor value with `new T(...)` produces a `*mut T` (that can also be weakened to `*T`).  
+An existing `*T` cannot be converted to `*mut T` or `&mut T`.  
 
 ## 6.3 `unsafe`
 
@@ -472,10 +479,11 @@ having a direct implicit conversion.
 | 7  | `[T; N]` | `&[T]`  |
 | 8  | `&[T]`   | `#T`    |
 | 9  | `[T; N]` | `*[T]`    |
+| 10 | `&mut T` | `&T`    |
 
 No implicit conversions **except for 9 ([T; N] -> \*[T])** transfers ownership:
 - 1,2,3 have copy semantics
-- 4,6,7 implicitly create a borrow
+- 4,6,7,10 implicitly create a borrow
 - 5,8 raw pointer conversions
 - 9 array to vector
 
