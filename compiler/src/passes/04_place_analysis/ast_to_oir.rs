@@ -1,5 +1,5 @@
 use crate::datastructures::context::{
-    Binding, Context, ModuleState, ScopeId, SymbolKind, SymbolKindState, Ty, TypeId,
+    Binding, Context, ModuleState, ScopeId, ScopeKind, SymbolKind, SymbolKindState, Ty, TypeId,
 };
 use crate::datastructures::ir::ast::{
     Expression, FunctionDefinition, Item, Literal, LocatedExpression, NodeId, Operator,
@@ -465,6 +465,20 @@ pub fn expression_to_oir(
                 let to = expr_to_place(left, ctx, ptb);
 
                 if let Some(destination) = to.clone() {
+                    if matches!(
+                        ctx.types[ctx.type_of[&right.node_id].0],
+                        Ty::Reference { is_mut: true, .. }
+                    ) && matches!(
+                        ctx.types[ctx.type_of[&left.node_id].0],
+                        Ty::Reference { is_mut: true, .. }
+                    )
+                    {
+                        v.extend(return_expression_to_oir(
+                            right, destination, ptb, ctx, parent_scope,
+                        ));
+                        return v;
+                    }
+
                     if let Some(borrow) = implicit_borrow_to_oir(
                         right,
                         destination,
@@ -567,6 +581,20 @@ pub fn expression_to_oir(
             ptb.bind_symbol(symbol, var_place.base);
 
             if let Some(val) = &v.value {
+                if matches!(
+                    ctx.types[ctx.type_of[&val.node_id].0],
+                    Ty::Reference { is_mut: true, .. }
+                ) && matches!(
+                    ctx.types[ctx.type_of[&v.dtype.node_id].0],
+                    Ty::Reference { is_mut: true, .. }
+                )
+                {
+                    stmts.extend(return_expression_to_oir(
+                        val, var_place, ptb, ctx, parent_scope,
+                    ));
+                    return stmts;
+                }
+
                 if let Some(borrow) = implicit_borrow_to_oir(
                     val,
                     var_place.clone(),
@@ -917,13 +945,30 @@ fn return_value_to_oir(
         ));
         primitives
     } else if matches!(ctx.types[ctx.type_of[&value.node_id].0], Ty::Reference{..}) {
-        vec![ptb.operation(
-            value.node_id,
-            Operation::Copy {
-                from: expr_to_place(value, ctx, ptb),
+        let mut primitives = indexed_place_to_oir(value, ptb, ctx, parent_scope);
+        let from = expr_to_place(value, ctx, ptb);
+        let operation = if matches!(
+            ctx.types[ctx.type_of[&value.node_id].0],
+            Ty::Reference { is_mut: true, .. }
+        ) && from.as_ref() != Some(&return_place)
+        {
+            Operation::Borrow {
+                from: from.map(|mut path| {
+                    path.projections.push(Projection::Deref);
+                    path
+                }),
                 to: Some(return_place),
-            },
-        )]
+                is_mut: true,
+            }
+        } else {
+            Operation::Copy {
+                from,
+                to: Some(return_place),
+            }
+        };
+
+        primitives.push(ptb.operation(value.node_id, operation));
+        primitives
     } else {
         vec![ptb.operation(
             value.node_id,
@@ -932,6 +977,28 @@ fn return_value_to_oir(
                 to: Some(return_place),
             },
         )]
+    }
+}
+
+fn borrowed_reference_place(
+    value: &LocatedExpression,
+    ptb: &PlaceTreeBuilder,
+    ctx: &mut Context,
+) -> Option<PlacePath> {
+    match &*value.node {
+        Expression::Unsafe(inner) => borrowed_reference_place(inner, ptb, ctx),
+        Expression::Block(expressions, false) => {
+            borrowed_reference_place(expressions.last()?, ptb, ctx)
+        }
+        Expression::Unary { operator, operand }
+            if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow) =>
+        {
+            expr_to_place(operand, ctx, ptb)
+        }
+        Expression::Unary { operator, .. } if matches!(operator.node, Operator::Subscript(_)) => {
+            expr_to_place(value, ctx, ptb)
+        }
+        _ => None,
     }
 }
 
@@ -947,6 +1014,7 @@ fn call_to_oir(
     let is_initializer = ctx.is_initializer(callee);
     let mut primitives = vec![];
     let mut arguments = Vec::with_capacity(args.len());
+    let mut reference_temporary_scope = None;
     let call_source = callee.node_id;
     let callee = callee_reference(callee, ctx);
     let SymbolKindState::Declared(SymbolKind::Function(signature)) =
@@ -961,15 +1029,51 @@ fn call_to_oir(
         primitives.extend(constructor_to_oir(args, ptb, ctx, parent_scope));
     } else {
         for (arg, parameter_type) in args.iter().zip(parameter_types) {
+            let reborrow_reference = matches!(
+                ctx.types[ctx.type_of[&arg.node_id].0],
+                Ty::Reference { is_mut: true, .. }
+            ) && !matches!(
+                &*arg.node, Expression::Unary { operator, .. }
+                    if matches!(operator.node, Operator::AddressOf | Operator::MutableBorrow | Operator::Subscript(_))
+            );
+
             let borrow = if matches!(
                 (
                     &ctx.types[ctx.type_of[&arg.node_id].0],
                     &ctx.types[parameter_type.0],
                 ),
                 (Ty::Pointer { .. }, Ty::Reference { .. })
-            ) {
-                let (facts, from) =
-                    implicit_borrow_source_to_oir(arg, true, ptb, ctx, parent_scope);
+            ) || reborrow_reference {
+                let borrowed_place = if reborrow_reference {
+                    borrowed_reference_place(arg, ptb, ctx)
+                } else {
+                    None
+                };
+
+                let temporary_reference = reborrow_reference
+                    && borrowed_place.is_none()
+                    && expr_to_place(arg, ctx, ptb).is_none();
+
+                let scope = if temporary_reference {
+                    *reference_temporary_scope.get_or_insert_with(|| {
+                        ctx.alloc_scope(
+                            ctx.scopes[parent_scope.0].owning_module,
+                            Some(parent_scope),
+                            ScopeKind::Block,
+                        )
+                    })
+                } else {
+                    parent_scope
+                };
+                
+                let (facts, from) = if let Some(place) = borrowed_place {
+                    (
+                        expression_to_oir(&arg.node, arg.node_id, ptb, ctx, scope),
+                        Some(place),
+                    )
+                } else {
+                    implicit_borrow_source_to_oir(arg, true, ptb, ctx, scope)
+                };
                 
                 primitives.extend(facts);
                 
@@ -1122,10 +1226,25 @@ fn call_to_oir(
         });
     }
 
+    if let Some(scope) = reference_temporary_scope {
+        primitives.push(ptb.operation(call_source, Operation::EndScope { scope }));
+    }
+
     if let (Some(from), Some(to)) = (result_place.clone(), destination) {
         if matches!(ctx.types[return_type.0], Ty::Primitive(_)) {
             primitives.push(ptb.operation(call_source, Operation::Read { from: Some(from) }));
             primitives.push(ptb.operation(call_source, Operation::Write { to: Some(to) }));
+        } else if matches!(
+            ctx.types[return_type.0],
+            Ty::Reference { is_mut: true, .. }
+        ) {
+            primitives.push(ptb.operation(
+                call_source,
+                Operation::Move {
+                    from: Some(from),
+                    to: Some(to),
+                },
+            ));
         } else if matches!(ctx.types[return_type.0], Ty::Reference{..}) {
             primitives.push(ptb.operation(
                 call_source,

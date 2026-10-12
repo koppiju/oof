@@ -149,6 +149,7 @@ pub struct AnalysisState {
     // captured at loan creation: reassigning a reference does not retarget a reborrow.
     loan_outlives_function: HashMap<LoanId, Fact>,
     loan_owners: HashMap<LoanId, HashSet<PlacePath>>,
+    loan_ancestors: HashMap<LoanId, HashSet<LoanId>>,
     reference_targets: HashMap<PlacePath, ReferenceTargets>,
 }
 
@@ -161,6 +162,7 @@ impl AnalysisState {
             active_loans: HashMap::new(),
             loan_outlives_function: HashMap::new(),
             loan_owners: HashMap::new(),
+            loan_ancestors: HashMap::new(),
             reference_targets: HashMap::new(),
         }
     }
@@ -470,6 +472,14 @@ impl AnalysisState {
                 .entry(*loan)
                 .or_default()
                 .extend(owners.iter().cloned());
+        }
+
+        for (loan, ancestors) in self.loan_ancestors.iter().chain(&other.loan_ancestors) {
+            joined
+                .loan_ancestors
+                .entry(*loan)
+                .or_default()
+                .extend(ancestors.iter().copied());
         }
 
         // a loan absent from one branch contributes no possible referent there
@@ -1227,11 +1237,7 @@ pub fn apply_operation(
             }
             let loan = tree.loan_created_at(located.id);
             if let Some(loan) = loan {
-                let outlives = place_outlives_function(tree, state, &loan.origin);
-                state.loan_outlives_function.insert(loan.id, outlives);
-
-                let owners = borrowed_owners(state, &loan.origin);
-                state.loan_owners.insert(loan.id, owners);
+                capture_loan_provenance(tree, state, loan);
             }
 
             if let Some(to) = to {
@@ -1589,6 +1595,7 @@ fn apply_call(
                     .loan_created_at(*operation)
                     .expect("borrowed call argument must have a loan");
 
+                capture_loan_provenance(tree, state, loan);
                 state.set_loan_activity(loan.id, Fact::DEFINITELY_TRUE);
                 argument_loans.push(loan.id);
             }
@@ -1634,12 +1641,7 @@ fn apply_call(
                     ReferenceTargets::Known(_) => {
                         if let Some(loan) = tree.loan_created_at_from(id, origin) {
                             targets.insert(loan.id);
-                            
-                            let outlives = place_outlives_function(tree, state, origin);
-                            state.loan_outlives_function.insert(loan.id, outlives);
-
-                            let owners = borrowed_owners(state, &loan.origin);
-                            state.loan_owners.insert(loan.id, owners);
+                            capture_loan_provenance(tree, state, loan);
                             state.set_loan_activity(loan.id, candidate_activity);
                         } else {
                             unknown_mutability = Some(*is_mut);
@@ -1756,6 +1758,53 @@ fn place_outlives_function(tree: &PlaceTree, state: &AnalysisState, path: &Place
     } else {
         Fact::DEFINITELY_FALSE
     }
+}
+
+fn capture_loan_provenance(tree: &PlaceTree, state: &mut AnalysisState, loan: &Loan) {
+    let outlives = place_outlives_function(tree, state, &loan.origin);
+    let owners = borrowed_owners(state, &loan.origin);
+    let mut ancestors = HashSet::new();
+
+    if let Some(index) = loan
+        .origin
+        .projections
+        .iter()
+        .position(|p| *p == Projection::Deref)
+    {
+        let reference = PlacePath {
+            base: loan.origin.base,
+            projections: loan.origin.projections[..index].to_vec(),
+        };
+
+        if let ReferenceTargets::Known(parents) = state.reference_targets(&reference) {
+            for parent in parents {
+                ancestors.insert(parent);
+                if let Some(inherited) = state.loan_ancestors.get(&parent) {
+                    ancestors.extend(inherited.iter().copied());
+                }
+            }
+        }
+    }
+
+    state.loan_outlives_function.insert(loan.id, outlives);
+    state.loan_owners.insert(loan.id, owners);
+    state.loan_ancestors.insert(loan.id, ancestors);
+}
+
+// access through a reborrow must also use the permissions of its original parent loans.
+fn authorize_loan_ancestors(
+    state: &AnalysisState,
+    loan: LoanId,
+    visited: &mut HashSet<LoanId>,
+) -> Vec<LoanId> {
+    state
+        .loan_ancestors
+        .get(&loan)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|ancestor| visited.insert(*ancestor))
+        .collect()
 }
 
 fn borrowed_owners(state: &AnalysisState, path: &PlacePath) -> HashSet<PlacePath> {
@@ -2073,20 +2122,23 @@ fn permission_context(
                         continue;
                     }
 
-                    let mut origin = tree.loans()[id.0].origin.clone();
-                    origin
-                        .projections
-                        .extend_from_slice(&path.projections[index + 1..]);
+                    let ancestors = authorize_loan_ancestors(state, id, visited);
+                    for origin in loan_target_paths(tree, state, id, &path.projections[index + 1..]) {
+                        permission_context(
+                            tree,
+                            state,
+                            &origin,
+                            access,
+                            visited,
+                            loans,
+                            unknown_references,
+                        );
+                    }
 
-                    permission_context(
-                        tree,
-                        state,
-                        &origin,
-                        access,
-                        visited,
-                        loans,
-                        unknown_references,
-                    );
+                    for ancestor in ancestors {
+                        visited.remove(&ancestor);
+                    }
+
                     visited.remove(&id);
                 }
 
@@ -2110,7 +2162,7 @@ fn permission_context(
         if activity.may()
             && !(visited.contains(&loan.id) && access.allowed_through_reference(loan.mutable))
             && (!matches!(access, AccessKind::Read | AccessKind::Borrow) || loan.mutable)
-            && loan_overlap(tree, state, path, &loan.origin, &mut HashSet::new())
+            && loan_owner_overlap(tree, state, path, loan.id)
                 != PlaceOverlap::DefinitelyNot
         {
             loans.insert(loan.id, !activity.must());
@@ -2158,6 +2210,25 @@ fn describe_move_permission(
     }
 }
 
+fn loan_owner_overlap(
+    tree: &PlaceTree,
+    state: &AnalysisState,
+    path: &PlacePath,
+    loan: LoanId,
+) -> PlaceOverlap {
+    loan_target_paths(tree, state, loan, &[])
+        .into_iter()
+        .map(|origin| loan_overlap(tree, state, path, &origin, &mut HashSet::from([loan])))
+        .reduce(|left, right| {
+            if left == right {
+                left
+            } else {
+                PlaceOverlap::Maybe
+            }
+        })
+        .unwrap_or(PlaceOverlap::Maybe)
+}
+
 fn loan_overlap(
     tree: &PlaceTree,
     state: &AnalysisState,
@@ -2183,11 +2254,22 @@ fn loan_overlap(
                         if !visited.insert(id) {
                             return PlaceOverlap::Maybe;
                         }
-                        let mut target = tree.loans()[id.0].origin.clone();
-                        target
-                            .projections
-                            .extend_from_slice(&origin.projections[index + 1..]);
-                        let overlap = loan_overlap(tree, state, path, &target, visited);
+
+                        let targets =
+                            loan_target_paths(tree, state, id, &origin.projections[index + 1..]);
+
+                        let overlap = targets
+                            .into_iter()
+                            .map(|target| loan_overlap(tree, state, path, &target, visited))
+                            .reduce(|left, right| {
+                                if left == right {
+                                    left
+                                } else {
+                                    PlaceOverlap::Maybe
+                                }
+                            })
+                            .unwrap_or(PlaceOverlap::Maybe);
+
                         visited.remove(&id);
                         overlap
                     })
@@ -2231,12 +2313,26 @@ fn permission_verdict(
                             return Verdict::RequiresRuntimeCheck;
                         }
 
-                        let mut origin = tree.loans()[id.0].origin.clone();
-                        origin
-                            .projections
-                            .extend_from_slice(&path.projections[index + 1..]);
+                        let ancestors = authorize_loan_ancestors(state, id, visited);
+                        let targets =
+                            loan_target_paths(tree, state, id, &path.projections[index + 1..]);
 
-                        let verdict = permission_verdict(tree, state, &origin, access, visited);
+                        let verdict = targets
+                            .into_iter()
+                            .map(|origin| permission_verdict(tree, state, &origin, access, visited))
+                            .reduce(|left, right| {
+                                if left == right {
+                                    left
+                                } else {
+                                    Verdict::RequiresRuntimeCheck
+                                }
+                            })
+                            .unwrap_or(Verdict::RequiresRuntimeCheck);
+
+                        for ancestor in ancestors {
+                            visited.remove(&ancestor);
+                        }
+
                         visited.remove(&id);
                         verdict
                     })
@@ -2283,7 +2379,7 @@ fn permission_verdict(
             continue;
         }
 
-        let overlap = loan_overlap(tree, state, path, &loan.origin, &mut HashSet::new());
+        let overlap = loan_owner_overlap(tree, state, path, loan.id);
         if overlap == PlaceOverlap::DefinitelyNot {
             continue;
         }
@@ -2317,7 +2413,7 @@ fn runtime_move_borrow_context(
             let activity = state.loan_activity(loan.id);
             activity.may()
                 && !activity.must()
-                && loan_overlap(tree, state, path, &loan.origin, &mut HashSet::new())
+                && loan_owner_overlap(tree, state, path, loan.id)
                     == PlaceOverlap::Definitely
         })
         .map(|loan| loan.id)
