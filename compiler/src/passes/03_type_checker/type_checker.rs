@@ -15,6 +15,7 @@ use std::iter;
 mod autoderef;
 pub mod initialization;
 mod type_conversions;
+mod unsafe_context;
 
 pub fn check(ctx: &mut Context) {
     for module_index in 0..ctx.modules.len() {
@@ -141,6 +142,7 @@ fn check_global_variable(ctx: &mut Context, module_id: ModuleId, v: &Located<Var
 
     if let Some(val) = &v.node.value {
         type_of(ctx, val, root_scope);
+        unsafe_context::check(ctx, val, module_id, false);
         initialization::check(ctx, val, module_id);
     }
 
@@ -179,6 +181,7 @@ fn check_global_function(ctx: &mut Context, module_id: ModuleId, f: &Located<Fun
     let _body_eval: TypeId = if f.node.body.is_some() {
         let body = f.node.body.as_ref().unwrap();
         let ty = type_of(ctx, body, ScopeId(0));
+        unsafe_context::check(ctx, body, module_id, false);
         initialization::check(ctx, body, module_id);
         ty
     } else {

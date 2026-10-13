@@ -45,6 +45,7 @@ pub enum TypeError {
     InvalidFunctionInvocationInvokingANonCallable(String, Location),
     InvalidFunctionInvocationWrongAmountOfArguments(String, Location),
     InvalidFunctionInvocationWrongArgumentTypes(Vec<(Location, String, String)>),
+    UnsafeFunctionCall,
     InvalidSubscriptType,
     TypeIsNotSubscriptable,
     InvalidMemberAccess((String, Location), (String, Location)),
