@@ -41,6 +41,24 @@ pub fn check(
                 }
             }
 
+            if matches!(operator.node, Operator::Deref) {
+                if !in_unsafe
+                && matches!(operator.node, Operator::Deref)
+                && ctx.type_of.get(&operand.node_id).is_some_and(
+                    |ty| matches!(&ctx.types[ty.0], Ty::RawPointer { .. }),
+                ){
+                    let mod_path = ctx.modules[module.0].source_path.clone();
+                    ctx.modules[module.0].diagnostics.push(Diagnostic {
+                        msg: "raw pointer dereferences require an unsafe context".into(),
+                        loc: expression.location,
+                        mod_path,
+                        kind: DiagnosticKind::Error(ErrorKind::TypeError(
+                            TypeError::UnsafeFunctionCall,
+                        )),
+                    });
+                }
+            }
+
             check(ctx, operand, module, in_unsafe);
             match &operator.node {
                 Operator::Call(arguments) => {
