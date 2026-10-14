@@ -188,6 +188,7 @@ impl Context {
         self.scopes[owning_scope.0]
             .symbol_bindings
             .insert(name, symbol_id);
+        
         self.symbols.push(symbol);
 
         Ok(symbol_id)

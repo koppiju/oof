@@ -26,7 +26,7 @@ pub struct Place {
     pub name: String,
     pub ty: TypeId,
     pub lifetime: Lifetime,
-    pub available: bool, // false if: moved from / not initialized
+    pub available: bool,
     pub children: Vec<PlaceId>,
     pub parent: Option<PlaceId>,
     pub is_mut: bool,
