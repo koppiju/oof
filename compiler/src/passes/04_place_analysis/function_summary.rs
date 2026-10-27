@@ -20,24 +20,6 @@ type ProvenanceState = HashMap<PlacePath, PlaceProvenance>;
 // FUNCTION SUMMARIES
 // --------------------------------------------------------
 
-pub fn summarize_return(
-    return_type: TypeId,
-    return_place: Option<&PlacePath>,
-    parameter_places: &[PlacePath],
-    parameter_types: &[TypeId],
-    control_flow_graph: &[ControlFlowPrimitive],
-    ctx: &Context,
-) -> FunctionSummary {
-    summarize_return_from_oir(
-        return_type,
-        return_place,
-        parameter_places,
-        parameter_types,
-        control_flow_graph,
-        &ctx.types,
-    )
-}
-
 fn summarize_function(function: &FunctionOir, types: &[Ty]) -> FunctionSummary {
     let mut parameter_types: Vec<TypeId> = Vec::new();
     for place in &function.parameter_places {
@@ -54,7 +36,7 @@ fn summarize_function(function: &FunctionOir, types: &[Ty]) -> FunctionSummary {
     )
 }
 
-fn summarize_return_from_oir(
+pub fn summarize_return_from_oir(
     return_type: TypeId,
     return_place: Option<&PlacePath>,
     parameter_places: &[PlacePath],

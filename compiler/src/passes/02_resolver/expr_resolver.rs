@@ -15,7 +15,14 @@ pub fn resolve_expression(
     match &*expr.node {
         Expression::Literal(_) => (),
         Expression::Identifier(id) => {
-            resolve_identifier(id, expr, parent_scope, current_module, ctx);
+            resolve_identifier(
+                id,
+                expr.node_id,
+                expr.location,
+                parent_scope,
+                current_module,
+                ctx,
+            );
         }
         Expression::Unsafe(unsafe_expr) => {
             resolve_expression(unsafe_expr, ctx, current_module, parent_scope);
@@ -82,23 +89,6 @@ pub fn resolve_expression(
             }
         }
     }
-}
-
-fn resolve_identifier(
-    id: &str,
-    expr: &LocatedExpression,
-    parent_scope: ScopeId,
-    current_module: ModuleId,
-    ctx: &mut Context,
-) {
-    resolve_identifier_name(
-        id,
-        expr.node_id,
-        expr.location,
-        parent_scope,
-        current_module,
-        ctx,
-    );
 }
 
 pub fn resolve_variable_definition(
@@ -234,7 +224,7 @@ fn resolve_binding_expression(
     parent_scope: ScopeId,
 ) -> Option<Binding> {
     match &*expr.node {
-        Expression::Identifier(name) => resolve_identifier_name(
+        Expression::Identifier(name) => resolve_identifier(
             name,
             expr.node_id,
             expr.location,
@@ -285,7 +275,7 @@ fn lookup_unqualified_binding(
         .map(Binding::Module)
 }
 
-fn resolve_identifier_name(
+fn resolve_identifier(
     id: &str,
     node_id: NodeId,
     location: Location,

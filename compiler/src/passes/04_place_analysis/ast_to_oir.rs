@@ -15,7 +15,7 @@ use crate::passes::place_analysis::expr_to_place::{
 };
 use crate::passes::resolver::{FLOAT_TY_ID, VOID_TY_ID};
 
-use super::function_summary::summarize_return;
+use super::function_summary::summarize_return_from_oir;
 
 pub fn ast_to_oir(ctx: &mut Context) {
     let module_count = ctx.modules.len();
@@ -110,13 +110,13 @@ pub fn fn_to_oir(
         ));
     }
 
-    let summary = summarize_return(
+    let summary = summarize_return_from_oir(
         return_type,
         return_place.as_ref(),
         &parameter_places,
         &parameter_types,
         &control_flow_graph,
-        ctx,
+        &ctx.types,
     );
 
     return FunctionOir {

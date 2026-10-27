@@ -34,9 +34,9 @@
     3. [type semantics](#73-type-semantics)  
         1. [lifetime](#7313-object-lifetime)
         2. [lifecycle functions]()
-            1. [`__init__`](#7311-object-construction-__init__)
-            2. [`__clone__`](#7312-object-duplication-__clone__)
-            3. [`__drop__`](#7314-object-destruction-__drop__)
+            1. [`__init__`](#73121-object-construction-__init__)
+            2. [`__clone__`](#73122-object-duplication-__clone__)
+            3. [`__drop__`](#73123-object-destruction-__drop__)
 
 <br>
 
@@ -115,7 +115,7 @@ class       = ["pub"] "class", id, "(",
 - class fields marked as [`pub`](#71-pub) can be accessed by importing modules
 - class types are considered as affine types and have **move semantics**
 - class field types can be unrestricted as well as affine
-- if a destructor is defined using `with drop`, 
+- if a [destructor](#73123-object-destruction-__drop__) is defined, 
     it is called whenever a value of that type goes out of scope
 
 
