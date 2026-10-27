@@ -209,3 +209,38 @@ fn err_copy_from_uninitialized() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn ok_fresh_allocation() {
+    if let Some(errors) = get_errors("ok_fresh_allocation.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
+
+#[test]
+fn ok_assigned_allocation() {
+    if let Some(errors) = get_errors("ok_assigned_allocation.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
+
+#[test]
+fn ok_replaced_allocation() {
+    if let Some(errors) = get_errors("ok_replaced_allocation.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
+
+#[test]
+fn err_moved_allocation() {
+    if let Some(errors) = get_errors("err_moved_allocation.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
