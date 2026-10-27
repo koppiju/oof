@@ -244,3 +244,45 @@ fn err_moved_allocation() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_move_partial_pointee() {
+    if let Some(errors) = get_errors("err_move_partial_pointee.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_pass_partial_pointee() {
+    if let Some(errors) = get_errors("err_pass_partial_pointee.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_consume_partial_pointee() {
+    if let Some(errors) = get_errors("err_consume_partial_pointee.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}

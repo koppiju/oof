@@ -1,0 +1,7 @@
+class Point(int x, int y)
+class Box(Point item)
+void consume(Box p) {}
+void test(*Box other) {
+    Point item = (*other).item;
+    consume(*other);
+}
