@@ -1,0 +1,3 @@
+int test([int; 0] arr) {
+    return *arr[0];
+}

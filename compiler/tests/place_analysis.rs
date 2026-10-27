@@ -314,3 +314,40 @@ fn err_move_inside_reference_scope() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn ok_array_bounds() {
+    if let Some(errors) = get_errors("ok_array_bounds.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
+
+#[test]
+fn err_array_bounds() {
+    if let Some(errors) = get_errors("err_array_bounds.moof".into()) {
+        assert_eq!(errors.len(), 2);
+        assert!(errors.iter().all(|error| matches!(
+            error.kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::IndexOutOfBounds { length: 8, .. }
+            ))
+        )))
+    } else {
+        assert!(false, "expected 2 errors but got none");
+    }
+}
+
+#[test]
+fn err_empty_array_bounds() {
+    if let Some(errors) = get_errors("err_empty_array_bounds.moof".into()) {
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::IndexOutOfBounds { length: 0, .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}

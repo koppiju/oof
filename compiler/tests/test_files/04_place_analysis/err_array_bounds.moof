@@ -1,0 +1,9 @@
+int upper() {
+    [int; 8] arr = [0; 8];
+    return *arr[8];
+}
+
+int negative() {
+    [int; 8] arr = [0; 8];
+    return *arr[-1];
+}
