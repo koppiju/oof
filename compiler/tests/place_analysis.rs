@@ -351,3 +351,38 @@ fn err_empty_array_bounds() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn ok_shared_borrows() {
+    if let Some(errors) = get_errors("ok_shared_borrows.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
+
+#[test]
+fn err_write_to_borrowed_field() {
+    if let Some(errors) = get_errors("err_write_to_borrowed_field.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::BorrowConflict { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_write_through_reborrowed_reference() {
+    if let Some(errors) = get_errors("err_write_through_reborrowed_reference.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::BorrowConflict { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}

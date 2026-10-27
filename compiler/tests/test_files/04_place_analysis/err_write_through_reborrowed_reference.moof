@@ -1,0 +1,6 @@
+void test() {
+    mut int x = 45;
+    &mut int y = &mut x;
+    &int z = &*y;
+    *y = 32;
+}

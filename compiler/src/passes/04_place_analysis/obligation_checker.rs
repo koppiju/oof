@@ -1605,7 +1605,8 @@ fn apply_call(
         }
     }
 
-    // Argument loans are call-scoped. Returned references receive their own loans below.
+    // argument loans are call-scoped
+    // returned references receive their own loans below
     for loan in argument_loans {
         state.set_loan_activity(loan, Fact::DEFINITELY_FALSE);
     }
