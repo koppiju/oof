@@ -1,10 +1,11 @@
 use mini_oof::driver::apply_passes;
 use mini_oof::passes::{place_analysis, parser, resolver, type_checker};
-use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, ObligationError, TypeError};
+use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, ObligationError};
 
 fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagnostic>> {
     let mut ctx = mini_oof::datastructures::context::Context::new(
         mini_oof::utils::configuration::Configuration {
+            configuration: None,
             mode: mini_oof::utils::configuration::Mode::Compile,
             verbosity: mini_oof::utils::configuration::Verbosity::D,
             source_file: std::path::PathBuf::from(format!(
@@ -25,7 +26,7 @@ fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagno
         ],
     );
 
-    let diagnostics = ctx.collect_diagnostics();
+    let diagnostics = ctx.collect_errors();
     if diagnostics.len() > 0 {
         return Some(diagnostics);
     }
@@ -98,9 +99,12 @@ fn err_move_after_move() {
 #[test]
 fn err_loop_move_after_move() {
     if let Some(errors) = get_errors("err_loop_move_after_move.moof".into()) {
+        assert_eq!(errors.len(), 1);
         assert!(matches!(
-            errors[0].kind,
-            DiagnosticKind::Error(ErrorKind::ObligationError(_))
+            &errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { name, .. }
+            )) if name == "p"
         ))
     } else {
         assert!(false, "expected 1 error but got none");
@@ -158,11 +162,12 @@ fn err_return_borrowed_argument() {
 #[test]
 fn err_return_borrowed_local() {
     if let Some(errors) = get_errors("err_return_borrowed_local.moof".into()) {
+        assert_eq!(errors.len(), 1);
         assert!(matches!(
-            errors[0].kind,
+            &errors[0].kind,
             DiagnosticKind::Error(ErrorKind::ObligationError(
-                ObligationError::EscapingLocalReference
-            ))
+                ObligationError::EscapingReference { function, borrows }
+            )) if function == "returner" && borrows.iter().any(|borrow| borrow.owner == "x")
         ));
     } else {
         assert!(false, "expected 1 error but got none");

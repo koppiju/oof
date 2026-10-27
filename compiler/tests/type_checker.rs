@@ -5,6 +5,7 @@ use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, TypeError};
 fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagnostic>> {
     let mut ctx = mini_oof::datastructures::context::Context::new(
         mini_oof::utils::configuration::Configuration {
+            configuration: None,
             mode: mini_oof::utils::configuration::Mode::Compile,
             verbosity: mini_oof::utils::configuration::Verbosity::D,
             source_file: std::path::PathBuf::from(format!(
@@ -24,7 +25,7 @@ fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagno
         ],
     );
 
-    let diagnostics = ctx.collect_diagnostics();
+    let diagnostics = ctx.collect_errors();
     if diagnostics.len() > 0 {
         return Some(diagnostics);
     }
