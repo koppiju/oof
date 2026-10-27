@@ -286,3 +286,31 @@ fn err_consume_partial_pointee() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn ok_block_scoped_reference() {
+    if let Some(errors) = get_errors("ok_block_scoped_reference.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
+
+#[test]
+fn ok_nested_reference_scopes() {
+    if let Some(errors) = get_errors("ok_nested_reference_scopes.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
+
+#[test]
+fn err_move_inside_reference_scope() {
+    if let Some(errors) = get_errors("err_move_inside_reference_scope.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::MoveWhileBorrowed { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
