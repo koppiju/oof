@@ -1,0 +1,33 @@
+class Point(int x, int y)
+
+&Point reassigned(Point a, Point b)
+{
+    mut &Point r = &a;
+
+    r = &b;
+
+    return r;
+}
+
+&Point reborrowed(Point a, Point b)
+{
+    mut &Point r = &a;
+    &Point saved = &*r;
+
+    r = &b;
+
+    return saved;
+}
+
+&Point copied(Point p)
+{
+    &Point original = &p;
+    &Point alias = original;
+
+    return alias;
+}
+
+&Point valid(&Point p)
+{
+    return p;
+}

@@ -1,0 +1,14 @@
+class Point(int x, int y)
+
+&Point foo(Point p)
+{
+    return &p;
+}
+
+int main()
+{
+    Point p_base = Point(0, 0);
+    &Point p = foo(p_base);
+
+    return 0;
+}

@@ -428,3 +428,33 @@ fn err_read_expired_reference_owner_after_copy() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_return_owned_parameter() {
+    if let Some(errors) = get_errors("err_return_owned_parameter.moof".into()) {
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::EscapingReference { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_return_reference_history() {
+    if let Some(errors) = get_errors("err_return_reference_history.moof".into()) {
+        assert_eq!(errors.len(), 3);
+        assert!(errors.iter().all(|error| matches!(
+            error.kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::EscapingReference { .. }
+            ))
+        )))
+    } else {
+        assert!(false, "expected 3 errors but got none");
+    }
+}
