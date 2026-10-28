@@ -1,0 +1,15 @@
+class Point(int x, int y)
+
+void test()
+{
+    &Point outer;
+
+    {
+        Point p = Point(3, 5);
+        &Point inner = &p;
+
+        outer = inner;
+    };
+
+    int x = (*outer).x;
+}

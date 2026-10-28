@@ -13,7 +13,7 @@ use crate::datastructures::ir::oir::place_tree::loan::{Loan, LoanId};
 use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PointInTime, PlaceOverlap, PlacePath, Projection};
 use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
-    Diagnostic, DiagnosticKind, ErrorKind, InitializationLocation, EscapingBorrow, MoveLocation, 
+    Diagnostic, DiagnosticKind, DropLocation, ErrorKind, InitializationLocation, EscapingBorrow, MoveLocation,
     OwnershipTransfer, ObligationError, HBCRuntimeInstrumentationInfoKind, RuntimeBorrowLocation,
     RuntimePermissionBorrow
 };
@@ -137,7 +137,11 @@ pub enum UnavailableCause {
         to: PlacePath,
         affected: PlacePath,
     },
-    Dropped,
+    Dropped {
+        source: NodeId,
+        scope: Option<ScopeId>,
+        path: PlacePath,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -370,7 +374,7 @@ impl AnalysisState {
         false
     }
 
-    fn end_scope(&mut self, tree: &PlaceTree, scope: ScopeId) {
+    fn end_scope(&mut self, tree: &PlaceTree, scope: ScopeId, source: NodeId) {
         let locals: HashSet<_> = self
             .availability
             .keys()
@@ -384,9 +388,14 @@ impl AnalysisState {
             .collect();
 
         for base in locals {
+            let path = PlacePath { base, projections: vec![] };
             self.invalidate(
-                &PlacePath { base, projections: vec![] },
-                UnavailableCause::Dropped,
+                &path,
+                UnavailableCause::Dropped {
+                    source,
+                    scope: Some(scope),
+                    path: path.clone(),
+                },
             );
         }
 
@@ -879,7 +888,11 @@ pub fn check(ctx: &mut Context) {
                             });
 
                             let uninitialized = causes.contains(&UnavailableCause::Uninitialized);
-                            let dropped = causes.contains(&UnavailableCause::Dropped);
+                            let drops = drop_locations(&causes, tree, &source_locations, &scope_ends);
+                            let dropped = causes.iter().any(|cause| {
+                                matches!(cause, UnavailableCause::Dropped { .. })
+                            });
+                            
                             let message = if uninitialized && moves.is_empty() && !dropped {
                                 format!("'{name}' is used here but has never been initialized")
                             } else if !uninitialized && !moves.is_empty() && !dropped {
@@ -889,7 +902,7 @@ pub fn check(ctx: &mut Context) {
                                     format!("use after move")
                                 }
                             } else if dropped && !uninitialized && moves.is_empty() {
-                                format!("'{name}' was used after being dropped here")
+                                format!("'{name}' is used here after it's pointee has been dropped")
                             } else {
                                 let mut reasons = Vec::new();
 
@@ -916,6 +929,7 @@ pub fn check(ctx: &mut Context) {
                                     transfers,
                                     declaration,
                                     moves,
+                                    drops,
                                     initializations: if uninitialized {
                                         initialization_locations
                                     } else {
@@ -1045,6 +1059,52 @@ fn calls_invalid_function(
     })
 }
 
+fn drop_locations(
+    causes: &HashSet<UnavailableCause>,
+    tree: &PlaceTree,
+    source_locations: &HashMap<NodeId, Location>,
+    scope_ends: &HashMap<ScopeId, Location>,
+) -> Vec<DropLocation> {
+    let mut drops: Vec<_> = causes
+        .iter()
+        .filter_map(|cause| {
+            let UnavailableCause::Dropped { source, scope, path } = cause else {
+                return None;
+            };
+
+            let location = if let Some(scope) = scope {
+                scope_ends.get(scope).copied().or_else(|| {
+                    let location = source_locations.get(source)?;
+                    Some(Location {
+                        lo: location.hi.saturating_sub(1),
+                        hi: location.hi,
+                    })
+                })?
+            } else {
+                *source_locations.get(source)?
+            };
+
+            Some(DropLocation {
+                name: oir::format_source_path(tree, path),
+                location,
+            })
+        })
+        .collect();
+
+    drops.sort_by(|left, right| {
+        (left.location.lo, left.location.hi, &left.name)
+            .cmp(&(right.location.lo, right.location.hi, &right.name))
+    });
+
+    drops.dedup_by(|left, right| {
+        left.location.lo == right.location.lo
+            && left.location.hi == right.location.hi
+            && left.name == right.name
+    });
+
+    drops
+}
+
 fn borrow_start_location(
     loan: &Loan,
     operation_source: Option<NodeId>,
@@ -1077,7 +1137,7 @@ pub fn apply_operation(
     let mut results = Vec::new();
 
     match &located.operation {
-        Operation::EndScope { scope } => state.end_scope(tree, *scope),
+        Operation::EndScope { scope } => state.end_scope(tree, *scope, located.source),
         Operation::BoundsCheck {
             array,
             index,
@@ -1264,7 +1324,12 @@ pub fn apply_operation(
             if let Some(from) = from {
                 results.push(availability_obligation(tree, state, from));
                 results.push(permission_obligation(tree, state, from, AccessKind::Write));
-                state.invalidate(from, UnavailableCause::Dropped);
+                state.invalidate(from, UnavailableCause::Dropped {
+                    source: located.source,
+                    scope: None,
+                    path: from.clone(),
+                });
+
                 state.remove_reference_targets(from);
             }
         }
@@ -2674,7 +2739,7 @@ fn annotate_runtime_checks(
                     reasons.push("may have been moved");
                 }
 
-                if causes.contains(&UnavailableCause::Dropped) {
+                if causes.iter().any(|cause| matches!(cause, UnavailableCause::Dropped { .. })) {
                     reasons.push("may have been dropped");
                 }
 
@@ -2691,6 +2756,7 @@ fn annotate_runtime_checks(
                     HBCRuntimeInstrumentationInfoKind::PossiblyUnavailableValue {
                         name,
                         moves,
+                        drops: drop_locations(causes, tree, source_locations, scope_ends),
                         transfers,
                         initializations: initialization_locations,
                     },

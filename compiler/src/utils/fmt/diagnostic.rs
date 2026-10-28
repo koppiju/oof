@@ -437,14 +437,24 @@ impl Diagnostic {
                     name,
                     transfers,
                     moves,
+                    drops,
                     initializations,
                     ..
                 },
             ))
             | DiagnosticKind::Info(HBCRuntimeInstrumentationInfoKind::PossiblyUnavailableValue {
-                name, transfers, moves, initializations,
+                name, transfers, moves, drops, initializations,
             }) => {
                 let mut labels = Vec::new();
+                for dropped in drops {
+                    labels.push((
+                        dropped.location.hi,
+                        Label::new((path.clone(), dropped.location.lo..dropped.location.hi))
+                            .with_message(format!("'{}' is dropped here", dropped.name))
+                            .with_color(Color::Fixed(71)),
+                    ));
+                }
+
                 for site in initializations {
                     let message = if site.definite {
                         format!("'{name}' has been initialized")
@@ -498,10 +508,11 @@ impl Diagnostic {
                 ));
 
                 labels.sort_by_key(|(end, _)| {
-                    source.as_bytes()[..end.saturating_sub(1).min(source.len())]
+                    let line = source.as_bytes()[..end.saturating_sub(1).min(source.len())]
                         .iter()
                         .filter(|&&byte| byte == b'\n')
-                        .count()
+                        .count();
+                    (!drops.is_empty() && *end != self.loc.hi, line)
                 });
 
                 report.with_labels(

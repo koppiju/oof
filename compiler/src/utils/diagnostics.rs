@@ -73,6 +73,12 @@ pub struct MoveLocation {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct DropLocation {
+    pub name: String,
+    pub location: Location,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct OwnershipTransfer {
     pub location: Location,
     pub from: String,
@@ -103,6 +109,7 @@ pub enum ObligationError {
         transfers: Vec<OwnershipTransfer>,
         declaration: Option<Location>,
         moves: Vec<MoveLocation>,
+        drops: Vec<DropLocation>,
         initializations: Vec<InitializationLocation>,
     },
     PermissionDenied,
@@ -180,6 +187,7 @@ pub enum HBCRuntimeInstrumentationInfoKind {
     PossiblyUnavailableValue {
         name: String,
         moves: Vec<MoveLocation>,
+        drops: Vec<DropLocation>,
         transfers: Vec<OwnershipTransfer>,
         initializations: Vec<InitializationLocation>,
     },

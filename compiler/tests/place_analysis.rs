@@ -414,3 +414,17 @@ fn err_read_expired_reference_owner() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_read_expired_reference_owner_after_copy() {
+    if let Some(errors) = get_errors("err_read_expired_reference_owner_after_copy.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
