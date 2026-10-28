@@ -386,3 +386,31 @@ fn err_write_through_reborrowed_reference() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_move_with_surviving_reference_copy() {
+    if let Some(errors) = get_errors("err_move_with_surviving_reference_copy.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::MoveWhileBorrowed { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_read_expired_reference_owner() {
+    if let Some(errors) = get_errors("err_read_expired_reference_owner.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
