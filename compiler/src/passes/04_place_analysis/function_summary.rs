@@ -198,6 +198,7 @@ fn analyze_control_flow_primitive(
                     }
                     CallResultEffect::Owned => return vec![state],
                 };
+
                 state.insert(result.place.clone(), provenance);
             }
 
@@ -374,6 +375,7 @@ pub fn resolve_call_results(ctx: &mut Context) {
             let ModuleState::AstAndOir(_, oir) = &mut module.state else {
                 continue;
             };
+
             for function in &mut oir.functions {
                 let summary = summarize_function(function, &types);
                 changed |= summary != function.summary;
@@ -454,6 +456,7 @@ fn resolve_calls(
                 let Some(result) = result else {
                     continue;
                 };
+                
                 let Some(summary) = summaries.get(&callee.symbol) else {
                     result.effect = CallResultEffect::Unresolved;
                     continue;

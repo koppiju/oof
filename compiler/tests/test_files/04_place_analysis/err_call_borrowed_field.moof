@@ -1,0 +1,14 @@
+class Point(int x, int y)
+
+class Box(Point p)
+
+void consume(Box b)
+{
+}
+
+void test(Box b)
+{
+    &Point p = &b.p;
+
+    consume(b);
+}

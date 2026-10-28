@@ -52,6 +52,7 @@ pub fn expr_to_place(
                     base_place_path
                         .projections
                         .push(Projection::Field(id.node.clone()));
+                    
                     Some(base_place_path)
                 }
                 Operator::Deref => dereferenced_place(operand, ctx, ptb),

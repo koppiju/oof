@@ -79,6 +79,7 @@ impl ReferenceTargets {
                 ) => *left || *right,
                 _ => unreachable!(),
             };
+
             return ReferenceTargets::Unknown { mutable };
         };
 
@@ -1295,6 +1296,7 @@ pub fn apply_operation(
 
                 results.push(permission_obligation(tree, state, from, access));
             }
+
             let loan = tree.loan_created_at(located.id);
             if let Some(loan) = loan {
                 capture_loan_provenance(tree, state, loan);
@@ -2997,6 +2999,7 @@ fn collect_expression_locations(
                     hi: variable.name.location.hi,
                 },
             );
+            
             if let Some(value) = &variable.value {
                 move_destinations.insert(
                     value.node_id,

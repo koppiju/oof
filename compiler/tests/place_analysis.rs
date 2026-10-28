@@ -479,3 +479,31 @@ fn err_moved_pointer_parameter() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_call_borrowed_field() {
+    if let Some(errors) = get_errors("err_call_borrowed_field.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::MoveWhileBorrowed { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_repeated_move_argument() {
+    if let Some(errors) = get_errors("err_repeated_move_argument.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}

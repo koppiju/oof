@@ -55,11 +55,13 @@ pub fn fn_to_oir(
     let symbol = ctx
         .lookup_symbol_in_scope(root_scope, &fn_def.name.node)
         .expect("function must have been declared");
+
     let SymbolKindState::Declared(SymbolKind::Function(signature)) =
         &ctx.symbols[symbol.0].symbol_kind
     else {
         panic!("function signature must have been resolved");
     };
+    
     let return_type = signature.return_type;
     let parameter_types = signature.parameters.clone();
     let mut parameter_places = Vec::with_capacity(fn_def.parameters.len());
@@ -149,6 +151,7 @@ fn function_body_to_oir(
         } else {
             expression_to_oir(&body.node, body.node_id, ptb, ctx, parent_scope)
         };
+
         primitives.push(ptb.return_from(body.node_id, ctx));
         return primitives;
     };
@@ -559,6 +562,7 @@ pub fn expression_to_oir(
                         }
                         _ => expr_to_place(right, ctx, ptb),
                     };
+
                     v.push(ptb.operation(
                         right.node_id,
                         Operation::Borrow {
@@ -763,6 +767,7 @@ pub fn expression_to_oir(
                 let block = ControlFlowPrimitive::Block {
                     facts: expression_to_oir(&eb.node, eb.node_id, ptb, ctx, parent_scope),
                 };
+
                 v.push(block);
             } else {
                 v.push(ControlFlowPrimitive::Block { facts: vec![] });
@@ -865,6 +870,7 @@ fn return_expression_to_oir(
                         ctx,
                         parent_scope,
                     );
+
                     facts.extend(return_expression_to_oir(
                         &branch.node.expression,
                         (return_place.clone(), destination_type),
@@ -872,6 +878,7 @@ fn return_expression_to_oir(
                         ctx,
                         parent_scope,
                     ));
+                    
                     ControlFlowPrimitive::Block { facts }
                 })
                 .collect::<Vec<_>>();
