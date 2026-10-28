@@ -458,3 +458,24 @@ fn err_return_reference_history() {
         assert!(false, "expected 3 errors but got none");
     }
 }
+
+#[test]
+fn ok_moved_pointer() {
+    if let Some(errors) = get_errors("ok_moved_pointer.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
+
+#[test]
+fn err_moved_pointer_parameter() {
+    if let Some(errors) = get_errors("err_moved_pointer_parameter.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
