@@ -1,0 +1,14 @@
+class Point(int x, int y)
+
+void test()
+{
+    mut Point p = Point(1, 2);
+
+    Point first = p;
+
+    p = Point(3, 4);
+
+    Point second = p;
+
+    Point third = p;
+}

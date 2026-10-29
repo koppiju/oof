@@ -1,0 +1,14 @@
+class Point(int x, int y)
+
+void consume(Point p)
+{
+}
+
+void test()
+{
+    Point p = Point(1, 2);
+
+    Point moved = p;
+
+    consume(p);
+}

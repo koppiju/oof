@@ -528,3 +528,31 @@ fn err_uninitialized_local_named_like_field() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_initialized_move_diagnostic() {
+    if let Some(errors) = get_errors("err_initialized_move_diagnostic.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_reinitialized_move_diagnostic() {
+    if let Some(errors) = get_errors("err_reinitialized_move_diagnostic.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
