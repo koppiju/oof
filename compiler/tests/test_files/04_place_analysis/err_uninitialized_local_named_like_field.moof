@@ -1,0 +1,10 @@
+class Point(int x, int y)
+
+void test()
+{
+    Point b = Point(1, 2);
+
+    int x;
+
+    int r = x;
+}

@@ -457,6 +457,7 @@ impl PlaceTreeBuilder {
             ),
             projections: vec![],
         };
+
         self.return_place = Some(place.clone());
         place
     }
@@ -635,6 +636,7 @@ impl PlaceTreeBuilder {
                 || (self.places[place_id.0].parent.is_some()
                     && self.places[place_id.0].parent.unwrap() == as_child_of)
         );
+        
         self.places[as_child_of.0].children.push(place_id);
         place_id
     }

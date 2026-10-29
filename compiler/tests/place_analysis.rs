@@ -507,3 +507,24 @@ fn err_repeated_move_argument() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn ok_borrowed_fields_named_like_references() {
+    if let Some(errors) = get_errors("ok_borrowed_fields_named_like_references.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
+
+#[test]
+fn err_uninitialized_local_named_like_field() {
+    if let Some(errors) = get_errors("err_uninitialized_local_named_like_field.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}

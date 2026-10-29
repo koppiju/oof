@@ -407,6 +407,7 @@ fn resolve_function_signature(
         ctx,
         module_id,
     );
+    
     let return_type = ctx.get_or_alloc_type(return_ty);
 
     FunctionSignature::new(parameter_types, return_type, fn_def.is_unsafe)

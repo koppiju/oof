@@ -1,0 +1,15 @@
+class Point(int x, int y)
+
+class Box(Point p)
+
+int main()
+{
+    Box b = Box(Point(1, 2));
+
+    &int x = &b.p.x;
+    &int y = &b.p.y;
+
+    int r = *x + *y;
+
+    return 0;
+}

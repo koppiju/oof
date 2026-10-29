@@ -218,6 +218,7 @@ impl Diagnostic {
                             length - 1
                         )
                     };
+                    
                     labels.push((
                         location.hi,
                         Label::new((path.clone(), location.lo..location.hi))

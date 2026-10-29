@@ -213,6 +213,7 @@ fn resolve_namespace_resolution(
                 .node_bindings
                 .insert(node_id, binding);
         }
+        
         Err(diagnostic) => ctx.modules[current_module.0].diagnostics.push(diagnostic),
     }
 }
