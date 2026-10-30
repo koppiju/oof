@@ -14,42 +14,18 @@ use crate::datastructures::ir::oir::place_tree::place::{
 };
 use crate::passes::resolver::VOID_TY_ID;
 
+pub const PLACE_ROOT: PlaceId = PlaceId(0);
+pub const PLACE_INTERN: PlaceId = PlaceId(1);
+pub const PLACE_EXTERN: PlaceId = PlaceId(2);
+
 #[derive(Debug, Clone)]
 pub struct PlaceTree {
     places: Vec<Place>,
     loans: Vec<Loan>,
-    pub root: PlaceId,
-    external_root: PlaceId,
     global_places: Vec<PlacePath>,
 }
 
 impl PlaceTree {
-    #[cfg(test)]
-    pub(crate) fn for_test(place_count: usize) -> PlaceTree {
-        let lifetime = PlaceTreeBuilder::synthetic_lifetime(ScopeId(0));
-        let mut places = Vec::new();
-
-        for place_i in 0..place_count {
-            places.push(Place {
-                name: format!("place_{place_i}"),
-                ty: TypeId(VOID_TY_ID),
-                lifetime,
-                available: false,
-                children: Vec::new(),
-                parent: None,
-                is_mut: true,
-            });
-        }
-
-        PlaceTree {
-            places,
-            loans: Vec::new(),
-            root: PlaceId(0),
-            external_root: PlaceId(0),
-            global_places: Vec::new(),
-        }
-    }
-
     pub fn get(&self, id: PlaceId) -> Option<&Place> {
         self.places.get(id.0)
     }
@@ -64,7 +40,7 @@ impl PlaceTree {
 
     pub fn is_external(&self, mut place: PlaceId) -> bool {
         while let Some(parent) = self.place(place).parent {
-            if parent == self.external_root {
+            if parent == PLACE_EXTERN {
                 return true;
             }
             place = parent;
@@ -233,8 +209,6 @@ impl PlaceTree {
 pub struct PlaceTreeBuilder {
     places: Vec<Place>,
     variable_places: HashMap<SymbolId, PlaceId>,
-    pub root: PlaceId,
-    external_root: PlaceId,
     global_places: Vec<PlacePath>,
     return_place: Option<PlacePath>,
     next_call_index: usize,
@@ -246,8 +220,6 @@ impl PlaceTreeBuilder {
         let mut ptb = PlaceTreeBuilder {
             places: Vec::new(),
             variable_places: HashMap::new(),
-            root: PlaceId(0),
-            external_root: PlaceId(0),
             global_places: Vec::new(),
             return_place: None,
             next_call_index: 0,
@@ -286,11 +258,11 @@ impl PlaceTreeBuilder {
                 },
             },
             true,
-            Some(PlaceId(0)),
+            Some(PLACE_ROOT),
             ctx,
         );
 
-        ptb.external_root = ptb.create_place(
+        ptb.create_place(
             String::from("extern"),
             TypeId(VOID_TY_ID),
             Lifetime {
@@ -304,7 +276,7 @@ impl PlaceTreeBuilder {
                 },
             },
             true,
-            Some(PlaceId(0)),
+            Some(PLACE_ROOT),
             ctx,
         );
 
@@ -316,8 +288,6 @@ impl PlaceTreeBuilder {
         PlaceTree {
             places: self.places,
             loans: Vec::new(),
-            root: self.root,
-            external_root: self.external_root,
             global_places: self.global_places,
         }
     }
@@ -343,7 +313,7 @@ impl PlaceTreeBuilder {
                     TypeId(VOID_TY_ID),
                     lifetime,
                     false,
-                    Some(self.external_root),
+                    Some(PLACE_EXTERN),
                     ctx,
                 )
             });
@@ -433,7 +403,7 @@ impl PlaceTreeBuilder {
                     },
                 },
                 v.is_mut,
-                Some(PlaceId(1)),
+                Some(PLACE_INTERN),
                 ctx,
             ),
             projections: vec![],
@@ -452,7 +422,7 @@ impl PlaceTreeBuilder {
                 ty,
                 Self::synthetic_lifetime(parent_scope),
                 true,
-                Some(PlaceId(1)),
+                Some(PLACE_INTERN),
                 ctx,
             ),
             projections: vec![],
@@ -481,7 +451,7 @@ impl PlaceTreeBuilder {
             TypeId(VOID_TY_ID),
             Self::synthetic_lifetime(parent_scope),
             true,
-            Some(PlaceId(1)),
+            Some(PLACE_INTERN),
             ctx,
         );
 
@@ -523,7 +493,7 @@ impl PlaceTreeBuilder {
                     },
                 },
                 true,
-                Some(PlaceId(1)),
+                Some(PLACE_INTERN),
                 ctx,
             ),
             projections: Vec::new(),
@@ -564,7 +534,7 @@ impl PlaceTreeBuilder {
                     },
                 },
                 v.is_mut,
-                Some(PlaceId(1)),
+                Some(PLACE_INTERN),
                 ctx,
             ),
             projections: vec![],
@@ -588,7 +558,7 @@ impl PlaceTreeBuilder {
                             },
                         },
                         v.is_mut,
-                        Some(self.external_root),
+                        Some(PLACE_EXTERN),
                         ctx,
                     ),
                     projections: vec![],

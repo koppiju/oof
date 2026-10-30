@@ -5,7 +5,7 @@ use crate::datastructures::ir::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir, Operation,
 };
 use crate::datastructures::ir::oir::place_tree::place::{Index, PlaceId, PlacePath, Projection};
-use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
+use crate::datastructures::ir::oir::place_tree::place_tree::{PlaceTree, PLACE_ROOT};
 
 impl fmt::Display for FunctionOir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -258,7 +258,7 @@ fn render_path(tree: &PlaceTree, path: &PlacePath, source_names: bool) -> String
             return format!("<invalid place #{}>", place_id.0);
         };
 
-        if !source_names || (place_id != tree.root && place.parent != Some(tree.root)) {
+        if !source_names || (place_id != PLACE_ROOT && place.parent != Some(PLACE_ROOT)) {
             ancestors.push(place.name.as_str());
         }
         
@@ -313,7 +313,7 @@ fn render_path(tree: &PlaceTree, path: &PlacePath, source_names: bool) -> String
 
 fn fmt_place_tree(tree: &PlaceTree, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     writeln!(f, ".")?;
-    fmt_place(tree, f, tree.root, "", true, &mut HashSet::new())
+    fmt_place(tree, f, PLACE_ROOT, "", true, &mut HashSet::new())
 }
 
 fn fmt_place(
