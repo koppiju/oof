@@ -556,3 +556,47 @@ fn err_reinitialized_move_diagnostic() {
         assert!(false, "expected 1 error but got none");
     }
 }
+
+#[test]
+fn err_conflicting_new_borrows() {
+    if let Some(errors) = get_errors("err_conflicting_new_borrows.moof".into()) {
+        assert_eq!(errors.len(), 5);
+        assert!(errors.iter().all(|error| matches!(
+            error.kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::BorrowConflict { .. }
+            ))
+        )))
+    } else {
+        assert!(false, "expected 5 errors but got none");
+    }
+}
+
+#[test]
+fn err_write_borrow_diagnostic() {
+    if let Some(errors) = get_errors("err_write_borrow_diagnostic.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::BorrowConflict { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn err_move_through_mutable_reference() {
+    if let Some(errors) = get_errors("err_move_through_mutable_reference.moof".into()) {
+        assert_eq!(errors.len(), 2);
+        assert!(errors.iter().all(|error| matches!(
+            error.kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::MoveWhileBorrowed { .. }
+            ))
+        )))
+    } else {
+        assert!(false, "expected 2 errors but got none");
+    }
+}
