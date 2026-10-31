@@ -3,7 +3,7 @@ use crate::datastructures::context::{
     Binding, Context, FunctionSignature, ModuleId, PredeclaredSymbolKind, SymbolId, SymbolKind, SymbolKindState, Ty,
 };
 use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, FunctionDefinition, LocatedDatatype, Location, VariableDefinition};
-use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, ResolverError};
+use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, WarningKind, ResolverError};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::ast::{ Located, PrimitiveDatatype };
 use crate::datastructures::context;
@@ -18,14 +18,32 @@ pub fn syntactic_type_to_semantic_type(
     let ty = match &*dtype.node {
         Datatype::Primitive(primitive) => Ty::Primitive(primitive.node.clone()),
         Datatype::Composite(composite) => match &composite.node {
-            CompositeDatatype::Array { element_type, size } => Ty::Array(
-                Box::new(syntactic_type_to_semantic_type(
+            CompositeDatatype::Array { element_type, size } => {
+                let ty = syntactic_type_to_semantic_type(
                     &element_type,
                     ctx,
                     current_module,
-                )),
-                *size,
-            ),
+                );
+                
+                if *size == 0 {
+                    let tys = ty.fmt(ctx);
+                    let mod_path = ctx.modules[current_module.0].source_path.clone();
+                    ctx.modules[current_module.0].diagnostics.push(Diagnostic {
+                        msg: format!(
+                            "zero sized array type '[{}; 0]' is equivalent to 'void'. use 'void' explicitly if that is the intended type",
+                            tys,
+                        ),
+                        loc: dtype.location,
+                        mod_path,
+                        kind: DiagnosticKind::Warning(WarningKind::ZeroSizedArrayIsEquivalentToVoid),
+                    });
+
+                    Ty::Primitive(PrimitiveDatatype::Void)
+                }
+                else {
+                    Ty::Array(Box::new(ty), *size)
+                }
+            },
             CompositeDatatype::Pointer{base, is_mut} => Ty::Pointer{
                 base: Box::new(
                     syntactic_type_to_semantic_type(&base, ctx, current_module),
@@ -108,6 +126,7 @@ fn resolve_custom_type_symbol(
                 type_name.to_string(),
             ))),
         });
+
         return None;
     };
 

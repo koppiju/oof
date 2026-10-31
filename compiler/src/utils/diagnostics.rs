@@ -162,6 +162,11 @@ pub struct RuntimePermissionBorrow {
     pub end: Option<Location>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub enum WarningKind {
+    ZeroSizedArrayIsEquivalentToVoid
+}
+
 /**
  * please note that 'DiagnosticKind::Info' and all variants 
  * of 'HBCRuntimeInstrumentationInfoKind' are strictly used for informing
@@ -196,7 +201,7 @@ pub enum HBCRuntimeInstrumentationInfoKind {
 #[derive(Debug, Clone, Serialize)]
 pub enum DiagnosticKind {
     Error(ErrorKind),
-    // Warning(), // warnings will be introduced later
+    Warning(WarningKind),
     Info(HBCRuntimeInstrumentationInfoKind)
 }
 

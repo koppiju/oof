@@ -13,6 +13,7 @@ impl fmt::Display for Diagnostic {
             DiagnosticKind::Error(ErrorKind::ResolverError(_)) => "RESOLVER ERROR",
             DiagnosticKind::Error(ErrorKind::TypeError(_)) => "TYPE ERROR",
             DiagnosticKind::Error(ErrorKind::ObligationError(_)) => "MEMORY ERROR",
+            DiagnosticKind::Warning(_) => "WARNING",
             DiagnosticKind::Info(_) => "IMPLICIT INSTRUMENTATION",
         };
 
@@ -24,6 +25,7 @@ impl fmt::Display for Diagnostic {
                 match &self.kind {
                     DiagnosticKind::Info(_) => ReportKind::Custom("INFO", Color::Fixed(39)),
                     DiagnosticKind::Error(_) => ReportKind::Error,
+                    DiagnosticKind::Warning(_) => ReportKind::Warning
                 },
                 (path.clone(), span.clone()),
             )
