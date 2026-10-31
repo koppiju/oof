@@ -1032,7 +1032,7 @@ fn type_of_local_variable(
         ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
             .diagnostics
             .push(Diagnostic {
-                msg: format!("type mismatch"),
+                msg: format!("a variables type must never be void"),
                 loc: Location {
                     lo: v.dtype.location.lo,
                     hi: v.dtype.location.hi,
