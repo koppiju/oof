@@ -334,6 +334,7 @@ LocalVariableExpr: LocatedExpression = {
 
 pub Expr: LocatedExpression = {
     IfExpr,
+    Block,
     Assign,
 };
 
@@ -450,6 +451,9 @@ UnaryPrefix: LocatedExpression = {
             Expression::Unary { operator: op, operand, }
         )
     },
+    <lo:@L> "unsafe" <operand:Block> => {
+        LocatedExpression::new_boxed(lo, operand.location.hi, Expression::Unsafe(operand))
+    },
     <lo:@L> "unsafe" <operand:UnaryPrefix> => {
         LocatedExpression::new_boxed(lo, operand.location.hi, Expression::Unsafe(operand))
     },
@@ -534,7 +538,6 @@ NonEmptyExprList: Vec<LocatedExpression> = {
 Primary: LocatedExpression = {
     Brackets,
     List,
-    Block,
     PrimitiveTypeExpr,
     Identifier,
     LiteralExpr,
@@ -544,6 +547,7 @@ Primary: LocatedExpression = {
 SemicolonStatement: LocatedExpression = {
     LocalVariableExpr,
     ReturnExpr,
+    Block,
     Assign,
 };
 
@@ -567,6 +571,11 @@ BlockExprList: (Vec<LocatedExpression>, bool) = {
         }
     },
     <statement:IfExpr> <rest:BlockExprList> => {
+        let (mut exprs, last_terminated) = rest;
+        exprs.insert(0, statement);
+        (exprs, last_terminated)
+    },
+    <statement:Block> <rest:BlockExprList> => {
         let (mut exprs, last_terminated) = rest;
         exprs.insert(0, statement);
         (exprs, last_terminated)
