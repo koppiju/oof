@@ -122,7 +122,9 @@ fn check_global_variable(ctx: &mut Context, module_id: ModuleId, v: &Located<Var
         panic!("global variable must have already been declared during the resolver pass");
     };
 
-    let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut }) =
+    // NOTE: a global variable can not be mutable - this is already enforced by the parser
+    //       so we can ignore 'is_mut' here.
+    let SymbolKindState::Declared(SymbolKind::Variable { ty, is_mut: _ }) =
         ctx.symbols[sym_id.0].symbol_kind.clone()
     else {
         panic!("global variable must have already been declared during the resolver pass");
