@@ -1,0 +1,10 @@
+class Point(int x, int y)
+
+void test()
+{
+    int uninitialized;
+
+    *Point p = new Point(uninitialized, 56);
+
+    int x = (*p).x;
+}

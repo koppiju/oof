@@ -600,3 +600,24 @@ fn err_move_through_mutable_reference() {
         assert!(false, "expected 2 errors but got none");
     }
 }
+
+#[test]
+fn err_allocation_argument() {
+    if let Some(errors) = get_errors("err_allocation_argument.moof".into()) {
+        assert!(matches!(
+            errors[0].kind,
+            DiagnosticKind::Error(ErrorKind::ObligationError(
+                ObligationError::UnavailableValue { .. }
+            ))
+        ))
+    } else {
+        assert!(false, "expected 1 error but got none");
+    }
+}
+
+#[test]
+fn ok_initializers() {
+    if let Some(errors) = get_errors("ok_initializers.moof".into()) {
+        assert!(false, "expected no errors but got: {:?}", errors);
+    }
+}
