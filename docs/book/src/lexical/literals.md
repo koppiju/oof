@@ -21,11 +21,11 @@ determine an integer type, the literal has type `i32` if its value fits, `i64` o
 fit `i64` either. It is a compile error if the value is not representable in the type taken from the context.
 
 ```oof
-u8  a = 200;        // ok
-u8  b = 300;        // error: 300 does not fit u8
-var c = 7;          // i32
-var d = 7u64;       // u64
-f64 e = 3;          // ok: an untyped integer literal may take a floating point type
+u8  a = 200         // ok
+u8  b = 300         // error: 300 does not fit u8
+c := 7              // i32
+d := 7u64           // u64
+f64 e = 3           // ok: an untyped integer literal may take a floating point type
 ```
 
 ## Floating point literals

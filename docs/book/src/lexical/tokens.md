@@ -5,9 +5,12 @@ characters may appear.
 
 The source text is split into a sequence of tokens from left to right; at each position the longest possible token is
 taken. Whitespace (space, horizontal tab, carriage return, line feed) and comments separate tokens and are otherwise
-ignored. Line breaks have no syntactic meaning.
+ignored, with one exception: a line break can end a statement or an item (see
+[Statement termination](../expr/blocks.md#statement-termination)). The lexer therefore records for every token
+whether a line break precedes it.
 
-There are five kinds of tokens: identifiers, keywords, literals, punctuation and the end of input.
+There are six kinds of tokens: identifiers, keywords, [labels](keywords.md#labels), literals, punctuation and the
+end of input.
 
 ## Punctuation
 
@@ -15,7 +18,7 @@ There are five kinds of tokens: identifiers, keywords, literals, punctuation and
 +   -   *   /   %   &   |   ^   ~   !   =   <   >   .   ,   ;   :   @   #   ?
 (   )   [   ]   {   }
 ==  !=  <=  >=  &&  ||  <<  >>  +=  -=  *=  /=  %=  &=  |=  ^=  <<= >>=
-::  ..  ..= =>  !!  ??
+::  :=  ..  ..= =>  !!  ??
 ```
 
 Because of the longest-match rule, `a!!b` is lexed as `a`, `!!`, `b`. Where a sequence of two `>` must close two

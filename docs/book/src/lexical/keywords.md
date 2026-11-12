@@ -7,20 +7,24 @@ digit      = "0" .. "9" ;
 ```
 
 Identifiers are case sensitive. The identifier `_` alone is not a name; it is the *wildcard* used in patterns,
-`unpack` and to ignore values.
+unpacking and to ignore values.
 
 ## Keywords
 
 The following identifiers are reserved and cannot be used as names:
 
 ```text
-all       as        break     catch     continue  discard   else      empty
-enum      errset    extend    extern    false     fn        for       if
-impl      in        loop      match     mut       new       none      oof
+as        break     catch     context   continue  discard   else      enum
+errset    extend    extern    false     fn        for       if        impl
+in        lock      loop      match     mut       new       none      oof
 override  pub       return    Self      sizeof    some      static    struct
-this      trait     true      typeof    unpack    unsafe    use       var
-while     with
+this      trait     true      typeof    unsafe    use       while
 ```
+
+`smu`, `empty` and `all` are *contextual* keywords. `empty` and `all` denote the builtin error sets where an
+error set is expected and are ordinary identifiers elsewhere (`List::empty()`). `smu` is a modifier in declarations
+(`smu x := 0`) and a qualifier in types (`&smu T`, `*smu T`, see [Concurrency](../concurrency.md)), and an ordinary
+identifier elsewhere.
 
 The names of the primitive types (`u0`, `bool`, `char`, `u8` … `u64`, `usize`, `i8` … `i64`, `isize`, `f32`, `f64`)
 are not keywords but predeclared type names; they cannot be redeclared.

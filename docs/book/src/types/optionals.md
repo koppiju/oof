@@ -1,3 +1,51 @@
 # Optionals
 
-> **Status:** this chapter has not been written yet.
+`?T` is the type of values that are either `none` or `some(v)` for a value `v` of type `T`.
+
+```oof
+?u32 a = none
+?u32 b = some(5)
+?u32 c = 5           // a value of type T converts implicitly to some(..) of type ?T
+```
+
+`?T` is a copy type if `T` is a copy type, and a move type otherwise.
+
+## Inspecting optionals
+
+```oof
+if some(x) = b {             // binds x if b is some(..)
+    io::println("%", x)
+}
+
+u32 v = b ?? 0               // b if b is some, otherwise the right operand
+u32 w = b!!                  // b's payload; panics if b is none
+```
+
+The binding form `some(x) = e` may appear as the condition of `if` and `while` and as a pattern in `match`
+(see [Pattern matching](../expr/match.md)). The binding `x` is a copy of the payload for copy types; for move types,
+binding moves the payload out of `e` and leaves `e` as `none` (see below).
+
+`e!!` unwraps the optional and panics with a message naming the source location if it is `none`.
+`a ?? b` evaluates `b` only if `a` is `none`.
+
+## Moving out of optionals
+
+Moving a value out of an optional place leaves the place initialized with `none`:
+
+```oof
+mut ?*Node next = some(new Node(..))
+?*Node taken = next           // next is none now, not uninitialized
+```
+
+This makes optional fields the natural way to take ownership out of an object that is only reachable through a link.
+
+## Optional owners and links
+
+`?*T` (optional owner) and `?&T` / `?&mut T` (optional link) are represented as a single pointer, with `none` as the
+null pointer. They are the building blocks of linked data structures.
+
+## Restrictions
+
+A [link](indirection.md) must not point into the payload of an optional stored inline (for example `&x!!` where `x`
+has type `?Point`), because assigning `none` to the optional would invalidate it. Links to the optional itself
+(`&x`, type `&?Point`) and links to the target of an optional owner (`&*p!!` where `p` has type `?*Point`) are allowed.
