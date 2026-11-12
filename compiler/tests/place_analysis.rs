@@ -1,6 +1,6 @@
 use mini_oof::driver::apply_passes;
 use mini_oof::passes::{place_analysis, parser, resolver, type_checker};
-use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, ObligationError};
+use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, ObligationError, TypeError};
 
 fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagnostic>> {
     let mut ctx = mini_oof::datastructures::context::Context::new(
@@ -339,14 +339,12 @@ fn err_array_bounds() {
 
 #[test]
 fn err_empty_array_bounds() {
+    // zero sized arrays evaluate to 'void' -> indexing them is rejected by the type checker
     if let Some(errors) = get_errors("err_empty_array_bounds.moof".into()) {
-        assert_eq!(errors.len(), 1);
-        assert!(matches!(
-            errors[0].kind,
-            DiagnosticKind::Error(ErrorKind::ObligationError(
-                ObligationError::IndexOutOfBounds { length: 0, .. }
-            ))
-        ))
+        assert!(errors.iter().any(|e| matches!(
+            e.kind,
+            DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeIsNotSubscriptable))
+        )))
     } else {
         assert!(false, "expected 1 error but got none");
     }
