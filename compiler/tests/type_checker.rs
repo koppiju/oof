@@ -142,6 +142,22 @@ mod item {
         }
 
         #[test]
+        fn err_function_returns_no_value_but_return_type_is_non_void() {
+            // a bare 'return' is only allowed in functions with return type void
+            if let Some(errors) = get_errors(
+                "item/function/err_function_returns_no_value_but_return_type_is_non_void.moof".into(),
+            ) {
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(
+                    errors[0].kind,
+                    DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch { .. }))
+                ));
+            } else {
+                assert!(false, "expected 1 error but got none");
+            }
+        }
+
+        #[test]
         fn err_function_returns_value_of_unexpected_primitive_type() {
             // returning a value of an unexpected (i.e. not matching the function's return type) type is not allowed
             if let Some(errors) = get_errors(

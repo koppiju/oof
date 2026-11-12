@@ -1299,7 +1299,11 @@ fn type_of_return(
             ctx.modules[ctx.scopes[parent_scope.0].owning_module.0]
                 .diagnostics
                 .push(Diagnostic {
-                    msg: String::from("a condition must evaluate to a value of type bool"),
+                    msg: if value.is_some() {
+                        String::from("the returned value does not match the function's return type")
+                    } else {
+                        String::from("a function with a non-void return type must return a value")
+                    },
                     loc: expr.location.clone(),
                     mod_path: mod_path,
                     kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::TypeMismatch {
@@ -1310,7 +1314,10 @@ fn type_of_return(
                                 hi: expr.clone().location.lo + 6,
                             },
                         ),
-                        actual: (actual_ty, value.clone().unwrap().location),
+                        actual: (
+                            actual_ty,
+                            value.as_ref().map_or(expr.location, |v| v.location),
+                        ),
                     })),
                 });
         }
