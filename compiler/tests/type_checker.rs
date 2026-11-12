@@ -131,9 +131,11 @@ mod item {
         fn err_functions_return_type_is_non_void_and_does_not_return_a_value() {
             // a function with a return type different to void must return a value
             if let Some(errors) = get_errors("item/function/err_functions_return_type_is_non_void_and_does_not_return_a_value.moof".into()) {
-                assert!(errors.len() == 1, "expected no errors but got: {:?}", errors);
-                // FIXME matches!
-                // assert!(matches!())
+                assert!(errors.len() == 1, "expected 1 error but got: {:?}", errors);
+                assert!(matches!(
+                    errors[0].kind,
+                    DiagnosticKind::Error(ErrorKind::TypeError(TypeError::MissingReturn))
+                ));
             } else {
                 assert!(false, "expected 1 error but got none");
             }

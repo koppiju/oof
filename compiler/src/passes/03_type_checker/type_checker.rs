@@ -165,6 +165,7 @@ fn check_global_function(ctx: &mut Context, module_id: ModuleId, f: &Located<Fun
     else {
         panic!("function signature must be declared during the resolver pass");
     };
+    let signature = signature.clone();
 
     // function parameters must not be of type void
     for param_i in 0..signature.parameters.len() {
@@ -189,6 +190,45 @@ fn check_global_function(ctx: &mut Context, module_id: ModuleId, f: &Located<Fun
     } else {
         TypeId(resolver::VOID_TY_ID)
     };
+
+    // functions with a non-void return type must return a value on every path
+    if let Some(body) = &f.node.body {
+        if signature.return_type != TypeId(resolver::VOID_TY_ID) && !always_returns(body) {
+            let mod_path = ctx.modules[module_id.0].source_path.clone();
+            ctx.modules[module_id.0].diagnostics.push(Diagnostic {
+                msg: String::from("function with a non-void return type does not return a value on every path"),
+                loc: f.node.return_type.location,
+                mod_path: mod_path,
+                kind: DiagnosticKind::Error(ErrorKind::TypeError(TypeError::MissingReturn)),
+            });
+        }
+    }
+}
+
+/// Conservative check whether evaluating `expr` always ends in a `return` (or never terminates).
+fn always_returns(expr: &LocatedExpression) -> bool {
+    match &*expr.node {
+        Expression::Return(_) => true,
+        // a non-terminated block yields its last expression as value (implicit return)
+        Expression::Block(exprs, last_terminated) => {
+            exprs.iter().any(always_returns) || (!last_terminated && !exprs.is_empty())
+        }
+        Expression::Unsafe(e) => always_returns(e),
+        Expression::Conditional {
+            conditional_branches,
+            else_branch: Some(else_branch),
+        } => {
+            conditional_branches
+                .iter()
+                .all(|b| always_returns(&b.node.expression))
+                && always_returns(else_branch)
+        }
+        // there is no 'break' -> a loop with a constant 'true' condition never terminates
+        Expression::Loop { condition, .. } => {
+            matches!(&*condition.node, Expression::Literal(Literal::Bool(true)))
+        }
+        _ => false,
+    }
 }
 
 fn check_extern(ctx: &mut Context, e: &Vec<Located<FunctionDefinition>>) {}

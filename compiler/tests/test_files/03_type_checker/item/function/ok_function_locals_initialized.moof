@@ -1,4 +1,4 @@
-int main()
+void main()
 {
     bool a = true;
     char b = 'a';

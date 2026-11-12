@@ -1,4 +1,4 @@
-int main() {
+void main() {
     bool ab = true > false;
     bool bb = false < true;
     bool cb = false >= true;

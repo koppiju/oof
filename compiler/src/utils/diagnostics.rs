@@ -50,6 +50,7 @@ pub enum TypeError {
     TypeIsNotSubscriptable,
     InvalidMemberAccess((String, Location), (String, Location)),
     InvalidReturnValue,
+    MissingReturn,
     CanOnlyAssignToMutableVariable,
     CanOnlyMutablyBorrowMutablePlace,
     ImmutableVariableReassignment {

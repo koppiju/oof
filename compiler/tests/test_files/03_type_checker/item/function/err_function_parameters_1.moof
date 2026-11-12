@@ -1,2 +1,2 @@
 void foo(void x) {}
-int main() {}
+int main() { return 0; }

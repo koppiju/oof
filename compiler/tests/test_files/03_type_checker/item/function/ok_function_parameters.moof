@@ -1,2 +1,2 @@
-int foo(int a, float b, char c, bool d) { }
-int main() { }
+void foo(int a, float b, char c, bool d) { }
+int main() { return 0; }
