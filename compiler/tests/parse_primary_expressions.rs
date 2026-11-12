@@ -9,7 +9,7 @@ use mini_oof::passes::parser::grammer;
 fn parse_primary_literal_bool_true() {
     let source = "true";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Bool(value)) => {
@@ -23,7 +23,7 @@ fn parse_primary_literal_bool_true() {
 fn parse_primary_literal_bool_false() {
     let source = "false";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Bool(value)) => {
@@ -37,7 +37,7 @@ fn parse_primary_literal_bool_false() {
 fn parse_primary_literal_char_letter() {
     let source = "'a'";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Char(value)) => {
@@ -51,7 +51,7 @@ fn parse_primary_literal_char_letter() {
 fn parse_primary_literal_char_num() {
     let source = "'4'";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Char(value)) => {
@@ -65,7 +65,7 @@ fn parse_primary_literal_char_num() {
 fn parse_primary_literal_char_newline() {
     let source = "'\\n'";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Char(value)) => {
@@ -79,7 +79,7 @@ fn parse_primary_literal_char_newline() {
 fn parse_primary_literal_char_nul() {
     let source = "'\\0'";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Char(value)) => {
@@ -93,7 +93,7 @@ fn parse_primary_literal_char_nul() {
 fn parse_primary_literal_uint_small() {
     let source = "42";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Int(value)) => {
@@ -107,7 +107,7 @@ fn parse_primary_literal_uint_small() {
 fn parse_primary_literal_uint_large() {
     let source = "170141183460469231731687303715884105723";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Int(value)) => {
@@ -121,7 +121,7 @@ fn parse_primary_literal_uint_large() {
 fn parse_primary_literal_float() {
     let source = "3.1415";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Float(value)) => {
@@ -135,7 +135,7 @@ fn parse_primary_literal_float() {
 fn parse_primary_literal_string() {
     let source = "\"Hello, world!\"";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::String(value)) => {
@@ -149,7 +149,7 @@ fn parse_primary_literal_string() {
 fn parse_primary_literal_string_empty() {
     let source = "\"\"";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::String(value)) => {
@@ -163,7 +163,7 @@ fn parse_primary_literal_string_empty() {
 fn parse_primary_literal_string_with_escapes() {
     let source = "\"Hello, \\nworld!\\0\"";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::String(value)) => {
@@ -181,7 +181,7 @@ fn parse_primary_literal_string_with_escapes() {
 fn parse_primary_identifier_underline() {
     let source = "_";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Identifier(value) => {
@@ -195,7 +195,7 @@ fn parse_primary_identifier_underline() {
 fn parse_primary_identifier_short() {
     let source = "a";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Identifier(value) => {
@@ -209,7 +209,7 @@ fn parse_primary_identifier_short() {
 fn parse_primary_identifier_long() {
     let source = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Identifier(value) => {
@@ -230,7 +230,7 @@ fn parse_primary_identifier_long() {
 fn parse_primary_brackets_around_primary() {
     let source = "(42)";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Int(value)) => {
@@ -244,7 +244,7 @@ fn parse_primary_brackets_around_primary() {
 fn parse_primary_brackets_around_composite() {
     let source = "(42 + 23)";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Binary {
@@ -276,7 +276,7 @@ fn parse_primary_brackets_around_composite() {
 fn parse_primary_brackets_nested() {
     let source = "((42 + 23) * (42 + 23))";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Binary {
@@ -348,7 +348,7 @@ fn parse_primary_brackets_nested() {
 fn parse_primary_list_empty() {
     let source = "[]";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::List(value) => {
@@ -362,7 +362,7 @@ fn parse_primary_list_empty() {
 fn parse_primary_list_single_elem() {
     let source = "[42]";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::List(value) => {
@@ -376,7 +376,7 @@ fn parse_primary_list_single_elem() {
 fn parse_primary_list_multi_elem() {
     let source = "[42, 43, 44, 45]";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::List(value) => {
@@ -390,7 +390,7 @@ fn parse_primary_list_multi_elem() {
 fn parse_primary_list_initializer() {
     let source = "[0; 16]";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::ListInitializer {
@@ -411,7 +411,7 @@ fn parse_primary_list_initializer() {
 fn parse_primitive_ctor() {
     let source = "int(3)";
     let result = grammer::ExprParser::new().parse(source);
-    assert!(result.is_ok(), "parser error: {}", result.err().unwrap());
+    assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     let Expression::Unary {
         operator: call_operator,

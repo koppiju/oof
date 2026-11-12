@@ -3,6 +3,9 @@ use crate::datastructures::ir::ast::{
     PrimitiveDatatype,
 };
 
+/// message and location (lo, hi) of an expression that does not denote a type
+pub type TypeExprError = (&'static str, usize, usize);
+
 fn primitive_datatype(name: &str) -> Option<PrimitiveDatatype> {
     match name {
         "void" => Some(PrimitiveDatatype::Void),
@@ -14,10 +17,10 @@ fn primitive_datatype(name: &str) -> Option<PrimitiveDatatype> {
     }
 }
 
-fn type_path_to_string(expr: LocatedExpression) -> String {
-    let Located { node, .. } = expr;
+fn type_path_to_string(expr: LocatedExpression) -> Result<String, TypeExprError> {
+    let Located { node, location, .. } = expr;
 
-    match *node {
+    Ok(match *node {
         Expression::Identifier(name) => name,
         Expression::Binary {
             left,
@@ -27,21 +30,21 @@ fn type_path_to_string(expr: LocatedExpression) -> String {
             Operator::NamespaceResolution => {
                 format!(
                     "{}::{}",
-                    type_path_to_string(left),
-                    type_path_to_string(right)
+                    type_path_to_string(left)?,
+                    type_path_to_string(right)?
                 )
             }
-            _ => unreachable!("invalid operator in type path"),
+            _ => return Err(("invalid operator in type path", location.lo, location.hi)),
         },
-        _ => unreachable!("invalid expression in type path"),
-    }
+        _ => return Err(("invalid expression in type path", location.lo, location.hi)),
+    })
 }
 
-pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
+pub fn expr_to_type(expr: LocatedExpression) -> Result<LocatedDatatype, TypeExprError> {
     let lo = expr.location.lo;
     let hi = expr.location.hi;
 
-    match *expr.node {
+    Ok(match *expr.node {
         Expression::Identifier(name) => {
             if let Some(primitive) = primitive_datatype(&name) {
                 LocatedDatatype::new(
@@ -70,73 +73,70 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                     hi,
                     format!(
                         "{}::{}",
-                        type_path_to_string(left),
-                        type_path_to_string(right)
+                        type_path_to_string(left)?,
+                        type_path_to_string(right)?
                     ),
                 ))),
             ),
-            _ => unreachable!("invalid binary operator in type expression"),
+            _ => return Err(("invalid binary operator in type expression", lo, hi)),
         },
         Expression::Unary { operator, operand } => {
             let composite = match operator.node {
                 Operator::Deref => match *operand.node {
                     Expression::List(items) => {
                         let mut items = items;
-                        assert!(
-                            items.len() == 1,
-                            "vector type expects exactly one element type"
-                        );
-                        CompositeDatatype::Vector{ base: expr_to_type(items.remove(0)), is_mut: false }
+                        if !(items.len() == 1) {
+                            return Err(("vector type expects exactly one element type", lo, hi));
+                        }
+                        CompositeDatatype::Vector{ base: expr_to_type(items.remove(0))?, is_mut: false }
                     }
                     other => CompositeDatatype::Pointer{
                         base: expr_to_type(LocatedExpression::new(
                             operand.location.lo,
                             operand.location.hi,
                             Box::new(other),
-                        )),
+                        ))?,
                         is_mut: false
                     }
                 },
                 Operator::AddressOf => match *operand.node {
                     Expression::List(items) => {
                         let mut items = items;
-                        assert!(
-                            items.len() == 1,
-                            "slice type expects exactly one element type"
-                        );
-                        CompositeDatatype::Slice{ base: expr_to_type(items.remove(0)), is_mut: false }
+                        if !(items.len() == 1) {
+                            return Err(("slice type expects exactly one element type", lo, hi));
+                        }
+                        CompositeDatatype::Slice{ base: expr_to_type(items.remove(0))?, is_mut: false }
                     }
                     other => CompositeDatatype::Reference{
                         base: expr_to_type(LocatedExpression::new(
                             operand.location.lo,
                             operand.location.hi,
                             Box::new(other),
-                        )),
+                        ))?,
                         is_mut: false
                     },
                 },
                 Operator::MutableBorrow => match *operand.node {
                     Expression::List(items) => {
                         let mut items = items;
-                        assert!(
-                            items.len() == 1,
-                            "slice type expects exactly one element type"
-                        );
-                        CompositeDatatype::Slice{ base: expr_to_type(items.remove(0)), is_mut: true }
+                        if !(items.len() == 1) {
+                            return Err(("slice type expects exactly one element type", lo, hi));
+                        }
+                        CompositeDatatype::Slice{ base: expr_to_type(items.remove(0))?, is_mut: true }
                     }
                     other => CompositeDatatype::Reference{
                         base: expr_to_type(LocatedExpression::new(
                             operand.location.lo,
                             operand.location.hi,
                             Box::new(other),
-                        )),
+                        ))?,
                         is_mut: true
                     },
                 },
-                Operator::MutablePointerType => CompositeDatatype::Pointer{ base: expr_to_type(operand), is_mut: true },
-                Operator::RawPointerType => CompositeDatatype::RawPointer{ base: expr_to_type(operand), is_mut: false },
-                Operator::OptionalType => CompositeDatatype::Option(expr_to_type(operand)),
-                _ => unreachable!("invalid unary operator '{:#?}' in type expression", operator.node),
+                Operator::MutablePointerType => CompositeDatatype::Pointer{ base: expr_to_type(operand)?, is_mut: true },
+                Operator::RawPointerType => CompositeDatatype::RawPointer{ base: expr_to_type(operand)?, is_mut: false },
+                Operator::OptionalType => CompositeDatatype::Option(expr_to_type(operand)?),
+                _ => return Err(("invalid unary operator in type expression", lo, hi)),
             };
 
             LocatedDatatype::new(
@@ -155,18 +155,17 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                 lo,
                 hi,
                 CompositeDatatype::Array {
-                    element_type: expr_to_type(init_elem),
+                    element_type: expr_to_type(init_elem)?,
                     size: n_elements,
                 },
             ))),
         ),
         Expression::List(mut init_elem) => {
-            assert!(
-                init_elem.len() == 1,
-                "invalid vector type -> should become a diagnostic!",
-            );
+            if !(init_elem.len() == 1) {
+                            return Err(("invalid vector type -> should become a diagnostic!", lo, hi));
+                        }
 
-            let base_type = expr_to_type(init_elem.remove(0));
+            let base_type = expr_to_type(init_elem.remove(0))?;
             LocatedDatatype::new(
                 lo,
                 hi,
@@ -177,6 +176,6 @@ pub fn expr_to_type(expr: LocatedExpression) -> LocatedDatatype {
                 ))),
             )
         }
-        _ => unreachable!("invalid expression in type expression {:?}", expr),
-    }
+        _ => return Err(("expected a type", lo, hi)),
+    })
 }

@@ -7,6 +7,7 @@ use crate::utils::diagnostics::{
 use crate::utils::configuration::Verbosity;
 use crate::utils::out;
 
+use crate::passes::parser::type_expr_to_type::TypeExprError;
 use lalrpop_util::{ParseError, lalrpop_mod};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -133,8 +134,8 @@ pub fn parse_module(source_path: &Path) -> Result<ModuleAst, Diagnostic> {
     }
 }
 
-fn parse_error_to_diagnostic<T, E: ToString>(
-    err: ParseError<usize, T, E>,
+fn parse_error_to_diagnostic<T>(
+    err: ParseError<usize, T, TypeExprError>,
     source_path: PathBuf,
 ) -> Diagnostic {
     let (msg, loc, err_kind) = match err {
@@ -173,9 +174,11 @@ fn parse_error_to_diagnostic<T, E: ToString>(
             Location { lo, hi },
             ErrorKind::ParserError(ParserError::ExtraToken),
         ),
-        ParseError::User { error } => (
-            error.to_string(),
-            Location { lo: 0, hi: 0 },
+        ParseError::User {
+            error: (msg, lo, hi),
+        } => (
+            msg.to_string(),
+            Location { lo, hi },
             ErrorKind::ParserError(ParserError::InvalidToken),
         ),
     };

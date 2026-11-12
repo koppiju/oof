@@ -1,0 +1,4 @@
+int main() {
+    5 x = 3;
+    return 0;
+}

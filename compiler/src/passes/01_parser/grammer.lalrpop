@@ -1,8 +1,12 @@
 use crate::datastructures::ir::ast::*;
-use crate::passes::parser::type_expr_to_type::expr_to_type;
+use crate::passes::parser::type_expr_to_type::{expr_to_type, TypeExprError};
 use lalrpop_util::ParseError;
 use std::str::FromStr;
 grammar;
+
+extern {
+    type Error = TypeExprError;
+}
 
 match {
     r"\s+" => { },
@@ -219,7 +223,11 @@ pub ExternItem: Item = {
                 Item::GlobalFunction(mut definition) => {
                     if definition.node.body.is_some() {
                         return Err(ParseError::User {
-                            error: "extern functions must not have a body",
+                            error: (
+                                "extern functions must not have a body",
+                                definition.location.lo,
+                                definition.location.hi,
+                            ),
                         });
                     }
 
@@ -238,7 +246,7 @@ pub ExternItem: Item = {
 // DATATYPE
 // --------------------------------------------------------
 
-Datatype: LocatedDatatype = <expr:TypeExpr> => expr_to_type(expr);
+Datatype: LocatedDatatype = <expr:TypeExpr> =>? expr_to_type(expr).map_err(|error| ParseError::User { error });
 
 CollectionTypePrefixOperator: LocatedOperator = {
     <lo:@L> "*[" <hi:@R> => Located::new(lo, hi, Operator::Deref),
