@@ -1,0 +1,70 @@
+//! Definitions: every named entity of a program (items, fields, variants, error ids, modules).
+
+use crate::datastructures::span::Span;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DefId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct ModuleId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefKind {
+    Module,
+    Struct,
+    Field,
+    Enum,
+    Variant,
+    Errset,
+    ErrorId,
+    Fn,
+    /// a method or associated function inside an `impl`
+    AssocFn,
+    Static,
+    Trait,
+    Impl,
+    /// a type created by `extend`
+    Extension,
+    /// a primitive type (`u8`, `bool`, ...)
+    Primitive,
+}
+
+#[derive(Debug, Clone)]
+pub struct Def {
+    pub kind: DefKind,
+    pub name: String,
+    pub module: ModuleId,
+    /// enclosing definition (the struct of a field, the enum of a variant, the impl of a method, ...)
+    pub parent: Option<DefId>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+/// All definitions of a program, indexed by `DefId`.
+#[derive(Debug, Default)]
+pub struct Defs {
+    defs: Vec<Def>,
+}
+
+impl Defs {
+    pub fn add(&mut self, def: Def) -> DefId {
+        self.defs.push(def);
+        DefId(self.defs.len() as u32 - 1)
+    }
+
+    pub fn get(&self, id: DefId) -> &Def {
+        &self.defs[id.0 as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.defs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.defs.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (DefId, &Def)> {
+        self.defs.iter().enumerate().map(|(i, d)| (DefId(i as u32), d))
+    }
+}

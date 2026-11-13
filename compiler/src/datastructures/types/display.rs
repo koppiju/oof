@@ -1,0 +1,49 @@
+//! The source form of types in diagnostics (`docs/book/src/types/index.md`), shared by the type checker (which
+//! resolves inference variables on the way) and the later passes.
+
+use super::def::DefId;
+use super::ty::{ErrsetTy, FloatTy, TyId, TyKind};
+
+/// Renders `ty` in source syntax. `kind_of` yields the kind of a type (after resolving inference variables, if
+/// any); `name_of` the name of a struct, enum or error set as it should appear (plain or module-qualified).
+pub fn render_ty(ty: TyId, kind_of: &mut dyn FnMut(TyId) -> TyKind, name_of: &dyn Fn(DefId) -> String) -> String {
+    let kind = kind_of(ty);
+    let mut r = |t: TyId| render_ty(t, &mut *kind_of, name_of);
+    let mutability = |mutable: bool| if mutable { "mut " } else { "" };
+    match kind {
+        TyKind::Unit => "u0".into(),
+        TyKind::Bool => "bool".into(),
+        TyKind::Char => "char".into(),
+        TyKind::Int(it) => it.name().into(),
+        TyKind::Float(FloatTy::F32) => "f32".into(),
+        TyKind::Float(FloatTy::F64) => "f64".into(),
+        TyKind::Struct { def, args } | TyKind::Enum { def, args } if args.is_empty() => name_of(def),
+        TyKind::Struct { def, args } | TyKind::Enum { def, args } => {
+            let args: Vec<String> = args.iter().map(|a| r(*a)).collect();
+            format!("{}[{}]", name_of(def), args.join(", "))
+        }
+        TyKind::Errset(ErrsetTy::All) => "all".into(),
+        TyKind::Errset(ErrsetTy::Union(sets)) if sets.is_empty() => "empty".into(),
+        TyKind::Errset(ErrsetTy::Union(sets)) => sets.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
+        TyKind::Fallible { value, errset } => format!("{} !{}", r(value), r(errset)),
+        TyKind::Array { elem, len } => format!("[{}; {}]", r(elem), len),
+        TyKind::Optional(t) => format!("?{}", r(t)),
+        TyKind::Owner(t) => format!("*{}", r(t)),
+        TyKind::Buffer(t) => format!("*[{}]", r(t)),
+        TyKind::Link { mutable, target } => format!("&{}{}", mutability(mutable), r(target)),
+        TyKind::Slice { mutable, elem } => format!("&{}[{}]", mutability(mutable), r(elem)),
+        TyKind::Raw { mutable, target } => format!("#{}{}", mutability(mutable), r(target)),
+        TyKind::Fn(f) => {
+            let params: Vec<String> = f.params.iter().map(|p| r(*p)).collect();
+            let errset = f.errset.map(|e| format!(" !{}", r(e))).unwrap_or_default();
+            format!("{}fn {} ({}){}", if f.is_unsafe { "unsafe " } else { "" }, r(f.ret), params.join(", "), errset)
+        }
+        TyKind::Promise(t) => format!("Promise[{}]", r(t)),
+        TyKind::Smu(t) => format!("smu {}", r(t)),
+        TyKind::Param { name, .. } => name,
+        TyKind::Never => "never".into(),
+        TyKind::IntVar(_) => "{integer}".into(),
+        TyKind::FloatVar(_) => "{float}".into(),
+        TyKind::Error => "{error}".into(),
+    }
+}

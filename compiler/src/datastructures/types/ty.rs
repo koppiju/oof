@@ -1,0 +1,258 @@
+//! Semantic types and the type interner.
+
+use std::collections::HashMap;
+
+use super::def::DefId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TyId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IntTy {
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+    I8,
+    I16,
+    I32,
+    I64,
+    Isize,
+}
+
+impl IntTy {
+    pub fn is_signed(self) -> bool {
+        matches!(self, IntTy::I8 | IntTy::I16 | IntTy::I32 | IntTy::I64 | IntTy::Isize)
+    }
+
+    /// width in bits; pointer-sized integers are 64 bit on all supported targets
+    pub fn bits(self) -> u32 {
+        match self {
+            IntTy::U8 | IntTy::I8 => 8,
+            IntTy::U16 | IntTy::I16 => 16,
+            IntTy::U32 | IntTy::I32 => 32,
+            IntTy::U64 | IntTy::I64 | IntTy::Usize | IntTy::Isize => 64,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            IntTy::U8 => "u8",
+            IntTy::U16 => "u16",
+            IntTy::U32 => "u32",
+            IntTy::U64 => "u64",
+            IntTy::Usize => "usize",
+            IntTy::I8 => "i8",
+            IntTy::I16 => "i16",
+            IntTy::I32 => "i32",
+            IntTy::I64 => "i64",
+            IntTy::Isize => "isize",
+        }
+    }
+
+    /// smallest and largest value as i128
+    pub fn range(self) -> (i128, i128) {
+        let bits = self.bits();
+        if self.is_signed() {
+            (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+        } else {
+            (0, (1i128 << bits) - 1)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FloatTy {
+    F32,
+    F64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InferVar(pub u32);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TyKind {
+    /// `u0`
+    Unit,
+    Bool,
+    Char,
+    Int(IntTy),
+    Float(FloatTy),
+    Struct { def: DefId, args: Vec<TyId> },
+    Enum { def: DefId, args: Vec<TyId> },
+    /// an error set used as a type: its values are the error ids of the set (`docs/book/src/items/errsets.md`)
+    Errset(ErrsetTy),
+    /// the outcome of a call of a fallible function `T f(..) !E`: a success value of type `value` or an error id of
+    /// the error set type `errset`. Only the call expressions handled by `catch`, `!` and `!!` (HIR) and the results
+    /// of calls and the return places of fallible functions (MIR) have this type; it is not a type of the language.
+    Fallible { value: TyId, errset: TyId },
+    Array { elem: TyId, len: u64 },
+    Optional(TyId),
+    /// `*T`
+    Owner(TyId),
+    /// `*[T]`
+    Buffer(TyId),
+    /// `&T`, `&mut T`
+    Link { mutable: bool, target: TyId },
+    /// `&[T]`, `&mut [T]`
+    Slice { mutable: bool, elem: TyId },
+    /// `#T`, `#mut T`
+    Raw { mutable: bool, target: TyId },
+    Fn(FnTy),
+    /// `Promise[T]`: the result of a `context { .. }` block (see `docs/book/src/concurrency.md`); a move type
+    Promise(TyId),
+    /// `smu T`: shared-mutable storage holding a `T` (`docs/book/src/concurrency.md#shared-mutable-variables`). Only
+    /// the target of a link or owner has this type (`&smu T`, `*smu T`): such a place is a storage root of its own
+    /// that carries a reader-writer lock and can only be accessed in a `lock` block. Laid out like `T`.
+    Smu(TyId),
+    /// a generic type parameter (index into the enclosing item's generics)
+    Param { index: u32, name: String },
+    /// type of diverging expressions (`return`, `break`, panics); coerces to every type
+    Never,
+    /// an untyped integer literal not yet fixed by its context
+    IntVar(InferVar),
+    /// an untyped float literal not yet fixed by its context
+    FloatVar(InferVar),
+    /// produced after an error has been reported; compatible with everything
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FnTy {
+    pub is_unsafe: bool,
+    pub params: Vec<TyId>,
+    pub ret: TyId,
+    /// the error set type of a fallible function (`fn R (A) !E`); `None` for infallible functions
+    pub errset: Option<TyId>,
+}
+
+/// An error set as a type (`docs/book/src/items/errsets.md#error-sets-as-types`). Sets are named as written; two
+/// sets with the same ids are different types that convert into each other.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ErrsetTy {
+    /// `all`: every error id of the program
+    All,
+    /// the union of named error sets (sorted, without duplicates); no sets is `empty`
+    Union(Vec<DefId>),
+}
+
+/// Interns types so that structurally equal types have equal ids.
+#[derive(Debug, Default)]
+pub struct Types {
+    kinds: Vec<TyKind>,
+    map: HashMap<TyKind, TyId>,
+}
+
+/// Ids of frequently used types, created when the interner is created.
+#[derive(Debug, Clone, Copy)]
+pub struct Common {
+    pub unit: TyId,
+    pub bool: TyId,
+    pub char: TyId,
+    pub u8: TyId,
+    pub u16: TyId,
+    pub u32: TyId,
+    pub u64: TyId,
+    pub usize: TyId,
+    pub i8: TyId,
+    pub i16: TyId,
+    pub i32: TyId,
+    pub i64: TyId,
+    pub isize: TyId,
+    pub f32: TyId,
+    pub f64: TyId,
+    pub never: TyId,
+    pub error: TyId,
+    /// `&[char]`, the type of string literals
+    pub str: TyId,
+}
+
+impl Types {
+    pub fn new() -> (Types, Common) {
+        let mut t = Types::default();
+        let char = t.intern(TyKind::Char);
+        let common = Common {
+            unit: t.intern(TyKind::Unit),
+            bool: t.intern(TyKind::Bool),
+            char,
+            u8: t.intern(TyKind::Int(IntTy::U8)),
+            u16: t.intern(TyKind::Int(IntTy::U16)),
+            u32: t.intern(TyKind::Int(IntTy::U32)),
+            u64: t.intern(TyKind::Int(IntTy::U64)),
+            usize: t.intern(TyKind::Int(IntTy::Usize)),
+            i8: t.intern(TyKind::Int(IntTy::I8)),
+            i16: t.intern(TyKind::Int(IntTy::I16)),
+            i32: t.intern(TyKind::Int(IntTy::I32)),
+            i64: t.intern(TyKind::Int(IntTy::I64)),
+            isize: t.intern(TyKind::Int(IntTy::Isize)),
+            f32: t.intern(TyKind::Float(FloatTy::F32)),
+            f64: t.intern(TyKind::Float(FloatTy::F64)),
+            never: t.intern(TyKind::Never),
+            error: t.intern(TyKind::Error),
+            str: t.intern(TyKind::Slice { mutable: false, elem: char }),
+        };
+        (t, common)
+    }
+
+    pub fn intern(&mut self, kind: TyKind) -> TyId {
+        if let Some(id) = self.map.get(&kind) {
+            return *id;
+        }
+        let id = TyId(self.kinds.len() as u32);
+        self.kinds.push(kind.clone());
+        self.map.insert(kind, id);
+        id
+    }
+
+    /// Number of interned types; type ids are `0..len()`.
+    pub fn len(&self) -> usize {
+        self.kinds.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kinds.is_empty()
+    }
+
+    pub fn kind(&self, id: TyId) -> &TyKind {
+        &self.kinds[id.0 as usize]
+    }
+
+    pub fn int(&mut self, int: IntTy) -> TyId {
+        self.intern(TyKind::Int(int))
+    }
+
+    pub fn link(&mut self, mutable: bool, target: TyId) -> TyId {
+        self.intern(TyKind::Link { mutable, target })
+    }
+
+    pub fn optional(&mut self, inner: TyId) -> TyId {
+        self.intern(TyKind::Optional(inner))
+    }
+
+    pub fn owner(&mut self, target: TyId) -> TyId {
+        self.intern(TyKind::Owner(target))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interning_is_structural() {
+        let (mut t, c) = Types::new();
+        let a = t.link(true, c.i32);
+        let b = t.intern(TyKind::Link { mutable: true, target: c.i32 });
+        assert_eq!(a, b);
+        assert_ne!(a, t.link(false, c.i32));
+        assert_eq!(t.intern(TyKind::Int(IntTy::U8)), c.u8);
+    }
+
+    #[test]
+    fn int_ranges() {
+        assert_eq!(IntTy::U8.range(), (0, 255));
+        assert_eq!(IntTy::I8.range(), (-128, 127));
+        assert_eq!(IntTy::U64.range().1, u64::MAX as i128);
+    }
+}
