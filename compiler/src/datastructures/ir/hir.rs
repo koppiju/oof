@@ -1,0 +1,608 @@
+//! Typed high-level IR.
+//!
+//! The type checker produces one `Body` per function. Compared to the AST, a HIR body
+//!
+//! - refers to definitions and locals by id instead of by name,
+//! - has a type on every expression,
+//! - makes implicit operations explicit: coercions, automatic dereferencing of owners and links,
+//!   automatic linking of method receivers, the implicit `some(..)` wrapping, and literal typing,
+//! - keeps the source structure (blocks, `if`, loops); lowering to a control-flow graph happens in MIR.
+//!
+//! Every expression keeps the `NodeId` of the AST node it was created from (`origin`), which
+//! identifies the source construct for diagnostics and stable instrumentation ids.
+
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyId;
+use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
+use crate::datastructures::span::Span;
+
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LocalId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ExprId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PatId(pub u32);
+
+#[derive(Debug, Clone)]
+pub struct Body {
+    /// the function this body belongs to
+    pub owner: DefId,
+    pub params: Vec<LocalId>,
+    pub locals: Vec<LocalDecl>,
+    pub exprs: Vec<Expr>,
+    pub pats: Vec<Pat>,
+    /// the function body (a block expression)
+    pub value: ExprId,
+}
+
+impl Body {
+    pub fn expr(&self, id: ExprId) -> &Expr {
+        &self.exprs[id.0 as usize]
+    }
+
+    pub fn local(&self, id: LocalId) -> &LocalDecl {
+        &self.locals[id.0 as usize]
+    }
+
+    pub fn pat(&self, id: PatId) -> &Pat {
+        &self.pats[id.0 as usize]
+    }
+
+    /// See [`called_fn`].
+    pub fn called_fn(&self, e: ExprId) -> Option<DefId> {
+        called_fn(&self.exprs, e)
+    }
+}
+
+/// The function called directly by the call expression `e` among `exprs` (also through the block evaluating its
+/// named arguments); `None` for calls through function pointers and other expressions.
+pub fn called_fn(exprs: &[Expr], e: ExprId) -> Option<DefId> {
+    match &exprs[e.0 as usize].kind {
+        ExprKind::Call { callee, .. } => Some(*callee),
+        ExprKind::Block(Block { tail: Some(t), .. }) => called_fn(exprs, *t),
+        _ => None,
+    }
+}
+
+impl Body {
+    /// A body consisting of the expression `root` of this body and everything it refers to (the locals are kept,
+    /// expressions and patterns are renumbered in visiting order). Used to split a body into parts.
+    pub fn extract(&self, root: ExprId) -> Body {
+        let mut x = Extractor { src: self, exprs: Vec::new(), pats: Vec::new(), expr_map: HashMap::new(), pat_map: HashMap::new() };
+        let value = x.expr(root);
+        Body {
+            owner: self.owner,
+            params: self.params.clone(),
+            locals: self.locals.clone(),
+            exprs: x.exprs.into_iter().map(|e| e.expect("copied expression")).collect(),
+            pats: x.pats.into_iter().map(|p| p.expect("copied pattern")).collect(),
+            value,
+        }
+    }
+}
+
+/// The state of [`Body::extract`]: the copies made so far and the new ids of the copied originals.
+struct Extractor<'b> {
+    src: &'b Body,
+    exprs: Vec<Option<Expr>>,
+    pats: Vec<Option<Pat>>,
+    expr_map: HashMap<ExprId, ExprId>,
+    pat_map: HashMap<PatId, PatId>,
+}
+
+impl Extractor<'_> {
+    fn expr(&mut self, e: ExprId) -> ExprId {
+        if let Some(n) = self.expr_map.get(&e) {
+            return *n;
+        }
+        let id = ExprId(self.exprs.len() as u32);
+        self.exprs.push(None);
+        self.expr_map.insert(e, id);
+        let mut copy = self.src.expr(e).clone();
+        let (es, ps) = copy.kind.children();
+        es.into_iter().for_each(|x| {
+            self.expr(x);
+        });
+        ps.into_iter().for_each(|q| {
+            self.pat(q);
+        });
+        copy.kind.visit_ids_mut(&mut |x| *x = self.expr_map[x], &mut |q| *q = self.pat_map[q]);
+        self.exprs[id.0 as usize] = Some(copy);
+        id
+    }
+
+    fn pat(&mut self, p: PatId) -> PatId {
+        if let Some(n) = self.pat_map.get(&p) {
+            return *n;
+        }
+        let id = PatId(self.pats.len() as u32);
+        self.pats.push(None);
+        self.pat_map.insert(p, id);
+        let mut copy = self.src.pat(p).clone();
+        let mut subs = Vec::new();
+        copy.kind.visit_ids_mut(&mut |q| subs.push(*q));
+        subs.into_iter().for_each(|q| {
+            self.pat(q);
+        });
+        copy.kind.visit_ids_mut(&mut |q| *q = self.pat_map[q]);
+        self.pats[id.0 as usize] = Some(copy);
+        id
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalKind {
+    Param,
+    /// the receiver `this` of a method
+    This,
+    /// declared by a local variable declaration
+    Var,
+    /// bound by a pattern, `for`, `unpack`, `catch e` or `with`
+    Binding,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalDecl {
+    pub name: String,
+    pub ty: TyId,
+    pub mutable: bool,
+    pub kind: LocalKind,
+    /// declared `smu` (shared-mutable): only accessible as the target of a `lock` block
+    pub smu: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub ty: TyId,
+    pub span: Span,
+    pub origin: NodeId,
+}
+
+/// Implicit conversions inserted by the type checker (see `docs/book/src/types/conversions.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coercion {
+    /// lossless numeric widening or an untyped literal taking its type
+    NumericWiden,
+    /// `&mut T` → `&T`, `&mut [T]` → `&[T]`
+    LinkWeaken,
+    /// owner place `*T` → link `&T` / `&mut T` to its target
+    OwnerToLink,
+    /// `?*T` place → `?&T` / `?&mut T`
+    OptionalOwnerToLink,
+    /// `[T; N]` or `*[T]` place → `&[T]` / `&mut [T]`
+    ToSlice,
+    /// `T` → `?T`
+    WrapSome,
+    /// `none` to a specific optional type, `never` to any type
+    Unify,
+    /// an error set value to a superset (`S` → `T` with `S ⊆ T`), or a pointer to a fallible function to a pointer
+    /// type with a superset of its errors (`docs/book/src/items/errsets.md`); the representation is unchanged
+    ErrsetSubset,
+    /// calls an `@implicit` constructor
+    ImplicitCtor(DefId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lit {
+    /// an integer literal of the expression's integer type; negative values (from `-5` with an untyped or suffixed
+    /// literal) are stored in two's complement, i.e. as `value as i128 as u128`
+    Int(u128),
+    Float(f64),
+    Bool(bool),
+    Char(u8),
+    Unit,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExprKind {
+    Lit(Lit),
+    /// a string literal; its bytes are stored in static memory
+    Str(Vec<u8>),
+    Local(LocalId),
+    /// a function item used as a value; `ty_args` instantiate a generic function (empty otherwise, and always empty
+    /// after monomorphization)
+    FnRef { def: DefId, ty_args: Vec<TyId> },
+    Static(DefId),
+    /// a payload-free enum variant or an error id
+    Const(DefId),
+    None,
+    Some(ExprId),
+    List(Vec<ExprId>),
+    Repeat { elem: ExprId, count: u64 },
+    Block(Block),
+    Unsafe(ExprId),
+
+    Unary { op: UnOp, operand: ExprId },
+    /// `&place` / `&mut place` (explicit or inserted for receivers)
+    Link { mutable: bool, place: ExprId },
+    /// `*e` (explicit, or inserted for field access through owners and links)
+    Deref(ExprId),
+    /// `new T(..)` — allocates and initializes; the operand is the initializing value
+    New(ExprId),
+    NewBuffer,
+    Discard(ExprId),
+    Binary { op: BinOp, lhs: ExprId, rhs: ExprId },
+    Assign { op: Option<BinOp>, place: ExprId, value: ExprId },
+    Cast(ExprId),
+    Coerce { kind: Coercion, expr: ExprId },
+
+    /// direct call of a function or method. `ty_args` are the type arguments of a generic callee (all of its type
+    /// parameters, inherited ones first, `docs/book/src/types/generics.md`); for a trait member (`Ord::cmp`), the
+    /// first is the `Self` type, and monomorphization replaces the callee by the implementing function. Empty for
+    /// non-generic callees and always after monomorphization.
+    Call { callee: DefId, ty_args: Vec<TyId>, args: Vec<ExprId> },
+    /// call through a function pointer
+    CallIndirect { callee: ExprId, args: Vec<ExprId> },
+    /// field-wise construction of a struct
+    StructInit { def: DefId, fields: Vec<ExprId> },
+    /// construction of an enum value holding the variant `variant` (a variant with a payload) from its payload fields
+    VariantInit { variant: DefId, fields: Vec<ExprId> },
+    /// an intrinsic (`io::println`, `replace`, `swap`, `len`, `push`, ...)
+    Intrinsic { kind: Intrinsic, args: Vec<ExprId> },
+    Field { base: ExprId, field: DefId, index: u32 },
+    Index { base: ExprId, index: ExprId },
+    /// `&place[lo..hi]` / `&mut place[lo..hi]`: the slice link itself (the expression has type `&[T]` / `&mut [T]`).
+    /// `base` is an array place, a growable array place or a slice link value.
+    Slice { base: ExprId, lo: Option<ExprId>, hi: Option<ExprId>, inclusive: bool },
+    Unwrap(ExprId),
+
+    If { cond: Cond, then: ExprId, else_: Option<ExprId> },
+    Loop { label: Option<String>, body: ExprId },
+    While { label: Option<String>, cond: Cond, body: ExprId },
+    For { label: Option<String>, binding: LocalId, iter: ForIter, body: ExprId },
+    Match { scrutinee: ExprId, arms: Vec<Arm> },
+    With { binding: LocalId, mutable: bool, place: ExprId, body: ExprId },
+    /// `lock p as [mut] v, .. { body }`: all targets are locked together; each binding is a link (`&T` / `&mut T`)
+    /// to its place
+    Lock { targets: Vec<LockTarget>, body: ExprId },
+    /// `context { body }`: evaluates `body` concurrently; the expression has type `Promise[T]`. Replaced by
+    /// [`ExprKind::Spawn`] before MIR construction (`mir_build::contexts`).
+    Context(ExprId),
+    /// a `context` block after context lifting: starts the lifted function `func` on a thread of its own, passing
+    /// the captured locals of the enclosing body as its arguments (in order); type `Promise[T]`
+    Spawn { func: DefId, captures: Vec<Capture> },
+    /// `sizeof(T)`, of type `usize`
+    SizeOf(TyId),
+
+    Return(Option<ExprId>),
+    /// `target` is the index of the loop counted from the innermost one (0 = innermost)
+    Break { target: u32, value: Option<ExprId> },
+    Continue { target: u32 },
+    /// a call of a fallible function handled at the call site (`docs/book/src/errors.md`). `call` evaluates to the
+    /// call's outcome (type `Fallible { value, errset }`): a `Call` or `CallIndirect`, or the block that evaluates
+    /// named arguments before it. On success, the value of the expression is `ok`: [`ExprKind::CallValue`],
+    /// possibly converted to the type of the expression. On failure, `handler` runs.
+    Handle { call: ExprId, ok: ExprId, handler: Handler },
+    /// the success value of the call of the innermost enclosing `Handle` (only in its `ok` expression)
+    CallValue,
+    /// `oof::E` / `oof e`: the current function fails with the error id `error` (an error set value)
+    Throw(ExprId),
+    /// `oof::E!!` / `oof e!!`: a panic naming the error id `error`
+    PanicWithError(ExprId),
+    Error,
+}
+
+impl ExprKind {
+    /// Calls `e` for every expression and `p` for every pattern the expression refers to directly (in source
+    /// order); the callbacks may replace the ids.
+    pub fn visit_ids_mut(&mut self, e: &mut dyn FnMut(&mut ExprId), p: &mut dyn FnMut(&mut PatId)) {
+        let cond = |c: &mut Cond, e: &mut dyn FnMut(&mut ExprId), p: &mut dyn FnMut(&mut PatId)| match c {
+            Cond::Expr(x) => e(x),
+            Cond::Pattern { pat, expr } => {
+                p(pat);
+                e(expr)
+            }
+        };
+        match self {
+            ExprKind::Lit(_)
+            | ExprKind::Str(_)
+            | ExprKind::Local(_)
+            | ExprKind::FnRef { .. }
+            | ExprKind::Static(_)
+            | ExprKind::Const(_)
+            | ExprKind::None
+            | ExprKind::NewBuffer
+            | ExprKind::SizeOf(_)
+            | ExprKind::Continue { .. }
+            | ExprKind::CallValue
+            | ExprKind::Spawn { .. }
+            | ExprKind::Error => {}
+            ExprKind::Some(x)
+            | ExprKind::Repeat { elem: x, .. }
+            | ExprKind::Unsafe(x)
+            | ExprKind::Unary { operand: x, .. }
+            | ExprKind::Link { place: x, .. }
+            | ExprKind::Deref(x)
+            | ExprKind::New(x)
+            | ExprKind::Discard(x)
+            | ExprKind::Cast(x)
+            | ExprKind::Coerce { expr: x, .. }
+            | ExprKind::Field { base: x, .. }
+            | ExprKind::Unwrap(x)
+            | ExprKind::Loop { body: x, .. }
+            | ExprKind::Context(x)
+            | ExprKind::Throw(x)
+            | ExprKind::PanicWithError(x) => e(x),
+            ExprKind::List(xs)
+            | ExprKind::Call { args: xs, .. }
+            | ExprKind::StructInit { fields: xs, .. }
+            | ExprKind::VariantInit { fields: xs, .. }
+            | ExprKind::Intrinsic { args: xs, .. } => xs.iter_mut().for_each(e),
+            ExprKind::Block(b) => b.visit_ids_mut(e),
+            ExprKind::Binary { lhs: a, rhs: b, .. }
+            | ExprKind::Assign { place: a, value: b, .. }
+            | ExprKind::Index { base: a, index: b } => {
+                e(a);
+                e(b)
+            }
+            ExprKind::CallIndirect { callee, args } => {
+                e(callee);
+                args.iter_mut().for_each(e)
+            }
+            ExprKind::Slice { base, lo, hi, .. } => {
+                e(base);
+                lo.iter_mut().chain(hi.iter_mut()).for_each(e)
+            }
+            ExprKind::If { cond: c, then, else_ } => {
+                cond(c, e, p);
+                e(then);
+                else_.iter_mut().for_each(e)
+            }
+            ExprKind::While { cond: c, body, .. } => {
+                cond(c, e, p);
+                e(body)
+            }
+            ExprKind::For { iter, body, .. } => {
+                match iter {
+                    ForIter::Range { lo, hi, .. } => {
+                        e(lo);
+                        e(hi)
+                    }
+                    ForIter::Elements { seq, .. } | ForIter::Consume { seq } => e(seq),
+                }
+                e(body)
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                e(scrutinee);
+                for arm in arms {
+                    p(&mut arm.pat);
+                    arm.guard.iter_mut().for_each(&mut *e);
+                    e(&mut arm.body)
+                }
+            }
+            ExprKind::With { place, body, .. } => {
+                e(place);
+                e(body)
+            }
+            ExprKind::Lock { targets, body } => {
+                targets.iter_mut().for_each(|t| e(&mut t.place));
+                e(body)
+            }
+            ExprKind::Return(x) => x.iter_mut().for_each(e),
+            ExprKind::Break { value, .. } => value.iter_mut().for_each(e),
+            ExprKind::Handle { call, ok, handler } => {
+                e(call);
+                e(ok);
+                if let Handler::Catch { block, .. } = handler {
+                    e(block)
+                }
+            }
+        }
+    }
+
+    /// The expressions and patterns the expression refers to directly, in source order.
+    pub fn children(&self) -> (Vec<ExprId>, Vec<PatId>) {
+        let (mut es, mut ps) = (Vec::new(), Vec::new());
+        self.clone().visit_ids_mut(&mut |x| es.push(*x), &mut |x| ps.push(*x));
+        (es, ps)
+    }
+
+    /// The locals the expression declares (for its sub-expressions): the bindings of `for`, `with`, `lock`, `catch`
+    /// and the variables declared by the statements of a block (pattern bindings: [`PatKind::bound_local`]).
+    pub fn declared_locals(&self) -> Vec<LocalId> {
+        match self {
+            ExprKind::For { binding, .. } | ExprKind::With { binding, .. } => vec![*binding],
+            ExprKind::Lock { targets, .. } => targets.iter().map(|t| t.binding).collect(),
+            ExprKind::Handle { handler: Handler::Catch { binding: Some(b), .. }, .. } => vec![*b],
+            ExprKind::Block(b) => b
+                .stmts
+                .iter()
+                .flat_map(|s| match s {
+                    Stmt::Local { local, .. } => vec![*local],
+                    Stmt::Unpack { targets, .. } => targets.iter().flatten().copied().collect(),
+                    Stmt::Expr(_) => vec![],
+                })
+                .collect(),
+            _ => vec![],
+        }
+    }
+}
+
+impl Block {
+    fn visit_ids_mut(&mut self, e: &mut dyn FnMut(&mut ExprId)) {
+        for s in &mut self.stmts {
+            match s {
+                Stmt::Local { init, .. } => init.iter_mut().for_each(&mut *e),
+                Stmt::Unpack { value, .. } | Stmt::Expr(value) => e(value),
+            }
+        }
+        self.tail.iter_mut().for_each(e)
+    }
+}
+
+impl PatKind {
+    /// Calls `p` for every sub-pattern (the callback may replace the ids).
+    pub fn visit_ids_mut(&mut self, p: &mut dyn FnMut(&mut PatId)) {
+        match self {
+            PatKind::Some(x) => p(x),
+            PatKind::Variant { fields: xs, .. } | PatKind::Or(xs) => xs.iter_mut().for_each(p),
+            _ => {}
+        }
+    }
+
+    /// The local a binding pattern binds.
+    pub fn bound_local(&self) -> Option<LocalId> {
+        match self {
+            PatKind::Binding { local, .. } => Some(*local),
+            _ => None,
+        }
+    }
+}
+
+/// What happens when a handled call fails (`docs/book/src/errors.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handler {
+    /// `call catch [e] { .. }`: the error id is bound to `binding` (of the callee's error set type), and `block`
+    /// gives the value of the expression
+    Catch { binding: Option<LocalId>, block: ExprId },
+    /// `call!`: the current function fails with the same error id
+    Forward,
+    /// `call!!`: a panic naming the error id and the callee
+    Abort,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intrinsic {
+    /// `io::println(fmt, args..)`; `args[0]` is the format string (`ExprKind::Str`) with one `%` per further argument
+    Println,
+    /// `io::print(fmt, args..)`
+    Print,
+    /// `replace(&mut place, value)`
+    Replace,
+    /// `swap(&mut a, &mut b)`
+    Swap,
+    /// `x.len` of arrays, slices and buffers; `args[0]` is the array place, the slice link or the growable
+    /// array place (owners and links are already dereferenced)
+    Len,
+    /// `buf.push(x)`; `args` are `&mut buf` (type `&mut *[T]`) and the value
+    Push,
+    /// `buf.pop()`; `args[0]` is `&mut buf`; the result has type `?T`
+    Pop,
+    /// `Promise::join(p)`: waits for the context and yields its value (consumes the promise)
+    Join,
+    /// `Promise::cancel(p)`: requests cancellation, waits for the context and yields its value, which the caller
+    /// discards (consumes the promise)
+    Cancel,
+    /// `context::cancelled()`: whether the running context has been cancelled
+    Cancelled,
+}
+
+/// A local of the enclosing body used by a `context` block (`docs/book/src/concurrency.md#what-a-context-may-use`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capture {
+    pub local: LocalId,
+    pub mode: CaptureMode,
+}
+
+/// How a context uses a local of the enclosing body, i.e. how it is passed to the lifted function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CaptureMode {
+    /// a copy of the value (of a copy type without links)
+    Copy,
+    /// the value is moved into the context; it must be isolated (check `T`)
+    Move,
+    /// a link `&x`; the context holds a shared view on `x`'s root while it runs
+    Read,
+    /// a link `&mut x`; the context holds an exclusive view on `x`'s root while it runs
+    Write,
+    /// a link `&smu x` to a shared-mutable local (accessed in `lock` blocks on both sides)
+    Smu,
+}
+
+impl CaptureMode {
+    /// Whether the local is passed by link (the context must be joined while the local lives).
+    pub fn by_link(self) -> bool {
+        matches!(self, CaptureMode::Read | CaptureMode::Write | CaptureMode::Smu)
+    }
+
+    /// Whether the context holds a view on the local's root while it runs.
+    pub fn holds_view(self) -> bool {
+        matches!(self, CaptureMode::Read | CaptureMode::Write)
+    }
+}
+
+/// One target of a `lock` block.
+#[derive(Debug, Clone)]
+pub struct LockTarget {
+    pub binding: LocalId,
+    pub mutable: bool,
+    pub place: ExprId,
+    /// the place is shared-mutable storage: the block acquires its reader-writer lock (instead of a held view)
+    pub smu: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum ForIter {
+    /// `for i in lo..hi` / `lo..=hi`
+    Range { lo: ExprId, hi: ExprId, inclusive: bool },
+    /// `for x in &a` / `&mut a` over arrays, slices and buffers; `x` is a link to the element
+    Elements { seq: ExprId, mutable: bool },
+    /// `for x in a` consuming an array or buffer
+    Consume { seq: ExprId },
+}
+
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub tail: Option<ExprId>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    /// declaration of a local, with optional initializer
+    Local { local: LocalId, init: Option<ExprId> },
+    /// `unpack` — the value is moved into the bound locals field by field (`None` = ignored field)
+    Unpack { targets: Vec<Option<LocalId>>, value: ExprId },
+    Expr(ExprId),
+}
+
+#[derive(Debug, Clone)]
+pub enum Cond {
+    Expr(ExprId),
+    Pattern { pat: PatId, expr: ExprId },
+}
+
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub pat: PatId,
+    pub guard: Option<ExprId>,
+    pub body: ExprId,
+}
+
+/// How a pattern binding obtains its value (see `docs/book/src/expr/match.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingMode {
+    /// copies or moves the matched value
+    Value,
+    /// binds a link to the matched owner's target (matching through a link)
+    Link { mutable: bool },
+}
+
+#[derive(Debug, Clone)]
+pub struct Pat {
+    pub kind: PatKind,
+    pub ty: TyId,
+    pub span: Span,
+    pub origin: NodeId,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatKind {
+    Wild,
+    Binding { local: LocalId, mode: BindingMode },
+    Lit { value: i128 },
+    Range { lo: i128, hi: i128, inclusive: bool },
+    Bool(bool),
+    None,
+    Some(PatId),
+    /// payload-free variant or error id
+    Const(DefId),
+    Variant { def: DefId, fields: Vec<PatId> },
+    Or(Vec<PatId>),
+}
