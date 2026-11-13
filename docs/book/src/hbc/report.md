@@ -1,3 +1,117 @@
 # The instrumentation report
 
-> **Status:** this chapter has not been written yet.
+For every function the compiler records each check and each bookkeeping operation it inserted. The collection of
+these records is the **instrumentation report** of the program.
+
+The report is **complete**: every runtime operation inserted for memory safety has exactly one entry, and a program
+whose report contains no check performs no memory safety check at run time. The report is not required to be
+minimal — a more precise analysis proves more and reports less. The sections of this chapter name cases the compiler
+is required to prove (for example the ones listed under [Lifetime protection](lifetime.md#when-no-counting-is-needed));
+whether code that relies only on these cases is accepted in [static mode](static-mode.md) therefore does not depend
+on the compiler version.
+
+## Entries
+
+Each entry consists of
+
+| Field | Content |
+|---|---|
+| identifier | category code and number, e.g. `L0003`; see below |
+| kind | *check*, *bookkeeping*, *assumption* or *blocking* (an operation that may wait for another thread, `K`) |
+| category | lifetime, relocation, access, ownership, initialization, bounds, linearity (`E`), isolation, deadlock or blocking |
+| location | the source location of the operation that is instrumented |
+| operation | what is being done, e.g. "destroying owner 'head'" |
+| reasons | the sources of uncertainty that prevented a proof |
+| hints | suggested changes after which the entry may disappear |
+
+Identifiers are numbered from 1 in source order *within the item* that contains the operation, separately for each
+category code: `L0001` is the first lifetime-check site of the item, `l0001` its first link-count bookkeeping site. Together with the item's
+path (`list::push_front`) they identify the entry; inserting code in other items does not change them.
+
+## Generic code
+
+Generic items are [monomorphized](../types/generics.md#monomorphization): every instantiation the program uses is
+a separate item, analysed on its own, with its own report entries. The item path of an instantiation shows its type
+arguments:
+
+| Item | Path in the report |
+|---|---|
+| generic function | `max[i32]`, `cmp::max[Version]` (declared in module `std.cmp`) |
+| function of a generic type | `Stack[*Item]::push`, `Pair[u8, bool]::left` |
+| provided trait function, instantiated for a type | `Version::lt` (in the module of the trait: `cmp::Version::lt`) |
+| function the language implements | `*Tree::clone`, `i32::cmp` |
+
+Identifiers are numbered within each instantiation, so `L0001` of `List[i32]::pop_front` and `L0001` of
+`List[*Name]::pop_front` are different entries at the same source location. Per-instance entries are the price of
+precision: the instances are checked separately, so a check can be eliminated in one instance (where, say, the
+element type contains no links) and remain in another, and the report says which. The alternative, one entry per
+source location, would have to report a check as remaining as soon as any instance keeps it and would hide which
+type arguments cause it. Since an instance's identifiers depend only on the generic code and its type arguments,
+they are as stable as those of non-generic items: adding a new instantiation elsewhere adds entries but changes
+none.
+
+## Assumptions
+
+Besides checks and bookkeeping, the report lists every `unsafe` context (an `unsafe` block or call) as an
+*assumption* entry with the code `U`: a place where memory safety is not checked but assumed, because the programmer
+is responsible for it (see [Unsafe code and FFI](../unsafe.md)). Assumption entries never cause runtime work. A
+program whose report contains neither checks nor assumptions is memory safe by static proof alone.
+
+## Reasons
+
+A reason names a fact the analysis could not establish and why:
+
+| Reason | Meaning |
+|---|---|
+| *unknown callee* | a call through a function pointer, to an `extern` function, or to a function whose effects are not known |
+| *stored link* | a link is loaded from or stored into a heap object, so its lifetime is not bounded by a scope |
+| *path join* | the fact holds on some control-flow paths but not on others |
+| *loop* | the fact holds in the first iteration of a loop but cannot be shown to hold in later ones |
+| *dynamic index* | the accessed element depends on a value computed at run time |
+| *parameter* | the fact depends on the arguments passed by the callers |
+| *heap target* | links may point into a heap object; links into heap objects are counted at run time (the reference analysis tracks links into local variables only) |
+| *moved field* | the field may be moved out through a link somewhere in the program |
+| *partially moved* | a destructor accesses a field of `self` that is moved out of values of the type somewhere in the program; the destructor runs on partially moved values too |
+| *threads* | the storage may be used by several threads: a context holds a view on it, or it is shared-mutable storage that another thread may lock |
+| *metadata use* | another runtime operation (an access, ownership or initialization check or its bookkeeping) reads the metadata of the local variable, so it keeps its header and the links into it stay counted |
+
+## Refuted checks
+
+A check that fails *whenever it is executed* — a lifetime check while a link definitely still points into the
+destroyed storage, an emptiness check on an array that definitely holds an element, a lock or join while a lock is
+definitely held — is not reported as an entry but rejected with a compile error (with optimized instrumentation;
+`--hbc=full` reports nothing as refuted and leaves the failure to run time).
+
+Refutation requires that the check can be executed at all. A check is not refuted if it lies on a path that no
+execution takes: code reached only when a call fails, where the called function **cannot fail** — it is declared
+fallible (`T f(..) !E`) but contains no reachable failure (no `return oof::E`, no `!` propagating the failure of a
+call that can fail). This is typical for a `catch` fallback or a `!` on a function whose failures were removed, or
+are yet to be written. Such a check stays a runtime check with the reason the analysis would give it otherwise; the
+failure path is not used to remove it. Beyond this, the compiler does not decide whether a path is taken at run
+time: a check that fails on every execution of a reachable statement is rejected even if a particular run of the
+program never executes it, as with any other compile error.
+
+## Output
+
+```text
+$ oofc build list.oof --report
+list::remove (list.oof:40)
+  L0001  check        lifetime   list.oof:52:5
+         destroying owner 'node'
+         reason:  stored link — 'Node.prev' links may point to this node (created at list.oof:14:20)
+         hint:    clear the successor's 'prev' link before destroying the node
+  l0002  bookkeeping  lifetime   list.oof:47:9
+         stored link 'next.prev' is counted
+
+2 entries (1 check, 1 bookkeeping) in 1 function
+```
+
+`oofc check file.oof --report` prints the report without producing an executable. `--hbc=full` keeps the full
+instrumentation (nothing is eliminated; every operation is reported). Identifiers are those of the full
+instrumentation, so they do not change when the analysis proves more.
+
+`--report=json` produces the same information in a machine-readable format, suitable for comparing the reports of
+two versions of a program.
+
+The compiler also prints a one-line summary of the report after every build. The full report is not shown by
+default, so that prototypes with many checks remain usable.
