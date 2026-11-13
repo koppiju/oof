@@ -1,0 +1,538 @@
+//! Abstract syntax tree of oof (see `docs/book`).
+//!
+//! The AST is a faithful representation of the source: no desugaring, no name resolution and no
+//! types. Every node that later passes need to refer to carries a `NodeId`, unique within a module,
+//! assigned in pre-order by the parser. Node ids double as the basis for stable instrumentation ids.
+
+use crate::datastructures::span::Span;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeId(pub u32);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ident {
+    pub name: String,
+    pub span: Span,
+}
+
+/// `a::b::c`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Path {
+    pub segments: Vec<Ident>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Module {
+    pub attrs: Vec<Attribute>, // inner attributes `@!name`
+    pub items: Vec<Item>,
+}
+
+/// `@name` or `@name(args)`; inner attributes `@!name` apply to the enclosing module.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attribute {
+    pub name: Ident,
+    pub args: Vec<Expr>,
+    pub span: Span,
+}
+
+// ------------------------------------------------------------------------------------------------
+// ITEMS
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub id: NodeId,
+    pub attrs: Vec<Attribute>,
+    pub is_pub: bool,
+    pub kind: ItemKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ItemKind {
+    Use(UseItem),
+    Extend(ExtendItem),
+    Struct(StructItem),
+    Enum(EnumItem),
+    Errset(ErrsetItem),
+    Fn(FnItem),
+    Static(StaticItem),
+    Trait(TraitItem),
+    Impl(ImplItem),
+    Extern(ExternItem),
+}
+
+/// `use .a.b::c as d;`, `use a.b::{c, d as e};`, `use a.b::*;`, `use a.b as m;`
+#[derive(Debug, Clone, PartialEq)]
+pub struct UseItem {
+    /// path starts with `.` (relative to the current module's directory)
+    pub relative: bool,
+    pub module: Vec<Ident>,
+    pub tree: UseTree,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UseTree {
+    /// `use a.b;` or `use a.b as m;` — binds the module itself
+    Module { alias: Option<Ident> },
+    /// `use a.b::*;`
+    Glob,
+    /// `use a.b::c [as d];` and `use a.b::{c [as d], ...};`
+    Items(Vec<UseEntry>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UseEntry {
+    pub attrs: Vec<Attribute>,
+    pub name: Ident,
+    pub alias: Option<Ident>,
+}
+
+/// `extend a.b::T [as N];`, `extend a.b::{T, U as V};`, `extend u64 as Meters;`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtendItem {
+    pub relative: bool,
+    /// empty for primitive extensions
+    pub module: Vec<Ident>,
+    pub entries: Vec<UseEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GenericParam {
+    pub name: Ident,
+    pub bounds: Vec<Path>,
+}
+
+/// A `struct` (always a copy type) or a `class` (always moved); both have the same body syntax
+/// (`docs/book/src/items/structs.md`, `docs/book/src/items/classes.md`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructItem {
+    pub kind: StructKind,
+    pub name: Ident,
+    pub generics: Vec<GenericParam>,
+    pub fields: Vec<FieldDef>,
+}
+
+/// Whether a struct-like item was declared with `struct` or with `class`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StructKind {
+    /// `struct`: a copy type whose fields are all copy types
+    Struct,
+    /// `class`: moved on transfer; may own memory and have a destructor
+    Class,
+}
+
+impl StructKind {
+    /// The keyword that declares items of this kind.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            StructKind::Struct => "struct",
+            StructKind::Class => "class",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldDef {
+    pub id: NodeId,
+    pub is_pub: bool,
+    pub ty: Type,
+    pub name: Ident,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumItem {
+    pub name: Ident,
+    pub generics: Vec<GenericParam>,
+    pub variants: Vec<Variant>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variant {
+    pub id: NodeId,
+    pub name: Ident,
+    pub kind: VariantKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum VariantKind {
+    /// `A` or `A = 3`
+    Unit { discriminant: Option<Box<Expr>> },
+    /// `A(T, U)`
+    Tuple(Vec<Type>),
+    /// `A { T f, U g }`
+    Record(Vec<FieldDef>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ErrsetItem {
+    pub name: Ident,
+    pub body: ErrsetBody,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ErrsetBody {
+    /// `errset E { A, B }`
+    Enumeration(Vec<Ident>),
+    /// `errset S = E1 | E2;`
+    Union(Vec<Path>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FnItem {
+    pub sig: FnSig,
+    /// `None` for trait-required functions and extern declarations
+    pub body: Option<Block>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FnSig {
+    /// `override` (impl members that replace a provided trait function or the field-wise constructor)
+    pub is_override: bool,
+    pub is_unsafe: bool,
+    pub ret: Type,
+    /// `Some` for methods: `.name` (`mutable == false`) or `mut.name` (`mutable == true`)
+    pub receiver: Option<Receiver>,
+    pub name: Ident,
+    pub generics: Vec<GenericParam>,
+    pub params: Vec<Param>,
+    /// `!E` or `!E1 | E2`
+    pub errset: Vec<Path>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Receiver {
+    pub mutable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    pub id: NodeId,
+    pub is_mut: bool,
+    pub ty: Type,
+    pub name: Ident,
+    pub span: Span,
+}
+
+/// `static [mut|smu] T name = value;`
+#[derive(Debug, Clone, PartialEq)]
+pub struct StaticItem {
+    pub modifier: DeclModifier,
+    pub ty: Type,
+    pub name: Ident,
+    pub value: Expr,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraitItem {
+    pub name: Ident,
+    pub generics: Vec<GenericParam>,
+    pub items: Vec<Item>,
+}
+
+/// `impl T { .. }` or `impl Trait for T { .. }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImplItem {
+    pub generics: Vec<GenericParam>,
+    pub trait_: Option<Path>,
+    pub self_ty: Type,
+    pub items: Vec<Item>,
+}
+
+/// `extern "C" { ... }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternItem {
+    pub abi: String,
+    pub items: Vec<Item>,
+}
+
+// ------------------------------------------------------------------------------------------------
+// TYPES
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Type {
+    pub kind: TypeKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeKind {
+    /// primitive types are paths too (`u8`, `bool`); resolution decides
+    Path { path: Path, args: Vec<Type> },
+    SelfType,
+    /// `[T; N]`
+    Array { elem: Box<Type>, len: Box<Expr> },
+    /// `?T`
+    Optional(Box<Type>),
+    /// `*T`
+    Owner(Box<Type>),
+    /// `*[T]`
+    Buffer(Box<Type>),
+    /// `&T`, `&mut T`
+    Link { mutable: bool, target: Box<Type> },
+    /// `&[T]`, `&mut [T]`
+    Slice { mutable: bool, elem: Box<Type> },
+    /// `smu T` — shared-mutable qualifier (`&smu Node`, `smu i32` in a field)
+    Smu(Box<Type>),
+    /// `#T`, `#mut T`
+    Raw { mutable: bool, target: Box<Type> },
+    /// `[unsafe] fn R (A, B) [!E]`
+    Fn {
+        is_unsafe: bool,
+        ret: Box<Type>,
+        params: Vec<Type>,
+        errset: Vec<Path>,
+    },
+}
+
+// ------------------------------------------------------------------------------------------------
+// STATEMENTS AND BLOCKS
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    pub id: NodeId,
+    pub stmts: Vec<Stmt>,
+    /// trailing expression without `;` — the value of the block
+    pub tail: Option<Box<Expr>>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stmt {
+    pub id: NodeId,
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StmtKind {
+    /// `[mut|smu] T name [= init];` or `[mut|smu] name := init;` (`ty == None`)
+    Local {
+        modifier: DeclModifier,
+        ty: Option<Type>,
+        name: Ident,
+        init: Option<Expr>,
+    },
+    /// `a, mut b, _, .. := e;`
+    Unpack { targets: Vec<UnpackTarget>, value: Expr },
+    /// an expression statement; `semi` records whether it was terminated by `;` (statements end at `;`, before `}`
+    /// or at a line break, see `parser`). The last expression of a block without `;` is `Block::tail` instead.
+    Expr { expr: Expr, semi: bool },
+}
+
+/// The modifier of a declared variable: none (immutable), `mut`, or `smu` (shared-mutable).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclModifier {
+    None,
+    Mut,
+    Smu,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnpackTarget {
+    Binding { modifier: DeclModifier, name: Ident },
+    Ignore(Span),
+    Rest(Span),
+}
+
+// ------------------------------------------------------------------------------------------------
+// EXPRESSIONS
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Expr {
+    pub id: NodeId,
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lit {
+    Int { value: u64, suffix: Option<crate::passes::lexer::IntSuffix> },
+    Float { value: f64, suffix: Option<crate::passes::lexer::FloatSuffix> },
+    Bool(bool),
+    Char(u8),
+    Str(Vec<u8>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    /// `-e`
+    Neg,
+    /// `!e`
+    Not,
+    /// `~e`
+    BitNot,
+    /// `*e`
+    Deref,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Mul,
+    Div,
+    Rem,
+    Add,
+    Sub,
+    Shl,
+    Shr,
+    BitAnd,
+    BitXor,
+    BitOr,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    And,
+    Or,
+    /// `a ?? b`
+    Coalesce,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arg {
+    pub name: Option<Ident>,
+    pub value: Expr,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExprKind {
+    Lit(Lit),
+    /// a (possibly qualified) name, with optional explicit type arguments `f::[u32]`
+    Path { path: Path, type_args: Vec<Type> },
+    This,
+    /// `none`
+    None,
+    /// `some(e)`
+    Some(Box<Expr>),
+    /// `[a, b, c]`
+    List(Vec<Expr>),
+    /// `[e; n]`
+    Repeat { elem: Box<Expr>, count: Box<Expr> },
+    Paren(Box<Expr>),
+    Block(Block),
+    /// `unsafe { .. }` or `unsafe e`
+    Unsafe(Box<Expr>),
+
+    Unary { op: UnOp, operand: Box<Expr> },
+    /// `&e`, `&mut e`
+    Link { mutable: bool, operand: Box<Expr> },
+    /// `new e` — `e` is a constructor call, a list, a repetition or `[T]`
+    New(Box<Expr>),
+    /// `new [T]` — an empty growable array
+    NewBuffer(Type),
+    /// `discard e`
+    Discard(Box<Expr>),
+    Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
+    /// `place = value` (`op == None`) or `place op= value`
+    Assign { op: Option<BinOp>, place: Box<Expr>, value: Box<Expr> },
+    /// `e as T`
+    Cast { expr: Box<Expr>, ty: Type },
+    /// `a..b`, `a..=b`, `..b`, `a..`
+    Range { lo: Option<Box<Expr>>, hi: Option<Box<Expr>>, inclusive: bool },
+
+    Call { callee: Box<Expr>, args: Vec<Arg> },
+    MethodCall { receiver: Box<Expr>, name: Ident, type_args: Vec<Type>, args: Vec<Arg> },
+    Field { base: Box<Expr>, name: Ident },
+    Index { base: Box<Expr>, index: Box<Expr> },
+    /// `e!!` — unwrap an optional or abort on error
+    Unwrap(Box<Expr>),
+    /// `e!` — forward an error
+    Forward(Box<Expr>),
+    /// `e catch [name] { .. }`
+    Catch { expr: Box<Expr>, binding: Option<Ident>, handler: Block },
+
+    If { cond: Box<Cond>, then: Block, else_: Option<Box<Expr>> },
+    While { label: Option<Ident>, cond: Box<Cond>, body: Block },
+    Loop { label: Option<Ident>, body: Block },
+    For { label: Option<Ident>, is_mut: bool, ty: Option<Type>, binding: Ident, iter: Box<Expr>, body: Block },
+    Match { scrutinee: Box<Expr>, arms: Vec<MatchArm> },
+    /// `lock place as [mut] name {, place as [mut] name} { .. }`
+    Lock { targets: Vec<LockTarget>, body: Block },
+    /// `context { .. }` — yields a promise
+    Context(Block),
+
+    Return(Option<Box<Expr>>),
+    Break { label: Option<Ident>, value: Option<Box<Expr>> },
+    Continue { label: Option<Ident> },
+    /// `oof::E;`, `oof::E!!;`, `oof e;`
+    Oof { error: OofTarget, abort: bool },
+
+    /// `fn R (T a, U b) { .. }`
+    Lambda { ret: Option<Type>, params: Vec<Param>, body: Block },
+    Typeof(Box<Expr>),
+    Sizeof(Type),
+}
+
+/// One target of a `lock` block: `place as [mut] binding`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LockTarget {
+    pub place: Expr,
+    pub mutable: bool,
+    pub binding: Ident,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum OofTarget {
+    /// `oof::E` — an error id
+    Id(Path),
+    /// `oof e` — rethrow an error value
+    Value(Box<Expr>),
+}
+
+/// The condition of `if` and `while`: an expression or a pattern condition `pat = expr`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cond {
+    Expr(Expr),
+    Pattern { pat: Pat, expr: Expr },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchArm {
+    pub id: NodeId,
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+    pub span: Span,
+}
+
+// ------------------------------------------------------------------------------------------------
+// PATTERNS
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pat {
+    pub id: NodeId,
+    pub kind: PatKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatKind {
+    /// `_`
+    Wild,
+    /// `x`, `mut x`
+    Binding { is_mut: bool, name: Ident },
+    /// `3`, `-3`, `'a'`, `true`
+    Lit { negative: bool, lit: Lit },
+    /// `1..=9`, `'a'..='z'`
+    Range { lo: Box<Pat>, hi: Box<Pat>, inclusive: bool },
+    /// `none`
+    None,
+    /// `some(p)`
+    Some(Box<Pat>),
+    /// `E::V`, `IoErr::DENIED`
+    Path(Path),
+    /// `E::V(p, q)`
+    Variant { path: Path, fields: Vec<Pat> },
+    /// `p | q`
+    Or(Vec<Pat>),
+}
