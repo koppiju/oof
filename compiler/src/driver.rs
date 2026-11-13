@@ -3,7 +3,8 @@ use crate::passes::legacy::{place_analysis, parser, resolver, type_checker};
 use crate::utils::configuration::Configuration;
 use crate::utils::out;
 
-pub fn run(configuration: Configuration) {
+/// Runs the compiler and returns whether compilation succeeded (no errors were reported).
+pub fn run(configuration: Configuration) -> bool {
     let mut ctx = Context::new(configuration);
     out::configuration(&ctx);
 
@@ -18,6 +19,8 @@ pub fn run(configuration: Configuration) {
     );
 
     out::diagnostics(&ctx);
+
+    ctx.count_errors() == 0
 }
 
 pub fn apply_passes(ctx: &mut Context, passes: Vec<fn(&mut Context)>) {

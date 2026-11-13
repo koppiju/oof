@@ -1,7 +1,13 @@
 use mini_oof::driver;
 use mini_oof::utils::configuration::Configuration;
 
-fn main() {
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
     let configuration = Configuration::parse();
-    driver::run(configuration);
+    if driver::run(configuration) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
