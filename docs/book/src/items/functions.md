@@ -1,3 +1,232 @@
 # Functions
 
-> **Status:** this chapter has not been written yet.
+```text
+function_decl = [ "unsafe" ] type identifier [ generic_params ]
+                "(" [ params ] ")" [ error_clause ] block ;
+params        = param { "," param } [ "," ] ;
+param         = [ "mut" ] type identifier ;
+error_clause  = "!" errset_ref { "|" errset_ref } ;
+```
+
+Attributes and `pub` precede the declaration as for every [item](index.md). The declaration starts with the
+return type, followed by the name and the parameter list:
+
+```oof
+u32 add(u32 a, u32 b) {
+    a + b
+}
+
+pub f64 mean(&[f64] xs) {
+    mut sum := 0.0
+    for x in xs { sum += *x }   // x: &f64
+    sum / (xs.len as f64)
+}
+```
+
+The same form, with a `.` or `mut.` before the name, declares methods inside `impl` blocks. Without a body, it
+declares required trait functions and foreign functions. See [Traits](traits.md) and [`extern`](extern.md).
+Generic functions are described in [Generics](../types/generics.md).
+
+## Parameters
+
+1. Parameter names are unique within a parameter list. A parameter type must not be `u0`.
+2. Arguments are passed by value: each argument is [transferred](../ownership/copy-move.md#transfers) into its
+   parameter. Copy types are copied, and move types are moved into the callee. To pass a link, the parameter
+   has a link type (`&T`, `&mut T`) and the caller passes a link.
+3. Parameters are local variables of the function body. They are immutable unless declared `mut`. `mut` on a
+   parameter is not part of the function's type: it only allows the body to reassign or mutate its own copy.
+4. The callee is responsible for destroying parameters of move types that it does not move elsewhere.
+
+```oof
+u0 consume(*Buffer b) { }         // b is destroyed at the end of consume
+u0 fill(&mut [u8] dst, u8 v) {
+    for i in 0..dst.len { dst[i] = v }
+}
+u32 countdown(mut u32 n) {
+    while n > 0 { n -= 1 }
+    n
+}
+```
+
+## Return values
+
+1. A function returns a value of its return type. The return type `u0` means that the function returns no value.
+2. The body is a [block expression](../expr/blocks.md). If the block ends with an expression that is not
+   terminated by `;`, that expression is the return value. `return e` returns `e` early. In a function returning
+   `u0`, `return` without an operand returns and falling off the end of the body returns too.
+3. In a function whose return type is not `u0`, every path through the body must end in a `return`, end in the
+   block's final expression, or end in a [diverging expression](../expr/index.md#diverging-expressions) (a throw,
+   a panic such as `oof::E!!`, a `loop` that is never left, or a call of a standard library function that never
+   returns).
+4. The returned value is transferred to the caller. A link may be returned only if it does not point into the
+   function's own locals or parameters. See [Lifetime protection](../hbc/lifetime.md).
+
+```oof
+i32 sign(i32 x) {
+    if x < 0 { return -1 }
+    if x > 0 { 1 } else { 0 }
+}
+
+u32 broken(bool c) {
+    if c { return 1 }
+}                       // error: missing return value on the path where `c` is false
+```
+
+## Error set clause
+
+A function that can fail declares the errors it returns after the parameter list. The clause names one or more
+error sets, and the function may return any id of their union:
+
+```oof
+errset MathErr { DIV_ZERO, OVERFLOW }
+
+u32 div(u32 a, u32 b) !MathErr {
+    if b == 0 { oof::DIV_ZERO }
+    a / b
+}
+
+Config load(&[char] path) !IoErr | ParseErr { /* ... */ }
+```
+
+A function without an error set clause (or with `!empty`) cannot return errors. It can still panic. Every call of
+a function with an error set clause must handle the error at the call site. The details are in
+[Error handling](../errors.md).
+
+The functions `main`, `init`, `drop`, and `clone`, and the functions in an `extern` block, must not have an error
+set clause.
+
+## Overloading
+
+Several functions in the same scope can have the same name if their *parameter type lists* differ. The scope is a
+module, or one type's set of associated functions and methods. The parameter type list is the sequence of parameter
+types. Parameter names, `mut` on parameters, the return type, and the error set clause are not part of it.
+
+```oof
+u0 print(u32 v)     { /* ... */ }
+u0 print(&[char] s) { /* ... */ }
+u0 print(f64 v)     { /* ... */ }
+u32 print(u32 v)    { 0 }     // error: `print(u32)` is already declared
+```
+
+### Rules
+
+1. Overloads must all have the same visibility, and all must be `unsafe` or none must.
+2. Methods and associated functions of one type overload each other only within their kind. A method and an
+   associated function of a type with the same name are a compile error.
+3. A `use` of an overloaded name imports all public overloads. A module must not both declare a function `f` and
+   import a different function named `f` (see [Modules](modules.md#collisions)). Overload sets of different modules
+   are never merged.
+4. Two functions with the same name and the same parameter type list are always an error, with two exceptions in
+   impl blocks: a constructor that replaces the field-wise constructor
+   ([Structs](structs.md#user-defined-constructors)), and a trait function that redefines a provided function
+   ([Traits](traits.md#override)). Both must be marked `override`.
+
+### Overload resolution
+
+A call to an overloaded name selects the single best viable overload. Each argument's implicit conversion is
+ranked, and a candidate wins if it is at least as good for every argument and better for one. The rules are in
+[Calls](../expr/calls.md#overload-resolution). If no overload is viable, or none is uniquely best, the call is a
+compile error.
+
+```oof
+print(5u32)         // print(u32): exact
+print(5.0)          // print(f64): an untyped float literal takes its default type f64
+print(5)            // error: ambiguous, the literal converts to u32 and to f64 equally well
+```
+
+A function name used as a value (to obtain a [function pointer](../types/functions.md)) selects the overload
+through the expected function pointer type. Without an expected type, using an overloaded name as a value is a
+compile error.
+
+## Discarding results
+
+The value of a call whose return type is not `u0` must be used. An expression statement `f(x);` that discards
+such a value is a compile error (and without the `;` it is an [unused value](../expr/index.md#statements) unless it
+is the last statement of its block), unless one of the following applies:
+
+- the call is prefixed with `discard` (`discard f(x)`), which evaluates the call and destroys the result
+  immediately, or
+- the function is marked `@discardable`; then `f(x);` destroys the result at the end of the statement.
+
+The same rule applies to every expression statement whose type is not `u0`, for example `a + b;`. `discard` does
+not handle errors. A call to a fallible function must still be handled: `discard f()!`.
+
+```oof
+@discardable
+usize push_back(&mut *[u32] v, u32 x) { v.push(x); v.len }
+
+u0 example(&mut *[u32] v) {
+    push_back(v, 1);       // ok: @discardable (the `;` discards the result)
+    add(1, 2);             // error: unused result of type `u32`; use `discard`
+    discard add(1, 2)      // ok
+}
+```
+
+`@discardable` is not allowed on functions returning `u0`.
+
+## Unsafe functions
+
+A function marked `unsafe` can only be called in an *unsafe context*. Its type is `unsafe fn R (...)`.
+An unsafe context is the operand of an `unsafe` expression, `unsafe e`. The operand is usually a call or a block
+(see [Unsafe code and FFI](../unsafe.md)):
+
+```oof
+unsafe u8 peek(#u8 p) { unsafe *p }
+
+u8 first(&[u8] s) {
+    p := s as #u8              // creating a raw pointer is safe
+    unsafe peek(p)              // calling peek is not
+}
+
+u8 bad(#u8 p) { peek(p) }      // error: call to unsafe function `peek` requires an unsafe context
+```
+
+The body of an unsafe function is *not* automatically an unsafe context. Unsafe operations inside it need their
+own `unsafe` expression. `unsafe` on a function documents an obligation of the *caller*: the function's safety
+conditions, which the compiler cannot check, must hold at each call. Functions declared in an
+[`extern`](extern.md) block are implicitly `unsafe`.
+
+Merely having raw pointer parameters or a raw pointer return type does not make a function unsafe.
+
+## `main`
+
+```text
+main_decl = "u8" "main" "(" ")" block ;
+```
+
+A program has exactly one function `main`. It is declared in the root module, takes no parameters, and returns
+`u8`. Its return value is the exit status of the process.
+
+1. `main` must not be `pub`, `unsafe`, or generic, and must not have an error set clause. Errors must be handled
+   inside `main`, for example with `!!`, which panics.
+2. Before `main` runs, the program's global variables are initialized (see [Global variables](globals.md)).
+3. When `main` returns, its locals are destroyed, then the main thread's `@tls` variables. Then the process exits
+   with the returned status.
+4. Command-line arguments and the environment are accessed through the standard library (`std.env`).
+5. A library (a root module compiled without an executable) must not declare `main`.
+
+```oof
+use std.io
+
+u8 main() {
+    Config c = load("app.conf")!!   // a load error panics
+    io::println("started")
+    0
+}
+```
+
+## Test functions
+
+A function marked `@test` is a test. It takes no parameters, returns `u0`, has no error set clause, and is not
+`pub`. Test functions are compiled only when the program is built for testing, and the test runner calls each one
+in turn. A test fails if it panics.
+
+```oof
+use std.test::assert
+
+@test
+u0 div_by_zero_fails() {
+    u32 r = div(1, 0) catch { 7 }
+    assert(r == 7)
+}
+```
