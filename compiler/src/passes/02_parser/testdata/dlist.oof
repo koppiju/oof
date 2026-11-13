@@ -1,0 +1,62 @@
+// Doubly linked list: owning `next`, linking `prev`.
+use std.io;
+
+class Node {
+    i32 value,
+    ?*Node next,
+    ?&mut Node prev,
+}
+
+class List {
+    ?*Node head,
+    ?&mut Node tail,
+    usize len,
+}
+
+impl List {
+    List empty() { return List(none, none, 0); }
+
+    u0 mut.push_back(i32 value) {
+        mut *Node node = new Node(value, none, this.tail);
+        &mut Node new_tail = &mut *node;           // link to the heap node (stable address)
+        if some(t) = this.tail {
+            t.next = some(node);                   // O: Node ≥ Node, t is a stored link → ownership check
+        } else {
+            this.head = some(node);                // O: this is a List; List ≥ Node but Node !≥ List → discharged by type
+        }
+        this.tail = some(new_tail);                // stored link → l bookkeeping
+        this.len += 1;
+    }
+
+    ?i32 mut.pop_front() {
+        if some(mut first) = this.head {           // moves the owner out, head = none
+            this.head = first.next;                // move first.next (optional → first.next = none)
+            if some(h) = this.head {
+                h.prev = none;                     // release link to `first` (l)
+            } else {
+                this.tail = none;                  // release link to `first` (l)
+            }
+            this.len -= 1;
+            return some(first.value);
+        }                                          // `first` destroyed here: L check (links into it may remain)
+        return none;
+    }
+
+    i64 .sum() {
+        mut i64 s = 0;
+        mut ?&Node cur = this.head;                // link to owner target (implicit ?*Node → ?&Node)
+        while some(n) = cur {
+            s += n.value;
+            cur = n.next;                          // link from heap field: uncounted? cur is local, target may be destroyed? no destroys in loop → uncounted
+        }
+        return s;
+    }
+}
+
+u8 main() {
+    mut List l = List::empty();
+    for i in 0..10 { l.push_back(i); }
+    io::println("%", l.sum());
+    discard l.pop_front();
+    return 0;
+}   // l destroyed: group destruction, internal prev links released first

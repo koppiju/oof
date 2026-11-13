@@ -1,0 +1,1439 @@
+use super::*;
+use crate::datastructures::ir::ast::*;
+
+// ------------------------------------------------------------------------------------------------
+// Helpers: compact renderings of types and expressions
+// ------------------------------------------------------------------------------------------------
+
+fn path_str(p: &Path) -> String {
+    p.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
+}
+
+fn ty_str(t: &Type) -> String {
+    match &t.kind {
+        TypeKind::Path { path, args } if args.is_empty() => path_str(path),
+        TypeKind::Path { path, args } => {
+            format!("{}[{}]", path_str(path), args.iter().map(ty_str).collect::<Vec<_>>().join(", "))
+        }
+        TypeKind::SelfType => "Self".into(),
+        TypeKind::Array { elem, len } => format!("[{}; {}]", ty_str(elem), sx(len)),
+        TypeKind::Optional(t) => format!("?{}", ty_str(t)),
+        TypeKind::Owner(t) => format!("*{}", ty_str(t)),
+        TypeKind::Buffer(t) => format!("*[{}]", ty_str(t)),
+        TypeKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
+        TypeKind::Slice { mutable, elem } => format!("&{}[{}]", if *mutable { "mut " } else { "" }, ty_str(elem)),
+        TypeKind::Smu(t) => format!("smu {}", ty_str(t)),
+        TypeKind::Raw { mutable, target } => format!("#{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
+        TypeKind::Fn { is_unsafe, ret, params, errset } => {
+            let mut s = format!(
+                "{}fn {} ({})",
+                if *is_unsafe { "unsafe " } else { "" },
+                ty_str(ret),
+                params.iter().map(ty_str).collect::<Vec<_>>().join(", ")
+            );
+            if !errset.is_empty() {
+                s += &format!(" !{}", errset.iter().map(path_str).collect::<Vec<_>>().join(" | "));
+            }
+            s
+        }
+    }
+}
+
+fn binop_str(op: BinOp) -> &'static str {
+    use BinOp::*;
+    match op {
+        Mul => "*",
+        Div => "/",
+        Rem => "%",
+        Add => "+",
+        Sub => "-",
+        Shl => "<<",
+        Shr => ">>",
+        BitAnd => "&",
+        BitXor => "^",
+        BitOr => "|",
+        Lt => "<",
+        Le => "<=",
+        Gt => ">",
+        Ge => ">=",
+        Eq => "==",
+        Ne => "!=",
+        And => "&&",
+        Or => "||",
+        Coalesce => "??",
+    }
+}
+
+fn opt_sx(e: &Option<Box<Expr>>) -> String {
+    e.as_ref().map(|e| sx(e)).unwrap_or_else(|| "_".into())
+}
+
+fn args_sx(args: &[Arg]) -> String {
+    args.iter()
+        .map(|a| match &a.name {
+            Some(n) => format!(" {}:{}", n.name, sx(&a.value)),
+            None => format!(" {}", sx(&a.value)),
+        })
+        .collect()
+}
+
+fn cond_sx(c: &Cond) -> String {
+    match c {
+        Cond::Expr(e) => sx(e),
+        Cond::Pattern { pat, expr } => format!("(let {} {})", pat_str(pat), sx(expr)),
+    }
+}
+
+fn block_sx(b: &Block) -> String {
+    let mut parts: Vec<String> = b.stmts.iter().map(stmt_sx).collect();
+    if let Some(t) = &b.tail {
+        parts.push(format!("tail {}", sx(t)));
+    }
+    format!("{{{}}}", parts.join("; "))
+}
+
+fn stmt_sx(s: &Stmt) -> String {
+    match &s.kind {
+        StmtKind::Local { modifier, ty, name, init } => format!(
+            "(local {:?} {} {} {})",
+            modifier,
+            ty.as_ref().map(ty_str).unwrap_or_else(|| ":=".into()),
+            name.name,
+            init.as_ref().map(sx).unwrap_or_else(|| "_".into())
+        ),
+        StmtKind::Unpack { targets, value } => {
+            let ts: Vec<String> = targets
+                .iter()
+                .map(|t| match t {
+                    UnpackTarget::Binding { modifier: DeclModifier::None, name } => name.name.clone(),
+                    UnpackTarget::Binding { modifier, name } => format!("{:?} {}", modifier, name.name),
+                    UnpackTarget::Ignore(_) => "_".into(),
+                    UnpackTarget::Rest(_) => "..".into(),
+                })
+                .collect();
+            format!("(unpack [{}] {})", ts.join(", "), sx(value))
+        }
+        StmtKind::Expr { expr, semi: true } => sx(expr),
+        StmtKind::Expr { expr, semi: false } => format!("{} nosemi", sx(expr)),
+    }
+}
+
+/// S-expression rendering of an expression.
+fn sx(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Lit(Lit::Int { value, .. }) => value.to_string(),
+        ExprKind::Lit(Lit::Float { value, .. }) => format!("{:?}", value),
+        ExprKind::Lit(Lit::Bool(b)) => b.to_string(),
+        ExprKind::Lit(Lit::Char(c)) => format!("'{}'", *c as char),
+        ExprKind::Lit(Lit::Str(s)) => format!("{:?}", String::from_utf8_lossy(s)),
+        ExprKind::Path { path, type_args } if type_args.is_empty() => path_str(path),
+        ExprKind::Path { path, type_args } => {
+            format!("{}::[{}]", path_str(path), type_args.iter().map(ty_str).collect::<Vec<_>>().join(", "))
+        }
+        ExprKind::This => "this".into(),
+        ExprKind::None => "none".into(),
+        ExprKind::Some(e) => format!("(some {})", sx(e)),
+        ExprKind::List(es) => format!("[{}]", es.iter().map(sx).collect::<Vec<_>>().join(", ")),
+        ExprKind::Repeat { elem, count } => format!("[{}; {}]", sx(elem), sx(count)),
+        ExprKind::Paren(e) => format!("(paren {})", sx(e)),
+        ExprKind::Block(b) => block_sx(b),
+        ExprKind::Unsafe(e) => format!("(unsafe {})", sx(e)),
+        ExprKind::Unary { op, operand } => {
+            let op = match op {
+                UnOp::Neg => "neg",
+                UnOp::Not => "not",
+                UnOp::BitNot => "~",
+                UnOp::Deref => "deref",
+            };
+            format!("({} {})", op, sx(operand))
+        }
+        ExprKind::Link { mutable, operand } => format!("({} {})", if *mutable { "&mut" } else { "&" }, sx(operand)),
+        ExprKind::New(e) => format!("(new {})", sx(e)),
+        ExprKind::NewBuffer(t) => format!("(newbuf {})", ty_str(t)),
+        ExprKind::Discard(e) => format!("(discard {})", sx(e)),
+        ExprKind::Binary { op, lhs, rhs } => format!("({} {} {})", binop_str(*op), sx(lhs), sx(rhs)),
+        ExprKind::Assign { op, place, value } => {
+            format!("({}= {} {})", op.map(binop_str).unwrap_or(""), sx(place), sx(value))
+        }
+        ExprKind::Cast { expr, ty } => format!("(as {} {})", sx(expr), ty_str(ty)),
+        ExprKind::Range { lo, hi, inclusive } => {
+            format!("({} {} {})", if *inclusive { "..=" } else { ".." }, opt_sx(lo), opt_sx(hi))
+        }
+        ExprKind::Call { callee, args } => format!("(call {}{})", sx(callee), args_sx(args)),
+        ExprKind::MethodCall { receiver, name, type_args, args } => {
+            let targs = if type_args.is_empty() {
+                String::new()
+            } else {
+                format!("::[{}]", type_args.iter().map(ty_str).collect::<Vec<_>>().join(", "))
+            };
+            format!("(mcall {} {}{}{})", sx(receiver), name.name, targs, args_sx(args))
+        }
+        ExprKind::Field { base, name } => format!("(. {} {})", sx(base), name.name),
+        ExprKind::Index { base, index } => format!("(idx {} {})", sx(base), sx(index)),
+        ExprKind::Unwrap(e) => format!("(unwrap {})", sx(e)),
+        ExprKind::Forward(e) => format!("(fwd {})", sx(e)),
+        ExprKind::Catch { expr, binding, handler } => format!(
+            "(catch {}{} {})",
+            sx(expr),
+            binding.as_ref().map(|b| format!(" {}", b.name)).unwrap_or_default(),
+            block_sx(handler)
+        ),
+        ExprKind::If { cond, then, else_ } => {
+            format!("(if {} {} {})", cond_sx(cond), block_sx(then), opt_sx(else_))
+        }
+        ExprKind::While { label, cond, body } => {
+            format!("(while{} {} {})", label_sx(label), cond_sx(cond), block_sx(body))
+        }
+        ExprKind::Loop { label, body } => format!("(loop{} {})", label_sx(label), block_sx(body)),
+        ExprKind::For { label, is_mut, ty, binding, iter, body } => format!(
+            "(for{}{}{} {} {} {})",
+            label_sx(label),
+            if *is_mut { " mut" } else { "" },
+            ty.as_ref().map(|t| format!(" {}", ty_str(t))).unwrap_or_default(),
+            binding.name,
+            sx(iter),
+            block_sx(body)
+        ),
+        ExprKind::Match { scrutinee, arms } => {
+            let arms: Vec<String> = arms
+                .iter()
+                .map(|a| {
+                    let guard = a.guard.as_ref().map(|g| format!(" if {}", sx(g))).unwrap_or_default();
+                    format!("({}{} => {})", pat_str(&a.pat), guard, sx(&a.body))
+                })
+                .collect();
+            format!("(match {} {})", sx(scrutinee), arms.join(" "))
+        }
+        ExprKind::Lock { targets, body } => format!(
+            "(lock {} {})",
+            targets
+                .iter()
+                .map(|t| format!("{} as {}{}", sx(&t.place), if t.mutable { "mut " } else { "" }, t.binding.name))
+                .collect::<Vec<_>>()
+                .join(", "),
+            block_sx(body)
+        ),
+        ExprKind::Context(body) => format!("(context {})", block_sx(body)),
+        ExprKind::Return(e) => format!("(return {})", opt_sx(e)),
+        ExprKind::Break { label, value } => format!("(break{} {})", label_sx(label), opt_sx(value)),
+        ExprKind::Continue { label } => format!("(continue{})", label_sx(label)),
+        ExprKind::Oof { error, abort } => {
+            let target = match error {
+                OofTarget::Id(p) => format!("::{}", path_str(p)),
+                OofTarget::Value(e) => sx(e),
+            };
+            format!("(oof{} {})", if *abort { "!!" } else { "" }, target)
+        }
+        ExprKind::Lambda { ret, params, body } => format!(
+            "(fn {} ({}) {})",
+            ret.as_ref().map(ty_str).unwrap_or_else(|| "_".into()),
+            params
+                .iter()
+                .map(|p| format!("{}{} {}", if p.is_mut { "mut " } else { "" }, ty_str(&p.ty), p.name.name))
+                .collect::<Vec<_>>()
+                .join(", "),
+            block_sx(body)
+        ),
+        ExprKind::Typeof(e) => format!("(typeof {})", sx(e)),
+        ExprKind::Sizeof(t) => format!("(sizeof {})", ty_str(t)),
+    }
+}
+
+fn label_sx(l: &Option<Ident>) -> String {
+    l.as_ref().map(|l| format!(" '{}", l.name)).unwrap_or_default()
+}
+
+fn lit_str(lit: &Lit) -> String {
+    match lit {
+        Lit::Int { value, .. } => value.to_string(),
+        Lit::Char(c) => format!("'{}'", *c as char),
+        Lit::Bool(b) => b.to_string(),
+        other => format!("{:?}", other),
+    }
+}
+
+fn pat_str(p: &Pat) -> String {
+    match &p.kind {
+        PatKind::Wild => "_".into(),
+        PatKind::Binding { is_mut, name } => format!("{}{}", if *is_mut { "mut " } else { "" }, name.name),
+        PatKind::Lit { negative, lit } => format!("{}{}", if *negative { "-" } else { "" }, lit_str(lit)),
+        PatKind::Range { lo, hi, inclusive } => {
+            format!("{}{}{}", pat_str(lo), if *inclusive { "..=" } else { ".." }, pat_str(hi))
+        }
+        PatKind::None => "none".into(),
+        PatKind::Some(p) => format!("some({})", pat_str(p)),
+        PatKind::Path(p) => path_str(p),
+        PatKind::Variant { path, fields } => {
+            format!("{}({})", path_str(path), fields.iter().map(pat_str).collect::<Vec<_>>().join(", "))
+        }
+        PatKind::Or(alts) => alts.iter().map(pat_str).collect::<Vec<_>>().join(" | "),
+    }
+}
+
+/// Parses an expression without errors and renders it.
+#[track_caller]
+fn e(src: &str) -> String {
+    let (expr, errors) = parse_expr(src);
+    assert!(errors.is_empty(), "errors in {:?}: {:?}", src, errors);
+    sx(&expr.unwrap())
+}
+
+/// Parses a type without errors and renders it.
+#[track_caller]
+fn t(src: &str) -> String {
+    let (ty, errors) = parse_type(src);
+    assert!(errors.is_empty(), "errors in {:?}: {:?}", src, errors);
+    ty_str(&ty.unwrap())
+}
+
+/// Parses a module without errors.
+#[track_caller]
+fn m(src: &str) -> Module {
+    let (module, errors) = parse_module(src);
+    assert!(errors.is_empty(), "errors in {:?}: {:?}", src, errors);
+    module
+}
+
+/// The statements of the body of the single function in `u0 f() { <body> }`, rendered.
+#[track_caller]
+fn body(src: &str) -> String {
+    let module = m(&format!("u0 f() {{ {} }}", src));
+    match &module.items[0].kind {
+        ItemKind::Fn(f) => block_sx(f.body.as_ref().unwrap()),
+        _ => unreachable!(),
+    }
+}
+
+/// Error messages and spans (as source text) for an expression.
+fn expr_errors(src: &str) -> Vec<(String, String)> {
+    parse_expr(src).1.into_iter().map(|e| (e.msg, src[e.span.lo..e.span.hi].to_string())).collect()
+}
+
+fn module_errors(src: &str) -> Vec<(String, String)> {
+    parse_module(src).1.into_iter().map(|e| (e.msg, src[e.span.lo..e.span.hi].to_string())).collect()
+}
+
+// ------------------------------------------------------------------------------------------------
+// Operators: precedence and associativity
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn arithmetic_precedence_and_associativity() {
+    assert_eq!(e("a + b * c"), "(+ a (* b c))");
+    assert_eq!(e("a * b + c"), "(+ (* a b) c)");
+    assert_eq!(e("a - b - c"), "(- (- a b) c)");
+    assert_eq!(e("a / b % c * d"), "(* (% (/ a b) c) d)");
+    assert_eq!(e("(a + b) * c"), "(* (paren (+ a b)) c)");
+}
+
+#[test]
+fn bitwise_and_shift_levels() {
+    assert_eq!(e("a | b ^ c & d"), "(| a (^ b (& c d)))");
+    assert_eq!(e("a << b + c"), "(<< a (+ b c))");
+    assert_eq!(e("a & b << c"), "(& a (<< b c))");
+    assert_eq!(e("a >> b >> c"), "(>> (>> a b) c)");
+    assert_eq!(e("a < b | c"), "(< a (| b c))");
+}
+
+#[test]
+fn logical_comparison_and_coalesce_levels() {
+    assert_eq!(e("a || b && c"), "(|| a (&& b c))");
+    assert_eq!(e("a == b && c < d"), "(&& (== a b) (< c d))");
+    assert_eq!(e("a < b == c"), "(== (< a b) c)");
+    assert_eq!(e("a == b < c"), "(== a (< b c))");
+    assert_eq!(e("a ?? b ?? c"), "(?? a (?? b c))");
+    assert_eq!(e("a || b ?? c"), "(?? (|| a b) c)");
+    assert_eq!(e("a <= b"), "(<= a b)");
+    assert_eq!(e("a >= b != c"), "(!= (>= a b) c)");
+}
+
+#[test]
+fn ranges_and_assignment() {
+    assert_eq!(e("a..b"), "(.. a b)");
+    assert_eq!(e("a..=b + 1"), "(..= a (+ b 1))");
+    assert_eq!(e("..b"), "(.. _ b)");
+    assert_eq!(e("a.."), "(.. a _)");
+    assert_eq!(e(".."), "(.. _ _)");
+    assert_eq!(e("a ?? b..c"), "(.. (?? a b) c)");
+    assert_eq!(e("x = a..b"), "(= x (.. a b))");
+    assert_eq!(e("x = y + 1"), "(= x (+ y 1))");
+    assert_eq!(e("x += 1"), "(+= x 1)");
+    assert_eq!(e("x <<= 1"), "(<<= x 1)");
+    assert_eq!(e("x >>= 1"), "(>>= x 1)");
+    assert_eq!(e("x -= 1"), "(-= x 1)");
+    assert_eq!(e("x *= 1"), "(*= x 1)");
+    assert_eq!(e("x /= 1"), "(/= x 1)");
+    assert_eq!(e("x %= 1"), "(%= x 1)");
+    assert_eq!(e("x &= 1"), "(&= x 1)");
+    assert_eq!(e("x |= 1"), "(|= x 1)");
+    assert_eq!(e("x ^= 1"), "(^= x 1)");
+    assert_eq!(e("v[a..]"), "(idx v (.. a _))");
+    assert_eq!(e("v[..]"), "(idx v (.. _ _))");
+}
+
+#[test]
+fn non_associative_levels_reject_chaining() {
+    let errs = expr_errors("a < b < c");
+    assert_eq!(errs, vec![("comparison operators cannot be chained; use parentheses".into(), "<".into())]);
+    assert_eq!(parse_expr("a < b < c").1[0].span, Span::new(6, 7));
+    assert_eq!(expr_errors("a == b != c")[0].0, "equality operators cannot be chained; use parentheses");
+    assert_eq!(expr_errors("a = b = c")[0].0, "assignments cannot be chained; use separate statements");
+    assert_eq!(expr_errors("a += b -= c").len(), 1);
+    assert_eq!(expr_errors("a..b..c")[0].0, "range operators cannot be chained; use parentheses");
+    assert_eq!(expr_errors("..a..b").len(), 1);
+    assert_eq!(expr_errors("a >= b <= c").len(), 1);
+    // different levels and parenthesized chains are fine
+    assert!(expr_errors("(a < b) == c").is_empty());
+    assert!(expr_errors("(a == b) == c").is_empty());
+}
+
+#[test]
+fn prefix_operators() {
+    assert_eq!(e("-a"), "(neg a)");
+    assert_eq!(e("!a"), "(not a)");
+    assert_eq!(e("~a"), "(~ a)");
+    assert_eq!(e("*p"), "(deref p)");
+    assert_eq!(e("&a"), "(& a)");
+    assert_eq!(e("&mut a"), "(&mut a)");
+    assert_eq!(e("&&a"), "(& (& a))");
+    assert_eq!(e("&&mut a"), "(& (&mut a))");
+    assert_eq!(e("!!a"), "(not (not a))");
+    assert_eq!(e("- -a"), "(neg (neg a))");
+    assert_eq!(e("-a * b"), "(* (neg a) b)");
+    assert_eq!(e("discard f()"), "(discard (call f))");
+    assert_eq!(e("unsafe f() + g()"), "(+ (unsafe (call f)) (call g))");
+    assert_eq!(e("unsafe { f() }"), "(unsafe {tail (call f)})");
+    assert_eq!(e("&mut *node"), "(&mut (deref node))");
+}
+
+#[test]
+fn postfix_binds_tighter_than_prefix() {
+    assert_eq!(e("&a.b[i]"), "(& (idx (. a b) i))");
+    assert_eq!(e("*p.x"), "(deref (. p x))");
+    assert_eq!(e("new Point(1, 2).x"), "(new (. (call Point 1 2) x))");
+    assert_eq!(e("!a!!"), "(not (unwrap a))");
+    assert_eq!(e("-f()!"), "(neg (fwd (call f)))");
+}
+
+#[test]
+fn casts() {
+    assert_eq!(e("a + b as u64"), "(+ a (as b u64))");
+    assert_eq!(e("-x as u8"), "(as (neg x) u8)");
+    assert_eq!(e("x as u8 as u32"), "(as (as x u8) u32)");
+    assert_eq!(e("&a as #Point == b as #Point"), "(== (as (& a) #Point) (as b #Point))");
+    assert_eq!(e("s as #char"), "(as s #char)");
+}
+
+#[test]
+fn postfix_operators() {
+    assert_eq!(e("f(1, 2)"), "(call f 1 2)");
+    assert_eq!(e("f()"), "(call f)");
+    assert_eq!(e("f(1,)"), "(call f 1)");
+    assert_eq!(e("Point(x: 1, y: 2)"), "(call Point x:1 y:2)");
+    assert_eq!(e("draw(p, color: Color::Red)"), "(call draw p color:Color::Red)");
+    assert_eq!(e("a.b.c"), "(. (. a b) c)");
+    assert_eq!(e("a.m(1).n()"), "(mcall (mcall a m 1) n)");
+    assert_eq!(e("x.conv::[u32](1)"), "(mcall x conv::[u32] 1)");
+    assert_eq!(e("a[i][j]"), "(idx (idx a i) j)");
+    assert_eq!(e("f()!"), "(fwd (call f))");
+    assert_eq!(e("f()!!"), "(unwrap (call f))");
+    assert_eq!(e("f()!!!!"), "(unwrap (unwrap (call f)))");
+    assert_eq!(e("f()! == x"), "(== (fwd (call f)) x)");
+    assert_eq!(e("f()!=x"), "(!= (call f) x)");
+    assert_eq!(e("f() catch { 0 }"), "(catch (call f) {tail 0})");
+    assert_eq!(e("f() catch e { oof e; }"), "(catch (call f) e {(oof e)})");
+    assert_eq!(e("a + f() catch { 0 }"), "(+ a (catch (call f) {tail 0}))");
+    assert_eq!(e("(*slot)!!"), "(unwrap (paren (deref slot)))");
+}
+
+#[test]
+fn paths_and_generic_arguments() {
+    assert_eq!(e("io::println"), "io::println");
+    assert_eq!(e("Color::Red"), "Color::Red");
+    assert_eq!(e("Self::zero()"), "(call Self::zero)");
+    assert_eq!(e("max::[u32](3, 7)"), "(call max::[u32] 3 7)");
+    assert_eq!(e("max::[u32]"), "max::[u32]");
+    assert_eq!(e("Pair::[u32, bool](1, true)"), "(call Pair::[u32, bool] 1 true)");
+    assert_eq!(expr_errors("a::").len(), 1);
+}
+
+#[test]
+fn literals_and_primaries() {
+    assert_eq!(e("42"), "42");
+    assert_eq!(e("1.5"), "1.5");
+    assert_eq!(e("'a'"), "'a'");
+    assert_eq!(e("\"hi\""), "\"hi\"");
+    assert_eq!(e("true && false"), "(&& true false)");
+    assert_eq!(e("[1, 2, 3]"), "[1, 2, 3]");
+    assert_eq!(e("[1, 2,]"), "[1, 2]");
+    assert_eq!(e("[]"), "[]");
+    assert_eq!(e("[0; 64]"), "[0; 64]");
+    assert_eq!(e("some(5)"), "(some 5)");
+    assert_eq!(e("none"), "none");
+    assert_eq!(e("this.n"), "(. this n)");
+    assert_eq!(e("typeof(1u8 + 2)"), "(typeof (+ 1 2))");
+    assert_eq!(e("sizeof(u64)"), "(sizeof u64)");
+    assert_eq!(e("sizeof([u8; 4])"), "(sizeof [u8; 4])");
+    let (expr, _) = parse_expr("7u8");
+    assert_eq!(
+        expr.unwrap().kind,
+        ExprKind::Lit(Lit::Int { value: 7, suffix: Some(crate::passes::lexer::IntSuffix::U8) })
+    );
+}
+
+#[test]
+fn new_expressions_and_the_buffer_rule() {
+    assert_eq!(e("new Point(1, 2)"), "(new (call Point 1 2))");
+    assert_eq!(e("new u32(5)"), "(new (call u32 5))");
+    assert_eq!(e("new [u32]"), "(newbuf u32)");
+    assert_eq!(e("new [Point]"), "(newbuf Point)");
+    assert_eq!(e("new [*Node]"), "(newbuf *Node)");
+    assert_eq!(e("new [?*Node]"), "(newbuf ?*Node)");
+    assert_eq!(e("new [&[u8]]"), "(newbuf &[u8])");
+    assert_eq!(e("new [[f32; 4]]"), "(newbuf [f32; 4])");
+    assert_eq!(e("new [Pair[u32, bool]]"), "(newbuf Pair[u32, bool])");
+    assert_eq!(e("new [geo::Point]"), "(newbuf geo::Point)");
+    assert_eq!(e("new [fn u32 (u32)]"), "(newbuf fn u32 (u32))");
+    assert_eq!(e("new [Self]"), "(newbuf Self)");
+    // lists
+    assert_eq!(e("new [x]"), "(new [x])");
+    assert_eq!(e("new [*p]"), "(new [(deref p)])");
+    assert_eq!(e("new [&x]"), "(new [(& x)])");
+    assert_eq!(e("new [a, b]"), "(new [a, b])");
+    assert_eq!(e("new [A, B]"), "(new [A, B])");
+    assert_eq!(e("new [0; n]"), "(new [0; n])");
+    assert_eq!(e("new [x; n]"), "(new [x; n])");
+    assert_eq!(e("new [Point(1, 2)]"), "(new [(call Point 1 2)])");
+    assert_eq!(e("new []"), "(new [])");
+    assert_eq!(e("new ([0u8; 64])"), "(new (paren [0; 64]))");
+}
+
+#[test]
+fn oof_expressions() {
+    assert_eq!(e("oof::E"), "(oof ::E)");
+    assert_eq!(e("oof::IoErr::DENIED"), "(oof ::IoErr::DENIED)");
+    assert_eq!(e("oof::MathErr::DIV_ZERO!!"), "(oof!! ::MathErr::DIV_ZERO)");
+    assert_eq!(e("oof e"), "(oof e)");
+    assert_eq!(e("oof e!!"), "(oof!! e)");
+    assert_eq!(e("oof a + b!!"), "(oof!! (+ a b))");
+    assert_eq!(e("oof x!!!!"), "(oof!! (unwrap x))");
+    assert_eq!(e("oof f()!!.x"), "(oof (. (unwrap (call f)) x))");
+    assert_eq!(e("opt ?? oof::MISSING"), "(?? opt (oof ::MISSING))");
+    let (expr, _) = parse_expr("oof a + b!!");
+    let expr = expr.unwrap();
+    assert_eq!(expr.span, Span::new(0, 11));
+    let ExprKind::Oof { error: OofTarget::Value(v), .. } = expr.kind else { panic!() };
+    assert_eq!(v.span, Span::new(4, 9));
+}
+
+#[test]
+fn jump_expressions() {
+    assert_eq!(e("return"), "(return _)");
+    assert_eq!(e("return a + b"), "(return (+ a b))");
+    assert_eq!(e("break"), "(break _)");
+    assert_eq!(e("break 'outer"), "(break 'outer _)");
+    assert_eq!(e("break 'l x + 1"), "(break 'l (+ x 1))");
+    assert_eq!(e("break x"), "(break x)");
+    assert_eq!(e("continue"), "(continue)");
+    assert_eq!(e("continue 'outer"), "(continue 'outer)");
+    assert_eq!(e("opt ?? return 0"), "(?? opt (return 0))");
+    assert_eq!(e("list.head ?? return"), "(?? (. list head) (return _))");
+}
+
+#[test]
+fn lambdas() {
+    assert_eq!(e("fn { }"), "(fn _ () {})");
+    assert_eq!(e("fn u32 { 11 }"), "(fn u32 () {tail 11})");
+    assert_eq!(e("fn u32 (u32 a, mut u32 b) { a + b }"), "(fn u32 (u32 a, mut u32 b) {tail (+ a b)})");
+    assert_eq!(e("fn (&Item a) { }"), "(fn _ (&Item a) {})");
+    assert_eq!(e("fn bool () { true }"), "(fn bool () {tail true})");
+}
+
+// ------------------------------------------------------------------------------------------------
+// Block-like expressions
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn if_expressions_and_conditions() {
+    assert_eq!(e("if a { 1 } else { 2 }"), "(if a {tail 1} {tail 2})");
+    assert_eq!(e("if a { 1 } else if b { 2 } else { 3 }"), "(if a {tail 1} (if b {tail 2} {tail 3}))");
+    assert_eq!(e("if a {}"), "(if a {} _)");
+    assert_eq!(e("if x == y {}"), "(if (== x y) {} _)");
+    assert_eq!(e("if x { }"), "(if x {} _)");
+    assert_eq!(e("if f() catch { false } { }"), "(if (catch (call f) {tail false}) {} _)");
+    assert_eq!(e("if some(x) = cache.lookup(k) { }"), "(if (let some(x) (mcall cache lookup k)) {} _)");
+    assert_eq!(e("if Shape::Circle(r) = s { }"), "(if (let Shape::Circle(r) s) {} _)");
+    assert_eq!(e("if some(mut first) = this.head { }"), "(if (let some(mut first) (. this head)) {} _)");
+    assert_eq!(e("if none = x { }"), "(if (let none x) {} _)");
+    assert_eq!(e("if x = 5 { }"), "(if (let x 5) {} _)");
+    assert_eq!(e("if a.b = 5 { }"), "(if (= (. a b) 5) {} _)");
+    assert_eq!(e("if n > 0 && m < 1 { }"), "(if (&& (> n 0) (< m 1)) {} _)");
+    assert_eq!(e("if 1..=3 = n { }"), "(if (let 1..=3 n) {} _)");
+}
+
+#[test]
+fn loops() {
+    assert_eq!(e("loop { break 1; }"), "(loop {(break 1)})");
+    assert_eq!(e("while n > 0 { n -= 1; }"), "(while (> n 0) {(-= n 1)})");
+    assert_eq!(e("while some(n) = stack.pop() { }"), "(while (let some(n) (mcall stack pop)) {})");
+    assert_eq!(e("for i in 0..n { }"), "(for i (.. 0 n) {})");
+    assert_eq!(e("for i in 0.. { }"), "(for i (.. 0 _) {})");
+    assert_eq!(e("for x in &a { }"), "(for x (& a) {})");
+    assert_eq!(e("for mut x in xs { }"), "(for mut x xs {})");
+    assert_eq!(e("for u32 x in xs { }"), "(for u32 x xs {})");
+    assert_eq!(e("for &mut *Node n in &mut nodes { }"), "(for &mut *Node n (&mut nodes) {})");
+    assert_eq!(e("for mut Point p in ps { }"), "(for mut Point p ps {})");
+    assert_eq!(e("'outer: for i in xs { }"), "(for 'outer i xs {})");
+    assert_eq!(e("'w: while c { }"), "(while 'w c {})");
+    assert_eq!(e("'l: loop { break 'l; }"), "(loop 'l {(break 'l _)})");
+    assert!(!expr_errors("'l: if c {}").is_empty());
+}
+
+#[test]
+fn match_expressions_and_patterns() {
+    assert_eq!(
+        e("match *s { Shape::Circle(r) => 3 * r, Shape::Rect(w, h) => w * h, Shape::Empty => 0, }"),
+        "(match (deref s) (Shape::Circle(r) => (* 3 r)) (Shape::Rect(w, h) => (* w h)) (Shape::Empty => 0))"
+    );
+    assert_eq!(
+        e("match n { 0 => \"zero\", x if x % 2 == 0 => \"even\", _ => \"odd\" }"),
+        "(match n (0 => \"zero\") (x if (== (% x 2) 0) => \"even\") (_ => \"odd\"))"
+    );
+    // block-like arm bodies need no comma
+    assert_eq!(
+        e("match x { some(n) => { keep(n) } none => {} }"),
+        "(match x (some(n) => {tail (call keep n)}) (none => {}))"
+    );
+    assert_eq!(e("match x { _ => if c { 1 } else { 2 }, }"), "(match x (_ => (if c {tail 1} {tail 2})))");
+    assert_eq!(e("match c { 'a'..='z' => 1, 'A'..='Z' => 2 }"), "(match c ('a'..='z' => 1) ('A'..='Z' => 2))");
+    assert_eq!(e("match c { -5..-1 => 1, -7 => 2 }"), "(match c (-5..-1 => 1) (-7 => 2))");
+    assert_eq!(e("match c { true => 1, false => 2 }"), "(match c (true => 1) (false => 2))");
+    assert_eq!(
+        e("match e { IoErr::DENIED | IoErr::BROKEN_PIPE => 1, (x) => 2 }"),
+        "(match e (IoErr::DENIED | IoErr::BROKEN_PIPE => 1) (x => 2))"
+    );
+    assert_eq!(e("match v { Self::V(_, mut y) => y }"), "(match v (Self::V(_, mut y) => y))");
+    assert_eq!(e("match v { some(some(x)) => x }"), "(match v (some(some(x)) => x))");
+    assert_eq!(e("match v { }"), "(match v )");
+    assert_eq!(e("match v { _ => return, }"), "(match v (_ => (return _)))");
+}
+
+#[test]
+fn pattern_errors() {
+    let errs = expr_errors("match v { Foo(x) => 1 }");
+    assert_eq!(errs, vec![("a variant pattern must be a path with `::` (a single name is a binding)".into(), "Foo".into())]);
+    assert_eq!(expr_errors("match v { 1.5 => 1 }")[0].0, "expected pattern, found floating point literal");
+    assert_eq!(expr_errors("match v { -'a' => 1 }")[0].0, "expected integer literal, found character literal");
+    // after an error in one arm, the following arms are still parsed
+    let (expr, errors) = parse_expr("match v { Foo(x) => 1, y => 2 }");
+    assert_eq!(errors.len(), 1);
+    let ExprKind::Match { arms, .. } = expr.unwrap().kind else { panic!() };
+    assert_eq!(arms.len(), 1);
+}
+
+#[test]
+fn lock_context_and_unsafe_blocks() {
+    assert_eq!(e("lock buffer as mut v { v.len = 0; }"), "(lock buffer as mut v {(= (. v len) 0)})");
+    assert_eq!(e("lock list.head as r { }"), "(lock (. list head) as r {})");
+    assert_eq!(e("lock a as x, *b as mut y { }"), "(lock a as x, (deref b) as mut y {})");
+    assert_eq!(e("context { f() }"), "(context {tail (call f)})");
+    assert!(!expr_errors("lock a { }").is_empty());
+    assert_eq!(e("unsafe { *p }"), "(unsafe {tail (deref p)})");
+}
+
+#[test]
+fn block_like_expressions_continue_in_operand_position() {
+    assert_eq!(e("x + if c { 1 } else { 2 }"), "(+ x (if c {tail 1} {tail 2}))");
+    assert_eq!(e("{ 1 } + 2"), "(+ {tail 1} 2)");
+}
+
+// ------------------------------------------------------------------------------------------------
+// Types
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn types() {
+    assert_eq!(t("u32"), "u32");
+    assert_eq!(t("geo::Point"), "geo::Point");
+    assert_eq!(t("Pair[u32, Vec[bool]]"), "Pair[u32, Vec[bool]]");
+    assert_eq!(t("Self"), "Self");
+    assert_eq!(t("?*Node"), "?*Node");
+    assert_eq!(t("?&mut Node"), "?&mut Node");
+    assert_eq!(t("&Point"), "&Point");
+    assert_eq!(t("&&Point"), "&&Point");
+    assert_eq!(t("&mut [u8]"), "&mut [u8]");
+    assert_eq!(t("&[char]"), "&[char]");
+    assert_eq!(t("*[u32]"), "*[u32]");
+    assert_eq!(t("#u8"), "#u8");
+    assert_eq!(t("#mut u8"), "#mut u8");
+    assert_eq!(t("[u8; 64]"), "[u8; 64]");
+    assert_eq!(t("[[f32; 4]; 4]"), "[[f32; 4]; 4]");
+    assert_eq!(t("fn u32 (u32, u32) !MathErr"), "fn u32 (u32, u32) !MathErr");
+    assert_eq!(t("fn u32 (u32) !IoErr | ParseErr"), "fn u32 (u32) !IoErr | ParseErr");
+    assert_eq!(t("fn u32 (u32) !all"), "fn u32 (u32) !all");
+    assert_eq!(t("fn u32 (u32) !empty"), "fn u32 (u32) !empty");
+    assert_eq!(t("fn ()"), "fn u0 ()");
+    assert_eq!(t("unsafe fn (#char)"), "unsafe fn u0 (#char)");
+    assert_eq!(t("?fn bool (&Item, &Item)"), "?fn bool (&Item, &Item)");
+    assert_eq!(t("[u8; N * 2]"), "[u8; (* N 2)]");
+    assert_eq!(t("&smu Node"), "&smu Node");
+    assert_eq!(t("*smu Node"), "*smu Node");
+    assert_eq!(t("?&smu T"), "?&smu T");
+    assert_eq!(t("smu [i32; 4]"), "smu [i32; 4]");
+    assert_eq!(t("smu"), "smu");
+    assert_eq!(t("Vec[smu]"), "Vec[smu]");
+}
+
+#[test]
+fn bracketed_types_after_sigils() {
+    let ty = parse_type("*[u8; 64]").0.unwrap();
+    assert!(matches!(&ty.kind, TypeKind::Owner(inner) if matches!(inner.kind, TypeKind::Array { .. })));
+    let ty = parse_type("&[u8; 4]").0.unwrap();
+    assert!(matches!(&ty.kind, TypeKind::Link { mutable: false, target } if matches!(target.kind, TypeKind::Array { .. })));
+    let ty = parse_type("&mut [u8; 4]").0.unwrap();
+    assert!(matches!(&ty.kind, TypeKind::Link { mutable: true, .. }));
+    let ty = parse_type("*[u32]").0.unwrap();
+    assert!(matches!(ty.kind, TypeKind::Buffer(_)));
+    // the omitted return type of a function type is an empty-span `u0`
+    let ty = parse_type("fn ()").0.unwrap();
+    let TypeKind::Fn { ret, .. } = ty.kind else { panic!() };
+    assert_eq!(ret.span, Span::new(2, 2));
+}
+
+#[test]
+fn type_errors() {
+    let (ty, errors) = parse_type("[u8]");
+    assert!(ty.is_none());
+    assert_eq!(errors[0].msg, "`[T]` is not a type; write `&[T]` for a slice or `*[T]` for a growable array");
+    assert_eq!(errors[0].span, Span::new(0, 4));
+    assert_eq!(parse_type("unsafe u8").1[0].msg, "expected `fn`, found identifier `u8`");
+    assert_eq!(parse_type("3").1[0].msg, "expected type, found integer literal");
+    assert_eq!(parse_type("u32 x").1[0].msg, "expected end of input, found identifier `x`");
+}
+
+#[test]
+fn type_spans() {
+    let ty = parse_type("?&mut [u8]").0.unwrap();
+    assert_eq!(ty.span, Span::new(0, 10));
+    let TypeKind::Optional(inner) = ty.kind else { panic!() };
+    assert_eq!(inner.span, Span::new(1, 10));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Statements and blocks
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn typed_declarations() {
+    assert_eq!(body("u32 x = 1;"), "{(local None u32 x 1)}");
+    assert_eq!(body("mut u8 y = 42;"), "{(local Mut u8 y 42)}");
+    assert_eq!(body("u32 z;"), "{(local None u32 z _)}");
+    assert_eq!(body("&mut Node t = &mut *node;"), "{(local None &mut Node t (&mut (deref node)))}");
+    assert_eq!(body("[u32; 3] a = [1, 2, 3];"), "{(local None [u32; 3] a [1, 2, 3])}");
+    assert_eq!(body("?*Node n = none;"), "{(local None ?*Node n none)}");
+    assert_eq!(body("*[char] s = f();"), "{(local None *[char] s (call f))}");
+    assert_eq!(body("#u8 p = s as #u8;"), "{(local None #u8 p (as s #u8))}");
+    assert_eq!(body("Pair[u32, bool] p = Pair(1, true);"), "{(local None Pair[u32, bool] p (call Pair 1 true))}");
+    assert_eq!(body("geo::Point p;"), "{(local None geo::Point p _)}");
+    assert_eq!(body("fn u0 () hello = fn { };"), "{(local None fn u0 () hello (fn _ () {}))}");
+    assert_eq!(body("unsafe fn () cb = f;"), "{(local None unsafe fn u0 () cb f)}");
+    assert_eq!(body("mut &mut ?*Tree slot = root;"), "{(local Mut &mut ?*Tree slot root)}");
+}
+
+#[test]
+fn walrus_declarations() {
+    assert_eq!(body("x := 3;"), "{(local None := x 3)}");
+    assert_eq!(body("mut x := new Point(1, 2);"), "{(local Mut := x (new (call Point 1 2)))}");
+    assert_eq!(body("smu x := 3;"), "{(local Smu := x 3)}");
+    assert_eq!(body("smu u32 x = 3;"), "{(local Smu u32 x 3)}");
+    assert_eq!(body("smu *Node n;"), "{(local Smu *Node n _)}");
+    // `smu` is contextual: elsewhere it is an ordinary identifier
+    assert_eq!(body("smu;"), "{smu}");
+    assert_eq!(body("&smu Node n = x;"), "{(local None &smu Node n x)}");
+    assert_eq!(body("smu = 3;"), "{(= smu 3)}");
+    assert_eq!(body("smu(1);"), "{(call smu 1)}");
+    assert_eq!(body("smu := 1;"), "{(local None := smu 1)}");
+}
+
+#[test]
+fn walrus_unpacking() {
+    assert_eq!(body("x, y := p;"), "{(unpack [x, y] p)}");
+    assert_eq!(body("mut a, _, c := v;"), "{(unpack [Mut a, _, c] v)}");
+    assert_eq!(body("first, .. := p;"), "{(unpack [first, ..] p)}");
+    assert_eq!(body(".., mut last := Vec3(4, 5, 6);"), "{(unpack [.., Mut last] (call Vec3 4 5 6))}");
+    assert_eq!(body("_, smu b := p;"), "{(unpack [_, Smu b] p)}");
+    assert_eq!(body("smu, b := p;"), "{(unpack [smu, b] p)}");
+}
+
+#[test]
+fn removed_declaration_forms_are_reported() {
+    let errs = module_errors("u0 f() { var x = 1; u32 y = 2; }");
+    assert_eq!(errs, vec![("`var` declarations are not supported; write `name := value;`".into(), "var".into())]);
+    let errs = module_errors("u0 f() { mut var x = 1; }");
+    assert_eq!(errs[0].1, "var");
+    let errs = module_errors("u0 f() { unpack a, b = p; }");
+    assert_eq!(errs, vec![("`unpack` is not supported; write `a, b := value;`".into(), "unpack".into())]);
+    let errs = module_errors("u0 f() { a, b = p; }");
+    assert_eq!(errs, vec![("expected `:=`, found `=`".into(), "=".into())]);
+}
+
+#[test]
+fn expression_statements_that_look_like_types() {
+    assert_eq!(body("*slot = some(x);"), "{(= (deref slot) (some x))}");
+    assert_eq!(body("a[i] = 3;"), "{(= (idx a i) 3)}");
+    assert_eq!(body("x * y;"), "{(* x y)}");
+    assert_eq!(body("foo(x);"), "{(call foo x)}");
+    assert_eq!(body("io::println(\"%\", x);"), "{(call io::println \"%\" x)}");
+    assert_eq!(body("a.b = c;"), "{(= (. a b) c)}");
+    assert_eq!(body("&x;"), "{(& x)}");
+    assert_eq!(body("[1, 2];"), "{[1, 2]}");
+    assert_eq!(body("discard f();"), "{(discard (call f))}");
+    assert_eq!(body("oof::E;"), "{(oof ::E)}");
+    assert_eq!(body("return x;"), "{(return x)}");
+    assert_eq!(body("unsafe f();"), "{(unsafe (call f))}");
+}
+
+#[test]
+fn block_tails_and_block_like_statements() {
+    assert_eq!(body("x * x"), "{tail (* x x)}");
+    assert_eq!(body("f();"), "{(call f)}");
+    assert_eq!(body("if c { a(); } b()"), "{(if c {(call a)} _) nosemi; tail (call b)}");
+    assert_eq!(body("if c { 1 } else { 2 }"), "{tail (if c {tail 1} {tail 2})}");
+    assert_eq!(body("loop {}; x"), "{(loop {}); tail x}");
+    assert_eq!(body("match x { _ => {} } y"), "{(match x (_ => {})) nosemi; tail y}");
+    assert_eq!(body("{ u32 t = f(); t * t }"), "{tail {(local None u32 t (call f)); tail (* t t)}}");
+    assert_eq!(body("while c {} for i in xs {} 3"), "{(while c {}) nosemi; (for i xs {}) nosemi; tail 3}");
+    assert_eq!(body("unsafe { f(); } g();"), "{(unsafe {(call f)}) nosemi; (call g)}");
+    assert_eq!(body("'a: loop {} x"), "{(loop 'a {}) nosemi; tail x}");
+    assert_eq!(body("lock b as v {} x"), "{(lock b as v {}) nosemi; tail x}");
+    assert_eq!(body("context { } x"), "{(context {}) nosemi; tail x}");
+    assert_eq!(body(""), "{}");
+    assert_eq!(body("u32 a = { u32 t = f(); t * t };"), "{(local None u32 a {(local None u32 t (call f)); tail (* t t)})}");
+}
+
+#[test]
+fn statement_errors_and_recovery() {
+    // missing `;`: the statement is skipped up to the next `;`, the following statements are parsed
+    let (module, errors) = parse_module("u0 f() { a() b(); c(); }");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].msg, "expected `;` or a line break, found identifier `b`");
+    assert_eq!(errors[0].span, Span::new(13, 14));
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    assert_eq!(block_sx(f.body.as_ref().unwrap()), "{(call c)}");
+
+    // an error inside a nested block does not affect the enclosing block
+    let (module, errors) = parse_module("u0 f() { if c { x = ; } y(); }");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].msg, "expected expression, found `;`");
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    assert_eq!(block_sx(f.body.as_ref().unwrap()), "{(if c {} _) nosemi; (call y)}");
+
+    // a block that is never closed
+    let errs = module_errors("u0 f() { x();");
+    assert_eq!(errs, vec![("expected `}`, found end of input".into(), "".into())]);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Items
+// ------------------------------------------------------------------------------------------------
+
+fn only_item(src: &str) -> Item {
+    let mut module = m(src);
+    assert_eq!(module.items.len(), 1);
+    module.items.remove(0)
+}
+
+#[test]
+fn functions() {
+    let item = only_item("pub unsafe u8 peek[T: Ord + Clone, U](#u8 p, mut u32 n,) !IoErr | all { unsafe *p }");
+    assert!(item.is_pub);
+    let ItemKind::Fn(f) = item.kind else { panic!() };
+    assert!(f.sig.is_unsafe && !f.sig.is_override);
+    assert_eq!(ty_str(&f.sig.ret), "u8");
+    assert_eq!(f.sig.name.name, "peek");
+    assert_eq!(f.sig.generics.len(), 2);
+    assert_eq!(f.sig.generics[0].bounds.iter().map(path_str).collect::<Vec<_>>(), vec!["Ord", "Clone"]);
+    assert_eq!(f.sig.params.len(), 2);
+    assert!(!f.sig.params[0].is_mut && f.sig.params[1].is_mut);
+    assert_eq!(ty_str(&f.sig.params[0].ty), "#u8");
+    assert_eq!(f.sig.errset.iter().map(path_str).collect::<Vec<_>>(), vec!["IoErr", "all"]);
+    assert_eq!(block_sx(f.body.as_ref().unwrap()), "{tail (unsafe (deref p))}");
+    assert!(f.sig.receiver.is_none());
+
+    let item = only_item("u8 main() { 0 }");
+    assert_eq!(item.span, Span::new(0, 15));
+    let ItemKind::Fn(f) = item.kind else { panic!() };
+    assert_eq!(f.sig.span, Span::new(0, 9));
+
+    // a function returning a function pointer
+    let ItemKind::Fn(f) = only_item("fn u32 (u32) adder() { add }").kind else { panic!() };
+    assert_eq!(ty_str(&f.sig.ret), "fn u32 (u32)");
+    // `unsafe` at the start is the modifier
+    let ItemKind::Fn(f) = only_item("unsafe fn () g();").kind else { panic!() };
+    assert!(f.sig.is_unsafe && f.body.is_none());
+    assert_eq!(ty_str(&f.sig.ret), "fn u0 ()");
+}
+
+#[test]
+fn structs_and_fields() {
+    let item = only_item("@pub_init pub struct Rgb { pub u8 r, pub u8 g, u8 b, }");
+    assert!(item.is_pub);
+    assert_eq!(item.attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(), vec!["pub_init"]);
+    let ItemKind::Struct(s) = item.kind else { panic!() };
+    assert_eq!(s.kind, StructKind::Struct);
+    assert_eq!(s.name.name, "Rgb");
+    assert_eq!(s.fields.len(), 3);
+    assert!(s.fields[0].is_pub && !s.fields[2].is_pub);
+    assert_eq!(s.fields[2].name.name, "b");
+
+    let ItemKind::Struct(s) = only_item("struct Marker {}").kind else { panic!() };
+    assert!(s.fields.is_empty());
+    let ItemKind::Struct(s) = only_item("struct Pair[A, B] { A first, B second }").kind else { panic!() };
+    assert_eq!(s.generics.iter().map(|g| g.name.name.as_str()).collect::<Vec<_>>(), vec!["A", "B"]);
+    assert_eq!(ty_str(&s.fields[0].ty), "A");
+
+    let ItemKind::Struct(s) = only_item("struct Counter { smu i32 hits, pub smu &Node n }").kind else { panic!() };
+    let tys: Vec<_> = s.fields.iter().map(|f| ty_str(&f.ty)).collect();
+    assert_eq!(tys, vec!["smu i32", "smu &Node"]);
+
+    let errs = module_errors("struct S { @pub_init u32 x }");
+    assert_eq!(errs, vec![("attributes are not allowed on fields".into(), "@pub_init".into())]);
+}
+
+#[test]
+fn classes() {
+    let item = only_item("@impl(Clone, Fmt) pub class List[T] { *[T] items, pub u32 len }");
+    assert!(item.is_pub);
+    assert_eq!(item.attrs[0].name.name, "impl");
+    assert_eq!(item.attrs[0].args.iter().map(sx).collect::<Vec<_>>(), vec!["Clone", "Fmt"]);
+    let ItemKind::Struct(s) = item.kind else { panic!() };
+    assert_eq!(s.kind, StructKind::Class);
+    assert_eq!((s.name.name.as_str(), s.generics.len(), s.fields.len()), ("List", 1, 2));
+    assert_eq!(ty_str(&s.fields[0].ty), "*[T]");
+    // `class` is a keyword
+    let errs = module_errors("u0 f(u32 class) {}");
+    assert!(!errs.is_empty());
+}
+
+#[test]
+fn enums() {
+    let ItemKind::Enum(en) = only_item("pub enum H { Ok = 200, NotFound, Circle(f32, ?*H), Rect { f32 w, f32 h }, }").kind else {
+        panic!()
+    };
+    assert_eq!(en.variants.len(), 4);
+    assert!(matches!(&en.variants[0].kind, VariantKind::Unit { discriminant: Some(_) }));
+    assert!(matches!(&en.variants[1].kind, VariantKind::Unit { discriminant: None }));
+    assert!(matches!(&en.variants[2].kind, VariantKind::Tuple(ts) if ts.len() == 2));
+    assert!(matches!(&en.variants[3].kind, VariantKind::Record(fs) if fs.len() == 2));
+    let ItemKind::Enum(en) = only_item("enum List[T] { Cons(T, ?*List[T]), Nil }").kind else { panic!() };
+    assert_eq!(en.generics.len(), 1);
+    assert_eq!(module_errors("enum E { @x A }")[0].0, "attributes are not allowed on enum variants");
+}
+
+#[test]
+fn errsets() {
+    let ItemKind::Errset(es) = only_item("errset IoErr { NOT_FOUND, DENIED, }").kind else { panic!() };
+    assert!(matches!(&es.body, ErrsetBody::Enumeration(ids) if ids.len() == 2));
+    let ItemKind::Errset(es) = only_item("pub errset App = IoErr | geo::ParseErr;").kind else { panic!() };
+    let ErrsetBody::Union(paths) = es.body else { panic!() };
+    assert_eq!(paths.iter().map(path_str).collect::<Vec<_>>(), vec!["IoErr", "geo::ParseErr"]);
+    let errs = module_errors("errset S = IoErr;");
+    assert_eq!(errs, vec![("an error set union needs at least two operands: `errset S = A | B`".into(), "IoErr".into())]);
+}
+
+#[test]
+fn statics() {
+    let item = only_item("@tls static mut ?*Cache cache = none;");
+    assert_eq!(item.attrs[0].name.name, "tls");
+    let ItemKind::Static(s) = item.kind else { panic!() };
+    assert_eq!(s.modifier, DeclModifier::Mut);
+    assert_eq!(ty_str(&s.ty), "?*Cache");
+    assert_eq!(s.name.name, "cache");
+    assert_eq!(sx(&s.value), "none");
+    let ItemKind::Static(s) = only_item("static [u8; 2] M = [0x7f, 'E' as u8];").kind else { panic!() };
+    assert_eq!(s.modifier, DeclModifier::None);
+    assert_eq!(sx(&s.value), "[127, (as 'E' u8)]");
+    let ItemKind::Static(s) = only_item("static smu i32 hits = 0").kind else { panic!() };
+    assert_eq!(s.modifier, DeclModifier::Smu);
+    assert_eq!(ty_str(&s.ty), "i32");
+    let ItemKind::Static(s) = only_item("static &smu Node n = x").kind else { panic!() };
+    assert_eq!((s.modifier, ty_str(&s.ty)), (DeclModifier::None, "&smu Node".to_string()));
+
+}
+
+#[test]
+fn traits_and_impls() {
+    let ItemKind::Trait(tr) =
+        only_item("pub trait Shape { f64 .area(); bool .larger(&Self o) { true } unsafe u0 mut.f() !E; }").kind
+    else {
+        panic!()
+    };
+    assert_eq!(tr.items.len(), 3);
+    let ItemKind::Fn(f) = &tr.items[0].kind else { panic!() };
+    assert_eq!(f.sig.receiver, Some(Receiver { mutable: false }));
+    assert!(f.body.is_none());
+    let ItemKind::Fn(f) = &tr.items[2].kind else { panic!() };
+    assert_eq!(f.sig.receiver, Some(Receiver { mutable: true }));
+    assert!(f.sig.is_unsafe);
+
+    let item = only_item("@static impl Shape for Sq { override bool .larger(&Self o) { false } }");
+    let ItemKind::Impl(im) = item.kind else { panic!() };
+    assert_eq!(path_str(im.trait_.as_ref().unwrap()), "Shape");
+    assert_eq!(ty_str(&im.self_ty), "Sq");
+    let ItemKind::Fn(f) = &im.items[0].kind else { panic!() };
+    assert!(f.sig.is_override);
+
+    let ItemKind::Impl(im) =
+        only_item("impl Counter { pub Counter zero() { Counter(0) } pub u0 mut.add(u32 d) { this.n += d; } }").kind
+    else {
+        panic!()
+    };
+    assert!(im.trait_.is_none() && im.generics.is_empty());
+    assert!(im.items[0].is_pub);
+    let ItemKind::Fn(f) = &im.items[1].kind else { panic!() };
+    assert_eq!(f.sig.name.name, "add");
+
+    let ItemKind::Impl(im) = only_item("impl[T: Ord] Pair[T, T] { }").kind else { panic!() };
+    assert_eq!(im.generics.len(), 1);
+    assert_eq!(ty_str(&im.self_ty), "Pair[T, T]");
+    let ItemKind::Impl(im) = only_item("impl [u8; 4] { }").kind else { panic!() };
+    assert!(im.generics.is_empty());
+    assert_eq!(ty_str(&im.self_ty), "[u8; 4]");
+
+    assert_eq!(module_errors("pub impl X {}")[0], ("`pub` is not permitted on `impl` and `extern` blocks".into(), "pub".into()));
+    assert_eq!(module_errors("impl &X for Y {}")[0].0, "expected a trait name before `for`");
+}
+
+#[test]
+fn extern_blocks() {
+    let ItemKind::Extern(ex) = only_item("extern \"C\" { pub usize strlen(#char s); u0 free(#mut u8 p); }").kind
+    else {
+        panic!()
+    };
+    assert_eq!(ex.abi, "C");
+    assert_eq!(ex.items.len(), 2);
+    assert!(ex.items[0].is_pub);
+    assert_eq!(module_errors("extern C {}")[0].0, "expected ABI string, found identifier `C`");
+}
+
+#[test]
+fn use_declarations() {
+    let ItemKind::Use(u) = only_item("use std.io;").kind else { panic!() };
+    assert!(!u.relative);
+    assert_eq!(u.module.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), vec!["std", "io"]);
+    assert_eq!(u.tree, UseTree::Module { alias: None });
+
+    let ItemKind::Use(u) = only_item("use std.time as clock;").kind else { panic!() };
+    assert!(matches!(u.tree, UseTree::Module { alias: Some(ref a) } if a.name == "clock"));
+
+    let ItemKind::Use(u) = only_item("use .util.base64::*;").kind else { panic!() };
+    assert!(u.relative);
+    assert_eq!(u.module.len(), 2);
+    assert_eq!(u.tree, UseTree::Glob);
+
+    let ItemKind::Use(u) = only_item("use std.io::{ println as say, readln, };").kind else { panic!() };
+    let UseTree::Items(entries) = u.tree else { panic!() };
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].alias.as_ref().unwrap().name, "say");
+
+    let item = only_item("pub use .log::write;");
+    assert!(item.is_pub);
+    let ItemKind::Use(u) = item.kind else { panic!() };
+    assert!(matches!(u.tree, UseTree::Items(ref es) if es.len() == 1 && es[0].alias.is_none()));
+
+    assert!(!module_errors("use src.geo::{ shapes::Circle };").is_empty());
+}
+
+#[test]
+fn extend_declarations() {
+    let ItemKind::Extend(ex) = only_item("extend std.time::Instant as Stamp;").kind else { panic!() };
+    assert_eq!(ex.module.len(), 2);
+    assert_eq!(ex.entries[0].name.name, "Instant");
+    assert_eq!(ex.entries[0].alias.as_ref().unwrap().name, "Stamp");
+
+    let item = only_item("@implicit pub extend .io::{ Path, @explicit File as Log };");
+    assert!(item.is_pub);
+    assert_eq!(item.attrs[0].name.name, "implicit");
+    let ItemKind::Extend(ex) = item.kind else { panic!() };
+    assert!(ex.relative);
+    assert_eq!(ex.entries.len(), 2);
+    assert_eq!(ex.entries[1].attrs[0].name.name, "explicit");
+
+    let ItemKind::Extend(ex) = only_item("extend u64 as Meters;").kind else { panic!() };
+    assert!(ex.module.is_empty());
+    assert_eq!(ex.entries[0].name.name, "u64");
+    assert_eq!(ex.entries[0].alias.as_ref().unwrap().name, "Meters");
+}
+
+#[test]
+fn attributes() {
+    let module = m("@!static @!foo(1, a::b, \"s\")\n@test u0 t() {}");
+    assert_eq!(module.attrs.len(), 2);
+    assert_eq!(module.attrs[1].args.len(), 3);
+    assert_eq!(sx(&module.attrs[1].args[1]), "a::b");
+    assert_eq!(module.attrs[0].span, Span::new(0, 8));
+    assert_eq!(module.items[0].attrs[0].name.name, "test");
+    // items include their attributes in their span
+    assert_eq!(module.items[0].span.lo, 29);
+
+    let errs = module_errors("u0 a() {}\n@!static u0 b() {}");
+    assert_eq!(errs, vec![("inner attributes `@!` are only allowed at the start of a module".into(), "@!static".into())]);
+}
+
+#[test]
+fn item_errors_and_recovery() {
+    // errors in several items: each is reported and the remaining items are parsed
+    let src = "u32 f(u32 a { a }\nstruct S { u32 }\nstatic u32 X = ;\nu32 g() { 1 }\nenum E { A }";
+    let (module, errors) = parse_module(src);
+    let msgs: Vec<_> = errors.iter().map(|e| (e.msg.as_str(), &src[e.span.lo..e.span.hi])).collect();
+    assert_eq!(
+        msgs,
+        vec![
+            ("expected `)`, found `{`", "{"),
+            ("expected identifier, found `}`", "}"),
+            ("expected expression, found `;`", ";"),
+        ]
+    );
+    let names: Vec<_> = module
+        .items
+        .iter()
+        .map(|i| match &i.kind {
+            ItemKind::Fn(f) => f.sig.name.name.clone(),
+            ItemKind::Enum(e) => e.name.name.clone(),
+            _ => "?".into(),
+        })
+        .collect();
+    assert_eq!(names, vec!["g", "E"]);
+
+    // statements at module level, stray closing braces
+    let (module, errors) = parse_module("x = 1;\n}\nu0 ok() {}");
+    assert_eq!(errors.len(), 2);
+    assert_eq!(module.items.len(), 1);
+
+    // error inside an impl member: the other members survive
+    let (module, errors) = parse_module("impl X { u0 a( {} u0 b() {} }\nu0 c() {}");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(module.items.len(), 2);
+    let ItemKind::Impl(im) = &module.items[0].kind else { panic!() };
+    assert_eq!(im.items.len(), 1);
+}
+
+#[test]
+fn lexer_errors_are_reported() {
+    let (module, errors) = parse_module("u0 f() { x = 1 $ 2; }\nu0 g() {}");
+    assert_eq!(errors[0], ParseError { msg: "unexpected character".into(), span: Span::new(15, 16) });
+    // the invalid token itself produces no second error
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    assert_eq!(module.items.len(), 2);
+    let errs = parse_module("u0 f() { \"open }").1;
+    assert!(errs.iter().any(|e| e.msg == "unterminated string literal"));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Node ids
+// ------------------------------------------------------------------------------------------------
+
+/// All node ids in the Debug rendering, in order of appearance (pre-order, since Debug prints fields in order and
+/// ids are the first field of every node).
+fn ids_in_order(debug: &str) -> Vec<u32> {
+    debug
+        .match_indices("NodeId(")
+        .map(|(i, _)| {
+            let rest = &debug[i + 7..];
+            rest[..rest.find(')').unwrap()].parse().unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn node_ids_are_assigned_in_pre_order() {
+    let (expr, _) = parse_expr("a + b * c");
+    let expr = expr.unwrap();
+    assert_eq!(expr.id, NodeId(0));
+    let ExprKind::Binary { lhs, rhs, .. } = &expr.kind else { panic!() };
+    assert_eq!(lhs.id, NodeId(1));
+    assert_eq!(rhs.id, NodeId(2));
+    let ExprKind::Binary { lhs, rhs, .. } = &rhs.kind else { panic!() };
+    assert_eq!((lhs.id, rhs.id), (NodeId(3), NodeId(4)));
+
+    for src in [
+        include_str!("testdata/tour.oof"),
+        include_str!("testdata/dlist.oof"),
+        include_str!("testdata/tree.oof"),
+    ] {
+        let (module, _) = parse_module(src);
+        let ids = ids_in_order(&format!("{:?}", module));
+        assert!(!ids.is_empty());
+        assert_eq!(ids, (0..ids.len() as u32).collect::<Vec<_>>());
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Example programs
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn example_programs_parse_without_errors() {
+    for (name, src) in [
+        ("dlist.oof", include_str!("testdata/dlist.oof")),
+        ("tree.oof", include_str!("testdata/tree.oof")),
+        ("tour.oof", include_str!("testdata/tour.oof")),
+    ] {
+        let (module, errors) = parse_module(src);
+        assert!(errors.is_empty(), "{}: {:?}", name, errors);
+        assert!(!module.items.is_empty());
+    }
+}
+
+#[test]
+fn dlist_structure() {
+    let module = m(include_str!("testdata/dlist.oof"));
+    // use, Node, List, impl List, main
+    assert_eq!(module.items.len(), 5);
+    let ItemKind::Impl(im) = &module.items[3].kind else { panic!() };
+    assert_eq!(im.items.len(), 4);
+    let ItemKind::Fn(push) = &im.items[1].kind else { panic!() };
+    assert_eq!(push.sig.receiver, Some(Receiver { mutable: true }));
+    let body = push.body.as_ref().unwrap();
+    assert_eq!(stmt_sx(&body.stmts[0]), "(local Mut *Node node (new (call Node value none (. this tail))))");
+    assert_eq!(stmt_sx(&body.stmts[1]), "(local None &mut Node new_tail (&mut (deref node)))");
+}
+
+// ------------------------------------------------------------------------------------------------
+// Robustness: the parser must never panic
+// ------------------------------------------------------------------------------------------------
+
+const SOUP: &[&str] = &[
+    "u32", "x", "Foo", "_", "smu", "(", ")", "[", "]", "{", "}", ";", ",", ".", "..", "..=", "::", ":", ":=", "=",
+    "==", "<", ">", "+", "-", "*", "&", "&&", "|", "||", "!", "!!", "?", "??", "#", "@", "@!", "=>", "'l", "1",
+    "2.5", "'c'", "\"s\"", "if", "else", "while", "loop", "for", "in", "match", "with", "unsafe", "fn", "new",
+    "return", "break", "continue", "oof", "catch", "as", "mut", "var", "unpack", "struct", "class", "enum", "errset",
+    "lock", "context", "\n", "\n", "\n", "// c\n",
+    "static", "trait", "impl", "extern", "use", "extend", "pub", "override", "some", "none", "this", "Self",
+    "typeof", "sizeof", "discard", "true", "all", "$",
+];
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as usize
+    }
+}
+
+#[test]
+fn random_token_soup_does_not_panic() {
+    let mut rng = Lcg(0x5eed);
+    for _ in 0..3000 {
+        let len = rng.next() % 60;
+        let src: Vec<&str> = (0..len).map(|_| SOUP[rng.next() % SOUP.len()]).collect();
+        let src = src.join(" ");
+        let _ = parse_module(&src);
+        let _ = parse_expr(&src);
+        let _ = parse_type(&src);
+        // also inside a function body, where statements are parsed
+        let _ = parse_module(&format!("u0 f() {{ {} }}", src));
+    }
+}
+
+#[test]
+fn truncated_and_mutated_programs_do_not_panic() {
+    let mut rng = Lcg(42);
+    for src in [include_str!("testdata/tour.oof"), include_str!("testdata/dlist.oof"), include_str!("testdata/tree.oof")]
+    {
+        let boundaries: Vec<usize> = (0..=src.len()).filter(|&i| src.is_char_boundary(i)).collect();
+        for &end in boundaries.iter().step_by(7) {
+            let (_, errors) = parse_module(&src[..end]);
+            // a prefix of a valid program is either valid or produces an error, never a panic
+            let _ = errors;
+        }
+        // delete a random token-sized chunk
+        for _ in 0..200 {
+            let a = boundaries[rng.next() % boundaries.len()];
+            let b = (a + rng.next() % 12).min(src.len());
+            if src.is_char_boundary(b) {
+                let mutated = format!("{}{}", &src[..a], &src[b..]);
+                let _ = parse_module(&mutated);
+            }
+        }
+    }
+}
+
+#[test]
+fn deeply_nested_input_is_rejected_without_overflow() {
+    let n = 20_000;
+    let cases = [
+        "(".repeat(n),
+        format!("{}x{}", "(".repeat(n), ")".repeat(n)),
+        "[".repeat(n),
+        "-".repeat(n) + "x",
+        "&".repeat(n) + "x",
+        format!("x{}", ".f".repeat(n)),
+        format!("x{}", "()".repeat(n)),
+        format!("x{}", " + x".repeat(n)),
+        format!("x{}", " ?? x".repeat(n)),
+        format!("if x {{}}{}", " else if x {}".repeat(n)),
+        "?".repeat(n) + "u8",
+        "{".repeat(n),
+        format!("match x {{ {} => 1 }}", "some(".repeat(n)),
+        format!("fn {}", "fn ".repeat(n)),
+        "new ".repeat(n) + "x",
+    ];
+    for src in &cases {
+        let (_, errors) = parse_expr(src);
+        assert!(!errors.is_empty());
+        let _ = parse_type(src);
+        let (_, errors) = parse_module(&format!("u0 f() {{ {}; }}", src));
+        assert!(!errors.is_empty());
+    }
+    // moderately nested input is fine
+    let src = format!("{}x{}", "(".repeat(50), ")".repeat(50));
+    assert!(parse_expr(&src).1.is_empty());
+}
+
+// ------------------------------------------------------------------------------------------------
+// Optional semicolons (line breaks end statements)
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn program_without_semicolons() {
+    let src = "struct Point { i32 x, i32 y }
+i32 main() {
+    p := Point(23, 54)
+    x, y := p
+    mut r := 0
+    if x > 0 {
+        r = 89
+    }
+    r
+}
+";
+    let module = m(src);
+    assert_eq!(module.items.len(), 2);
+    let ItemKind::Fn(f) = &module.items[1].kind else { panic!() };
+    assert_eq!(
+        block_sx(f.body.as_ref().unwrap()),
+        "{(local None := p (call Point 23 54)); (unpack [x, y] p); (local Mut := r 0); \
+         (if (> x 0) {tail (= r 89)} _) nosemi; tail r}"
+    );
+}
+
+#[test]
+fn line_breaks_end_statements_only_where_the_next_line_can_start_one() {
+    // method chains continue on the next line
+    assert_eq!(body("x := a\n  .f()\n  .g(1)\nx"), "{(local None := x (mcall (mcall a f) g 1)); tail x}");
+    // `-`, `*`, `&`, `(`, `[`, `!` start new statements
+    assert_eq!(body("a\n-b"), "{a nosemi; tail (neg b)}");
+    assert_eq!(body("f\n(x)"), "{f nosemi; tail (paren x)}");
+    assert_eq!(body("a\n*p = 1"), "{a nosemi; tail (= (deref p) 1)}");
+    assert_eq!(body("a\n[1, 2]"), "{a nosemi; tail [1, 2]}");
+    assert_eq!(body("a\n&b"), "{a nosemi; tail (& b)}");
+    assert_eq!(body("f()\n!b"), "{(call f) nosemi; tail (not b)}");
+    // other operators continue the previous line, also when the line ends with an operator
+    assert_eq!(body("x := a ??\n b"), "{(local None := x (?? a b))}");
+    assert_eq!(body("x := a\n ?? b"), "{(local None := x (?? a b))}");
+    assert_eq!(body("x := a\n + b\n == c"), "{(local None := x (== (+ a b) c))}");
+    assert_eq!(body("a\n = 3"), "{tail (= a 3)}");
+    assert_eq!(body("x := a +\n -b"), "{(local None := x (+ a (neg b)))}");
+    assert_eq!(body("x := f()\n!!"), "{(local None := x (unwrap (call f)))}");
+    assert_eq!(body("x := f()\n catch { 0 }"), "{(local None := x (catch (call f) {tail 0}))}");
+    assert_eq!(body("x := y\n as u8"), "{(local None := x (as y u8))}");
+    // `else` on the next line joins the `if`
+    assert_eq!(body("if c {}\nelse {}"), "{tail (if c {} {})}");
+    // inside parentheses and brackets line breaks are insignificant
+    assert_eq!(body("f(a\n-b,\n(c))"), "{tail (call f (- a b) (paren c))}");
+    assert_eq!(body("x := [a\n-b]"), "{(local None := x [(- a b)])}");
+    assert_eq!(body("x := (a\n*b)"), "{(local None := x (paren (* a b)))}");
+    // but blocks inside brackets make them significant again
+    assert_eq!(body("f(fn { a\n-b })"), "{tail (call f (fn _ () {a nosemi; tail (neg b)}))}");
+    // jump operands must start on the same line
+    assert_eq!(body("if c { return\n}"), "{tail (if c {tail (return _)} _)}");
+    assert_eq!(body("loop { break\nf() }"), "{tail (loop {(break _) nosemi; tail (call f)})}");
+    // two expressions on one line still need `;`
+    assert_eq!(module_errors("u0 f() { a() b }")[0].0, "expected `;` or a line break, found identifier `b`");
+}
+
+#[test]
+fn semicolons_remain_valid_and_are_recorded() {
+    assert_eq!(body("f();\ng()"), "{(call f); tail (call g)}");
+    assert_eq!(body("f()\ng();"), "{(call f) nosemi; (call g)}");
+    // a `;`-terminated last expression is not the tail
+    let module = m("i32 f() { 1; }");
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    let b = f.body.as_ref().unwrap();
+    assert!(b.tail.is_none());
+    assert!(matches!(b.stmts[0].kind, StmtKind::Expr { semi: true, .. }));
+    let module = m("i32 f() { if c { 1 } else { 2 }; }");
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    assert!(f.body.as_ref().unwrap().tail.is_none());
+}
+
+#[test]
+fn declarations_end_at_line_breaks() {
+    assert_eq!(body("i32 x\nx = 3"), "{(local None i32 x _); tail (= x 3)}");
+    assert_eq!(body("mut *Node n\nn = f()"), "{(local Mut *Node n _); tail (= n (call f))}");
+    assert_eq!(body("i32 x = 1\ni32 y = x"), "{(local None i32 x 1); (local None i32 y x)}");
+    assert_eq!(body("{ i32 x }"), "{tail {(local None i32 x _)}}");
+    // a name on the next line is not part of a declaration
+    assert_eq!(body("a\nb = 3"), "{a nosemi; tail (= b 3)}");
+    assert_eq!(body("Foo\nbar()"), "{Foo nosemi; tail (call bar)}");
+}
+
+#[test]
+fn items_without_semicolons() {
+    let src = "@!static
+use std.io
+use std.io::{ println as say }
+extend u64 as Meters
+errset App = IoErr | ParseErr
+static i32 X = 3
+static u32 Y = X
+  + 1
+trait T {
+    u0 .f()
+    u0 .g() !E
+    u0 .h() { }
+}
+extern \"C\" {
+    usize strlen(#char s)
+}
+u0 main() {}
+";
+    let module = m(src);
+    assert_eq!(module.items.len(), 9);
+    let ItemKind::Static(st) = &module.items[5].kind else { panic!() };
+    assert_eq!(sx(&st.value), "(+ X 1)");
+    let ItemKind::Trait(tr) = &module.items[6].kind else { panic!() };
+    assert_eq!(tr.items.len(), 3);
+    let ItemKind::Extern(ex) = &module.items[7].kind else { panic!() };
+    assert_eq!(ex.items.len(), 1);
+    // two items on one line still need `;`
+    assert_eq!(module_errors("use a.b use c")[0].0, "expected `;` or a line break, found keyword `use`");
+}
+
+#[test]
+fn recovery_stops_at_line_breaks() {
+    let (module, errors) = parse_module("u0 f() {\n x := )\n y := 2\n y\n}");
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    assert_eq!(block_sx(f.body.as_ref().unwrap()), "{(local None := y 2); tail y}");
+}
+
+#[test]
+fn empty_and_all_are_identifiers() {
+    assert_eq!(e("List::empty()"), "(call List::empty)");
+    assert_eq!(e("all + empty"), "(+ all empty)");
+    let ItemKind::Fn(f) = only_item("u32 f() !all { 0 }").kind else { panic!() };
+    assert_eq!(path_str(&f.sig.errset[0]), "all");
+}
+
+#[test]
+fn attribute_names_may_be_keywords() {
+    let module = m("@!static\n@static @test @override u0 f() {}");
+    assert_eq!(module.attrs[0].name.name, "static");
+    assert_eq!(
+        module.items[0].attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(),
+        vec!["static", "test", "override"]
+    );
+}

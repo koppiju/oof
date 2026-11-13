@@ -1,0 +1,34 @@
+// Binary search tree with parent links; rotations re-link ownership through links.
+class Tree {
+    i32 key,
+    ?*Tree left,
+    ?*Tree right,
+    ?&mut Tree parent,     // stored link to the ownership parent
+}
+
+// Insert: ownership installs into fields reached via links → O checks unless discharged.
+u0 insert(&mut ?*Tree root, i32 key) {
+    mut ?&mut Tree parent = none;
+    mut &mut ?*Tree slot = root;                  // link to an owner slot
+    while some(n) = slot {                        // slot: &mut ?*Tree → n: &mut Tree (D12)
+        parent = some(&mut *n);
+        slot = if key < n.key { &mut n.left } else { &mut n.right };
+    }
+    *slot = some(new Tree(key, none, none, parent));
+    // O: installing a FRESH owner (allocated here, no links into it) → discharged.
+    // L: overwriting *slot — statically none at loop exit (while-let exit implies none) → no destruction.
+}
+
+// Left rotation: moves owners between nodes reached through links → O checks remain (reported),
+// parent links updated (l bookkeeping).
+u0 rotate_left(&mut ?*Tree slot) {
+    mut *Tree x = (*slot)!!;                      // move x out of the slot (slot = none)
+    mut *Tree y = x.right!!;                      // move y out of x.right (x.right = none)
+    x.right = y.left;                             // move y.left into x.right (fresh? no: came from y's field) → O check
+    if some(b) = x.right { b.parent = some(&mut *x); }
+    y.parent = x.parent;
+    x.parent = some(&mut *y);
+    y.left = some(x);                             // install x under y: x is a local root, y is a local root; is y in x's subtree? 
+                                                  // y was moved out of x (now root) and no link into y's subtree escaped → freshness → discharged
+    *slot = some(y);                              // y local root, installed into slot reached through parameter link → type-level fails (Tree ≥ Tree), freshness: y became root here → discharged
+}

@@ -30,6 +30,9 @@ mod pat;
 mod stmt;
 mod types;
 
+#[cfg(test)]
+mod tests;
+
 use crate::datastructures::ir::ast;
 use crate::passes::lexer::{lex, Keyword, Punct, Token, TokenKind};
 use crate::datastructures::span::Span;

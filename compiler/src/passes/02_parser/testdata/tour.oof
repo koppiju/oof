@@ -1,0 +1,229 @@
+@!static
+// A tour through the item and expression forms of the book (parser test input, not type-correct code).
+use std.io;
+use std.time as clock;
+use std.io::{ println as say, readln };
+use .log::write;
+use src.geo::*;
+pub use std.math;
+extend std.time::Instant as Stamp;
+pub extend std.io::{ Path, File as Log };
+@implicit extend std.string::String as Str;
+extend u64 as Meters;
+extend .geo::{ @explicit Color as Hue };
+
+struct Vec2 { f32 x, f32 y }
+
+@pub_init
+pub struct Rgb { pub u8 r, pub u8 g, pub u8 b, }
+
+struct Marker {}
+struct Pair[A, B] { A first, B second }
+class Node { u32 v, ?*Node next }
+@impl(Clone)
+pub class Buf[T] { *[T] items, }
+
+enum Color { Red, Green, Blue }
+pub enum HttpStatus { Ok = 200, NotFound = 404, Teapot = 418, }
+enum Shape { Circle(f32), Rect { f32 w, f32 h }, Empty }
+enum List[T] { Cons(T, ?*List[T]), Nil }
+
+errset IoErr { NOT_FOUND, DENIED, BROKEN_PIPE }
+errset ParseErr { BAD_TOKEN, UNEXPECTED_EOF, }
+errset AppErr = IoErr | ParseErr;
+
+static u32 MAX_USERS = 1_000;
+pub static f64 TAU = 6.283185307179586;
+static [u8; 4] MAGIC = [0x7f, 'E' as u8, 'L' as u8, 'F' as u8];
+static &[char] GREETING = "hello";
+@tls
+static mut ?*Node cache = none;
+
+extern "C" {
+    pub usize strlen(#char s);
+    pub #mut u8 malloc(usize size);
+    pub u0 free(#mut u8 p);
+}
+
+pub trait Shape2 {
+    f64 .area();
+    f64 .perimeter() !IoErr;
+    bool .larger_than(&Self other) { this.area() > other.area() }
+}
+
+@static
+impl Shape2 for Vec2 {
+    f64 .area() { 0.0 }
+    f64 .perimeter() { 0.0 }
+    override bool .larger_than(&Self other) { false }
+}
+
+impl[T: Ord + Clone] Pair[T, T] {
+    pub T .max() { if this.first > this.second { this.first } else { this.second } }
+}
+
+impl Counter {
+    pub Counter zero() { Counter(0) }
+    pub u32 .get() { this.n }
+    pub u0 mut.add(u32 d) { this.n += d; }
+    pub override u0 mut.init(u32 n) { this.n = n; }
+    u0 drop(Self self) {}
+    @discardable
+    pub unsafe usize mut.raw_len() { 0 }
+}
+
+T max[T: Ord](T a, T b) {
+    if a > b { a } else { b }
+}
+
+u32 div(u32 a, u32 b) !MathErr {
+    if b == 0 { oof::DIV_ZERO; }
+    a / b
+}
+
+Config load(&[char] path) !IoErr | ParseErr { parse_config(&read_file(path)!)! }
+
+f32 area(&Shape s) {
+    match *s {
+        Shape::Circle(r)  => 3.14159 * r * r,
+        Shape::Rect(w, h) => w * h,
+        Shape::Empty      => 0.0,
+    }
+}
+
+&[char] describe(IoErr e) {
+    match e {
+        IoErr::NOT_FOUND                   => "no such file",
+        IoErr::DENIED | IoErr::BROKEN_PIPE => "access failed",
+    }
+}
+
+u32 parse(&[char] s) !ParseErr {
+    if s.len == 0 { oof::EMPTY; }
+    mut u32 v = 0;
+    for i in 0..s.len {
+        u8 c = s[i] as u8;
+        if c < '0' as u8 || c > '9' as u8 { oof::ParseErr::BAD_DIGIT; }
+        v = v * 10 + (c - '0' as u8) as u32;
+    }
+    v
+}
+
+Config load_or_default(&[char] path) !AppErr {
+    *[char] text = read_file(path) catch e {
+        match e {
+            IoErr::NOT_FOUND => { return Config::default(); },
+            _                => { oof e; },
+        }
+    };
+    parse_config(&text)!
+}
+
+f32 hard_div(f32 a, f32 b) {
+    if b == 0.0 { oof::MathErr::DIV_ZERO!!; }
+    a / b
+}
+
+u0 statements(mut u32 n, &mut *[u32] v) {
+    u8 x = 42;
+    mut u8 y = 42;
+    y = 67;
+    p := new Point(1, 2);
+    mut q := new [u32];
+    smu shared := 0;
+    smu u32 shared2 = 1;
+    u32 z;
+    if c { z = 1; } else { z = 2; }
+    [u32; 3] a = [1, 2, 3];
+    [u8; 64] buf = [0; 64];
+    &[u32] mid = &a[1..4];
+    fn u0 () hello = fn { io::println("hello"); };
+    fn u32 () eleven = fn u32 { 11 };
+    fn u32 (u32, u32) add = fn u32 (u32 a, u32 b) { a + b };
+    a2, _, c2 := Vec3(1, 2, 3);
+    .., mut last := Vec3(4, 5, 6);
+    mut f1, smu f2, .. := v3;
+    u32 first_even = loop {
+        u32 x = next();
+        if x % 2 == 0 { break x; }
+    };
+    'outer: for i in 0..n {
+        for j in 0..m {
+            if grid[i][j] == target { break 'outer; }
+            if grid[i][j] == 0 { continue 'outer; }
+        }
+    }
+    for x in &a { total += *x; }
+    for &mut *Node nd in &mut nodes { nd.value = 0; }
+    for mut u32 k in 0..=10 { k += 1; }
+    while some(m) = stack.pop() { process(m); }
+    while n > 0 { n -= 1; }
+    lock buffer as mut w {
+        w.len = 0;
+    }
+    lock list.head as r, other as mut o { discard r; }
+    promise := context { compute() };
+    u32 port = parse_port(s) ?? 8080;
+    *Node head = list.head ?? return;
+    ?u32 o = a ?? b ?? none;
+    u32 big = opt ?? oof::MISSING;
+    usize len = unsafe strlen("hi" as #char);
+    discard unsafe puts("hello" as #char);
+    unsafe { free(ptr); }
+    &Point rp = &Point(1, 2);
+    u32 r1 = div(x, y) catch { 0 };
+    u32 r2 = div(x, y)!!;
+    Point pt = Point(y: 2, x: 1);
+    draw(pt, color: Color::Red, width: 3);
+    u32 m2 = max::[u32](3, 7);
+    usize sz = sizeof(u64);
+    &[char] t = typeof(1u8 + 2);
+    c.n += bump(&mut c);
+    *slot = some(new Tree(key, none, none, parent));
+    v[i] = make(&mut v);
+    if some(x) = cache.lookup(key) {
+        use_value(x);
+    } else if n > 10 {
+        log("miss");
+    }
+    if Shape::Circle(r) = s { area = 3.14 * r * r; }
+    match n {
+        0 => "zero",
+        x if x % 2 == 0 => "even",
+        'a'..='z' => "letter",
+        -5..-1 => "negative",
+        _ => "odd"
+    };
+    {
+        u32 inner = y + 1;
+    }
+    sort(&mut items, fn bool (&Item a, &Item b) { a.key < b.key });
+    &[u8] bytes = &v[..];
+    discard &v[2..];
+}
+
+u8 main() {
+    Config c = load_or_default("app.conf")!!;
+    run(&c);
+    0
+}
+
+// the same without semicolons
+i32 no_semicolons(&[u32] xs) {
+    p := Point(23, 54)
+    x, y := p
+    mut r := 0
+    total := xs
+        .iter()
+        .sum()
+    if x > 0 {
+        r = 89
+    } else {
+        r = total
+            + 1
+    }
+    i32 later
+    later = r
+    for v in xs { r += v }
+    r
+}
