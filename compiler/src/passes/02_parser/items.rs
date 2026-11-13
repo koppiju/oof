@@ -1,0 +1,469 @@
+//! Items (`items/*.md`): modules, attributes, `use`, `extend`, structs, enums, error sets, functions, statics,
+//! traits, impls and extern blocks.
+
+use super::{Fatal, PResult, Parser, DUMMY_ID};
+use crate::datastructures::ir::ast::*;
+use crate::passes::lexer::{Keyword, Punct, TokenKind};
+
+/// Where an item appears; impl, trait and extern blocks contain only functions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ctx {
+    Module,
+    Member,
+}
+
+impl Parser {
+    pub(super) fn module(&mut self) -> Module {
+        let mut attrs = Vec::new();
+        while self.at(Punct::At) && self.nth_is(1, Punct::Bang) {
+            match self.attribute() {
+                Ok(a) => attrs.push(a),
+                Err(Fatal) => {
+                    self.recover(&[Punct::Semi], true);
+                }
+            }
+        }
+        let mut items = Vec::new();
+        while !self.at_eof() {
+            let start = self.pos;
+            match self.item(Ctx::Module) {
+                Ok(item) => items.push(item),
+                Err(Fatal) => {
+                    // a `}` left over by the failed item belongs to it
+                    if self.recover(&[Punct::Semi], true) && self.pos != start {
+                        self.bump();
+                    }
+                }
+            }
+            if self.pos == start {
+                // e.g. a stray `}`: the error has been reported, skip the token
+                self.bump();
+            }
+        }
+        Module { attrs, items }
+    }
+
+    /// `@name [( args )]` or (inner) `@!name [( args )]`
+    fn attribute(&mut self) -> PResult<Attribute> {
+        let lo = self.expect(Punct::At)?.lo;
+        self.eat(Punct::Bang);
+        // attribute names may be keywords (`@static`)
+        let name = match self.peek().clone() {
+            TokenKind::Keyword(k) => {
+                let span = self.bump();
+                Ident { name: super::keyword_str(k), span }
+            }
+            _ => self.expect_ident()?,
+        };
+        let mut args = Vec::new();
+        if self.eat(Punct::LParen) {
+            self.delimited(false, |p| {
+                while !p.at(Punct::RParen) {
+                    args.push(p.expr()?);
+                    if !p.eat(Punct::Comma) {
+                        break;
+                    }
+                }
+                p.expect(Punct::RParen)
+            })?;
+        }
+        Ok(Attribute { name, args, span: self.span_from(lo) })
+    }
+
+    /// Outer attributes before an item, member or entry.
+    fn outer_attrs(&mut self) -> PResult<Vec<Attribute>> {
+        let mut attrs = Vec::new();
+        while self.at(Punct::At) {
+            let inner = self.nth_is(1, Punct::Bang);
+            let attr = self.attribute()?;
+            if inner {
+                self.error("inner attributes `@!` are only allowed at the start of a module", attr.span);
+            } else {
+                attrs.push(attr);
+            }
+        }
+        Ok(attrs)
+    }
+
+    /// Attributes where none are allowed (struct fields, enum variants): parsed and reported.
+    fn no_attrs(&mut self, what: &str) -> PResult<()> {
+        for attr in self.outer_attrs()? {
+            self.error(format!("attributes are not allowed on {}", what), attr.span);
+        }
+        Ok(())
+    }
+
+    fn item(&mut self, ctx: Ctx) -> PResult<Item> {
+        let lo = self.span().lo;
+        let attrs = self.outer_attrs()?;
+        let pub_span = self.span();
+        let is_pub = self.eat_kw(Keyword::Pub);
+        let kind = match self.peek() {
+            _ if ctx == Ctx::Member => ItemKind::Fn(self.fn_item()?),
+            TokenKind::Keyword(Keyword::Use) => ItemKind::Use(self.use_item()?),
+            TokenKind::Keyword(Keyword::Extend) => ItemKind::Extend(self.extend_item()?),
+            TokenKind::Keyword(Keyword::Struct) => ItemKind::Struct(self.struct_item(StructKind::Struct)?),
+            TokenKind::Keyword(Keyword::Class) => ItemKind::Struct(self.struct_item(StructKind::Class)?),
+            TokenKind::Keyword(Keyword::Enum) => ItemKind::Enum(self.enum_item()?),
+            TokenKind::Keyword(Keyword::Errset) => ItemKind::Errset(self.errset_item()?),
+            TokenKind::Keyword(Keyword::Static) => ItemKind::Static(self.static_item()?),
+            TokenKind::Keyword(Keyword::Trait) => ItemKind::Trait(self.trait_item()?),
+            TokenKind::Keyword(kw @ (Keyword::Impl | Keyword::Extern)) => {
+                let kw = *kw;
+                if is_pub {
+                    self.error("`pub` is not permitted on `impl` and `extern` blocks", pub_span);
+                }
+                if kw == Keyword::Impl { ItemKind::Impl(self.impl_item()?) } else { ItemKind::Extern(self.extern_item()?) }
+            }
+            _ => ItemKind::Fn(self.fn_item()?),
+        };
+        Ok(Item { id: DUMMY_ID, attrs, is_pub, kind, span: self.span_from(lo) })
+    }
+
+    /// Items between `{` and `}` of a trait, impl or extern block.
+    fn members(&mut self) -> PResult<Vec<Item>> {
+        self.delimited(true, |p| p.members_inner())
+    }
+
+    fn members_inner(&mut self) -> PResult<Vec<Item>> {
+        self.expect(Punct::LBrace)?;
+        let mut items = Vec::new();
+        while !self.at(Punct::RBrace) && !self.at_eof() {
+            let start = self.pos;
+            match self.item(Ctx::Member) {
+                Ok(item) => items.push(item),
+                Err(Fatal) => {
+                    self.recover(&[Punct::Semi], true);
+                }
+            }
+            if self.pos == start && !self.at(Punct::RBrace) {
+                self.bump();
+            }
+        }
+        self.expect(Punct::RBrace)?;
+        Ok(items)
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // Functions
+    // --------------------------------------------------------------------------------------------
+
+    /// `[override] [unsafe] R [mut] [.] name [generics] ( params ) [!E {| E}] ( block | ; )`
+    ///
+    /// A leading `unsafe` is always the function modifier; `unsafe fn R (..) f()` declares an unsafe function
+    /// returning a safe function pointer, and `unsafe unsafe fn R (..) f()` one returning an unsafe pointer.
+    fn fn_item(&mut self) -> PResult<FnItem> {
+        let lo = self.span().lo;
+        let is_override = self.eat_kw(Keyword::Override);
+        let is_unsafe = self.eat_kw(Keyword::Unsafe);
+        let ret = self.ty()?;
+        let receiver = if self.eat_kw(Keyword::Mut) {
+            self.expect(Punct::Dot)?;
+            Some(Receiver { mutable: true })
+        } else if self.eat(Punct::Dot) {
+            Some(Receiver { mutable: false })
+        } else {
+            None
+        };
+        let name = self.expect_ident()?;
+        let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        let params = self.params()?;
+        let errset = if self.eat(Punct::Bang) { self.errset_paths()? } else { vec![] };
+        let span = self.span_from(lo);
+        let sig = FnSig { is_override, is_unsafe, ret, receiver, name, generics, params, errset, span };
+        // a function without body ends with `;` or at the end of the line
+        let body = if self.at(Punct::LBrace) { Some(self.block()?) } else {
+            self.end_stmt()?;
+            None
+        };
+        Ok(FnItem { sig, body })
+    }
+
+    /// `( [ [mut] T name {, [mut] T name} [,] ] )`
+    pub(super) fn params(&mut self) -> PResult<Vec<Param>> {
+        self.delimited(false, |p| p.params_inner())
+    }
+
+    fn params_inner(&mut self) -> PResult<Vec<Param>> {
+        self.expect(Punct::LParen)?;
+        let mut params = Vec::new();
+        while !self.at(Punct::RParen) {
+            let lo = self.span().lo;
+            let is_mut = self.eat_kw(Keyword::Mut);
+            let ty = self.ty()?;
+            let name = self.expect_ident()?;
+            params.push(Param { id: DUMMY_ID, is_mut, ty, name, span: self.span_from(lo) });
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RParen)?;
+        Ok(params)
+    }
+
+    /// `[ T [: Bound {+ Bound}] {, ...} [,] ]`
+    fn generic_params(&mut self) -> PResult<Vec<GenericParam>> {
+        self.expect(Punct::LBracket)?;
+        let mut generics = Vec::new();
+        while !self.at(Punct::RBracket) {
+            let name = self.expect_ident()?;
+            let mut bounds = Vec::new();
+            if self.eat(Punct::Colon) {
+                bounds.push(self.path()?);
+                while self.eat(Punct::Plus) {
+                    bounds.push(self.path()?);
+                }
+            }
+            generics.push(GenericParam { name, bounds });
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RBracket)?;
+        Ok(generics)
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // Type declarations
+    // --------------------------------------------------------------------------------------------
+
+    /// `struct S [generics] { [field {, field} [,]] }`, or the same with `class`
+    fn struct_item(&mut self, kind: StructKind) -> PResult<StructItem> {
+        self.bump();
+        let name = self.expect_ident()?;
+        let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        let fields = self.field_defs()?;
+        Ok(StructItem { kind, name, generics, fields })
+    }
+
+    /// `{ [ [pub] T name {, ...} [,] ] }`
+    fn field_defs(&mut self) -> PResult<Vec<FieldDef>> {
+        self.delimited(false, |p| p.field_defs_inner())
+    }
+
+    fn field_defs_inner(&mut self) -> PResult<Vec<FieldDef>> {
+        self.expect(Punct::LBrace)?;
+        let mut fields = Vec::new();
+        while !self.at(Punct::RBrace) {
+            self.no_attrs("fields")?;
+            let lo = self.span().lo;
+            let is_pub = self.eat_kw(Keyword::Pub);
+            let ty = self.ty()?;
+            let name = self.expect_ident()?;
+            fields.push(FieldDef { id: DUMMY_ID, is_pub, ty, name, span: self.span_from(lo) });
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RBrace)?;
+        Ok(fields)
+    }
+
+    /// `enum E [generics] { variant {, variant} [,] }`
+    fn enum_item(&mut self) -> PResult<EnumItem> {
+        self.delimited(false, |p| p.enum_item_inner())
+    }
+
+    fn enum_item_inner(&mut self) -> PResult<EnumItem> {
+        self.expect_kw(Keyword::Enum)?;
+        let name = self.expect_ident()?;
+        let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        self.expect(Punct::LBrace)?;
+        let mut variants = Vec::new();
+        while !self.at(Punct::RBrace) {
+            self.no_attrs("enum variants")?;
+            let lo = self.span().lo;
+            let name = self.expect_ident()?;
+            let kind = if self.eat(Punct::Eq) {
+                VariantKind::Unit { discriminant: Some(Box::new(self.expr()?)) }
+            } else if self.at(Punct::LParen) {
+                VariantKind::Tuple(self.type_list(Punct::LParen, Punct::RParen)?)
+            } else if self.at(Punct::LBrace) {
+                VariantKind::Record(self.field_defs()?)
+            } else {
+                VariantKind::Unit { discriminant: None }
+            };
+            variants.push(Variant { id: DUMMY_ID, name, kind, span: self.span_from(lo) });
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RBrace)?;
+        Ok(EnumItem { name, generics, variants })
+    }
+
+    /// `errset E { A, B }` or `errset S = E1 | E2;`
+    fn errset_item(&mut self) -> PResult<ErrsetItem> {
+        self.expect_kw(Keyword::Errset)?;
+        let name = self.expect_ident()?;
+        let body = if self.eat(Punct::Eq) {
+            let lo = self.span().lo;
+            let paths = self.errset_paths()?;
+            if paths.len() < 2 {
+                let span = self.span_from(lo);
+                self.error("an error set union needs at least two operands: `errset S = A | B`", span);
+            }
+            self.end_stmt()?;
+            ErrsetBody::Union(paths)
+        } else {
+            self.expect(Punct::LBrace)?;
+            let mut ids = Vec::new();
+            while !self.at(Punct::RBrace) {
+                ids.push(self.expect_ident()?);
+                if !self.eat(Punct::Comma) {
+                    break;
+                }
+            }
+            self.expect(Punct::RBrace)?;
+            ErrsetBody::Enumeration(ids)
+        };
+        Ok(ErrsetItem { name, body })
+    }
+
+    /// `static [mut] T name = value;`
+    fn static_item(&mut self) -> PResult<StaticItem> {
+        self.expect_kw(Keyword::Static)?;
+        // `static smu T x`: `smu` before a type is the modifier of the global, not a type qualifier
+        let modifier = if self.eat_kw(Keyword::Mut) {
+            DeclModifier::Mut
+        } else if self.at_smu_qualifier() {
+            self.bump();
+            DeclModifier::Smu
+        } else {
+            DeclModifier::None
+        };
+        let ty = self.ty()?;
+        let name = self.expect_ident()?;
+        self.expect(Punct::Eq)?;
+        let value = self.expr()?;
+        self.end_stmt()?;
+        Ok(StaticItem { modifier, ty, name, value })
+    }
+
+    /// `trait Tr [generics] { members }`
+    fn trait_item(&mut self) -> PResult<TraitItem> {
+        self.expect_kw(Keyword::Trait)?;
+        let name = self.expect_ident()?;
+        let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        let items = self.members()?;
+        Ok(TraitItem { name, generics, items })
+    }
+
+    /// `impl [generics] T { members }` or `impl [generics] Tr for T { members }`.
+    ///
+    /// `impl [` starts generic parameters if it is followed by an identifier and `,`, `]` or `:`; otherwise it is
+    /// an array type (`impl [u8; 4] { }`).
+    fn impl_item(&mut self) -> PResult<ImplItem> {
+        self.expect_kw(Keyword::Impl)?;
+        let generics = if self.at(Punct::LBracket)
+            && matches!(self.peek_at(1), TokenKind::Ident(_))
+            && (self.nth_is(2, Punct::Comma) || self.nth_is(2, Punct::RBracket) || self.nth_is(2, Punct::Colon))
+        {
+            self.generic_params()?
+        } else {
+            vec![]
+        };
+        let first = self.ty()?;
+        let (trait_, self_ty) = if self.eat_kw(Keyword::For) {
+            let self_ty = self.ty()?;
+            match first.kind {
+                TypeKind::Path { path, args } => {
+                    if !args.is_empty() {
+                        self.error("type arguments of traits are not supported in `impl`", first.span);
+                    }
+                    (Some(path), self_ty)
+                }
+                _ => {
+                    self.error("expected a trait name before `for`", first.span);
+                    return Err(Fatal);
+                }
+            }
+        } else {
+            (None, first)
+        };
+        let items = self.members()?;
+        Ok(ImplItem { generics, trait_, self_ty, items })
+    }
+
+    /// `extern "C" { members }`
+    fn extern_item(&mut self) -> PResult<ExternItem> {
+        self.expect_kw(Keyword::Extern)?;
+        let abi = match self.peek() {
+            TokenKind::Str(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            _ => return Err(self.unexpected("ABI string")),
+        };
+        self.bump();
+        let items = self.members()?;
+        Ok(ExternItem { abi, items })
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // use and extend
+    // --------------------------------------------------------------------------------------------
+
+    /// `[.] a {. b}`; returns (relative, components).
+    fn module_path(&mut self) -> PResult<(bool, Vec<Ident>)> {
+        let relative = self.eat(Punct::Dot);
+        let mut module = vec![self.expect_ident()?];
+        while self.eat(Punct::Dot) {
+            module.push(self.expect_ident()?);
+        }
+        Ok((relative, module))
+    }
+
+    /// `{attr} name [as alias]`
+    fn use_entry(&mut self) -> PResult<UseEntry> {
+        let attrs = self.outer_attrs()?;
+        let name = self.expect_ident()?;
+        let alias = if self.eat_kw(Keyword::As) { Some(self.expect_ident()?) } else { None };
+        Ok(UseEntry { attrs, name, alias })
+    }
+
+    /// `entry` or `{ entry {, entry} [,] }`
+    fn use_entries(&mut self) -> PResult<Vec<UseEntry>> {
+        if !self.eat(Punct::LBrace) {
+            return Ok(vec![self.use_entry()?]);
+        }
+        let mut entries = Vec::new();
+        while !self.at(Punct::RBrace) {
+            entries.push(self.use_entry()?);
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RBrace)?;
+        Ok(entries)
+    }
+
+    /// `use P [as n];`, `use P::*;`, `use P::x [as y];`, `use P::{ ... };`
+    fn use_item(&mut self) -> PResult<UseItem> {
+        self.expect_kw(Keyword::Use)?;
+        let (relative, module) = self.module_path()?;
+        let tree = if self.eat_kw(Keyword::As) {
+            UseTree::Module { alias: Some(self.expect_ident()?) }
+        } else if self.eat(Punct::ColonColon) {
+            if self.eat(Punct::Star) { UseTree::Glob } else { UseTree::Items(self.use_entries()?) }
+        } else {
+            UseTree::Module { alias: None }
+        };
+        self.end_stmt()?;
+        Ok(UseItem { relative, module, tree })
+    }
+
+    /// `extend P::entry;`, `extend P::{ entries };`, `extend prim as Name;`
+    fn extend_item(&mut self) -> PResult<ExtendItem> {
+        self.expect_kw(Keyword::Extend)?;
+        let item = if self.at_ident() && self.nth_is_kw(1, Keyword::As) {
+            // extension of a primitive type
+            let entry = self.use_entry()?;
+            ExtendItem { relative: false, module: vec![], entries: vec![entry] }
+        } else {
+            let (relative, module) = self.module_path()?;
+            self.expect(Punct::ColonColon)?;
+            let entries = self.use_entries()?;
+            ExtendItem { relative, module, entries }
+        };
+        self.end_stmt()?;
+        Ok(item)
+    }
+}

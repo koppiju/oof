@@ -1,0 +1,205 @@
+//! Blocks and statements (`expr/blocks.md`, `expr/index.md#statements`).
+
+use super::{Fatal, PResult, Parser, DUMMY_ID};
+use crate::datastructures::ir::ast::{Block, DeclModifier, Expr, Stmt, StmtKind, UnpackTarget};
+use crate::passes::lexer::{Keyword, Punct, TokenKind};
+
+/// The result of parsing one element of a block.
+enum Element {
+    Stmt(Stmt),
+    /// the final expression of the block (not terminated by `;`)
+    Tail(Expr),
+}
+
+impl Parser {
+    /// `{ {statement} [expression] }`
+    pub(super) fn block(&mut self) -> PResult<Block> {
+        self.nested(|p| p.delimited(true, |p| p.block_inner()))
+    }
+
+    fn block_inner(&mut self) -> PResult<Block> {
+        let lo = self.expect(Punct::LBrace)?.lo;
+        let mut stmts = Vec::new();
+        let mut tail = None;
+        while !self.at(Punct::RBrace) && !self.at_eof() {
+            let start = self.pos;
+            match self.element() {
+                Ok(Element::Stmt(s)) => stmts.push(s),
+                Ok(Element::Tail(e)) => {
+                    tail = Some(Box::new(e));
+                    break;
+                }
+                Err(Fatal) => {
+                    self.recover(&[Punct::Semi], false);
+                    if self.pos == start && !self.at(Punct::RBrace) {
+                        self.bump();
+                    }
+                }
+            }
+        }
+        self.expect(Punct::RBrace)?;
+        Ok(Block { id: DUMMY_ID, stmts, tail, span: self.span_from(lo) })
+    }
+
+    fn element(&mut self) -> PResult<Element> {
+        let lo = self.span().lo;
+        let stmt = |p: &Parser, kind| Stmt { id: DUMMY_ID, kind, span: p.span_from(lo) };
+
+        if self.at_kw(Keyword::Var) {
+            let span = self.span();
+            self.error("`var` declarations are not supported; write `name := value;`", span);
+            return Err(Fatal);
+        }
+        if self.at_kw(Keyword::Unpack) {
+            let span = self.span();
+            self.error("`unpack` is not supported; write `a, b := value;`", span);
+            return Err(Fatal);
+        }
+        if self.at_unpack() {
+            let kind = self.unpack()?;
+            return Ok(Element::Stmt(stmt(self, kind)));
+        }
+        let modifier = self.decl_modifier();
+        if modifier != DeclModifier::None || self.at_ident() && self.nth_is(1, Punct::ColonEq) {
+            let kind = self.declaration()?;
+            return Ok(Element::Stmt(stmt(self, kind)));
+        }
+        if self.at_type_start() && self.at_typed_decl() {
+            let kind = self.declaration()?;
+            return Ok(Element::Stmt(stmt(self, kind)));
+        }
+
+        if self.at_block_like_start() {
+            // a block-like expression at the start of a statement ends the statement
+            let e = self.block_like()?;
+            let semi = self.eat(Punct::Semi);
+            if !semi && self.at(Punct::RBrace) {
+                return Ok(Element::Tail(e));
+            }
+            return Ok(Element::Stmt(stmt(self, StmtKind::Expr { expr: e, semi })));
+        }
+
+        let e = self.expr()?;
+        if self.at(Punct::RBrace) {
+            return Ok(Element::Tail(e));
+        }
+        let semi = self.end_stmt()?;
+        Ok(Element::Stmt(stmt(self, StmtKind::Expr { expr: e, semi })))
+    }
+
+    /// Type-first declaration `T x = e` / `T x`: true if a type followed by a name on the same line and then `=`,
+    /// `;`, `}`, a line break or the end of input can be parsed at the current position (the position is not
+    /// changed).
+    fn at_typed_decl(&mut self) -> bool {
+        let snap = self.snapshot();
+        let is_decl = self.ty().is_ok()
+            && self.clean_since(snap)
+            && self.at_ident()
+            && !self.token(0).newline_before
+            && (self.nth_is(1, Punct::Eq)
+                || self.nth_is(1, Punct::Semi)
+                || self.nth_is(1, Punct::RBrace)
+                || matches!(self.peek_at(1), TokenKind::Eof)
+                || self.token(1).newline_before);
+        self.restore(snap);
+        is_decl
+    }
+
+    /// The declaration modifier at the current position, without consuming it. `smu` is a contextual keyword:
+    /// it is a modifier if it is followed by `name :=`, `name ,` (unpacking), or by a typed declaration
+    /// `T name =` / `T name;`. Otherwise `smu` is an ordinary identifier (`smu x;` declares `x` of type `smu`).
+    fn decl_modifier(&mut self) -> DeclModifier {
+        if self.at_kw(Keyword::Mut) {
+            return DeclModifier::Mut;
+        }
+        if !matches!(self.peek(), TokenKind::Ident(name) if name == "smu") {
+            return DeclModifier::None;
+        }
+        if matches!(self.peek_at(1), TokenKind::Ident(_)) && (self.nth_is(2, Punct::ColonEq) || self.nth_is(2, Punct::Comma)) {
+            return DeclModifier::Smu;
+        }
+        let snap = self.snapshot();
+        self.bump();
+        let is_decl = self.at_type_start() && self.at_typed_decl();
+        self.restore(snap);
+        if is_decl { DeclModifier::Smu } else { DeclModifier::None }
+    }
+
+    /// Consumes the modifier found by `decl_modifier`.
+    fn eat_decl_modifier(&mut self) -> DeclModifier {
+        let modifier = self.decl_modifier();
+        if modifier != DeclModifier::None {
+            self.bump();
+        }
+        modifier
+    }
+
+    /// `[mut|smu] T name [= init] ;` or `[mut|smu] name := init ;`
+    fn declaration(&mut self) -> PResult<StmtKind> {
+        let modifier = self.eat_decl_modifier();
+        if self.at_ident() && self.nth_is(1, Punct::ColonEq) {
+            let name = self.expect_ident()?;
+            self.bump();
+            let init = self.expr()?;
+            self.end_stmt()?;
+            return Ok(StmtKind::Local { modifier, ty: None, name, init: Some(init) });
+        }
+        if self.at_kw(Keyword::Var) {
+            let span = self.span();
+            self.error("`var` declarations are not supported; write `name := value;`", span);
+            return Err(Fatal);
+        }
+        let ty = self.ty()?;
+        let name = self.expect_ident()?;
+        let init = if self.eat(Punct::Eq) { Some(self.expr()?) } else { None };
+        self.end_stmt()?;
+        Ok(StmtKind::Local { modifier, ty: Some(ty), name, init })
+    }
+
+    /// True at an unpacking declaration: a first target (`_`, `..`, `[mut|smu] name`) followed by `,`.
+    /// (No expression contains a top-level `,`, so this is unambiguous.)
+    fn at_unpack(&self) -> bool {
+        let len = match self.peek() {
+            TokenKind::Ident(name) if name == "_" => 1,
+            TokenKind::Punct(Punct::DotDot) => 1,
+            TokenKind::Keyword(Keyword::Mut) => 2,
+            TokenKind::Ident(name) if name == "smu" && matches!(self.peek_at(1), TokenKind::Ident(_)) => 2,
+            TokenKind::Ident(_) => 1,
+            _ => return false,
+        };
+        (len == 1 || matches!(self.peek_at(1), TokenKind::Ident(_))) && self.nth_is(len, Punct::Comma)
+    }
+
+    /// `target {, target} := e ;` with `target = [mut|smu] name | _ | ..`
+    fn unpack(&mut self) -> PResult<StmtKind> {
+        let mut targets = Vec::new();
+        loop {
+            let target = match self.peek() {
+                TokenKind::Ident(name) if name == "_" => UnpackTarget::Ignore(self.bump()),
+                TokenKind::Punct(Punct::DotDot) => UnpackTarget::Rest(self.bump()),
+                _ => {
+                    let modifier = if self.at_kw(Keyword::Mut) {
+                        self.bump();
+                        DeclModifier::Mut
+                    } else if matches!(self.peek(), TokenKind::Ident(n) if n == "smu")
+                        && matches!(self.peek_at(1), TokenKind::Ident(_))
+                    {
+                        self.bump();
+                        DeclModifier::Smu
+                    } else {
+                        DeclModifier::None
+                    };
+                    UnpackTarget::Binding { modifier, name: self.expect_ident()? }
+                }
+            };
+            targets.push(target);
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::ColonEq)?;
+        let value = self.expr()?;
+        self.end_stmt()?;
+        Ok(StmtKind::Unpack { targets, value })
+    }
+}

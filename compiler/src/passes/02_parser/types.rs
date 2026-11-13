@@ -1,0 +1,240 @@
+//! Types (`types/index.md`).
+
+use super::{PResult, Parser};
+use crate::datastructures::ir::ast::{Ident, Path, Type, TypeKind};
+use crate::passes::lexer::{Keyword, Punct, TokenKind};
+use crate::datastructures::span::Span;
+
+/// Names of the primitive types; they are ordinary identifiers to the lexer.
+pub(super) const PRIMITIVES: &[&str] = &[
+    "u0", "bool", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64",
+];
+
+/// The contents of `[ ... ]` in a type: `[T]` or `[T; N]`.
+enum Bracketed {
+    Elem(Type),
+    Array(Type),
+}
+
+impl Parser {
+    /// True if the current token can start a type.
+    pub(super) fn at_type_start(&self) -> bool {
+        match self.peek() {
+            TokenKind::Ident(_) => true,
+            TokenKind::Keyword(Keyword::SelfType | Keyword::Fn) => true,
+            TokenKind::Keyword(Keyword::Unsafe) => self.nth_is_kw(1, Keyword::Fn),
+            TokenKind::Punct(
+                Punct::Question | Punct::Star | Punct::And | Punct::AndAnd | Punct::Hash | Punct::LBracket,
+            ) => true,
+            _ => false,
+        }
+    }
+
+    pub(super) fn ty(&mut self) -> PResult<Type> {
+        self.nested(|p| p.ty_inner())
+    }
+
+    fn ty_inner(&mut self) -> PResult<Type> {
+        let lo = self.span().lo;
+        let kind = match self.peek().clone() {
+            TokenKind::Punct(Punct::Question) => {
+                self.bump();
+                TypeKind::Optional(Box::new(self.ty()?))
+            }
+            TokenKind::Punct(Punct::Star) => {
+                self.bump();
+                if self.at(Punct::LBracket) {
+                    match self.bracketed()? {
+                        Bracketed::Elem(elem) => TypeKind::Buffer(Box::new(elem)),
+                        Bracketed::Array(array) => TypeKind::Owner(Box::new(array)),
+                    }
+                } else {
+                    TypeKind::Owner(Box::new(self.ty()?))
+                }
+            }
+            TokenKind::Punct(Punct::And) => {
+                self.bump();
+                self.link_type()?
+            }
+            TokenKind::Punct(Punct::AndAnd) => {
+                // `&&T` is `&(&T)`
+                self.bump();
+                let inner_lo = lo + 1;
+                let inner = self.link_type()?;
+                let inner = Type { kind: inner, span: self.span_from(inner_lo) };
+                TypeKind::Link { mutable: false, target: Box::new(inner) }
+            }
+            TokenKind::Ident(name) if name == "smu" && self.at_smu_qualifier() => {
+                self.bump();
+                TypeKind::Smu(Box::new(self.ty()?))
+            }
+            TokenKind::Punct(Punct::Hash) => {
+                self.bump();
+                let mutable = self.eat_kw(Keyword::Mut);
+                TypeKind::Raw { mutable, target: Box::new(self.ty()?) }
+            }
+            TokenKind::Punct(Punct::LBracket) => match self.bracketed()? {
+                Bracketed::Array(array) => return Ok(array),
+                Bracketed::Elem(_) => {
+                    let span = self.span_from(lo);
+                    self.error("`[T]` is not a type; write `&[T]` for a slice or `*[T]` for a growable array", span);
+                    return Err(super::Fatal);
+                }
+            },
+            TokenKind::Keyword(Keyword::Unsafe) => {
+                self.bump();
+                if !self.at_kw(Keyword::Fn) {
+                    return Err(self.unexpected("`fn`"));
+                }
+                self.fn_type(true)?
+            }
+            TokenKind::Keyword(Keyword::Fn) => self.fn_type(false)?,
+            TokenKind::Keyword(Keyword::SelfType) if !self.nth_is(1, Punct::ColonColon) => {
+                self.bump();
+                TypeKind::SelfType
+            }
+            TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => {
+                let path = self.path()?;
+                let args = if self.at(Punct::LBracket) { self.type_list(Punct::LBracket, Punct::RBracket)? } else { vec![] };
+                TypeKind::Path { path, args }
+            }
+            _ => return Err(self.unexpected("type")),
+        };
+        Ok(Type { kind, span: self.span_from(lo) })
+    }
+
+    /// `smu` is a type qualifier if the next token starts a type (`&smu Node`, `smu i32` in a field); otherwise it
+    /// is an ordinary type name.
+    pub(super) fn at_smu_qualifier(&self) -> bool {
+        use crate::passes::lexer::Punct as P;
+        matches!(self.peek(), TokenKind::Ident(name) if name == "smu")
+            && matches!(
+                self.peek_at(1),
+                TokenKind::Ident(_)
+                    | TokenKind::Keyword(Keyword::SelfType | Keyword::Fn | Keyword::Unsafe)
+                    | TokenKind::Punct(P::Question | P::Star | P::And | P::AndAnd | P::Hash | P::LBracket)
+            )
+    }
+
+    /// After `&`: `[mut] T`, `[mut] [T]`, `[mut] [T; N]`.
+    fn link_type(&mut self) -> PResult<TypeKind> {
+        let mutable = self.eat_kw(Keyword::Mut);
+        if self.at(Punct::LBracket) {
+            Ok(match self.bracketed()? {
+                Bracketed::Elem(elem) => TypeKind::Slice { mutable, elem: Box::new(elem) },
+                Bracketed::Array(array) => TypeKind::Link { mutable, target: Box::new(array) },
+            })
+        } else {
+            Ok(TypeKind::Link { mutable, target: Box::new(self.ty()?) })
+        }
+    }
+
+    /// `[T]` or `[T; N]` (the latter returned as a complete array type).
+    fn bracketed(&mut self) -> PResult<Bracketed> {
+        self.delimited(false, |p| p.bracketed_inner())
+    }
+
+    fn bracketed_inner(&mut self) -> PResult<Bracketed> {
+        let lo = self.expect(Punct::LBracket)?.lo;
+        let elem = self.ty()?;
+        if self.eat(Punct::Semi) {
+            let len = self.expr()?;
+            self.expect(Punct::RBracket)?;
+            let kind = TypeKind::Array { elem: Box::new(elem), len: Box::new(len) };
+            Ok(Bracketed::Array(Type { kind, span: self.span_from(lo) }))
+        } else {
+            self.expect(Punct::RBracket)?;
+            Ok(Bracketed::Elem(elem))
+        }
+    }
+
+    /// `fn [R] ( [T {, T}] ) [!E {| E}]`; an omitted return type is `u0` (with an empty span after `fn`).
+    fn fn_type(&mut self, is_unsafe: bool) -> PResult<TypeKind> {
+        let fn_span = self.expect_kw(Keyword::Fn)?;
+        let ret = if self.at(Punct::LParen) { implicit_u0(fn_span.hi) } else { self.ty()? };
+        let params = self.type_list(Punct::LParen, Punct::RParen)?;
+        let errset = if self.eat(Punct::Bang) { self.errset_paths()? } else { vec![] };
+        Ok(TypeKind::Fn { is_unsafe, ret: Box::new(ret), params, errset })
+    }
+
+    /// `open [T {, T} [,]] close`
+    pub(super) fn type_list(&mut self, open: Punct, close: Punct) -> PResult<Vec<Type>> {
+        self.delimited(false, |p| p.type_list_inner(open, close))
+    }
+
+    fn type_list_inner(&mut self, open: Punct, close: Punct) -> PResult<Vec<Type>> {
+        self.expect(open)?;
+        let mut types = Vec::new();
+        while !self.at(close) {
+            types.push(self.ty()?);
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(close)?;
+        Ok(types)
+    }
+
+    /// `ident {:: ident}`; the first segment may be `Self` or `context` (`context::cancelled()`). Stops before `::`
+    /// that is not followed by an identifier.
+    pub(super) fn path(&mut self) -> PResult<Path> {
+        let lo = self.span().lo;
+        let first = if self.at_kw(Keyword::SelfType) {
+            let span = self.bump();
+            Ident { name: "Self".to_string(), span }
+        } else if self.at_kw(Keyword::Context) && self.nth_is(1, Punct::ColonColon) {
+            let span = self.bump();
+            Ident { name: "context".to_string(), span }
+        } else {
+            self.expect_ident()?
+        };
+        let mut segments = vec![first];
+        while self.at(Punct::ColonColon) && matches!(self.peek_at(1), TokenKind::Ident(_)) {
+            self.bump();
+            segments.push(self.expect_ident()?);
+        }
+        Ok(Path { segments, span: self.span_from(lo) })
+    }
+
+    /// Error set references after `!`: `E {| E}` (`all` and `empty` are ordinary names).
+    pub(super) fn errset_paths(&mut self) -> PResult<Vec<Path>> {
+        let mut paths = vec![self.errset_path()?];
+        while self.eat(Punct::Or) {
+            paths.push(self.errset_path()?);
+        }
+        Ok(paths)
+    }
+
+    fn errset_path(&mut self) -> PResult<Path> {
+        if self.at_ident() || self.at_kw(Keyword::SelfType) { self.path() } else { Err(self.unexpected("error set")) }
+    }
+}
+
+/// The type `u0`, used where the return type is omitted.
+pub(super) fn implicit_u0(at: usize) -> Type {
+    let span = Span::new(at, at);
+    let path = Path { segments: vec![Ident { name: "u0".to_string(), span }], span };
+    Type { kind: TypeKind::Path { path, args: vec![] }, span }
+}
+
+/// The rule that decides `new [T]` (empty growable array) against `new [e]` (list literal), see `expr.rs`.
+/// A type "looks like a type" if it could not reasonably be an expression: its innermost named type is a primitive
+/// type, `Self`, a path whose last segment starts with an upper-case letter, or a path with type arguments;
+/// function types always qualify. Sigils (`*`, `&`, `?`, `#`) and array brackets are looked through.
+pub(super) fn looks_like_type(ty: &Type) -> bool {
+    match &ty.kind {
+        TypeKind::Path { path, args } => {
+            if !args.is_empty() {
+                return true;
+            }
+            let last = &path.segments[path.segments.len() - 1].name;
+            (path.segments.len() == 1 && PRIMITIVES.contains(&last.as_str()))
+                || last.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        }
+        TypeKind::SelfType | TypeKind::Fn { .. } => true,
+        TypeKind::Array { elem, .. } => looks_like_type(elem),
+        TypeKind::Optional(t) | TypeKind::Owner(t) | TypeKind::Buffer(t) | TypeKind::Smu(t) => looks_like_type(t),
+        TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => looks_like_type(target),
+        TypeKind::Slice { elem, .. } => looks_like_type(elem),
+    }
+}

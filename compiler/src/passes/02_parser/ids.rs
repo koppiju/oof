@@ -1,0 +1,322 @@
+//! Assigns `NodeId`s in pre-order: a node gets its id before its children, children are visited in source order
+//! (attributes of an item after the item itself), and the counter starts at 0.
+
+use crate::datastructures::ir::ast::*;
+
+pub(super) fn renumber_module(module: &mut Module) {
+    let mut r = Renumber { next: 0 };
+    for attr in &mut module.attrs {
+        r.attr(attr);
+    }
+    for item in &mut module.items {
+        r.item(item);
+    }
+}
+
+pub(super) fn renumber_expr(expr: &mut Expr) {
+    Renumber { next: 0 }.expr(expr);
+}
+
+pub(super) fn renumber_type(ty: &mut Type) {
+    Renumber { next: 0 }.ty(ty);
+}
+
+struct Renumber {
+    next: u32,
+}
+
+impl Renumber {
+    fn id(&mut self) -> NodeId {
+        let id = NodeId(self.next);
+        self.next += 1;
+        id
+    }
+
+    fn attr(&mut self, attr: &mut Attribute) {
+        for arg in &mut attr.args {
+            self.expr(arg);
+        }
+    }
+
+    fn item(&mut self, item: &mut Item) {
+        item.id = self.id();
+        for attr in &mut item.attrs {
+            self.attr(attr);
+        }
+        match &mut item.kind {
+            ItemKind::Use(u) => self.use_entries(match &mut u.tree {
+                UseTree::Items(entries) => entries,
+                _ => return,
+            }),
+            ItemKind::Extend(e) => self.use_entries(&mut e.entries),
+            ItemKind::Struct(s) => self.fields(&mut s.fields),
+            ItemKind::Enum(e) => {
+                for v in &mut e.variants {
+                    v.id = self.id();
+                    match &mut v.kind {
+                        VariantKind::Unit { discriminant } => {
+                            if let Some(d) = discriminant {
+                                self.expr(d);
+                            }
+                        }
+                        VariantKind::Tuple(types) => self.types(types),
+                        VariantKind::Record(fields) => self.fields(fields),
+                    }
+                }
+            }
+            ItemKind::Errset(_) => {}
+            ItemKind::Fn(f) => {
+                self.ty(&mut f.sig.ret);
+                self.params(&mut f.sig.params);
+                if let Some(body) = &mut f.body {
+                    self.block(body);
+                }
+            }
+            ItemKind::Static(s) => {
+                self.ty(&mut s.ty);
+                self.expr(&mut s.value);
+            }
+            ItemKind::Trait(t) => self.items(&mut t.items),
+            ItemKind::Impl(i) => {
+                self.ty(&mut i.self_ty);
+                self.items(&mut i.items);
+            }
+            ItemKind::Extern(e) => self.items(&mut e.items),
+        }
+    }
+
+    fn items(&mut self, items: &mut [Item]) {
+        for item in items {
+            self.item(item);
+        }
+    }
+
+    fn use_entries(&mut self, entries: &mut [UseEntry]) {
+        for entry in entries {
+            for attr in &mut entry.attrs {
+                self.attr(attr);
+            }
+        }
+    }
+
+    fn fields(&mut self, fields: &mut [FieldDef]) {
+        for f in fields {
+            f.id = self.id();
+            self.ty(&mut f.ty);
+        }
+    }
+
+    fn params(&mut self, params: &mut [Param]) {
+        for p in params {
+            p.id = self.id();
+            self.ty(&mut p.ty);
+        }
+    }
+
+    fn types(&mut self, types: &mut [Type]) {
+        for t in types {
+            self.ty(t);
+        }
+    }
+
+    /// Types have no ids, but array lengths are expressions.
+    fn ty(&mut self, ty: &mut Type) {
+        match &mut ty.kind {
+            TypeKind::Path { args, .. } => self.types(args),
+            TypeKind::SelfType => {}
+            TypeKind::Array { elem, len } => {
+                self.ty(elem);
+                self.expr(len);
+            }
+            TypeKind::Optional(t) | TypeKind::Owner(t) | TypeKind::Buffer(t) | TypeKind::Smu(t) => self.ty(t),
+            TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => self.ty(target),
+            TypeKind::Slice { elem, .. } => self.ty(elem),
+            TypeKind::Fn { ret, params, .. } => {
+                self.ty(ret);
+                self.types(params);
+            }
+        }
+    }
+
+    fn block(&mut self, block: &mut Block) {
+        block.id = self.id();
+        for stmt in &mut block.stmts {
+            self.stmt(stmt);
+        }
+        if let Some(tail) = &mut block.tail {
+            self.expr(tail);
+        }
+    }
+
+    fn stmt(&mut self, stmt: &mut Stmt) {
+        stmt.id = self.id();
+        match &mut stmt.kind {
+            StmtKind::Local { ty, init, .. } => {
+                if let Some(ty) = ty {
+                    self.ty(ty);
+                }
+                if let Some(init) = init {
+                    self.expr(init);
+                }
+            }
+            StmtKind::Unpack { value, .. } => self.expr(value),
+            StmtKind::Expr { expr, .. } => self.expr(expr),
+        }
+    }
+
+    fn opt_expr(&mut self, e: &mut Option<Box<Expr>>) {
+        if let Some(e) = e {
+            self.expr(e);
+        }
+    }
+
+    fn args(&mut self, args: &mut [Arg]) {
+        for arg in args {
+            self.expr(&mut arg.value);
+        }
+    }
+
+    fn cond(&mut self, cond: &mut Cond) {
+        match cond {
+            Cond::Expr(e) => self.expr(e),
+            Cond::Pattern { pat, expr } => {
+                self.pat(pat);
+                self.expr(expr);
+            }
+        }
+    }
+
+    fn expr(&mut self, expr: &mut Expr) {
+        expr.id = self.id();
+        match &mut expr.kind {
+            ExprKind::Lit(_) | ExprKind::This | ExprKind::None | ExprKind::Continue { .. } => {}
+            ExprKind::Path { type_args, .. } => self.types(type_args),
+            ExprKind::Some(e)
+            | ExprKind::Paren(e)
+            | ExprKind::Unsafe(e)
+            | ExprKind::Unary { operand: e, .. }
+            | ExprKind::Link { operand: e, .. }
+            | ExprKind::New(e)
+            | ExprKind::Discard(e)
+            | ExprKind::Unwrap(e)
+            | ExprKind::Forward(e)
+            | ExprKind::Typeof(e) => self.expr(e),
+            ExprKind::List(elems) => {
+                for e in elems {
+                    self.expr(e);
+                }
+            }
+            ExprKind::Repeat { elem, count } => {
+                self.expr(elem);
+                self.expr(count);
+            }
+            ExprKind::Block(b) => self.block(b),
+            ExprKind::NewBuffer(t) | ExprKind::Sizeof(t) => self.ty(t),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            ExprKind::Assign { place, value, .. } => {
+                self.expr(place);
+                self.expr(value);
+            }
+            ExprKind::Cast { expr, ty } => {
+                self.expr(expr);
+                self.ty(ty);
+            }
+            ExprKind::Range { lo, hi, .. } => {
+                self.opt_expr(lo);
+                self.opt_expr(hi);
+            }
+            ExprKind::Call { callee, args } => {
+                self.expr(callee);
+                self.args(args);
+            }
+            ExprKind::MethodCall { receiver, type_args, args, .. } => {
+                self.expr(receiver);
+                self.types(type_args);
+                self.args(args);
+            }
+            ExprKind::Field { base, .. } => self.expr(base),
+            ExprKind::Index { base, index } => {
+                self.expr(base);
+                self.expr(index);
+            }
+            ExprKind::Catch { expr, handler, .. } => {
+                self.expr(expr);
+                self.block(handler);
+            }
+            ExprKind::If { cond, then, else_ } => {
+                self.cond(cond);
+                self.block(then);
+                self.opt_expr(else_);
+            }
+            ExprKind::While { cond, body, .. } => {
+                self.cond(cond);
+                self.block(body);
+            }
+            ExprKind::Loop { body, .. } => self.block(body),
+            ExprKind::For { ty, iter, body, .. } => {
+                if let Some(ty) = ty {
+                    self.ty(ty);
+                }
+                self.expr(iter);
+                self.block(body);
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr(scrutinee);
+                for arm in arms {
+                    arm.id = self.id();
+                    self.pat(&mut arm.pat);
+                    if let Some(guard) = &mut arm.guard {
+                        self.expr(guard);
+                    }
+                    self.expr(&mut arm.body);
+                }
+            }
+            ExprKind::Lock { targets, body } => {
+                for target in targets {
+                    self.expr(&mut target.place);
+                }
+                self.block(body);
+            }
+            ExprKind::Context(body) => self.block(body),
+            ExprKind::Return(e) => self.opt_expr(e),
+            ExprKind::Break { value, .. } => self.opt_expr(value),
+            ExprKind::Oof { error, .. } => {
+                if let OofTarget::Value(e) = error {
+                    self.expr(e);
+                }
+            }
+            ExprKind::Lambda { ret, params, body } => {
+                if let Some(ret) = ret {
+                    self.ty(ret);
+                }
+                self.params(params);
+                self.block(body);
+            }
+        }
+    }
+
+    fn pat(&mut self, pat: &mut Pat) {
+        pat.id = self.id();
+        match &mut pat.kind {
+            PatKind::Wild | PatKind::Binding { .. } | PatKind::Lit { .. } | PatKind::None | PatKind::Path(_) => {}
+            PatKind::Range { lo, hi, .. } => {
+                self.pat(lo);
+                self.pat(hi);
+            }
+            PatKind::Some(p) => self.pat(p),
+            PatKind::Variant { fields, .. } => {
+                for p in fields {
+                    self.pat(p);
+                }
+            }
+            PatKind::Or(alts) => {
+                for p in alts {
+                    self.pat(p);
+                }
+            }
+        }
+    }
+}

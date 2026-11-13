@@ -1,0 +1,806 @@
+//! Expressions (`expr/*.md`, `errors.md`, `hbc/links-views.md`).
+//!
+//! Binary operators are parsed with a Pratt loop using the precedence table of `expr/operators.md`
+//! (levels 4-17; prefix operators are level 3, postfix operators level 2). Binding powers are `18 - level`, so a
+//! larger number binds more tightly. Non-associative levels (ordering, equality, range, assignment) report an
+//! error when two operators of the same level are chained without parentheses.
+
+use super::types::looks_like_type;
+use super::{Fatal, PResult, Parser, DUMMY_ID};
+use crate::datastructures::ir::ast::*;
+use crate::passes::lexer::{Keyword, Punct, TokenKind};
+use crate::datastructures::span::Span;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Assoc {
+    Left,
+    Right,
+    Non,
+}
+
+#[derive(Clone, Copy)]
+enum Infix {
+    Bin(BinOp),
+    Assign(Option<BinOp>),
+    Range { inclusive: bool },
+    Cast,
+}
+
+const BP_ASSIGN: u8 = 1;
+const BP_RANGE: u8 = 2;
+const BP_COALESCE: u8 = 3;
+
+pub(super) fn mk(kind: ExprKind, span: Span) -> Expr {
+    Expr { id: DUMMY_ID, kind, span }
+}
+
+impl Parser {
+    pub(super) fn expr(&mut self) -> PResult<Expr> {
+        self.expr_bp(0)
+    }
+
+    /// The infix operator at the current token: (operator, binding power, associativity).
+    fn infix(&self) -> Option<(Infix, u8, Assoc)> {
+        use Punct::*;
+        let op = match self.peek() {
+            TokenKind::Keyword(Keyword::As) => return Some((Infix::Cast, 14, Assoc::Left)),
+            TokenKind::Punct(p) => *p,
+            _ => return None,
+        };
+        let assign = |op| Some((Infix::Assign(op), BP_ASSIGN, Assoc::Non));
+        let bin = |op, bp, assoc| Some((Infix::Bin(op), bp, assoc));
+        match op {
+            Eq => assign(None),
+            PlusEq => assign(Some(BinOp::Add)),
+            MinusEq => assign(Some(BinOp::Sub)),
+            StarEq => assign(Some(BinOp::Mul)),
+            SlashEq => assign(Some(BinOp::Div)),
+            PercentEq => assign(Some(BinOp::Rem)),
+            AndEq => assign(Some(BinOp::BitAnd)),
+            OrEq => assign(Some(BinOp::BitOr)),
+            CaretEq => assign(Some(BinOp::BitXor)),
+            ShlEq => assign(Some(BinOp::Shl)),
+            ShrEq => assign(Some(BinOp::Shr)),
+            DotDot => Some((Infix::Range { inclusive: false }, BP_RANGE, Assoc::Non)),
+            DotDotEq => Some((Infix::Range { inclusive: true }, BP_RANGE, Assoc::Non)),
+            QuestionQuestion => bin(BinOp::Coalesce, BP_COALESCE, Assoc::Right),
+            OrOr => bin(BinOp::Or, 4, Assoc::Left),
+            AndAnd => bin(BinOp::And, 5, Assoc::Left),
+            EqEq => bin(BinOp::Eq, 6, Assoc::Non),
+            NotEq => bin(BinOp::Ne, 6, Assoc::Non),
+            Lt => bin(BinOp::Lt, 7, Assoc::Non),
+            LtEq => bin(BinOp::Le, 7, Assoc::Non),
+            Gt => bin(BinOp::Gt, 7, Assoc::Non),
+            GtEq => bin(BinOp::Ge, 7, Assoc::Non),
+            Or => bin(BinOp::BitOr, 8, Assoc::Left),
+            Caret => bin(BinOp::BitXor, 9, Assoc::Left),
+            And => bin(BinOp::BitAnd, 10, Assoc::Left),
+            Shl => bin(BinOp::Shl, 11, Assoc::Left),
+            Shr => bin(BinOp::Shr, 11, Assoc::Left),
+            Plus => bin(BinOp::Add, 12, Assoc::Left),
+            Minus => bin(BinOp::Sub, 12, Assoc::Left),
+            Star => bin(BinOp::Mul, 13, Assoc::Left),
+            Slash => bin(BinOp::Div, 13, Assoc::Left),
+            Percent => bin(BinOp::Rem, 13, Assoc::Left),
+            _ => None,
+        }
+    }
+
+    /// Parses an expression whose operators all bind at least as tightly as `min`.
+    fn expr_bp(&mut self, min: u8) -> PResult<Expr> {
+        self.nested(|p| p.expr_bp_inner(min))
+    }
+
+    fn expr_bp_inner(&mut self, min: u8) -> PResult<Expr> {
+        let lo = self.span().lo;
+        // the binding power of the last non-associative operator applied to `lhs`
+        let mut last_non_assoc = None;
+        let mut lhs = if min <= BP_RANGE && (self.at(Punct::DotDot) || self.at(Punct::DotDotEq)) {
+            // prefix range `..b`, `..=b`, `..`
+            let inclusive = self.at(Punct::DotDotEq);
+            self.bump();
+            let hi = if self.at_range_end_start() { Some(Box::new(self.expr_bp(BP_RANGE + 1)?)) } else { None };
+            last_non_assoc = Some(BP_RANGE);
+            mk(ExprKind::Range { lo: None, hi, inclusive }, self.span_from(lo))
+        } else {
+            self.prefix()?
+        };
+
+        while let Some((op, bp, assoc)) = self.infix() {
+            if bp < min {
+                break;
+            }
+            // an operator that can also start an expression does not continue an expression across a line break
+            if self.at_line_break()
+                && matches!(
+                    self.peek(),
+                    TokenKind::Punct(Punct::Minus | Punct::Star | Punct::And | Punct::DotDot | Punct::DotDotEq)
+                )
+            {
+                break;
+            }
+            self.deepen()?;
+            let op_span = self.span();
+            if last_non_assoc == Some(bp) {
+                self.error(chain_message(bp), op_span);
+            }
+            self.bump();
+            let kind = match op {
+                Infix::Cast => {
+                    let ty = self.ty()?;
+                    ExprKind::Cast { expr: Box::new(lhs), ty }
+                }
+                Infix::Range { inclusive } => {
+                    let hi = if self.at_range_end_start() { Some(Box::new(self.expr_bp(bp + 1)?)) } else { None };
+                    ExprKind::Range { lo: Some(Box::new(lhs)), hi, inclusive }
+                }
+                Infix::Assign(op) => {
+                    let value = self.expr_bp(bp + 1)?;
+                    ExprKind::Assign { op, place: Box::new(lhs), value: Box::new(value) }
+                }
+                Infix::Bin(op) => {
+                    let next_min = if assoc == Assoc::Right { bp } else { bp + 1 };
+                    let rhs = self.expr_bp(next_min)?;
+                    ExprKind::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }
+                }
+            };
+            lhs = mk(kind, self.span_from(lo));
+            last_non_assoc = if assoc == Assoc::Non { Some(bp) } else { None };
+        }
+        Ok(lhs)
+    }
+
+    /// True if the current token can start an expression.
+    pub(super) fn at_expr_start(&self) -> bool {
+        use Keyword::*;
+        match self.peek() {
+            TokenKind::Ident(_)
+            | TokenKind::Label(_)
+            | TokenKind::Int { .. }
+            | TokenKind::Float { .. }
+            | TokenKind::Char(_)
+            | TokenKind::Str(_) => true,
+            TokenKind::Keyword(k) => matches!(
+                k,
+                Break
+                    | Continue
+                    | Discard
+                    | False
+                    | Fn
+                    | For
+                    | If
+                    | Loop
+                    | Match
+                    | New
+                    | None
+                    | Oof
+                    | Return
+                    | SelfType
+                    | Sizeof
+                    | Some
+                    | This
+                    | True
+                    | Typeof
+                    | Unsafe
+                    | While
+                    | Lock
+                    | Context
+            ),
+            TokenKind::Punct(p) => matches!(
+                p,
+                Punct::LParen
+                    | Punct::LBracket
+                    | Punct::LBrace
+                    | Punct::Minus
+                    | Punct::Bang
+                    | Punct::BangBang
+                    | Punct::Tilde
+                    | Punct::And
+                    | Punct::AndAnd
+                    | Punct::Star
+                    | Punct::DotDot
+                    | Punct::DotDotEq
+            ),
+            TokenKind::Error | TokenKind::Eof => false,
+        }
+    }
+
+    /// The upper bound of a range is optional; `{` never starts it (`for i in a.. { }`).
+    fn at_range_end_start(&self) -> bool {
+        self.at_operand_start() && !self.at(Punct::LBrace) && !self.at(Punct::DotDot) && !self.at(Punct::DotDotEq)
+    }
+
+    /// An optional operand (of `return`, `break`, a range) is present if an expression starts on the same line.
+    fn at_operand_start(&self) -> bool {
+        self.at_expr_start() && !self.at_line_break()
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // Prefix and postfix operators
+    // --------------------------------------------------------------------------------------------
+
+    fn prefix(&mut self) -> PResult<Expr> {
+        self.nested(|p| p.prefix_inner())
+    }
+
+    fn prefix_inner(&mut self) -> PResult<Expr> {
+        let lo = self.span().lo;
+        let unary = |p: &mut Parser, op| -> PResult<Expr> {
+            p.bump();
+            let operand = p.prefix()?;
+            Ok(mk(ExprKind::Unary { op, operand: Box::new(operand) }, p.span_from(lo)))
+        };
+        match self.peek() {
+            TokenKind::Punct(Punct::Minus) => unary(self, UnOp::Neg),
+            TokenKind::Punct(Punct::Bang) => unary(self, UnOp::Not),
+            TokenKind::Punct(Punct::Tilde) => unary(self, UnOp::BitNot),
+            TokenKind::Punct(Punct::Star) => unary(self, UnOp::Deref),
+            TokenKind::Punct(Punct::BangBang) => {
+                // `!!e` is `!(!e)`
+                self.bump();
+                let operand = self.prefix()?;
+                let inner = mk(ExprKind::Unary { op: UnOp::Not, operand: Box::new(operand) }, self.span_from(lo + 1));
+                Ok(mk(ExprKind::Unary { op: UnOp::Not, operand: Box::new(inner) }, self.span_from(lo)))
+            }
+            TokenKind::Punct(Punct::And) => {
+                self.bump();
+                let mutable = self.eat_kw(Keyword::Mut);
+                let operand = self.prefix()?;
+                Ok(mk(ExprKind::Link { mutable, operand: Box::new(operand) }, self.span_from(lo)))
+            }
+            TokenKind::Punct(Punct::AndAnd) => {
+                // `&&e` is `&(&e)`, `&&mut e` is `&(&mut e)`
+                self.bump();
+                let mutable = self.eat_kw(Keyword::Mut);
+                let operand = self.prefix()?;
+                let inner = mk(ExprKind::Link { mutable, operand: Box::new(operand) }, self.span_from(lo + 1));
+                Ok(mk(ExprKind::Link { mutable: false, operand: Box::new(inner) }, self.span_from(lo)))
+            }
+            TokenKind::Keyword(Keyword::New) => self.new_expr(),
+            TokenKind::Keyword(Keyword::Unsafe) if !self.nth_is(1, Punct::LBrace) => {
+                self.bump();
+                let operand = self.prefix()?;
+                Ok(mk(ExprKind::Unsafe(Box::new(operand)), self.span_from(lo)))
+            }
+            TokenKind::Keyword(Keyword::Discard) => {
+                self.bump();
+                let operand = self.prefix()?;
+                Ok(mk(ExprKind::Discard(Box::new(operand)), self.span_from(lo)))
+            }
+            _ => {
+                let e = self.primary()?;
+                self.postfix_ops(e)
+            }
+        }
+    }
+
+    /// `new [T]`, `new [a, b]`, `new [e; n]`, `new e`.
+    ///
+    /// `new [ X ]` is an empty growable array (`NewBuffer`) if `X` parses as a type that "looks like a type"
+    /// (see [`looks_like_type`]): its innermost named type is a primitive type, `Self`, has type arguments, or its
+    /// last path segment starts with an upper-case letter; `fn` types always qualify, and `*`, `&`, `?`, `#`,
+    /// `[ ; N]` are looked through. Otherwise it is a list literal: `new [x]` with a lower-case `x` is a one-element
+    /// list, `new [Point]` and `new [*u8]` are empty buffers, `new [*p]` is a list containing `*p`.
+    fn new_expr(&mut self) -> PResult<Expr> {
+        let lo = self.expect_kw(Keyword::New)?.lo;
+        if self.at(Punct::LBracket) {
+            let snap = self.snapshot();
+            self.bump();
+            let ty = if self.at_type_start() { self.delimited(false, |p| p.ty()).ok() } else { None };
+            if let Some(ty) = ty
+                && self.clean_since(snap)
+                && self.at(Punct::RBracket)
+                && looks_like_type(&ty)
+            {
+                self.bump();
+                return Ok(mk(ExprKind::NewBuffer(ty), self.span_from(lo)));
+            }
+            self.restore(snap);
+        }
+        let operand = self.prefix()?;
+        Ok(mk(ExprKind::New(Box::new(operand)), self.span_from(lo)))
+    }
+
+    fn postfix_ops(&mut self, mut e: Expr) -> PResult<Expr> {
+        let lo = e.span.lo;
+        loop {
+            if !self.at_postfix_op() {
+                return Ok(e);
+            }
+            // `(`, `[` and `!` start an expression on a new line instead of continuing this one
+            if self.at_line_break() && (self.at(Punct::LParen) || self.at(Punct::LBracket) || self.at(Punct::Bang)) {
+                return Ok(e);
+            }
+            self.deepen()?;
+            let kind = match self.peek() {
+                TokenKind::Punct(Punct::LParen) => {
+                    let args = self.call_args()?;
+                    ExprKind::Call { callee: Box::new(e), args }
+                }
+                TokenKind::Punct(Punct::LBracket) => {
+                    self.bump();
+                    let index = self.delimited(false, |p| {
+                        let index = p.expr()?;
+                        p.expect(Punct::RBracket)?;
+                        Ok(index)
+                    })?;
+                    ExprKind::Index { base: Box::new(e), index: Box::new(index) }
+                }
+                TokenKind::Punct(Punct::Dot) => {
+                    self.bump();
+                    let name = self.expect_ident()?;
+                    let type_args = if self.at(Punct::ColonColon) && self.nth_is(1, Punct::LBracket) {
+                        self.bump();
+                        self.type_list(Punct::LBracket, Punct::RBracket)?
+                    } else {
+                        vec![]
+                    };
+                    if self.at(Punct::LParen) {
+                        let args = self.call_args()?;
+                        ExprKind::MethodCall { receiver: Box::new(e), name, type_args, args }
+                    } else if !type_args.is_empty() {
+                        return Err(self.unexpected("`(` after the type arguments of a method"));
+                    } else {
+                        ExprKind::Field { base: Box::new(e), name }
+                    }
+                }
+                TokenKind::Punct(Punct::Bang) => {
+                    self.bump();
+                    ExprKind::Forward(Box::new(e))
+                }
+                TokenKind::Punct(Punct::BangBang) => {
+                    self.bump();
+                    ExprKind::Unwrap(Box::new(e))
+                }
+                TokenKind::Keyword(Keyword::Catch) => {
+                    self.bump();
+                    let binding = if self.at_ident() && self.nth_is(1, Punct::LBrace) {
+                        Some(self.expect_ident()?)
+                    } else {
+                        None
+                    };
+                    let handler = self.block()?;
+                    ExprKind::Catch { expr: Box::new(e), binding, handler }
+                }
+                _ => return Ok(e),
+            };
+            e = mk(kind, self.span_from(lo));
+        }
+    }
+
+    fn at_postfix_op(&self) -> bool {
+        matches!(
+            self.peek(),
+            TokenKind::Punct(Punct::LParen | Punct::LBracket | Punct::Dot | Punct::Bang | Punct::BangBang)
+                | TokenKind::Keyword(Keyword::Catch)
+        )
+    }
+
+    /// `( [ [name :] e {, [name :] e} [,] ] )`
+    fn call_args(&mut self) -> PResult<Vec<Arg>> {
+        self.delimited(false, |p| p.call_args_inner())
+    }
+
+    fn call_args_inner(&mut self) -> PResult<Vec<Arg>> {
+        self.expect(Punct::LParen)?;
+        let mut args = Vec::new();
+        while !self.at(Punct::RParen) {
+            let name = if self.at_ident() && self.nth_is(1, Punct::Colon) {
+                let name = self.expect_ident()?;
+                self.bump();
+                Some(name)
+            } else {
+                None
+            };
+            let value = self.expr()?;
+            args.push(Arg { name, value });
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RParen)?;
+        Ok(args)
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // Primary expressions
+    // --------------------------------------------------------------------------------------------
+
+    /// A path expression with optional type arguments (`a::b`, `f::[T]`), starting at `lo`.
+    fn path_expr(&mut self, lo: usize) -> PResult<Expr> {
+        let path = self.path()?;
+        let type_args = if self.at(Punct::ColonColon) && self.nth_is(1, Punct::LBracket) {
+            self.bump();
+            self.type_list(Punct::LBracket, Punct::RBracket)?
+        } else {
+            vec![]
+        };
+        if self.at(Punct::ColonColon) {
+            return Err(self.unexpected("identifier or `[` after `::`"));
+        }
+        Ok(mk(ExprKind::Path { path, type_args }, self.span_from(lo)))
+    }
+
+    fn primary(&mut self) -> PResult<Expr> {
+        let lo = self.span().lo;
+        let lit = |p: &mut Parser, lit| {
+            let span = p.bump();
+            Ok(mk(ExprKind::Lit(lit), span))
+        };
+        match self.peek().clone() {
+            TokenKind::Int { value, suffix } => lit(self, Lit::Int { value, suffix }),
+            TokenKind::Float { value, suffix } => lit(self, Lit::Float { value, suffix }),
+            TokenKind::Char(c) => lit(self, Lit::Char(c)),
+            TokenKind::Str(s) => lit(self, Lit::Str(s)),
+            TokenKind::Keyword(Keyword::True) => lit(self, Lit::Bool(true)),
+            TokenKind::Keyword(Keyword::False) => lit(self, Lit::Bool(false)),
+            TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => self.path_expr(lo),
+            // `context::cancelled()`
+            TokenKind::Keyword(Keyword::Context) if self.nth_is(1, Punct::ColonColon) => self.path_expr(lo),
+            TokenKind::Keyword(Keyword::This) => {
+                let span = self.bump();
+                Ok(mk(ExprKind::This, span))
+            }
+            TokenKind::Keyword(Keyword::None) => {
+                let span = self.bump();
+                Ok(mk(ExprKind::None, span))
+            }
+            TokenKind::Keyword(Keyword::Some) => {
+                self.bump();
+                let inner = self.paren_expr()?;
+                Ok(mk(ExprKind::Some(Box::new(inner)), self.span_from(lo)))
+            }
+            TokenKind::Punct(Punct::LParen) => {
+                let inner = self.paren_expr()?;
+                Ok(mk(ExprKind::Paren(Box::new(inner)), self.span_from(lo)))
+            }
+            TokenKind::Punct(Punct::LBracket) => self.list(),
+            TokenKind::Keyword(Keyword::Typeof) => {
+                self.bump();
+                let inner = self.paren_expr()?;
+                Ok(mk(ExprKind::Typeof(Box::new(inner)), self.span_from(lo)))
+            }
+            TokenKind::Keyword(Keyword::Sizeof) => {
+                self.bump();
+                let ty = self.delimited(false, |p| {
+                    p.expect(Punct::LParen)?;
+                    let ty = p.ty()?;
+                    p.expect(Punct::RParen)?;
+                    Ok(ty)
+                })?;
+                Ok(mk(ExprKind::Sizeof(ty), self.span_from(lo)))
+            }
+            TokenKind::Keyword(Keyword::Fn) => self.lambda(),
+            TokenKind::Keyword(Keyword::Return) => {
+                self.bump();
+                let value = if self.at_operand_start() { Some(Box::new(self.expr()?)) } else { None };
+                Ok(mk(ExprKind::Return(value), self.span_from(lo)))
+            }
+            TokenKind::Keyword(Keyword::Break) => {
+                self.bump();
+                let label = self.opt_label();
+                let value = if self.at_operand_start() { Some(Box::new(self.expr()?)) } else { None };
+                Ok(mk(ExprKind::Break { label, value }, self.span_from(lo)))
+            }
+            TokenKind::Keyword(Keyword::Continue) => {
+                self.bump();
+                let label = self.opt_label();
+                Ok(mk(ExprKind::Continue { label }, self.span_from(lo)))
+            }
+            TokenKind::Keyword(Keyword::Oof) => self.oof(),
+            _ if self.at_block_like_start() => self.block_like(),
+            _ => Err(self.unexpected("expression")),
+        }
+    }
+
+    /// `( e )` with line breaks insignificant inside.
+    fn paren_expr(&mut self) -> PResult<Expr> {
+        self.delimited(false, |p| {
+            p.expect(Punct::LParen)?;
+            let inner = p.expr()?;
+            p.expect(Punct::RParen)?;
+            Ok(inner)
+        })
+    }
+
+    fn opt_label(&mut self) -> Option<Ident> {
+        if let TokenKind::Label(name) = self.peek() {
+            let name = name.clone();
+            let span = self.bump();
+            Some(Ident { name, span })
+        } else {
+            None
+        }
+    }
+
+    /// `[]`, `[a, b, c]`, `[e; n]`
+    fn list(&mut self) -> PResult<Expr> {
+        self.delimited(false, |p| p.list_inner())
+    }
+
+    fn list_inner(&mut self) -> PResult<Expr> {
+        let lo = self.expect(Punct::LBracket)?.lo;
+        let mut elems = Vec::new();
+        if !self.at(Punct::RBracket) {
+            let first = self.expr()?;
+            if self.eat(Punct::Semi) {
+                let count = self.expr()?;
+                self.expect(Punct::RBracket)?;
+                let kind = ExprKind::Repeat { elem: Box::new(first), count: Box::new(count) };
+                return Ok(mk(kind, self.span_from(lo)));
+            }
+            elems.push(first);
+            while self.eat(Punct::Comma) {
+                if self.at(Punct::RBracket) {
+                    break;
+                }
+                elems.push(self.expr()?);
+            }
+        }
+        self.expect(Punct::RBracket)?;
+        Ok(mk(ExprKind::List(elems), self.span_from(lo)))
+    }
+
+    /// `fn [R] [( params )] { body }`
+    fn lambda(&mut self) -> PResult<Expr> {
+        let lo = self.expect_kw(Keyword::Fn)?.lo;
+        let ret = if self.at(Punct::LParen) || self.at(Punct::LBrace) { None } else { Some(self.ty()?) };
+        let params = if self.at(Punct::LParen) { self.params()? } else { vec![] };
+        let body = self.block()?;
+        Ok(mk(ExprKind::Lambda { ret, params, body }, self.span_from(lo)))
+    }
+
+    /// `oof::E [!!]` or `oof e [!!]`. The operand of `oof e` extends as far to the right as possible; a `!!` directly
+    /// after it belongs to the `oof` expression.
+    fn oof(&mut self) -> PResult<Expr> {
+        let lo = self.expect_kw(Keyword::Oof)?.lo;
+        if self.eat(Punct::ColonColon) {
+            let path = self.path()?;
+            let abort = self.eat(Punct::BangBang);
+            return Ok(mk(ExprKind::Oof { error: OofTarget::Id(path), abort }, self.span_from(lo)));
+        }
+        let operand = self.expr()?;
+        let last_is_bangbang = self.pos > 0 && self.tokens[self.pos - 1].kind == TokenKind::Punct(Punct::BangBang);
+        let (operand, abort) =
+            if last_is_bangbang { peel_trailing_unwrap(operand, self.prev_hi()) } else { (operand, false) };
+        let kind = ExprKind::Oof { error: OofTarget::Value(Box::new(operand)), abort };
+        Ok(mk(kind, self.span_from(lo)))
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // Block-like expressions
+    // --------------------------------------------------------------------------------------------
+
+    /// True if the current token starts a block-like expression (`{`, `if`, `while`, `loop`, `for`, `match`, `with`,
+    /// `unsafe {`, or a loop label).
+    pub(super) fn at_block_like_start(&self) -> bool {
+        match self.peek() {
+            TokenKind::Punct(Punct::LBrace) | TokenKind::Label(_) => true,
+            TokenKind::Keyword(Keyword::If | Keyword::While | Keyword::Loop | Keyword::For | Keyword::Match)
+            | TokenKind::Keyword(Keyword::Lock) => true,
+            // `context::cancelled()` is a path
+            TokenKind::Keyword(Keyword::Context) => !self.nth_is(1, Punct::ColonColon),
+            TokenKind::Keyword(Keyword::Unsafe) => self.nth_is(1, Punct::LBrace),
+            _ => false,
+        }
+    }
+
+    /// A block-like expression, without any postfix or binary operators after it.
+    pub(super) fn block_like(&mut self) -> PResult<Expr> {
+        let lo = self.span().lo;
+        let label = if let TokenKind::Label(name) = self.peek() {
+            let name = name.clone();
+            let span = self.bump();
+            self.expect(Punct::Colon)?;
+            if !(self.at_kw(Keyword::Loop) || self.at_kw(Keyword::While) || self.at_kw(Keyword::For)) {
+                return Err(self.unexpected("`loop`, `while` or `for` after a label"));
+            }
+            Some(Ident { name, span })
+        } else {
+            None
+        };
+        let kind = match self.peek() {
+            TokenKind::Punct(Punct::LBrace) => ExprKind::Block(self.block()?),
+            TokenKind::Keyword(Keyword::Unsafe) => {
+                self.bump();
+                let block_lo = self.span().lo;
+                let block = self.block()?;
+                ExprKind::Unsafe(Box::new(mk(ExprKind::Block(block), self.span_from(block_lo))))
+            }
+            TokenKind::Keyword(Keyword::If) => return self.if_expr(),
+            TokenKind::Keyword(Keyword::Loop) => {
+                self.bump();
+                ExprKind::Loop { label, body: self.block()? }
+            }
+            TokenKind::Keyword(Keyword::While) => {
+                self.bump();
+                let cond = self.cond()?;
+                let body = self.block()?;
+                ExprKind::While { label, cond: Box::new(cond), body }
+            }
+            TokenKind::Keyword(Keyword::For) => self.for_expr(label)?,
+            TokenKind::Keyword(Keyword::Match) => self.match_expr()?,
+            TokenKind::Keyword(Keyword::Lock) => self.lock_expr()?,
+            TokenKind::Keyword(Keyword::Context) => {
+                self.bump();
+                ExprKind::Context(self.block()?)
+            }
+            _ => return Err(self.unexpected("block")),
+        };
+        Ok(mk(kind, self.span_from(lo)))
+    }
+
+    fn if_expr(&mut self) -> PResult<Expr> {
+        self.nested(|p| p.if_expr_inner())
+    }
+
+    fn if_expr_inner(&mut self) -> PResult<Expr> {
+        let lo = self.expect_kw(Keyword::If)?.lo;
+        let cond = self.cond()?;
+        let then = self.block()?;
+        let else_ = if self.eat_kw(Keyword::Else) {
+            if self.at_kw(Keyword::If) {
+                Some(Box::new(self.if_expr()?))
+            } else {
+                let block_lo = self.span().lo;
+                let block = self.block()?;
+                Some(Box::new(mk(ExprKind::Block(block), self.span_from(block_lo))))
+            }
+        } else {
+            None
+        };
+        Ok(mk(ExprKind::If { cond: Box::new(cond), then, else_ }, self.span_from(lo)))
+    }
+
+    /// The condition of `if`/`while`: `pattern = expr` if a pattern followed by a top-level `=` can be parsed,
+    /// otherwise an expression.
+    fn cond(&mut self) -> PResult<Cond> {
+        let snap = self.snapshot();
+        if let Ok(pat) = self.pattern()
+            && self.clean_since(snap)
+            && self.at(Punct::Eq)
+        {
+            self.bump();
+            let expr = self.expr()?;
+            return Ok(Cond::Pattern { pat, expr });
+        }
+        self.restore(snap);
+        Ok(Cond::Expr(self.expr()?))
+    }
+
+    /// `for [mut] [T] x in e { }`
+    fn for_expr(&mut self, label: Option<Ident>) -> PResult<ExprKind> {
+        self.expect_kw(Keyword::For)?;
+        let is_mut = self.eat_kw(Keyword::Mut);
+        let ty = if self.at_ident() && self.nth_is_kw(1, Keyword::In) { None } else { Some(self.ty()?) };
+        let binding = self.expect_ident()?;
+        self.expect_kw(Keyword::In)?;
+        let iter = self.expr()?;
+        let body = self.block()?;
+        Ok(ExprKind::For { label, is_mut, ty, binding, iter: Box::new(iter), body })
+    }
+
+    /// `match e { arms }`
+    fn match_expr(&mut self) -> PResult<ExprKind> {
+        self.expect_kw(Keyword::Match)?;
+        let scrutinee = self.expr()?;
+        self.delimited(true, |p| p.match_arms(scrutinee))
+    }
+
+    fn match_arms(&mut self, scrutinee: Expr) -> PResult<ExprKind> {
+        self.expect(Punct::LBrace)?;
+        let mut arms = Vec::new();
+        while !self.at(Punct::RBrace) && !self.at_eof() {
+            let start = self.pos;
+            match self.match_arm() {
+                Ok(arm) => arms.push(arm),
+                Err(Fatal) => {
+                    self.recover(&[Punct::Comma], false);
+                    if self.pos == start {
+                        self.bump();
+                    }
+                }
+            }
+        }
+        self.expect(Punct::RBrace)?;
+        Ok(ExprKind::Match { scrutinee: Box::new(scrutinee), arms })
+    }
+
+    /// `pattern [if guard] => (expr , | block_like [,])`; the last `,` may be omitted.
+    fn match_arm(&mut self) -> PResult<MatchArm> {
+        let lo = self.span().lo;
+        let pat = self.pattern()?;
+        let guard = if self.eat_kw(Keyword::If) { Some(self.expr()?) } else { None };
+        self.expect(Punct::FatArrow)?;
+        let body = if self.at_block_like_start() {
+            let body = self.block_like()?;
+            self.eat(Punct::Comma);
+            body
+        } else {
+            let body = self.expr()?;
+            if !self.at(Punct::RBrace) {
+                self.expect(Punct::Comma)?;
+            }
+            body
+        };
+        Ok(MatchArm { id: DUMMY_ID, pat, guard, body, span: self.span_from(lo) })
+    }
+
+    /// `lock place as [mut] name {, place as [mut] name} { }`
+    fn lock_expr(&mut self) -> PResult<ExprKind> {
+        self.expect_kw(Keyword::Lock)?;
+        let mut targets = Vec::new();
+        loop {
+            let place = self.prefix()?;
+            self.expect_kw(Keyword::As)?;
+            let mutable = self.eat_kw(Keyword::Mut);
+            let binding = self.expect_ident()?;
+            targets.push(LockTarget { place, mutable, binding });
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        let body = self.block()?;
+        Ok(ExprKind::Lock { targets, body })
+    }
+}
+
+fn chain_message(bp: u8) -> &'static str {
+    match bp {
+        BP_ASSIGN => "assignments cannot be chained; use separate statements",
+        BP_RANGE => "range operators cannot be chained; use parentheses",
+        6 => "equality operators cannot be chained; use parentheses",
+        _ => "comparison operators cannot be chained; use parentheses",
+    }
+}
+
+/// Removes the `!!` that ends at `end` from the right spine of `e` (for `oof e!!`). Returns whether it was found.
+fn peel_trailing_unwrap(e: Expr, end: usize) -> (Expr, bool) {
+    if e.span.hi != end {
+        return (e, false);
+    }
+    let Expr { id, kind, span } = e;
+    // peels the right-most operand and returns it boxed, with the new end of the parent
+    let peel = |operand: Box<Expr>| {
+        let (operand, found) = peel_trailing_unwrap(*operand, end);
+        let hi = operand.span.hi;
+        (Box::new(operand), hi, found)
+    };
+    let (kind, hi, found) = match kind {
+        ExprKind::Unwrap(inner) => return (*inner, true),
+        ExprKind::Binary { op, lhs, rhs } => {
+            let (rhs, hi, found) = peel(rhs);
+            (ExprKind::Binary { op, lhs, rhs }, hi, found)
+        }
+        ExprKind::Assign { op, place, value } => {
+            let (value, hi, found) = peel(value);
+            (ExprKind::Assign { op, place, value }, hi, found)
+        }
+        ExprKind::Range { lo, hi: Some(range_hi), inclusive } => {
+            let (range_hi, hi, found) = peel(range_hi);
+            (ExprKind::Range { lo, hi: Some(range_hi), inclusive }, hi, found)
+        }
+        ExprKind::Unary { op, operand } => {
+            let (operand, hi, found) = peel(operand);
+            (ExprKind::Unary { op, operand }, hi, found)
+        }
+        ExprKind::Link { mutable, operand } => {
+            let (operand, hi, found) = peel(operand);
+            (ExprKind::Link { mutable, operand }, hi, found)
+        }
+        ExprKind::New(operand) => {
+            let (operand, hi, found) = peel(operand);
+            (ExprKind::New(operand), hi, found)
+        }
+        ExprKind::Unsafe(operand) => {
+            let (operand, hi, found) = peel(operand);
+            (ExprKind::Unsafe(operand), hi, found)
+        }
+        ExprKind::Discard(operand) => {
+            let (operand, hi, found) = peel(operand);
+            (ExprKind::Discard(operand), hi, found)
+        }
+        kind => (kind, span.hi, false),
+    };
+    (Expr { id, kind, span: Span::new(span.lo, hi) }, found)
+}
