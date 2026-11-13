@@ -1,8 +1,6 @@
 # Generics
 
-> **Status:** not implemented yet.
-
-Structs, enums, traits and functions can be parameterized over types. Type parameters are written in square brackets
+Structs, classes, enums, traits and functions can be parameterized over types. Type parameters are written in square brackets
 after the name and may be constrained by traits:
 
 ```text
@@ -25,5 +23,110 @@ u32 m = max(3, 7)                // type arguments are inferred
 u32 n = max::[u32](3, 7)         // or given explicitly
 ```
 
-Generic items are compiled by monomorphization: each distinct instantiation is checked for memory safety and
-compiled separately, so the [instrumentation report](../hbc/report.md) lists checks per instantiation.
+## Type parameters
+
+A type parameter is in scope in the signature and body of the item that declares it, and in all members of an
+`impl` that declares it. Its name is looked up before the items of the module
+(see [Name resolution](../items/modules.md#name-resolution)).
+
+Generic code is checked once, at its definition, for all type arguments at the same time. A value of a type
+parameter `T` can therefore only be used in ways that are valid for every type:
+
+1. it can be moved, linked to (`&x`, `&mut x`), stored and returned,
+2. it is a copy type only if `T` is bounded by `Copy` (explicitly, or implicitly as below),
+3. its methods and associated functions are those of the traits in the bounds of `T` (`x.cmp(&y)`, `T::zero()`);
+   a bound `Copy` implies `Clone`,
+4. `==`, `!=` need the bound `Eq`, and `<`, `<=`, `>`, `>=` the bound `Ord`
+   (see [Comparison operators](../expr/operators.md#comparison-operators)),
+5. it has no fields, and no other operators apply to it.
+
+```oof
+T sum[T](T a, T b) { a + b }     // error: `+` cannot be applied to values of type `T`
+```
+
+## Type arguments
+
+A generic struct, class or enum written as a type must be given one type argument per type parameter: `Pair[u8, bool]`.
+Every type argument must satisfy the bounds of its parameter.
+
+At a call of a generic function, constructor or associated function, the type arguments are given explicitly or
+inferred:
+
+- **Explicit:** `f::[A, B](..)`, `Pair::[u8, bool](..)`. For an associated function of a generic type,
+  `Stack::new::[i32]()`, the list covers the type's parameters first, then the function's own.
+- **Inferred:** the parameter types of the callee are matched against the types of the arguments, from left to
+  right. An argument whose parameter type is completely known when it is reached is converted to it (so that an
+  untyped literal takes that type); the others determine the type arguments they mention. Type arguments that the
+  arguments leave open are taken from the type the context expects of the call's result
+  (`Stack[i32] s = Stack::empty()`). Inference is local to the call: later uses of the result do not contribute.
+  A type argument that remains open is an error.
+- **Methods** of a generic type take the type arguments of the receiver's type; `Self::f(..)` inside a generic impl
+  those of `Self`.
+
+The bounds of the callee's type parameters are checked for the type arguments at every call. Inside generic code, a
+type argument that is itself a type parameter satisfies a bound only if it carries that bound.
+
+```oof
+struct Point { i32 x, i32 y }
+p := max(Point(1, 2), Point(3, 4))   // error: the trait bound `Point: Ord` is not satisfied
+
+bool lt[T: Ord](&T a, &T b) { *a < *b }
+bool f[U](&U a) { lt(a, a) }         // error: the bound `U: Ord` is missing
+```
+
+A generic function can be used as a value when its type arguments are given or follow from the expected function
+pointer type: `fn i32 (i32, i32) m = max`.
+
+## Generic impls
+
+The members of `impl[T, ..] Type[T, ..]` are generic over the impl's parameters. An inherent impl of a generic type
+must apply the type to the impl's type parameters, in order (`impl[A, B] Pair[A, B]`), and every type parameter of
+an impl must occur in its type. A type may have several inherent impls; an impl whose parameters have bounds
+(`impl[T: Eq] List[T] { .. }`) adds functions that can be called only for the instances satisfying them.
+
+A generic class declared `@impl(Clone)` is a clone type for exactly those type arguments for which all its field
+types are.
+
+## Generic structs
+
+A struct is always a copy type, also when it is generic. The type parameters of a generic struct are therefore
+implicitly bounded by `Copy`: `struct Pair[A, B]` means `struct Pair[A: Copy, B: Copy]`, inside the struct (so a
+field `A first` is a copy type) and at every use. An instantiation with a type argument that is not a copy type is
+a compile error, which suggests declaring the type as a class instead:
+
+```oof
+struct Pair[A, B] { A first, B second }
+class Couple[A, B] { A first, B second }
+
+Pair[u8, bool] p = Pair(1, true)        // ok
+Pair[u8, *i32] q = Pair(1, new 2)       // error: the trait bound `*i32: Copy` is not satisfied
+Couple[u8, *i32] c = Couple(1, new 2)   // ok: a class has no implicit bound
+```
+
+So that generic code over structs need not repeat the bound, it is *implied* for the type parameters that appear
+as type arguments of a struct in the type of an impl or in the parameter and return types of a function:
+
+```oof
+impl[A, B] Pair[A, B] {                 // A and B are bounded by `Copy`
+    A .left() { this.first }            // a copy of the field
+}
+
+B second_of[A, B](Pair[A, B] p) { p.second }   // A and B are bounded by `Copy`
+```
+
+Elsewhere (for example a `Pair[T, T]` built in a function body from a parameter of type `T`), the bound must be
+written: `[T: Copy]`.
+
+## Monomorphization
+
+Generic items are compiled by monomorphization: each distinct instantiation that the program uses is a separate
+item with its own copy of the code, checked for memory safety and compiled separately. The
+[instrumentation report](../hbc/report.md) therefore lists checks per instantiation, under a name that shows the
+type arguments, e.g. `max[i32]` or `Stack[*Item]::push`.
+
+Errors that depend on the type arguments beyond their bounds, such as using a moved value of type `T` (a copy for
+some type arguments, a move for others), are reported for the first instantiation that exhibits them, at the
+location in the generic code.
+
+Instantiation must terminate. A generic function that, directly or indirectly, calls itself with type arguments
+that grow without bound (`f[T]` calling `f[*T]`) is an error.

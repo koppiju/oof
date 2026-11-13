@@ -1,3 +1,346 @@
 # Traits and implementations
 
-> **Status:** this chapter has not been written yet.
+A *trait* declares a set of functions that types can implement. An *impl* block attaches functions to a type:
+either the type's own functions (an *inherent* impl) or the implementation of a trait for the type (a *trait*
+impl).
+
+## `impl` blocks
+
+```text
+impl_decl   = "impl" [ generic_params ] type "{" { impl_member } "}"
+            | "impl" [ generic_params ] path "for" type "{" { impl_member } "}" ;
+impl_member = { attribute } [ "pub" ] [ "override" ] [ "unsafe" ] type fn_name [ generic_params ]
+              "(" [ params ] ")" [ error_clause ] block ;
+fn_name     = identifier                       // associated function
+            | "." identifier                   // method
+            | "mut" "." identifier ;           // mutating method
+```
+
+The only attribute allowed before an `impl` block is `@static` (see [Static mode](../hbc/static-mode.md)).
+
+```oof
+struct Counter { u32 n }
+
+impl Counter {
+    pub Counter zero() { Counter(0) }                  // associated function
+    pub u32 .get() { this.n }                          // method
+    pub u0 mut.add(u32 d) { this.n += d }             // mutating method
+}
+
+mut c := Counter::zero()
+c.add(5)
+u32 v = c.get()       // 5
+```
+
+### Methods
+
+A member whose name starts with `.` is a *method*. Inside a method, the implicit parameter `this` refers to the
+value the method was called on:
+
+| Declaration | Type of `this` | Can be called on |
+|---|---|---|
+| `R .m(...)` | `&Self` | any place or value of type `Self` |
+| `R mut.m(...)` | `&mut Self` | a mutable place of type `Self` |
+
+`this` is a [link](../types/indirection.md#links). It is copied like any link: it can be passed on, stored, or
+returned, subject to the rules in [Memory safety](../hbc/index.md). `this` itself cannot be reassigned. Through
+`this` of type `&Self`, no field can be assigned and no mutating method can be called:
+
+```oof
+impl Counter {
+    u0 .reset() { this.n = 0 }   // error: cannot assign through `this` of type `&Counter`
+}
+```
+
+**Method calls.** `e.m(args)` calls method `m` with `this` linked to `e`:
+
+1. If `e` has type `T` with a method `m`, `this` is `&e` (or `&mut e`). If `e` is a link or an owner, it is
+   dereferenced automatically, repeatedly if necessary, until a type with a method `m` is found.
+2. For a `mut.` method, the dereferenced place must be mutable (see [Structs](structs.md#field-access)): a `mut`
+   variable, a field or element of a mutable place, the target of a `&mut` link, or the target of an owner stored in a mutable place.
+3. If `e` is a value that is not a place (for example a call result), it is stored in a temporary, which is
+   destroyed at the end of the enclosing statement. A temporary counts as a mutable place.
+
+```oof
+a := Counter(1)
+a.add(1)                     // error: `a` is not mutable
+mut h := new Counter(1)
+h.add(1)                     // ok: target of an owner in a mutable variable
+&Counter l = &*h
+l.add(1)                     // error: `l` is a `&Counter` link
+```
+
+A method can also be called like an associated function, by passing the link for `this` explicitly as the first
+argument: `Counter::add(&mut c, 5)`. This form disambiguates methods of different traits with the same name
+(see [below](#method-resolution)).
+
+### Associated functions
+
+A member without `.` is an *associated function*. It has no `this` and is called through the type:
+`Counter::zero()`. Inside an impl, `Self` names the implementing type, so `Self::zero()` is the same call.
+
+Associated functions that take `Self` by value can consume a value of the type:
+
+```oof
+impl File {
+    pub u0 close(Self f) { /* ... */ }
+}
+File::close(f)         // f is moved into close
+```
+
+Associated functions are never called with method syntax: `f.close()` is an error when `close` is an
+associated function.
+
+### Special members
+
+| Member | Declared as | Described in |
+|---|---|---|
+| constructor | `u0 mut.init(...)` | [Structs](structs.md#user-defined-constructors) |
+| destructor | `u0 drop(Self self)` | [Object lifecycle](../ownership/lifecycle.md#destructors) |
+| clone | `Self .clone()`, in `impl Clone for T` | [Clone](#clone) |
+
+`init` and `drop` are declared in an inherent impl. They and `clone` are *intrinsic functions*: the compiler calls
+them implicitly, so none of them may have an error set clause. `drop` cannot be overloaded.
+
+### Rules for inherent impls
+
+1. An inherent impl `impl T { ... }` must be in the module that declares `T`. A module may contain several inherent
+   impls of the same type. Their members form one scope.
+2. `T` must be a struct, a class, an enum, or a type created by [`extend`](extend.md) in this module. Inherent impls of
+   primitive types and built-in type constructors (`&T`, `?T`, `[T; N]`, ...) are not allowed. Use
+   [`extend`](extend.md) to create a local type first.
+3. Members are private unless marked `pub`. Overloading follows [Functions](functions.md#overloading).
+
+## Traits
+
+```text
+trait_decl   = "trait" identifier [ generic_params ] "{" { trait_member } "}" ;
+trait_member = { attribute } [ "unsafe" ] type fn_name [ generic_params ] "(" [ params ] ")" [ error_clause ]
+               ( terminator | block ) ;
+```
+
+A member without a body (ended by `;` or a line break) is a *required* function. A member with a body is a
+*provided* function, a default that implementations inherit. Inside a trait, `Self` denotes the implementing type:
+
+```oof
+pub trait Shape {
+    f64 .area()                                    // required
+    f64 .perimeter()                               // required
+    bool .larger_than(&Self other) {               // provided
+        this.area() > other.area()
+    }
+    Self unit()                                    // required associated function
+}
+```
+
+1. Member names are unique within a trait. Trait members cannot be overloaded.
+2. Members have the visibility of the trait. `pub` is not allowed on them.
+3. A provided function can call the trait's other functions through `this` or `Self::`. Inside the trait, `Self`
+   is a type parameter bounded by the trait itself, so a provided function is checked once like any
+   [generic](../types/generics.md) function and instantiated for each implementing type.
+4. A trait cannot be used as a type. There are no trait objects. Traits are used through their implementations
+   and as bounds of [generic](../types/generics.md) parameters; all calls of trait functions are resolved at
+   compile time (static dispatch).
+5. Traits cannot have type parameters, and trait members cannot have type parameters of their own (both are not
+   implemented yet).
+
+### Trait impls
+
+`impl Tr for T { ... }` implements trait `Tr` for type `T`:
+
+1. Every required function of `Tr` must be defined, with the same kind (method, mutating method, or associated
+   function), the same parameter types (with `Self` replaced by `T`), the same return type, and the same
+   `unsafe`-ness.
+2. The error set clause of an implementing function must be a subset of the one declared in the trait. An
+   implementation may fail with fewer errors, but not with more.
+3. Provided functions are inherited. To redefine one, the impl must define it with the modifier
+   [`override`](#override).
+4. The impl must not define functions that are not members of `Tr`. Helpers go into an inherent impl.
+5. `pub` is not allowed on members of a trait impl.
+6. For each pair of trait and type, there is at most one impl in the whole program.
+7. A trait impl may be generic: `impl[T: Eq] Eq for Box[T] { .. }` implements the trait for every instance of `Box`
+   whose type argument implements `Eq`. Every type parameter of the impl must occur in the implementing type. Two
+   impls of a trait conflict if their types could denote a common type, where a type parameter matches any type
+   (so `impl[T] Tr for Box[T]` and `impl Tr for Box[i32]` conflict).
+
+```oof
+struct Square { f64 side }
+
+impl Shape for Square {
+    f64 .area() { this.side * this.side }
+    f64 .perimeter() { 4.0 * this.side }
+    Self unit() { Square(1.0) }
+}
+```
+
+### `override`
+
+`override` marks an impl member that intentionally replaces a function that would otherwise exist:
+
+- in a trait impl, a redefinition of a provided function of the trait,
+- in an inherent impl, a user-defined `init` with the field types as parameters, which replaces the field-wise
+  constructor ([Structs](structs.md#user-defined-constructors)).
+
+Redefining either without `override` is a compile error. So is `override` on a member that replaces nothing:
+
+```oof
+impl Shape for Square {
+    f64 .area() { this.side * this.side }
+    f64 .perimeter() { 4.0 * this.side }
+    Self unit() { Square(1.0) }
+    override bool .larger_than(&Self other) { this.side > other.side }   // ok
+}
+```
+
+### Visibility of methods
+
+A trait impl is usable in a module if the trait and the type can both be named there. Calling a trait method with
+method syntax `e.m()` additionally requires the trait to be *in scope*: declared in the current module, bound by
+`use` (explicitly or by wildcard), or part of the prelude (`Copy`, `Clone`).
+
+### Method resolution
+
+For `e.m(args)`, at each step of automatic dereferencing (see [Methods](#methods)) the compiler looks for `m`:
+
+1. among the methods of the inherent impls of the type. If found, that method is called,
+2. otherwise among the methods of the traits in scope that are implemented for the type. If exactly one trait
+   provides `m`, its method is called. If several do, the call is ambiguous and must be written as
+   `Trait::m(link, args)`.
+
+If no step finds `m`, the call is a compile error.
+
+For a receiver whose type is a type parameter, the traits of its bounds are searched (whether in scope or not).
+Trait impls of link types are not considered by method syntax: a link is always dereferenced to its target, so
+`l.clone()` on a link `l` clones the target, not the link.
+
+A trait function can also be called through a type: `T::f(..)` for a type parameter `T`, `Self::f(..)`, or
+`S::f(..)` for a struct, class or enum `S` that implements a trait in scope with a function `f` and has no associated
+function `f` of its own. `Tr::f(..)` names the trait; the implementing type is then inferred from the arguments
+and the expected result, like a [type argument](../types/generics.md#type-arguments).
+
+## Intrinsic traits
+
+The traits `Copy` and `Clone` are declared by the language and are part of the prelude. The compiler calls their
+functions implicitly.
+
+### `Copy`
+
+```oof
+trait Copy {}
+```
+
+`Copy` is a marker trait without functions. A type implementing it is a *copy type*: every transfer of its values
+duplicates the bits instead of moving (see [Copy, move and clone](../ownership/copy-move.md)).
+
+1. Primitive types except `u0`, links, raw pointers, function pointers and error set types are `Copy`. So are
+   arrays and optionals of copy types, and enums whose payloads are all copy types (in particular all C-like enums)
+   and which have no destructor. The language provides these implementations.
+2. Every [struct](structs.md) is `Copy`: its fields must be copy types, it cannot have a destructor, and the type
+   parameters of a generic struct are bounded by `Copy`. A [class](classes.md) is never `Copy`.
+3. Owners `*T`, buffers `*[T]`, promises, and every type containing one inline are never `Copy`.
+4. `Copy` cannot be implemented by hand: `impl Copy for T {}` is a compile error for every type. Whether a type is
+   a copy type follows from its declaration (`struct` or `class`, an enum's payloads).
+
+### `Clone`
+
+```oof
+trait Clone {
+    Self .clone()
+}
+```
+
+`clone` creates an independent duplicate of a value, including the resources it owns. It may allocate.
+
+1. Every `Copy` type implements `Clone`, with a bitwise copy as `clone`. An explicit `impl Clone` for a copy type
+   is a compile error.
+2. An owner `*T` and a buffer `*[T]` implement `Clone` if `T` does. Cloning allocates new storage and clones the
+   target or elements into it. An array `[T; N]` implements `Clone` if `T` does. An optional `?T` implements
+   `Clone` if `T` is a copy type or an owner `*U` of a clone type `U` (the inline payload of other optionals cannot
+   be linked, see [Address stability](../hbc/address-stability.md), so it cannot be passed to `clone`).
+3. A struct implements `Clone` because it is `Copy`. A class implements `Clone` through `@impl(Clone)`
+   (field-wise, see [below](#compiler-implemented-traits)) or an explicit impl. An enum that is not a copy type
+   implements `Clone` only through an explicit impl.
+4. `clone` must not mutate `this`, takes no parameters other than `this`, returns `Self` by value, and must not
+   have an error set clause. A clone that cannot complete must panic.
+
+The compiler calls `clone` implicitly for array repetition `[e; N]` when the element type is not `Copy`. In that
+case `e` is cloned `N - 1` times.
+
+> **Status:** the implicit `clone` of array repetitions is not implemented yet.
+
+## Compiler-implemented traits
+
+The attribute `@impl(Trait, ...)` on a struct or class asks the compiler to implement the listed traits, instead of
+writing the impls by hand:
+
+```oof
+@impl(Clone)
+class Document { *[char] title, *[*[char]] paragraphs }
+```
+
+1. The arguments are paths to traits. `@impl` is allowed only on structs and classes; an `@impl` without arguments
+   is a compile error.
+2. `@impl(Clone)` on a class synthesizes a field-wise `clone`: `Self(f1.clone(), ..., fn.clone())`. Every field type
+   must implement `Clone` (copy types do); otherwise each offending field is reported. A field whose type depends
+   on a type parameter is checked per instance: `clone` exists for the instances whose fields are clone types.
+   The class cannot also have an explicit `impl Clone`.
+3. On a struct, `@impl(Clone)` and `@impl(Copy)` are redundant (every struct is `Copy` and therefore `Clone`); the
+   compiler warns. `@impl(Copy)` on a class is a compile error.
+4. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
+   `Clone` is the only trait it can implement; other traits (`Eq`, `Ord`, ...) in `@impl` are compile errors and
+   are implemented with an `impl` block.
+
+## Comparison traits
+
+The traits `Eq` and `Ord` of the module `std.cmp`, which are part of the prelude together with the enum
+`Ordering { Less, Equal, Greater }`, give the comparison operators their meaning for other types
+(see [Comparison operators](../expr/operators.md#comparison-operators)):
+
+```oof
+pub trait Eq {
+    bool .eq(&Self other)
+    bool .ne(&Self other) { !this.eq(other) }
+}
+
+pub trait Ord {
+    Ordering .cmp(&Self other)
+    bool .lt(&Self other) { this.cmp(other) == Ordering::Less }
+    bool .le(&Self other) { this.cmp(other) != Ordering::Greater }
+    bool .gt(&Self other) { this.cmp(other) == Ordering::Greater }
+    bool .ge(&Self other) { this.cmp(other) != Ordering::Less }
+}
+```
+
+The language implements `Eq` for every type with a built-in `==` and `Ord` for every type with a built-in `<`
+(integers, floating point types, `char`, raw pointers); these implementations cannot be written by hand. `std.cmp`
+also provides the generic functions `max` and `min`.
+
+## The orphan rule
+
+To keep the program's set of trait impls consistent, an impl may only be written by one of the two parties that
+own its components:
+
+1. `impl Tr for T` is allowed only in the module that declares `Tr` or in the module that declares `T`.
+2. If `T` is not a nominal type declared in some module (a primitive type, or a type built with `&`, `*`, `#`, `?`,
+   `[ ; ]`, or `fn`), only the module declaring `Tr` may implement it. This also covers the intrinsic traits:
+   since `Clone` is declared by the language, it can be implemented only for classes and enums, in the module
+   declaring the type (`Copy` cannot be implemented at all).
+3. An inherent impl is allowed only in the module declaring the type ([above](#rules-for-inherent-impls)).
+4. There is at most one impl of a trait for a type in the whole program. Two modules that both satisfy rule 1
+   cannot both implement it.
+
+Rule 1 applies to the implementing type as written: for `impl Tr for Box[i32]`, the module declaring `Box` (or
+`Tr`) may write the impl.
+
+To implement a foreign trait for a foreign type, create a local type with [`extend`](extend.md) and implement the
+trait for that:
+
+```oof
+use std.fmt::Display
+use std.time::Instant
+
+impl Display for Instant { /* ... */ }    // error: neither `Display` nor `Instant` is declared in this module
+
+extend std.time::Instant as Stamp
+impl Display for Stamp { /* ... */ }      // ok: `Stamp` is declared here
+```
