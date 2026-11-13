@@ -1,3 +1,80 @@
 # `extern`
 
-> **Status:** this chapter has not been written yet.
+An `extern` block declares functions that are implemented outside of oof, usually in C, and called through the
+platform's C calling convention.
+
+```text
+extern_block  = "extern" string_literal "{" { extern_member } "}" ;
+extern_member = { attribute } [ "pub" ] type identifier "(" [ params ] ")" terminator ;
+```
+
+```oof
+extern "C" {
+    pub usize strlen(#char s)
+    pub #mut u8 malloc(usize size)
+    pub u0 free(#mut u8 p)
+    pub i32 puts(#char s)
+}
+```
+
+## Rules
+
+1. The string literal names the ABI. The only supported ABI is `"C"`, the C calling convention of the target
+   platform.
+2. Members are declarations without a body. They end with `;` or at the end of the line.
+3. The name of an extern function is its symbol name: it is not mangled. Two extern functions with the same name in
+   one program must have the same signature. Extern functions cannot be overloaded.
+4. Extern functions are private unless marked `pub`. `pub` on the `extern` block itself is not allowed.
+5. Extern functions are implicitly [`unsafe`](functions.md#unsafe-functions). Every call needs an unsafe context.
+   The compiler cannot verify the foreign implementation, so the caller must uphold its contract.
+6. Extern functions cannot have an error set clause, generic parameters, or `mut` parameters.
+7. Parameter and return types must be *FFI-safe*. Only `u0` is allowed as a return type besides those (it is C's
+   `void`).
+
+The C standard library is always linked. Other libraries are linked as configured on the compiler command line.
+
+## FFI-safe types
+
+| oof type | C type |
+|---|---|
+| `bool` | `_Bool` |
+| `char` | `char` |
+| `u8`, `u16`, `u32`, `u64` | `uint8_t`, `uint16_t`, `uint32_t`, `uint64_t` |
+| `i8`, `i16`, `i32`, `i64` | `int8_t`, `int16_t`, `int32_t`, `int64_t` |
+| `usize`, `isize` | `size_t`, `ptrdiff_t` |
+| `f32`, `f64` | `float`, `double` |
+| `#T`, `#mut T` (for any `T`) | `const T*`, `T*` |
+
+All other types are not FFI-safe. This includes links `&T`, owners `*T`, optionals, slices, buffers, arrays,
+structs, enums, function pointers, and error set types. A struct can be passed by raw pointer (`#Point`), since its
+[layout](structs.md#layout) is that of the equivalent C struct. Links and owners carry guarantees and, depending on the program, bookkeeping
+(see [Memory safety](../hbc/index.md)) that foreign code cannot maintain. Pass raw pointers instead and convert
+explicitly:
+
+```oof
+extern "C" {
+    usize strlen(#char s)
+}
+
+usize c_length(&[char] s) {
+    unsafe strlen(s as #char)     // a slice link converts to a raw pointer to its first element
+}
+```
+
+A string literal is followed in memory by a zero byte (see [Literals](../lexical/literals.md#string-literals)), so
+`"text" as #char` is a valid C string. A slice from another source is zero-terminated only if the program put a
+zero byte after it.
+
+## Raw pointers across the boundary
+
+Calls to extern functions are opaque to the compiler. A raw pointer passed to C may be stored, read, or written by
+the foreign code at any time. It carries no ownership and keeps nothing alive. The program must ensure that the
+memory stays valid as long as the foreign code uses it. Converting a link to a raw pointer is safe. The obligations
+arise when the raw pointer is dereferenced, or handed to code that dereferences it. See
+[Unsafe code and FFI](../unsafe.md).
+
+Memory allocated by foreign code (for example with `malloc`) is not owned by any oof owner. It must be released by
+the matching foreign function.
+
+> **Status:** C variadic functions (such as `printf`), passing structs by value, declaring oof functions
+> callable *from* C (exporting symbols), and extern global variables are not part of the language yet.
