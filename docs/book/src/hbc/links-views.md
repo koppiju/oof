@@ -1,3 +1,86 @@
 # Links and views
 
-> **Status:** this chapter has not been written yet.
+## Links
+
+A link `&T` / `&mut T` is a non-owning reference to a place. It has
+
+- a **target**: the place it points to, which lies in some storage root;
+- an **authority**: `&T` permits reading the target, `&mut T` permits reading and writing it.
+
+A link reserves nothing: its existence does not prevent other code from reading or writing the target through other
+links or through the owner. What it guarantees is that its target remains *valid*: the target's storage root is
+neither destroyed nor relocated while the link exists ([Lifetime protection](lifetime.md),
+[Address stability](address-stability.md)).
+
+Creating a `&mut` link requires a mutable place: a `mut` variable, a field reached through a mutable path, or the
+target of a `&mut` link, or the target of an owner stored in a mutable place.
+
+A link stored in a local variable exists until the end of the variable's scope, until the variable is assigned a
+different link, or until its value is moved away. It does not end at its last use.
+
+## Accesses
+
+Every read or write of a place is an **access**. Conceptually, an access acquires a *view* of the storage root
+containing the place — shared for a read, exclusive for a write — performs the operation and releases the view.
+
+Built-in operations — loading or storing a value, copying an aggregate, comparing, `+=` and the other compound
+assignments — do not execute user code while they hold their view. Their views are **instantaneous**. For compound
+assignments the right-hand side is evaluated before the destination is accessed:
+
+```oof
+u32 bump(&mut Counter c) { c.n = 10; 2 }
+
+c.n += bump(&mut c)      // bump runs first (c.n = 10), then c.n becomes 12
+```
+
+Because no user code runs during an instantaneous view, two instantaneous views never overlap within a thread.
+Instantaneous accesses therefore never conflict with each other and need no checks among themselves.
+
+## Held views
+
+A `lock` block acquires a view that lasts for the whole block:
+
+```text
+lock_block  = "lock" lock_target { "," lock_target } block ;
+lock_target = place "as" [ "mut" ] identifier ;
+place       = prefix ;                         // an expression that denotes a place, see Operators
+```
+
+`lock x as v { .. }` holds a *shared* view of `x` (the block can read `x` through `v`);
+`lock x as mut v { .. }` holds an *exclusive* view (the block can read and write `x` through `v`; `x` must be a
+mutable place). Several places can be locked by one block; their views are acquired together.
+
+The binding `v` denotes the locked place itself, not a link to it: `v += 1`, `v.field` and `&v` act directly on
+the place. It is in scope in the block only. The locked place cannot be moved out of inside the block (neither as a
+whole nor partially): `v` would denote moved-out storage.
+
+```oof
+lock buffer as mut v {
+    // exclusive access to buffer's storage root until the end of the block
+    v.clear()
+    flush_callback()          // any access to buffer's storage root from here conflicts
+}
+```
+
+The same construct protects [shared-mutable](../concurrency.md) (`smu`) variables across threads. On ordinary
+storage, which only one thread can access at a time, it makes exclusivity explicit and checkable; on `smu` storage it
+acquires a reader-writer lock.
+
+While a **held view** is active:
+
+- an exclusive held view (`&mut`) conflicts with every access to the same storage root that is not made through the
+  view itself;
+- a shared held view (`&`) conflicts with every write to the same storage root not made through the view.
+
+A conflicting access is a compile error if the compiler can show it definitely happens while the view is held, and
+a runtime check otherwise. Inside the block, accesses through the view need no checks, and the compiler may assume
+the place is not modified by other code — as if no other links to it existed.
+
+Held views exist for code that relies on exclusive access across calls, typically container implementations that keep
+raw pointers into their storage, and for performance-critical loops. Ordinary code rarely needs them: link
+parameters, method receivers (`this`) and returned links are links, not held views.
+
+## Granularity
+
+Views are tracked per storage root: a held view of `node.value` conflicts with an access to `node.next`. The compiler
+may refine this when it can prove that the two places are disjoint.
