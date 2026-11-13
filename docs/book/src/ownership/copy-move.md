@@ -1,3 +1,94 @@
 # Copy, move and clone
 
-> **Status:** this chapter has not been written yet.
+## Transfers
+
+A *transfer* of a value happens when it is used to initialize or assign a place, passed as an argument, returned,
+or stored into an aggregate:
+
+```oof
+T b = a         // transfer from a to b
+f(a)            // transfer from a to f's parameter
+return a        // transfer to the caller
+```
+
+- If the value's type is a **copy type**, the transfer copies the bits; `a` remains usable.
+- If the type is a **move type**, the transfer moves the value; afterwards `a` is *moved-out*. Using a moved-out place
+  is a compile error. A moved-out variable declared `mut` can be assigned a new value, which makes it usable again; an immutable
+  variable is initialized at most once and stays unusable after it has been moved out.
+- If `a` is a place of an **optional** move type, the transfer leaves `a` holding `none` instead of moved-out.
+
+Moving out of a part of an aggregate (`T x = s.f`) is allowed for places whose state the compiler tracks: fields
+reached from a local variable through fields and owners. The aggregate is then *partially moved*: the field may not
+be used until it is assigned again, and the aggregate as a whole cannot be used, but its other fields can.
+
+Moving out of the target of an owner (`T x = *o`, `T x = o.f`, or a `match *o` whose bindings move payload fields)
+works the same way: the target is (partially) moved-out, and so is the owner as a whole. When the owner is
+destroyed — at the end of its scope or when it is overwritten — the parts of the target that are still initialized
+are destroyed, and the allocation itself is freed. Freeing it is subject to the [lifetime check](../hbc/lifetime.md)
+like any destruction: a link into the allocation that is still alive at that point is an error (see
+[Destruction](../hbc/destruction.md#partially-moved-objects)).
+
+### Moves out of linked places
+
+The compiler tracks the moved-out state of a place, but not of the links that may point to it. A link to a moved-out
+place — or to a place containing it, from which the moved-out part is reached through fields and owners — would see
+moved-out memory, and overwriting or destroying the value through the link would destroy the moved value a second
+time. Moving a value out of a tracked place (a *move*, not a copy, and not taking an optional, which leaves `none`)
+therefore requires that no link can reach the place:
+
+- **links into the local's frame**: if a link is created anywhere in the function to the moved-out place, a part of
+  it or a place containing it (`&mut s` or `&s.f` before `x := s.f`; not `&s.g`), the frame storage of the local is
+  [lifetime checked](../hbc/lifetime.md) before the move;
+- **links into heap objects**: the target of every owner on the place's path (`*o` for `T x = *o` and `x := o.f`;
+  `*o` and `*o.p` for `x := o.p.f`) is lifetime checked before the move. This check is per object: a link to
+  another field of the same object fails it as well.
+
+The check is the lifetime check `L` of a destruction (the storage is not destroyed, but it must not be linked to): it
+is a compile error where the compiler can show that a link definitely still points into the storage, it is
+eliminated where hybrid borrow checking proves that no link can, and a reported runtime check otherwise.
+
+```oof
+mut s := S(1, new Leaf(2))
+&mut S r = &mut s
+x := s.leaf             // error: lifetime check always fails, 'r' still links into 's'
+io::println("%", r.leaf.v)
+```
+
+A `lock` block links its binding to the locked place, so moving the locked place (or a part of it) inside the block
+is a compile error.
+
+Places reached through a link are not tracked statically, so moving out of them is restricted:
+
+- Nothing can be moved out of a place reached through an **immutable** link (`&T`, `&[T]`), not even an optional:
+  `?*Node t = *s` with `s: &?*Node` and `x := r.f` with `r: &T` and a move-type field `f` are compile errors. Link
+  to the value instead. Owners pass on the mutability of the place holding them, so this also applies to places
+  reached through owners behind an immutable link (`r.child.f`).
+- An **optional** place reached through a mutable link can be moved out of; it is left holding `none`.
+- A **whole non-optional value** cannot be moved out through a link at all (`T x = *r` with `r: &mut T`): the place
+  would be left moved-out where the compiler cannot see it. Use `replace` or `swap` (below) to exchange it for a
+  new value.
+- A **non-optional field** of an object reached through a mutable link can be moved out, but the object's
+  initialization state then has to be tracked at run time (see [Runtime checks](../hbc/runtime-checks.md)); taking
+  from an optional field is the preferred alternative.
+
+Elements of arrays and buffers cannot be moved out by indexing (`a[i]` is a place that can only be copied, linked to
+or assigned), except that optional elements can be taken (leaving `none`). Use `swap`, `replace` or a consuming loop
+instead.
+
+## Copy
+
+A struct implements the `Copy` trait if it is declared with the `@copy` attribute or has an `impl Copy for T {}`.
+All its fields must be copy types, and it must not have a custom `drop`.
+
+## Clone
+
+`Clone` represents explicit, possibly expensive duplication (`x.clone()`), for example of an owner together with its
+target. `@clone` derives a field-wise implementation. Copy types are always `Clone`.
+
+## Explicit moves and swaps
+
+```oof
+T old = replace(&mut place, new_value)    // returns the previous value
+swap(&mut a, &mut b)
+discard f()                               // evaluates and destroys the result
+```
