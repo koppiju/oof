@@ -11,6 +11,9 @@ f(a)            // transfer from a to f's parameter
 return a        // transfer to the caller
 ```
 
+Which types are copy types is fixed by their declarations: primitive types, links, [structs](../items/structs.md)
+and enums whose payloads are copy types are copied; owners, buffers and [classes](../items/classes.md) are moved.
+
 - If the value's type is a **copy type**, the transfer copies the bits; `a` remains usable.
 - If the type is a **move type**, the transfer moves the value; afterwards `a` is *moved-out*. Using a moved-out place
   is a compile error. A moved-out variable declared `mut` can be assigned a new value, which makes it usable again; an immutable
@@ -33,7 +36,7 @@ like any destruction: a link into the allocation that is still alive at that poi
 The compiler tracks the moved-out state of a place, but not of the links that may point to it. A link to a moved-out
 place — or to a place containing it, from which the moved-out part is reached through fields and owners — would see
 moved-out memory, and overwriting or destroying the value through the link would destroy the moved value a second
-time. Moving a value out of a tracked place (a *move*, not a copy, and not taking an optional, which leaves `none`)
+time. Moving a value out of a tracked place (a *move*, not a copy, and not a move out of an optional, which leaves `none`)
 therefore requires that no link can reach the place:
 
 - **links into the local's frame**: if a link is created anywhere in the function to the moved-out place, a part of
@@ -68,22 +71,35 @@ Places reached through a link are not tracked statically, so moving out of them 
   would be left moved-out where the compiler cannot see it. Use `replace` or `swap` (below) to exchange it for a
   new value.
 - A **non-optional field** of an object reached through a mutable link can be moved out, but the object's
-  initialization state then has to be tracked at run time (see [Runtime checks](../hbc/runtime-checks.md)); taking
-  from an optional field is the preferred alternative.
+  initialization state then has to be tracked at run time (see [Runtime checks](../hbc/runtime-checks.md)); moving
+  out of an optional field (which leaves `none`) is the preferred alternative.
 
 Elements of arrays and buffers cannot be moved out by indexing (`a[i]` is a place that can only be copied, linked to
-or assigned), except that optional elements can be taken (leaving `none`). Use `swap`, `replace` or a consuming loop
+or assigned), except that optional elements can be moved out (leaving `none`). Use `swap`, `replace` or a consuming loop
 instead.
 
 ## Copy
 
-A struct implements the `Copy` trait if it is declared with the `@copy` attribute or has an `impl Copy for T {}`.
-All its fields must be copy types, and it must not have a custom `drop`.
+Every struct implements the `Copy` trait: its fields must be copy types, and it cannot have a destructor. A class
+never implements `Copy`, even if all its fields are copy types; declaring a type as a class is how values are made
+unique (a handle, a ticket). `Copy` cannot be implemented by hand (see [Traits](../items/traits.md#copy)).
+
+```oof
+struct Point { i32 x, i32 y }
+class Ticket { u32 id }
+
+p := Point(1, 2)
+q := p                  // copy: `p` stays usable
+t := Ticket(7)
+u := t                  // move: `t` is moved-out
+v := t                  // error: use of moved value `t`
+```
 
 ## Clone
 
 `Clone` represents explicit, possibly expensive duplication (`x.clone()`), for example of an owner together with its
-target. `@clone` derives a field-wise implementation. Copy types are always `Clone`.
+target. Copy types are always `Clone`. A class gets a field-wise implementation with
+[`@impl(Clone)`](../items/traits.md#compiler-implemented-traits), or implements `Clone` with an `impl` block.
 
 ## Explicit moves and swaps
 

@@ -2,8 +2,8 @@
 
 ## Construction
 
-Every struct type `T` has a constructor `T(f1, ..., fn)` taking the fields in declaration order (or by name:
-`T(x: 1, y: 2)`). It is private to the module declaring `T` unless the struct is marked `@pub_init`.
+Every struct and class type `T` has a constructor `T(f1, ..., fn)` taking the fields in declaration order (or by
+name: `T(x: 1, y: 2)`). It is private to the module declaring `T` unless the type is marked `@pub_init`.
 Additional constructors are declared as `u0 mut.init(...)` methods in an `impl` block; inside, every field of `this`
 must be initialized before the constructor returns.
 
@@ -21,13 +21,15 @@ A value is destroyed when its owning place is
 
 Places that are uninitialized or moved-out at that point are skipped. Copy types have no destruction.
 
-Destroying a value of a struct type first runs its user-defined destructor, if it has one, and then destroys its
-fields in declaration order. Destroying an owner destroys its target and frees the allocation; if the target has been
+Destroying a value of a class type first runs its user-defined destructor, if it has one, and then destroys its
+fields in declaration order. (A struct is a copy type, so it has no destruction.) Destroying an owner destroys its target and frees the allocation; if the target has been
 (partially) moved out, only its remaining parts are destroyed before the allocation is freed.
 
 ## Destructors
 
 ```oof
+class File { i32 fd }
+
 impl File {
     u0 drop(Self self) {
         unsafe close(self.fd)
@@ -35,7 +37,8 @@ impl File {
 }
 ```
 
-A destructor is an associated function `u0 drop(Self self)`. It is called automatically; it cannot be called
+A destructor is an associated function `u0 drop(Self self)` of a class or of an enum with payloads (a struct
+cannot have one). It is called automatically; it cannot be called
 explicitly unless it is marked `@explicit`, in which case it is *only* called explicitly and the compiler requires
 every value of the type to be consumed by a call to `T::drop` (or moved elsewhere) on every path. A destructor that
 is not `pub` cannot be invoked outside its module, so values of such a type must be moved back into their module to
@@ -54,7 +57,10 @@ Two kinds of values hold no linear value even though their type could:
 
 - an optional that is `none`: the payload taken out by a pattern (`if some(x) = o { .. }`, `while some(x) = a.pop()
   { .. }`, `match`) leaves `none` behind, and the optional is `none` on the branch where the pattern fails, so it
-  may go out of scope afterwards;
+  may go out of scope afterwards — unless a mutable link to the optional (or to a value containing it) is created
+  somewhere in the function: a value may then be stored into it through the link at any time, so it counts as
+  possibly holding a value and must not go out of scope (let the callee return the value instead of storing it
+  through a link);
 - an empty growable array: a `*[T]` of a linear `T` may be destroyed, and its destruction is preceded by the runtime
   check `E` that it is empty ([emptiness](../hbc/runtime-checks.md#emptiness)), proven statically where the
   compiler knows the array is empty (e.g. right after `pop` returned `none`).

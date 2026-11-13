@@ -14,11 +14,11 @@ unpacking and to ignore values.
 The following identifiers are reserved and cannot be used as names:
 
 ```text
-as        break     catch     context   continue  discard   else      enum
-errset    extend    extern    false     fn        for       if        impl
-in        lock      loop      match     mut       new       none      oof
-override  pub       return    Self      sizeof    some      static    struct
-this      trait     true      typeof    unsafe    use       while
+as        break     catch     class     context   continue  discard   else
+enum      errset    extend    extern    false     fn        for       if
+impl      in        lock      loop      match     mut       new       none
+oof       override  pub       return    Self      sizeof    some      static
+struct    this      trait     true      typeof    unsafe    use       while
 ```
 
 `smu`, `empty` and `all` are *contextual* keywords. `empty` and `all` denote the builtin error sets where an

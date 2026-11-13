@@ -31,7 +31,7 @@ Types are grouped into the following kinds:
 | Kind | Types | Described in |
 |---|---|---|
 | primitive | `u0`, `bool`, `char`, integers, floats | [Primitive types](primitive.md) |
-| aggregate | structs, arrays `[T; N]` | [Structs](../items/structs.md), [Arrays and slices](arrays.md) |
+| aggregate | structs, classes, arrays `[T; N]` | [Structs](../items/structs.md), [Classes](../items/classes.md), [Arrays and slices](arrays.md) |
 | enumeration | `enum` types | [Enums](../items/enums.md) |
 | optional | `?T` | [Optionals](optionals.md) |
 | indirection | owners `*T`, links `&T`, slices `&[T]`, buffers `*[T]`, raw pointers `#T` | [Owners, links and raw pointers](indirection.md) |
@@ -44,8 +44,8 @@ assigned, passed or returned; the source stays usable. Values of move types are 
 (or `none`, for optionals; see [Copy, move and clone](../ownership/copy-move.md)).
 
 The copy types are: all primitive types except `u0`, enums whose payloads are all copy types and that have no destructor (in particular C-like enums), links `&T` / `&mut T` and slice links,
-raw pointers, function pointers, arrays and optionals of copy types, and structs that implement `Copy`.
-All other types — in particular owners `*T` and buffers `*[T]`, and every type containing one — are move types.
+raw pointers, function pointers, arrays and optionals of copy types, and all structs.
+All other types — in particular owners `*T`, buffers `*[T]`, classes, and every type containing one — are move types.
 
 ## Type equality
 

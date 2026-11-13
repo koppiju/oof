@@ -8,7 +8,7 @@ oof is a statically typed, compiled systems programming language. It aims to be
 - **practical**: the language does not force the programmer to prove everything up front.
 
 The last point is what distinguishes oof from other languages with ownership-based memory management.
-oof uses *hybrid borrow checking*: every reference is safe to use, but the compiler is not required to prove this
+oof uses *hybrid borrow checking*: every link is safe to use, but the compiler is not required to prove this
 statically. Whatever it cannot prove is checked at run time, and every such check is reported. A program can
 therefore be written quickly with the help of dynamic checks and then be tightened step by step until the
 compiler reports no remaining check, at which point its memory safety is established entirely at compile time.
@@ -26,21 +26,21 @@ The reference describes the language as designed. Parts that the compiler does n
 ## Overview
 
 ```oof
-use std.io;
+use std.io
 
-struct Node {
+class Node {
     i32 value,
-    ?*Node next,      // owning link to the successor
-    ?&mut Node prev,  // non-owning link to the predecessor
+    ?*Node next,      // owner of the successor
+    ?&mut Node prev,  // link to the predecessor (non-owning)
 }
 
 u8 main() {
-    mut *Node head = new Node(1, none, none);
-    head.next = some(new Node(2, none, some(&mut *head)));
+    mut head := new Node(1, none, none)
+    head.next = some(new Node(2, none, some(&mut *head)))
 
     // the links form a cycle, the ownership edges do not:
     // head --owns--> second --links--> head
-    io::println("%", head.next!!.value);
-    return 0;
+    io::println("%", head.next!!.value)
+    0
 }   // head and its successor are destroyed together, the internal link is released automatically
 ```
