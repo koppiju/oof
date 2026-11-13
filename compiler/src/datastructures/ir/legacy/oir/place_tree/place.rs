@@ -1,7 +1,7 @@
 use std::thread::Scope;
 
 use crate::datastructures::context::{ScopeId, TypeId};
-use crate::datastructures::ir::ast::NodeId;
+use crate::datastructures::ir::legacy::ast::NodeId;
 
 #[derive(Copy, Clone, Debug)]
 pub enum NodeOrEos {

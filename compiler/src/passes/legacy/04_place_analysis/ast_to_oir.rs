@@ -1,19 +1,19 @@
 use crate::datastructures::context::{
     Binding, Context, ModuleState, ScopeId, ScopeKind, SymbolKind, SymbolKindState, Ty, TypeId,
 };
-use crate::datastructures::ir::ast::{
+use crate::datastructures::ir::legacy::ast::{
     Expression, FunctionDefinition, Item, Literal, LocatedExpression, NodeId, Operator,
 };
-use crate::datastructures::ir::oir::{
+use crate::datastructures::ir::legacy::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     FunctionReference, ModuleOir, Operation,
 };
-use crate::datastructures::ir::oir::place_tree::place::{PlacePath, Projection};
-use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTreeBuilder;
-use crate::passes::place_analysis::expr_to_place::{
+use crate::datastructures::ir::legacy::oir::place_tree::place::{PlacePath, Projection};
+use crate::datastructures::ir::legacy::oir::place_tree::place_tree::PlaceTreeBuilder;
+use crate::passes::legacy::place_analysis::expr_to_place::{
     dereferenced_place, expr_to_place, indexed_place,
 };
-use crate::passes::resolver::{FLOAT_TY_ID, VOID_TY_ID};
+use crate::passes::legacy::resolver::{FLOAT_TY_ID, VOID_TY_ID};
 
 use super::function_summary::summarize_return_from_oir;
 
@@ -368,7 +368,7 @@ fn symbol_read_to_oir(
 
 pub fn expression_to_oir(
     expr: &Expression,
-    source: crate::datastructures::ir::ast::NodeId,
+    source: crate::datastructures::ir::legacy::ast::NodeId,
     ptb: &mut PlaceTreeBuilder,
     ctx: &mut Context,
     parent_scope: ScopeId,

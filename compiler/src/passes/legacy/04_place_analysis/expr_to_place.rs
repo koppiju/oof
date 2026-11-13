@@ -1,7 +1,7 @@
 use crate::datastructures::context::{Binding, Context, Ty};
-use crate::datastructures::ir::ast::{Expression, Literal, LocatedExpression, Operator};
-use crate::datastructures::ir::oir::place_tree::place::{Index, PlacePath, Projection};
-use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTreeBuilder;
+use crate::datastructures::ir::legacy::ast::{Expression, Literal, LocatedExpression, Operator};
+use crate::datastructures::ir::legacy::oir::place_tree::place::{Index, PlacePath, Projection};
+use crate::datastructures::ir::legacy::oir::place_tree::place_tree::PlaceTreeBuilder;
 
 pub fn expr_to_place(
     expr: &LocatedExpression,

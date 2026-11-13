@@ -1,5 +1,5 @@
 use crate::datastructures::context::{Context, ModuleId, Ty};
-use crate::datastructures::ir::ast::{Expression, LocatedExpression, Operator};
+use crate::datastructures::ir::legacy::ast::{Expression, LocatedExpression, Operator};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, TypeError};
 
 pub fn check(

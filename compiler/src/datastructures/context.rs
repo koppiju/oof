@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::datastructures::ir::ast::{
+use crate::datastructures::ir::legacy::ast::{
     LocatedExpression, Location, ModuleAst, NodeId, PrimitiveDatatype, ProductTypeKind,
 };
 
-use crate::datastructures::ir::oir::ModuleOir;
-use crate::datastructures::ir::oir::place_tree::place::PlacePath;
+use crate::datastructures::ir::legacy::oir::ModuleOir;
+use crate::datastructures::ir::legacy::oir::place_tree::place::PlacePath;
 use crate::utils::configuration::Configuration;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind};
 

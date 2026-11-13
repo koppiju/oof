@@ -1,5 +1,5 @@
 use crate::datastructures::context::{Context, ModuleId, ModuleState};
-use crate::datastructures::ir::ast::{Item, Located, Location, ModuleAst};
+use crate::datastructures::ir::legacy::ast::{Item, Located, Location, ModuleAst};
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, ParserError, ResolverError,
 };
@@ -7,11 +7,11 @@ use crate::utils::diagnostics::{
 use crate::utils::configuration::Verbosity;
 use crate::utils::out;
 
-use crate::passes::parser::type_expr_to_type::TypeExprError;
+use crate::passes::legacy::parser::type_expr_to_type::TypeExprError;
 use lalrpop_util::{ParseError, lalrpop_mod};
 use std::fs;
 use std::path::{Path, PathBuf};
-lalrpop_mod!(pub grammer, "/passes/01_parser/grammer.rs");
+lalrpop_mod!(pub grammer, "/passes/legacy/01_parser/grammer.rs");
 
 pub mod type_expr_to_type;
 

@@ -1,5 +1,5 @@
-use mini_oof::datastructures::ir::ast::*;
-use mini_oof::passes::parser::grammer;
+use mini_oof::datastructures::ir::legacy::ast::*;
+use mini_oof::passes::legacy::parser::grammer;
 
 // --------------------------------------------------------
 // LITERALS
@@ -119,13 +119,13 @@ fn parse_primary_literal_uint_large() {
 
 #[test]
 fn parse_primary_literal_float() {
-    let source = "3.1415";
+    let source = "12.625";
     let result = grammer::ExprParser::new().parse(source);
     assert!(result.is_ok(), "parser error: {:?}", result.err().unwrap());
 
     match *result.unwrap().node {
         Expression::Literal(Literal::Float(value)) => {
-            assert_eq!(value, 3.1415);
+            assert_eq!(value, 12.625);
         }
         _ => panic!("expected float literal"),
     }

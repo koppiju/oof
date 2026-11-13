@@ -3,7 +3,7 @@ use serde::Serialize;
 use crate::datastructures::context::{
     Binding, Context, ModuleId, SymbolId, SymbolKind, SymbolKindState,
 };
-use crate::datastructures::ir::ast::{Expression, LocatedExpression, Location, NodeId, Operator};
+use crate::datastructures::ir::legacy::ast::{Expression, LocatedExpression, Location, NodeId, Operator};
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, ErrorKind, TypeError,
 };

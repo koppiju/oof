@@ -1,6 +1,6 @@
 use crate::datastructures::context::{Context, Ty, TypeId};
-use crate::datastructures::ir::ast::{Expression, LocatedExpression};
-use crate::passes::resolver::{BOOL_TY_ID, CHAR_TY_ID, FLOAT_TY_ID, INT_TY_ID};
+use crate::datastructures::ir::legacy::ast::{Expression, LocatedExpression};
+use crate::passes::legacy::resolver::{BOOL_TY_ID, CHAR_TY_ID, FLOAT_TY_ID, INT_TY_ID};
 
 pub fn can_weaken_pointer_mutability(ctx: &Context, from: TypeId, to: TypeId) -> bool {
     matches!(

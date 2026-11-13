@@ -3,10 +3,10 @@ use ariadne::Fmt;
 use crate::datastructures::context::{
     Binding, Context, FunctionSignature, ModuleId, ModuleState, ScopeId, ScopeKind, SymbolId, SymbolKind, SymbolKindState, Ty, TypeId,
 };
-use crate::datastructures::ir::ast::*;
-use crate::passes::parser::type_expr_to_type::expr_to_type;
-use crate::passes::resolver::type_resolver::syntactic_type_to_semantic_type;
-use crate::passes::resolver::{self, VOID_TY_ID};
+use crate::datastructures::ir::legacy::ast::*;
+use crate::passes::legacy::parser::type_expr_to_type::expr_to_type;
+use crate::passes::legacy::resolver::type_resolver::syntactic_type_to_semantic_type;
+use crate::passes::legacy::resolver::{self, VOID_TY_ID};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, TypeError};
 use crate::datastructures::context;
 use ariadne::Color;

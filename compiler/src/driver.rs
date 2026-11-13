@@ -1,5 +1,5 @@
 use crate::datastructures::context::Context;
-use crate::passes::{place_analysis, parser, resolver, type_checker};
+use crate::passes::legacy::{place_analysis, parser, resolver, type_checker};
 use crate::utils::configuration::Configuration;
 use crate::utils::out;
 

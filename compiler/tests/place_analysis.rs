@@ -1,5 +1,5 @@
 use mini_oof::driver::apply_passes;
-use mini_oof::passes::{place_analysis, parser, resolver, type_checker};
+use mini_oof::passes::legacy::{place_analysis, parser, resolver, type_checker};
 use mini_oof::utils::diagnostics::{DiagnosticKind, ErrorKind, ObligationError, TypeError};
 
 fn get_errors(source: String) -> Option<Vec<mini_oof::utils::diagnostics::Diagnostic>> {

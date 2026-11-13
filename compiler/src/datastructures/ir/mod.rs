@@ -1,2 +1,3 @@
-pub mod ast;
-pub mod oir;
+//! Intermediate representations.
+
+pub mod legacy;

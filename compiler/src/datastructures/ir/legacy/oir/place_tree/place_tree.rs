@@ -3,16 +3,16 @@ use std::collections::HashMap;
 use crate::datastructures::context::{
     Binding, Context, ScopeId, ScopeKind, SymbolId, SymbolKind, SymbolKindState, Ty, TypeId,
 };
-use crate::datastructures::ir::ast::NodeId;
-use crate::datastructures::ir::ast::VariableDefinition;
-use crate::datastructures::ir::oir::oir::{
+use crate::datastructures::ir::legacy::ast::NodeId;
+use crate::datastructures::ir::legacy::ast::VariableDefinition;
+use crate::datastructures::ir::legacy::oir::oir::{
     ControlFlowPrimitive, LocatedOperation, Operation, OperationId,
 };
-use crate::datastructures::ir::oir::place_tree::loan::{Loan, LoanId};
-use crate::datastructures::ir::oir::place_tree::place::{
+use crate::datastructures::ir::legacy::oir::place_tree::loan::{Loan, LoanId};
+use crate::datastructures::ir::legacy::oir::place_tree::place::{
     Index, Lifetime, NodeOrEos, Place, PlaceId, PlaceOverlap, PlacePath, PointInTime, Projection,
 };
-use crate::passes::resolver::VOID_TY_ID;
+use crate::passes::legacy::resolver::VOID_TY_ID;
 
 pub const PLACE_ROOT: PlaceId = PlaceId(0);
 pub const PLACE_INTERN: PlaceId = PlaceId(1);

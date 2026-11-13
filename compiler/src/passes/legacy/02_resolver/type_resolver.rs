@@ -2,10 +2,10 @@ use super::lookup_binding_segment;
 use crate::datastructures::context::{
     Binding, Context, FunctionSignature, ModuleId, PredeclaredSymbolKind, SymbolId, SymbolKind, SymbolKindState, Ty,
 };
-use crate::datastructures::ir::ast::{CompositeDatatype, Datatype, FunctionDefinition, LocatedDatatype, Location, VariableDefinition};
+use crate::datastructures::ir::legacy::ast::{CompositeDatatype, Datatype, FunctionDefinition, LocatedDatatype, Location, VariableDefinition};
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind, WarningKind, ResolverError};
-use crate::datastructures::ir::ast;
-use crate::datastructures::ir::ast::{ Located, PrimitiveDatatype };
+use crate::datastructures::ir::legacy::ast;
+use crate::datastructures::ir::legacy::ast::{ Located, PrimitiveDatatype };
 use crate::datastructures::context;
 use crate::utils::out;
 

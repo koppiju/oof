@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use crate::datastructures::ir::oir::{
+use crate::datastructures::ir::legacy::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir, Operation,
 };
-use crate::datastructures::ir::oir::place_tree::place::{Index, PlaceId, PlacePath, Projection};
-use crate::datastructures::ir::oir::place_tree::place_tree::{PlaceTree, PLACE_ROOT};
+use crate::datastructures::ir::legacy::oir::place_tree::place::{Index, PlaceId, PlacePath, Projection};
+use crate::datastructures::ir::legacy::oir::place_tree::place_tree::{PlaceTree, PLACE_ROOT};
 
 impl fmt::Display for FunctionOir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

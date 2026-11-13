@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::datastructures::context::{Context, Ty, TypeId};
-use crate::datastructures::ir::ast::{
+use crate::datastructures::ir::legacy::ast::{
     Expression, Item, Located, LocatedExpression, ModuleAst, NodeId, Operator,
 };
 

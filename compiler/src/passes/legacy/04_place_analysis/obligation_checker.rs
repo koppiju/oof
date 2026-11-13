@@ -1,17 +1,17 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::context::{Context, ModuleState, ScopeId, SymbolId, Ty};
-use crate::datastructures::ir::ast::{
+use crate::datastructures::ir::legacy::ast::{
     Expression, FunctionDefinition, Item, LocatedExpression, Location, ModuleAst, NodeId, Operator,
 };
 use crate::utils::fmt::oir;
-use crate::datastructures::ir::oir::{
+use crate::datastructures::ir::legacy::oir::{
     CallArgument, CallResult, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     LocatedOperation, Operation, OperationId, RuntimeCheck, RuntimeCheckKind,
 };
-use crate::datastructures::ir::oir::place_tree::loan::{Loan, LoanId};
-use crate::datastructures::ir::oir::place_tree::place::{Index, NodeOrEos, PointInTime, PlaceOverlap, PlacePath, Projection};
-use crate::datastructures::ir::oir::place_tree::place_tree::PlaceTree;
+use crate::datastructures::ir::legacy::oir::place_tree::loan::{Loan, LoanId};
+use crate::datastructures::ir::legacy::oir::place_tree::place::{Index, NodeOrEos, PointInTime, PlaceOverlap, PlacePath, Projection};
+use crate::datastructures::ir::legacy::oir::place_tree::place_tree::PlaceTree;
 use crate::utils::diagnostics::{
     Diagnostic, DiagnosticKind, DropLocation, ErrorKind, InitializationLocation, EscapingBorrow, MoveLocation,
     OwnershipTransfer, ObligationError, HBCRuntimeInstrumentationInfoKind, RuntimeBorrowLocation,

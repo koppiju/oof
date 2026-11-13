@@ -1,7 +1,7 @@
-use crate::datastructures::ir::ast::Location;
+use crate::datastructures::ir::legacy::ast::Location;
 use serde::Serialize;
 use std::path::PathBuf;
-use crate::passes::type_checker::initialization::VariableInitialization;
+use crate::passes::legacy::type_checker::initialization::VariableInitialization;
 
 #[derive(Debug, Clone, Serialize)]
 pub enum ParserError {

@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use crate::datastructures::context::{Context, ModuleState, SymbolId, Ty, TypeId};
-use crate::datastructures::ir::oir::{
+use crate::datastructures::ir::legacy::oir::{
     ArgumentOrigin, CallArgument, CallResultEffect, ControlFlowPrimitive, FunctionOir,
     FunctionSummary, Operation, ReturnProvenance,
 };
-use crate::datastructures::ir::oir::place_tree::place::{PlacePath, Projection};
-use crate::passes::resolver::VOID_TY_ID;
+use crate::datastructures::ir::legacy::oir::place_tree::place::{PlacePath, Projection};
+use crate::passes::legacy::resolver::VOID_TY_ID;
 
 #[derive(Clone)]
 enum PlaceProvenance {

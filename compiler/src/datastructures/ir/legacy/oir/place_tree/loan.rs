@@ -1,5 +1,5 @@
-use crate::datastructures::ir::oir::OperationId;
-use crate::datastructures::ir::oir::place_tree::place::{Lifetime, PlacePath};
+use crate::datastructures::ir::legacy::oir::OperationId;
+use crate::datastructures::ir::legacy::oir::place_tree::place::{Lifetime, PlacePath};
 
 #[derive(Clone, Debug)]
 pub struct Loan {

@@ -2,9 +2,9 @@ use crate::datastructures::context::{
     Binding, Context, FieldData, FunctionSignature, ModuleId, ModuleState, ScopeKind, SymbolData,
     SymbolKind, SymbolKindState, SymbolOrigin, Ty,
 };
-use crate::datastructures::ir::ast::{Datatype, Item, Located, Location, NodeId, PrimitiveDatatype, VariableDefinition};
-use crate::datastructures::ir::ast;
-use crate::passes::parser::module_path_to_file_path;
+use crate::datastructures::ir::legacy::ast::{Datatype, Item, Located, Location, NodeId, PrimitiveDatatype, VariableDefinition};
+use crate::datastructures::ir::legacy::ast;
+use crate::passes::legacy::parser::module_path_to_file_path;
 use crate::utils::diagnostics::ResolverError;
 use crate::utils::diagnostics::{Diagnostic, DiagnosticKind, ErrorKind};
 use crate::utils::out;
@@ -389,7 +389,7 @@ pub fn declare_primitive_types(ctx: &mut Context) {
 fn resolve_function_signature(
     ctx: &mut Context,
     module_id: ModuleId,
-    fn_def: &crate::datastructures::ir::ast::FunctionDefinition,
+    fn_def: &crate::datastructures::ir::legacy::ast::FunctionDefinition,
 ) -> FunctionSignature {
     let mut parameter_types = Vec::with_capacity(fn_def.parameters.len());
     for parameter in &fn_def.parameters {

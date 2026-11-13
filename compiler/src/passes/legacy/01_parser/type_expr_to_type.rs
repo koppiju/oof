@@ -1,4 +1,4 @@
-use crate::datastructures::ir::ast::{
+use crate::datastructures::ir::legacy::ast::{
     CompositeDatatype, Datatype, Expression, Located, LocatedDatatype, LocatedExpression, Operator,
     PrimitiveDatatype,
 };

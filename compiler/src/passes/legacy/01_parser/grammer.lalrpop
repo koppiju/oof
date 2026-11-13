@@ -1,5 +1,5 @@
-use crate::datastructures::ir::ast::*;
-use crate::passes::parser::type_expr_to_type::{expr_to_type, TypeExprError};
+use crate::datastructures::ir::legacy::ast::*;
+use crate::passes::legacy::parser::type_expr_to_type::{expr_to_type, TypeExprError};
 use lalrpop_util::ParseError;
 use std::str::FromStr;
 grammar;
