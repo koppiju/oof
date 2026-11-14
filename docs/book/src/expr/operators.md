@@ -1,3 +1,269 @@
 # Operators
 
-> **Status:** this chapter has not been written yet.
+## Precedence and associativity
+
+Operators are listed from the highest precedence (binding most tightly) to the lowest.
+
+| Level | Operators | Kind | Associativity |
+|---|---|---|---|
+| 1 | `::` | path separator | — |
+| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e!`  `e!!`  `e catch { }` | postfix | left to right |
+| 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `unsafe`  `discard` | prefix | right to left |
+| 4 | `as` | conversion | left to right |
+| 5 | `*`  `/`  `%` | multiplicative | left to right |
+| 6 | `+`  `-` | additive | left to right |
+| 7 | `<<`  `>>` | shift | left to right |
+| 8 | `&` | bitwise and | left to right |
+| 9 | `^` | bitwise xor | left to right |
+| 10 | `\|` | bitwise or | left to right |
+| 11 | `<`  `<=`  `>`  `>=` | ordering | non-associative |
+| 12 | `==`  `!=` | equality | non-associative |
+| 13 | `&&` | logical and | left to right |
+| 14 | `\|\|` | logical or | left to right |
+| 15 | `??` | optional default | right to left |
+| 16 | `..`  `..=` | range | non-associative |
+| 17 | `=`  `+=`  `-=`  `*=`  `/=`  `%=`  `&=`  `\|=`  `^=`  `<<=`  `>>=` | assignment | non-associative |
+
+Jump expressions (`return`, `break`, `continue`) take an operand that extends as far to the right as possible.
+
+*Non-associative* means that two operators of the same level cannot be chained without parentheses:
+`a < b < c` and `a == b == c` are compile errors; `(a < b) == c` and `a < b == c` (different levels) are allowed.
+
+```text
+assign_expr  = range_expr [ assign_op assign_expr ] ;      // non-associative, see below
+range_expr   = [ coalesce ] ( ".." | "..=" ) [ coalesce ] | coalesce ;
+coalesce     = or_expr [ "??" coalesce ] ;
+or_expr      = and_expr { "||" and_expr } ;
+and_expr     = eq_expr { "&&" eq_expr } ;
+eq_expr      = ord_expr [ ( "==" | "!=" ) ord_expr ] ;
+ord_expr     = bitor [ ( "<" | "<=" | ">" | ">=" ) bitor ] ;
+bitor        = bitxor { "|" bitxor } ;
+bitxor       = bitand { "^" bitand } ;
+bitand       = shift { "&" shift } ;
+shift        = additive { ( "<<" | ">>" ) additive } ;
+additive     = mult { ( "+" | "-" ) mult } ;
+mult         = cast { ( "*" | "/" | "%" ) cast } ;
+cast         = prefix { "as" type } ;
+prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "unsafe" | "discard" ) prefix
+             | "new" "[" type "]"                         // empty growable array, see below
+             | postfix ;
+postfix      = primary_expr { call_args | "[" expression "]" | "." identifier [ "::" type_args ] [ call_args ]
+                            | "!" | "!!" | "catch" [ identifier ] block } ;
+call_args    = "(" [ argument { "," argument } [ "," ] ] ")" ;
+argument     = [ identifier ":" ] expression ;
+assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+```
+
+The prefix operand of `unsafe` is never a block: `unsafe {` starts an [unsafe block](../unsafe.md#unsafe-contexts).
+The tokens `&&` and `!!` in prefix position stand for two operators: `&&e` is `&(&e)`, `&&mut e` is `&(&mut e)`
+and `!!e` is `!(!e)`. A method name may be followed by explicit type arguments (`v.map::[u32](f)`); then the call
+arguments are required.
+
+Assignment is non-associative: `a = b = c` is a syntax error (assignments have type `u0`, so chaining them would
+never be useful).
+
+There are no increment and decrement operators; write `x += 1`.
+
+## Operand types and implicit conversions
+
+For the binary arithmetic, bitwise, comparison and equality operators (levels 5–12, except shifts), both operands
+must have the same type. If they do not, and one operand is implicitly convertible to the type of the other, it is
+converted (see [Conversions](../types/conversions.md)); an untyped literal takes the type of the other operand.
+If both operands are untyped literals, they take their default type. Otherwise the expression is ill-typed.
+
+```oof
+u8 a = 1;  u32 b = 2
+u32 c = a + b        // a is widened to u32
+i32 d = -1
+e := b + d           // error: neither u32 nor i32 converts to the other
+```
+
+Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 1`.
+
+## Postfix operators
+
+- **Call** `f(args)`, **method call** `e.m(args)`: see [Calls and methods](calls.md).
+- **Index** `e[i]`: `e` is an array `[T; N]`, a slice link `&[T]`/`&mut [T]` or a growable array `*[T]`, or an
+  owner or link to one of these (dereferenced automatically). `i` has type `usize` (untyped literals and narrower
+  unsigned types convert). The result is a place of type `T`; see [Arrays and slices](../types/arrays.md) for the
+  bounds check. If `i` is a range `a..b`, `a..=b`, `a..`, `..b` or `..`, `e[i]` denotes the sub-sequence; such an
+  expression must be the operand of `&` or `&mut` and yields a slice link. Ranges out of bounds or with
+  `a > b` panic.
+- **Field access** `e.f`: `e` is a struct value or place, or an owner or link to one (dereferenced automatically,
+  any number of times). Raw pointers are *not* dereferenced automatically. The field must be visible. The
+  pseudo-field `len` of arrays, slices and growable arrays yields the number of elements (`usize`) and is not a place.
+- **Error forward** `e!` and **error catch** `e catch { }`: see [Error handling](../errors.md).
+- **Unwrap** `e!!`:
+  - if `e` has an optional type `?T`, `e!!` is its payload of type `T`; if `e` is `none`, the program panics.
+    If `e` is a place, `e!!` is a place (the payload). Transferring out of it moves the payload and leaves `e` as
+    `none` (for move types).
+  - if `e` is an expression that can produce an error, `e!!` panics if it produces one
+    (see [Error handling](../errors.md)). If the result is again optional, a second `!!` unwraps it: `f()!!!!`.
+
+## Prefix operators
+
+| Operator | Operand | Result | Meaning |
+|---|---|---|---|
+| `-e` | signed integer, float | same | negation; panics on `MIN` of a signed type |
+| `!e` | `bool` | `bool` | logical not |
+| `~e` | integer | same | bitwise complement |
+| `&e` | place of type `T` | `&T` | link to the place |
+| `&mut e` | mutable place of type `T` | `&mut T` | mutable link to the place |
+| `*e` | `*T`, `&T`, `&mut T`, `#T`, `#mut T` | place of type `T` | dereference |
+| `new e` | value of type `T` | `*T` | heap allocation |
+| `unsafe e` | any | same as `e` | evaluates `e` in an unsafe context |
+| `discard e` | any | `u0` | evaluates `e` and destroys its value |
+
+- Unary `-` applied to an untyped integer literal produces a negative untyped literal: `i8 x = -128` is valid.
+  Applied to an unsigned type it is a compile error.
+- `&e` and `&mut e`: if `e` is a value expression, a temporary is created (see [Places and values](index.md#places-and-values)).
+  A link must not point into the inline payload of an optional or of an enum variant
+  (see [Optionals](../types/optionals.md#restrictions)). Applied to a range-indexed place, they yield a slice link.
+  What creating and holding a link means for memory safety is described in [Links and views](../hbc/links-views.md).
+- `*e` on a raw pointer requires an unsafe context ([Unsafe code](../unsafe.md)). Moving a value out of `*e`
+  is allowed only if `e` is an owner held in a place the compiler tracks; the owner is consumed and its allocation
+  freed. Moving out of the target of a link is an error (use `replace`); for fields of a target see
+  [Copy, move and clone](../ownership/copy-move.md).
+- `new e` evaluates `e`, allocates heap storage for a `T`, moves the value into it and returns the unique owner.
+  In `new T(args)` the compiler constructs the object in place. Two forms are special:
+  `new [T]`, where `T` is a type, creates an empty growable array of type `*[T]`, and `new` applied directly to a
+  list literal (`new [a, b, c]`, `new [e; n]`) creates a growable array `*[T]` holding the elements; in
+  `new [e; n]`, `n` may be any `usize` expression. To allocate a fixed-size array use parentheses: `new ([0u8; 64])`
+  has type `*[u8; 64]`. `new [X]` is read as an empty growable array if `X` is clearly a type: a primitive type
+  name, `Self`, a name starting with an upper-case letter, a type with type arguments or a function type, possibly
+  under `*`, `&`, `?`, `#` or an array type. Otherwise it is a one-element list: `new [Point]` and `new [*u8]` are
+  empty, `new [x]` and `new [*p]` hold one element. Allocation failure panics.
+- `unsafe e`: the unsafe context extends over the whole operand `e` and nothing else: in `unsafe f() + g()` only the
+  call of `f` is in the unsafe context.
+- `discard e` evaluates `e` and destroys the result immediately (if it is a place of a move type, the place is
+  moved-out afterwards).
+
+Because postfix operators bind more tightly than prefix operators, `&a.b[i]` is `&(a.b[i])`, `*p.x` is `*(p.x)`
+and `new Point(1, 2).x` is `new (Point(1, 2).x)`.
+
+## `as`
+
+`e as T` converts `e` to type `T`. The permitted conversions and their semantics are listed in
+[Conversions](../types/conversions.md#explicit-conversions). `as` binds more tightly than all binary operators:
+`a + b as u64` is `a + (b as u64)`.
+
+## Arithmetic operators
+
+`+`, `-`, `*`, `/`, `%` are defined for integer and floating point types.
+
+- Integer arithmetic is checked: a result that is not representable in the operand type panics
+  (see [Primitive types](../types/primitive.md#integer-arithmetic)).
+- Integer `/` rounds toward zero. `%` is the remainder of that division; its sign is the sign of the left operand
+  (`-7 % 2 == -1`). Division and remainder by zero panic, and so do `MIN / -1` and `MIN % -1` for signed types.
+- On floating point types the operators follow IEEE 754; `%` is the remainder with the sign of the left operand
+  (C's `fmod`).
+- Raw pointers support `p + n` and `p - n` with `n` of type `usize` or `isize`; the address is moved by
+  `n * sizeof(T)` bytes, wrapping around on overflow. This is allowed in safe code; dereferencing the result requires
+  an unsafe context. `p - q` for two raw pointers of the same type yields the distance in elements as `isize`.
+
+## Shift operators
+
+`a << n` and `a >> n` shift an integer `a`. `n` may have any integer type; the result has the type of `a`.
+If `n` is negative or not smaller than the bit width of `a`, the program panics. Bits shifted out are discarded;
+`<<` does not check for overflow. `>>` is a logical shift for unsigned and an arithmetic shift for signed types.
+
+## Bitwise operators
+
+`&`, `^`, `|` are defined for integer types (bitwise) and for `bool` (logical, both operands are always evaluated).
+
+## Comparison operators
+
+`<`, `<=`, `>`, `>=` are defined for integer types, floating point types, `char`, raw pointers (address order) and
+for types implementing the `Ord` trait. `==` and `!=` are defined for all primitive types except `u0`, enums without
+payloads, raw pointers and function pointers (address equality), optionals whose payload type supports `==`
+(`none == none`), and types implementing the `Eq` trait. The result is `bool`. Any optional, whatever its payload
+type, can be compared with `none`: `e == none` (`e != none`) tests whether `e` is empty; it inspects `e` in place
+and does not move it.
+Floating point comparisons follow IEEE 754 (`NaN != NaN`).
+
+For a struct or enum type or a type parameter, the operators call the functions of the
+[comparison traits](../items/traits.md#comparison-traits): `a == b` is `Eq::eq(&a, &b)`, `a != b` is
+`Eq::ne(&a, &b)`, `a < b` is `Ord::lt(&a, &b)`, and likewise `<=` (`le`), `>` (`gt`) and `>=` (`ge`). The operands
+are linked, not moved; an operand that is not a place is stored in a temporary.
+
+Links and owners are not compared with `==`. Compare their targets with `*a == *b`, or their identity with
+`a as #T == b as #T`.
+
+## Logical operators
+
+`a && b` and `a || b` take and produce `bool`. The right operand is evaluated only if the left operand does not
+determine the result (`false` for `&&`, `true` for `||`).
+
+## `??`
+
+`a ?? b`: `a` has type `?T`. If `a` is `some(v)`, the result is `v` and `b` is not evaluated; otherwise the result
+is `b`. `b` must have type `T` (the result has type `T`) or `?T` (the result has type `?T`), or be diverging.
+If `a` is a place of a move type and is `some`, its payload is moved out and `a` becomes `none`.
+
+```oof
+u32 port = parse_port(s) ?? 8080
+*Node n = list.head ?? return
+?u32 x = a ?? b ?? none             // a ?? (b ?? none)
+```
+
+## Ranges
+
+`a..b` denotes the integers `a, a+1, …, b-1`; `a..=b` denotes `a, …, b`. `a..b` is empty if `a >= b`, `a..=b`
+if `a > b`. Iterating `a..=b` up to the maximum value of the type does not overflow. Both bounds have the same integer type or `char`. Either bound may be omitted where the range
+is used for indexing (`a..`, `..b`, `..`); omitted bounds default to `0` and the length.
+
+Ranges are not first-class values: a range expression may appear only as the iterand of a
+[`for` loop](control-flow.md#for), as the index of an [index expression](#postfix-operators), and as a
+[pattern](match.md).
+
+## Assignment
+
+```oof
+place = value
+place op= value
+```
+
+An assignment is an expression of type `u0`. The left operand must be a mutable place (or an uninitialized
+immutable variable, see [Initialization states](../ownership/init-states.md)).
+
+`p = e` is executed in this order:
+
+1. `e` is evaluated completely to a value (a place on the right is transferred: copied or moved);
+2. the destination place `p` is evaluated: its sub-expressions (index expressions, dereferenced links, calls inside
+   it) are evaluated from left to right;
+3. if `p` is live, its old value is destroyed;
+4. the new value is stored into `p`.
+
+`p op= e`, for a binary operator `op`, is executed in this order:
+
+1. `e` is evaluated completely;
+2. the destination place `p` is evaluated once;
+3. in a single access to `p`, the current value of `p` is read, `p op e` is computed and the result is written
+   back. If the computation panics (overflow, division by zero), `p` is unchanged.
+
+The types are those of `p = p op e`, except that `p` is evaluated only once and the right operand is converted to
+the type of `p` (for shifts, `e` may be any integer type).
+
+Evaluating the right-hand side first means that a call on the right-hand side cannot invalidate a destination that
+was already computed, and that its effects are visible in the read-modify-write:
+
+```oof
+u32 change(&mut Counter c) { c.value = 10; 2 }
+
+mut p := Counter(5)
+p.value += change(&mut p)     // change runs first: p.value = 10 + 2 = 12
+
+v[i] = make(&mut v)           // make runs before v[i] is located; it may resize v
+```
+
+## `typeof` and `sizeof`
+
+- `sizeof(T)` is a constant expression of type `usize`: the size of a value of type `T` in bytes, including padding.
+  `sizeof(u0)` is `0`.
+- `typeof(e)` yields the name of the static type of `e` as a string literal (type `&[char]`), for example `"u32"`,
+  `"&mut [u8]"` or `"std.io::File"`. `e` is not evaluated.
+
+```oof
+usize n = sizeof(u64)             // 8
+&[char] t = typeof(1u8 + 2)       // "u8"
+```
