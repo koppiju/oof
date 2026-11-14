@@ -1,3 +1,195 @@
 # Enums
 
-> **Status:** this chapter has not been written yet.
+An enum is a nominal type whose values are one of a fixed set of named *variants*.
+
+```text
+enum_decl     = "enum" identifier [ generic_params ]
+                "{" variant { "," variant } [ "," ] "}" ;
+variant       = identifier [ "=" const_expr ]                       // unit variant
+              | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
+              | identifier "{" field { "," field } [ "," ] "}" ;     // record variant
+```
+
+An enum whose variants are all unit variants is a *C-like enum*. Enums with tuple or record variants are
+*sum types*. They are described [below](#sum-types).
+
+## C-like enums
+
+```oof
+enum Color { Red, Green, Blue }
+
+pub enum HttpStatus {
+    Ok = 200,
+    NotFound = 404,
+    Teapot = 418,
+}
+```
+
+### Rules
+
+1. An enum needs at least one variant. Variant names are unique within the enum.
+2. A variant is named through its enum: `Color::Red`. The variant has the enum's type and visibility.
+3. Each variant has an integer *discriminant*. A variant with `= c` has the value of the constant expression `c`
+   (see [Global variables](globals.md#constant-expressions)), which must be an integer. Any other variant has the
+   discriminant of the previous variant plus one, and the first variant defaults to `0`. Two variants with the same
+   discriminant are a compile error.
+4. A C-like enum is represented as the first type of `u8`, `u16`, `u32`, `u64` that can hold all discriminants.
+   If a discriminant is negative, it is the first type of `i8`, `i16`, `i32`, `i64` that can hold them all.
+5. C-like enums are copy types. They cannot have a destructor.
+6. Values of the same enum type can be compared with `==` and `!=`. Other operators are not defined.
+7. `e as I` converts to any integer type `I` and yields the discriminant (truncated or extended like an integer
+   conversion). There is no conversion from integers to enums. A function that maps integers to variants with
+   `match` can be written instead.
+
+```oof
+c := Color::Green
+n := c as u8                    // 1
+s := HttpStatus::Teapot as u16
+d := 2 as Color                 // error: no conversion from integer to `Color`
+```
+
+Enums are inspected with [`match`](../expr/match.md), which must cover every variant or contain a wildcard arm:
+
+```oof
+&[char] name(Color c) {
+    match c {
+        Color::Red   => "red",
+        Color::Green => "green",
+        Color::Blue  => "blue",
+    }
+}
+```
+
+Enums can have inherent impls and implement traits like structs (see [Traits](traits.md)).
+
+## Sum types
+
+A variant can carry a *payload*. A tuple variant has unnamed fields, which are accessed by position in patterns.
+A record variant has named fields:
+
+```oof
+enum Shape {
+    Circle(f32),
+    Rect { f32 w, f32 h },
+    Empty,
+}
+```
+
+### Rules
+
+1. Field names are unique within a record variant. Payload types must not be `u0`. An enum must not contain itself
+   inline (as for [structs](structs.md#rules)): `enum List { Cons(u32, ?*List), Nil }` is valid,
+   `enum Bad { A(Bad) }` is not.
+2. Discriminants (`= c`) are allowed only on C-like enums. The representation of a sum type (a tag plus storage
+   for the largest payload) is unspecified, and a sum type cannot be converted with `as`.
+3. Record-variant fields have the visibility of the enum. `pub` on them is not allowed.
+4. A sum type is a copy type if every payload type is a copy type and the enum has no destructor. Otherwise it is a
+   move type. (Unlike for structs and classes, there is no separate keyword: whether an enum is copied or moved
+   follows from its payloads.)
+5. A sum type can have a destructor (`u0 drop(Self self)` in an inherent impl), like a class. Destroying a value
+   runs the destructor, then destroys the payload of the variant the value holds (and only that one).
+6. Values of a sum type cannot be compared with `==`; they are inspected with `match`.
+
+### Construction
+
+Tuple variants are constructed like a function call. Record variants are constructed like a struct
+constructor, with positional or named arguments:
+
+```oof
+a := Shape::Circle(1.5)
+b := Shape::Rect(w: 2.0, h: 3.0)
+c := Shape::Rect(2.0, 3.0)               // fields in declaration order
+d := Shape::Empty
+```
+
+Variant constructors are public whenever the enum is. Unlike struct constructors, they do not need `@pub_init`.
+Values of an enum whose variants must be protected should be wrapped in a struct or class with private fields.
+
+### Inspection
+
+The payload is accessed only through [pattern matching](../expr/match.md). A variant pattern lists one
+sub-pattern per payload field, positionally, also for record variants:
+
+```oof
+f32 area(&Shape s) {
+    match *s {
+        Shape::Circle(r)        => 3.14159 * r * r,
+        Shape::Rect(w, h)       => w * h,
+        Shape::Empty            => 0.0,
+    }
+}
+```
+
+Binding a payload field copies it if its type is a copy type. If it is a move type, binding moves it out of the
+scrutinee, which is then *consumed*: it becomes moved-out as a whole, and the payload fields of the matched variant
+that no binding moves out are destroyed when the bindings are established. (An optional payload field is an
+exception: binding it takes its value and leaves `none`, like any optional place, and the enum stays intact.)
+Through a link, move-type payloads cannot be moved: an owner payload is bound as a link to its target, and other
+move-type payloads cannot be bound. The full rules are in [Pattern matching](../expr/match.md#bindings).
+
+```oof
+class Res { i32 id }
+enum Item { Pair(Res, Res), Boxed(*Res), Nothing }
+
+i32 first(Item it) {
+    match it {
+        Item::Pair(a, _) => a.id,       // `it` is consumed; the second `Res` is destroyed when `a` is bound
+        Item::Boxed(b) => b.id,         // `b` owns the object now
+        Item::Nothing => 0,
+    }
+}
+
+i32 peek(&Item it) {
+    match *it {
+        Item::Boxed(b) => b.id,         // `b: &Res`, nothing is moved
+        Item::Pair(a, _) => 0,          // error: `a` would move a `Res` out through the link
+        Item::Nothing => 0,
+    }
+}
+```
+
+Variant patterns nest. A variant pattern matching an owner (or a link) to an enum matches the enum it points to, so
+recursive types can be matched several levels deep:
+
+```oof
+enum Expr { Num(i64), Add(*Expr, *Expr), Neg(*Expr) }
+
+i64 eval(&Expr e) {
+    match *e {
+        Expr::Num(n) => n,
+        Expr::Add(Expr::Num(0), b) => eval(b),     // the first operand is the number 0
+        Expr::Add(a, b) => eval(a) + eval(b),      // `a`, `b: &Expr`
+        Expr::Neg(a) => -eval(a),
+    }
+}
+```
+
+Moving a payload out of an enum that is itself nested in a payload (behind an owner, as `Expr::Num(..)` in
+`Expr::Add(Expr::Num(..), _)` matched by value) is an error: the nested enum would be left moved-out inside a value
+whose state the compiler does not track. Bind the outer payload first and match it on its own.
+
+A link must never point into the payload of an enum stored inline, because assigning another variant to the enum
+would overwrite the payload (D33, see [Address stability](../hbc/address-stability.md)). Patterns therefore never
+bind links to payload fields, and `&` cannot be applied to a payload: payloads are not places of the language, they
+are reached only by patterns. To link to a payload, store it behind an owner (`Circle(*Disk)`) and link to the owner's target. See
+[Links and views](../hbc/links-views.md).
+
+```oof
+mut s := Shape::Circle(1.0)
+match s {
+    Shape::Circle(r) => { &f32 l = &r },    // ok: r is a local copy
+    _ => {},
+}
+```
+
+### Implementation notes
+
+- A sum type is represented as a tag (the variant index, in the smallest unsigned integer type that holds it) and
+  a union of the payloads; the representation is not part of the language.
+- Links stored in payloads are counted like other stored links. Copying a value of a copy sum type retains the
+  links of the variant it holds (the compiler cannot name them statically, so the retain covers the whole value and
+  the generated code inspects the tag).
+- Owners stored in payloads have ownership parents like owners stored in fields; the
+  [ownership checks](../hbc/ownership-forest.md) treat a sum type by the payload types of all its variants.
+- Consuming an enum that is the target of an owner (`match *e` moving a payload out) currently leaks the
+  allocation of the target (the payload itself is moved or destroyed correctly).
