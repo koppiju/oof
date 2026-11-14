@@ -1,17 +1,17 @@
 // Doubly linked list: owning `next`, linking `prev`.
 use std.io;
 
-class Node {
+class Node(
     i32 value,
     ?*Node next,
     ?&mut Node prev,
-}
+)
 
-class List {
+class List(
     ?*Node head,
     ?&mut Node tail,
     usize len,
-}
+)
 
 impl List {
     List empty() { return List(none, none, 0); }

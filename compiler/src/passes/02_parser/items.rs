@@ -227,7 +227,8 @@ impl Parser {
     // Type declarations
     // --------------------------------------------------------------------------------------------
 
-    /// `struct S [generics] { [field {, field} [,]] }`, or the same with `class`
+    /// `struct S [generics] ( [field {, field} [,]] )`, or the same with `class` (D68: the field list is written like
+    /// the parameter list of the field-wise constructor `S(..)`)
     fn struct_item(&mut self, kind: StructKind) -> PResult<StructItem> {
         self.bump();
         let name = self.expect_ident()?;
@@ -236,15 +237,20 @@ impl Parser {
         Ok(StructItem { kind, name, generics, fields })
     }
 
-    /// `{ [ [pub] T name {, ...} [,] ] }`
+    /// `( [ [pub] T name {, ...} [,] ] )`
     fn field_defs(&mut self) -> PResult<Vec<FieldDef>> {
+        if self.at(Punct::LBrace) {
+            let span = self.span();
+            self.error("the fields of a struct or class are written in parentheses: `struct Point(u32 x, u32 y)`", span);
+            return Err(Fatal);
+        }
         self.delimited(false, |p| p.field_defs_inner())
     }
 
     fn field_defs_inner(&mut self) -> PResult<Vec<FieldDef>> {
-        self.expect(Punct::LBrace)?;
+        self.expect(Punct::LParen)?;
         let mut fields = Vec::new();
-        while !self.at(Punct::RBrace) {
+        while !self.at(Punct::RParen) {
             self.no_attrs("fields")?;
             let lo = self.span().lo;
             let is_pub = self.eat_kw(Keyword::Pub);
@@ -255,7 +261,7 @@ impl Parser {
                 break;
             }
         }
-        self.expect(Punct::RBrace)?;
+        self.expect(Punct::RParen)?;
         Ok(fields)
     }
 
@@ -277,9 +283,11 @@ impl Parser {
             let kind = if self.eat(Punct::Eq) {
                 VariantKind::Unit { discriminant: Some(Box::new(self.expr()?)) }
             } else if self.at(Punct::LParen) {
-                VariantKind::Tuple(self.type_list(Punct::LParen, Punct::RParen)?)
+                self.variant_payload()?
             } else if self.at(Punct::LBrace) {
-                VariantKind::Record(self.field_defs()?)
+                let span = self.span();
+                self.error("the fields of a record variant are written in parentheses: `Rect(f32 w, f32 h)`", span);
+                return Err(Fatal);
             } else {
                 VariantKind::Unit { discriminant: None }
             };
@@ -290,6 +298,44 @@ impl Parser {
         }
         self.expect(Punct::RBrace)?;
         Ok(EnumItem { name, generics, variants })
+    }
+
+    /// `( T {, T} [,] )` (a tuple variant) or `( T name {, T name} [,] )` (a record variant, D68): either every
+    /// payload type is followed by a field name or none is.
+    fn variant_payload(&mut self) -> PResult<VariantKind> {
+        self.delimited(false, |p| p.variant_payload_inner())
+    }
+
+    fn variant_payload_inner(&mut self) -> PResult<VariantKind> {
+        let lo = self.span().lo;
+        self.expect(Punct::LParen)?;
+        let mut types = Vec::new();
+        let mut fields = Vec::new();
+        while !self.at(Punct::RParen) {
+            let field_lo = self.span().lo;
+            // `pub` is parsed so that the type checker can explain that variant fields have the enum's visibility
+            let is_pub = self.eat_kw(Keyword::Pub);
+            let ty = self.ty()?;
+            if is_pub || self.at_ident() {
+                let name = self.expect_ident()?;
+                fields.push(FieldDef { id: DUMMY_ID, is_pub, ty, name, span: self.span_from(field_lo) });
+            } else {
+                types.push(ty);
+            }
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RParen)?;
+        match (types.is_empty(), fields.is_empty()) {
+            (_, true) => Ok(VariantKind::Tuple(types)),
+            (true, false) => Ok(VariantKind::Record(fields)),
+            (false, false) => {
+                let span = self.span_from(lo);
+                self.error("either all payload fields of a variant have names or none has", span);
+                Err(Fatal)
+            }
+        }
     }
 
     /// `errset E { A, B }` or `errset S = E1 | E2;`

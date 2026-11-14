@@ -1,10 +1,10 @@
 // Binary search tree with parent links; rotations re-link ownership through links.
-class Tree {
+class Tree(
     i32 key,
     ?*Tree left,
     ?*Tree right,
     ?&mut Tree parent,     // stored link to the ownership parent
-}
+)
 
 // Insert: ownership installs into fields reached via links → O checks unless discharged.
 u0 insert(&mut ?*Tree root, i32 key) {

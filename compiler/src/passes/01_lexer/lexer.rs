@@ -65,10 +65,8 @@ pub enum Keyword {
     Trait,
     True,
     Typeof,
-    Unpack,
     Unsafe,
     Use,
-    Var,
     While,
 }
 
@@ -113,10 +111,8 @@ impl Keyword {
             "trait" => Trait,
             "true" => True,
             "typeof" => Typeof,
-            "unpack" => Unpack,
             "unsafe" => Unsafe,
             "use" => Use,
-            "var" => Var,
             "while" => While,
             _ => return Option::None,
         })
@@ -240,8 +236,6 @@ const PUNCTUATION: &[(&str, Punct)] = &[
 pub enum TokenKind {
     Ident(String),
     Keyword(Keyword),
-    /// `'name`
-    Label(String),
     Int {
         value: u64,
         suffix: Option<IntSuffix>,
@@ -334,7 +328,7 @@ impl<'a> Lexer<'a> {
             } else if c.is_ascii_digit() {
                 self.number();
             } else if c == b'\'' {
-                self.char_or_label();
+                self.char_literal();
             } else if c == b'"' {
                 self.string();
             } else if let Some((text, punct)) = PUNCTUATION
@@ -575,20 +569,20 @@ impl<'a> Lexer<'a> {
         Some(Ok(vec![escaped]))
     }
 
-    fn char_or_label(&mut self) {
+    fn char_literal(&mut self) {
         let lo = self.pos;
-        // a label is `'` followed by an identifier that is not closed by another `'`
+        // `'` followed by an identifier that is not closed after one character
         if self.peek(1).is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') && self.peek(2) != Some(b'\'') {
             self.pos += 1;
-            let name = self.ident_text().to_string();
+            self.ident_text();
             if self.peek(0) == Some(b'\'') {
-                // `'abc'`: a character literal with several characters, not a label
                 self.pos += 1;
                 self.error("a character literal must denote a single byte", lo, self.pos);
-                self.push(TokenKind::Error, lo);
             } else {
-                self.push(TokenKind::Label(name), lo);
+                // `'outer`: loop labels are not part of oof (D66)
+                self.error("oof has no loop labels; `break` and `continue` apply to the innermost loop", lo, self.pos);
             }
+            self.push(TokenKind::Error, lo);
             return;
         }
 
@@ -691,7 +685,7 @@ mod tests {
             kinds("mut var x_1 Self self"),
             vec![
                 TokenKind::Keyword(Keyword::Mut),
-                TokenKind::Keyword(Keyword::Var),
+                TokenKind::Ident("var".into()),
                 TokenKind::Ident("x_1".into()),
                 TokenKind::Keyword(Keyword::SelfType),
                 TokenKind::Ident("self".into()),
@@ -771,18 +765,16 @@ mod tests {
     }
 
     #[test]
-    fn char_literals_and_labels() {
+    fn char_literals() {
         assert_eq!(
-            kinds(r"'a' '\n' '\x41' '\'' 'outer"),
-            vec![
-                TokenKind::Char(b'a'),
-                TokenKind::Char(b'\n'),
-                TokenKind::Char(0x41),
-                TokenKind::Char(b'\''),
-                TokenKind::Label("outer".into()),
-            ]
+            kinds(r"'a' '\n' '\x41' '\''"),
+            vec![TokenKind::Char(b'a'), TokenKind::Char(b'\n'), TokenKind::Char(0x41), TokenKind::Char(b'\'')]
         );
         assert_eq!(errors("'ab'").len(), 1);
+        assert_eq!(
+            errors("'outer: loop {}"),
+            vec!["oof has no loop labels; `break` and `continue` apply to the innermost loop".to_string()]
+        );
         assert_eq!(errors(r"'\q'"), vec!["unknown escape sequence".to_string()]);
     }
 

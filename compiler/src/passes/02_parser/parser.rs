@@ -487,7 +487,6 @@ pub(super) fn describe(kind: &TokenKind) -> String {
     match kind {
         TokenKind::Ident(name) => format!("identifier `{}`", name),
         TokenKind::Keyword(k) => format!("keyword `{}`", keyword_str(*k)),
-        TokenKind::Label(name) => format!("label `'{}`", name),
         TokenKind::Int { .. } => "integer literal".to_string(),
         TokenKind::Float { .. } => "floating point literal".to_string(),
         TokenKind::Char(_) => "character literal".to_string(),

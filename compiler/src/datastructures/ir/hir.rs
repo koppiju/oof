@@ -253,9 +253,9 @@ pub enum ExprKind {
     Unwrap(ExprId),
 
     If { cond: Cond, then: ExprId, else_: Option<ExprId> },
-    Loop { label: Option<String>, body: ExprId },
-    While { label: Option<String>, cond: Cond, body: ExprId },
-    For { label: Option<String>, binding: LocalId, iter: ForIter, body: ExprId },
+    Loop { body: ExprId },
+    While { cond: Cond, body: ExprId },
+    For { binding: LocalId, iter: ForIter, body: ExprId },
     Match { scrutinee: ExprId, arms: Vec<Arm> },
     With { binding: LocalId, mutable: bool, place: ExprId, body: ExprId },
     /// `lock p as [mut] v, .. { body }`: all targets are locked together; each binding is a link (`&T` / `&mut T`)
@@ -272,8 +272,9 @@ pub enum ExprKind {
 
     Return(Option<ExprId>),
     /// `target` is the index of the loop counted from the innermost one (0 = innermost)
-    Break { target: u32, value: Option<ExprId> },
-    Continue { target: u32 },
+    /// leaves the innermost enclosing loop (oof has no loop labels, D66)
+    Break { value: Option<ExprId> },
+    Continue,
     /// a call of a fallible function handled at the call site (`docs/book/src/errors.md`). `call` evaluates to the
     /// call's outcome (type `Fallible { value, errset }`): a `Call` or `CallIndirect`, or the block that evaluates
     /// named arguments before it. On success, the value of the expression is `ok`: [`ExprKind::CallValue`],
@@ -309,7 +310,7 @@ impl ExprKind {
             | ExprKind::None
             | ExprKind::NewBuffer
             | ExprKind::SizeOf(_)
-            | ExprKind::Continue { .. }
+            | ExprKind::Continue
             | ExprKind::CallValue
             | ExprKind::Spawn { .. }
             | ExprKind::Error => {}
@@ -385,7 +386,7 @@ impl ExprKind {
                 e(body)
             }
             ExprKind::Return(x) => x.iter_mut().for_each(e),
-            ExprKind::Break { value, .. } => value.iter_mut().for_each(e),
+            ExprKind::Break { value } => value.iter_mut().for_each(e),
             ExprKind::Handle { call, ok, handler } => {
                 e(call);
                 e(ok);

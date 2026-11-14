@@ -451,9 +451,9 @@ pub enum ExprKind {
     Catch { expr: Box<Expr>, binding: Option<Ident>, handler: Block },
 
     If { cond: Box<Cond>, then: Block, else_: Option<Box<Expr>> },
-    While { label: Option<Ident>, cond: Box<Cond>, body: Block },
-    Loop { label: Option<Ident>, body: Block },
-    For { label: Option<Ident>, is_mut: bool, ty: Option<Type>, binding: Ident, iter: Box<Expr>, body: Block },
+    While { cond: Box<Cond>, body: Block },
+    Loop { body: Block },
+    For { is_mut: bool, ty: Option<Type>, binding: Ident, iter: Box<Expr>, body: Block },
     Match { scrutinee: Box<Expr>, arms: Vec<MatchArm> },
     /// `lock place as [mut] name {, place as [mut] name} { .. }`
     Lock { targets: Vec<LockTarget>, body: Block },
@@ -461,8 +461,8 @@ pub enum ExprKind {
     Context(Block),
 
     Return(Option<Box<Expr>>),
-    Break { label: Option<Ident>, value: Option<Box<Expr>> },
-    Continue { label: Option<Ident> },
+    Break { value: Option<Box<Expr>> },
+    Continue,
     /// `oof::E;`, `oof::E!!;`, `oof e;`
     Oof { error: OofTarget, abort: bool },
 

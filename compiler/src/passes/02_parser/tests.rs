@@ -181,13 +181,12 @@ fn sx(e: &Expr) -> String {
         ExprKind::If { cond, then, else_ } => {
             format!("(if {} {} {})", cond_sx(cond), block_sx(then), opt_sx(else_))
         }
-        ExprKind::While { label, cond, body } => {
-            format!("(while{} {} {})", label_sx(label), cond_sx(cond), block_sx(body))
+        ExprKind::While { cond, body } => {
+            format!("(while {} {})", cond_sx(cond), block_sx(body))
         }
-        ExprKind::Loop { label, body } => format!("(loop{} {})", label_sx(label), block_sx(body)),
-        ExprKind::For { label, is_mut, ty, binding, iter, body } => format!(
-            "(for{}{}{} {} {} {})",
-            label_sx(label),
+        ExprKind::Loop { body } => format!("(loop {})", block_sx(body)),
+        ExprKind::For { is_mut, ty, binding, iter, body } => format!(
+            "(for{}{} {} {} {})",
             if *is_mut { " mut" } else { "" },
             ty.as_ref().map(|t| format!(" {}", ty_str(t))).unwrap_or_default(),
             binding.name,
@@ -215,8 +214,8 @@ fn sx(e: &Expr) -> String {
         ),
         ExprKind::Context(body) => format!("(context {})", block_sx(body)),
         ExprKind::Return(e) => format!("(return {})", opt_sx(e)),
-        ExprKind::Break { label, value } => format!("(break{} {})", label_sx(label), opt_sx(value)),
-        ExprKind::Continue { label } => format!("(continue{})", label_sx(label)),
+        ExprKind::Break { value } => format!("(break {})", opt_sx(value)),
+        ExprKind::Continue => "(continue)".to_string(),
         ExprKind::Oof { error, abort } => {
             let target = match error {
                 OofTarget::Id(p) => format!("::{}", path_str(p)),
@@ -237,10 +236,6 @@ fn sx(e: &Expr) -> String {
         ExprKind::Typeof(e) => format!("(typeof {})", sx(e)),
         ExprKind::Sizeof(t) => format!("(sizeof {})", ty_str(t)),
     }
-}
-
-fn label_sx(l: &Option<Ident>) -> String {
-    l.as_ref().map(|l| format!(" '{}", l.name)).unwrap_or_default()
 }
 
 fn lit_str(lit: &Lit) -> String {
@@ -531,11 +526,8 @@ fn jump_expressions() {
     assert_eq!(e("return"), "(return _)");
     assert_eq!(e("return a + b"), "(return (+ a b))");
     assert_eq!(e("break"), "(break _)");
-    assert_eq!(e("break 'outer"), "(break 'outer _)");
-    assert_eq!(e("break 'l x + 1"), "(break 'l (+ x 1))");
     assert_eq!(e("break x"), "(break x)");
     assert_eq!(e("continue"), "(continue)");
-    assert_eq!(e("continue 'outer"), "(continue 'outer)");
     assert_eq!(e("opt ?? return 0"), "(?? opt (return 0))");
     assert_eq!(e("list.head ?? return"), "(?? (. list head) (return _))");
 }
@@ -583,10 +575,6 @@ fn loops() {
     assert_eq!(e("for u32 x in xs { }"), "(for u32 x xs {})");
     assert_eq!(e("for &mut *Node n in &mut nodes { }"), "(for &mut *Node n (&mut nodes) {})");
     assert_eq!(e("for mut Point p in ps { }"), "(for mut Point p ps {})");
-    assert_eq!(e("'outer: for i in xs { }"), "(for 'outer i xs {})");
-    assert_eq!(e("'w: while c { }"), "(while 'w c {})");
-    assert_eq!(e("'l: loop { break 'l; }"), "(loop 'l {(break 'l _)})");
-    assert!(!expr_errors("'l: if c {}").is_empty());
 }
 
 #[test]
@@ -766,13 +754,9 @@ fn walrus_unpacking() {
 }
 
 #[test]
-fn removed_declaration_forms_are_reported() {
-    let errs = module_errors("u0 f() { var x = 1; u32 y = 2; }");
-    assert_eq!(errs, vec![("`var` declarations are not supported; write `name := value;`".into(), "var".into())]);
-    let errs = module_errors("u0 f() { mut var x = 1; }");
-    assert_eq!(errs[0].1, "var");
-    let errs = module_errors("u0 f() { unpack a, b = p; }");
-    assert_eq!(errs, vec![("`unpack` is not supported; write `a, b := value;`".into(), "unpack".into())]);
+fn declarations_need_walrus_or_type() {
+    // `var` and `unpack` are ordinary identifiers: `:=` covers both
+    assert_eq!(body("var := 1; unpack := var;"), "{(local None := var 1); (local None := unpack var)}");
     let errs = module_errors("u0 f() { a, b = p; }");
     assert_eq!(errs, vec![("expected `:=`, found `=`".into(), "=".into())]);
 }
@@ -804,7 +788,6 @@ fn block_tails_and_block_like_statements() {
     assert_eq!(body("{ u32 t = f(); t * t }"), "{tail {(local None u32 t (call f)); tail (* t t)}}");
     assert_eq!(body("while c {} for i in xs {} 3"), "{(while c {}) nosemi; (for i xs {}) nosemi; tail 3}");
     assert_eq!(body("unsafe { f(); } g();"), "{(unsafe {(call f)}) nosemi; (call g)}");
-    assert_eq!(body("'a: loop {} x"), "{(loop 'a {}) nosemi; tail x}");
     assert_eq!(body("lock b as v {} x"), "{(lock b as v {}) nosemi; tail x}");
     assert_eq!(body("context { } x"), "{(context {}) nosemi; tail x}");
     assert_eq!(body(""), "{}");
@@ -876,7 +859,7 @@ fn functions() {
 
 #[test]
 fn structs_and_fields() {
-    let item = only_item("@pub_init pub struct Rgb { pub u8 r, pub u8 g, u8 b, }");
+    let item = only_item("@pub_init pub struct Rgb(pub u8 r, pub u8 g, u8 b,)");
     assert!(item.is_pub);
     assert_eq!(item.attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(), vec!["pub_init"]);
     let ItemKind::Struct(s) = item.kind else { panic!() };
@@ -886,23 +869,23 @@ fn structs_and_fields() {
     assert!(s.fields[0].is_pub && !s.fields[2].is_pub);
     assert_eq!(s.fields[2].name.name, "b");
 
-    let ItemKind::Struct(s) = only_item("struct Marker {}").kind else { panic!() };
+    let ItemKind::Struct(s) = only_item("struct Marker()").kind else { panic!() };
     assert!(s.fields.is_empty());
-    let ItemKind::Struct(s) = only_item("struct Pair[A, B] { A first, B second }").kind else { panic!() };
+    let ItemKind::Struct(s) = only_item("struct Pair[A, B](A first, B second)").kind else { panic!() };
     assert_eq!(s.generics.iter().map(|g| g.name.name.as_str()).collect::<Vec<_>>(), vec!["A", "B"]);
     assert_eq!(ty_str(&s.fields[0].ty), "A");
 
-    let ItemKind::Struct(s) = only_item("struct Counter { smu i32 hits, pub smu &Node n }").kind else { panic!() };
+    let ItemKind::Struct(s) = only_item("struct Counter(smu i32 hits, pub smu &Node n)").kind else { panic!() };
     let tys: Vec<_> = s.fields.iter().map(|f| ty_str(&f.ty)).collect();
     assert_eq!(tys, vec!["smu i32", "smu &Node"]);
 
-    let errs = module_errors("struct S { @pub_init u32 x }");
+    let errs = module_errors("struct S(@pub_init u32 x)");
     assert_eq!(errs, vec![("attributes are not allowed on fields".into(), "@pub_init".into())]);
 }
 
 #[test]
 fn classes() {
-    let item = only_item("@impl(Clone, Fmt) pub class List[T] { [T] items, pub u32 len }");
+    let item = only_item("@impl(Clone, Fmt) pub class List[T]([T] items, pub u32 len)");
     assert!(item.is_pub);
     assert_eq!(item.attrs[0].name.name, "impl");
     assert_eq!(item.attrs[0].args.iter().map(sx).collect::<Vec<_>>(), vec!["Clone", "Fmt"]);
@@ -917,7 +900,7 @@ fn classes() {
 
 #[test]
 fn enums() {
-    let ItemKind::Enum(en) = only_item("pub enum H { Ok = 200, NotFound, Circle(f32, ?*H), Rect { f32 w, f32 h }, }").kind else {
+    let ItemKind::Enum(en) = only_item("pub enum H { Ok = 200, NotFound, Circle(f32, ?*H), Rect(f32 w, f32 h), }").kind else {
         panic!()
     };
     assert_eq!(en.variants.len(), 4);
@@ -1083,14 +1066,14 @@ fn attributes() {
 #[test]
 fn item_errors_and_recovery() {
     // errors in several items: each is reported and the remaining items are parsed
-    let src = "u32 f(u32 a { a }\nstruct S { u32 }\nstatic u32 X = ;\nu32 g() { 1 }\nenum E { A }";
+    let src = "u32 f(u32 a { a }\nstruct S(u32)\nstatic u32 X = ;\nu32 g() { 1 }\nenum E { A }";
     let (module, errors) = parse_module(src);
     let msgs: Vec<_> = errors.iter().map(|e| (e.msg.as_str(), &src[e.span.lo..e.span.hi])).collect();
     assert_eq!(
         msgs,
         vec![
             ("expected `)`, found `{`", "{"),
-            ("expected identifier, found `}`", "}"),
+            ("expected identifier, found `)`", ")"),
             ("expected expression, found `;`", ";"),
         ]
     );
@@ -1298,7 +1281,7 @@ fn deeply_nested_input_is_rejected_without_overflow() {
 
 #[test]
 fn program_without_semicolons() {
-    let src = "struct Point { i32 x, i32 y }
+    let src = "struct Point(i32 x, i32 y)
 i32 main() {
     p := Point(23, 54)
     x, y := p

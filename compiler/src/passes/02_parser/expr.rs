@@ -155,7 +155,6 @@ impl Parser {
         use Keyword::*;
         match self.peek() {
             TokenKind::Ident(_)
-            | TokenKind::Label(_)
             | TokenKind::Int { .. }
             | TokenKind::Float { .. }
             | TokenKind::Char(_)
@@ -478,14 +477,12 @@ impl Parser {
             }
             TokenKind::Keyword(Keyword::Break) => {
                 self.bump();
-                let label = self.opt_label();
                 let value = if self.at_operand_start() { Some(Box::new(self.expr()?)) } else { None };
-                Ok(mk(ExprKind::Break { label, value }, self.span_from(lo)))
+                Ok(mk(ExprKind::Break { value }, self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Continue) => {
                 self.bump();
-                let label = self.opt_label();
-                Ok(mk(ExprKind::Continue { label }, self.span_from(lo)))
+                Ok(mk(ExprKind::Continue, self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Oof) => self.oof(),
             _ if self.at_block_like_start() => self.block_like(),
@@ -501,16 +498,6 @@ impl Parser {
             p.expect(Punct::RParen)?;
             Ok(inner)
         })
-    }
-
-    fn opt_label(&mut self) -> Option<Ident> {
-        if let TokenKind::Label(name) = self.peek() {
-            let name = name.clone();
-            let span = self.bump();
-            Some(Ident { name, span })
-        } else {
-            None
-        }
     }
 
     /// `[]`, `[a, b, c]`, `[e; n]`
@@ -572,10 +559,10 @@ impl Parser {
     // --------------------------------------------------------------------------------------------
 
     /// True if the current token starts a block-like expression (`{`, `if`, `while`, `loop`, `for`, `match`, `with`,
-    /// `unsafe {`, or a loop label).
+    /// `unsafe {`).
     pub(super) fn at_block_like_start(&self) -> bool {
         match self.peek() {
-            TokenKind::Punct(Punct::LBrace) | TokenKind::Label(_) => true,
+            TokenKind::Punct(Punct::LBrace) => true,
             TokenKind::Keyword(Keyword::If | Keyword::While | Keyword::Loop | Keyword::For | Keyword::Match)
             | TokenKind::Keyword(Keyword::Lock) => true,
             // `context::cancelled()` is a path
@@ -588,17 +575,6 @@ impl Parser {
     /// A block-like expression, without any postfix or binary operators after it.
     pub(super) fn block_like(&mut self) -> PResult<Expr> {
         let lo = self.span().lo;
-        let label = if let TokenKind::Label(name) = self.peek() {
-            let name = name.clone();
-            let span = self.bump();
-            self.expect(Punct::Colon)?;
-            if !(self.at_kw(Keyword::Loop) || self.at_kw(Keyword::While) || self.at_kw(Keyword::For)) {
-                return Err(self.unexpected("`loop`, `while` or `for` after a label"));
-            }
-            Some(Ident { name, span })
-        } else {
-            None
-        };
         let kind = match self.peek() {
             TokenKind::Punct(Punct::LBrace) => ExprKind::Block(self.block()?),
             TokenKind::Keyword(Keyword::Unsafe) => {
@@ -610,15 +586,15 @@ impl Parser {
             TokenKind::Keyword(Keyword::If) => return self.if_expr(),
             TokenKind::Keyword(Keyword::Loop) => {
                 self.bump();
-                ExprKind::Loop { label, body: self.block()? }
+                ExprKind::Loop { body: self.block()? }
             }
             TokenKind::Keyword(Keyword::While) => {
                 self.bump();
                 let cond = self.cond()?;
                 let body = self.block()?;
-                ExprKind::While { label, cond: Box::new(cond), body }
+                ExprKind::While { cond: Box::new(cond), body }
             }
-            TokenKind::Keyword(Keyword::For) => self.for_expr(label)?,
+            TokenKind::Keyword(Keyword::For) => self.for_expr()?,
             TokenKind::Keyword(Keyword::Match) => self.match_expr()?,
             TokenKind::Keyword(Keyword::Lock) => self.lock_expr()?,
             TokenKind::Keyword(Keyword::Context) => {
@@ -669,7 +645,7 @@ impl Parser {
     }
 
     /// `for [mut] [T] x in e { }`
-    fn for_expr(&mut self, label: Option<Ident>) -> PResult<ExprKind> {
+    fn for_expr(&mut self) -> PResult<ExprKind> {
         self.expect_kw(Keyword::For)?;
         let is_mut = self.eat_kw(Keyword::Mut);
         let ty = if self.at_ident() && self.nth_is_kw(1, Keyword::In) { None } else { Some(self.ty()?) };
@@ -677,7 +653,7 @@ impl Parser {
         self.expect_kw(Keyword::In)?;
         let iter = self.expr()?;
         let body = self.block()?;
-        Ok(ExprKind::For { label, is_mut, ty, binding, iter: Box::new(iter), body })
+        Ok(ExprKind::For { is_mut, ty, binding, iter: Box::new(iter), body })
     }
 
     /// `match e { arms }`

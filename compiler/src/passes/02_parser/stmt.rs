@@ -45,16 +45,6 @@ impl Parser {
         let lo = self.span().lo;
         let stmt = |p: &Parser, kind| Stmt { id: DUMMY_ID, kind, span: p.span_from(lo) };
 
-        if self.at_kw(Keyword::Var) {
-            let span = self.span();
-            self.error("`var` declarations are not supported; write `name := value;`", span);
-            return Err(Fatal);
-        }
-        if self.at_kw(Keyword::Unpack) {
-            let span = self.span();
-            self.error("`unpack` is not supported; write `a, b := value;`", span);
-            return Err(Fatal);
-        }
         if self.at_unpack() {
             let kind = self.unpack()?;
             return Ok(Element::Stmt(stmt(self, kind)));
@@ -143,11 +133,6 @@ impl Parser {
             let init = self.expr()?;
             self.end_stmt()?;
             return Ok(StmtKind::Local { modifier, ty: None, name, init: Some(init) });
-        }
-        if self.at_kw(Keyword::Var) {
-            let span = self.span();
-            self.error("`var` declarations are not supported; write `name := value;`", span);
-            return Err(Fatal);
         }
         let ty = self.ty()?;
         let name = self.expect_ident()?;

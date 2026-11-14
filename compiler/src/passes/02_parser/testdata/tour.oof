@@ -12,20 +12,20 @@ pub extend std.io::{ Path, File as Log };
 extend u64 as Meters;
 extend .geo::{ @explicit Color as Hue };
 
-struct Vec2 { f32 x, f32 y }
+struct Vec2(f32 x, f32 y)
 
 @pub_init
-pub struct Rgb { pub u8 r, pub u8 g, pub u8 b, }
+pub struct Rgb(pub u8 r, pub u8 g, pub u8 b,)
 
-struct Marker {}
-struct Pair[A, B] { A first, B second }
-class Node { u32 v, ?*Node next }
+struct Marker()
+struct Pair[A, B](A first, B second)
+class Node(u32 v, ?*Node next)
 @impl(Clone)
-pub class Buf[T] { [T] items, }
+pub class Buf[T]([T] items,)
 
 enum Color { Red, Green, Blue }
 pub enum HttpStatus { Ok = 200, NotFound = 404, Teapot = 418, }
-enum Shape { Circle(f32), Rect { f32 w, f32 h }, Empty }
+enum Shape { Circle(f32), Rect(f32 w, f32 h), Empty }
 enum List[T] { Cons(T, ?*List[T]), Nil }
 
 errset IoErr { NOT_FOUND, DENIED, BROKEN_PIPE }
@@ -147,10 +147,10 @@ u0 statements(mut u32 n, &mut [u32] v) {
         u32 x = next();
         if x % 2 == 0 { break x; }
     };
-    'outer: for i in 0..n {
+    for i in 0..n {
         for j in 0..m {
-            if grid[i][j] == target { break 'outer; }
-            if grid[i][j] == 0 { continue 'outer; }
+            if grid[i][j] == target { break; }
+            if grid[i][j] == 0 { continue; }
         }
     }
     for x in &a { total += *x; }
