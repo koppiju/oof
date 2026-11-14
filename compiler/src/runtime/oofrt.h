@@ -1,0 +1,422 @@
+/* oofrt — runtime support for programs compiled by oofc.
+ *
+ * Every heap allocation made by `new` starts with a header that holds the metadata used by
+ * hybrid borrow checking. The compiler decides per allocation site which header fields are
+ * used; the layout is the same for all allocations so that a link can find the header of its
+ * root without knowing the allocation site.
+ *
+ * Runtime checks call oofrt_fail with the stable instrumentation id of the check (e.g. "L0003"
+ * in function "list::remove"), which also appears in the instrumentation report.
+ */
+#ifndef OOFRT_H
+#define OOFRT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* --------------------------------------------------------------------------------------------- */
+/* headers                                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+
+typedef struct oofrt_header {
+    /* number of counted links into this root */
+    uint64_t links;
+    /* view state, two 32-bit halves (see OOFRT_LOCK_VIEWS / OOFRT_THREAD_VIEWS below) */
+    int64_t views;
+    /* ownership forest, in the representation chosen at compile time (`--ownership-repr`, book:
+     * `hbc/ownership-forest.md`, "Representations"): the ownership parent (header of the owning root) or the
+     * ownership root (header of the root of the object's ownership tree); NULL for ownership roots in both */
+    union {
+        struct oofrt_header *parent;
+        struct oofrt_header *root;
+    };
+    /* availability bits of fields that may be moved out through links (1 = moved out) */
+    uint64_t moved;
+} oofrt_header;
+
+/* The view state of a root (`views`, book: `hbc/links-views.md` and `concurrency.md`) has two halves:
+ *
+ * - low half, *lock views*: held views of `lock` blocks on ordinary storage, 0 = none, n > 0 = n shared views,
+ *   OOFRT_EXCLUSIVE = one exclusive view. A conflict with a lock view is a bug of the thread holding it.
+ * - high half, *thread views*: on ordinary storage, the views contexts hold on the roots they use by link for as long
+ *   as they run: 0 = none, n > 0 = n shared views, -id = an exclusive view of the thread with id `id` (accesses from
+ *   that thread pass). On shared-mutable (`smu`) storage, the reader-writer lock: OOFRT_SMU is always set, then
+ *   either OOFRT_SMU_WRITER plus the id of the writing thread, or the number of readers.
+ *
+ * Roots that several threads may access (decided statically, see `docs/book/src/concurrency.md`, "Atomic
+ * bookkeeping") are updated with atomic operations; the `atomic` parameters below select them. */
+#define OOFRT_EXCLUSIVE (-1)
+#define OOFRT_SMU ((int32_t)1 << 30)
+#define OOFRT_SMU_WRITER ((int32_t)1 << 29)
+#define OOFRT_SMU_COUNT (OOFRT_SMU_WRITER - 1)
+
+static inline int32_t oofrt_lock_views(int64_t views) { return (int32_t)(uint32_t)(uint64_t)views; }
+static inline int32_t oofrt_thread_views(int64_t views) { return (int32_t)(uint32_t)((uint64_t)views >> 32); }
+static inline int64_t oofrt_views(int32_t lock_views, int32_t thread_views) {
+    return (int64_t)(((uint64_t)(uint32_t)thread_views << 32) | (uint64_t)(uint32_t)lock_views);
+}
+
+/* the id of the running thread (1 for the main thread; every context runs on a thread with a fresh id) */
+uint32_t oofrt_thread_id(void);
+
+/* The `parent` / `root` field of the header of a local variable (a *frame root*). Frames are ownership roots: an owner
+ * stored in a frame (reached through a link into it) gets no parent (and becomes a root), and the ancestor walk of `O`
+ * stops at a frame. */
+#define OOFRT_FRAME_ROOT ((oofrt_header *)1)
+
+/* initial header of a local variable that carries one */
+#define OOFRT_FRAME_HEADER ((oofrt_header){.parent = OOFRT_FRAME_ROOT})
+/* initial header of a shared-mutable local variable: unlocked */
+#define OOFRT_SMU_FRAME_HEADER ((oofrt_header){.views = (int64_t)OOFRT_SMU << 32, .parent = OOFRT_FRAME_ROOT})
+/* initial header of a shared-mutable global variable (globals are no ownership roots of any frame) */
+#define OOFRT_SMU_GLOBAL_HEADER {.views = (int64_t)OOFRT_SMU << 32}
+
+/* header of the root whose payload starts at `payload` */
+static inline oofrt_header *oofrt_header_of(void *payload) {
+    return (oofrt_header *)((char *)payload - sizeof(oofrt_header));
+}
+
+static inline void *oofrt_payload_of(oofrt_header *header) {
+    return (char *)header + sizeof(oofrt_header);
+}
+
+/* A link: the address of the target and the header of the root containing it.
+ * `root` is NULL for links into roots that carry no header (uncounted links). */
+typedef struct oofrt_link {
+    void *ptr;
+    oofrt_header *root;
+} oofrt_link;
+
+/* source location of an instrumented operation */
+typedef struct oofrt_site {
+    const char *id;       /* e.g. "L0003" */
+    const char *item;     /* e.g. "list::remove" */
+    const char *file;
+    uint32_t line;
+    uint32_t column;
+} oofrt_site;
+
+/* --------------------------------------------------------------------------------------------- */
+/* panics                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+
+_Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column);
+/* panics with an error id (`Set::ID`): "error <error>" for `oof e!!`, or "unhandled error <error> from call to <callee>"
+ * for a failed call handled by `!!` (callee not NULL) */
+_Noreturn void oofrt_panic_error(const char *error, const char *callee, const char *file, uint32_t line,
+                                 uint32_t column);
+_Noreturn void oofrt_fail(const oofrt_site *site, const char *msg);
+
+/* --------------------------------------------------------------------------------------------- */
+/* allocation                                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+
+/* allocates a root with a zeroed header; returns the payload address */
+void *oofrt_alloc(size_t size, size_t align);
+/* frees a root allocated with oofrt_alloc (no checks; checks are separate operations) */
+void oofrt_free(void *payload);
+
+/* --------------------------------------------------------------------------------------------- */
+/* hybrid borrow checking                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+
+/* l: retain / release the contribution of a link */
+static inline void oofrt_retain(oofrt_link link) {
+    if (link.root) {
+        link.root->links += 1;
+        if (link.root->links == 0) {
+            oofrt_panic("link count overflow", "<runtime>", 0, 0);
+        }
+    }
+}
+
+static inline void oofrt_release(oofrt_link link) {
+    if (link.root) {
+        link.root->links -= 1;
+    }
+}
+
+/* l on a root that several threads may access */
+static inline void oofrt_retain_atomic(oofrt_link link) {
+    if (link.root && __atomic_add_fetch(&link.root->links, 1, __ATOMIC_RELAXED) == 0) {
+        oofrt_panic("link count overflow", "<runtime>", 0, 0);
+    }
+}
+
+static inline void oofrt_release_atomic(oofrt_link link) {
+    if (link.root) {
+        __atomic_sub_fetch(&link.root->links, 1, __ATOMIC_RELAXED);
+    }
+}
+
+/* L / R: no counted link may point into the root */
+static inline void oofrt_check_unlinked(oofrt_header *root, const oofrt_site *site) {
+    if (root && root->links != 0) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
+static inline void oofrt_check_unlinked_atomic(oofrt_header *root, const oofrt_site *site) {
+    if (root && __atomic_load_n(&root->links, __ATOMIC_RELAXED) != 0) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
+static inline int64_t oofrt_load_views(oofrt_header *root, bool atomic) {
+    return atomic ? __atomic_load_n(&root->views, __ATOMIC_RELAXED) : root->views;
+}
+
+/* a: held views of `lock` blocks */
+void oofrt_enter_view(oofrt_header *root, bool exclusive, bool atomic, const oofrt_site *site);
+void oofrt_exit_view(oofrt_header *root, bool exclusive, bool atomic);
+
+/* Why an access to a root with the view state `views` by the running thread conflicts (NULL: it does not). */
+const char *oofrt_access_conflict(int64_t views, bool write);
+
+/* A: an access conflicting with a held view, a context's view, or (on smu storage) made without holding the lock */
+static inline void oofrt_check_access(oofrt_header *root, bool write, bool atomic, const oofrt_site *site) {
+    if (root) {
+        int64_t views = oofrt_load_views(root, atomic);
+        const char *why = views ? oofrt_access_conflict(views, write) : NULL;
+        if (why) {
+            oofrt_fail(site, why);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* concurrency (book: `concurrency.md`)                                                          */
+/* --------------------------------------------------------------------------------------------- */
+
+/* a shared-mutable heap object: its header starts unlocked */
+static inline void oofrt_init_smu(void *payload) {
+    oofrt_header_of(payload)->views = (int64_t)OOFRT_SMU << 32;
+}
+
+/* K: acquires the reader-writer locks of the shared-mutable roots `roots[0..n]` (exclusively where `exclusive[i]`),
+ * all together, in the order of their addresses; waits while another thread holds a conflicting lock. A root locked
+ * twice is locked once (exclusively if one of the targets is exclusive). */
+void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const oofrt_site *site);
+/* releases the locks acquired by `oofrt_lock` with the same arguments */
+void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n);
+
+/* D: the running thread is about to wait (lock, join, cancel) and must not hold a lock */
+void oofrt_check_no_locks(const oofrt_site *site);
+
+/* A context (book: `concurrency.md`, "Context blocks") runs `run(env)` on a thread of its own; `result` points to
+ * where `run` stores the context's value. `env` is allocated with `oofrt_env_alloc` and freed with the task. */
+typedef struct oofrt_task oofrt_task;
+void *oofrt_env_alloc(size_t size);
+oofrt_task *oofrt_task_new(void (*run)(void *env), void *env, void *result);
+/* a: the task holds a view on `root` (exclusive: only its thread may access the root) until it is joined */
+void oofrt_task_view(oofrt_task *task, oofrt_header *root, bool exclusive, const oofrt_site *site);
+void oofrt_task_start(oofrt_task *task);
+/* waits for the task and releases its views; the result is then at `oofrt_task_result` until `oofrt_task_free` */
+void oofrt_task_join(oofrt_task *task);
+/* requests cancellation (`context::cancelled()` returns true in the task from then on), then joins */
+void oofrt_task_cancel(oofrt_task *task);
+void *oofrt_task_result(oofrt_task *task);
+void oofrt_task_free(oofrt_task *task);
+/* `context::cancelled()`: whether the context running on this thread has been cancelled (false on the main thread) */
+bool oofrt_cancelled(void);
+
+/* T: isolation of a value used by a context (book: `concurrency.md`, "Isolation"). The generated glue reports every
+ * heap root of the value's ownership subtree (`oofrt_iso_root`) and the root of every link stored in it
+ * (`oofrt_iso_link`); `oofrt_iso_finish` then checks that no counted link from outside points into a heap root of
+ * the subtree and that no stored link points outside of it, except into shared-mutable storage, into `self` (the
+ * frame root of a value used by link, which the context's view protects) and links without root (static data). */
+typedef struct oofrt_iso {
+    oofrt_header *self;
+    oofrt_header **roots;
+    size_t nroots, cap_roots;
+    oofrt_header **links;
+    size_t nlinks, cap_links;
+} oofrt_iso;
+void oofrt_iso_root(oofrt_iso *iso, oofrt_header *root);
+void oofrt_iso_link(oofrt_iso *iso, oofrt_header *root);
+void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site);
+
+/* Element storage of growable arrays (book: `hbc/ownership-forest.md`, "Ownership parents"). The storage is a root
+ * of its own, but it is relocated when the array grows, so no object uses it as its parent: owners stored in the
+ * elements belong to the root holding the array's handle (the *holder*). The storage header itself records the
+ * holder (parent representation) or the root of the holder's tree (label representation), tagged with
+ * OOFRT_STORAGE_TAG, so that an ownership check whose destination lies in the storage (reached through a link into
+ * an element) continues at the holder. NULL (tagged): the holder is a frame or a global. */
+#define OOFRT_STORAGE_TAG ((uintptr_t)2)
+
+static inline bool oofrt_is_storage(oofrt_header *h) {
+    return ((uintptr_t)h->parent & OOFRT_STORAGE_TAG) != 0;
+}
+
+static inline oofrt_header *oofrt_tag_storage(oofrt_header *p) {
+    return (oofrt_header *)((uintptr_t)p | OOFRT_STORAGE_TAG);
+}
+
+static inline oofrt_header *oofrt_untag_storage(oofrt_header *p) {
+    return (oofrt_header *)((uintptr_t)p & ~OOFRT_STORAGE_TAG);
+}
+
+/* The ownership parent an owner stored in the root `container` gets: none for frames and globals (NULL or a frame
+ * header), the holder for element storage, the container itself otherwise. */
+static inline oofrt_header *oofrt_owning_root(oofrt_header *container) {
+    if (!container || container->parent == OOFRT_FRAME_ROOT) {
+        return NULL;
+    }
+    return oofrt_is_storage(container) ? oofrt_untag_storage(container->parent) : container;
+}
+
+/* o: ownership parent; `parent` is the header of the root containing the owner (NULL for globals and frames
+ * without a header; frame headers are mapped to NULL as well, element storage to its holder) */
+static inline void oofrt_set_parent(oofrt_header *child, oofrt_header *parent) {
+    if (child) {
+        child->parent = oofrt_owning_root(parent);
+    }
+}
+
+/* o for the element storage `storage` of an array whose handle has been stored into the root `container` */
+static inline void oofrt_set_storage_parent(oofrt_header *storage, oofrt_header *container) {
+    storage->parent = oofrt_tag_storage(oofrt_owning_root(container));
+}
+
+/* O: `owned` must not be `destination` or one of its ownership ancestors */
+void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, const oofrt_site *site);
+
+/* Root labels (`--ownership-repr=label`). Invariant: the `root` field of every object whose label some remaining `O`
+ * check may read is the header of the root of its ownership tree, or NULL if the object is a root itself. Relabelling
+ * the objects below an object is type-specific; the compiler generates that traversal (`oof_relabel_N`). */
+
+/* the root of the ownership tree containing the heap object `h` */
+static inline oofrt_header *oofrt_root_of(oofrt_header *h) {
+    return h->root ? h->root : h;
+}
+
+/* The root of the tree an owner stored in the root `container` belongs to: none for frames and globals, the
+ * holder's root for element storage. */
+static inline oofrt_header *oofrt_container_root(oofrt_header *container) {
+    if (!container || container->root == OOFRT_FRAME_ROOT) {
+        return NULL;
+    }
+    return oofrt_is_storage(container) ? oofrt_untag_storage(container->root) : oofrt_root_of(container);
+}
+
+/* o for the element storage `storage` of an array whose handle has been stored into the root `container` */
+static inline void oofrt_set_storage_root(oofrt_header *storage, oofrt_header *container) {
+    storage->root = oofrt_tag_storage(oofrt_container_root(container));
+}
+
+/* o: `child` has been stored into the root `container` (NULL or a frame: `child` becomes an ownership root). Updates
+ * the label of `child` and returns the root its descendants must be relabelled with, or NULL if the root of the moved
+ * subtree did not change (then the descendants' labels are still valid). */
+static inline oofrt_header *oofrt_set_root(oofrt_header *child, oofrt_header *container) {
+    oofrt_header *root = oofrt_container_root(container);
+    oofrt_header *target = root ? root : child;
+    if (oofrt_root_of(child) == target) {
+        return NULL;
+    }
+    child->root = root;
+    return target;
+}
+
+/* O: `owned`, an ownership root, must not be the root of `destination`'s tree (then `destination` would lie in the
+ * subtree of `owned`). Frames and roots without header cannot be owned. */
+static inline void oofrt_check_not_root(oofrt_header *owned, oofrt_header *destination, const oofrt_site *site) {
+    if (destination && (destination == owned || oofrt_container_root(destination) == owned)) {
+        oofrt_fail(site, "moving the owner here would make the object own itself");
+    }
+}
+
+/* Measurement hook, executed once per step of an ownership walk: per ancestor visited by `O` (parent representation)
+ * and per object relabelled (label representation). A no-op unless defined before this header is included (the
+ * benchmark tooling counts the steps with it). */
+#ifndef OOFRT_OWNERSHIP_STEP
+#define OOFRT_OWNERSHIP_STEP() ((void)0)
+#endif
+
+/* i / I: availability of fields moved out through links. Every root whose fields may be moved out through links
+ * carries a header (`root` is the header of the root containing the field); a link into a root without header has
+ * root NULL. Moving a field out of such a root would lose the move, so it fails (an internal error of the compiler's
+ * header decision); then no availability check can ever see a field of a root without header moved out. */
+static inline void oofrt_mark_moved(oofrt_header *root, unsigned bit, const oofrt_site *site) {
+    if (!root) {
+        oofrt_fail(site, "internal error: a field is moved out of an object without availability metadata");
+    }
+    root->moved |= (uint64_t)1 << bit;
+}
+
+/* i: the field has been assigned (NULL: a root without header, none of whose fields can have been moved out) */
+static inline void oofrt_mark_available(oofrt_header *root, unsigned bit) {
+    if (root) {
+        root->moved &= ~((uint64_t)1 << bit);
+    }
+}
+
+/* I (NULL: a root without header, see oofrt_mark_moved) */
+static inline void oofrt_check_available(oofrt_header *root, unsigned bit, const oofrt_site *site) {
+    if (root && (root->moved & ((uint64_t)1 << bit))) {
+        oofrt_fail(site, "the field has been moved out");
+    }
+}
+
+/* I in a user destructor: the receiver may have been partially moved out; `avail` holds one bit per field
+ * (1 = available), passed by the destruction that runs the destructor */
+static inline void oofrt_check_field_available(uint64_t avail, unsigned bit, const oofrt_site *site) {
+    if (!(avail & ((uint64_t)1 << bit))) {
+        oofrt_fail(site, "the field has been moved out");
+    }
+}
+
+/* B */
+static inline void oofrt_check_bounds(uint64_t index, uint64_t len, const oofrt_site *site) {
+    if (index >= len) {
+        oofrt_fail(site, "index out of bounds");
+    }
+}
+
+/* E: a growable array of linear elements (e.g. promises) is destroyed only when it is empty */
+static inline void oofrt_check_empty(uint64_t len, const oofrt_site *site) {
+    if (len != 0) {
+        oofrt_fail(site, "a growable array of linear elements is destroyed while it still holds elements");
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* growable arrays                                                                               */
+/* --------------------------------------------------------------------------------------------- */
+
+/* The handle of a `*[T]`. The element storage is a root of its own (with header). */
+typedef struct oofrt_buffer {
+    void *data; /* payload of the element root, NULL if capacity == 0 */
+    uint64_t len;
+    uint64_t cap;
+} oofrt_buffer;
+
+/* ensures capacity for one more element; checks that no link points into the old storage
+ * if it has to be relocated. `storage_owner` is the (tagged) parent or root label a new storage gets, see
+ * oofrt_storage_parent_of / oofrt_storage_root_of. */
+void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, oofrt_header *storage_owner,
+                              const oofrt_site *site);
+
+/* `storage_owner` of a buffer whose handle lies in the root `holder` (parent / label representation) */
+static inline oofrt_header *oofrt_storage_parent_of(oofrt_header *holder) {
+    return oofrt_tag_storage(oofrt_owning_root(holder));
+}
+
+static inline oofrt_header *oofrt_storage_root_of(oofrt_header *holder) {
+    return oofrt_tag_storage(oofrt_container_root(holder));
+}
+void oofrt_buffer_free(oofrt_buffer *buf);
+
+/* --------------------------------------------------------------------------------------------- */
+/* output                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+
+void oofrt_print_str(const char *bytes, size_t len);
+void oofrt_print_i64(int64_t v);
+void oofrt_print_u64(uint64_t v);
+void oofrt_print_f64(double v);
+void oofrt_print_bool(bool v);
+void oofrt_print_char(uint8_t c);
+void oofrt_print_newline(void);
+
+#endif
