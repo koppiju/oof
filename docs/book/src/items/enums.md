@@ -7,7 +7,7 @@ enum_decl     = "enum" identifier [ generic_params ]
                 "{" variant { "," variant } [ "," ] "}" ;
 variant       = identifier [ "=" const_expr ]                       // unit variant
               | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
-              | identifier "{" field { "," field } [ "," ] "}" ;     // record variant
+              | identifier "(" field { "," field } [ "," ] ")" ;     // record variant
 ```
 
 An enum whose variants are all unit variants is a *C-like enum*. Enums with tuple or record variants are
@@ -70,7 +70,7 @@ A record variant has named fields:
 ```oof
 enum Shape {
     Circle(f32),
-    Rect { f32 w, f32 h },
+    Rect(f32 w, f32 h),
     Empty,
 }
 ```
@@ -128,7 +128,7 @@ Through a link, move-type payloads cannot be moved: an owner payload is bound as
 move-type payloads cannot be bound. The full rules are in [Pattern matching](../expr/match.md#bindings).
 
 ```oof
-class Res { i32 id }
+class Res(i32 id)
 enum Item { Pair(Res, Res), Boxed(*Res), Nothing }
 
 i32 first(Item it) {

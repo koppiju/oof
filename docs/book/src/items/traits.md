@@ -19,7 +19,7 @@ fn_name     = identifier                       // associated function
 The only attribute allowed before an `impl` block is `@static` (see [Static mode](../hbc/static-mode.md)).
 
 ```oof
-struct Counter { u32 n }
+struct Counter(u32 n)
 
 impl Counter {
     pub Counter zero() { Counter(0) }                  // associated function
@@ -164,7 +164,7 @@ pub trait Shape {
    (so `impl[T] Tr for Box[T]` and `impl Tr for Box[i32]` conflict).
 
 ```oof
-struct Square { f64 side }
+struct Square(f64 side)
 
 impl Shape for Square {
     f64 .area() { this.side * this.side }
@@ -275,7 +275,7 @@ writing the impls by hand:
 
 ```oof
 @impl(Clone)
-class Document { [char] title, [[char]] paragraphs }
+class Document([char] title, [[char]] paragraphs)
 ```
 
 1. The arguments are paths to traits. `@impl` is allowed only on structs and classes; an `@impl` without arguments

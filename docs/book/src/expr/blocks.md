@@ -176,8 +176,8 @@ unpack_target = [ modifier ] identifier | "_" | ".." ;
 - Patterns cannot be nested: each target is a single name.
 
 ```oof
-struct Point { i32 x, i32 y }
-struct Vec3 { f32 x, f32 y, f32 z }
+struct Point(i32 x, i32 y)
+struct Vec3(f32 x, f32 y, f32 z)
 
 p := Point(23, 54)
 x, y := p                       // x = 23, y = 54

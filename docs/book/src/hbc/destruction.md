@@ -47,8 +47,8 @@ moved-out field in the destructor is subject to the usual [initialization](../ow
 The moved-out field is skipped in step 2 and 4.
 
 ```oof
-class Leaf { i32 id }
-class Pair { i32 id, Leaf a, *Leaf b }
+class Leaf(i32 id)
+class Pair(i32 id, Leaf a, *Leaf b)
 
 impl Pair {
     u0 drop(Self self) {
@@ -105,8 +105,8 @@ storage takes part in step 3 even if the variable was moved out completely or in
 initialized, and even if the remaining parts need no destruction at all:
 
 ```oof
-class S { i32 a, *Leaf b }
-struct Holder { ?&i32 r }
+class S(i32 a, *Leaf b)
+struct Holder(?&i32 r)
 
 u0 escape(&mut Holder h) {
     s := S(1, new Leaf(2))

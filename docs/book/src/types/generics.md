@@ -12,7 +12,7 @@ In an `impl`, the generic parameters follow the keyword: `impl[T] Pair[T, T] { .
 in square brackets after a type name (`Pair[u32, bool]`) and after `::` in expressions (`max::[u32]`).
 
 ```oof
-struct Pair[A, B] { A first, B second }
+struct Pair[A, B](A first, B second)
 
 T max[T: Ord](T a, T b) {
     if a > b { a } else { b }
@@ -67,7 +67,7 @@ The bounds of the callee's type parameters are checked for the type arguments at
 type argument that is itself a type parameter satisfies a bound only if it carries that bound.
 
 ```oof
-struct Point { i32 x, i32 y }
+struct Point(i32 x, i32 y)
 p := max(Point(1, 2), Point(3, 4))   // error: the trait bound `Point: Ord` is not satisfied
 
 bool lt[T: Ord](&T a, &T b) { *a < *b }
@@ -95,8 +95,8 @@ field `A first` is a copy type) and at every use. An instantiation with a type a
 a compile error, which suggests declaring the type as a class instead:
 
 ```oof
-struct Pair[A, B] { A first, B second }
-class Couple[A, B] { A first, B second }
+struct Pair[A, B](A first, B second)
+class Couple[A, B](A first, B second)
 
 Pair[u8, bool] p = Pair(1, true)        // ok
 Pair[u8, *i32] q = Pair(1, new 2)       // error: the trait bound `*i32: Copy` is not satisfied

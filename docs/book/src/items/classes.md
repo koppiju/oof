@@ -7,25 +7,25 @@ promises and other move types, and it may have a destructor.
 
 ```text
 class_decl = "class" identifier [ generic_params ]
-             "{" [ field { "," field } [ "," ] ] "}" ;
+             "(" [ field { "," field } [ "," ] ] ")" ;
 ```
 
-The body is written exactly like the body of a struct. Class declarations can be preceded by the attributes `@impl`
+The field list is written exactly like that of a struct. Class declarations can be preceded by the attributes `@impl`
 and `@pub_init`.
 
 ```oof
-class Node {
+class Node(
     i32       value,
     ?*Node    next,          // an owner: only a class may hold one
-}
+)
 
-pub class Person {
+pub class Person(
     pub [char] name,
     pub u16     age,
     ?&Person    partner,     // private field
-}
+)
 
-class Ticket { u32 id }      // a class whose fields are all copy types is still moved
+class Ticket(u32 id)      // a class whose fields are all copy types is still moved
 ```
 
 ## Choosing between struct and class
@@ -64,11 +64,11 @@ offending field. An owner `*T` and a growable array `[T]` are `Clone` if `T` is 
 
 ```oof
 @impl(Clone)
-class Tree { i32 value, ?*Tree left, ?*Tree right, [i32] tags }
+class Tree(i32 value, ?*Tree left, ?*Tree right, [i32] tags)
 
-class Handle { i32 fd }
+class Handle(i32 fd)
 @impl(Clone)
-class Pair { Handle a, Handle b }   // error: field `a` of type `Handle` does not implement `Clone`
+class Pair(Handle a, Handle b)   // error: field `a` of type `Handle` does not implement `Clone`
 ```
 
 A class that declares `@impl(Clone)` cannot also implement `Clone` with an `impl` block.

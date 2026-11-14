@@ -44,7 +44,7 @@ bound by `use` and `extend` share it. Two items of a module with the same name a
 function overloads (see [Functions](functions.md#overloading)).
 
 ```oof
-struct Point { u32 x, u32 y }
+struct Point(u32 x, u32 y)
 u32 Point() { 0 }          // error: `Point` is already declared in this module
 ```
 
@@ -98,10 +98,10 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 
 ```oof
 @pub_init
-pub struct Rgb { pub u8 r, pub u8 g, pub u8 b }
+pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)
 
 @impl(Clone) @pub_init
-pub class Image { pub u32 width, pub u32 height, [Rgb] pixels }
+pub class Image(pub u32 width, pub u32 height, [Rgb] pixels)
 ```
 
 The attributes `@copy` and `@clone` of earlier versions no longer exist: a `struct` is always a copy type, a

@@ -28,7 +28,7 @@ fields in declaration order. (A struct is a copy type, so it has no destruction.
 ## Destructors
 
 ```oof
-class File { i32 fd }
+class File(i32 fd)
 
 impl File {
     u0 drop(Self self) {

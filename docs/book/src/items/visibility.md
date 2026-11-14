@@ -43,8 +43,8 @@ their trait. A trait impl is usable wherever both the trait and the type can be 
 
 ```oof
 // src/geo.oof
-pub struct Point { pub i32 x, i32 y }   // y is private
-struct Secret { u32 v }
+pub struct Point(pub i32 x, i32 y)   // y is private
+struct Secret(u32 v)
 
 pub Secret leak() { Secret(1) }         // error: public function exposes private type `Secret`
 
@@ -74,9 +74,9 @@ Constructors declared explicitly with `init` have the visibility written on them
 ```oof
 // src/money.oof
 @pub_init
-pub struct Rgb { pub u8 r, pub u8 g, pub u8 b }
+pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)
 
-pub struct Cents { i64 value }          // private field-wise constructor
+pub struct Cents(i64 value)          // private field-wise constructor
 impl Cents {
     pub u0 mut.init(i64 euros, i64 cents) { this.value = euros * 100 + cents }
 }

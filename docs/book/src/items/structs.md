@@ -3,27 +3,30 @@
 A struct is a nominal product type: a named sequence of named fields. A struct is always a
 [copy type](../ownership/copy-move.md): assigning or passing a struct value duplicates it, and the original stays
 usable. For types that own memory or other resources and are therefore moved, oof has [classes](classes.md), which
-have the same body syntax.
+have the same field list syntax.
 
 ```text
 struct_decl  = "struct" identifier [ generic_params ]
-               "{" [ field { "," field } [ "," ] ] "}" ;
+               "(" [ field { "," field } [ "," ] ] ")" ;
 field        = [ "pub" ] type identifier ;
 ```
 
 Struct declarations can be preceded by the attributes `@impl` and `@pub_init`.
-`generic_params` are described in [Generics](../types/generics.md).
+`generic_params` are described in [Generics](../types/generics.md). The fields are listed in parentheses, like the
+parameters of the field-wise constructor `Point(1, 2)` that creates a value (see
+[Construction](../ownership/lifecycle.md#construction)); there is one syntax for every product type, also for
+[record variants](enums.md#sum-types) of enums.
 
 ```oof
-struct Point { u32 x, u32 y }
+struct Point(u32 x, u32 y)
 
-pub struct Span {
+pub struct Span(
     pub []char text,        // a link: links are copy types
     pub u32     line,
     ?&Span      parent,      // private field
-}
+)
 
-struct Marker {}             // a struct without fields
+struct Marker()              // a struct without fields
 ```
 
 ## Rules
@@ -34,8 +37,8 @@ struct Marker {}             // a struct without fields
    inline. Containment through a link is allowed, because a link stores only a pointer:
 
    ```oof
-   struct Bad  { u32 v, ?Bad next }     // error: `Bad` contains itself (infinite size)
-   struct Item { u32 v, ?&Item next }   // ok
+   struct Bad(u32 v, ?Bad next)     // error: `Bad` contains itself (infinite size)
+   struct Item(u32 v, ?&Item next)   // ok
    ```
 
 4. Fields are private unless marked `pub`. See [Visibility](visibility.md).
@@ -45,8 +48,8 @@ struct Marker {}             // a struct without fields
    Such a type is declared as a [class](classes.md) instead:
 
    ```oof
-   struct Holder { *u32 p }    // error: field `p` of the struct `Holder` has type `*u32`, which is not a copy type
-   class Holder { *u32 p }     // ok
+   struct Holder(*u32 p)    // error: field `p` of the struct `Holder` has type `*u32`, which is not a copy type
+   class Holder(*u32 p)     // ok
    ```
 
 6. A struct cannot have a [destructor](../ownership/lifecycle.md#destructors): it is duplicated bit by bit, so
@@ -143,7 +146,7 @@ A constructor with exactly one parameter can be marked `@implicit`. It then also
 from the parameter type to the struct type (see [Conversions](../types/conversions.md)):
 
 ```oof
-struct Celsius { f32 degrees }
+struct Celsius(f32 degrees)
 impl Celsius {
     @implicit
     u0 mut.init(f32 c) { this.degrees = c }

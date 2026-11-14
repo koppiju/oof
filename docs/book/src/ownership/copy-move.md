@@ -85,8 +85,8 @@ never implements `Copy`, even if all its fields are copy types; declaring a type
 unique (a handle, a ticket). `Copy` cannot be implemented by hand (see [Traits](../items/traits.md#copy)).
 
 ```oof
-struct Point { i32 x, i32 y }
-class Ticket { u32 id }
+struct Point(i32 x, i32 y)
+class Ticket(u32 id)
 
 p := Point(1, 2)
 q := p                  // copy: `p` stays usable

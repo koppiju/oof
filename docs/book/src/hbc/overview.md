@@ -20,11 +20,11 @@
 ## An example
 
 ```oof
-class Node {
+class Node(
     i32 value,
     ?*Node next,        // owner of the next node
     ?&mut Node prev,    // link to the previous node
-}
+)
 
 u0 push_front(&mut ?*Node head, i32 value) {
     mut node := new Node(value, none, none)
