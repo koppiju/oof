@@ -1,0 +1,176 @@
+/* Unit tests for oofrt; run by the Rust test `runtime_c_tests` if a C compiler is available. */
+#include "../oofrt.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static const oofrt_site site = {"L0001", "test", "test.oof", 1, 1};
+
+/* a context incrementing a shared-mutable counter under its lock */
+typedef struct counter_env {
+    oofrt_header *root;
+    long *value;
+    long result;
+} counter_env;
+
+static void count_up(void *p) {
+    counter_env *e = p;
+    bool exclusive = true;
+    for (int i = 0; i < 1000; i++) {
+        oofrt_check_no_locks(&site);
+        oofrt_lock(&e->root, &exclusive, 1, &site);
+        *e->value += 1;
+        oofrt_check_access(e->root, true, true, &site);
+        oofrt_unlock(&e->root, &exclusive, 1);
+    }
+    e->result = oofrt_cancelled() ? -1 : 1;
+}
+
+/* contexts, shared-mutable locks, context views and isolation */
+static void concurrency_tests(void) {
+    oofrt_header smu = OOFRT_SMU_FRAME_HEADER;
+    long value = 0;
+    oofrt_task *tasks[4];
+    for (int i = 0; i < 4; i++) {
+        counter_env *e = oofrt_env_alloc(sizeof *e);
+        *e = (counter_env){&smu, &value, 0};
+        tasks[i] = oofrt_task_new(count_up, e, &e->result);
+        oofrt_task_start(tasks[i]);
+    }
+    for (int i = 0; i < 4; i++) {
+        oofrt_task_join(tasks[i]);
+        assert(*(long *)oofrt_task_result(tasks[i]) == 1);
+        oofrt_task_free(tasks[i]);
+    }
+    assert(value == 4000);
+    /* unlocked smu storage cannot be accessed; multi-target locks with duplicates lock each root once */
+    assert(oofrt_access_conflict(smu.views, false) != NULL);
+    oofrt_header smu2 = OOFRT_SMU_FRAME_HEADER;
+    oofrt_header *both[3] = {&smu2, &smu, &smu2};
+    bool modes[3] = {false, true, true};
+    oofrt_lock(both, modes, 3, &site);
+    assert(oofrt_access_conflict(smu.views, true) == NULL && oofrt_access_conflict(smu2.views, true) == NULL);
+    oofrt_unlock(both, modes, 3);
+    assert(oofrt_thread_views(smu.views) == OOFRT_SMU && oofrt_thread_views(smu2.views) == OOFRT_SMU);
+
+    /* a context's exclusive view blocks other threads until the context is joined; cancellation is cooperative */
+    oofrt_header x = OOFRT_FRAME_HEADER;
+    counter_env *e = oofrt_env_alloc(sizeof *e);
+    *e = (counter_env){&smu, &value, 0};
+    oofrt_task *t = oofrt_task_new(count_up, e, &e->result);
+    oofrt_task_view(t, &x, true, &site);
+    assert(oofrt_access_conflict(x.views, false) != NULL);
+    oofrt_task_start(t);
+    oofrt_task_cancel(t);
+    assert(oofrt_access_conflict(x.views, true) == NULL);
+    oofrt_task_free(t);
+
+    /* a shared view of a context allows reads only */
+    e = oofrt_env_alloc(sizeof *e);
+    *e = (counter_env){&smu, &value, 0};
+    t = oofrt_task_new(count_up, e, &e->result);
+    oofrt_task_view(t, &x, false, &site);
+    assert(oofrt_access_conflict(x.views, false) == NULL && oofrt_access_conflict(x.views, true) != NULL);
+    oofrt_task_start(t);
+    oofrt_task_join(t);
+    oofrt_task_free(t);
+    assert(x.views == 0);
+
+    /* isolation: internal links are fine, a link from outside is not */
+    long *n1 = oofrt_alloc(8, 8), *n2 = oofrt_alloc(8, 8);
+    oofrt_header *h1 = oofrt_header_of(n1), *h2 = oofrt_header_of(n2);
+    h2->links = 1; /* n1 links to n2 */
+    oofrt_iso iso = {0};
+    oofrt_iso_root(&iso, h1);
+    oofrt_iso_root(&iso, h2);
+    oofrt_iso_link(&iso, h2);
+    oofrt_iso_link(&iso, &smu); /* links into smu storage are allowed */
+    oofrt_iso_link(&iso, NULL); /* static data */
+    oofrt_iso_finish(&iso, &site);
+    h2->links = 0; /* (a link from outside would make `oofrt_iso_finish` fail, which aborts) */
+    oofrt_free(n1);
+    oofrt_free(n2);
+}
+
+int main(void) {
+    /* allocation gives a zeroed header and an aligned payload */
+    long *p = oofrt_alloc(sizeof(long), _Alignof(long));
+    oofrt_header *h = oofrt_header_of(p);
+    assert(h->links == 0 && h->views == 0 && h->parent == NULL);
+    assert(((uintptr_t)p % 16) == 0);
+
+    /* link counting */
+    oofrt_link l = {p, h};
+    oofrt_retain(l);
+    oofrt_retain(l);
+    assert(h->links == 2);
+    oofrt_release(l);
+    oofrt_release(l);
+    oofrt_check_unlinked(h, &site);
+
+    /* links into roots without header are not counted */
+    oofrt_link stack_link = {p, NULL};
+    oofrt_retain(stack_link);
+    assert(h->links == 0);
+
+    /* views */
+    oofrt_enter_view(h, false, false, &site);
+    oofrt_enter_view(h, false, false, &site);
+    oofrt_check_access(h, false, false, &site);
+    oofrt_exit_view(h, false, false);
+    oofrt_exit_view(h, false, false);
+    oofrt_enter_view(h, true, false, &site);
+    oofrt_exit_view(h, true, false);
+    oofrt_check_access(h, true, false, &site);
+
+    /* ownership chain: a owns b owns c */
+    long *a = oofrt_alloc(8, 8), *b = oofrt_alloc(8, 8), *c = oofrt_alloc(8, 8);
+    oofrt_set_parent(oofrt_header_of(b), oofrt_header_of(a));
+    oofrt_set_parent(oofrt_header_of(c), oofrt_header_of(b));
+    oofrt_check_not_ancestor(oofrt_header_of(c), oofrt_header_of(a), &site); /* c into a: fine */
+
+    /* element storage held by b: owners stored in it get b as parent, and the ancestor walk continues at b */
+    long *s = oofrt_alloc(8, 8);
+    oofrt_header *hs = oofrt_header_of(s);
+    oofrt_set_storage_parent(hs, oofrt_header_of(b));
+    assert(oofrt_is_storage(hs) && oofrt_owning_root(hs) == oofrt_header_of(b));
+    oofrt_set_parent(oofrt_header_of(c), hs);
+    assert(oofrt_header_of(c)->parent == oofrt_header_of(b));
+    oofrt_check_not_ancestor(oofrt_header_of(c), hs, &site); /* c is no ancestor of b */
+    oofrt_header *labelled = oofrt_storage_root_of(oofrt_header_of(b)); /* label repr: b's root is a */
+    assert(oofrt_untag_storage(labelled) == oofrt_header_of(a));
+    oofrt_free(s);
+
+    /* root labels (the subtree relabelling itself is generated code): d owns e, e is stored into a frame */
+    long *d = oofrt_alloc(8, 8), *e = oofrt_alloc(8, 8);
+    oofrt_header *hd = oofrt_header_of(d), *he = oofrt_header_of(e);
+    assert(oofrt_root_of(hd) == hd);
+    assert(oofrt_set_root(he, hd) == hd && oofrt_root_of(he) == hd); /* e's subtree must be relabelled with d */
+    assert(oofrt_set_root(he, hd) == NULL);                           /* unchanged root: nothing to relabel */
+    oofrt_check_not_root(hd, NULL, &site);                            /* no header: cannot be owned */
+    oofrt_header frame = OOFRT_FRAME_HEADER;
+    assert(oofrt_set_root(he, &frame) == he && oofrt_root_of(he) == he); /* into a frame: e becomes a root */
+    oofrt_check_not_root(hd, &frame, &site);
+    oofrt_check_not_root(hd, he, &site); /* d into e: e is not in d's tree any more */
+    oofrt_free(d);
+    oofrt_free(e);
+
+    /* buffers */
+    oofrt_buffer buf = {0};
+    for (int i = 0; i < 100; i++) {
+        oofrt_buffer_reserve_one(&buf, sizeof(int), _Alignof(int), oofrt_storage_parent_of(NULL), &site);
+        assert(oofrt_is_storage(oofrt_header_of(buf.data)) && oofrt_owning_root(oofrt_header_of(buf.data)) == NULL);
+        ((int *)buf.data)[buf.len++] = i;
+    }
+    assert(buf.len == 100 && ((int *)buf.data)[99] == 99);
+    oofrt_buffer_free(&buf);
+
+    oofrt_free(a);
+    oofrt_free(b);
+    oofrt_free(c);
+    oofrt_free(p);
+    concurrency_tests();
+    puts("ok");
+    return 0;
+}
