@@ -169,13 +169,13 @@ pub struct Expr {
 pub enum Coercion {
     /// lossless numeric widening or an untyped literal taking its type
     NumericWiden,
-    /// `&mut T` → `&T`, `&mut [T]` → `&[T]`
+    /// `&mut T` → `&T`, `[]mut T` → `[]T`
     LinkWeaken,
     /// owner place `*T` → link `&T` / `&mut T` to its target
     OwnerToLink,
     /// `?*T` place → `?&T` / `?&mut T`
     OptionalOwnerToLink,
-    /// `[T; N]` or `*[T]` place → `&[T]` / `&mut [T]`
+    /// `[T; N]` or `[T]` place → `[]T` / `[]mut T`
     ToSlice,
     /// `T` → `?T`
     WrapSome,
@@ -247,7 +247,7 @@ pub enum ExprKind {
     Intrinsic { kind: Intrinsic, args: Vec<ExprId> },
     Field { base: ExprId, field: DefId, index: u32 },
     Index { base: ExprId, index: ExprId },
-    /// `&place[lo..hi]` / `&mut place[lo..hi]`: the slice link itself (the expression has type `&[T]` / `&mut [T]`).
+    /// `place[lo..hi]`: the slice (the expression has type `[]T` / `[]mut T`).
     /// `base` is an array place, a growable array place or a slice link value.
     Slice { base: ExprId, lo: Option<ExprId>, hi: Option<ExprId>, inclusive: bool },
     Unwrap(ExprId),
@@ -480,7 +480,7 @@ pub enum Intrinsic {
     /// `x.len` of arrays, slices and buffers; `args[0]` is the array place, the slice link or the growable
     /// array place (owners and links are already dereferenced)
     Len,
-    /// `buf.push(x)`; `args` are `&mut buf` (type `&mut *[T]`) and the value
+    /// `buf.push(x)`; `args` are `&mut buf` (type `&mut [T]`) and the value
     Push,
     /// `buf.pop()`; `args[0]` is `&mut buf`; the result has type `?T`
     Pop,

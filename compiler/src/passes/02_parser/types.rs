@@ -10,11 +10,6 @@ pub(super) const PRIMITIVES: &[&str] = &[
     "u0", "bool", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64",
 ];
 
-/// The contents of `[ ... ]` in a type: `[T]` or `[T; N]`.
-enum Bracketed {
-    Elem(Type),
-    Array(Type),
-}
 
 impl Parser {
     /// True if the current token can start a type.
@@ -43,14 +38,12 @@ impl Parser {
             }
             TokenKind::Punct(Punct::Star) => {
                 self.bump();
-                if self.at(Punct::LBracket) {
-                    match self.bracketed()? {
-                        Bracketed::Elem(elem) => TypeKind::Buffer(Box::new(elem)),
-                        Bracketed::Array(array) => TypeKind::Owner(Box::new(array)),
-                    }
-                } else {
-                    TypeKind::Owner(Box::new(self.ty()?))
+                let target = self.ty()?;
+                if let TypeKind::Buffer(_) = target.kind {
+                    let span = self.span_from(lo);
+                    self.error("a growable array is written `[T]` (it owns its elements without `*`)", span);
                 }
+                TypeKind::Owner(Box::new(target))
             }
             TokenKind::Punct(Punct::And) => {
                 self.bump();
@@ -73,14 +66,7 @@ impl Parser {
                 let mutable = self.eat_kw(Keyword::Mut);
                 TypeKind::Raw { mutable, target: Box::new(self.ty()?) }
             }
-            TokenKind::Punct(Punct::LBracket) => match self.bracketed()? {
-                Bracketed::Array(array) => return Ok(array),
-                Bracketed::Elem(_) => {
-                    let span = self.span_from(lo);
-                    self.error("`[T]` is not a type; write `&[T]` for a slice or `*[T]` for a growable array", span);
-                    return Err(super::Fatal);
-                }
-            },
+            TokenKind::Punct(Punct::LBracket) => self.bracketed()?,
             TokenKind::Keyword(Keyword::Unsafe) => {
                 self.bump();
                 if !self.at_kw(Keyword::Fn) {
@@ -116,35 +102,33 @@ impl Parser {
             )
     }
 
-    /// After `&`: `[mut] T`, `[mut] [T]`, `[mut] [T; N]`.
+    /// After `&`: `[mut] T`.
     fn link_type(&mut self) -> PResult<TypeKind> {
         let mutable = self.eat_kw(Keyword::Mut);
-        if self.at(Punct::LBracket) {
-            Ok(match self.bracketed()? {
-                Bracketed::Elem(elem) => TypeKind::Slice { mutable, elem: Box::new(elem) },
-                Bracketed::Array(array) => TypeKind::Link { mutable, target: Box::new(array) },
-            })
-        } else {
-            Ok(TypeKind::Link { mutable, target: Box::new(self.ty()?) })
-        }
+        Ok(TypeKind::Link { mutable, target: Box::new(self.ty()?) })
     }
 
-    /// `[T]` or `[T; N]` (the latter returned as a complete array type).
-    fn bracketed(&mut self) -> PResult<Bracketed> {
+    /// The types written with brackets: a slice `[]T` / `[]mut T`, a growable array `[T]`, an array `[T; N]`.
+    fn bracketed(&mut self) -> PResult<TypeKind> {
+        if self.nth_is(1, Punct::RBracket) {
+            self.bump();
+            self.bump();
+            let mutable = self.eat_kw(Keyword::Mut);
+            return Ok(TypeKind::Slice { mutable, elem: Box::new(self.ty()?) });
+        }
         self.delimited(false, |p| p.bracketed_inner())
     }
 
-    fn bracketed_inner(&mut self) -> PResult<Bracketed> {
-        let lo = self.expect(Punct::LBracket)?.lo;
-        let elem = self.ty()?;
+    fn bracketed_inner(&mut self) -> PResult<TypeKind> {
+        self.expect(Punct::LBracket)?;
+        let elem = Box::new(self.ty()?);
         if self.eat(Punct::Semi) {
-            let len = self.expr()?;
+            let len = Box::new(self.expr()?);
             self.expect(Punct::RBracket)?;
-            let kind = TypeKind::Array { elem: Box::new(elem), len: Box::new(len) };
-            Ok(Bracketed::Array(Type { kind, span: self.span_from(lo) }))
+            Ok(TypeKind::Array { elem, len })
         } else {
             self.expect(Punct::RBracket)?;
-            Ok(Bracketed::Elem(elem))
+            Ok(TypeKind::Buffer(elem))
         }
     }
 

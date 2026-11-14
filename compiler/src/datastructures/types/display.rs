@@ -29,9 +29,9 @@ pub fn render_ty(ty: TyId, kind_of: &mut dyn FnMut(TyId) -> TyKind, name_of: &dy
         TyKind::Array { elem, len } => format!("[{}; {}]", r(elem), len),
         TyKind::Optional(t) => format!("?{}", r(t)),
         TyKind::Owner(t) => format!("*{}", r(t)),
-        TyKind::Buffer(t) => format!("*[{}]", r(t)),
+        TyKind::Buffer(t) => format!("[{}]", r(t)),
         TyKind::Link { mutable, target } => format!("&{}{}", mutability(mutable), r(target)),
-        TyKind::Slice { mutable, elem } => format!("&{}[{}]", mutability(mutable), r(elem)),
+        TyKind::Slice { mutable, elem } => format!("[]{}{}", mutability(mutable), r(elem)),
         TyKind::Raw { mutable, target } => format!("#{}{}", mutability(mutable), r(target)),
         TyKind::Fn(f) => {
             let params: Vec<String> = f.params.iter().map(|p| r(*p)).collect();

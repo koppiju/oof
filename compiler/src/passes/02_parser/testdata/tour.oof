@@ -21,7 +21,7 @@ struct Marker {}
 struct Pair[A, B] { A first, B second }
 class Node { u32 v, ?*Node next }
 @impl(Clone)
-pub class Buf[T] { *[T] items, }
+pub class Buf[T] { [T] items, }
 
 enum Color { Red, Green, Blue }
 pub enum HttpStatus { Ok = 200, NotFound = 404, Teapot = 418, }
@@ -35,7 +35,7 @@ errset AppErr = IoErr | ParseErr;
 static u32 MAX_USERS = 1_000;
 pub static f64 TAU = 6.283185307179586;
 static [u8; 4] MAGIC = [0x7f, 'E' as u8, 'L' as u8, 'F' as u8];
-static &[char] GREETING = "hello";
+static []char GREETING = "hello";
 @tls
 static mut ?*Node cache = none;
 
@@ -81,7 +81,7 @@ u32 div(u32 a, u32 b) !MathErr {
     a / b
 }
 
-Config load(&[char] path) !IoErr | ParseErr { parse_config(&read_file(path)!)! }
+Config load([]char path) !IoErr | ParseErr { parse_config(&read_file(path)!)! }
 
 f32 area(&Shape s) {
     match *s {
@@ -91,14 +91,14 @@ f32 area(&Shape s) {
     }
 }
 
-&[char] describe(IoErr e) {
+[]char describe(IoErr e) {
     match e {
         IoErr::NOT_FOUND                   => "no such file",
         IoErr::DENIED | IoErr::BROKEN_PIPE => "access failed",
     }
 }
 
-u32 parse(&[char] s) !ParseErr {
+u32 parse([]char s) !ParseErr {
     if s.len == 0 { oof::EMPTY; }
     mut u32 v = 0;
     for i in 0..s.len {
@@ -109,8 +109,8 @@ u32 parse(&[char] s) !ParseErr {
     v
 }
 
-Config load_or_default(&[char] path) !AppErr {
-    *[char] text = read_file(path) catch e {
+Config load_or_default([]char path) !AppErr {
+    [char] text = read_file(path) catch e {
         match e {
             IoErr::NOT_FOUND => { return Config::default(); },
             _                => { oof e; },
@@ -124,7 +124,7 @@ f32 hard_div(f32 a, f32 b) {
     a / b
 }
 
-u0 statements(mut u32 n, &mut *[u32] v) {
+u0 statements(mut u32 n, &mut [u32] v) {
     u8 x = 42;
     mut u8 y = 42;
     y = 67;
@@ -136,7 +136,7 @@ u0 statements(mut u32 n, &mut *[u32] v) {
     if c { z = 1; } else { z = 2; }
     [u32; 3] a = [1, 2, 3];
     [u8; 64] buf = [0; 64];
-    &[u32] mid = &a[1..4];
+    []u32 mid = a[1..4];
     fn u0 () hello = fn { io::println("hello"); };
     fn u32 () eleven = fn u32 { 11 };
     fn u32 (u32, u32) add = fn u32 (u32 a, u32 b) { a + b };
@@ -177,7 +177,7 @@ u0 statements(mut u32 n, &mut *[u32] v) {
     draw(pt, color: Color::Red, width: 3);
     u32 m2 = max::[u32](3, 7);
     usize sz = sizeof(u64);
-    &[char] t = typeof(1u8 + 2);
+    []char t = typeof(1u8 + 2);
     c.n += bump(&mut c);
     *slot = some(new Tree(key, none, none, parent));
     v[i] = make(&mut v);
@@ -198,8 +198,8 @@ u0 statements(mut u32 n, &mut *[u32] v) {
         u32 inner = y + 1;
     }
     sort(&mut items, fn bool (&Item a, &Item b) { a.key < b.key });
-    &[u8] bytes = &v[..];
-    discard &v[2..];
+    []u8 bytes = v[..];
+    discard v[2..];
 }
 
 u8 main() {
@@ -209,7 +209,7 @@ u8 main() {
 }
 
 // the same without semicolons
-i32 no_semicolons(&[u32] xs) {
+i32 no_semicolons([]u32 xs) {
     p := Point(23, 54)
     x, y := p
     mut r := 0

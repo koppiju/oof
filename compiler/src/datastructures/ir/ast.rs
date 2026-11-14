@@ -271,11 +271,11 @@ pub enum TypeKind {
     Optional(Box<Type>),
     /// `*T`
     Owner(Box<Type>),
-    /// `*[T]`
+    /// `[T]` (growable array)
     Buffer(Box<Type>),
     /// `&T`, `&mut T`
     Link { mutable: bool, target: Box<Type> },
-    /// `&[T]`, `&mut [T]`
+    /// `[]T`, `[]mut T`
     Slice { mutable: bool, elem: Box<Type> },
     /// `smu T` — shared-mutable qualifier (`&smu Node`, `smu i32` in a field)
     Smu(Box<Type>),

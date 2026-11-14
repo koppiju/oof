@@ -19,9 +19,9 @@ fn ty_str(t: &Type) -> String {
         TypeKind::Array { elem, len } => format!("[{}; {}]", ty_str(elem), sx(len)),
         TypeKind::Optional(t) => format!("?{}", ty_str(t)),
         TypeKind::Owner(t) => format!("*{}", ty_str(t)),
-        TypeKind::Buffer(t) => format!("*[{}]", ty_str(t)),
+        TypeKind::Buffer(t) => format!("[{}]", ty_str(t)),
         TypeKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
-        TypeKind::Slice { mutable, elem } => format!("&{}[{}]", if *mutable { "mut " } else { "" }, ty_str(elem)),
+        TypeKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_str(elem)),
         TypeKind::Smu(t) => format!("smu {}", ty_str(t)),
         TypeKind::Raw { mutable, target } => format!("#{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Fn { is_unsafe, ret, params, errset } => {
@@ -489,7 +489,7 @@ fn new_expressions_and_the_buffer_rule() {
     assert_eq!(e("new [Point]"), "(newbuf Point)");
     assert_eq!(e("new [*Node]"), "(newbuf *Node)");
     assert_eq!(e("new [?*Node]"), "(newbuf ?*Node)");
-    assert_eq!(e("new [&[u8]]"), "(newbuf &[u8])");
+    assert_eq!(e("new [[]u8]"), "(newbuf []u8)");
     assert_eq!(e("new [[f32; 4]]"), "(newbuf [f32; 4])");
     assert_eq!(e("new [Pair[u32, bool]]"), "(newbuf Pair[u32, bool])");
     assert_eq!(e("new [geo::Point]"), "(newbuf geo::Point)");
@@ -661,9 +661,9 @@ fn types() {
     assert_eq!(t("?&mut Node"), "?&mut Node");
     assert_eq!(t("&Point"), "&Point");
     assert_eq!(t("&&Point"), "&&Point");
-    assert_eq!(t("&mut [u8]"), "&mut [u8]");
-    assert_eq!(t("&[char]"), "&[char]");
-    assert_eq!(t("*[u32]"), "*[u32]");
+    assert_eq!(t("[]mut u8"), "[]mut u8");
+    assert_eq!(t("[]char"), "[]char");
+    assert_eq!(t("[u32]"), "[u32]");
     assert_eq!(t("#u8"), "#u8");
     assert_eq!(t("#mut u8"), "#mut u8");
     assert_eq!(t("[u8; 64]"), "[u8; 64]");
@@ -692,7 +692,7 @@ fn bracketed_types_after_sigils() {
     assert!(matches!(&ty.kind, TypeKind::Link { mutable: false, target } if matches!(target.kind, TypeKind::Array { .. })));
     let ty = parse_type("&mut [u8; 4]").0.unwrap();
     assert!(matches!(&ty.kind, TypeKind::Link { mutable: true, .. }));
-    let ty = parse_type("*[u32]").0.unwrap();
+    let ty = parse_type("[u32]").0.unwrap();
     assert!(matches!(ty.kind, TypeKind::Buffer(_)));
     // the omitted return type of a function type is an empty-span `u0`
     let ty = parse_type("fn ()").0.unwrap();
@@ -702,10 +702,10 @@ fn bracketed_types_after_sigils() {
 
 #[test]
 fn type_errors() {
-    let (ty, errors) = parse_type("[u8]");
-    assert!(ty.is_none());
-    assert_eq!(errors[0].msg, "`[T]` is not a type; write `&[T]` for a slice or `*[T]` for a growable array");
-    assert_eq!(errors[0].span, Span::new(0, 4));
+    let (_, errors) = parse_type("*[u8]");
+    assert_eq!(errors[0].msg, "a growable array is written `[T]` (it owns its elements without `*`)");
+    assert_eq!(errors[0].span, Span::new(0, 5));
+    assert!(parse_type("*[u8; 4]").1.is_empty());
     assert_eq!(parse_type("unsafe u8").1[0].msg, "expected `fn`, found identifier `u8`");
     assert_eq!(parse_type("3").1[0].msg, "expected type, found integer literal");
     assert_eq!(parse_type("u32 x").1[0].msg, "expected end of input, found identifier `x`");
@@ -713,10 +713,10 @@ fn type_errors() {
 
 #[test]
 fn type_spans() {
-    let ty = parse_type("?&mut [u8]").0.unwrap();
-    assert_eq!(ty.span, Span::new(0, 10));
+    let ty = parse_type("?[]mut u8").0.unwrap();
+    assert_eq!(ty.span, Span::new(0, 9));
     let TypeKind::Optional(inner) = ty.kind else { panic!() };
-    assert_eq!(inner.span, Span::new(1, 10));
+    assert_eq!(inner.span, Span::new(1, 9));
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -731,7 +731,7 @@ fn typed_declarations() {
     assert_eq!(body("&mut Node t = &mut *node;"), "{(local None &mut Node t (&mut (deref node)))}");
     assert_eq!(body("[u32; 3] a = [1, 2, 3];"), "{(local None [u32; 3] a [1, 2, 3])}");
     assert_eq!(body("?*Node n = none;"), "{(local None ?*Node n none)}");
-    assert_eq!(body("*[char] s = f();"), "{(local None *[char] s (call f))}");
+    assert_eq!(body("[char] s = f();"), "{(local None [char] s (call f))}");
     assert_eq!(body("#u8 p = s as #u8;"), "{(local None #u8 p (as s #u8))}");
     assert_eq!(body("Pair[u32, bool] p = Pair(1, true);"), "{(local None Pair[u32, bool] p (call Pair 1 true))}");
     assert_eq!(body("geo::Point p;"), "{(local None geo::Point p _)}");
@@ -902,14 +902,14 @@ fn structs_and_fields() {
 
 #[test]
 fn classes() {
-    let item = only_item("@impl(Clone, Fmt) pub class List[T] { *[T] items, pub u32 len }");
+    let item = only_item("@impl(Clone, Fmt) pub class List[T] { [T] items, pub u32 len }");
     assert!(item.is_pub);
     assert_eq!(item.attrs[0].name.name, "impl");
     assert_eq!(item.attrs[0].args.iter().map(sx).collect::<Vec<_>>(), vec!["Clone", "Fmt"]);
     let ItemKind::Struct(s) = item.kind else { panic!() };
     assert_eq!(s.kind, StructKind::Class);
     assert_eq!((s.name.name.as_str(), s.generics.len(), s.fields.len()), ("List", 1, 2));
-    assert_eq!(ty_str(&s.fields[0].ty), "*[T]");
+    assert_eq!(ty_str(&s.fields[0].ty), "[T]");
     // `class` is a keyword
     let errs = module_errors("u0 f(u32 class) {}");
     assert!(!errs.is_empty());
