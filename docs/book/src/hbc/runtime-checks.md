@@ -13,7 +13,7 @@ which may fail and then panic, or **bookkeeping**, which cannot fail but maintai
 | `O` | ownership | moving an owner into a place inside a heap object | the destination is owned by the moved object |
 | `I` | initialization | an access to a field that may have been moved out through a link: through a link, or directly to a field of a local that a mutable link reaches; in a destructor, an access to a field of `self` that may have been moved out of the destroyed object ([partially moved objects](destruction.md#partially-moved-objects)) | the field is moved-out |
 | `B` | bounds | indexing with a non-constant index | the index is out of range |
-| `E` | emptiness | the destruction of a growable array whose elements are [linear](../ownership/lifecycle.md#destructors) (e.g. `*[Promise[T]]`) | the array still holds an element ([emptiness](#emptiness)) |
+| `E` | emptiness | the destruction of a growable array whose elements are [linear](../ownership/lifecycle.md#destructors) (e.g. `[Promise[T]]`) | the array still holds an element ([emptiness](#emptiness)) |
 | `T` | isolation | the start of a [context](../concurrency.md#isolation) that is given a value by move or by link | a link connects the value with storage the context cannot use |
 | `D` | deadlock | a wait (a `lock` on shared-mutable storage, `Promise::join`, `Promise::cancel`) that may happen while the thread holds a lock ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage |
 
@@ -46,7 +46,7 @@ the array definitely holds an element (an element was pushed and none popped sin
 reason why the array may still hold elements.
 
 Only a growable array destroyed on its own gets an emptiness check. Destroying a value that holds such an array
-(e.g. a struct with a field `*[Promise[T]]`) is an implicit destruction of linear values, a compile error: move the
+(e.g. a struct with a field `[Promise[T]]`) is an implicit destruction of linear values, a compile error: move the
 array out and empty it first.
 
 ## Bookkeeping

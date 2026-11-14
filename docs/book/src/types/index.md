@@ -22,7 +22,7 @@ primitive_type = "u0" | "bool" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
 
 The names of the primitive types are predeclared identifiers, not keywords (see
 [Identifiers and keywords](../lexical/keywords.md)); syntactically they are paths. `[T]` on its own is not a type:
-a sequence of elements is either a slice link `&[T]` or a growable array `*[T]`. The token `&&` in a type stands for
+a sequence of elements is either a slice `[]T` or a growable array `[T]`. The token `&&` in a type stands for
 two `&`: `&&T` is `&(&T)`. `error_clause` is defined in [Functions](../items/functions.md); the return type of a
 function pointer type may be omitted and is then `u0` ([Function types](functions.md)).
 
@@ -34,7 +34,7 @@ Types are grouped into the following kinds:
 | aggregate | structs, classes, arrays `[T; N]` | [Structs](../items/structs.md), [Classes](../items/classes.md), [Arrays and slices](arrays.md) |
 | enumeration | `enum` types | [Enums](../items/enums.md) |
 | optional | `?T` | [Optionals](optionals.md) |
-| indirection | owners `*T`, links `&T`, slices `&[T]`, buffers `*[T]`, raw pointers `#T` | [Owners, links and raw pointers](indirection.md) |
+| indirection | owners `*T`, links `&T`, slices `[]T`, buffers `[T]`, raw pointers `#T` | [Owners, links and raw pointers](indirection.md) |
 | function | `fn R (A, B)` | [Function types](functions.md) |
 
 ## Copy types and move types
@@ -45,7 +45,7 @@ assigned, passed or returned; the source stays usable. Values of move types are 
 
 The copy types are: all primitive types except `u0`, enums whose payloads are all copy types and that have no destructor (in particular C-like enums), links `&T` / `&mut T` and slice links,
 raw pointers, function pointers, arrays and optionals of copy types, and all structs.
-All other types — in particular owners `*T`, buffers `*[T]`, classes, and every type containing one — are move types.
+All other types — in particular owners `*T`, buffers `[T]`, classes, and every type containing one — are move types.
 
 ## Type equality
 

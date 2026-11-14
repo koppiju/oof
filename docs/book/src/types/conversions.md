@@ -19,9 +19,9 @@ exist; they are never chained.
 | `?&mut T` | `?&T` | |
 | `*T` | `&T` | link to the owner's target |
 | mutable `*T` place | `&mut T` | |
-| `[T; N]`, `*[T]` | `&[T]` (and `&mut [T]` from mutable places) | slice of all elements |
-| `&[T; N]`, `&*[T]` | `&[T]` | slice of all elements of the linked array or buffer |
-| `&mut [T; N]`, `&mut *[T]` | `&mut [T]` (or `&[T]`) | |
+| `[T; N]`, `[T]` | `[]T` (and `[]mut T` from mutable places) | slice of all elements |
+| `&[T; N]`, `&[T]` | `[]T` | slice of all elements of the linked array or buffer |
+| `&mut [T; N]`, `&mut [T]` | `[]mut T` (or `[]T`) | |
 | `?*T` place | `?&T` (`?&mut T` from mutable places) | optional link to the owner's target |
 | `T` | `?T` | wraps in `some` |
 | `none` | `?T` | |
@@ -34,7 +34,7 @@ statement, or until the end of the variable's scope if the conversion initialize
 
 ```oof
 [u32; 3] a = [1, 2, 3]
-&[u32] s = &a              // &[u32; 3] converts to &[u32]
+[]u32 s = &a              // &[u32; 3] converts to []u32
 &Point r = new Point(1, 2) // the owner is stored in a temporary that lives as long as r
 ```
 

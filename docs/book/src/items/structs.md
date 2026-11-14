@@ -18,7 +18,7 @@ Struct declarations can be preceded by the attributes `@impl` and `@pub_init`.
 struct Point { u32 x, u32 y }
 
 pub struct Span {
-    pub &[char] text,        // a link: links are copy types
+    pub []char text,        // a link: links are copy types
     pub u32     line,
     ?&Span      parent,      // private field
 }
@@ -39,9 +39,9 @@ struct Marker {}             // a struct without fields
    ```
 
 4. Fields are private unless marked `pub`. See [Visibility](visibility.md).
-5. Every field type must be a copy type: a primitive type, a link (`&T`, `&mut T`, `&[T]`), a raw pointer, a
+5. Every field type must be a copy type: a primitive type, a link (`&T`, `&mut T`, `[]T`), a raw pointer, a
    function type, an error set, another struct, a copy enum (see [Enums](enums.md#sum-types)), or an array or optional of copy
-   types. Owners (`*T`, `*[T]`), classes, promises, `smu` values and enums that are not copy types are not allowed.
+   types. Owners (`*T`, `[T]`), classes, promises, `smu` values and enums that are not copy types are not allowed.
    Such a type is declared as a [class](classes.md) instead:
 
    ```oof

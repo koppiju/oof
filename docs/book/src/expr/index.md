@@ -85,7 +85,7 @@ method on it require a *mutable place*:
 - `*e`, or a field or element reached through `e`, where `e` has type `&mut T` or `#mut T`, or `e` is an owner (`*T`) stored in a mutable place
   (directly or by automatic dereferencing).
 
-The elements of a growable array `*[T]` are mutable if the growable array is a mutable place.
+The elements of a growable array `[T]` are mutable if the growable array is a mutable place.
 Whether the variable holding a link or owner is mutable is independent of whether its target is mutable:
 
 ```oof

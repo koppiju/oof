@@ -56,7 +56,7 @@ extern "C" {
     usize strlen(#char s)
 }
 
-usize c_length(&[char] s) {
+usize c_length([]char s) {
     unsafe strlen(s as #char)     // a slice link converts to a raw pointer to its first element
 }
 ```

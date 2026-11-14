@@ -62,7 +62,7 @@ is a compile error.
 
 Places reached through a link are not tracked statically, so moving out of them is restricted:
 
-- Nothing can be moved out of a place reached through an **immutable** link (`&T`, `&[T]`), not even an optional:
+- Nothing can be moved out of a place reached through an **immutable** link (`&T`, `[]T`), not even an optional:
   `?*Node t = *s` with `s: &?*Node` and `x := r.f` with `r: &T` and a move-type field `f` are compile errors. Link
   to the value instead. Owners pass on the mutability of the place holding them, so this also applies to places
   reached through owners behind an immutable link (`r.child.f`).

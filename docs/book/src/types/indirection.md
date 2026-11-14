@@ -9,7 +9,7 @@ point to.
 | `&T`, `&mut T` | link | no | yes | never | yes |
 | `#T`, `#mut T` | raw pointer | no | yes | yes | only dereferenced in `unsafe` |
 
-`&[T]`, `&mut [T]` (slice links) and `*[T]` (growable arrays) are the corresponding types for sequences of elements;
+`[]T`, `[]mut T` (slices) and `[T]` (growable arrays) are the corresponding types for sequences of elements;
 they are described in [Arrays and slices](arrays.md).
 
 ## Owners

@@ -237,7 +237,7 @@ duplicates the bits instead of moving (see [Copy, move and clone](../ownership/c
    and which have no destructor. The language provides these implementations.
 2. Every [struct](structs.md) is `Copy`: its fields must be copy types, it cannot have a destructor, and the type
    parameters of a generic struct are bounded by `Copy`. A [class](classes.md) is never `Copy`.
-3. Owners `*T`, buffers `*[T]`, promises, and every type containing one inline are never `Copy`.
+3. Owners `*T`, buffers `[T]`, promises, and every type containing one inline are never `Copy`.
 4. `Copy` cannot be implemented by hand: `impl Copy for T {}` is a compile error for every type. Whether a type is
    a copy type follows from its declaration (`struct` or `class`, an enum's payloads).
 
@@ -253,7 +253,7 @@ trait Clone {
 
 1. Every `Copy` type implements `Clone`, with a bitwise copy as `clone`. An explicit `impl Clone` for a copy type
    is a compile error.
-2. An owner `*T` and a buffer `*[T]` implement `Clone` if `T` does. Cloning allocates new storage and clones the
+2. An owner `*T` and a buffer `[T]` implement `Clone` if `T` does. Cloning allocates new storage and clones the
    target or elements into it. An array `[T; N]` implements `Clone` if `T` does. An optional `?T` implements
    `Clone` if `T` is a copy type or an owner `*U` of a clone type `U` (the inline payload of other optionals cannot
    be linked, see [Address stability](../hbc/address-stability.md), so it cannot be passed to `clone`).
@@ -275,7 +275,7 @@ writing the impls by hand:
 
 ```oof
 @impl(Clone)
-class Document { *[char] title, *[*[char]] paragraphs }
+class Document { [char] title, [[char]] paragraphs }
 ```
 
 1. The arguments are paths to traits. `@impl` is allowed only on structs and classes; an `@impl` without arguments

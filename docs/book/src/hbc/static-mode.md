@@ -4,7 +4,7 @@
 
 ```oof
 @static
-u0 sum(&[u32] values, &mut u64 total) { ... }
+u0 sum([]u32 values, &mut u64 total) { ... }
 
 @static
 impl Matrix { ... }          // all methods

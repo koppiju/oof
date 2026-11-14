@@ -20,7 +20,7 @@ class Node {
 }
 
 pub class Person {
-    pub *[char] name,
+    pub [char] name,
     pub u16     age,
     ?&Person    partner,     // private field
 }
@@ -60,11 +60,11 @@ owns something, or whose values must not be duplicated (a handle, a ticket, a un
 [Traits](traits.md#compiler-implemented-traits)). Currently the compiler can implement `Clone`:
 `@impl(Clone)` synthesizes a field-wise clone, `Self .clone()` returning `Self(f1.clone(), ..., fn.clone())`. It is
 allowed only if every field type is a copy type or implements `Clone`; otherwise the compiler reports each
-offending field. An owner `*T` and a growable array `*[T]` are `Clone` if `T` is (cloning allocates new storage).
+offending field. An owner `*T` and a growable array `[T]` are `Clone` if `T` is (cloning allocates new storage).
 
 ```oof
 @impl(Clone)
-class Tree { i32 value, ?*Tree left, ?*Tree right, *[i32] tags }
+class Tree { i32 value, ?*Tree left, ?*Tree right, [i32] tags }
 
 class Handle { i32 fd }
 @impl(Clone)

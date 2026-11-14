@@ -11,7 +11,7 @@ program (or, with `@tls`, of each thread):
 static u32 MAX_USERS = 1_000
 pub static f64 TAU = 6.283185307179586
 static [u8; 4] MAGIC = [0x7f, 'E' as u8, 'L' as u8, 'F' as u8]
-static &[char] GREETING = "hello"
+static []char GREETING = "hello"
 
 @tls
 static mut u64 request_count = 0

@@ -83,12 +83,12 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
 ## Postfix operators
 
 - **Call** `f(args)`, **method call** `e.m(args)`: see [Calls and methods](calls.md).
-- **Index** `e[i]`: `e` is an array `[T; N]`, a slice link `&[T]`/`&mut [T]` or a growable array `*[T]`, or an
+- **Index** `e[i]`: `e` is an array `[T; N]`, a slice `[]T`/`[]mut T` or a growable array `[T]`, or an
   owner or link to one of these (dereferenced automatically). `i` has type `usize` (untyped literals and narrower
   unsigned types convert). The result is a place of type `T`; see [Arrays and slices](../types/arrays.md) for the
-  bounds check. If `i` is a range `a..b`, `a..=b`, `a..`, `..b` or `..`, `e[i]` denotes the sub-sequence; such an
-  expression must be the operand of `&` or `&mut` and yields a slice link. Ranges out of bounds or with
-  `a > b` panic.
+  bounds check. If `i` is a range `a..b`, `a..=b`, `a..`, `..b` or `..`, `e[i]` is a *slice* of the sub-sequence
+  (type `[]T`, or `[]mut T` where a mutable slice is expected and `e` is a mutable place); see
+  [Slices](../types/arrays.md#slices). Ranges out of bounds or with `a > b` panic.
 - **Field access** `e.f`: `e` is a struct value or place, or an owner or link to one (dereferenced automatically,
   any number of times). Raw pointers are *not* dereferenced automatically. The field must be visible. The
   pseudo-field `len` of arrays, slices and growable arrays yields the number of elements (`usize`) and is not a place.
@@ -118,7 +118,7 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
   Applied to an unsigned type it is a compile error.
 - `&e` and `&mut e`: if `e` is a value expression, a temporary is created (see [Places and values](index.md#places-and-values)).
   A link must not point into the inline payload of an optional or of an enum variant
-  (see [Optionals](../types/optionals.md#restrictions)). Applied to a range-indexed place, they yield a slice link.
+  (see [Optionals](../types/optionals.md#restrictions)).
   What creating and holding a link means for memory safety is described in [Links and views](../hbc/links-views.md).
 - `*e` on a raw pointer requires an unsafe context ([Unsafe code](../unsafe.md)). Moving a value out of `*e`
   is allowed only if `e` is an owner held in a place the compiler tracks; the owner is consumed and its allocation
@@ -126,8 +126,8 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
   [Copy, move and clone](../ownership/copy-move.md).
 - `new e` evaluates `e`, allocates heap storage for a `T`, moves the value into it and returns the unique owner.
   In `new T(args)` the compiler constructs the object in place. Two forms are special:
-  `new [T]`, where `T` is a type, creates an empty growable array of type `*[T]`, and `new` applied directly to a
-  list literal (`new [a, b, c]`, `new [e; n]`) creates a growable array `*[T]` holding the elements; in
+  `new [T]`, where `T` is a type, creates an empty growable array of type `[T]`, and `new` applied directly to a
+  list literal (`new [a, b, c]`, `new [e; n]`) creates a growable array `[T]` holding the elements; in
   `new [e; n]`, `n` may be any `usize` expression. To allocate a fixed-size array use parentheses: `new ([0u8; 64])`
   has type `*[u8; 64]`. `new [X]` is read as an empty growable array if `X` is clearly a type: a primitive type
   name, `Self`, a name starting with an upper-case letter, a type with type arguments or a function type, possibly
@@ -260,10 +260,10 @@ v[i] = make(&mut v)           // make runs before v[i] is located; it may resize
 
 - `sizeof(T)` is a constant expression of type `usize`: the size of a value of type `T` in bytes, including padding.
   `sizeof(u0)` is `0`.
-- `typeof(e)` yields the name of the static type of `e` as a string literal (type `&[char]`), for example `"u32"`,
-  `"&mut [u8]"` or `"std.io::File"`. `e` is not evaluated.
+- `typeof(e)` yields the name of the static type of `e` as a string literal (type `[]char`), for example `"u32"`,
+  `"[]mut u8"` or `"std.io::File"`. `e` is not evaluated.
 
 ```oof
 usize n = sizeof(u64)             // 8
-&[char] t = typeof(1u8 + 2)       // "u8"
+[]char t = typeof(1u8 + 2)       // "u8"
 ```

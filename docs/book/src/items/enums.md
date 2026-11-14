@@ -51,7 +51,7 @@ d := 2 as Color                 // error: no conversion from integer to `Color`
 Enums are inspected with [`match`](../expr/match.md), which must cover every variant or contain a wildcard arm:
 
 ```oof
-&[char] name(Color c) {
+[]char name(Color c) {
     match c {
         Color::Red   => "red",
         Color::Green => "green",

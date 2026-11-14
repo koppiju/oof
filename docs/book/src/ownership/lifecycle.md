@@ -61,7 +61,7 @@ Two kinds of values hold no linear value even though their type could:
   somewhere in the function: a value may then be stored into it through the link at any time, so it counts as
   possibly holding a value and must not go out of scope (let the callee return the value instead of storing it
   through a link);
-- an empty growable array: a `*[T]` of a linear `T` may be destroyed, and its destruction is preceded by the runtime
+- an empty growable array: a `[T]` of a linear `T` may be destroyed, and its destruction is preceded by the runtime
   check `E` that it is empty ([emptiness](../hbc/runtime-checks.md#emptiness)), proven statically where the
   compiler knows the array is empty (e.g. right after `pop` returned `none`).
 

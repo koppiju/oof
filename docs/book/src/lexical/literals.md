@@ -60,7 +60,7 @@ string_literal = '"' { utf-8 character except '"', "\" and line feed | escape } 
 ```
 
 A string literal denotes a sequence of bytes (the UTF-8 encoding of its content, with escapes replaced).
-Its type is `&[char]`, a link to statically allocated, immutable storage that lives for the entire execution of the
+Its type is `[]char`, a link to statically allocated, immutable storage that lives for the entire execution of the
 program. No terminating zero byte is part of the slice; the compiler stores one after the last byte so that
 string literals can be passed to C functions expecting zero-terminated strings (see [FFI](../unsafe.md)).
 

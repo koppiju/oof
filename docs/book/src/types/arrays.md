@@ -24,26 +24,55 @@ can prove the index in range (e.g. a loop `for i in 0..a.len` over the same arra
 
 ## Slices
 
-A slice link `&[T]` (or `&mut [T]`) refers to a contiguous sequence of elements stored elsewhere: in an array, in a
-growable array or in static storage. It consists of a link to the first element and a length (`s.len`).
+A slice `[]T` (or `[]mut T`) refers to a contiguous sequence of elements stored elsewhere: in an array, in a
+growable array, in another slice or in static storage. It consists of a link to the first element and a length
+(`s.len`). A slice is created by indexing with a *range*:
+
+| range | elements |
+|---|---|
+| `a[..]` | all |
+| `a[lo..]` | from `lo` to the end |
+| `a[..hi]` | from the start to `hi`, excluding `hi` |
+| `a[lo..hi]` | from `lo` to `hi`, excluding `hi` |
+| `a[lo..=hi]` | from `lo` to `hi`, including `hi` |
 
 ```oof
-[u32; 5] a = [1, 2, 3, 4, 5]
-&[u32] all  = &a           // arrays convert to slices
-&[u32] mid  = &a[1..4]     // elements 1, 2, 3
+mut [u32; 5] a = [1, 2, 3, 4, 5]
+[]u32 mid = a[1..4]           // elements 1, 2, 3
+tail := mid[1..]              // []u32: elements 2, 3
+[]mut u32 front = a[..2]      // a mutable slice: one is expected and `a` is mutable
+front[0] = 7
 ```
 
-Slice links are links: they protect the storage they point into in the same way as `&T`.
+The bounds are of type `usize`; a range out of bounds, or with `lo > hi`, panics (the check is reported and
+eliminated like an index check). A range index yields a mutable slice `[]mut T` exactly where one is expected (a
+declaration, an argument, a field or a return value of type `[]mut T`) and the indexed place is mutable; otherwise
+it yields `[]T`. A mutable slice converts to an immutable one. Arrays, growable arrays and links to them also
+convert to a slice of all their elements (`[]u32 all = &a`, see [Conversions](conversions.md)).
+
+Slices are links: they protect the storage they point into in the same way as `&T`. A slice is not created with
+`&` (`&a[1..3]` is an error); `&[T]` is a link to a growable array, not a slice.
 
 ## Growable arrays
 
-`*[T]` is an owner of a heap buffer of `T`s with a length and a capacity. It is a move type.
+`[T]` is an owner of a heap buffer of `T`s with a length and a capacity. It is a move type.
 
 ```oof
-mut v := new [u32]                 // *[u32], empty
+mut v := new [u32]                 // [u32], empty
 v.push(1)
 v.push(2)
-&[u32] view = &v                   // slice of the current elements
+[]u32 view = &v                   // slice of the current elements
+```
+
+A *buffer literal* `new [a, b, c]` creates a growable array holding the listed elements, `new [e; n]` one holding
+`n` copies of the copy value `e` (`n` a constant). The elements are evaluated (and moved, for move types) first, in
+order; then the array is created and the elements are stored in it as if by `push`. The element type is that of the
+list, or the element type of an expected `[T]`:
+
+```oof
+mut v := new [1, 2, 3]             // [i32]
+zeros := new [0u8; 16]             // [u8], 16 elements
+nodes := new [new Node(1), new Node(2)]   // [*Node]: the owners move into the array
 ```
 
 Growing the buffer may move its elements to a new allocation. While a link into the buffer exists, an operation that

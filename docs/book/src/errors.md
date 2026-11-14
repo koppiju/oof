@@ -34,7 +34,7 @@ u32 c = div(x, y)!!                 // panic on failure
 u32 d = div(x, y)                   // error: unhandled errors of `MathErr` from call to `div`
 ```
 
-A function can return both an optional and an error: `?Record find(&[char] key) !IoErr`. The error is handled
+A function can return both an optional and an error: `?Record find([]char key) !IoErr`. The error is handled
 first, and the result is a `?Record`.
 
 This requirement applies to every kind of call to a fallible function: calls of functions, methods, associated
@@ -68,7 +68,7 @@ the operand belongs to the `oof` expression and is not applied to the operand as
 ```oof
 errset ParseErr { EMPTY, BAD_DIGIT }
 
-u32 parse(&[char] s) !ParseErr {
+u32 parse([]char s) !ParseErr {
     if s.len == 0 { oof::EMPTY }
     mut u32 v = 0
     for i in 0..s.len {
@@ -100,7 +100,7 @@ If it fails, the block `b` is evaluated instead, and its value becomes the value
 u32 r = div(x, y) catch { 0 }                 // fallback value
 u32 s = div(x, y) catch { return 1 }         // leave the function
 ?u32 t = div(x, y) catch { none }             // the result type is ?u32
-u0 log_all(&[u32] xs) {
+u0 log_all([]u32 xs) {
     for x in xs {
         u32 q = div(100, *x) catch { continue }   // x: &u32
         io::println("%", q)
@@ -117,8 +117,8 @@ passed on, and rethrown:
 ```oof
 errset AppErr = IoErr | ParseErr
 
-Config load_or_default(&[char] path) !AppErr {
-    *[char] text = read_file(path) catch e {
+Config load_or_default([]char path) !AppErr {
+    [char] text = read_file(path) catch e {
         match e {
             IoErr::NOT_FOUND => return Config::default(),
             _                => oof e,       // rethrow all other I/O errors
@@ -138,7 +138,7 @@ wildcard arm `_`. Since `all` contains every error of the program, matching on a
 `_`.
 
 ```oof
-&[char] describe(IoErr e) {
+[]char describe(IoErr e) {
     match e {
         IoErr::NOT_FOUND                     => "no such file",
         IoErr::DENIED | IoErr::BROKEN_PIPE   => "access failed",
@@ -162,13 +162,13 @@ it had executed `oof e` with the caller's error `e`. On success, `call!` yields 
 ```oof
 errset ReadErr = IoErr | ParseErr
 
-u32 read_number(&[char] path) !ReadErr {
-    *[char] text = read_file(path)!      // IoErr ⊆ ReadErr
+u32 read_number([]char path) !ReadErr {
+    [char] text = read_file(path)!      // IoErr ⊆ ReadErr
     parse(&text)!                        // ParseErr ⊆ ReadErr
 }
 
-u32 broken(&[char] path) !ParseErr {
-    *[char] text = read_file(path)!      // error: `IoErr` is not a subset of `ParseErr`
+u32 broken([]char path) !ParseErr {
+    [char] text = read_file(path)!      // error: `IoErr` is not a subset of `ParseErr`
     parse(&text)!
 }
 ```

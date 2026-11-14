@@ -16,7 +16,7 @@ u32 add(u32 a, u32 b) {
     a + b
 }
 
-pub f64 mean(&[f64] xs) {
+pub f64 mean([]f64 xs) {
     mut sum := 0.0
     for x in xs { sum += *x }   // x: &f64
     sum / (xs.len as f64)
@@ -39,7 +39,7 @@ Generic functions are described in [Generics](../types/generics.md).
 
 ```oof
 u0 consume(*Buffer b) { }         // b is destroyed at the end of consume
-u0 fill(&mut [u8] dst, u8 v) {
+u0 fill([]mut u8 dst, u8 v) {
     for i in 0..dst.len { dst[i] = v }
 }
 u32 countdown(mut u32 n) {
@@ -85,7 +85,7 @@ u32 div(u32 a, u32 b) !MathErr {
     a / b
 }
 
-Config load(&[char] path) !IoErr | ParseErr { /* ... */ }
+Config load([]char path) !IoErr | ParseErr { /* ... */ }
 ```
 
 A function without an error set clause (or with `!empty`) cannot return errors. It can still panic. Every call of
@@ -103,7 +103,7 @@ types. Parameter names, `mut` on parameters, the return type, and the error set 
 
 ```oof
 u0 print(u32 v)     { /* ... */ }
-u0 print(&[char] s) { /* ... */ }
+u0 print([]char s) { /* ... */ }
 u0 print(f64 v)     { /* ... */ }
 u32 print(u32 v)    { 0 }     // error: `print(u32)` is already declared
 ```
@@ -153,9 +153,9 @@ not handle errors. A call to a fallible function must still be handled: `discard
 
 ```oof
 @discardable
-usize push_back(&mut *[u32] v, u32 x) { v.push(x); v.len }
+usize push_back(&mut [u32] v, u32 x) { v.push(x); v.len }
 
-u0 example(&mut *[u32] v) {
+u0 example(&mut [u32] v) {
     push_back(v, 1);       // ok: @discardable (the `;` discards the result)
     add(1, 2);             // error: unused result of type `u32`; use `discard`
     discard add(1, 2)      // ok
@@ -173,7 +173,7 @@ An unsafe context is the operand of an `unsafe` expression, `unsafe e`. The oper
 ```oof
 unsafe u8 peek(#u8 p) { unsafe *p }
 
-u8 first(&[u8] s) {
+u8 first([]u8 s) {
     p := s as #u8              // creating a raw pointer is safe
     unsafe peek(p)              // calling peek is not
 }

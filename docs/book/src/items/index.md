@@ -101,7 +101,7 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 pub struct Rgb { pub u8 r, pub u8 g, pub u8 b }
 
 @impl(Clone) @pub_init
-pub class Image { pub u32 width, pub u32 height, *[Rgb] pixels }
+pub class Image { pub u32 width, pub u32 height, [Rgb] pixels }
 ```
 
 The attributes `@copy` and `@clone` of earlier versions no longer exist: a `struct` is always a copy type, a
