@@ -1,3 +1,188 @@
 # Blocks and declarations
 
-> **Status:** this chapter has not been written yet.
+## Blocks
+
+```text
+block      = "{" { statement terminator } [ statement ] "}" ;
+terminator = ";" | line break ;
+```
+
+A block executes its statements in order. Statements are separated by `;` or by a line break; a statement that
+starts with a block-like expression needs no terminator (see [Statement termination](#statement-termination)).
+The *value* of the block is:
+
+- the value of its last statement, if that statement is an expression that is not terminated by `;`
+  (this includes a block-like expression in last position);
+- otherwise, if the end of the block cannot be reached because its statements diverge, the block is diverging;
+- otherwise the block has type `u0`.
+
+A `;` after a statement makes it evaluate to `u0`: `{ f() }` has the value of `f()`, `{ f(); }` has type `u0`.
+
+```oof
+u32 a = { t := f(); t * t }      // u32
+u32 b = { g(); }                 // error: the block has type u0
+u32 c = { if x { 1 } else { 2 } } // u32: the if is the last statement
+```
+
+The empty block `{}` has type `u0`.
+
+## Statement termination
+
+Semicolons are optional. A line break ends a statement if
+
+1. the statement is complete at that point (it does not end with an operator, an opening delimiter or a keyword that
+   requires an operand), and
+2. the token after the line break can begin an expression or statement.
+
+Consequently a line break does *not* end a statement when the next line starts with a token that can only continue
+an expression: `.` (method chains), the binary-only operators (`+`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`,
+`&&`, `||`, `??`, `|`, `^`, `<<`, `>>`), assignment operators, `as`, `catch`, `!!`, `else`. The tokens `-`, `*`,
+`&`, `..`, `..=`, `(`, `[` and `!` can also begin an expression, so a line starting with one of them begins a new
+statement. Inside parentheses and brackets line breaks are insignificant; inside the braces of a block they are
+significant.
+
+The following details complete the rule:
+
+- The operand of `return` and `break` and the upper bound of a range must start on the same line as the keyword or
+  the range operator; otherwise they are absent (`return` on a line of its own returns no value).
+- In a declaration with explicit type, the name must be on the same line as the type.
+- A statement that starts with a block-like expression (`if`, `match`, `loop`, `while`, `for`, a block, `unsafe { }`,
+  `lock`, `context`) ends after that expression, without a terminator. An operator after it does not continue it:
+  write `(match x { ... }).f()` or bind the value first.
+
+```oof
+i32 demo() {
+    p := Point(23, 54)
+    x, y := p
+    mut r := 0
+    if x > 0 {
+        r = 89
+    }
+    r                       // the value of the block, returned from demo
+}
+
+total := items
+    .filter(is_valid)       // continues: a line cannot start with '.'
+    .count()
+sum := a +
+    b                       // continues: the first line ends with an operator
+neg := a
+-b                          // two statements: 'neg := a' and '-b' (an unused value: error)
+```
+
+A statement that is not the last one of its block and whose value is not of type `u0` is an error unless it is
+terminated by `;` and its value may be discarded (see [Statements](index.md#statements)).
+
+The body of a function is a block. If its final expression `e` is present, its value is returned, exactly as if it
+were written `return e`:
+
+```oof
+u32 square(u32 x) { x * x }
+```
+
+Items at module level that end with a terminator (`use`, `extend`, `static`, error set unions, functions without a
+body) may also end with a line break instead of `;` (`use std.io`, `static i32 LIMIT = 10`).
+
+A function whose return type is not `u0` must return a value on every path: its body must have a value of the
+return type or be diverging.
+
+## Scopes
+
+Every block introduces a new scope. A local variable is in scope from the end of its declaration to the end of the
+innermost enclosing block. The parameters of a function are in scope in the outermost block of its body, as if
+they were declared at its start. The bindings introduced by patterns (`if some(x) = e`, `match` arms, `for`) are
+in scope in the block or arm they control.
+
+When a scope is left — normally, or by `return`, `break`, `continue`, a thrown error or a jump through an enclosing
+loop — the variables declared in it that are live are destroyed, in reverse declaration order (see
+[Object lifecycle](../ownership/lifecycle.md) and [Destruction](../hbc/destruction.md)).
+
+### Shadowing
+
+A local variable may have the same name as a variable of an *enclosing* scope or as an item; inside its scope the
+name refers to the inner variable. Two variables declared in the *same* scope must have different names, and a
+local variable must not have the same name as a parameter of the function in the outermost block of the body.
+
+```oof
+u32 f(u32 x) {
+    u32 y = 1
+    u32 y = 2           // error: y is already declared in this scope
+    u32 x = 3           // error: x is a parameter
+    {
+        u32 y = y + 1   // ok: shadows the outer y; the initializer refers to the outer y
+    }
+    y
+}
+```
+
+The initializer of a declaration is evaluated before the new name comes into scope; it refers to any previous
+variable of the same name.
+
+## Variable declarations
+
+```text
+declaration = [ modifier ] type identifier [ "=" expression ]     // explicit type
+            | [ modifier ] identifier ":=" expression ;            // shorthand, inferred type
+modifier    = "mut" | "smu" ;
+```
+
+Like every statement, a declaration ends with a `terminator` (`;` or a line break).
+
+- `T x = e` declares a variable of type `T` and initializes it with `e`, which must have type `T` or be
+  implicitly convertible to `T` (see [Conversions](../types/conversions.md)).
+- `x := e` declares a variable whose type is the type of `e`. Untyped literals take their default type
+  (`n := 7` declares an `i32`).
+- `T x` declares a variable without initializing it. It must be assigned before it is used
+  (see [Initialization states](../ownership/init-states.md)).
+- Without a modifier the variable is immutable: it can be initialized once (also deferred, on every path at most
+  once) and is not a mutable place. With `mut` it can be reassigned and mutated in place. With `smu` it is a
+  *shared-mutable* variable that can be accessed by several threads (see [Concurrency](../concurrency.md)).
+- The type of a variable must not be `u0` (or a type equivalent to it, such as `[T; 0]`).
+
+```oof
+u8 x = 42
+mut u8 y = 42
+y = 67
+x = 1                      // error: x is not mutable
+p := new Point(1, 2)       // *Point (p is immutable, so its point is too)
+mut q := new Point(3, 4)   // q and its point can be modified
+u32 z
+if c { z = 1 } else { z = 2 }
+```
+
+Declaring a variable is a transfer from the initializer to the variable: a place used as initializer is copied or
+moved (see [Copy, move and clone](../ownership/copy-move.md)).
+
+## Unpacking
+
+A shorthand declaration with several targets destructures a struct value into new variables, one per field.
+
+```text
+unpacking     = unpack_target "," unpack_target { "," unpack_target } ":=" expression ;
+unpack_target = [ modifier ] identifier | "_" | ".." ;
+```
+
+- The initializer must have a struct or class type `S`. Its value is transferred into the statement: a place of a move type
+  is moved out as a whole (it is moved-out afterwards); a place of a copy type is copied.
+- The fields are matched to the targets in declaration order. An identifier declares a new variable of the field's
+  type, initialized with the field's value; a modifier applies to that target only. `_` ignores one field. `..`
+  ignores all fields not matched by the other targets; it may appear at most once, at any position.
+- Without `..`, the number of targets must equal the number of fields of `S`.
+- Ignored fields are destroyed at the end of the statement, in declaration order. They are subject to the usual
+  rules on destruction; a field whose type cannot be destroyed implicitly here (private or `@explicit` destructor)
+  cannot be ignored.
+- `S` must not have a user-defined destructor, because unpacking would bypass it.
+- Every field of `S` must be visible where it is unpacked (`pub`, or unpacking in the module declaring `S`).
+- Patterns cannot be nested: each target is a single name.
+
+```oof
+struct Point { i32 x, i32 y }
+struct Vec3 { f32 x, f32 y, f32 z }
+
+p := Point(23, 54)
+x, y := p                       // x = 23, y = 54
+a, _, c := Vec3(1, 2, 3)        // a = 1, c = 3
+.., mut last := Vec3(4, 5, 6)
+first, .., z := v               // v is moved-out afterwards if Vec3 is not a copy type
+a, b := Vec3(1, 2, 3)           // error: 2 targets for 3 fields
+```
