@@ -1,0 +1,598 @@
+//! Mid-level IR: a control-flow graph of basic blocks over places.
+//!
+//! MIR is where memory safety is analysed and instrumented. Compared to HIR it
+//!
+//! - has explicit control flow (basic blocks and terminators),
+//! - evaluates every expression into a temporary local, so operands are places or constants,
+//! - makes storage explicit (`StorageLive`/`StorageDead`), and distinguishes moves from copies,
+//! - makes destruction explicit (`Drop`, refined into groups by drop elaboration),
+//! - contains runtime operations (`Rt`) inserted by instrumentation lowering, each with a stable id.
+
+use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyId;
+use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
+use crate::datastructures::span::Span;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Local(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BlockId(pub u32);
+
+/// The return place of every body. In a fallible function (`T f(..) !E`) it has the type `Fallible { value: T, .. }`:
+/// it holds a success until a `Failure` is assigned to it, and the returned value is stored into its `Payload`.
+pub const RETURN_PLACE: Local = Local(0);
+
+#[derive(Debug, Clone)]
+pub struct Body {
+    pub owner: DefId,
+    /// `locals[0]` is the return place, followed by the parameters
+    pub locals: Vec<LocalDecl>,
+    pub arg_count: usize,
+    pub blocks: Vec<BasicBlock>,
+    pub span: Span,
+    /// Locals into which no link is counted (decided by hybrid borrow checking, `passes::hbc`): they carry no
+    /// metadata header, so links into them are created with a null root and their `l` bookkeeping is a no-op.
+    pub uncounted_roots: std::collections::BTreeSet<Local>,
+    /// Link holders (locals of link type) whose links are not counted (decided by hybrid borrow checking,
+    /// `passes::hbc::uncounted`): their retains are erased, and destroying or overwriting them releases nothing.
+    pub uncounted_links: std::collections::BTreeSet<Local>,
+}
+
+impl Body {
+    pub fn block(&self, id: BlockId) -> &BasicBlock {
+        &self.blocks[id.0 as usize]
+    }
+
+    pub fn local(&self, local: Local) -> &LocalDecl {
+        &self.locals[local.0 as usize]
+    }
+
+    pub fn args(&self) -> impl Iterator<Item = Local> {
+        (1..=self.arg_count as u32).map(Local)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalDecl {
+    pub ty: TyId,
+    pub mutable: bool,
+    /// a shared-mutable (`smu`) variable: its storage is a root with a reader-writer lock
+    pub smu: bool,
+    /// `None` for temporaries
+    pub name: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct BasicBlock {
+    pub statements: Vec<Statement>,
+    pub terminator: Terminator,
+}
+
+impl BasicBlock {
+    /// The instrumentation ids of the block: runtime operations, lifetime checks of destruction groups and the
+    /// sites of its call (checks performed by intrinsics, the operations of context starts).
+    pub fn instr_ids(&self) -> Vec<InstrId> {
+        let statements = self.statements.iter().filter_map(|st| match &st.kind {
+            StatementKind::Rt(op) => Some(op.id),
+            StatementKind::DestroyGroup { check, .. } => *check,
+            _ => None,
+        });
+        let call = match &self.terminator.kind {
+            TerminatorKind::Call { callee, .. } => callee.sites(),
+            _ => Vec::new(),
+        };
+        statements.chain(call).collect()
+    }
+}
+
+/// Source information attached to statements and terminators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Origin {
+    pub span: Span,
+    /// the AST node the operation was created for
+    pub node: NodeId,
+}
+
+// ------------------------------------------------------------------------------------------------
+// PLACES AND OPERANDS
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Place {
+    pub local: Local,
+    pub projection: Vec<Projection>,
+    /// `Some(def)` if the place is (inside) the global variable `def`; `local` is then ignored
+    pub global: Option<DefId>,
+}
+
+impl Place {
+    pub fn local(local: Local) -> Place {
+        Place { local, projection: Vec::new(), global: None }
+    }
+
+    pub fn global(def: DefId) -> Place {
+        Place { local: RETURN_PLACE, projection: Vec::new(), global: Some(def) }
+    }
+
+    pub fn project(&self, p: Projection) -> Place {
+        let mut projection = self.projection.clone();
+        projection.push(p);
+        Place { local: self.local, projection, global: self.global }
+    }
+
+    /// The place extended by the projections `ps`.
+    pub fn project_all(&self, ps: &[Projection]) -> Place {
+        let mut projection = self.projection.clone();
+        projection.extend_from_slice(ps);
+        Place { local: self.local, projection, global: self.global }
+    }
+
+    /// Whether `prefix` is this place or a place containing it (same base, leading projections).
+    pub fn starts_with(&self, prefix: &Place) -> bool {
+        self.local == prefix.local && self.global == prefix.global && self.projection.starts_with(&prefix.projection)
+    }
+
+    /// Whether the two places may overlap: they have the same base and the projections of one are a prefix of the
+    /// other's (indices may be equal). Meaningful for places that are not reached through links.
+    pub fn may_overlap(&self, other: &Place) -> bool {
+        let is_index = |x: &Projection| matches!(x, Projection::Index(_) | Projection::ConstIndex(_));
+        let same = |x: &Projection, y: &Projection| match (x, y) {
+            (Projection::ConstIndex(i), Projection::ConstIndex(j)) => i == j,
+            _ if is_index(x) && is_index(y) => true,
+            _ => x == y,
+        };
+        self.local == other.local
+            && self.global == other.global
+            && self.projection.iter().zip(&other.projection).all(|(x, y)| same(x, y))
+    }
+
+    /// whether the place goes through a link, owner or raw pointer
+    pub fn has_deref(&self) -> bool {
+        self.projection.iter().any(|p| matches!(p, Projection::Deref))
+    }
+
+    /// The local if the place is a whole local (no projection, not a global).
+    pub fn whole_local(&self) -> Option<Local> {
+        (self.global.is_none() && self.projection.is_empty()).then_some(self.local)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Projection {
+    /// field by index
+    Field(u32),
+    /// array/slice/buffer element; the index is a local of type `usize`
+    Index(Local),
+    /// array element with a constant index
+    ConstIndex(u64),
+    /// target of an owner, link or raw pointer
+    Deref,
+    /// the payload of an optional known to be `some`, or the success value of a `Fallible` result known to be a
+    /// success
+    Payload,
+    /// view an enum place as the given variant (by index); followed by `Field` for the payload fields
+    Downcast(u32),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Operand {
+    Copy(Place),
+    Move(Place),
+    Const(Const),
+}
+
+impl Operand {
+    /// The place a `Copy` or `Move` operand reads.
+    pub fn place(&self) -> Option<&Place> {
+        match self {
+            Operand::Copy(p) | Operand::Move(p) => Some(p),
+            Operand::Const(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Const {
+    Int { value: u128, ty: TyId },
+    Float { value: f64, ty: TyId },
+    Bool(bool),
+    Char(u8),
+    Unit,
+    /// a string literal (`[]char` to static storage)
+    Str(Vec<u8>),
+    Fn(DefId),
+    /// payload-free enum variant or error id
+    Def(DefId),
+    None { ty: TyId },
+}
+
+// ------------------------------------------------------------------------------------------------
+// STATEMENTS
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct Statement {
+    pub kind: StatementKind,
+    pub origin: Origin,
+}
+
+#[derive(Debug, Clone)]
+pub enum StatementKind {
+    Assign(Place, Rvalue),
+    /// marks the start of a local's lifetime
+    StorageLive(Local),
+    /// marks the end of a local's lifetime (after its value has been dropped or moved)
+    StorageDead(Local),
+    /// sets an optional place to `none` without dropping (used after moving out of it)
+    SetNone(Place),
+    /// destroys the value in the place (if initialized); refined by drop elaboration
+    Drop(Place),
+    /// destroys the values of several places as one destruction group (book: hbc/destruction.md):
+    /// 1. user destructors of all members, 2. release of all links stored in the group,
+    /// 3. lifetime check (`L`, if `check` is `Some`) on every root of the group, 4. free
+    ///
+    /// `partial` lists the members (by index) whose value has been partially moved out and that take part only in
+    /// some steps (see [`PartialMember`]); all other members are whole values. Analyses that only ask which
+    /// storage dies treat a partial member like the destruction of its whole place (a conservative
+    /// approximation).
+    DestroyGroup { places: Vec<Place>, partial: Vec<(usize, PartialMember)>, check: Option<InstrId> },
+    /// a runtime operation inserted by instrumentation lowering
+    Rt(RtOp),
+    /// releases the reader-writer locks of shared-mutable roots acquired by an `AcquireLocks` with the same targets
+    /// (at the exit of a `lock` block); not instrumentation, it is never erased
+    ReleaseLocks { targets: Vec<(Place, bool)> },
+    Nop,
+}
+
+/// How a member of a destruction group whose value has been partially moved out takes part in the protocol
+/// (book: `hbc/destruction.md`, "Partially moved objects"). The remaining initialized parts of the value are
+/// members of their own.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartialMember {
+    /// an owner whose target has been (partially) moved out: only the target's storage takes part (it is checked in
+    /// step 3 and freed in step 4)
+    Shell,
+    /// a struct with a user destructor whose fields have been partially moved out: only its destructor runs (step
+    /// 1), told the availability of every field (in declaration order)
+    Destructor(Vec<FieldAvailability>),
+    /// only the storage root containing the place takes part: it is checked in step 3, nothing is destroyed or
+    /// freed. Used for a local with a header (links may point into its frame storage) that is not destroyed as a
+    /// whole (its storage ends with the scope), and before a value is moved out of a place that links may reach
+    /// through the root (D13, see `mir_build::elaborate::move_checks`)
+    Storage,
+}
+
+/// Whether a field of a partially moved struct is available (fully initialized) when its destructor runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldAvailability {
+    Available,
+    /// moved out (or only partially initialized)
+    MovedOut,
+    /// available if all these drop flags are set
+    Flags(Vec<Local>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Rvalue {
+    Use(Operand),
+    /// `&place` / `&mut place`
+    Link { mutable: bool, place: Place },
+    /// address of a place as raw pointer
+    RawAddr { mutable: bool, place: Place },
+    Unary(UnOp, Operand),
+    /// arithmetic is checked: the operation panics on overflow / division by zero
+    Binary(BinOp, Operand, Operand),
+    Cast(Operand, TyId),
+    /// `some(x)`
+    Some(Operand),
+    /// struct/array value from its parts
+    Aggregate(AggregateKind, Vec<Operand>),
+    /// `[x; n]`
+    Repeat(Operand, u64),
+    /// allocate a heap object initialized with the operand; result is an owner
+    New(Operand),
+    /// allocate an empty growable array
+    NewBuffer,
+    /// length of an array, slice or buffer place
+    Len(Place),
+    /// whether an optional place holds `some`
+    IsSome(Place),
+    /// discriminant of an enum place; for a `Fallible` place: its error id (0 = success)
+    Discriminant(Place),
+    /// a failed result (of type `Fallible`) with the error id of the operand (`oof`, forwarding with `!`)
+    Failure(Operand),
+    /// `place[lo..hi]` / `place[lo..hi]` — a slice of part of an array, slice or buffer
+    /// (`hi == None`: up to the end; bounds are checked: lo <= hi <= len, panics otherwise)
+    SliceOf { mutable: bool, place: Place, lo: Operand, hi: Option<Operand> },
+}
+
+impl Rvalue {
+    /// The operands the rvalue reads (and, for `Move` operands, moves out of).
+    pub fn operands(&self) -> Vec<&Operand> {
+        match self {
+            Rvalue::Use(o)
+            | Rvalue::Unary(_, o)
+            | Rvalue::Cast(o, _)
+            | Rvalue::Some(o)
+            | Rvalue::New(o)
+            | Rvalue::Repeat(o, _)
+            | Rvalue::Failure(o) => vec![o],
+            Rvalue::Binary(_, a, b) => vec![a, b],
+            Rvalue::Aggregate(_, ops) => ops.iter().collect(),
+            Rvalue::SliceOf { lo, hi, .. } => {
+                let mut v = vec![lo];
+                v.extend(hi.iter());
+                v
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The place the rvalue names directly (not through an operand): the target of a link, raw address or slice,
+    /// or the place whose length, `some`-ness or discriminant it inspects.
+    pub fn place(&self) -> Option<&Place> {
+        match self {
+            Rvalue::Link { place, .. }
+            | Rvalue::RawAddr { place, .. }
+            | Rvalue::Len(place)
+            | Rvalue::IsSome(place)
+            | Rvalue::Discriminant(place)
+            | Rvalue::SliceOf { place, .. } => Some(place),
+            _ => None,
+        }
+    }
+
+    /// The place a link created by this rvalue points into: `&place`, `&mut place` and slices `place[lo..hi]`.
+    /// The storage root of that place is a *link target*: it needs a link count unless hybrid borrow checking
+    /// proves the links into it uncounted.
+    pub fn linked_place(&self) -> Option<&Place> {
+        match self {
+            Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => Some(place),
+            _ => None,
+        }
+    }
+
+    /// The place a mutable link, mutable slice or mutable raw address created by this rvalue points into: the
+    /// place may be written (or have fields moved out) through it.
+    pub fn mutably_linked_place(&self) -> Option<&Place> {
+        match self {
+            Rvalue::Link { mutable: true, place }
+            | Rvalue::RawAddr { mutable: true, place }
+            | Rvalue::SliceOf { mutable: true, place, .. } => Some(place),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AggregateKind {
+    Struct(DefId),
+    Array(TyId),
+    Variant(DefId),
+}
+
+// ------------------------------------------------------------------------------------------------
+// TERMINATORS
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct Terminator {
+    pub kind: TerminatorKind,
+    pub origin: Origin,
+}
+
+#[derive(Debug, Clone)]
+pub enum TerminatorKind {
+    Goto(BlockId),
+    /// branch on a `bool` operand
+    If { cond: Operand, then: BlockId, else_: BlockId },
+    /// branch on an integer value (match on integers, chars, enum discriminants)
+    Switch { value: Operand, targets: Vec<(u128, BlockId)>, otherwise: BlockId },
+    Call {
+        callee: Callee,
+        args: Vec<Operand>,
+        destination: Place,
+        target: BlockId,
+    },
+    Return,
+    /// an unconditional panic
+    Panic(String),
+    /// a panic naming the error id `error` (`docs/book/src/errors.md#panics`): "unhandled error `Set::ID` from call to
+    /// `call`" for a failed call handled by `!!`, "error `Set::ID`" for `oof e!!` (`call` is `None`)
+    PanicError { error: Operand, call: Option<String> },
+    /// statically unreachable
+    Unreachable,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Callee {
+    Fn(DefId),
+    Indirect(Operand),
+    /// an intrinsic; `site` is the instrumentation site of a check the intrinsic performs
+    /// (the relocation check `R` of `push`)
+    Intrinsic { kind: Intrinsic, site: Option<InstrId> },
+    /// starts a context: the function `func` (lifted from a `context` block) on a thread of its own, with the
+    /// arguments as its parameters; the destination receives the promise
+    Spawn(Box<Spawn>),
+}
+
+impl Callee {
+    /// The instrumentation sites of the checks and bookkeeping the call itself performs (the relocation check of
+    /// `push`; the isolation checks and view registrations of a context start).
+    pub fn sites_mut(&mut self) -> Vec<&mut Option<InstrId>> {
+        match self {
+            Callee::Intrinsic { site, .. } => vec![site],
+            Callee::Spawn(s) => s.args.iter_mut().flat_map(|a| [&mut a.view, &mut a.isolation]).collect(),
+            Callee::Fn(_) | Callee::Indirect(_) => vec![],
+        }
+    }
+
+    /// The instrumentation sites of the call itself (see [`Callee::sites_mut`]).
+    pub fn sites(&self) -> Vec<InstrId> {
+        match self {
+            Callee::Intrinsic { site, .. } => site.iter().copied().collect(),
+            Callee::Spawn(s) => s.args.iter().flat_map(|a| a.view.iter().chain(a.isolation.iter()).copied()).collect(),
+            Callee::Fn(_) | Callee::Indirect(_) => vec![],
+        }
+    }
+}
+
+/// A context start: the lifted function and how each argument is captured.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spawn {
+    pub func: DefId,
+    pub args: Vec<SpawnArg>,
+}
+
+/// One argument of a context start, with the instrumentation sites of the operations the start performs on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpawnArg {
+    pub mode: CaptureMode,
+    /// `a`: the context's view on the root of the local passed by link (`Read`, `Write`), held until the join
+    pub view: Option<InstrId>,
+    /// `T`: the isolation check of the value (moved, or passed by link)
+    pub isolation: Option<InstrId>,
+}
+
+// ------------------------------------------------------------------------------------------------
+// RUNTIME OPERATIONS (hybrid borrow checking)
+// ------------------------------------------------------------------------------------------------
+
+/// Category of an instrumentation entry, see `docs/book/src/hbc/runtime-checks.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RtKind {
+    /// check `L`: link count of a root must be zero before destruction
+    LifetimeCheck,
+    /// check `R`: buffer link count must be zero before relocation
+    RelocationCheck,
+    /// check `A`: no conflicting held view
+    AccessCheck,
+    /// check `O`: destination is not owned by the moved object
+    OwnershipCheck,
+    /// check `I`: field is available
+    InitCheck,
+    /// check `B`: index in bounds
+    BoundsCheck,
+    /// bookkeeping `l`: increment / decrement a link count
+    LinkCount,
+    /// bookkeeping `a`: register / unregister a held view
+    ViewRegistration,
+    /// bookkeeping `o`: update the ownership parent
+    ParentUpdate,
+    /// bookkeeping `i`: update an availability bit
+    AvailabilityUpdate,
+    /// check `T`: a value used by a context is isolated
+    IsolationCheck,
+    /// blocking `K`: acquiring the locks of shared-mutable storage, which may wait for another thread
+    LockAcquire,
+    /// check `D`: the thread holds no lock when it is about to wait (deadlock freedom, D45)
+    DeadlockCheck,
+    /// check `E`: a growable array of linear elements is empty when it is destroyed
+    EmptinessCheck,
+}
+
+impl RtKind {
+    pub fn code(self) -> char {
+        match self {
+            RtKind::LifetimeCheck => 'L',
+            RtKind::RelocationCheck => 'R',
+            RtKind::AccessCheck => 'A',
+            RtKind::OwnershipCheck => 'O',
+            RtKind::InitCheck => 'I',
+            RtKind::BoundsCheck => 'B',
+            RtKind::LinkCount => 'l',
+            RtKind::ViewRegistration => 'a',
+            RtKind::ParentUpdate => 'o',
+            RtKind::AvailabilityUpdate => 'i',
+            RtKind::IsolationCheck => 'T',
+            RtKind::LockAcquire => 'K',
+            RtKind::DeadlockCheck => 'D',
+            RtKind::EmptinessCheck => 'E',
+        }
+    }
+
+    /// Whether the operation is a check (it may fail); otherwise it is bookkeeping or a blocking operation.
+    pub fn is_check(self) -> bool {
+        self != RtKind::LockAcquire && self.code().is_ascii_uppercase()
+    }
+
+    /// Whether the operation may wait for another thread (blocking entries of the report).
+    pub fn is_blocking(self) -> bool {
+        self == RtKind::LockAcquire
+    }
+}
+
+/// Stable identifier of an instrumentation site: the item, the kind and the ordinal of the site
+/// among the sites of that kind within the item (in source order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InstrId {
+    pub item: DefId,
+    pub kind: RtKind,
+    pub ordinal: u32,
+}
+
+/// The identifier shown in reports, runtime failures and diagnostics: the kind's code and the 1-based ordinal,
+/// e.g. `L0001` for the first lifetime-check site of an item.
+impl std::fmt::Display for InstrId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{:04}", self.kind.code(), self.ordinal + 1)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RtOp {
+    pub id: InstrId,
+    pub kind: RtOpKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RtOpKind {
+    /// `l`: the link stored in `link` now contributes to its target root's count
+    Retain { link: Place },
+    /// `l`: the link stored in `link` no longer contributes
+    Release { link: Place },
+    /// `L`: the root containing `place` must have a zero link count
+    CheckUnlinked { place: Place },
+    /// `R`: the buffer must have a zero link count
+    CheckBufferUnlinked { buffer: Place },
+    /// `a`: register a held view on the root of `place`
+    EnterView { place: Place, mutable: bool },
+    /// `a`: unregister the held view
+    ExitView { place: Place, mutable: bool },
+    /// `A`: the access must not conflict with a held view
+    CheckAccess { place: Place, write: bool },
+    /// `o`: the owner in `owner` is now stored in the root containing `parent_place`. In an implicit destructor, an
+    /// `o` on (a part of) a field of the receiver applies only if the availability mask passed to the destructor
+    /// marks the field available (the moved-out fields of the receiver hold stale owners)
+    SetParent { owner: Place, parent_place: Option<Place> },
+    /// `O`: installing `owner` into `destination` must not create a cycle
+    CheckNotAncestor { owner: Place, destination: Place },
+    /// `i`: mark field availability
+    SetAvailable { place: Place, available: bool },
+    /// `I`: the field must be available
+    CheckAvailable { place: Place },
+    /// `I`: in a user destructor, the field `place` of the receiver (`self.f`) must be available: the destroyed
+    /// object may have been partially moved out, the destructor is told which fields are available
+    CheckReceiverAvailable { place: Place },
+    /// `B`: `index < len`
+    CheckBounds { index: Operand, len: Operand },
+    /// `K`: acquire the reader-writer locks of the shared-mutable roots of the places (exclusively where marked),
+    /// all together in a global order; may wait for other threads
+    AcquireLocks { targets: Vec<(Place, bool)> },
+    /// `D`: the thread is about to wait (`wait`) and must not hold a lock on shared-mutable storage
+    CheckNoLocksHeld { wait: Wait },
+    /// `E`: the growable array at `buffer`, whose elements are linear, must be empty (it is about to be destroyed)
+    CheckEmpty { buffer: Place },
+}
+
+/// What a thread waits for (deadlock freedom, D45).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// the locks of a `lock` block on shared-mutable storage
+    Lock,
+    /// a context (`Promise::join`, `Promise::cancel`)
+    Join,
+}
