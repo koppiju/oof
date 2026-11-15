@@ -13,7 +13,8 @@
 //!   see `patterns::bind`), not out of an enum nested in another payload.
 //!
 //! Places reached from a local through fields and owners only are tracked by drop elaboration, which reports uses
-//! of moved-out places; links to them are covered by the lifetime checks of moves (`elaborate::move_checks`).
+//! of moved-out places. A tracked place cannot be moved out of inside a `lock` block locking it (or a part of it);
+//! links to it are covered by the lifetime checks of moves (`elaborate::move_checks`).
 
 use super::Builder;
 use super::guards::GuardAccess;
@@ -46,6 +47,8 @@ const NOTE_INDEX: &str = "elements cannot be left moved-out; exchange the elemen
                           new_value)` or `swap`, or use optional elements and take them (which leaves `none`)";
 const NOTE_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object owned \
                             by one (the enum is consumed); bind the outer payload first and match it on its own";
+const NOTE_LOCKED: &str = "the lock binding links to the locked place until the end of the `lock` block; move the \
+                           value after the block";
 const NOTE_GLOBAL: &str = "a global variable is never moved out; empty an optional global with `replace`";
 
 impl Builder<'_, '_> {
@@ -65,7 +68,10 @@ impl Builder<'_, '_> {
                 self.error(msg, note);
                 Operand::Move(p)
             }
-            Ok(MoveOut::Plain) => Operand::Move(p),
+            Ok(MoveOut::Plain) => {
+                self.check_not_locked(&p);
+                Operand::Move(p)
+            }
             Ok(MoveOut::Take) => {
                 let t = self.temp(ty);
                 self.assign(Place::local(t), Rvalue::Use(Operand::Move(p.clone())));
@@ -77,6 +83,16 @@ impl Builder<'_, '_> {
                 Operand::Move(Place::local(t))
             }
             Ok(MoveOut::FieldThroughLink(field)) => self.move_field_through_link(p, ty, field),
+        }
+    }
+
+    /// Reports a move out of a place overlapping a place locked by an enclosing `lock` block: the lock binding links
+    /// to the locked place until the end of the block (book: `hbc/links-views.md`, "Held views").
+    fn check_not_locked(&mut self, p: &Place) {
+        let locked = self.scopes.iter().flat_map(|s| &s.views).find(|(v, _)| v.may_overlap(p));
+        if let Some((v, _)) = locked {
+            let msg = format!("cannot move out of `{}` while `{}` is locked", self.desc(p), self.desc(v));
+            self.error(msg, NOTE_LOCKED);
         }
     }
 

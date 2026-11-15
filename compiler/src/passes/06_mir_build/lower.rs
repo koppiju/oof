@@ -28,14 +28,18 @@
 //! - `patterns.rs`: pattern tests and bindings,
 //! - `guards.rs`: pattern guards (bindings in place, read-only, until the guard has succeeded),
 //! - `calls.rs`: calls, aggregates of constructors and intrinsics,
+//! - `concurrency.rs`: `lock` blocks,
 //! - `errors.rs`: handled calls of fallible functions, throwing errors and panicking with them,
+//! - `access.rs`: access checks (`A`) for held views (a pass over the lowered body),
 //! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links,
 //! - `receiver_availability.rs`: availability checks (`I`) of the receiver's fields in user destructors (the
 //!   destroyed object may have been partially moved out).
 
+mod access;
 mod availability;
 mod buffers;
 mod calls;
+mod concurrency;
 mod control_flow;
 mod errors;
 mod expr;
@@ -55,7 +59,7 @@ use std::collections::{HashMap, HashSet};
 
 use self::scopes::{LoopCx, Scope, ScopeKind};
 use super::{PTy, Sites, TyCx};
-use crate::datastructures::ir::hir::{self, ExprId, LocalId};
+use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, Place, Projection, RETURN_PLACE, RtKind, RtOp,
     RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
@@ -66,6 +70,34 @@ use crate::utils::diag::Diag;
 
 pub(crate) use self::availability::availability;
 pub(crate) use self::receiver_availability::{partially_moved_fields, receiver_availability};
+
+/// Types of places on which views may be held or that are shared-mutable storage ("held-type sets").
+#[derive(Debug, Default)]
+pub(crate) struct HeldTypes {
+    /// the types of the targets of `lock` blocks (of shared-mutable targets: of their contents): accesses to roots
+    /// of these types get access checks
+    pub all: HashSet<TyId>,
+}
+
+/// The held-type sets of the program.
+pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
+    let mut held = HeldTypes::default();
+    let bodies = tcx.typed.bodies.values().chain(tcx.typed.statics.values().map(|(_, b)| b));
+    for body in bodies {
+        for e in &body.exprs {
+            if let ExprKind::Lock { targets, .. } = &e.kind {
+                for t in targets {
+                    let ty = body.expr(t.place).ty;
+                    held.all.insert(match tcx.kind(ty) {
+                        TyKind::Smu(inner) => *inner,
+                        _ => ty,
+                    });
+                }
+            }
+        }
+    }
+    held
+}
 
 /// The state of lowering one body.
 pub(crate) struct Builder<'a, 'b> {
@@ -81,6 +113,9 @@ pub(crate) struct Builder<'a, 'b> {
     /// origin of the emitted statements
     origin: Origin,
     sites: &'b mut Sites,
+    held: &'b HeldTypes,
+    /// the bindings of `lock` blocks (accesses through them need no access check)
+    lock_bindings: HashSet<Local>,
     /// the by-value bindings of the pattern whose guard is being lowered, with the matched part each denotes in
     /// place (see `guards.rs`)
     guard_bindings: HashMap<LocalId, Place>,
@@ -106,6 +141,7 @@ pub(crate) fn lower_body(
     owner: DefId,
     hir: &hir::Body,
     ret: TyId,
+    held: &HeldTypes,
     sites: &mut Sites,
     moved_fields: &mut HashSet<(DefId, u32)>,
 ) -> (Body, Vec<Diag>) {
@@ -143,6 +179,8 @@ pub(crate) fn lower_body(
         loops: Vec::new(),
         origin,
         sites,
+        held,
+        lock_bindings: HashSet::new(),
         guard_bindings: HashMap::new(),
         preplaced: HashMap::new(),
         unit_sink: RETURN_PLACE,
@@ -158,7 +196,7 @@ pub(crate) fn lower_body(
     // consumes its parameter: it is never run by the protocol, which only destroys the fields of such values.
     let is_destructor = tcx.typed.implicit_destructor_owner(owner).is_some();
     let scoped = if is_destructor { vec![] } else { params.clone() };
-    b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped });
+    b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped, views: vec![], locks: vec![] });
 
     // owners passed in are ownership roots of this frame (the arguments may have been moved out of heap objects,
     // and the receiver of a destructor is a copy of the destroyed object)
@@ -178,6 +216,9 @@ pub(crate) fn lower_body(
     b.expr_into(&dest, hir.value);
     b.cleanup(0);
     b.terminate(TerminatorKind::Return);
+    if !b.held.all.is_empty() {
+        b.access_checks();
+    }
     (b.body, b.errors)
 }
 

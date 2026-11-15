@@ -12,7 +12,7 @@
 //! 1. lowering of all bodies ([`lower`]): HIR → control-flow graph. Scope exits are emitted as unelaborated
 //!    `DestroyGroup { check: None }` statements listing every local of the exited scopes (reverse declaration
 //!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
-//!    operations (`l`, `O`, `o`, `B`, `R`) are inserted with provisional ids. Lowering runs over all
+//!    operations (`l`, `O`, `o`, `B`, `R`, `a`, `A`) are inserted with provisional ids. Lowering runs over all
 //!    bodies first because the fields moved out (through links) anywhere in the program decide where availability
 //!    is tracked.
 //! 2. per body, availability instrumentation (`I`, `i`) for those fields ([`lower::availability`]), and in user
@@ -35,7 +35,7 @@
 //!   descriptions), shared with `hbc` and code generation,
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
 //!   `instrumentation`, `expr`, `statements`, `control_flow`, `loops`, `patterns`, `calls`, `errors` (handled
-//!   calls of fallible functions, `oof`) and `availability`,
+//!   calls of fallible functions, `oof`), `access` and `availability`,
 //! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`,
 //!   `diagnostics`, `plan` and `rewrite`,
 //! - `sites.rs`: instrumentation sites and their final numbering,
@@ -77,6 +77,7 @@ pub struct MirOutput {
 /// Lowers every function body and every global initializer of the program to MIR.
 pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     let tcx = TyCx { program, typed };
+    let held = lower::held_types(&tcx);
     let mut out = MirOutput::default();
 
     // phase 1: lowering of all bodies
@@ -85,7 +86,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     for (def, hir_body, ret) in items(typed) {
         let module = tcx.def_module(def);
         let mut sites = Sites::default();
-        let (body, errors) = lower::lower_body(&tcx, def, hir_body, ret, &mut sites, &mut moved_fields);
+        let (body, errors) = lower::lower_body(&tcx, def, hir_body, ret, &held, &mut sites, &mut moved_fields);
         out.diags.extend(errors);
         lowered.push((module, body, sites));
     }

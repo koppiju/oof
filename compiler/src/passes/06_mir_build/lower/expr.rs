@@ -25,7 +25,7 @@ impl Builder<'_, '_> {
             ExprKind::For { binding, iter, body, .. } => self.for_into(*binding, iter, *body),
             ExprKind::Match { scrutinee, arms } => self.match_into(dest, *scrutinee, arms),
             ExprKind::With { binding, mutable, place, body } => self.with_into(dest, *binding, *mutable, *place, *body),
-            ExprKind::Lock { .. } => self.unsupported("`lock` blocks"),
+            ExprKind::Lock { targets, body } => self.lock_into(dest, targets, *body),
             ExprKind::Return(v) => self.return_from(*v),
             ExprKind::Break { value } => self.break_from(*value),
             ExprKind::Continue => self.continue_in(),

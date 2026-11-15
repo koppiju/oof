@@ -2,12 +2,12 @@
 //!
 //! Every local lives in a scope: the locals of a block in its block scope, temporaries in the temp scope of the
 //! enclosing statement. Leaving scopes (normally, or by `break`, `continue`, `return` or a failed pattern) emits
-//! their exit: one unelaborated destruction group of all their locals (book: `hbc/destruction.md`, "Destruction
-//! groups") and the `StorageDead`s.
+//! their exit: the release of held views and locks, one unelaborated destruction group of all their locals (book:
+//! `hbc/destruction.md`, "Destruction groups") and the `StorageDead`s.
 
 use super::Builder;
 use crate::datastructures::ir::hir::LocalId;
-use crate::datastructures::ir::mir::{BlockId, Local, LocalDecl, Place, StatementKind};
+use crate::datastructures::ir::mir::{BlockId, Local, LocalDecl, Place, RtKind, RtOpKind, StatementKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyId;
 
@@ -24,6 +24,10 @@ pub(super) struct Scope {
     pub kind: ScopeKind,
     /// locals destroyed at the exit, in declaration order
     pub locals: Vec<Local>,
+    /// held views registered in this scope (`lock`), released at its exit
+    pub views: Vec<(Place, bool)>,
+    /// the shared-mutable roots locked by this scope (`lock` on `smu` storage), released at its exit
+    pub locks: Vec<(Place, bool)>,
 }
 
 /// The targets of `break` and `continue` in a loop.
@@ -98,7 +102,7 @@ impl Builder<'_, '_> {
 
     /// Opens a scope; returns its depth (the index to pass to [`Self::cleanup`]).
     pub(super) fn push_scope(&mut self, kind: ScopeKind) -> usize {
-        self.scopes.push(Scope { kind, locals: vec![] });
+        self.scopes.push(Scope { kind, locals: vec![], views: vec![], locks: vec![] });
         self.scopes.len() - 1
     }
 
@@ -116,16 +120,29 @@ impl Builder<'_, '_> {
         self.pop_scope();
     }
 
-    /// Emits the exit of `scopes[from..]` (innermost first) without popping them: one destruction group of all
-    /// their locals (reverse declaration order) and the `StorageDead`s.
+    /// Emits the exit of `scopes[from..]` (innermost first) without popping them: released views, one
+    /// destruction group of all their locals (reverse declaration order) and the `StorageDead`s.
     pub(super) fn cleanup(&mut self, from: usize) {
+        let mut views = Vec::new();
+        let mut locks = Vec::new();
         let mut places = Vec::new();
         let mut dead = Vec::new();
         for s in self.scopes[from..].iter().rev() {
+            views.extend(s.views.iter().rev().cloned());
+            if !s.locks.is_empty() {
+                locks.push(s.locks.clone());
+            }
             for l in s.locals.iter().rev() {
                 places.push(Place::local(*l));
                 dead.push(*l);
             }
+        }
+        for (place, mutable) in views {
+            let desc = format!("held view: release the view of `{}`", self.desc(&place));
+            self.rt(RtKind::ViewRegistration, RtOpKind::ExitView { place, mutable }, desc);
+        }
+        for targets in locks {
+            self.push(StatementKind::ReleaseLocks { targets });
         }
         if !places.is_empty() {
             self.push(StatementKind::DestroyGroup { places, partial: Vec::new(), check: None });
