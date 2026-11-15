@@ -406,6 +406,37 @@ fn moving_out_by_indexing_or_of_a_global_is_an_error() {
     assert!(e.contains("out of `G`: `G` is a global variable"), "{e}");
 }
 
+/// A buffer literal is an empty buffer followed by one `push` (without relocation check) per element, evaluated
+/// before the buffer is created.
+#[test]
+fn buffer_literal_pushes_its_elements() {
+    snapshot(
+        "u0 f(i32 a) { b := new [a, 2] }\nu8 main() { 0 }",
+        "f",
+        r#"
+fn#0(_1: i32) -> u0 {
+    let _0: u0;
+    let _2: u0;
+    let _3: [i32]; // b
+    bb0: {
+        StorageLive(_3);
+        _3 = new_buffer;
+        _2 = Push(copy _3, copy _1) -> bb1;
+    }
+    bb1: {
+        _2 = Push(copy _3, const 2_i32) -> bb2;
+    }
+    bb2: {
+        DestroyGroup([_3], check L0001);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+}
+"#,
+    );
+}
+
 const ITEM: &str = "class Res(*i32 p)\nenum Item { Pair(Res, Res), Nothing }\n";
 
 /// Moving a payload field out of an enum consumes the enum: it is moved into a temporary, the bindings take their

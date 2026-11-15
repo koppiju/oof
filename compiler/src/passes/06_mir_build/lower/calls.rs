@@ -2,7 +2,7 @@
 
 use super::Builder;
 use crate::datastructures::ir::hir::{ExprId, Intrinsic};
-use crate::datastructures::ir::mir::{AggregateKind, Callee, Operand, Place, Rvalue, TerminatorKind};
+use crate::datastructures::ir::mir::{AggregateKind, Callee, Operand, Place, Projection, Rvalue, TerminatorKind};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::TyId;
 
@@ -75,12 +75,52 @@ impl Builder<'_, '_> {
                 let p = self.link_target_place(args[0]);
                 self.assign(dest.clone(), Rvalue::Len(p));
             }
-            Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap => {
-                self.unsupported("`push`, `pop`, `replace` and `swap`")
+            Intrinsic::Push => {
+                let buf = self.link_target_place(args[0]);
+                let v = self.call_arg(args[1]);
+                self.push_onto(dest, buf, v);
+            }
+            Intrinsic::Pop => {
+                let buf = self.link_target_place(args[0]);
+                self.emit_call(dest, callee(None), vec![Operand::Copy(buf)]);
+            }
+            Intrinsic::Replace | Intrinsic::Swap => {
+                // the links are read (like the arguments of `print`), not moved into the intrinsic: their
+                // temporaries keep their link counts until the end of the statement, which releases them
+                let ops: Vec<Operand> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| match (kind, i) {
+                        (Intrinsic::Replace, 1) => self.call_arg(*a),
+                        _ => Operand::Copy(self.place(*a)),
+                    })
+                    .collect();
+                if let (Some(a), Some(b)) = (ops.first().and_then(Operand::place), ops.get(1).and_then(Operand::place)) {
+                    let target_a = a.project(Projection::Deref);
+                    if kind == Intrinsic::Replace {
+                        // `replace(&mut place, value)` moves `value` into `place`
+                        self.intrinsic_install(b, &target_a);
+                    } else {
+                        self.swap_bookkeeping(target_a, b.project(Projection::Deref));
+                    }
+                }
+                self.emit_call(dest, callee(None), ops);
             }
             Intrinsic::Join | Intrinsic::Cancel | Intrinsic::Cancelled => {
                 self.unsupported("`Promise::join`, `Promise::cancel` and `cancelled`")
             }
         }
+    }
+
+    /// `swap(&mut x, &mut y)` moves each value into the other place: both ownership checks see the parents before
+    /// the swap, then both parents are updated.
+    fn swap_bookkeeping(&mut self, a: Place, b: Place) {
+        let Some(ty) = self.tcx.place_ty_id(&self.body.locals, &a) else { return };
+        self.ownership_check(&a, ty, &b);
+        self.ownership_check(&b, ty, &a);
+        let ca = self.tcx.ownership_container(&self.body.locals, &a);
+        let cb = self.tcx.ownership_container(&self.body.locals, &b);
+        self.parent_update(&a, ty, cb, true);
+        self.parent_update(&b, ty, ca, true);
     }
 }

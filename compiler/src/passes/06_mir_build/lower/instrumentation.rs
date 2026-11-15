@@ -209,6 +209,15 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Ownership check and bookkeeping before the owners in `value` are moved into `dest` by an intrinsic.
+    pub(super) fn intrinsic_install(&mut self, value: &Place, dest: &Place) {
+        let Some(ty) = self.tcx.place_ty_id(&self.body.locals, value) else { return };
+        self.ownership_check(value, ty, dest);
+        let container = self.tcx.ownership_container(&self.body.locals, dest);
+        let from_heap = self.tcx.ownership_container(&self.body.locals, value).is_some();
+        self.parent_update(value, ty, container, from_heap);
+    }
+
     /// Copies a link-holding operand into a temporary of its own (with its own contribution), so that it can be
     /// transferred (moved) into a parameter, a buffer or a replaced place.
     pub(super) fn materialize(&mut self, op: Operand, ty: TyId) -> Operand {

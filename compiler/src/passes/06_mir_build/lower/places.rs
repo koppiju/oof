@@ -127,6 +127,14 @@ impl Builder<'_, '_> {
         p
     }
 
+    /// The place of the growable array handle a `push`/`pop` operates on (`buf` may be a link to it).
+    pub(super) fn buffer_handle(&self, buf: &Place) -> Place {
+        match self.place_kind(buf) {
+            Some(TyKind::Link { .. }) => buf.project(Projection::Deref),
+            _ => buf.clone(),
+        }
+    }
+
     /// The place a link argument points to (`&mut buf` → `buf`), or the link place itself.
     pub(super) fn link_target_place(&mut self, e: ExprId) -> Place {
         match &self.hir.expr(e).kind {

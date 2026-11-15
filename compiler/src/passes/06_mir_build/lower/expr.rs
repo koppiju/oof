@@ -46,8 +46,8 @@ impl Builder<'_, '_> {
             }
             ExprKind::Intrinsic { kind, args } => self.intrinsic_into(dest, *kind, args),
             ExprKind::Coerce { kind: Coercion::ImplicitCtor(def), expr } => self.call_into(dest, *def, &[*expr]),
-            ExprKind::New(_) if matches!(self.kind(hir.expr(e).ty), TyKind::Buffer(_)) => {
-                self.unsupported("growable array literals")
+            ExprKind::New(x) if matches!(self.kind(hir.expr(e).ty), TyKind::Buffer(_)) => {
+                self.buffer_literal_into(dest, *x)
             }
             ExprKind::New(x) => {
                 let op = self.operand(*x);

@@ -12,7 +12,7 @@
 //! 1. lowering of all bodies ([`lower`]): HIR → control-flow graph. Scope exits are emitted as unelaborated
 //!    `DestroyGroup { check: None }` statements listing every local of the exited scopes (reverse declaration
 //!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
-//!    operations (`l`, `O`, `o`, `B`) are inserted with provisional ids. Lowering runs over all
+//!    operations (`l`, `O`, `o`, `B`, `R`) are inserted with provisional ids. Lowering runs over all
 //!    bodies first because the fields moved out (through links) anywhere in the program decide where availability
 //!    is tracked.
 //! 2. per body, availability instrumentation (`I`, `i`) for those fields ([`lower::availability`]), and in user

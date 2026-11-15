@@ -33,6 +33,7 @@
 //!   destroyed object may have been partially moved out).
 
 mod availability;
+mod buffers;
 mod calls;
 mod control_flow;
 mod expr;
