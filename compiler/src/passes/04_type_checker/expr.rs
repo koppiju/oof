@@ -2,6 +2,7 @@
 //! (`docs/book/src/expr/index.md`). The other expression kinds are checked in the sub-modules.
 
 mod blocks;
+mod memory;
 
 use super::infer::InferTable;
 use super::types::{int_suffix_ty, primitive};
@@ -85,9 +86,8 @@ impl<'p> Checker<'p> {
                 Some(l) => self.local_expr(l, span, origin),
                 None => self.invalid_expr(span, origin, "`this` can only be used in methods"),
             },
-            K::None | K::Some(_) | K::Link { .. } | K::New(_) | K::NewBuffer(_) | K::Field { .. } | K::Index { .. } | K::Unwrap(_) => {
-                self.unsupported_expr(span, origin, "optionals, links, owners and places are")
-            }
+            K::None => self.check_none(ex, span, origin),
+            K::Some(inner) => self.check_some(inner, ex, span, origin),
             K::List(xs) => self.check_list(xs, ex, span, origin),
             K::Repeat { elem, count } => self.check_repeat(elem, count, ex, span, origin),
             K::Paren(inner) => self.check_expr_kind(inner, ex),
@@ -99,6 +99,9 @@ impl<'p> Checker<'p> {
                 let ty = self.ety(v);
                 self.add_expr(ExprKind::Unsafe(v), ty, span, origin)
             }
+            K::Link { mutable, operand } => self.check_link(*mutable, operand, span, origin),
+            K::New(inner) => self.check_new(inner, ex, span, origin),
+            K::NewBuffer(t) => self.check_new_buffer(t, span, origin),
             K::Discard(inner) => {
                 let v = self.check_expr(inner, Expect::None);
                 self.ety_default(v);
@@ -115,6 +118,9 @@ impl<'p> Checker<'p> {
             ),
             K::Call { .. } => self.unsupported_expr(span, origin, "calls are"),
             K::MethodCall { .. } => self.unsupported_expr(span, origin, "method calls are"),
+            K::Field { base, name } => self.check_field(base, name, span, origin),
+            K::Index { base, index } => self.check_index(base, index, ex, span, origin),
+            K::Unwrap(inner) => self.check_unwrap(inner, span, origin),
             K::Catch { .. } | K::Forward(_) | K::Oof { .. } => self.unsupported_expr(span, origin, "error handling is"),
             K::If { .. } | K::While { .. } | K::Loop { .. } | K::For { .. } | K::Return(_) | K::Break { .. } | K::Continue => {
                 self.unsupported_expr(span, origin, "control flow is")

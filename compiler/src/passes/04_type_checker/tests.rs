@@ -4,11 +4,17 @@
 mod calls;
 mod enums;
 mod items;
+mod memory;
 
 use super::check_program;
+use crate::datastructures::ir::hir::{Body, Coercion, ExprKind, Lit};
 use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::resolver::load_source;
 use crate::utils::diag::Diags;
+
+/// A struct declaration used by several tests.
+const POINT: &str = "struct Point(i32 x, i32 y)\n";
 
 fn check(src: &str) -> (Typed, Diags) {
     let mut diags = Diags::default();
@@ -23,6 +29,12 @@ fn ok(src: &str) -> Typed {
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "unexpected errors: {:#?}\nin:\n{}", errors, src);
     typed
+}
+
+/// Wraps statements into `u8 main() { .. 0 }`.
+#[track_caller]
+fn ok_main(stmts: &str) -> Typed {
+    ok(&format!("u8 main() {{\n{}\n0\n}}\n", stmts))
 }
 
 #[track_caller]
@@ -42,4 +54,40 @@ fn err(src: &str, needle: &str) {
 #[track_caller]
 fn err_main(stmts: &str, needle: &str) {
     err(&format!("u8 main() {{\n{}\n0\n}}\n", stmts), needle)
+}
+
+fn main_body(t: &Typed) -> &Body {
+    &t.bodies[&t.main.expect("no main")]
+}
+
+fn local_ty(t: &Typed, name: &str) -> String {
+    let b = main_body(t);
+    let l = b.locals.iter().find(|l| l.name == name).unwrap_or_else(|| panic!("no local {}", name));
+    ty_name(t, l.ty)
+}
+
+/// A type in display form; structs and enums are shown as `struct` and `enum`.
+fn ty_name(t: &Typed, ty: TyId) -> String {
+    match t.types.kind(ty) {
+        TyKind::Int(it) => it.name().to_string(),
+        TyKind::Float(FloatTy::F32) => "f32".into(),
+        TyKind::Float(FloatTy::F64) => "f64".into(),
+        TyKind::Bool => "bool".into(),
+        TyKind::Char => "char".into(),
+        TyKind::Optional(i) => format!("?{}", ty_name(t, *i)),
+        TyKind::Owner(i) => format!("*{}", ty_name(t, *i)),
+        TyKind::Buffer(i) => format!("[{}]", ty_name(t, *i)),
+        TyKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *target)),
+        TyKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *elem)),
+        TyKind::Array { elem, len } => format!("[{}; {}]", ty_name(t, *elem), len),
+        TyKind::Promise(i) => format!("Promise[{}]", ty_name(t, *i)),
+        TyKind::Smu(i) => format!("smu {}", ty_name(t, *i)),
+        TyKind::Struct { .. } => "struct".into(),
+        TyKind::Enum { .. } => "enum".into(),
+        k => format!("{:?}", k),
+    }
+}
+
+fn has_coercion(t: &Typed, kind: Coercion) -> bool {
+    t.bodies.values().any(|b| b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Coerce { kind: k, .. } if k == kind)))
 }
