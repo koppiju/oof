@@ -1,0 +1,67 @@
+//! Constants and operands.
+
+use super::Builder;
+use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind};
+use crate::datastructures::ir::mir::{Const, Operand};
+use crate::datastructures::types::ty::{TyId, TyKind};
+
+impl Builder<'_, '_> {
+    /// The constant of a literal of type `ty` (integer literals may have float or `char` type).
+    fn lit_const(&self, lit: hir::Lit, ty: TyId) -> Const {
+        match lit {
+            hir::Lit::Int(v) => match self.kind(ty) {
+                TyKind::Float(_) => Const::Float { value: v as i128 as f64, ty },
+                TyKind::Char => Const::Char(v as u8),
+                _ => Const::Int { value: v, ty },
+            },
+            hir::Lit::Float(f) => Const::Float { value: f, ty },
+            hir::Lit::Bool(b) => Const::Bool(b),
+            hir::Lit::Char(c) => Const::Char(c),
+            hir::Lit::Unit => Const::Unit,
+        }
+    }
+
+    /// The expression as a constant, if it is one.
+    pub(super) fn as_const(&self, e: ExprId) -> Option<Const> {
+        let ex = self.hir.expr(e);
+        match &ex.kind {
+            ExprKind::Lit(l) => Some(self.lit_const(*l, ex.ty)),
+            ExprKind::Str(s) => Some(Const::Str(s.clone())),
+            ExprKind::FnRef { def, .. } => Some(Const::Fn(*def)),
+            ExprKind::Const(d) => Some(Const::Def(*d)),
+            ExprKind::None => Some(Const::None { ty: ex.ty }),
+            ExprKind::Coerce { kind: Coercion::NumericWiden | Coercion::Unify, expr } => {
+                let inner = self.hir.expr(*expr);
+                match &inner.kind {
+                    ExprKind::Lit(l) => Some(self.lit_const(*l, ex.ty)),
+                    ExprKind::None => Some(Const::None { ty: ex.ty }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The expression as an operand: a constant, a transfer out of a place, or a temporary holding its value.
+    pub(super) fn operand(&mut self, e: ExprId) -> Operand {
+        if let Some(c) = self.as_const(e) {
+            return Operand::Const(c);
+        }
+        if self.is_place(e) {
+            let p = self.place(e);
+            return self.move_or_copy(p, self.ty(e));
+        }
+        Operand::Move(self.eval_to_temp(e))
+    }
+
+    /// An operand passed by transfer to a callee (or stored by an intrinsic).
+    pub(super) fn call_arg(&mut self, e: ExprId) -> Operand {
+        let op = self.operand(e);
+        self.materialize(op, self.ty(e))
+    }
+
+    /// `usize` constant operand.
+    pub(super) fn usize_const(&self, value: u128) -> Operand {
+        Operand::Const(Const::Int { value, ty: self.tcx.typed.common.usize })
+    }
+}

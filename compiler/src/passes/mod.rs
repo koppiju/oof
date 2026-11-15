@@ -16,4 +16,9 @@ pub mod type_checker;
 #[path = "05_monomorphization/monomorphization.rs"]
 pub mod monomorphization;
 
+/// HIR → MIR lowering; drop elaboration runs inside this pass (`mir_build::elaborate`), per body, between
+/// lowering and finalization.
+#[path = "06_mir_build/mir_build.rs"]
+pub mod mir_build;
+
 pub mod legacy;

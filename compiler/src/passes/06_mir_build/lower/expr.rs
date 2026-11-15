@@ -1,0 +1,101 @@
+//! The expression dispatcher, assignments and scoped bindings (`with`).
+
+use super::Builder;
+use super::scopes::ScopeKind;
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, LocalId};
+use crate::datastructures::ir::mir::{Callee, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::types::ty::TyKind;
+
+impl Builder<'_, '_> {
+    /// Writes the value of `e` into the fresh place `dest`.
+    pub(super) fn expr_into(&mut self, dest: &Place, e: ExprId) {
+        self.with_origin(e, |this| this.expr_kind_into(dest, e));
+    }
+
+    fn expr_kind_into(&mut self, dest: &Place, e: ExprId) {
+        let hir = self.hir;
+        match &hir.expr(e).kind {
+            ExprKind::Block(b) => self.block_into(dest, b),
+            ExprKind::Unsafe(x) => self.expr_into(dest, *x),
+            ExprKind::Context(_) | ExprKind::Spawn { .. } => self.unsupported("`context` blocks"),
+            ExprKind::If { .. }
+            | ExprKind::Return(_)
+            | ExprKind::Binary { op: BinOp::And | BinOp::Or | BinOp::Coalesce, .. } => {
+                self.unsupported("`if`, `return`, `&&`, `||` and `??`")
+            }
+            ExprKind::Loop { .. }
+            | ExprKind::While { .. }
+            | ExprKind::For { .. }
+            | ExprKind::Break { .. }
+            | ExprKind::Continue => self.unsupported("loops"),
+            ExprKind::Match { .. } => self.unsupported("`match` expressions"),
+            ExprKind::With { binding, mutable, place, body } => self.with_into(dest, *binding, *mutable, *place, *body),
+            ExprKind::Lock { .. } => self.unsupported("`lock` blocks"),
+            ExprKind::Handle { .. } | ExprKind::CallValue | ExprKind::Throw(_) | ExprKind::PanicWithError(_) => {
+                self.unsupported("error handling")
+            }
+            ExprKind::Error => self.terminate(TerminatorKind::Panic("compile error".into())),
+            ExprKind::Assign { op, place, value } => self.assign_expr(*op, *place, *value),
+            ExprKind::Call { callee, args, .. } => self.call_into(dest, *callee, args),
+            ExprKind::CallIndirect { callee, args } => {
+                let c = self.operand(*callee);
+                let ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
+                self.emit_call(dest, Callee::Indirect(c), ops);
+            }
+            ExprKind::Intrinsic { kind, args } => self.intrinsic_into(dest, *kind, args),
+            ExprKind::Coerce { kind: Coercion::ImplicitCtor(def), expr } => self.call_into(dest, *def, &[*expr]),
+            ExprKind::New(_) if matches!(self.kind(hir.expr(e).ty), TyKind::Buffer(_)) => {
+                self.unsupported("growable array literals")
+            }
+            ExprKind::New(x) => {
+                let op = self.operand(*x);
+                self.assign(dest.clone(), Rvalue::New(op));
+            }
+            ExprKind::Discard(x) => {
+                // evaluated into a temporary that is destroyed at the end of the statement
+                self.eval_to_temp(*x);
+            }
+            _ => {
+                let rv = self.rvalue(e);
+                self.assign(dest.clone(), rv);
+            }
+        }
+    }
+
+    /// `place = value` and `place op= value`. Values that need destruction or hold owners are evaluated into a
+    /// temporary first; then the old value is destroyed (`Drop` marker) and the new one moved in.
+    fn assign_expr(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) {
+        let ty = self.ty(place);
+        if let Some(op) = op {
+            let v = self.operand(value);
+            let p = self.place(place);
+            self.assign(p.clone(), Rvalue::Binary(op, Operand::Copy(p), v));
+            return;
+        }
+        if !self.tcx.needs_destroy(ty) && !self.tcx.holds_owners(ty) {
+            let rv = self.rvalue(value);
+            let p = self.place(place);
+            self.assign(p, rv);
+            return;
+        }
+        // right-hand side first, into a temporary
+        let src = Place::local(self.temp(ty));
+        self.expr_into(&src, value);
+        let p = self.place(place);
+        self.ownership_check(&src, ty, &p);
+        // the old value is destroyed before the new one is stored
+        self.push(StatementKind::Drop(p.clone()));
+        self.assign(p, Rvalue::Use(Operand::Move(src)));
+    }
+
+    /// `with binding = &place { body }`: a link to `place` that lives for the block.
+    fn with_into(&mut self, dest: &Place, binding: LocalId, mutable: bool, place: ExprId, body: ExprId) {
+        self.push_scope(ScopeKind::Block);
+        let p = self.place(place);
+        let l = self.declare(binding);
+        self.assign(Place::local(l), Rvalue::Link { mutable, place: p });
+        self.expr_into(dest, body);
+        self.pop_scope();
+    }
+}

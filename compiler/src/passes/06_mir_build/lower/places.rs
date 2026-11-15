@@ -1,0 +1,137 @@
+//! Places of place expressions and bounds checks (`B`).
+
+use super::Builder;
+use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind, LocalId};
+use crate::datastructures::ir::mir::{
+    Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+};
+use crate::datastructures::types::ty::TyKind;
+
+impl Builder<'_, '_> {
+    /// Whether the expression denotes a place (rather than a value that must be evaluated into a temporary).
+    pub(super) fn is_place(&self, e: ExprId) -> bool {
+        if self.preplaced.contains_key(&e) {
+            return true;
+        }
+        matches!(
+            self.hir.expr(e).kind,
+            ExprKind::Local(_)
+                | ExprKind::Static(_)
+                | ExprKind::Deref(_)
+                | ExprKind::Field { .. }
+                | ExprKind::Index { .. }
+                | ExprKind::Unwrap(_)
+        )
+    }
+
+    /// The place of a place expression; value expressions are evaluated into a temporary.
+    pub(super) fn place(&mut self, e: ExprId) -> Place {
+        if let Some(t) = self.preplaced.get(&e) {
+            return Place::local(*t);
+        }
+        self.with_origin(e, |this| {
+            let hir = this.hir;
+            match &hir.expr(e).kind {
+                ExprKind::Local(l) => this.local_place(*l),
+                ExprKind::Static(d) => Place::global(*d),
+                ExprKind::Deref(x) => this.place(*x).project(Projection::Deref),
+                ExprKind::Field { base, index, .. } => this.place(*base).project(Projection::Field(*index)),
+                ExprKind::Index { base, index } => this.index_place(*base, *index),
+                ExprKind::Unwrap(x) => {
+                    let p = this.place(*x);
+                    this.unwrap_place(p)
+                }
+                _ => this.eval_to_temp(e),
+            }
+        })
+    }
+
+    /// The place of a HIR local: its MIR local.
+    pub(super) fn local_place(&mut self, l: LocalId) -> Place {
+        Place::local(self.local_of(l))
+    }
+
+    /// Evaluates a value expression into a new temporary of the current scope.
+    pub(super) fn eval_to_temp(&mut self, e: ExprId) -> Place {
+        let t = Place::local(self.temp(self.ty(e)));
+        self.expr_into(&t, e);
+        t
+    }
+
+    /// `bool` operand telling whether the optional place `p` holds `some`.
+    pub(super) fn is_some(&mut self, p: &Place) -> Operand {
+        let t = Place::local(self.temp(self.tcx.typed.common.bool));
+        self.push(StatementKind::Assign(t.clone(), Rvalue::IsSome(p.clone())));
+        Operand::Copy(t)
+    }
+
+    /// The payload of the optional place `p` (`x!!`); panics if it is `none`.
+    fn unwrap_place(&mut self, p: Place) -> Place {
+        let cond = self.is_some(&p);
+        let ok = self.new_block();
+        let bad = self.new_block();
+        self.terminate(TerminatorKind::If { cond, then: ok, else_: bad });
+        self.cur = bad;
+        self.terminate(TerminatorKind::Panic("unwrapped none".into()));
+        self.cur = ok;
+        p.project(Projection::Payload)
+    }
+
+    /// The value of a constant index expression.
+    fn const_index(&self, e: ExprId) -> Option<u64> {
+        match &self.hir.expr(e).kind {
+            ExprKind::Lit(hir::Lit::Int(v)) => u64::try_from(*v).ok(),
+            ExprKind::Coerce { kind: Coercion::NumericWiden | Coercion::Unify, expr } => self.const_index(*expr),
+            _ => None,
+        }
+    }
+
+    /// `base[index]`, with a bounds check unless the index is a constant into an array (checked statically by the
+    /// type checker).
+    fn index_place(&mut self, base: ExprId, index: ExprId) -> Place {
+        let b = self.place(base);
+        if matches!(self.place_kind(&b), Some(TyKind::Array { .. }))
+            && let Some(c) = self.const_index(index)
+        {
+            return b.project(Projection::ConstIndex(c));
+        }
+        let usize = self.tcx.typed.common.usize;
+        let i = self.temp(usize);
+        self.expr_into(&Place::local(i), index);
+        let len = self.temp(usize);
+        self.push(StatementKind::Assign(Place::local(len), Rvalue::Len(b.clone())));
+        let desc = format!("bounds check: index into `{}`", self.desc(&b));
+        self.bounds_check(i, len, desc);
+        b.project(Projection::Index(i))
+    }
+
+    /// The bounds check (`B`) `index < len`.
+    pub(super) fn bounds_check(&mut self, index: Local, len: Local, desc: String) {
+        let op = RtOpKind::CheckBounds { index: Operand::Copy(Place::local(index)), len: Operand::Copy(Place::local(len)) };
+        self.rt(RtKind::BoundsCheck, op, desc);
+    }
+
+    /// The storage a slice of `p` points into: links, owners and raw pointers are dereferenced, and so are slices
+    /// and growable arrays (to their element storage), so that the place names the root the slice links into —
+    /// a local array, or the target root of a link, slice or growable array.
+    pub(super) fn sequence_place(&self, mut p: Place) -> Place {
+        while matches!(
+            self.place_kind(&p),
+            Some(TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. } | TyKind::Slice { .. } | TyKind::Buffer(_))
+        ) {
+            p = p.project(Projection::Deref);
+        }
+        p
+    }
+
+    /// The place a link argument points to (`&mut buf` → `buf`), or the link place itself.
+    pub(super) fn link_target_place(&mut self, e: ExprId) -> Place {
+        match &self.hir.expr(e).kind {
+            ExprKind::Link { place, .. } => {
+                let place = *place;
+                self.place(place)
+            }
+            _ => self.place(e),
+        }
+    }
+}

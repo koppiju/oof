@@ -1,0 +1,77 @@
+//! Names and source locations of items, shared by the code generator's runtime sites and the instrumentation
+//! report.
+
+use crate::datastructures::ir::ast;
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::passes::resolver::Program;
+
+/// Path of an item as used in the instrumentation report and in runtime failures, e.g. `List::push_back` or
+/// `main`.
+pub fn item_path(program: &Program, def: DefId) -> String {
+    if (def.0 as usize) >= program.defs.len() {
+        return format!("fn{}", def.0);
+    }
+    let mut parts = Vec::new();
+    let mut cur = Some(def);
+    while let Some(d) = cur {
+        let data = program.defs.get(d);
+        match data.kind {
+            DefKind::Module => {}
+            DefKind::Impl => {
+                let name = program
+                    .impls
+                    .iter()
+                    .find(|i| i.def == d)
+                    .and_then(|i| match &i.self_ty.kind {
+                        ast::TypeKind::Path { path, .. } => path.segments.last().map(|s| s.name.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| data.name.clone());
+                parts.push(name);
+            }
+            _ => parts.push(data.name.clone()),
+        }
+        cur = data.parent;
+    }
+    let module = program.defs.get(def).module;
+    if module != program.root
+        && let Some(m) = program.modules.get(module.0 as usize)
+        && let Some(last) = m.name.rsplit('.').next()
+    {
+        parts.push(last.to_string());
+    }
+    parts.reverse();
+    parts.join("::")
+}
+
+/// The module an item belongs to.
+pub fn def_module(program: &Program, def: DefId) -> ModuleId {
+    if (def.0 as usize) < program.defs.len() { program.defs.get(def).module } else { program.root }
+}
+
+/// `(file, line, column)` of a byte offset in a module; `file` as given when the program was loaded.
+pub fn location(program: &Program, module: ModuleId, offset: usize) -> (String, usize, usize) {
+    let Some(m) = program.modules.get(module.0 as usize) else { return ("<unknown>".into(), 0, 0) };
+    let offset = offset.min(m.source.len());
+    let before = &m.source.as_bytes()[..offset];
+    let line = before.iter().filter(|b| **b == b'\n').count() + 1;
+    let col = offset - before.iter().rposition(|b| *b == b'\n').map(|i| i + 1).unwrap_or(0) + 1;
+    (m.file.display().to_string(), line, col)
+}
+
+/// Like [`location`], with the file shown relative to the directory of the root module (for reports).
+pub fn short_location(program: &Program, module: ModuleId, offset: usize) -> (String, usize, usize) {
+    let (_, line, col) = location(program, module, offset);
+    let file = match program.modules.get(module.0 as usize) {
+        Some(m) => {
+            let root_dir =
+                program.modules.get(program.root.0 as usize).and_then(|r| r.file.parent().map(|p| p.to_path_buf()));
+            match root_dir.and_then(|d| m.file.strip_prefix(&d).ok().map(|p| p.to_path_buf())) {
+                Some(rel) if !rel.as_os_str().is_empty() => rel.display().to_string(),
+                _ => m.file.display().to_string(),
+            }
+        }
+        None => "<unknown>".into(),
+    };
+    (file, line, col)
+}

@@ -1,0 +1,90 @@
+//! Blocks and statements.
+
+use super::Builder;
+use super::scopes::ScopeKind;
+use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind, LocalId};
+use crate::datastructures::ir::mir::{Place, Projection, Rvalue};
+
+impl Builder<'_, '_> {
+    pub(super) fn block_into(&mut self, dest: &Place, b: &hir::Block) {
+        self.push_scope(ScopeKind::Block);
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        if let Some(t) = b.tail {
+            self.temp_scope(|this| this.expr_into(dest, t));
+        }
+        self.pop_scope();
+    }
+
+    /// For `T x = &value` (also through coercions): the value expression whose temporary must live as long as the
+    /// declared variable.
+    fn extended_temp(&self, e: ExprId) -> Option<ExprId> {
+        match &self.hir.expr(e).kind {
+            ExprKind::Link { place, .. } if !self.is_place(*place) => Some(*place),
+            ExprKind::Coerce { kind: Coercion::ToSlice | Coercion::OwnerToLink | Coercion::OptionalOwnerToLink, expr }
+                if !self.is_place(*expr) =>
+            {
+                Some(*expr)
+            }
+            ExprKind::Coerce { expr, .. } | ExprKind::Some(expr) => self.extended_temp(*expr),
+            _ => None,
+        }
+    }
+
+    fn stmt(&mut self, s: &hir::Stmt) {
+        match s {
+            hir::Stmt::Local { local, init } => self.local_stmt(*local, *init),
+            hir::Stmt::Unpack { targets, value } => self.unpack_stmt(targets, *value),
+            hir::Stmt::Expr(e) => {
+                let e = *e;
+                self.with_origin(e, |this| {
+                    this.temp_scope(|this| {
+                        if this.tcx.is_zst(this.ty(e)) {
+                            let sink = Place::local(this.unit_sink);
+                            this.expr_into(&sink, e);
+                        } else {
+                            this.eval_to_temp(e);
+                        }
+                    })
+                });
+            }
+        }
+    }
+
+    /// `T x = init;` (a temporary linked by `init` lives as long as `x`).
+    fn local_stmt(&mut self, local: LocalId, init: Option<ExprId>) {
+        let l = self.declare(local);
+        let Some(init) = init else { return };
+        self.with_origin(init, |this| {
+            if let Some(inner) = this.extended_temp(init) {
+                let t = this.temp_in_block(this.ty(inner));
+                this.temp_scope(|this| this.expr_into(&Place::local(t), inner));
+                this.preplaced.insert(inner, t);
+            }
+        });
+        self.temp_scope(|this| this.expr_into(&Place::local(l), init));
+    }
+
+    /// `(a, _, c) := value;`: the fields of a struct value are moved (or copied) into new variables; ignored fields
+    /// are destroyed at the end of the statement.
+    fn unpack_stmt(&mut self, targets: &[Option<LocalId>], value: ExprId) {
+        self.with_origin(value, |this| {
+            this.temp_scope(|this| {
+                let p = this.place(value);
+                let fields = this.tcx.struct_fields(this.ty(value));
+                for (i, t) in targets.iter().enumerate() {
+                    let Some(fty) = fields.get(i).copied() else { continue };
+                    let fp = p.project(Projection::Field(i as u32));
+                    let dest = match t {
+                        Some(local) => this.declare(*local),
+                        None if !this.tcx.is_copy(fty) => this.temp(fty),
+                        None => continue,
+                    };
+                    let op = this.move_or_copy(fp, fty);
+                    this.assign(Place::local(dest), Rvalue::Use(op));
+                }
+            })
+        });
+    }
+}

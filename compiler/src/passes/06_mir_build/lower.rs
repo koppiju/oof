@@ -1,0 +1,236 @@
+//! HIR → MIR lowering with full instrumentation (phase 1 of MIR construction).
+//!
+//! **Conventions:**
+//! - `expr_into(dest, e)` writes the value of `e` into `dest`, which is always a fresh (uninitialized) place: a new
+//!   local, a temporary or the return place. Assignments to existing places go through `assign_expr`, which
+//!   evaluates the right-hand side into a temporary first and destroys the old value (`Drop` marker).
+//! - Temporaries live until the end of the enclosing statement (temp scope). Locals live until the end of their
+//!   block. Every scope exit emits an unelaborated `DestroyGroup` of all locals of the exited scopes followed by
+//!   their `StorageDead`s; drop elaboration removes what is not initialized.
+//! - Link counting (`l`): every place holding a link holds one contribution (book: `hbc/lifetime.md`, "Link
+//!   counts"). Storing a copy of a link (copy operands, `&place`, slices) retains; moves transfer; destruction
+//!   (group protocol, phase 2) releases.
+//! - Ownership (`O`, `o`): every store of owners maintains the parent invariant (book: `hbc/ownership-forest.md`).
+//! - Every emitted statement carries the origin of the HIR node being lowered (`Builder::origin`), which also
+//!   orders the instrumentation sites.
+//!
+//! **Files** (sub-modules in `lower/`, each an `impl Builder` block):
+//! - `scopes.rs`: locals, temporaries and scopes, scope exits,
+//! - `places.rs`: places of place expressions, bounds checks,
+//! - `moves.rs`: transfers out of places and the rules for moving out of places reached through links,
+//! - `operands.rs`: constants and operands,
+//! - `rvalues.rs`: rvalues (value expressions without control flow),
+//! - `instrumentation.rs`: assignments with their bookkeeping (`l`, `o`) and ownership checks (`O`),
+//! - `expr.rs`: the expression dispatcher (`expr_into`) and assignments,
+//! - `statements.rs`: blocks and statements,
+//! - `calls.rs`: calls, aggregates of constructors and intrinsics,
+//! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links.
+
+mod availability;
+mod calls;
+mod expr;
+mod instrumentation;
+mod moves;
+mod operands;
+mod places;
+mod rvalues;
+mod scopes;
+mod statements;
+
+use std::collections::{HashMap, HashSet};
+
+use self::scopes::{Scope, ScopeKind};
+use super::{Sites, TyCx};
+use crate::datastructures::ir::hir::{self, ExprId, LocalId};
+use crate::datastructures::ir::mir::{
+    BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, Place, Projection, RETURN_PLACE, RtKind, RtOp,
+    RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
+};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::diag::Diag;
+
+pub(crate) use self::availability::availability;
+
+/// The state of lowering one body.
+pub(crate) struct Builder<'a, 'b> {
+    tcx: &'b TyCx<'a>,
+    hir: &'b hir::Body,
+    owner: DefId,
+    body: Body,
+    /// the block code is emitted into
+    cur: BlockId,
+    locals: HashMap<LocalId, Local>,
+    scopes: Vec<Scope>,
+    /// origin of the emitted statements
+    origin: Origin,
+    sites: &'b mut Sites,
+    /// value expressions already evaluated into a (scope-extended) temporary
+    preplaced: HashMap<ExprId, Local>,
+    /// destination of values that are not used (statements of type `u0`)
+    unit_sink: Local,
+    /// where the returned value is stored: the return place, or its payload in a fallible function
+    ret_value: Place,
+    /// fields (struct, index) moved out through a link somewhere in the program (availability tracked at run time)
+    moved_fields: &'b mut HashSet<(DefId, u32)>,
+    /// errors: moves the language forbids (`moves.rs`) and constructs that cannot be lowered (yet)
+    errors: Vec<Diag>,
+}
+
+/// Lowers one body (function body or global initializer returning `ret`). Returns the body with unelaborated
+/// drops and the errors.
+pub(crate) fn lower_body(
+    tcx: &TyCx,
+    owner: DefId,
+    hir: &hir::Body,
+    ret: TyId,
+    sites: &mut Sites,
+    moved_fields: &mut HashSet<(DefId, u32)>,
+) -> (Body, Vec<Diag>) {
+    let value = hir.expr(hir.value);
+    let span = value.span;
+    let origin = Origin { span, node: value.origin };
+    let mut locals = vec![LocalDecl { ty: ret, mutable: true, smu: false, name: None, span }];
+    let mut map = HashMap::new();
+    for (i, p) in hir.params.iter().enumerate() {
+        let d = hir.local(*p);
+        locals.push(LocalDecl { ty: d.ty, mutable: d.mutable, smu: false, name: Some(d.name.clone()), span: d.span });
+        map.insert(*p, Local(i as u32 + 1));
+    }
+    let arg_count = hir.params.len();
+    let body = Body {
+        owner,
+        locals,
+        arg_count,
+        blocks: vec![BasicBlock {
+            statements: vec![],
+            terminator: Terminator { kind: TerminatorKind::Unreachable, origin },
+        }],
+        span,
+        uncounted_roots: Default::default(),
+        uncounted_links: Default::default(),
+    };
+    let mut b = Builder {
+        tcx,
+        hir,
+        owner,
+        body,
+        cur: BlockId(0),
+        locals: map,
+        scopes: Vec::new(),
+        origin,
+        sites,
+        preplaced: HashMap::new(),
+        unit_sink: RETURN_PLACE,
+        ret_value: Place::local(RETURN_PLACE),
+        moved_fields,
+        errors: Vec::new(),
+    };
+    b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);
+    let params: Vec<Local> = (1..=arg_count as u32).map(Local).collect();
+    // the receiver of a destructor is not destroyed by the destructor itself: its fields are destroyed by the
+    // destruction protocol after the destructor has run. An `@explicit` destructor is an ordinary function that
+    // consumes its parameter: it is never run by the protocol, which only destroys the fields of such values.
+    let is_destructor = tcx.typed.implicit_destructor_owner(owner).is_some();
+    let scoped = if is_destructor { vec![] } else { params.clone() };
+    b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped });
+
+    // owners passed in are ownership roots of this frame (the arguments may have been moved out of heap objects,
+    // and the receiver of a destructor is a copy of the destroyed object)
+    for p in &params {
+        let ty = b.body.locals[p.0 as usize].ty;
+        if is_destructor {
+            b.receiver_parent_updates(*p, ty);
+        } else {
+            b.parent_update(&Place::local(*p), ty, None, true);
+        }
+    }
+
+    if let TyKind::Fallible { .. } = tcx.kind(ret) {
+        b.ret_value = Place::local(RETURN_PLACE).project(Projection::Payload);
+    }
+    let dest = b.ret_value.clone();
+    b.expr_into(&dest, hir.value);
+    b.cleanup(0);
+    b.terminate(TerminatorKind::Return);
+    (b.body, b.errors)
+}
+
+impl<'a> Builder<'a, '_> {
+    fn ty(&self, e: ExprId) -> TyId {
+        self.hir.expr(e).ty
+    }
+
+    fn kind(&self, ty: TyId) -> &'a TyKind {
+        self.tcx.kind(ty)
+    }
+
+    fn place_ty_id(&self, p: &Place) -> TyId {
+        self.tcx.place_ty_id(&self.body.locals, p).unwrap_or(self.tcx.typed.common.error)
+    }
+
+    /// The kind of the (sized) type of a place.
+    fn place_kind(&self, p: &Place) -> Option<&'a TyKind> {
+        self.tcx.place_kind(&self.body.locals, p)
+    }
+
+    fn desc(&self, p: &Place) -> String {
+        self.tcx.place_desc(&self.body.locals, p)
+    }
+
+    /// Reports an error at the current origin.
+    fn error(&mut self, msg: String, note: &str) {
+        let module = self.tcx.def_module(self.owner);
+        self.errors.push(Diag::error(module, self.origin.span, msg).note(note));
+    }
+
+    /// Reports a construct that cannot be lowered yet (`what` names it).
+    fn unsupported(&mut self, what: &str) {
+        self.error(format!("not supported yet: {what}"), "MIR construction cannot lower this construct yet");
+    }
+
+    fn push(&mut self, kind: StatementKind) {
+        let origin = self.origin;
+        self.body.blocks[self.cur.0 as usize].statements.push(Statement { kind, origin });
+    }
+
+    fn new_block(&mut self) -> BlockId {
+        self.body.blocks.push(BasicBlock {
+            statements: vec![],
+            terminator: Terminator { kind: TerminatorKind::Unreachable, origin: self.origin },
+        });
+        BlockId(self.body.blocks.len() as u32 - 1)
+    }
+
+    /// Ends the current block; code emitted afterwards goes to a fresh unreachable block.
+    fn terminate(&mut self, kind: TerminatorKind) {
+        let origin = self.origin;
+        self.body.blocks[self.cur.0 as usize].terminator = Terminator { kind, origin };
+        self.cur = self.new_block();
+    }
+
+    /// Registers an instrumentation site at the current origin.
+    fn site(&mut self, kind: RtKind, desc: String) -> InstrId {
+        self.sites.add(self.owner, kind, self.origin, desc)
+    }
+
+    /// Emits a runtime operation at a new site.
+    fn rt(&mut self, kind: RtKind, op: RtOpKind, desc: String) {
+        let id = self.site(kind, desc);
+        self.push(StatementKind::Rt(RtOp { id, kind: op }));
+    }
+
+    /// Makes `e` the origin of the emitted code; returns the previous origin (to be restored by the caller).
+    fn set_origin(&mut self, e: ExprId) -> Origin {
+        let ex = self.hir.expr(e);
+        std::mem::replace(&mut self.origin, Origin { span: ex.span, node: ex.origin })
+    }
+
+    /// Runs `f` with `e` as the origin of the emitted code.
+    fn with_origin<R>(&mut self, e: ExprId, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.set_origin(e);
+        let r = f(self);
+        self.origin = saved;
+        r
+    }
+}

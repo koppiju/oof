@@ -1,0 +1,439 @@
+//! Type queries on MIR places, shared by lowering, drop elaboration, hybrid borrow checking and the code generator.
+
+use std::collections::HashSet;
+
+use crate::datastructures::ir::mir::{self, Place, Projection};
+use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::sigs::{Typed, VariantSig};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::Program;
+use crate::utils::items;
+
+/// Read-only access to the front end's type information.
+pub(crate) struct TyCx<'a> {
+    pub program: &'a Program,
+    pub typed: &'a Typed,
+}
+
+/// Type of a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PTy {
+    Ty(TyId),
+    /// variant `vi` of the enum `def` (after `Downcast`)
+    Variant { def: DefId, vi: u32 },
+    /// target of a slice or buffer (elements of type `elem`)
+    Unsized { elem: TyId },
+}
+
+/// Whether values of the kind are dereferenced implicitly by field, index and downcast projections.
+fn is_pointer(k: &TyKind) -> bool {
+    matches!(k, TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. })
+}
+
+impl<'a> TyCx<'a> {
+    pub fn kind(&self, ty: TyId) -> &'a TyKind {
+        self.typed.types.kind(ty)
+    }
+
+    pub fn def_module(&self, def: DefId) -> ModuleId {
+        items::def_module(self.program, def)
+    }
+
+    /// The source form of a type for diagnostics.
+    pub fn ty_str(&self, ty: TyId) -> String {
+        render_ty(ty, &mut |t| self.kind(t).clone(), &|d| self.program.def(d).name.clone())
+    }
+
+    /// Types without a runtime value (`u0`, never, and shared-mutable storage holding those).
+    pub fn is_zst(&self, ty: TyId) -> bool {
+        match self.kind(ty) {
+            TyKind::Unit | TyKind::Never => true,
+            TyKind::Smu(inner) => self.is_zst(*inner),
+            _ => false,
+        }
+    }
+
+    /// Whether values of the type are copied (rather than moved) on transfer.
+    pub fn is_copy(&self, ty: TyId) -> bool {
+        match self.kind(ty) {
+            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
+            TyKind::Errset(_) => true,
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::Array { elem, .. } => self.is_copy(*elem),
+            TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(*inner),
+            TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
+            TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
+            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) | TyKind::Param { .. } => false,
+            TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
+        }
+    }
+
+    /// Types of the fields of a struct type (empty for other types).
+    pub fn struct_fields(&self, ty: TyId) -> Vec<TyId> {
+        match self.kind(ty) {
+            TyKind::Struct { def, .. } => self.struct_def_fields(*def),
+            _ => vec![],
+        }
+    }
+
+    /// Types of the fields of the struct `def`.
+    pub fn struct_def_fields(&self, def: DefId) -> Vec<TyId> {
+        self.typed.structs.get(&def).map(|s| s.fields.iter().map(|f| f.ty).collect()).unwrap_or_default()
+    }
+
+    /// The types stored in a value of the type: fields, payloads, elements of non-empty arrays, and (with
+    /// `through_owners`) the targets of owners and growable arrays.
+    pub fn children(&self, ty: TyId, through_owners: bool) -> Vec<TyId> {
+        match self.kind(ty) {
+            TyKind::Struct { .. } => self.struct_fields(ty),
+            TyKind::Enum { def, .. } => self
+                .typed
+                .enums
+                .get(def)
+                .map(|e| e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect())
+                .unwrap_or_default(),
+            TyKind::Array { elem, len } if *len > 0 => vec![*elem],
+            TyKind::Optional(t) | TyKind::Fallible { value: t, .. } | TyKind::Smu(t) => vec![*t],
+            TyKind::Owner(t) | TyKind::Buffer(t) if through_owners => vec![*t],
+            _ => vec![],
+        }
+    }
+
+    /// Whether `pred` holds for the kind of the type or of a type stored in it (see [`Self::children`]).
+    pub fn reaches(&self, ty: TyId, through_owners: bool, pred: &dyn Fn(&TyKind) -> bool) -> bool {
+        self.find_stored(ty, through_owners, pred).is_some()
+    }
+
+    /// The first type (depth-first: the type itself, then the types stored in it, see [`Self::children`]) whose kind
+    /// satisfies `pred`.
+    pub fn find_stored(&self, ty: TyId, through_owners: bool, pred: &dyn Fn(&TyKind) -> bool) -> Option<TyId> {
+        self.find_from(ty, through_owners, pred, &mut HashSet::new())
+    }
+
+    fn find_from(
+        &self,
+        ty: TyId,
+        through_owners: bool,
+        pred: &dyn Fn(&TyKind) -> bool,
+        seen: &mut HashSet<TyId>,
+    ) -> Option<TyId> {
+        if !seen.insert(ty) {
+            return None;
+        }
+        if pred(self.kind(ty)) {
+            return Some(ty);
+        }
+        self.children(ty, through_owners).into_iter().find_map(|c| self.find_from(c, through_owners, pred, seen))
+    }
+
+    /// Whether destroying a value of the type does anything at all (destructors, links to release, heap storage
+    /// to check and free), or is subject to the rules for linear types (promises).
+    pub fn needs_destroy(&self, ty: TyId) -> bool {
+        self.reaches(ty, true, &|k| match k {
+            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Promise(_) => {
+                true
+            }
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.destructor(*def).is_some(),
+            _ => false,
+        })
+    }
+
+    /// Whether destroying a value of the type destroys heap storage (which needs a lifetime check).
+    pub fn needs_check(&self, ty: TyId) -> bool {
+        self.reaches(ty, true, &|k| matches!(k, TyKind::Owner(_) | TyKind::Buffer(_)))
+    }
+
+    /// Whether a value of the type stores a link (by value, not behind owners).
+    pub fn has_link(&self, ty: TyId) -> bool {
+        self.reaches(ty, false, &|k| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. }))
+    }
+
+    /// Whether a value of the type stores owners: inline, or in the elements of growable arrays stored inline.
+    /// Moving such a value changes the ownership parents of the owned objects. An array whose elements store
+    /// growable arrays counts as well: its element storage records the root holding its handle (book:
+    /// `hbc/ownership-forest.md`, "Ownership parents"), which matters once handles can be stored into it.
+    pub fn holds_owners(&self, ty: TyId) -> bool {
+        fn go(cx: &TyCx, ty: TyId, seen: &mut HashSet<TyId>) -> bool {
+            if !seen.insert(ty) {
+                return false;
+            }
+            match cx.kind(ty) {
+                TyKind::Owner(_) => true,
+                TyKind::Buffer(elem) => {
+                    cx.reaches(*elem, false, &|k| matches!(k, TyKind::Buffer(_))) || go(cx, *elem, seen)
+                }
+                _ => cx.children(ty, false).into_iter().any(|c| go(cx, c, seen)),
+            }
+        }
+        go(self, ty, &mut HashSet::new())
+    }
+
+    pub fn static_ty(&self, def: DefId) -> TyId {
+        self.typed.statics.get(&def).map(|(t, _)| *t).unwrap_or(self.typed.common.error)
+    }
+
+    /// Type of the base of a place: its global or its local.
+    pub fn base_ty(&self, locals: &[mir::LocalDecl], place: &Place) -> TyId {
+        match place.global {
+            Some(g) => self.static_ty(g),
+            None => locals[place.local.0 as usize].ty,
+        }
+    }
+
+    pub fn place_ty(&self, locals: &[mir::LocalDecl], place: &Place) -> PTy {
+        place.projection.iter().fold(PTy::Ty(self.base_ty(locals, place)), |t, p| self.project_ty(t, p))
+    }
+
+    pub fn project_ty(&self, t: PTy, p: &Projection) -> PTy {
+        let err = PTy::Ty(self.typed.common.error);
+        // field, index and downcast projections dereference links, owners and raw pointers implicitly
+        let through_pointer = |ty: TyId| {
+            if is_pointer(self.kind(ty)) {
+                let d = self.project_ty(t, &Projection::Deref);
+                self.project_ty(d, p)
+            } else {
+                err
+            }
+        };
+        match (p, t) {
+            // shared-mutable storage is accessed like its contents (through the binding of a `lock` block)
+            (_, PTy::Ty(ty)) if !matches!(p, Projection::Deref) && matches!(self.kind(ty), TyKind::Smu(_)) => {
+                let TyKind::Smu(inner) = self.kind(ty) else { unreachable!() };
+                self.project_ty(PTy::Ty(*inner), p)
+            }
+            (Projection::Field(i), PTy::Ty(ty)) => match self.kind(ty) {
+                TyKind::Struct { def, .. } => self
+                    .typed
+                    .structs
+                    .get(def)
+                    .and_then(|s| s.fields.get(*i as usize))
+                    .map(|f| PTy::Ty(f.ty))
+                    .unwrap_or(err),
+                _ => through_pointer(ty),
+            },
+            (Projection::Field(i), PTy::Variant { def, vi }) => self
+                .typed
+                .enums
+                .get(&def)
+                .and_then(|e| e.variants.get(vi as usize))
+                .and_then(|v| v.fields.get(*i as usize))
+                .map(|f| PTy::Ty(*f))
+                .unwrap_or(err),
+            (Projection::Index(_) | Projection::ConstIndex(_), PTy::Ty(ty)) => match self.kind(ty) {
+                TyKind::Array { elem, .. } | TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => PTy::Ty(*elem),
+                _ => through_pointer(ty),
+            },
+            (Projection::Index(_) | Projection::ConstIndex(_), PTy::Unsized { elem }) => PTy::Ty(elem),
+            (Projection::Deref, PTy::Ty(ty)) => match self.kind(ty) {
+                TyKind::Owner(t) | TyKind::Link { target: t, .. } | TyKind::Raw { target: t, .. } => PTy::Ty(*t),
+                TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => PTy::Unsized { elem: *elem },
+                TyKind::Optional(inner) => self.project_ty(PTy::Ty(*inner), p),
+                _ => err,
+            },
+            (Projection::Payload, PTy::Ty(ty)) => match self.kind(ty) {
+                TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => PTy::Ty(*inner),
+                _ => err,
+            },
+            (Projection::Downcast(vi), PTy::Ty(ty)) => match self.kind(ty) {
+                TyKind::Enum { def, .. } => PTy::Variant { def: *def, vi: *vi },
+                _ => through_pointer(ty),
+            },
+            _ => err,
+        }
+    }
+
+    pub fn place_ty_id(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<TyId> {
+        match self.place_ty(locals, place) {
+            PTy::Ty(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The kind of the (sized) type of a place.
+    pub fn place_kind(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<&'a TyKind> {
+        self.place_ty_id(locals, place).map(|t| self.kind(t))
+    }
+
+    /// `(struct, field)` if the last projection of `place` is a field of a struct.
+    pub fn struct_field_of(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<(DefId, u32)> {
+        let Some(Projection::Field(i)) = place.projection.last() else { return None };
+        let mut parent = place.clone();
+        parent.projection.pop();
+        match self.place_kind(locals, &parent)? {
+            TyKind::Struct { def, .. } => Some((*def, *i)),
+            _ => None,
+        }
+    }
+
+    /// Number of leading projections of `place` that keep it inside storage whose state is tracked statically:
+    /// fields of structs and targets of owners (book: `hbc/destruction.md`, "Partially moved objects").
+    pub fn tracked_prefix_len(&self, locals: &[mir::LocalDecl], place: &Place) -> usize {
+        let mut t = PTy::Ty(locals[place.local.0 as usize].ty);
+        for (i, p) in place.projection.iter().enumerate() {
+            let tracked = match (p, t) {
+                (Projection::Field(_), PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Struct { .. }),
+                (Projection::Deref, PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Owner(_)),
+                _ => false,
+            };
+            if !tracked {
+                return i;
+            }
+            t = self.project_ty(t, p);
+        }
+        place.projection.len()
+    }
+
+    /// `place` with every implicit dereference made explicit: field and index projections through links, owners
+    /// and raw pointers, and index projections into slices and growable arrays, get a `Deref` before them.
+    pub fn explicit_derefs(&self, locals: &[mir::LocalDecl], place: &Place) -> Place {
+        let mut out = Place { local: place.local, projection: Vec::new(), global: place.global };
+        let mut t = PTy::Ty(self.base_ty(locals, place));
+        for p in &place.projection {
+            while let PTy::Ty(ty) = t {
+                let index = matches!(p, Projection::Index(_) | Projection::ConstIndex(_));
+                let implicit = match self.kind(ty) {
+                    k if is_pointer(k) => index || matches!(p, Projection::Field(_) | Projection::Downcast(_)),
+                    TyKind::Slice { .. } | TyKind::Buffer(_) => index,
+                    _ => false,
+                };
+                if !implicit {
+                    break;
+                }
+                out.projection.push(Projection::Deref);
+                t = self.project_ty(t, &Projection::Deref);
+            }
+            out.projection.push(p.clone());
+            t = self.project_ty(t, p);
+        }
+        out
+    }
+
+    /// The type of the last link, slice or raw pointer dereferenced (explicitly or implicitly) on the way to `place`,
+    /// if any. It decides whether the place is mutable: owners and growable arrays pass on the mutability of the
+    /// place holding them (book: `ownership/owners.md`), links decide it themselves.
+    pub fn last_link(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<TyId> {
+        let p = self.explicit_derefs(locals, place);
+        let mut t = PTy::Ty(self.base_ty(locals, &p));
+        let mut last = None;
+        for proj in &p.projection {
+            if let (Projection::Deref, PTy::Ty(ty)) = (proj, t)
+                && matches!(self.kind(ty), TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. })
+            {
+                last = Some(ty);
+            }
+            t = self.project_ty(t, proj);
+        }
+        last
+    }
+
+    /// The place whose storage root is the *ownership container* of `place`: the root that owns an owner stored
+    /// at `place` (book: `hbc/ownership-forest.md`, "Ownership parents"). Owners stored in the elements of a growable
+    /// array belong to the root holding the array's handle, so element storage is skipped (it is relocated when
+    /// the array grows; the handle's root is stable). `None` if the container is a frame (a local variable,
+    /// temporary or parameter of this function) or a global: those are ownership roots.
+    pub fn ownership_container(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<Place> {
+        let mut p = self.explicit_derefs(locals, place);
+        loop {
+            let k = p.projection.iter().rposition(|x| matches!(x, Projection::Deref))?;
+            let handle = Place { local: p.local, projection: p.projection[..k].to_vec(), global: p.global };
+            match self.place_kind(locals, &handle) {
+                Some(TyKind::Buffer(_)) => p = handle,
+                _ => return Some(p),
+            }
+        }
+    }
+
+    /// Whether the storage root containing `place` is the local itself (no dereference on the way), i.e. whether
+    /// a link to the place links into the local's frame storage (mirrors the code generator's header decision).
+    pub fn root_is_local(&self, locals: &[mir::LocalDecl], place: &Place) -> bool {
+        if place.global.is_some() {
+            return false;
+        }
+        let mut t = PTy::Ty(locals[place.local.0 as usize].ty);
+        for p in &place.projection {
+            match (p, t) {
+                (Projection::Deref, _) => return false,
+                (Projection::Field(_) | Projection::Index(_) | Projection::ConstIndex(_) | Projection::Downcast(_), PTy::Ty(ty))
+                    if is_pointer(self.kind(ty)) || matches!(self.kind(ty), TyKind::Slice { .. } | TyKind::Buffer(_)) =>
+                {
+                    return false
+                }
+                (_, PTy::Unsized { .. }) => return false,
+                _ => {}
+            }
+            t = self.project_ty(t, p);
+        }
+        true
+    }
+
+    /// Name of field `i` of a value of type `ty`: a struct, or a link or owner to one.
+    fn field_name(&self, ty: TyId, i: u32) -> Option<String> {
+        let ty = match self.kind(ty) {
+            TyKind::Link { target, .. } | TyKind::Owner(target) => *target,
+            _ => ty,
+        };
+        match self.kind(ty) {
+            TyKind::Struct { def, .. } => {
+                self.typed.structs.get(def).and_then(|s| s.fields.get(i as usize)).map(|f| f.name.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Variant `vi` of the enum `def`.
+    fn variant(&self, def: DefId, vi: u32) -> Option<&'a VariantSig> {
+        self.typed.enums.get(&def)?.variants.get(vi as usize)
+    }
+
+    /// Human-readable rendering of a place for instrumentation descriptions and diagnostics.
+    pub fn place_desc(&self, locals: &[mir::LocalDecl], place: &Place) -> String {
+        let mut s = match place.global {
+            Some(g) if (g.0 as usize) < self.program.defs.len() => self.program.def(g).name.clone(),
+            Some(g) => format!("global{}", g.0),
+            None => match &locals[place.local.0 as usize].name {
+                Some(n) => n.clone(),
+                None if place.local == mir::RETURN_PLACE => "the return value".to_string(),
+                None => "a temporary".to_string(),
+            },
+        };
+        let mut t = PTy::Ty(self.base_ty(locals, place));
+        for p in &place.projection {
+            match p {
+                Projection::Field(i) => {
+                    let name = match t {
+                        PTy::Ty(ty) => self.field_name(ty, *i),
+                        PTy::Variant { def, vi } => {
+                            self.variant(def, vi).and_then(|v| v.field_names.get(*i as usize).cloned())
+                        }
+                        _ => None,
+                    };
+                    s = format!("{s}.{}", name.unwrap_or_else(|| i.to_string()));
+                }
+                // the payload of variant `V` reads `e.V.field`
+                Projection::Downcast(vi) => {
+                    let variant = match t {
+                        PTy::Ty(ty) => match self.kind(ty) {
+                            TyKind::Enum { def, .. } => self.variant(*def, *vi).map(|v| v.name.clone()),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    s = format!("{s}.{}", variant.unwrap_or_else(|| vi.to_string()));
+                }
+                // dereferences are implicit in source syntax for field accesses; `*` is kept only at the end
+                Projection::Deref => {}
+                Projection::Index(_) => s.push_str("[..]"),
+                Projection::ConstIndex(i) => s = format!("{s}[{i}]"),
+                // the success value of a fallible result is implicit
+                Projection::Payload if matches!(t, PTy::Ty(ty) if matches!(self.kind(ty), TyKind::Fallible { .. })) => {}
+                Projection::Payload => s.push_str("!!"),
+            }
+            t = self.project_ty(t, p);
+        }
+        if matches!(place.projection.last(), Some(Projection::Deref)) {
+            s = format!("*{s}");
+        }
+        s
+    }
+}

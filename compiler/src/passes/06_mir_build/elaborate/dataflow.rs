@@ -1,0 +1,344 @@
+//! The definite-initialization analysis: three forward may-analyses over the move paths of a body.
+//!
+//! The state of every path is a pair of bits: maybe-initialized and maybe-uninitialized. A path's bits are its
+//! "own" state: assigning a path initializes it and all its descendants, moving or destroying it
+//! uninitializes them; a path is fully initialized if its own bit and all tracked descendants are set (or, for
+//! structs, if every field is tracked and fully initialized). A struct whose fields have all been assigned one by
+//! one gets its own bit set when the last one is (it is *constructed*, see [`Analysis::complete`]).
+//!
+//! A third bit per path, maybe-some, records whether an optional may hold a payload: it is cleared by `SetNone`
+//! (the payload was moved out), by assigning `none`, and on the `false` edge of a branch on `is_some(p)` — except for
+//! optionals that a mutable link may reach (`MovePath::mutably_linked`): they can be filled through the link at any
+//! later call, destruction or write through a dereference (e.g. by a callee storing into a `&mut ?*T` parameter, or
+//! through a link it stored elsewhere), so they stay maybe-some while initialized. (Refilling them only at such
+//! operations gains nearly nothing: one of them almost always follows before the scope exit.)
+//!
+//! Destroying an optional that is definitely `none` does nothing, so drop planning skips it; in particular an optional
+//! of a linear type whose payload has been taken out by a pattern is not destroyed implicitly (book:
+//! `ownership/lifecycle.md`, "Destructors"), unless a mutable link may reach it (see above).
+
+use std::collections::HashMap;
+
+use super::move_paths::Paths;
+use crate::datastructures::ir::mir::{
+    BasicBlock, BlockId, Body, Callee, Const, Local, LocalDecl, Operand, Place, Projection, Rvalue, StatementKind,
+    TerminatorKind,
+};
+use crate::datastructures::types::ty::TyKind;
+use crate::passes::mir_build::{TyCx, successors};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BitSet(Vec<u64>);
+
+impl BitSet {
+    fn new(n: usize) -> BitSet {
+        BitSet(vec![0; n.div_ceil(64).max(1)])
+    }
+
+    fn get(&self, i: usize) -> bool {
+        self.0[i / 64] & (1 << (i % 64)) != 0
+    }
+
+    fn set(&mut self, i: usize, v: bool) {
+        if v {
+            self.0[i / 64] |= 1 << (i % 64);
+        } else {
+            self.0[i / 64] &= !(1 << (i % 64));
+        }
+    }
+
+    /// `self |= o`; returns whether `self` changed.
+    fn union(&mut self, o: &BitSet) -> bool {
+        let mut changed = false;
+        for (a, b) in self.0.iter_mut().zip(&o.0) {
+            let n = *a | *b;
+            changed |= n != *a;
+            *a = n;
+        }
+        changed
+    }
+}
+
+/// The initialization state of all move paths at a program point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct State {
+    init: BitSet,
+    uninit: BitSet,
+    /// maybe-some: the optional at the path may hold a payload (meaningless for other types)
+    some: BitSet,
+}
+
+impl State {
+    fn join(&mut self, o: &State) -> bool {
+        let a = self.init.union(&o.init);
+        let b = self.uninit.union(&o.uninit);
+        let c = self.some.union(&o.some);
+        a || b || c
+    }
+
+    /// Whether path `p` (itself, not its descendants) may be uninitialized.
+    pub fn maybe_uninit(&self, p: usize) -> bool {
+        self.uninit.get(p)
+    }
+
+    /// Whether path `p` (itself) may be initialized.
+    pub fn maybe_init(&self, p: usize) -> bool {
+        self.init.get(p)
+    }
+
+    /// Whether the optional at path `p` may hold a payload.
+    pub fn maybe_some(&self, p: usize) -> bool {
+        self.some.get(p)
+    }
+}
+
+/// How an operation changes the own state of a move path (and of its whole subtree).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Effect {
+    Init,
+    /// moved out, or destroyed / storage ended
+    Uninit,
+}
+
+/// The move paths of a body with the facts the analysis and elaboration need.
+pub(super) struct Analysis<'t, 'a> {
+    pub tcx: &'t TyCx<'a>,
+    pub paths: Paths,
+    /// the locals carrying a header, with the places in their frame storage that links are created to (the
+    /// operands of `&place`, slices and raw addresses)
+    pub frame_links: HashMap<Local, Vec<Place>>,
+    pub arg_count: usize,
+}
+
+impl Analysis<'_, '_> {
+    fn n(&self) -> usize {
+        self.paths.paths.len()
+    }
+
+    /// The path of `place` if it is exactly a move path.
+    pub fn exact(&self, locals: &[LocalDecl], place: &Place) -> Option<usize> {
+        match self.paths.lookup(self.tcx, locals, place) {
+            Some((i, true)) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// Whether the local is a parameter.
+    pub fn is_arg(&self, l: Local) -> bool {
+        l.0 >= 1 && (l.0 as usize) <= self.arg_count
+    }
+
+    fn entry_state(&self) -> State {
+        let n = self.n();
+        let mut s = State { init: BitSet::new(n), uninit: BitSet::new(n), some: BitSet::new(n) };
+        for (i, p) in self.paths.paths.iter().enumerate() {
+            if self.is_arg(p.local) {
+                s.init.set(i, true);
+                s.some.set(i, true);
+            } else {
+                s.uninit.set(i, true);
+            }
+        }
+        s
+    }
+
+    /// Whether path `p` is definitely fully initialized.
+    pub fn fully(&self, p: usize, s: &State) -> bool {
+        let path = &self.paths.paths[p];
+        if !path.children.iter().all(|c| self.fully(*c, s)) {
+            return false;
+        }
+        if !s.uninit.get(p) {
+            return true;
+        }
+        // a struct whose fields are all tracked and initialized is initialized
+        if let TyKind::Struct { def, .. } = self.tcx.kind(path.ty)
+            && let Some(sig) = self.tcx.typed.structs.get(def)
+        {
+            return !sig.fields.is_empty()
+                && (0..sig.fields.len()).all(|i| self.paths.child(p, &Projection::Field(i as u32)).is_some());
+        }
+        false
+    }
+
+    /// Whether some part of path `p` may be initialized.
+    pub fn maybe_any(&self, p: usize, s: &State) -> bool {
+        self.paths.paths[p].subtree.iter().any(|q| s.init.get(*q))
+    }
+
+    /// The effects of a statement on the own state of move paths, in order.
+    pub fn statement_effects(&self, locals: &[LocalDecl], st: &StatementKind) -> Vec<(usize, Effect)> {
+        let uninit = Effect::Uninit;
+        let mut out = Vec::new();
+        match st {
+            StatementKind::Assign(dest, rv) => {
+                out.extend(self.moved_operands(locals, rv.operands()));
+                out.extend(self.exact(locals, dest).map(|i| (i, Effect::Init)));
+            }
+            StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => out.push((self.paths.root(*l), uninit)),
+            StatementKind::SetNone(p) => out.extend(self.exact(locals, p).map(|i| (i, Effect::Init))),
+            StatementKind::Drop(p) => out.extend(self.exact(locals, p).map(|i| (i, uninit))),
+            StatementKind::DestroyGroup { places, .. } => {
+                out.extend(places.iter().filter_map(|p| self.exact(locals, p)).map(|i| (i, uninit)))
+            }
+            StatementKind::Rt(_) | StatementKind::ReleaseLocks { .. } | StatementKind::Nop => {}
+        }
+        out
+    }
+
+    /// The effects of the operands a call moves (arguments, then an indirect callee), which take effect before the
+    /// call; the destination is initialized when the call returns.
+    pub fn call_effects(&self, locals: &[LocalDecl], callee: &Callee, args: &[Operand]) -> Vec<(usize, Effect)> {
+        let mut ops: Vec<&Operand> = args.iter().collect();
+        if let Callee::Indirect(o) = callee {
+            ops.push(o);
+        }
+        self.moved_operands(locals, ops)
+    }
+
+    fn moved_operands<'o>(&self, locals: &[LocalDecl], ops: impl IntoIterator<Item = &'o Operand>) -> Vec<(usize, Effect)> {
+        ops.into_iter()
+            .filter_map(|o| match o {
+                Operand::Move(p) => self.exact(locals, p),
+                _ => None,
+            })
+            .map(|i| (i, Effect::Uninit))
+            .collect()
+    }
+
+    /// Applies `effects` to `s`; returns the paths that became constructed (see [`Self::complete`]).
+    fn apply(&self, s: &mut State, effects: &[(usize, Effect)]) -> Vec<usize> {
+        let mut completed = Vec::new();
+        for (p, e) in effects {
+            for &q in &self.paths.paths[*p].subtree {
+                let init = *e == Effect::Init;
+                s.init.set(q, init);
+                s.uninit.set(q, !init);
+                s.some.set(q, init);
+            }
+            if *e == Effect::Init {
+                self.complete(*p, s, &mut completed);
+            }
+        }
+        completed
+    }
+
+    /// Sets the own state of every ancestor of the just initialized path `p` that is now definitely fully
+    /// initialized although its own bit is not: a struct whose fields have all been assigned one by one. It is
+    /// constructed like a struct assigned as a whole, so moving a field out of it later leaves a partially moved
+    /// struct whose destructor still runs (book: `hbc/destruction.md`, "Partially moved objects"). The completed
+    /// paths are pushed to `out` (their drop flags must be set too).
+    fn complete(&self, p: usize, s: &mut State, out: &mut Vec<usize>) {
+        let mut ancestor = self.paths.paths[p].parent;
+        while let Some(q) = ancestor {
+            if !s.uninit.get(q) || !self.fully(q, s) {
+                return;
+            }
+            s.init.set(q, true);
+            s.uninit.set(q, false);
+            s.some.set(q, true);
+            out.push(q);
+            ancestor = self.paths.paths[q].parent;
+        }
+    }
+
+    /// Transfer function of a statement; returns the paths that became constructed (see [`Self::complete`]).
+    pub fn statement_effect(&self, locals: &[LocalDecl], s: &mut State, st: &StatementKind) -> Vec<usize> {
+        let completed = self.apply(s, &self.statement_effects(locals, st));
+        if let Some(p) = self.assigned_none(locals, st) {
+            self.clear_some(s, p);
+        }
+        completed
+    }
+
+    /// Records that the optional at path `p` is `none`, unless a mutable link may fill it later.
+    fn clear_some(&self, s: &mut State, p: usize) {
+        if !self.paths.paths[p].mutably_linked {
+            s.some.set(p, false);
+        }
+    }
+
+    /// The path of the optional that `st` sets to `none` (`SetNone`, or an assignment of the constant `none`).
+    fn assigned_none(&self, locals: &[LocalDecl], st: &StatementKind) -> Option<usize> {
+        match st {
+            StatementKind::SetNone(p) | StatementKind::Assign(p, Rvalue::Use(Operand::Const(Const::None { .. }))) => {
+                self.exact(locals, p)
+            }
+            _ => None,
+        }
+    }
+
+    /// The path of the optional that is `none` on the `false` edge of the branch ending `bb`: the branch is on a
+    /// local last assigned `is_some(p)` in the block, and neither `p` nor a path containing it changes after that.
+    fn none_on_false_edge(&self, locals: &[LocalDecl], bb: &BasicBlock) -> Option<usize> {
+        let TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), .. } = &bb.terminator.kind else {
+            return None;
+        };
+        let c = c.whole_local()?;
+        let assigns_c = |st: &StatementKind| matches!(st, StatementKind::Assign(d, _) if d.whole_local() == Some(c));
+        let k = bb.statements.iter().rposition(|st| assigns_c(&st.kind))?;
+        let StatementKind::Assign(_, Rvalue::IsSome(tested)) = &bb.statements[k].kind else { return None };
+        let p = self.exact(locals, tested)?;
+        let changed = bb.statements[k + 1..]
+            .iter()
+            .flat_map(|st| self.statement_effects(locals, &st.kind))
+            .any(|(q, _)| self.paths.paths[q].subtree.contains(&p));
+        (!changed).then_some(p)
+    }
+
+    /// The states leaving block `bb` along its successor edges, given its out-state `s`.
+    fn edge_states(&self, locals: &[LocalDecl], bb: &BasicBlock, s: State) -> Vec<(BlockId, State)> {
+        if let TerminatorKind::If { then, else_, .. } = &bb.terminator.kind
+            && let Some(p) = self.none_on_false_edge(locals, bb)
+        {
+            let mut none = s.clone();
+            self.clear_some(&mut none, p);
+            return vec![(*then, s), (*else_, none)];
+        }
+        successors(&bb.terminator.kind).into_iter().map(|b| (b, s.clone())).collect()
+    }
+
+    /// Transfer function of a terminator; returns the paths that became constructed (see [`Self::complete`]).
+    pub fn terminator_effect(&self, locals: &[LocalDecl], s: &mut State, t: &TerminatorKind) -> Vec<usize> {
+        let TerminatorKind::Call { args, destination, callee, .. } = t else { return Vec::new() };
+        let mut completed = self.apply(s, &self.call_effects(locals, callee, args));
+        if let Some(i) = self.exact(locals, destination) {
+            completed.extend(self.apply(s, &[(i, Effect::Init)]));
+        }
+        completed
+    }
+
+    /// The in-state of every block (`None` for unreachable blocks).
+    pub fn fixpoint(&self, body: &Body) -> Vec<Option<State>> {
+        let nb = body.blocks.len();
+        let mut ins: Vec<Option<State>> = vec![None; nb];
+        ins[0] = Some(self.entry_state());
+        let mut work: Vec<usize> = vec![0];
+        let mut queued = vec![false; nb];
+        queued[0] = true;
+        while let Some(b) = work.pop() {
+            queued[b] = false;
+            let mut s = ins[b].clone().expect("state");
+            let bb = &body.blocks[b];
+            for st in &bb.statements {
+                self.statement_effect(&body.locals, &mut s, &st.kind);
+            }
+            self.terminator_effect(&body.locals, &mut s, &bb.terminator.kind);
+            for (succ, out) in self.edge_states(&body.locals, bb, s) {
+                let i = succ.0 as usize;
+                let changed = match &mut ins[i] {
+                    Some(old) => old.join(&out),
+                    slot @ None => {
+                        *slot = Some(out);
+                        true
+                    }
+                };
+                if changed && !queued[i] {
+                    queued[i] = true;
+                    work.push(i);
+                }
+            }
+        }
+        ins
+    }
+}

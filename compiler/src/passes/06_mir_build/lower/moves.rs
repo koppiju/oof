@@ -1,0 +1,124 @@
+//! Transfers out of places (book: `ownership/copy-move.md`, "Transfers") and the rules for moving a value out of a
+//! place that is not statically tracked:
+//!
+//! - a place reached through an *immutable* link (or slice, or raw pointer) cannot be moved out of at all;
+//! - an optional (or the payload of one) reached through a mutable link is *taken*: it is left `none`;
+//! - a non-optional field of a struct reached through a mutable link may be moved out; the object's availability is
+//!   then tracked at run time (D34, `i`/`I`);
+//! - any other non-optional value reached through a link cannot be moved out (D14): the place would be left
+//!   moved-out where the compiler cannot see it; `replace`/`swap` exchange it for a new value instead;
+//! - elements cannot be moved out by indexing (unless they are optionals, which are taken), and globals are never
+//!   moved out (book: `items/globals.md`).
+//!
+//! Places reached from a local through fields and owners only are tracked by drop elaboration, which reports uses
+//! of moved-out places.
+
+use super::Builder;
+use crate::datastructures::ir::mir::{Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// How a value of a move type is moved out of a place.
+enum MoveOut {
+    /// the place is tracked statically (or is not a place the rules restrict): a plain move
+    Plain,
+    /// an optional or the payload of one: the value is taken, leaving `none`
+    Take,
+    /// a non-optional field of a struct reached through a mutable link (D34)
+    FieldThroughLink((DefId, u32)),
+}
+
+/// Why a value cannot be moved out of a place: the message and a note on what to do instead.
+struct Forbidden {
+    msg: String,
+    note: &'static str,
+}
+
+const NOTE_IMMUTABLE: &str = "link to the value instead, or move it out through a mutable link (`&mut`); taking an \
+                              optional out through a mutable link leaves `none`";
+const NOTE_REPLACE: &str = "a value reached through a link cannot be left moved-out; exchange it with \
+                            `replace(&mut place, new_value)` or `swap(&mut a, &mut b)`, or make the place optional and \
+                            take its value (which leaves `none`)";
+const NOTE_INDEX: &str = "elements cannot be left moved-out; exchange the element with `replace(&mut a[i], \
+                          new_value)` or `swap`, or use optional elements and take them (which leaves `none`)";
+const NOTE_GLOBAL: &str = "a global variable is never moved out; empty an optional global with `replace`";
+
+impl Builder<'_, '_> {
+    /// Transfer out of a place: copy for copy types; otherwise a move (taking optionals, leaving `none`). Forbidden
+    /// moves are reported (see the module documentation).
+    pub(super) fn move_or_copy(&mut self, p: Place, ty: TyId) -> Operand {
+        if self.tcx.is_copy(ty) {
+            return Operand::Copy(p);
+        }
+        match self.move_kind(&p, ty) {
+            Err(Forbidden { msg, note }) => {
+                self.error(msg, note);
+                Operand::Move(p)
+            }
+            Ok(MoveOut::Plain) => Operand::Move(p),
+            Ok(MoveOut::Take) => {
+                let t = self.temp(ty);
+                self.assign(Place::local(t), Rvalue::Use(Operand::Move(p.clone())));
+                let mut optional = p;
+                if matches!(optional.projection.last(), Some(Projection::Payload)) {
+                    optional.projection.pop();
+                }
+                self.push(StatementKind::SetNone(optional));
+                Operand::Move(Place::local(t))
+            }
+            Ok(MoveOut::FieldThroughLink(field)) => self.move_field_through_link(p, ty, field),
+        }
+    }
+
+    /// How the value of the move type `ty` is moved out of `p`, or why it cannot be.
+    fn move_kind(&self, p: &Place, ty: TyId) -> Result<MoveOut, Forbidden> {
+        let locals = &self.body.locals;
+        let what = || format!("cannot move the value of the move type `{}` out of `{}`", self.tcx.ty_str(ty), self.desc(p));
+        if let Some(g) = p.global {
+            let name = &self.tcx.program.def(g).name;
+            return Err(Forbidden { msg: format!("{}: `{name}` is a global variable", what()), note: NOTE_GLOBAL });
+        }
+        let link = self.tcx.last_link(locals, p);
+        if let Some(l) = link
+            && !self.is_mutable_link(l)
+        {
+            let msg = format!("{}: it is reached through the immutable link `{}`", what(), self.tcx.ty_str(l));
+            return Err(Forbidden { msg, note: NOTE_IMMUTABLE });
+        }
+        let optional = matches!(self.kind(ty), TyKind::Optional(_));
+        if optional || matches!(p.projection.last(), Some(Projection::Payload)) {
+            return Ok(MoveOut::Take);
+        }
+        if self.tcx.tracked_prefix_len(locals, p) == p.projection.len() {
+            return Ok(MoveOut::Plain);
+        }
+        if link.is_some() {
+            return match self.tcx.struct_field_of(locals, p) {
+                Some(field) => Ok(MoveOut::FieldThroughLink(field)),
+                None => Err(Forbidden { msg: format!("{}: it is reached through a link", what()), note: NOTE_REPLACE }),
+            };
+        }
+        if p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_))) {
+            return Err(Forbidden { msg: format!("{} by indexing", what()), note: NOTE_INDEX });
+        }
+        Ok(MoveOut::Plain)
+    }
+
+    /// Moves a non-optional field out of an object reached through a mutable link (D34): the object's availability
+    /// mask records it (`i`), accesses to the field are checked (`I`), and the field is cleared so that destroying
+    /// the object skips it.
+    fn move_field_through_link(&mut self, p: Place, ty: TyId, field: (DefId, u32)) -> Operand {
+        self.moved_fields.insert(field);
+        if !matches!(self.kind(ty), TyKind::Owner(_)) {
+            let msg = "moving a value out of a field reached through a link is only supported for owner fields yet";
+            self.error(msg.into(), "use an optional field and take its value (which leaves `none`)");
+            return Operand::Move(p);
+        }
+        let t = self.temp(ty);
+        self.assign(Place::local(t), Rvalue::Use(Operand::Move(p.clone())));
+        let desc = format!("availability update: `{}` is moved out", self.desc(&p));
+        self.rt(RtKind::AvailabilityUpdate, RtOpKind::SetAvailable { place: p.clone(), available: false }, desc);
+        self.push(StatementKind::SetNone(p));
+        Operand::Move(Place::local(t))
+    }
+}

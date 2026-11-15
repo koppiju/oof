@@ -1,0 +1,383 @@
+//! MIR construction: snapshot tests of the MIR of small functions (pretty-printed), diagnostics of the
+//! definite-initialization analysis, and properties of the instrumentation table.
+//!
+//! Set `UPDATE_SNAPSHOTS=1` to print the actual MIR of failing snapshots in a form that can be pasted.
+
+use mini_oof::datastructures::ir::mir::{self, RtKind, StatementKind};
+use mini_oof::passes::mir_build::{self, pretty, MirOutput};
+use mini_oof::passes::type_checker::check_program;
+use mini_oof::datastructures::types::def::DefKind;
+use mini_oof::utils::diag::Diags;
+use mini_oof::passes::resolver::{load_source, Program};
+use mini_oof::datastructures::types::sigs::Typed;
+
+struct Built {
+    program: Program,
+    typed: Typed,
+    mir: MirOutput,
+}
+
+fn build(src: &str) -> Built {
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert!(errors.is_empty(), "front end errors: {errors:#?}");
+    let mir = mir_build::build(&program, &typed);
+    Built { program, typed, mir }
+}
+
+impl Built {
+    fn body(&self, name: &str) -> &mir::Body {
+        let (def, _) = self
+            .program
+            .defs
+            .iter()
+            .find(|(_, d)| d.name == name && matches!(d.kind, DefKind::Fn | DefKind::AssocFn))
+            .unwrap_or_else(|| panic!("no function `{name}`"));
+        &self.mir.bodies[&def]
+    }
+
+    fn pretty(&self, name: &str) -> String {
+        pretty::body_to_string(self.body(name), &self.typed)
+    }
+
+    fn errors(&self) -> Vec<String> {
+        self.mir.diags.iter().map(|d| d.msg.clone()).collect()
+    }
+}
+
+#[track_caller]
+fn snapshot(src: &str, name: &str, expected: &str) {
+    let b = build(src);
+    assert!(b.errors().is_empty(), "unexpected MIR diagnostics: {:#?}", b.errors());
+    let actual = b.pretty(name);
+    let norm = |s: &str| s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_string();
+    if norm(&actual) != norm(expected) {
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            eprintln!("--- actual MIR of `{name}`:\n{actual}");
+        }
+        panic!("MIR of `{name}` differs\n--- expected\n{}\n--- actual\n{}", norm(expected), norm(&actual));
+    }
+}
+
+const POINT: &str = "struct Point(i32 x, i32 y)\nu0 consume(*Point p) { }\n";
+
+#[test]
+fn arithmetic_is_one_statement() {
+    snapshot(
+        "i32 add(i32 a, i32 b) { a + b }\nu8 main() { 0 }",
+        "add",
+        r#"
+fn#0(_1: i32, _2: i32) -> i32 {
+    let _0: i32;
+    let _3: u0;
+    bb0: {
+        _0 = Add(copy _1, copy _2);
+        StorageDead(_2);
+        StorageDead(_1);
+        return;
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn overwriting_an_owner_destroys_the_old_value_first() {
+    snapshot(
+        &format!("{POINT}u0 overwrite() {{\n mut p := new Point(1, 2)\n p = new Point(3, 4)\n}}\nu8 main() {{ 0 }}"),
+        "overwrite",
+        r#"
+fn#4() -> u0 {
+    let _0: u0;
+    let _1: u0;
+    let mut _2: *struct#0; // p
+    let _3: struct#0;
+    let _4: *struct#0;
+    let _5: struct#0;
+    let _6: *struct#0;
+    bb0: {
+        StorageLive(_2);
+        StorageLive(_3);
+        _3 = struct#0(const 1_i32, const 2_i32);
+        _2 = new(move _3);
+        StorageDead(_3);
+        StorageLive(_4);
+        StorageLive(_5);
+        _5 = struct#0(const 3_i32, const 4_i32);
+        _4 = new(move _5);
+        StorageLive(_6);
+        _6 = move _2;
+        DestroyGroup([_6], check L0002);
+        StorageDead(_6);
+        _2 = move _4;
+        StorageDead(_5);
+        StorageDead(_4);
+        DestroyGroup([_2], check L0001);
+        StorageDead(_2);
+        return;
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn dynamic_index_is_bounds_checked() {
+    snapshot(
+        "i32 index([i32; 4] a, usize i) { a[i] }\ni32 konst([i32; 4] a) { a[2] }\nu8 main() { 0 }",
+        "index",
+        r#"
+fn#0(_1: [i32; 4], _2: usize) -> i32 {
+    let _0: i32;
+    let _3: u0;
+    let _4: usize;
+    let _5: usize;
+    bb0: {
+        StorageLive(_4);
+        _4 = copy _2;
+        StorageLive(_5);
+        _5 = len(_1);
+        rt B0001 check_bounds(copy _4, copy _5);
+        _0 = copy _1[_4];
+        StorageDead(_5);
+        StorageDead(_4);
+        StorageDead(_2);
+        StorageDead(_1);
+        return;
+    }
+}
+"#,
+    );
+    snapshot(
+        "i32 konst([i32; 4] a) { a[2] }\nu8 main() { 0 }",
+        "konst",
+        r#"
+fn#0(_1: [i32; 4]) -> i32 {
+    let _0: i32;
+    let _2: u0;
+    bb0: {
+        _0 = copy _1[2];
+        StorageDead(_1);
+        return;
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn linked_local_is_checked_at_scope_exit() {
+    snapshot(
+        "i32 link() {\n x := 5\n &i32 r = &x\n *r\n}\nu8 main() { 0 }",
+        "link",
+        r#"
+fn#0() -> i32 {
+    let _0: i32;
+    let _1: u0;
+    let _2: i32; // x
+    let _3: &i32; // r
+    bb0: {
+        StorageLive(_2);
+        _2 = const 5_i32;
+        StorageLive(_3);
+        _3 = &_2;
+        rt l0001 retain(_3);
+        _0 = copy (*_3);
+        DestroyGroup([_3, _2], check L0001);
+        StorageDead(_3);
+        StorageDead(_2);
+        return;
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn owner_installed_into_heap_is_checked() {
+    let b = build(
+        "class Node(i32 v, ?*Node next)\nu0 link(&mut Node from, *Node to) { from.next = some(to) }\nu8 main() { 0 }",
+    );
+    let s = b.pretty("link");
+    let ancestor = s.find("rt O0001 check_not_ancestor(").expect("O check");
+    let destroy = s.find("DestroyGroup([").expect("old value destroyed");
+    let store = s.find("((*_1).1) = move").or_else(|| s.find("(*_1).1 = move")).expect("store");
+    let parent = s.find("rt o0002 set_parent(").expect("o update");
+    assert!(ancestor < destroy && destroy < store && store < parent, "{s}");
+}
+
+#[test]
+fn every_site_is_in_the_table_with_dense_ordinals() {
+    let b = build(&format!(
+        "{POINT}i32 f([i32; 4] a, usize i, usize j) {{ a[i] + a[j] }}\nu8 main() {{\n mut p := new Point(1, 2)\n &Point r = &*p\n p = new Point(3, 4)\n 0\n}}"
+    ));
+    let mut seen = Vec::new();
+    for body in b.mir.bodies.values() {
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                match &st.kind {
+                    StatementKind::Rt(op) => seen.push(op.id),
+                    StatementKind::DestroyGroup { check: Some(id), .. } => seen.push(*id),
+                    _ => {}
+                }
+            }
+        }
+    }
+    seen.sort();
+    seen.dedup();
+    let table: Vec<_> = b.mir.instrs.iter().map(|i| i.id).collect();
+    assert_eq!(seen, table);
+    // ordinals per (item, kind) are 0..n
+    let mut by: std::collections::HashMap<(u32, RtKind), Vec<u32>> = Default::default();
+    for id in &table {
+        by.entry((id.item.0, id.kind)).or_default().push(id.ordinal);
+    }
+    for (_, v) in by {
+        assert_eq!(v, (0..v.len() as u32).collect::<Vec<_>>());
+    }
+    // the two bounds checks of `f` are numbered in source order
+    let f = b.pretty("f");
+    assert!(f.find("B0001").unwrap() < f.find("B0002").unwrap());
+}
+
+#[test]
+fn stable_ids_do_not_depend_on_unrelated_code() {
+    let a = build("i32 f([i32; 4] a, usize i) { a[i] }\nu8 main() { 0 }");
+    let b = build("u0 g() { }\ni32 h() { 1 }\ni32 f([i32; 4] a, usize i) { a[i] }\nu8 main() { 0 }");
+    let ids = |x: &Built| -> Vec<String> {
+        x.mir.instrs.iter().filter(|i| x.program.def(i.id.item).name == "f").map(|i| pretty::instr_id(&i.id)).collect()
+    };
+    assert_eq!(ids(&a), ids(&b));
+    assert_eq!(ids(&a), vec!["B0001".to_string()]);
+}
+
+#[test]
+fn moving_a_field_partially_moves_the_struct() {
+    let src = "struct Point(i32 x, i32 y)\nclass Pair(*Point a, *Point b)\nu0 consume(*Point p) { }\n";
+    let ok = build(&format!("{src}u8 main() {{\n p := Pair(new Point(1, 2), new Point(3, 4))\n consume(p.a)\n consume(p.b)\n 0\n}}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+}
+
+#[test]
+fn moving_out_of_an_optional_leaves_none() {
+    let b = build(&format!("{POINT}u8 main() {{\n mut ?*Point o = some(new Point(1, 2))\n ?*Point a = o\n ?*Point b = o\n 0\n}}"));
+    assert!(b.errors().is_empty(), "{:?}", b.errors());
+    assert!(b.pretty("main").contains("SetNone("));
+}
+
+/// The single error of `src`, with its notes.
+#[track_caller]
+fn single_error(src: &str) -> String {
+    let b = build(src);
+    let errors: Vec<String> = b.mir.diags.iter().map(|d| format!("{} [{}]", d.msg, d.notes.join("; "))).collect();
+    assert_eq!(errors.len(), 1, "expected one error, got {errors:#?}");
+    errors[0].clone()
+}
+
+const NODE: &str = "class Node(i32 v, ?*Node next)\nclass Holder(*Node n, ?*Node o)\n";
+
+/// D14: nothing can be moved out of a place reached through an immutable link, not even an optional.
+#[test]
+fn moving_through_an_immutable_link_is_an_error() {
+    let e = single_error(&format!("{NODE}u0 f(&?*Node s) {{ ?*Node t = *s }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("cannot move the value of the move type `?*Node` out of `*s`: it is reached through the immutable link `&?*Node`"), "{e}");
+    let e = single_error(&format!("{NODE}u0 f(&Holder r) {{ x := r.n }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("out of `r.n`: it is reached through the immutable link `&Holder`"), "{e}");
+    // also through an owner reached through the link (owners pass on the mutability of their place)
+    let e = single_error(&format!("{NODE}u0 f(&Holder r) {{ x := r.n.next }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("out of `r.n.next`: it is reached through the immutable link `&Holder`"), "{e}");
+}
+
+/// D14: a whole non-optional value cannot be moved out through a link, not even a mutable one; optionals are taken
+/// (leaving `none`), non-optional fields follow D34.
+#[test]
+fn moving_a_whole_value_through_a_link_is_an_error() {
+    let e = single_error(&format!("{NODE}u0 f(&mut Holder r) {{ Holder h = *r }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("cannot move the value of the move type `Holder` out of `*r`: it is reached through a link"), "{e}");
+    assert!(e.contains("replace(&mut place, new_value)"), "{e}");
+    let ok = build(&format!("{NODE}u0 f(&mut ?*Node s, &mut Holder r) {{ ?*Node t = *s\n ?*Node u = r.o\n *Node n = r.n }}\nu8 main() {{ 0 }}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    let f = ok.pretty("f");
+    assert_eq!(f.matches("SetNone(").count(), 3, "{f}");
+}
+
+/// Elements are never moved out by indexing (unless they are optionals, which are taken); globals are never moved out.
+#[test]
+fn moving_out_by_indexing_or_of_a_global_is_an_error() {
+    let e = single_error(&format!("{NODE}u8 main() {{ [*Node; 2] a = [new Node(1, none), new Node(2, none)]\n n := a[1]\n 0 }}"));
+    assert!(e.contains("cannot move the value of the move type `*Node` out of `a[1]` by indexing"), "{e}");
+    let ok = build(&format!("{NODE}u8 main() {{ mut [?*Node; 1] a = [some(new Node(1, none))]\n n := a[0]\n 0 }}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    let e = single_error(&format!("{NODE}static ?*Node G = none\nu8 main() {{ n := G\n 0 }}"));
+    assert!(e.contains("out of `G`: `G` is a global variable"), "{e}");
+}
+
+/// A copy of an enum holding links retains the links of the variant held: the retain names the whole value.
+#[test]
+fn copying_an_enum_with_links_retains_them() {
+    let b = build("struct N(i32 v)\nenum R { One(&N), Nothing }\nu0 f(&N n) { r := R::One(n)\n s := r }\nu8 main() { 0 }");
+    let f = b.body("f");
+    let retains: Vec<String> = f
+        .blocks
+        .iter()
+        .flat_map(|bb| &bb.statements)
+        .filter_map(|st| match &st.kind {
+            StatementKind::Rt(op) if matches!(op.kind, mir::RtOpKind::Retain { .. }) => Some(format!("{:?}", op.kind)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(retains.len(), 2, "{retains:#?}");
+    assert!(retains[0].contains("Downcast(0)"), "construction retains the payload field: {retains:?}");
+    assert!(!retains[1].contains("Downcast"), "the copy retains the whole value: {retains:?}");
+}
+
+const PAIR_WITH_DESTRUCTOR: &str =
+    "class P(*i32 a, *i32 b)\nimpl P {\n    u0 drop(Self self) { x := *self.a + *self.b }\n}\n";
+
+/// A partially moved struct with a destructor still runs it, told which fields are available; its remaining fields
+/// are destroyed after it (book: `hbc/destruction.md`, "Partially moved objects").
+#[test]
+fn partially_moved_struct_runs_its_destructor() {
+    let src = format!("{PAIR_WITH_DESTRUCTOR}*i32 f(P p) {{ p.a }}\nu8 main() {{ 0 }}");
+    snapshot(
+        &src,
+        "f",
+        r"
+fn#5(_1: struct#0) -> *i32 {
+    let _0: *i32;
+    let _2: u0;
+    bb0: {
+        rt o0001 set_parent(_1, none);
+        _0 = move _1.0;
+        DestroyGroup([destructor(_1, [moved, avail]), _1.1], check L0001);
+        StorageDead(_1);
+        return;
+    }
+}",
+    );
+}
+
+/// A struct assigned field by field is constructed when its last field is assigned: after a partial move its
+/// destructor still runs.
+#[test]
+fn struct_built_field_by_field_runs_its_destructor() {
+    let b = build(&format!(
+        "{PAIR_WITH_DESTRUCTOR}u0 f() {{ mut P p\n p.a = new 1\n p.b = new 2\n x := p.a }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(b.errors().is_empty(), "{:?}", b.errors());
+    let f = b.pretty("f");
+    assert!(f.contains(", [moved, avail])"), "the destructor of `p` runs:\n{f}");
+}
+
+/// The frame storage of a local with a header is checked at the end of its scope even if none of its remaining
+/// parts needs destruction (book: `hbc/destruction.md`, "Partially moved objects").
+#[test]
+fn partially_moved_local_with_header_checks_its_storage() {
+    let b = build("class S(i32 a, *i32 b)\nu0 f() { s := S(1, new 2)\n r := &s.a\n x := s.b }\nu8 main() { 0 }");
+    assert!(b.errors().is_empty(), "{:?}", b.errors());
+    let f = b.pretty("f");
+    let group = f.lines().find(|l| l.contains("storage(")).unwrap_or_default();
+    assert!(group.contains("check L"), "the storage of `s` is checked:\n{f}");
+}

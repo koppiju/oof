@@ -1,0 +1,265 @@
+//! Rewriting of a body according to the drop plans: flagged destructions become conditional blocks, drop flags
+//! are kept up to date, scope-exit groups get their lifetime check (`L`), and overwrites destroy the old value as
+//! a group of its own. Shells (owners whose target has been moved out), destructor actions of partially moved
+//! structs and the frame storage of locals with a header that are not destroyed as a whole (see
+//! [`plan`](super::plan)) are members like any other, marked as partial members.
+
+use std::collections::HashMap;
+
+use super::dataflow::{Analysis, Effect};
+use super::plan::{Action, Availability, Plan, Role, SiteKind};
+use crate::datastructures::ir::mir::{
+    BasicBlock, BlockId, Const, FieldAvailability, Local, LocalDecl, Operand, Origin, PartialMember, Place, RtKind,
+    Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
+};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyId;
+use crate::passes::mir_build::Sites;
+
+/// A member of a destruction group: its place, and how it takes part if its value has been partially moved out.
+type Member = (Place, Option<PartialMember>);
+
+pub(super) struct Rewriter<'r, 't, 'a> {
+    pub cx: &'r Analysis<'t, 'a>,
+    pub sites: &'r mut Sites,
+    pub owner: DefId,
+    /// the drop flag of every flagged path
+    pub flag_of: &'r HashMap<usize, Local>,
+    /// the paths that become constructed by a statement (block, statement index; the index of a terminator is the
+    /// number of statements of its block), see `Analysis::complete`
+    pub completions: &'r HashMap<(usize, usize), Vec<usize>>,
+    pub locals: Vec<LocalDecl>,
+    /// the rewritten blocks (original blocks keep their index; split-off blocks are appended)
+    pub out: Vec<Option<BasicBlock>>,
+    /// statements to insert at the start of a block (flag updates for call destinations)
+    pub prefix: HashMap<usize, Vec<Statement>>,
+}
+
+impl Rewriter<'_, '_, '_> {
+    fn new_block(&mut self) -> usize {
+        self.out.push(None);
+        self.out.len() - 1
+    }
+
+    /// Assignments keeping the drop flags of the affected paths (and their descendants) up to date.
+    fn flag_stmts(&self, effects: &[(usize, Effect)], origin: Origin, out: &mut Vec<Statement>) {
+        for (p, e) in effects {
+            let value = Operand::Const(Const::Bool(*e == Effect::Init));
+            for q in &self.cx.paths.paths[*p].subtree {
+                if let Some(f) = self.flag_of.get(q) {
+                    out.push(Statement { kind: StatementKind::Assign(Place::local(*f), Rvalue::Use(value.clone())), origin });
+                }
+            }
+        }
+    }
+
+    /// Flag updates for the paths whose own state statement `k` of block `b` changes, including the paths it
+    /// completes.
+    fn flag_updates(&self, b: usize, k: usize, st: &StatementKind, origin: Origin) -> Vec<Statement> {
+        let mut out = Vec::new();
+        if !self.flag_of.is_empty() {
+            self.flag_stmts(&self.cx.statement_effects(&self.locals, st), origin, &mut out);
+            self.completion_flags(b, k, origin, &mut out);
+        }
+        out
+    }
+
+    /// Sets the drop flags of the paths that statement (or terminator) `k` of block `b` completes.
+    fn completion_flags(&self, b: usize, k: usize, origin: Origin, out: &mut Vec<Statement>) {
+        let completed = self.completions.get(&(b, k)).map_or(&[][..], Vec::as_slice);
+        for f in completed.iter().filter_map(|p| self.flag_of.get(p)) {
+            let set = Rvalue::Use(Operand::Const(Const::Bool(true)));
+            out.push(Statement { kind: StatementKind::Assign(Place::local(*f), set), origin });
+        }
+    }
+
+    fn temp(&mut self, ty: TyId, span: Span) -> Local {
+        self.locals.push(LocalDecl { ty, mutable: true, smu: false, name: None, span });
+        Local(self.locals.len() as u32 - 1)
+    }
+
+    /// Whether destroying `p` needs a lifetime check: it destroys heap storage, or it is a whole local with a
+    /// header (links may point into its frame storage).
+    fn needs_check(&self, p: &Place) -> bool {
+        let ty = self.cx.tcx.place_ty_id(&self.locals, p);
+        ty.is_some_and(|t| self.cx.tcx.needs_check(t))
+            || p.whole_local().is_some_and(|l| self.cx.frame_links.contains_key(&l))
+    }
+
+    fn desc(&self, p: &Place) -> String {
+        self.cx.tcx.place_desc(&self.locals, p)
+    }
+
+    /// The member of a destruction group performing `action`.
+    fn member(&self, action: &Action) -> Member {
+        let partial = match &action.role {
+            Role::Value => None,
+            Role::Shell => Some(PartialMember::Shell),
+            Role::Storage => Some(PartialMember::Storage),
+            Role::Destructor(fields) => Some(PartialMember::Destructor(
+                fields
+                    .iter()
+                    .map(|a| match a {
+                        Availability::Available => FieldAvailability::Available,
+                        Availability::MovedOut => FieldAvailability::MovedOut,
+                        Availability::Flags(paths) => {
+                            FieldAvailability::Flags(paths.iter().map(|p| self.flag_of[p]).collect())
+                        }
+                    })
+                    .collect(),
+            )),
+        };
+        (action.place.clone(), partial)
+    }
+
+    /// An elaborated destruction group of `members`, with a lifetime check if needed (`overwrite`: the place whose
+    /// old value the group destroys). A destructor member destroys no storage and needs no check of its own.
+    fn group_stmt(&mut self, members: Vec<Member>, origin: Origin, overwrite: Option<&Place>) -> Statement {
+        let mut places = Vec::new();
+        let mut partial = Vec::new();
+        let mut needs_check = false;
+        for (i, (place, p)) in members.into_iter().enumerate() {
+            needs_check |= !matches!(p, Some(PartialMember::Destructor(_))) && self.needs_check(&place);
+            places.push(place);
+            partial.extend(p.map(|p| (i, p)));
+        }
+        let check = if needs_check {
+            let desc = match overwrite {
+                Some(p) => format!("lifetime check: overwriting `{}` destroys its old value", self.desc(p)),
+                None => {
+                    let names: Vec<String> = places.iter().map(|p| format!("`{}`", self.desc(p))).collect();
+                    format!("lifetime check: destroying {} at the end of the scope", names.join(", "))
+                }
+            };
+            Some(self.sites.add(self.owner, RtKind::LifetimeCheck, origin, desc))
+        } else {
+            None
+        };
+        Statement { kind: StatementKind::DestroyGroup { places, partial, check }, origin }
+    }
+
+    /// Statements destroying the old value of the members `actions` (moved into temporaries first; a shell's owner
+    /// is moved into a temporary that is destroyed as a shell). A destructor member stays in place: it only runs
+    /// the destructor on the old value, which is not changed until the members after it are destroyed.
+    fn overwrite_stmts(&mut self, actions: Vec<Member>, whole: &Place, origin: Origin) -> Vec<Statement> {
+        let mut out = Vec::new();
+        let mut members = Vec::new();
+        let mut temps = Vec::new();
+        for (p, partial) in actions {
+            if matches!(partial, Some(PartialMember::Destructor(_))) {
+                members.push((p, partial));
+                continue;
+            }
+            let Some(ty) = self.cx.tcx.place_ty_id(&self.locals, &p) else { continue };
+            let t = self.temp(ty, origin.span);
+            out.push(Statement { kind: StatementKind::StorageLive(t), origin });
+            out.push(Statement {
+                kind: StatementKind::Assign(Place::local(t), Rvalue::Use(Operand::Move(p.clone()))),
+                origin,
+            });
+            members.push((Place::local(t), partial));
+            temps.push(t);
+        }
+        if members.is_empty() {
+            return out;
+        }
+        let g = self.group_stmt(members, origin, Some(whole));
+        out.push(g);
+        out.extend(temps.into_iter().map(|t| Statement { kind: StatementKind::StorageDead(t), origin }));
+        out
+    }
+
+    /// The statements destroying `members` at a drop site of kind `kind`.
+    fn emit(&mut self, members: Vec<Member>, kind: &SiteKind, whole: Option<&Place>, origin: Origin) -> Vec<Statement> {
+        match kind {
+            SiteKind::Group => vec![self.group_stmt(members, origin, None)],
+            SiteKind::Overwrite => {
+                let whole = whole.cloned().unwrap_or_else(|| members[0].0.clone());
+                self.overwrite_stmts(members, &whole, origin)
+            }
+        }
+    }
+
+    /// The statements performing `actions` together at a drop site.
+    fn destroy(
+        &mut self,
+        actions: &[&Action],
+        kind: &SiteKind,
+        whole: Option<&Place>,
+        origin: Origin,
+    ) -> Vec<Statement> {
+        let members = actions.iter().map(|a| self.member(a)).collect();
+        self.emit(members, kind, whole, origin)
+    }
+
+    /// Rewrites block `b`. A flagged destruction splits the block: `if flag { destroy } ` continues in a new block.
+    pub fn block(&mut self, b: usize, bb: BasicBlock, plans: &HashMap<(usize, usize), Plan>) {
+        let mut cur = b;
+        let mut stmts: Vec<Statement> = Vec::new();
+        let n = bb.statements.len();
+        for (k, st) in bb.statements.into_iter().enumerate() {
+            let origin = st.origin;
+            if !matches!(st.kind, StatementKind::DestroyGroup { check: None, .. } | StatementKind::Drop(_)) {
+                let upd = self.flag_updates(b, k, &st.kind, origin);
+                stmts.push(st);
+                stmts.extend(upd);
+                continue;
+            }
+            let whole = match &st.kind {
+                StatementKind::Drop(p) => Some(p.clone()),
+                _ => None,
+            };
+            if let Some(plan) = plans.get(&(b, k)) {
+                // runs of unconditional members form one group; conditional members are destroyed alone
+                let mut run: Vec<&Action> = Vec::new();
+                for action in &plan.actions {
+                    let Some(f) = &action.flag else {
+                        run.push(action);
+                        continue;
+                    };
+                    if !run.is_empty() {
+                        let r = std::mem::take(&mut run);
+                        stmts.extend(self.destroy(&r, &plan.kind, whole.as_ref(), origin));
+                    }
+                    let body = self.destroy(&[action], &plan.kind, whole.as_ref(), origin);
+                    let flag = self.flag_of[f];
+                    let then = self.new_block();
+                    let cont = self.new_block();
+                    let branch = TerminatorKind::If {
+                        cond: Operand::Copy(Place::local(flag)),
+                        then: BlockId(then as u32),
+                        else_: BlockId(cont as u32),
+                    };
+                    self.out[cur] = Some(BasicBlock {
+                        statements: std::mem::take(&mut stmts),
+                        terminator: Terminator { kind: branch, origin },
+                    });
+                    self.out[then] = Some(BasicBlock {
+                        statements: body,
+                        terminator: Terminator { kind: TerminatorKind::Goto(BlockId(cont as u32)), origin },
+                    });
+                    cur = cont;
+                }
+                if !run.is_empty() {
+                    stmts.extend(self.destroy(&run, &plan.kind, whole.as_ref(), origin));
+                }
+            }
+            stmts.extend(self.flag_updates(b, k, &st.kind, origin));
+        }
+        // calls: moved arguments before, the destination (and the paths it completes) at the start of the target
+        if let TerminatorKind::Call { args, destination, target, callee } = &bb.terminator.kind {
+            let effects = self.cx.call_effects(&self.locals, callee, args);
+            self.flag_stmts(&effects, bb.terminator.origin, &mut stmts);
+            if let Some(i) = self.cx.exact(&self.locals, destination) {
+                let mut v = Vec::new();
+                self.flag_stmts(&[(i, Effect::Init)], bb.terminator.origin, &mut v);
+                self.completion_flags(b, n, bb.terminator.origin, &mut v);
+                if !v.is_empty() {
+                    self.prefix.entry(target.0 as usize).or_default().extend(v);
+                }
+            }
+        }
+        self.out[cur] = Some(BasicBlock { statements: stmts, terminator: bb.terminator });
+    }
+}

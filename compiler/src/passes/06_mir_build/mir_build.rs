@@ -1,0 +1,113 @@
+//! MIR construction (pass 6): translates typed HIR into MIR with full instrumentation and elaborates drops.
+//!
+//! **Input:** the loaded program and the concrete typed HIR of every function body and global initializer ([`Typed`]
+//! after monomorphization, pass 5).
+//!
+//! **Output:** [`MirOutput`]: one [`mir::Body`] per function and global initializer, the table of all
+//! instrumentation sites ([`InstrInfo`], sorted by id) and the errors.
+//! Every runtime check and every piece of bookkeeping the hybrid borrow checking model requires (book:
+//! `hbc/runtime-checks.md`) is present; pass 7 (`hbc`) later erases what it proves unnecessary.
+//!
+//! **Phases** (see [`build`] and `.agent/notes/mir-lowering.md`):
+//! 1. lowering of all bodies ([`lower`]): HIR → control-flow graph. Scope exits are emitted as unelaborated
+//!    `DestroyGroup { check: None }` statements listing every local of the exited scopes (reverse declaration
+//!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
+//!    operations (`l`, `O`, `o`, `B`) are inserted with provisional ids. Lowering runs over all
+//!    bodies first because the fields moved out (through links) anywhere in the program decide where availability
+//!    is tracked.
+//! 2. per body, availability instrumentation (`I`, `i`) for those fields ([`lower::availability`]);
+//! 3. per body, drop elaboration ([`elaborate`]): definite-initialization analysis (maybe-init / maybe-uninit per
+//!    move path) and the elaboration of drops: drops of definitely uninitialized places are removed, drops of
+//!    maybe-initialized places get drop flags, partially moved structs run their destructor (told which fields are
+//!    available), scope-exit groups get their lifetime check `L`, overwrites destroy the old value as a group of
+//!    its own;
+//! 4. per body, finalization: unreachable blocks are removed ([`cfg`]) and instrumentation ids get their final
+//!    ordinals ([`sites`]).
+//!
+//! **Invariants of the output:** every block is reachable; every `DestroyGroup` is elaborated (only places that
+//! are definitely initialized where it runs, or guarded by a drop flag); no `Drop` marker of an initialized place
+//! remains; instrumentation ordinals are dense per item and kind.
+//!
+//! **Files:**
+//! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
+//!   descriptions), shared with `hbc` and code generation,
+//! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
+//!   `instrumentation`, `expr`, `statements`, `calls` and `availability`,
+//! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`, `plan`
+//!   and `rewrite`,
+//! - `sites.rs`: instrumentation sites and their final numbering,
+//! - `cfg.rs`: control-flow graph helpers (successors, reachability),
+//! - `pretty.rs`: the textual form of MIR (debugging, snapshot tests, `OOFC_DUMP_MIR`).
+
+mod cfg;
+mod elaborate;
+mod lower;
+pub mod pretty;
+mod sites;
+mod ty_cx;
+
+use std::collections::{HashMap, HashSet};
+
+use crate::datastructures::ir::hir;
+use crate::datastructures::ir::mir;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::types::ty::TyId;
+use crate::passes::resolver::Program;
+use crate::utils::diag::Diag;
+
+pub use crate::datastructures::instrumentation::InstrInfo;
+pub(crate) use self::cfg::{reachable, successors};
+pub(crate) use self::sites::Sites;
+pub(crate) use self::ty_cx::{PTy, TyCx};
+
+/// The MIR of a program.
+#[derive(Debug, Default)]
+pub struct MirOutput {
+    pub bodies: HashMap<DefId, mir::Body>,
+    /// all instrumentation sites, sorted by id
+    pub instrs: Vec<InstrInfo>,
+    /// errors: moves the language forbids and constructs that cannot be lowered (yet)
+    pub diags: Vec<Diag>,
+}
+
+/// Lowers every function body and every global initializer of the program to MIR.
+pub fn build(program: &Program, typed: &Typed) -> MirOutput {
+    let tcx = TyCx { program, typed };
+    let mut out = MirOutput::default();
+
+    // phase 1: lowering of all bodies
+    let mut moved_fields = HashSet::new();
+    let mut lowered = Vec::new();
+    for (def, hir_body, ret) in items(typed) {
+        let mut sites = Sites::default();
+        let (body, errors) = lower::lower_body(&tcx, def, hir_body, ret, &mut sites, &mut moved_fields);
+        out.diags.extend(errors);
+        lowered.push((body, sites));
+    }
+    // phases 2-4 per body
+    for (mut body, mut sites) in lowered {
+        lower::availability(&tcx, &mut body, &mut sites, &moved_fields);
+        elaborate::elaborate(&tcx, &mut body, &mut sites);
+        cfg::remove_unreachable(&mut body);
+        sites::renumber(&mut body, &sites, &mut out.instrs);
+        out.bodies.insert(body.owner, body);
+    }
+    out.instrs.sort_by_key(|i| i.id);
+    out
+}
+
+/// The bodies to lower, sorted by item: functions (with the type of their result, `Fallible` for fallible
+/// functions) and global initializers (with the global's type).
+fn items(typed: &Typed) -> Vec<(DefId, &hir::Body, TyId)> {
+    let mut items: Vec<(DefId, &hir::Body, TyId)> = Vec::new();
+    for (def, body) in &typed.bodies {
+        let ret = typed.fns.get(def).map(|s| s.result).unwrap_or_else(|| body.expr(body.value).ty);
+        items.push((*def, body, ret));
+    }
+    for (def, (ty, body)) in &typed.statics {
+        items.push((*def, body, *ty));
+    }
+    items.sort_by_key(|(d, _, _)| *d);
+    items
+}

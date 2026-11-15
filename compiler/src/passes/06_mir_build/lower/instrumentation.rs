@@ -1,0 +1,217 @@
+//! Assignments with their bookkeeping: link counts (`l`) of copied links, ownership parents (`o`) of stored
+//! owners, and the ownership checks (`O`) before owners are moved into heap objects.
+
+use super::Builder;
+use crate::datastructures::ir::mir::{
+    AggregateKind, Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
+};
+use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// Maximum depth of nested structs and arrays searched for stored links.
+const MAX_LINK_PATH_DEPTH: u32 = 8;
+/// Arrays longer than this are not searched for stored links element by element.
+const MAX_LINK_PATH_ELEMS: u64 = 64;
+
+/// `base` extended by the relative projections `rel`.
+fn extend(base: &Place, rel: &[Projection]) -> Place {
+    let mut p = base.clone();
+    p.projection.extend(rel.iter().cloned());
+    p
+}
+
+impl Builder<'_, '_> {
+    /// Relative paths of the links stored (by value) in a value of type `ty`, or of the enums and inline optionals
+    /// storing links.
+    fn link_paths(&self, ty: TyId) -> Vec<Vec<Projection>> {
+        let mut out = Vec::new();
+        self.collect_link_paths(ty, &mut vec![], &mut out, 0);
+        out
+    }
+
+    fn collect_link_paths(&self, ty: TyId, prefix: &mut Vec<Projection>, out: &mut Vec<Vec<Projection>>, depth: u32) {
+        if depth > MAX_LINK_PATH_DEPTH {
+            return;
+        }
+        let is_link = |k: &TyKind| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. });
+        let k = self.kind(ty);
+        if is_link(k) || matches!(k, TyKind::Optional(i) if is_link(self.kind(*i))) {
+            out.push(prefix.clone());
+            return;
+        }
+        let mut child = |proj: Projection, t: TyId| {
+            prefix.push(proj);
+            self.collect_link_paths(t, prefix, out, depth + 1);
+            prefix.pop();
+        };
+        match k {
+            TyKind::Struct { .. } => {
+                for (i, f) in self.tcx.struct_fields(ty).into_iter().enumerate() {
+                    child(Projection::Field(i as u32), f);
+                }
+            }
+            TyKind::Array { elem, len } if *len <= MAX_LINK_PATH_ELEMS => {
+                for i in 0..*len {
+                    child(Projection::ConstIndex(i), *elem);
+                }
+            }
+            // which links an enum or an inline optional holds is known only at run time: the retain names the
+            // whole value (the code generator retains the links of the variant held)
+            TyKind::Enum { .. } | TyKind::Optional(_) if self.tcx.has_link(ty) => out.push(prefix.clone()),
+            _ => {}
+        }
+    }
+
+    /// The places that hold a new copy of a link after `dest = rv` (each needs a retain).
+    fn copied_links(&self, dest: &Place, dty: TyId, rv: &Rvalue) -> Vec<Place> {
+        let links_in = |p: &Place, ty: TyId| self.link_paths(ty).iter().map(|r| extend(p, r)).collect::<Vec<_>>();
+        let mut retains = Vec::new();
+        match rv {
+            Rvalue::Use(Operand::Copy(_)) => retains.extend(links_in(dest, dty)),
+            Rvalue::Link { .. } | Rvalue::SliceOf { .. } => retains.push(dest.clone()),
+            Rvalue::Aggregate(kind, ops) => {
+                for (i, op) in ops.iter().enumerate() {
+                    if !matches!(op, Operand::Copy(_)) {
+                        continue;
+                    }
+                    let fp = match kind {
+                        AggregateKind::Struct(_) => dest.project(Projection::Field(i as u32)),
+                        AggregateKind::Array(_) => dest.project(Projection::ConstIndex(i as u64)),
+                        AggregateKind::Variant(v) => match self.variant_info(*v) {
+                            Some((_, vi, _, _)) => {
+                                dest.project(Projection::Downcast(vi)).project(Projection::Field(i as u32))
+                            }
+                            None => continue,
+                        },
+                    };
+                    if let Some(fty) = self.tcx.place_ty_id(&self.body.locals, &fp) {
+                        retains.extend(links_in(&fp, fty));
+                    }
+                }
+            }
+            Rvalue::Some(Operand::Copy(_)) => {
+                if let TyKind::Optional(inner) = self.kind(dty)
+                    && matches!(self.kind(*inner), TyKind::Link { .. } | TyKind::Slice { .. })
+                {
+                    retains.push(dest.clone());
+                }
+            }
+            Rvalue::Repeat(Operand::Copy(_), n) => {
+                if let TyKind::Array { elem, .. } = self.kind(dty) {
+                    let paths = self.link_paths(*elem);
+                    if !paths.is_empty() {
+                        for k in 0..(*n).min(MAX_LINK_PATH_ELEMS) {
+                            let ep = dest.project(Projection::ConstIndex(k));
+                            retains.extend(paths.iter().map(|r| extend(&ep, r)));
+                        }
+                    }
+                }
+            }
+            Rvalue::New(Operand::Copy(_)) => {
+                if let TyKind::Owner(t) = self.kind(dty) {
+                    retains.extend(links_in(&dest.project(Projection::Deref), *t));
+                }
+            }
+            _ => {}
+        }
+        retains
+    }
+
+    /// `dest = rv` plus the bookkeeping of the stored value: `l` for copied links, `o` for stored owners.
+    pub(super) fn assign(&mut self, dest: Place, rv: Rvalue) {
+        let dty = self.place_ty_id(&dest);
+        let retains = self.copied_links(&dest, dty, &rv);
+        // ownership parents of the stored owners (`o`)
+        let moved_from_heap = rv.operands().into_iter().any(|o| match o {
+            Operand::Move(src) => self.tcx.ownership_container(&self.body.locals, src).is_some(),
+            _ => false,
+        });
+        let new_target = match (&rv, self.kind(dty)) {
+            (Rvalue::New(_), TyKind::Owner(t)) => Some(*t),
+            _ => None,
+        };
+        self.push(StatementKind::Assign(dest.clone(), rv));
+        for p in retains {
+            let desc = format!("link count: `{}` stores a new link", self.desc(&p));
+            self.rt(RtKind::LinkCount, RtOpKind::Retain { link: p }, desc);
+        }
+        // owners stored in a new object are now owned by it
+        if let Some(t) = new_target
+            && self.tcx.holds_owners(t)
+        {
+            let target = dest.project(Projection::Deref);
+            let desc = format!("ownership parent update: owners in `{}` are owned by the new object", self.desc(&target));
+            let op = RtOpKind::SetParent { owner: target.clone(), parent_place: Some(target) };
+            self.rt(RtKind::ParentUpdate, op, desc);
+        }
+        self.stored(&dest, dty, moved_from_heap);
+    }
+
+    /// Ownership bookkeeping (`o`) after a value of type `ty` has been stored into `dest`, see [`Self::parent_update`].
+    pub(super) fn stored(&mut self, dest: &Place, ty: TyId, from_heap: bool) {
+        let container = self.tcx.ownership_container(&self.body.locals, dest);
+        self.parent_update(dest, ty, container, from_heap);
+    }
+
+    /// Ownership bookkeeping (`o`) for the owners in `value` (of type `ty`), which are (or are about to be) stored
+    /// in the ownership container `container` (`None`: a frame or a global). Maintains the *parent invariant* (book:
+    /// `hbc/ownership-forest.md`, "Ownership parents"): every heap object's parent is the root containing its owner
+    /// (for owners in the elements of a growable array: the root containing the array's handle), or none if that is
+    /// a frame or a global. Storing into a heap root updates the parents; storing into a frame only needs to if the
+    /// value may come from a heap root (`from_heap`): values from frames already have no parent.
+    pub(super) fn parent_update(&mut self, value: &Place, ty: TyId, container: Option<Place>, from_heap: bool) {
+        if !self.tcx.holds_owners(ty) || (container.is_none() && !from_heap) {
+            return;
+        }
+        let desc = match &container {
+            Some(c) => format!(
+                "ownership parent update: owners in `{}` are now owned by the object containing `{}`",
+                self.desc(value),
+                self.desc(c)
+            ),
+            None => format!("ownership parent update: owners in `{}` become ownership roots", self.desc(value)),
+        };
+        self.rt(RtKind::ParentUpdate, RtOpKind::SetParent { owner: value.clone(), parent_place: container }, desc);
+    }
+
+    /// Ownership bookkeeping (`o`) at the entry of a user destructor for its receiver `recv` (of type `ty`): the
+    /// owners in the receiver's fields become ownership roots. The destroyed object may have been partially moved
+    /// out, so the update is emitted field by field: the code generator applies an `o` on a field of a destructor's
+    /// receiver only if the availability mask passed to the destructor marks the field available (the moved-out
+    /// fields of the copy still hold the stale owners of the moved values).
+    pub(super) fn receiver_parent_updates(&mut self, recv: Local, ty: TyId) {
+        let recv = Place::local(recv);
+        if !matches!(self.kind(ty), TyKind::Struct { .. }) {
+            return self.parent_update(&recv, ty, None, true);
+        }
+        for (i, fty) in self.tcx.struct_fields(ty).into_iter().enumerate() {
+            self.parent_update(&recv.project(Projection::Field(i as u32)), fty, None, true);
+        }
+    }
+
+    /// The ownership check (`O`) before moving the value in `value` (of type `ty`) into `dest`: none of the moved
+    /// owners may be the container of `dest` or one of its ancestors (book: `hbc/ownership-forest.md`, "The rule").
+    /// Not needed if the container is a frame or a global (an ownership root cannot be owned by anything).
+    pub(super) fn ownership_check(&mut self, value: &Place, ty: TyId, dest: &Place) {
+        if !self.tcx.holds_owners(ty) {
+            return;
+        }
+        if let Some(container) = self.tcx.ownership_container(&self.body.locals, dest) {
+            let desc = format!("ownership check: moving an owner into `{}`", self.desc(dest));
+            let op = RtOpKind::CheckNotAncestor { owner: value.clone(), destination: container };
+            self.rt(RtKind::OwnershipCheck, op, desc);
+        }
+    }
+
+    /// Copies a link-holding operand into a temporary of its own (with its own contribution), so that it can be
+    /// transferred (moved) into a parameter, a buffer or a replaced place.
+    pub(super) fn materialize(&mut self, op: Operand, ty: TyId) -> Operand {
+        match op {
+            Operand::Copy(p) if self.tcx.has_link(ty) => {
+                let t = self.temp(ty);
+                self.assign(Place::local(t), Rvalue::Use(Operand::Copy(p)));
+                Operand::Move(Place::local(t))
+            }
+            op => op,
+        }
+    }
+}

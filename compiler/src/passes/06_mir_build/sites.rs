@@ -1,0 +1,88 @@
+//! Instrumentation sites: registration with provisional ordinals during lowering and elaboration, and their final
+//! numbering.
+//!
+//! The final ordinal of a site is its index among the sites of the same kind in the item, ordered by origin node
+//! and emission order. Ids therefore depend only on the source and on full instrumentation, not on which sites
+//! hybrid borrow checking later erases (reports and runtime failures name the same ids in every mode).
+
+use std::collections::HashMap;
+
+use crate::datastructures::instrumentation::InstrInfo;
+use crate::datastructures::ir::mir::{self, InstrId, Origin, RtKind};
+use crate::datastructures::types::def::DefId;
+
+/// A site with a provisional ordinal (its index in `Sites::recs`).
+#[derive(Debug, Clone)]
+pub(crate) struct SiteRec {
+    pub kind: RtKind,
+    pub origin: Origin,
+    pub description: String,
+}
+
+/// The sites registered for one body.
+#[derive(Debug, Default)]
+pub(crate) struct Sites {
+    pub recs: Vec<SiteRec>,
+}
+
+impl Sites {
+    /// Registers a site; its id carries a provisional ordinal until [`renumber`].
+    pub fn add(&mut self, item: DefId, kind: RtKind, origin: Origin, description: String) -> InstrId {
+        let ordinal = self.recs.len() as u32;
+        self.recs.push(SiteRec { kind, origin, description });
+        InstrId { item, kind, ordinal }
+    }
+}
+
+/// Gives the sites still present in `body` their final ordinals and appends their descriptions to `instrs`
+/// (sorted by id).
+pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<InstrInfo>) {
+    // provisional ordinals present in the body
+    let mut present: Vec<u32> = Vec::new();
+    visit_ids(body, &mut |id| present.push(id.ordinal));
+    present.sort();
+    present.dedup();
+    let mut by_kind: HashMap<RtKind, Vec<u32>> = HashMap::new();
+    for p in present {
+        by_kind.entry(sites.recs[p as usize].kind).or_default().push(p);
+    }
+    let mut map: HashMap<u32, u32> = HashMap::new();
+    for (_, mut list) in by_kind {
+        list.sort_by_key(|p| (sites.recs[*p as usize].origin.node, *p));
+        for (i, p) in list.into_iter().enumerate() {
+            map.insert(p, i as u32);
+        }
+    }
+    let item = body.owner;
+    visit_ids(body, &mut |id| id.ordinal = map[&id.ordinal]);
+    let mut entries: Vec<InstrInfo> = map
+        .iter()
+        .map(|(prov, new)| {
+            let r = &sites.recs[*prov as usize];
+            InstrInfo {
+                id: InstrId { item, kind: r.kind, ordinal: *new },
+                origin: r.origin,
+                description: r.description.clone(),
+            }
+        })
+        .collect();
+    entries.sort_by_key(|i| i.id);
+    instrs.extend(entries);
+}
+
+/// Calls `f` on every instrumentation id in the body: runtime operations, lifetime checks of destruction groups
+/// and the sites of calls (checks performed by intrinsics, the operations of context starts).
+fn visit_ids(body: &mut mir::Body, f: &mut dyn FnMut(&mut InstrId)) {
+    for b in &mut body.blocks {
+        for s in &mut b.statements {
+            match &mut s.kind {
+                mir::StatementKind::Rt(op) => f(&mut op.id),
+                mir::StatementKind::DestroyGroup { check: Some(id), .. } => f(id),
+                _ => {}
+            }
+        }
+        if let mir::TerminatorKind::Call { callee, .. } = &mut b.terminator.kind {
+            callee.sites_mut().into_iter().flatten().for_each(&mut *f);
+        }
+    }
+}
