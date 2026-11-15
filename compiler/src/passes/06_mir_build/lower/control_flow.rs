@@ -1,6 +1,7 @@
-//! Control flow: conditionals, short-circuit operators and `return`.
+//! Control flow: conditionals, `loop`, `while`, short-circuit operators and jumps out of scopes.
 
 use super::Builder;
+use super::scopes::LoopCx;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{Cond, ExprId};
 use crate::datastructures::ir::mir::{BlockId, Const, Operand, Place, Projection, Rvalue, TerminatorKind};
@@ -17,6 +18,12 @@ impl Builder<'_, '_> {
         let t = self.temp(self.tcx.typed.common.bool);
         self.temp_scope(|this| this.expr_into(&Place::local(t), c));
         Operand::Copy(Place::local(t))
+    }
+
+    /// Lowers the body of a loop (its value is discarded).
+    pub(super) fn loop_body(&mut self, body: ExprId) {
+        let sink = Place::local(self.unit_sink);
+        self.temp_scope(|this| this.expr_into(&sink, body));
     }
 
     pub(super) fn if_into(&mut self, dest: &Place, cond: &Cond, then: ExprId, else_: Option<ExprId>) {
@@ -39,6 +46,37 @@ impl Builder<'_, '_> {
             Cond::Pattern { .. } => self.unsupported("pattern conditions"),
         }
         self.cur = join;
+    }
+
+    pub(super) fn loop_into(&mut self, dest: &Place, body: ExprId) {
+        let header = self.new_block();
+        let exit = self.new_block();
+        self.goto(header);
+        self.cur = header;
+        let lp = LoopCx { break_bb: exit, continue_bb: header, dest: Some(dest.clone()), depth: self.scopes.len() };
+        self.in_loop(lp, |this| this.loop_body(body));
+        self.goto(header);
+        self.cur = exit;
+    }
+
+    pub(super) fn while_into(&mut self, cond: &Cond, body: ExprId) {
+        let header = self.new_block();
+        let exit = self.new_block();
+        self.goto(header);
+        self.cur = header;
+        match cond {
+            Cond::Expr(c) => {
+                let op = self.cond_value(*c);
+                let body_bb = self.new_block();
+                self.branch(op, body_bb, exit);
+                self.cur = body_bb;
+                let lp = LoopCx { break_bb: exit, continue_bb: header, dest: None, depth: self.scopes.len() };
+                self.in_loop(lp, |this| this.loop_body(body));
+                self.goto(header);
+            }
+            Cond::Pattern { .. } => self.unsupported("pattern conditions"),
+        }
+        self.cur = exit;
     }
 
     /// `lhs && rhs` / `lhs || rhs`: `rhs` is only evaluated if `lhs` does not decide the result.
@@ -86,6 +124,11 @@ impl Builder<'_, '_> {
         self.cur = join;
     }
 
+    /// The innermost enclosing loop, the target of `break` and `continue`.
+    fn innermost_loop(&self) -> LoopCx {
+        self.loops.last().expect("the type checker rejects `break`/`continue` outside of loops").clone()
+    }
+
     /// `return value`: the value goes to the return place (its payload in a fallible function), then all scopes
     /// are exited.
     pub(super) fn return_from(&mut self, value: Option<ExprId>) {
@@ -95,5 +138,22 @@ impl Builder<'_, '_> {
         }
         self.cleanup(0);
         self.terminate(TerminatorKind::Return);
+    }
+
+    /// `break value`: the value goes to the loop's destination, then the scopes inside the loop are exited.
+    pub(super) fn break_from(&mut self, value: Option<ExprId>) {
+        let lp = self.innermost_loop();
+        if let Some(v) = value {
+            let d = lp.dest.clone().unwrap_or(Place::local(self.unit_sink));
+            self.expr_into(&d, v);
+        }
+        self.cleanup(lp.depth);
+        self.goto(lp.break_bb);
+    }
+
+    pub(super) fn continue_in(&mut self) {
+        let lp = self.innermost_loop();
+        self.cleanup(lp.depth);
+        self.goto(lp.continue_bb);
     }
 }

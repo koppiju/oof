@@ -34,7 +34,7 @@
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
 //!   descriptions), shared with `hbc` and code generation,
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
-//!   `instrumentation`, `expr`, `statements`, `control_flow`, `calls` and `availability`,
+//!   `instrumentation`, `expr`, `statements`, `control_flow`, `loops`, `calls` and `availability`,
 //! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`,
 //!   `diagnostics`, `plan` and `rewrite`,
 //! - `sites.rs`: instrumentation sites and their final numbering,

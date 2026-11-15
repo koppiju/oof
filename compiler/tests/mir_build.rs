@@ -316,6 +316,14 @@ fn use_after_move_is_an_error() {
 }
 
 #[test]
+fn use_after_conditional_move_in_loop_is_an_error() {
+    let b = build(&format!(
+        "{POINT}u8 main() {{\n p := new Point(1, 2)\n mut i := 0\n while i < 3 {{ if i == 2 {{ consume(p) }}\n i += 1 }}\n 0\n}}"
+    ));
+    assert_eq!(b.errors(), vec!["use of moved value `p`"]);
+}
+
+#[test]
 fn use_of_possibly_uninitialized_is_an_error() {
     let b = build("u8 main() {\n i32 x\n if true { x = 1 }\n y := x + 1\n 0\n}");
     assert_eq!(b.errors(), vec!["use of possibly uninitialized variable `x`"]);

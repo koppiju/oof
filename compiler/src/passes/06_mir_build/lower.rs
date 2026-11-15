@@ -23,7 +23,8 @@
 //! - `instrumentation.rs`: assignments with their bookkeeping (`l`, `o`) and ownership checks (`O`),
 //! - `expr.rs`: the expression dispatcher (`expr_into`) and assignments,
 //! - `statements.rs`: blocks and statements,
-//! - `control_flow.rs`: `if`, short-circuit operators,
+//! - `control_flow.rs`: `if`, `loop`, `while`, short-circuit operators,
+//! - `loops.rs`: `for` loops over ranges and sequences,
 //! - `calls.rs`: calls, aggregates of constructors and intrinsics,
 //! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links,
 //! - `receiver_availability.rs`: availability checks (`I`) of the receiver's fields in user destructors (the
@@ -34,6 +35,7 @@ mod calls;
 mod control_flow;
 mod expr;
 mod instrumentation;
+mod loops;
 mod moves;
 mod operands;
 mod places;
@@ -44,7 +46,7 @@ mod statements;
 
 use std::collections::{HashMap, HashSet};
 
-use self::scopes::{Scope, ScopeKind};
+use self::scopes::{LoopCx, Scope, ScopeKind};
 use super::{Sites, TyCx};
 use crate::datastructures::ir::hir::{self, ExprId, LocalId};
 use crate::datastructures::ir::mir::{
@@ -68,12 +70,13 @@ pub(crate) struct Builder<'a, 'b> {
     cur: BlockId,
     locals: HashMap<LocalId, Local>,
     scopes: Vec<Scope>,
+    loops: Vec<LoopCx>,
     /// origin of the emitted statements
     origin: Origin,
     sites: &'b mut Sites,
     /// value expressions already evaluated into a (scope-extended) temporary
     preplaced: HashMap<ExprId, Local>,
-    /// destination of values that are not used (statements of type `u0`)
+    /// destination of values that are not used (statements of type `u0`, loop bodies, `break` without loop value)
     unit_sink: Local,
     /// where the returned value is stored: the return place, or its payload in a fallible function
     ret_value: Place,
@@ -124,6 +127,7 @@ pub(crate) fn lower_body(
         cur: BlockId(0),
         locals: map,
         scopes: Vec::new(),
+        loops: Vec::new(),
         origin,
         sites,
         preplaced: HashMap::new(),

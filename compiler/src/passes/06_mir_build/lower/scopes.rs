@@ -1,12 +1,13 @@
 //! Locals, temporaries and scopes.
 //!
 //! Every local lives in a scope: the locals of a block in its block scope, temporaries in the temp scope of the
-//! enclosing statement. Leaving scopes (normally, or by `return`) emits their exit: one unelaborated destruction
-//! group of all their locals (book: `hbc/destruction.md`, "Destruction groups") and the `StorageDead`s.
+//! enclosing statement. Leaving scopes (normally, or by `break`, `continue` or `return`) emits their
+//! exit: one unelaborated destruction group of all their locals (book: `hbc/destruction.md`, "Destruction
+//! groups") and the `StorageDead`s.
 
 use super::Builder;
 use crate::datastructures::ir::hir::LocalId;
-use crate::datastructures::ir::mir::{Local, LocalDecl, Place, StatementKind};
+use crate::datastructures::ir::mir::{BlockId, Local, LocalDecl, Place, StatementKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyId;
 
@@ -23,6 +24,17 @@ pub(super) struct Scope {
     pub kind: ScopeKind,
     /// locals destroyed at the exit, in declaration order
     pub locals: Vec<Local>,
+}
+
+/// The targets of `break` and `continue` in a loop.
+#[derive(Debug, Clone)]
+pub(super) struct LoopCx {
+    pub break_bb: BlockId,
+    pub continue_bb: BlockId,
+    /// destination of the loop value (`loop` only)
+    pub dest: Option<Place>,
+    /// number of scopes outside the loop: leaving the loop exits `scopes[depth..]`
+    pub depth: usize,
 }
 
 impl Builder<'_, '_> {
@@ -43,6 +55,11 @@ impl Builder<'_, '_> {
         let l = self.live_temp(ty);
         self.scopes.last_mut().expect("scope").locals.push(l);
         l
+    }
+
+    /// A temporary that is not destroyed by any scope.
+    pub(super) fn temp_unscoped(&mut self, ty: TyId) -> Local {
+        self.live_temp(ty)
     }
 
     /// A temporary in the innermost block scope (not the statement's temp scope).
@@ -116,5 +133,12 @@ impl Builder<'_, '_> {
         for l in dead {
             self.push(StatementKind::StorageDead(l));
         }
+    }
+
+    /// Runs `body` as the body of the innermost loop (`break` / `continue` targets in `lp`).
+    pub(super) fn in_loop(&mut self, lp: LoopCx, body: impl FnOnce(&mut Self)) {
+        self.loops.push(lp);
+        body(self);
+        self.loops.pop();
     }
 }

@@ -9,11 +9,13 @@ use crate::datastructures::types::ty::TyId;
 impl Builder<'_, '_> {
     /// A call terminator; the call's result is stored into `dest` (with its ownership bookkeeping).
     pub(super) fn emit_call(&mut self, dest: &Place, callee: Callee, args: Vec<Operand>) {
+        // `pop` and `replace` return values taken out of (possibly heap) storage; other results come from a frame
+        let from_heap = matches!(callee, Callee::Intrinsic { kind: Intrinsic::Pop | Intrinsic::Replace, .. });
         let next = self.new_block();
         self.terminate(TerminatorKind::Call { callee, args, destination: dest.clone(), target: next });
         self.cur = next;
         if let Some(ty) = self.tcx.place_ty_id(&self.body.locals, dest) {
-            self.stored(dest, ty, false);
+            self.stored(dest, ty, from_heap);
         }
     }
 
