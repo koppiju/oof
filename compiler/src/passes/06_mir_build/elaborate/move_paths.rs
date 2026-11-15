@@ -145,6 +145,10 @@ impl Paths {
         }
     }
 
+    pub fn place(&self, i: usize) -> Place {
+        Place { local: self.paths[i].local, projection: self.paths[i].proj.clone(), global: None }
+    }
+
     /// The child of path `i` reached by the projection `p`.
     pub fn child(&self, i: usize, p: &Projection) -> Option<usize> {
         self.paths[i].children.iter().copied().find(|c| self.paths[*c].proj.last() == Some(p))

@@ -1,14 +1,16 @@
-//! Drop elaboration (phase 3 of MIR construction): definite-initialization analysis and the elaboration of the
-//! unelaborated drops emitted by lowering.
+//! Drop elaboration (phase 3 of MIR construction): definite-initialization analysis, its diagnostics, and the
+//! elaboration of the unelaborated drops emitted by lowering.
 //!
 //! **Input:** a lowered body with unelaborated `DestroyGroup { check: None }`s (scope exits) and `Drop` markers
-//! (overwrites). **Output:** the body with every drop elaborated.
+//! (overwrites). **Output:** the body with every drop elaborated, and the diagnostics.
 //!
 //! **Steps** (see [`elaborate`]):
 //! 1. move paths ([`move_paths`]): the statically tracked places of the body;
-//! 2. the definite-initialization analysis ([`dataflow`]): maybe-initialized and maybe-uninitialized per move
-//!    path, at the entry of every block;
-//! 3. one pass over the reachable code: a drop plan for every drop site ([`plan`]); drop plans:
+//! 2. the definite-initialization analysis ([`dataflow`]): maybe-initialized, maybe-uninitialized and
+//!    maybe-moved per move path, at the entry of every block;
+//! 3. one pass over the reachable code: diagnostics for uses of uninitialized or moved places and second
+//!    assignments to immutable variables ([`diagnostics`]) and a drop plan for every drop site ([`plan`]); drop
+//!    plans:
 //!    members that are definitely initialized are destroyed together, partially moved values field by field
 //!    (after their user destructor, told which fields are available), owners whose target has been (partially)
 //!    moved out as shells (only the target's storage is freed),
@@ -19,13 +21,15 @@
 //!    checked when its scope ends, whatever parts of its value remain.
 
 mod dataflow;
+mod diagnostics;
 mod move_paths;
 mod plan;
 mod rewrite;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use self::dataflow::Analysis;
+use self::diagnostics::UseChecker;
 use self::move_paths::Paths;
 use self::plan::Plan;
 use self::rewrite::Rewriter;
@@ -34,15 +38,18 @@ use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::mir::{
     BasicBlock, Body, Const, Local, LocalDecl, Operand, Origin, Place, Rvalue, Statement, StatementKind,
 };
+use crate::datastructures::types::def::ModuleId;
+use crate::utils::diag::Diag;
 
-/// Elaborates the drops of a lowered body.
-pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites) {
+/// Elaborates the drops of a lowered body; returns the diagnostics of the definite-initialization analysis.
+pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: ModuleId) -> Vec<Diag> {
     let (paths, frame_links) = Paths::of_body(tcx, body);
     let cx = Analysis { tcx, paths, frame_links, arg_count: body.arg_count };
     let ins = cx.fixpoint(body);
     let live = reachable(body);
 
-    // drop plans
+    // diagnostics and drop plans
+    let mut checker = UseChecker { cx: &cx, body, module, reported: HashSet::new(), diags: Vec::new() };
     let mut plans: HashMap<(usize, usize), Plan> = HashMap::new();
     let mut completions: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     let mut flagged: Vec<usize> = Vec::new();
@@ -52,6 +59,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites) {
         }
         let Some(mut s) = ins[b].clone() else { continue };
         for (k, st) in bb.statements.iter().enumerate() {
+            checker.statement(&s, &st.kind, st.origin);
             if let Some(plan) = cx.plan_site(&body.locals, &st.kind, &s) {
                 for f in plan.actions.iter().flat_map(|a| a.flags()) {
                     if !flagged.contains(&f) {
@@ -65,11 +73,13 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites) {
                 completions.insert((b, k), completed);
             }
         }
+        checker.terminator(&s, &bb.terminator);
         let completed = cx.terminator_effect(&body.locals, &mut s, &bb.terminator.kind);
         if !completed.is_empty() {
             completions.insert((b, bb.statements.len()), completed);
         }
     }
+    let diags = checker.diags;
 
     // drop flags
     let bool_ty = tcx.typed.common.bool;
@@ -110,4 +120,5 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites) {
     out[0].statements.splice(0..0, init);
     body.blocks = out;
     body.locals = rw.locals;
+    diags
 }

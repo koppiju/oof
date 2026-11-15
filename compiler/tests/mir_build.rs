@@ -254,10 +254,30 @@ fn stable_ids_do_not_depend_on_unrelated_code() {
 }
 
 #[test]
+fn use_after_move_is_an_error() {
+    let b = build(&format!("{POINT}u8 main() {{\n p := new Point(1, 2)\n consume(p)\n consume(p)\n 0\n}}"));
+    assert_eq!(b.errors(), vec!["use of moved value `p`"]);
+}
+
+#[test]
+fn use_of_possibly_uninitialized_is_an_error() {
+    let b = build("u8 main() {\n i32 x\n y := x + 1\n 0\n}");
+    assert_eq!(b.errors(), vec!["use of uninitialized variable `x`"]);
+}
+
+#[test]
+fn immutable_variable_assigned_twice_is_an_error() {
+    let b = build("u8 main() {\n i32 x\n x = 1\n x = 2\n 0\n}");
+    assert_eq!(b.errors(), vec!["cannot assign twice to immutable variable `x`"]);
+}
+
+#[test]
 fn moving_a_field_partially_moves_the_struct() {
     let src = "struct Point(i32 x, i32 y)\nclass Pair(*Point a, *Point b)\nu0 consume(*Point p) { }\n";
     let ok = build(&format!("{src}u8 main() {{\n p := Pair(new Point(1, 2), new Point(3, 4))\n consume(p.a)\n consume(p.b)\n 0\n}}"));
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    let bad = build(&format!("{src}u8 main() {{\n p := Pair(new Point(1, 2), new Point(3, 4))\n consume(p.a)\n q := p\n 0\n}}"));
+    assert_eq!(bad.errors(), vec!["use of partially moved value `p`"]);
 }
 
 #[test]

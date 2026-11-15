@@ -4,7 +4,7 @@
 //! after monomorphization, pass 5).
 //!
 //! **Output:** [`MirOutput`]: one [`mir::Body`] per function and global initializer, the table of all
-//! instrumentation sites ([`InstrInfo`], sorted by id) and the errors.
+//! instrumentation sites ([`InstrInfo`], sorted by id) and the diagnostics of the definite-initialization analysis.
 //! Every runtime check and every piece of bookkeeping the hybrid borrow checking model requires (book:
 //! `hbc/runtime-checks.md`) is present; pass 7 (`hbc`) later erases what it proves unnecessary.
 //!
@@ -16,11 +16,11 @@
 //!    bodies first because the fields moved out (through links) anywhere in the program decide where availability
 //!    is tracked.
 //! 2. per body, availability instrumentation (`I`, `i`) for those fields ([`lower::availability`]);
-//! 3. per body, drop elaboration ([`elaborate`]): definite-initialization analysis (maybe-init / maybe-uninit per
-//!    move path) and the elaboration of drops: drops of definitely uninitialized places are removed, drops of
-//!    maybe-initialized places get drop flags, partially moved structs run their destructor (told which fields are
-//!    available), scope-exit groups get their lifetime check `L`, overwrites destroy the old value as a group of
-//!    its own;
+//! 3. per body, drop elaboration ([`elaborate`]): definite-initialization analysis (maybe-init / maybe-uninit /
+//!    maybe-moved per move path), diagnostics for uses of uninitialized or moved places, and the elaboration of
+//!    drops: drops of definitely uninitialized places are removed, drops of maybe-initialized places get drop
+//!    flags, partially moved structs run their destructor (told which fields are available), scope-exit groups get
+//!    their lifetime check `L`, overwrites destroy the old value as a group of its own;
 //! 4. per body, finalization: unreachable blocks are removed ([`cfg`]) and instrumentation ids get their final
 //!    ordinals ([`sites`]).
 //!
@@ -33,8 +33,8 @@
 //!   descriptions), shared with `hbc` and code generation,
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
 //!   `instrumentation`, `expr`, `statements`, `calls` and `availability`,
-//! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`, `plan`
-//!   and `rewrite`,
+//! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`,
+//!   `diagnostics`, `plan` and `rewrite`,
 //! - `sites.rs`: instrumentation sites and their final numbering,
 //! - `cfg.rs`: control-flow graph helpers (successors, reachability),
 //! - `pretty.rs`: the textual form of MIR (debugging, snapshot tests, `OOFC_DUMP_MIR`).
@@ -67,7 +67,7 @@ pub struct MirOutput {
     pub bodies: HashMap<DefId, mir::Body>,
     /// all instrumentation sites, sorted by id
     pub instrs: Vec<InstrInfo>,
-    /// errors: moves the language forbids and constructs that cannot be lowered (yet)
+    /// errors of the definite-initialization analysis
     pub diags: Vec<Diag>,
 }
 
@@ -80,15 +80,16 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     let mut moved_fields = HashSet::new();
     let mut lowered = Vec::new();
     for (def, hir_body, ret) in items(typed) {
+        let module = tcx.def_module(def);
         let mut sites = Sites::default();
         let (body, errors) = lower::lower_body(&tcx, def, hir_body, ret, &mut sites, &mut moved_fields);
         out.diags.extend(errors);
-        lowered.push((body, sites));
+        lowered.push((module, body, sites));
     }
     // phases 2-4 per body
-    for (mut body, mut sites) in lowered {
+    for (module, mut body, mut sites) in lowered {
         lower::availability(&tcx, &mut body, &mut sites, &moved_fields);
-        elaborate::elaborate(&tcx, &mut body, &mut sites);
+        out.diags.extend(elaborate::elaborate(&tcx, &mut body, &mut sites, module));
         cfg::remove_unreachable(&mut body);
         sites::renumber(&mut body, &sites, &mut out.instrs);
         out.bodies.insert(body.owner, body);

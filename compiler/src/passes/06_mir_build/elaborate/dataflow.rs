@@ -1,12 +1,12 @@
-//! The definite-initialization analysis: three forward may-analyses over the move paths of a body.
+//! The definite-initialization analysis: four forward may-analyses over the move paths of a body.
 //!
-//! The state of every path is a pair of bits: maybe-initialized and maybe-uninitialized. A path's bits are its
-//! "own" state: assigning a path initializes it and all its descendants, moving or destroying it
+//! The state of every path is a triple of bits: maybe-initialized, maybe-uninitialized and maybe-moved. A path's
+//! bits are its "own" state: assigning a path initializes it and all its descendants, moving or destroying it
 //! uninitializes them; a path is fully initialized if its own bit and all tracked descendants are set (or, for
 //! structs, if every field is tracked and fully initialized). A struct whose fields have all been assigned one by
 //! one gets its own bit set when the last one is (it is *constructed*, see [`Analysis::complete`]).
 //!
-//! A third bit per path, maybe-some, records whether an optional may hold a payload: it is cleared by `SetNone`
+//! A fourth bit per path, maybe-some, records whether an optional may hold a payload: it is cleared by `SetNone`
 //! (the payload was moved out), by assigning `none`, and on the `false` edge of a branch on `is_some(p)` — except for
 //! optionals that a mutable link may reach (`MovePath::mutably_linked`): they can be filled through the link at any
 //! later call, destruction or write through a dereference (e.g. by a callee storing into a `&mut ?*T` parameter, or
@@ -64,6 +64,7 @@ impl BitSet {
 pub(super) struct State {
     init: BitSet,
     uninit: BitSet,
+    moved: BitSet,
     /// maybe-some: the optional at the path may hold a payload (meaningless for other types)
     some: BitSet,
 }
@@ -72,8 +73,9 @@ impl State {
     fn join(&mut self, o: &State) -> bool {
         let a = self.init.union(&o.init);
         let b = self.uninit.union(&o.uninit);
-        let c = self.some.union(&o.some);
-        a || b || c
+        let c = self.moved.union(&o.moved);
+        let d = self.some.union(&o.some);
+        a || b || c || d
     }
 
     /// Whether path `p` (itself, not its descendants) may be uninitialized.
@@ -86,6 +88,11 @@ impl State {
         self.init.get(p)
     }
 
+    /// Whether path `p` (itself) may have been moved out.
+    pub fn maybe_moved_own(&self, p: usize) -> bool {
+        self.moved.get(p)
+    }
+
     /// Whether the optional at path `p` may hold a payload.
     pub fn maybe_some(&self, p: usize) -> bool {
         self.some.get(p)
@@ -96,8 +103,8 @@ impl State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Effect {
     Init,
-    /// moved out, or destroyed / storage ended
-    Uninit,
+    /// moved out (`moved`), or destroyed / storage ended
+    Uninit { moved: bool },
 }
 
 /// The move paths of a body with the facts the analysis and elaboration need.
@@ -130,7 +137,7 @@ impl Analysis<'_, '_> {
 
     fn entry_state(&self) -> State {
         let n = self.n();
-        let mut s = State { init: BitSet::new(n), uninit: BitSet::new(n), some: BitSet::new(n) };
+        let mut s = State { init: BitSet::new(n), uninit: BitSet::new(n), moved: BitSet::new(n), some: BitSet::new(n) };
         for (i, p) in self.paths.paths.iter().enumerate() {
             if self.is_arg(p.local) {
                 s.init.set(i, true);
@@ -166,9 +173,14 @@ impl Analysis<'_, '_> {
         self.paths.paths[p].subtree.iter().any(|q| s.init.get(*q))
     }
 
+    /// Whether some part of path `p` may have been moved out.
+    pub fn maybe_moved(&self, p: usize, s: &State) -> bool {
+        self.paths.paths[p].subtree.iter().any(|q| s.moved.get(*q))
+    }
+
     /// The effects of a statement on the own state of move paths, in order.
     pub fn statement_effects(&self, locals: &[LocalDecl], st: &StatementKind) -> Vec<(usize, Effect)> {
-        let uninit = Effect::Uninit;
+        let uninit = Effect::Uninit { moved: false };
         let mut out = Vec::new();
         match st {
             StatementKind::Assign(dest, rv) => {
@@ -202,7 +214,7 @@ impl Analysis<'_, '_> {
                 Operand::Move(p) => self.exact(locals, p),
                 _ => None,
             })
-            .map(|i| (i, Effect::Uninit))
+            .map(|i| (i, Effect::Uninit { moved: true }))
             .collect()
     }
 
@@ -211,9 +223,13 @@ impl Analysis<'_, '_> {
         let mut completed = Vec::new();
         for (p, e) in effects {
             for &q in &self.paths.paths[*p].subtree {
-                let init = *e == Effect::Init;
+                let (init, moved) = match e {
+                    Effect::Init => (true, false),
+                    Effect::Uninit { moved } => (false, *moved),
+                };
                 s.init.set(q, init);
                 s.uninit.set(q, !init);
+                s.moved.set(q, moved);
                 s.some.set(q, init);
             }
             if *e == Effect::Init {
@@ -236,6 +252,7 @@ impl Analysis<'_, '_> {
             }
             s.init.set(q, true);
             s.uninit.set(q, false);
+            s.moved.set(q, false);
             s.some.set(q, true);
             out.push(q);
             ancestor = self.paths.paths[q].parent;
