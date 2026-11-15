@@ -29,9 +29,9 @@ impl Builder<'_, '_> {
             ExprKind::Return(v) => self.return_from(*v),
             ExprKind::Break { value } => self.break_from(*value),
             ExprKind::Continue => self.continue_in(),
-            ExprKind::Handle { .. } | ExprKind::CallValue | ExprKind::Throw(_) | ExprKind::PanicWithError(_) => {
-                self.unsupported("error handling")
-            }
+            ExprKind::Handle { call, ok, handler } => self.handle_into(dest, *call, *ok, handler),
+            ExprKind::Throw(error) => self.throw(*error),
+            ExprKind::PanicWithError(error) => self.panic_with_error(*error),
             ExprKind::Error => self.terminate(TerminatorKind::Panic("compile error".into())),
             ExprKind::Assign { op, place, value } => self.assign_expr(*op, *place, *value),
             ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {

@@ -49,9 +49,13 @@ const NOTE_PAYLOAD: &str = "a payload can be moved out of an enum held by a vari
 const NOTE_GLOBAL: &str = "a global variable is never moved out; empty an optional global with `replace`";
 
 impl Builder<'_, '_> {
-    /// Transfer out of a place: copy for copy types; otherwise a move (taking optionals, leaving `none`). Forbidden
-    /// moves are reported (see the module documentation).
+    /// Transfer out of a place: copy for copy types; otherwise a move (taking optionals, leaving `none`). The success
+    /// value of a handled call is always moved: the call's result is not used afterwards (and never destroyed), so
+    /// its links must transfer their contributions. Forbidden moves are reported (see the module documentation).
     pub(super) fn move_or_copy(&mut self, p: Place, ty: TyId) -> Operand {
+        if self.is_call_value(&p) {
+            return Operand::Move(p);
+        }
         if self.tcx.is_copy(ty) {
             return Operand::Copy(p);
         }
@@ -74,6 +78,11 @@ impl Builder<'_, '_> {
             }
             Ok(MoveOut::FieldThroughLink(field)) => self.move_field_through_link(p, ty, field),
         }
+    }
+
+    /// Whether `p` is the success value of a handled call.
+    fn is_call_value(&self, p: &Place) -> bool {
+        p.projection.len() == 1 && p.global.is_none() && self.call_results.contains(&p.local)
     }
 
     /// How the value of the move type `ty` is moved out of `p`, or why it cannot be.

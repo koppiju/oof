@@ -15,7 +15,8 @@ impl Builder<'_, '_> {
         }
         matches!(
             self.hir.expr(e).kind,
-            ExprKind::Local(_)
+            ExprKind::CallValue
+                | ExprKind::Local(_)
                 | ExprKind::Static(_)
                 | ExprKind::Deref(_)
                 | ExprKind::Field { .. }
@@ -34,6 +35,10 @@ impl Builder<'_, '_> {
             match &hir.expr(e).kind {
                 ExprKind::Local(l) => this.local_place(*l),
                 ExprKind::Static(d) => Place::global(*d),
+                ExprKind::CallValue => {
+                    let result = *this.call_results.last().expect("`CallValue` outside of a handled call");
+                    Place::local(result).project(Projection::Payload)
+                }
                 ExprKind::Deref(x) => this.place(*x).project(Projection::Deref),
                 ExprKind::Field { base, index, .. } => this.place(*base).project(Projection::Field(*index)),
                 ExprKind::Index { base, index } => this.index_place(*base, *index),

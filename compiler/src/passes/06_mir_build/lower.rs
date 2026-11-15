@@ -28,6 +28,7 @@
 //! - `patterns.rs`: pattern tests and bindings,
 //! - `guards.rs`: pattern guards (bindings in place, read-only, until the guard has succeeded),
 //! - `calls.rs`: calls, aggregates of constructors and intrinsics,
+//! - `errors.rs`: handled calls of fallible functions, throwing errors and panicking with them,
 //! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links,
 //! - `receiver_availability.rs`: availability checks (`I`) of the receiver's fields in user destructors (the
 //!   destroyed object may have been partially moved out).
@@ -36,6 +37,7 @@ mod availability;
 mod buffers;
 mod calls;
 mod control_flow;
+mod errors;
 mod expr;
 mod guards;
 mod instrumentation;
@@ -88,6 +90,9 @@ pub(crate) struct Builder<'a, 'b> {
     unit_sink: Local,
     /// where the returned value is stored: the return place, or its payload in a fallible function
     ret_value: Place,
+    /// the results (of type `Fallible`) of the calls whose handler is being lowered, innermost last: the place of
+    /// `CallValue` is the payload of the last one
+    call_results: Vec<Local>,
     /// fields (struct, index) moved out through a link somewhere in the program (availability tracked at run time)
     moved_fields: &'b mut HashSet<(DefId, u32)>,
     /// errors: moves the language forbids (`moves.rs`) and constructs that cannot be lowered (yet)
@@ -142,6 +147,7 @@ pub(crate) fn lower_body(
         preplaced: HashMap::new(),
         unit_sink: RETURN_PLACE,
         ret_value: Place::local(RETURN_PLACE),
+        call_results: Vec::new(),
         moved_fields,
         errors: Vec::new(),
     };

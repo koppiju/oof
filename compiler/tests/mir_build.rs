@@ -437,6 +437,64 @@ fn#0(_1: i32) -> u0 {
     );
 }
 
+#[test]
+fn failing_destroys_the_locals_like_return() {
+    // the call's result goes into an unscoped `Fallible` temporary; on failure, the return place becomes a failure
+    // with the same error id and the scopes are exited (the owner `p` is destroyed with its lifetime check); on
+    // success, the value is moved into the payload of the return place (`as some` prints any payload projection)
+    snapshot(
+        &format!(
+            "{POINT}errset E {{ BAD }}\nu32 g(u32 x) !E {{\n if x == 0 {{ oof::BAD }}\n x\n}}\n\
+             u32 f(u32 x) !E {{\n p := new Point(1, 2)\n g(x)!\n}}\nu8 main() {{ 0 }}"
+        ),
+        "f",
+        r#"
+fn#7(_1: u32) -> fallible(u32 !errset(#4)) {
+    let _0: fallible(u32 !errset(#4));
+    let _2: u0;
+    let _3: *struct#0; // p
+    let _4: struct#0;
+    let _5: fallible(u32 !errset(#4));
+    let _6: errset(#4);
+    bb0: {
+        StorageLive(_3);
+        StorageLive(_4);
+        _4 = struct#0(const 1_i32, const 2_i32);
+        _3 = new(move _4);
+        StorageDead(_4);
+        StorageLive(_5);
+        _5 = fn#6(copy _1) -> bb1;
+    }
+    bb1: {
+        StorageLive(_6);
+        _6 = discriminant(_5);
+        switch copy _6 -> [0: bb2, otherwise: bb3];
+    }
+    bb2: {
+        (_0 as some) = move (_5 as some);
+        StorageDead(_5);
+        goto bb4;
+    }
+    bb3: {
+        StorageDead(_5);
+        _0 = failure(copy _6);
+        DestroyGroup([_3], check L0002);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+    bb4: {
+        DestroyGroup([_3], check L0001);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+}
+"#,
+    );
+}
+
+
 const ITEM: &str = "class Res(*i32 p)\nenum Item { Pair(Res, Res), Nothing }\n";
 
 /// Moving a payload field out of an enum consumes the enum: it is moved into a temporary, the bindings take their
