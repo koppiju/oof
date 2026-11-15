@@ -81,6 +81,29 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// Whether the place `e` is reached through a link (or raw pointer or slice), which determines the binding
+    /// mode of patterns (see `docs/book/src/expr/match.md#bindings`).
+    pub(super) fn through_link(&mut self, e: ExprId) -> bool {
+        match self.ex(e).kind.clone() {
+            ExprKind::Deref(inner) => {
+                let ity = self.ety(inner);
+                match self.kind_of(ity) {
+                    TyKind::Owner(_) => self.through_link(inner),
+                    _ => true,
+                }
+            }
+            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.through_link(base),
+            ExprKind::Index { base, .. } => {
+                let bty = self.ety(base);
+                match self.kind_of(bty) {
+                    TyKind::Slice { .. } => true,
+                    _ => self.through_link(base),
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// Whether a link to place `e` would point into the inline payload of an optional (D33, book:
     /// `hbc/address-stability.md`): the place is the payload `o!!`, or a field or array element inside it. (Payloads
     /// of enums are reached only by patterns, which never bind links to them.) Elements of growable arrays and

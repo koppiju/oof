@@ -66,3 +66,50 @@ fn sum_types_have_no_equality_or_conversion() {
     err(&format!("{SHAPE}u8 main() {{ x := Shape::Empty == Shape::Empty; 0 }}"), "cannot be applied");
     err(&format!("{SHAPE}u8 main() {{ x := Shape::Empty as u8; 0 }}"), "only C-like enums convert to integers");
 }
+
+#[test]
+fn variant_patterns_bind_payloads() {
+    // by value: copies and moves
+    let t = ok(&format!(
+        "{SHAPE}{ITEM}u8 main() {{\n s := Shape::Rect(1.0, 2.0)\n if Shape::Rect(w, _) = s {{ }}\n it := Item::Boxed(new Res(1))\n match it {{ Item::Boxed(b) => {{}}, _ => {{}} }}\n 0\n}}"
+    ));
+    assert_eq!(local_ty(&t, "w"), "f64");
+    assert_eq!(local_ty(&t, "b"), "*struct");
+    // through a link (D12): owners are bound as links, copies are copied, other move types cannot be bound
+    let t = ok(&format!(
+        "{ITEM}u8 main() {{\n it := Item::Boxed(new Res(1))\n &Item r = &it\n match *r {{ Item::Boxed(b) => {{}}, _ => {{}} }}\n 0\n}}"
+    ));
+    assert_eq!(local_ty(&t, "b"), "&struct");
+    let bodies = t.bodies.values().flat_map(|b| &b.pats);
+    assert!(bodies.into_iter().any(|p| matches!(p.kind, PatKind::Binding { mode: BindingMode::Link { mutable: false }, .. })));
+    err(
+        &format!("{ITEM}i32 f(&Item r) {{ match *r {{ Item::Single(x) => 1, _ => 0 }} }}\nu8 main() {{ 0 }}"),
+        "cannot bind a value of the move type `Res` through a link",
+    );
+}
+
+#[test]
+fn variant_pattern_errors() {
+    let f = |arms: &str| format!("{SHAPE}u8 f(Shape s) {{ match s {{ {arms} }} }}\nu8 main() {{ 0 }}");
+    err(&f("Shape::Rect(w) => 1, _ => 0"), "has 2 payload fields, but the pattern has 1 sub-pattern");
+    err(&f("Shape::Circle => 1, _ => 0"), "the variant `Shape::Circle` has a payload");
+    err(&f("Shape::Empty() => 1, _ => 0"), "the variant `Shape::Empty` has no payload");
+    err(&format!("enum O {{ A(i32) }}\n{}", f("O::A(x) => 1, _ => 0")), "expected `Shape`, found a variant of `O`");
+    err(&f("Shape::Circle(true) => 1, _ => 0"), "mismatched types");
+}
+
+#[test]
+fn exhaustiveness_of_variant_patterns() {
+    let f = |arms: &str| format!("{SHAPE}u8 f(Shape s) {{ match s {{ {arms} }} }}\nu8 main() {{ 0 }}");
+    ok(&f("Shape::Circle(_) => 1, Shape::Rect(_, _) => 2, Shape::Empty => 3"));
+    err(&f("Shape::Circle(_) => 1, Shape::Empty => 3"), "`Shape::Rect(_, _)` not covered");
+    let o = "enum O { A(bool, ?u8), B }\n";
+    let g = |arms: &str| format!("{o}u8 f(O o) {{ match o {{ {arms} }} }}\nu8 main() {{ 0 }}");
+    ok(&g("O::A(true, _) => 1, O::A(false, none) => 2, O::A(false, some(_)) => 3, O::B => 4"));
+    err(&g("O::A(true, _) => 1, O::A(false, none) => 2, O::B => 4"), "`O::A(false, some(_))` not covered");
+    err(&g("O::A(_, some(0..=9)) => 1, O::A(_, none) => 2, O::B => 4"), "`O::A(false, some(10))` not covered");
+    // guarded arms do not count; arms covered by earlier ones are unreachable
+    err(&g("O::A(x, _) if x => 1, O::B => 2"), "`O::A(_, _)` not covered");
+    let (_, diags) = check(&g("O::A(_, _) => 1, O::A(true, none) => 2, O::B => 3"));
+    assert!(diags.list.iter().any(|d| d.severity == Severity::Warning && d.msg.contains("unreachable match arm")));
+}

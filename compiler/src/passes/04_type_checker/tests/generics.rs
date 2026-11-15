@@ -53,3 +53,15 @@ fn explicit_type_arguments() {
     // a generic function as a value
     ok("T id[T](T x) { x }\nu8 main() { fn i32 (i32) f = id; g := id::[u8]; 0 }");
 }
+
+#[test]
+fn generic_enums_and_patterns() {
+    let t = ok(
+        "enum Opt[T] { No, Yes(T) }\n\
+         T get[T](Opt[T] o, T d) { match o { Opt::Yes(v) => v, Opt::No => d } }\n\
+         u8 main() { a := get(Opt::Yes(3u8), 4); Opt[bool] n = Opt::No; b := get(n, true); 0 }",
+    );
+    assert_eq!(local_ty(&t, "a"), "u8");
+    assert_eq!(local_ty(&t, "b"), "bool");
+    err("enum Opt[T] { No, Yes(T) }\nu8 main() { n := Opt::No; 0 }", "cannot infer the type argument `T` of `Opt`");
+}

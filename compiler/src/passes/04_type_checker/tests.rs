@@ -11,11 +11,11 @@ mod literals_operators;
 mod memory;
 
 use super::check_program;
-use crate::datastructures::ir::hir::{Body, Coercion, ExprKind, Lit};
+use crate::datastructures::ir::hir::{BindingMode, Body, Coercion, ExprKind, Lit, PatKind};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::resolver::load_source;
-use crate::utils::diag::Diags;
+use crate::utils::diag::{Diags, Severity};
 
 /// A struct declaration used by several tests.
 const POINT: &str = "struct Point(i32 x, i32 y)\n";

@@ -109,6 +109,10 @@ impl BodyCx {
         &mut self.local_info[l.0 as usize]
     }
 
+    pub(super) fn pat(&self, p: PatId) -> &hir::Pat {
+        &self.pats[p.0 as usize]
+    }
+
     /// The innermost local named `name` in scope.
     pub(super) fn lookup(&self, name: &str) -> Option<LocalId> {
         self.scopes.iter().rev().find_map(|s| s.get(name).copied())

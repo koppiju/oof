@@ -4,9 +4,11 @@
 mod blocks;
 mod calls;
 mod control_flow;
+mod exhaustiveness;
 mod memory;
 mod operators;
 mod overloads;
+mod patterns;
 
 use super::infer::InferTable;
 use super::types::{int_suffix_ty, primitive};
@@ -138,7 +140,7 @@ impl<'p> Checker<'p> {
             K::For { is_mut, ty, binding, iter, body } => {
                 self.check_for(*is_mut, ty.as_ref(), binding, iter, body, span, origin)
             }
-            K::Match { .. } => self.unsupported_expr(span, origin, "`match` is"),
+            K::Match { scrutinee, arms } => self.check_match(scrutinee, arms, ex, span, origin),
             K::Lock { .. } => self.unsupported_expr(span, origin, "`lock` blocks are"),
             K::Context(_) => self.unsupported_expr(span, origin, "`context` blocks are"),
             K::Return(value) => self.check_return(value.as_deref(), span, origin),

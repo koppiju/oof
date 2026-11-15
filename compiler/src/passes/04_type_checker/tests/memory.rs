@@ -19,6 +19,13 @@ fn optionals() {
 }
 
 #[test]
+fn optional_pattern_conditions() {
+    ok(
+        "?i32 find() { none }\nu8 main() {\n if some(i) = find() { i32 j = i }\n mut ?i32 o = some(3)\n while some(n) = o { o = none }\n 0\n}",
+    );
+}
+
+#[test]
 fn optional_link_restriction() {
     err(
         &format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x!!; 0 }}", POINT),

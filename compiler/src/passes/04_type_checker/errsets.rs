@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use super::{Checker, path_str};
 use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{ErrsetTy, TyId, TyKind};
 use crate::passes::resolver::{Binding, Program};
@@ -277,5 +278,11 @@ impl<'p> Checker<'p> {
                 UnionIdLookup::NotAUnion => Ok(None),
             },
         }
+    }
+
+    /// Reports that error id `id` (named at `span`) is not in the error set type `set` (`what` describes the set).
+    pub(super) fn report_id_not_in_set(&mut self, id: DefId, set: TyId, what: &str, span: Span) {
+        let (id, set) = (self.error_id_str(id), self.ty_str(set));
+        self.error(span, format!("`{}` is not an error id of `{}`{}", id, set, what));
     }
 }

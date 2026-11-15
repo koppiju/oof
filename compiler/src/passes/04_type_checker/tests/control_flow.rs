@@ -57,3 +57,94 @@ fn for_range_type_inferred_from_uses() {
 // ------------------------------------------------------------------------------------------------
 // match
 // ------------------------------------------------------------------------------------------------
+
+#[test]
+fn match_on_ints_bools_chars() {
+    ok(
+        "[]char f(i32 n) { match n { 0 => \"zero\", x if x % 2 == 0 => \"even\", -5..-1 => \"neg\", _ => \"odd\" } }\nu8 main() { 0 }",
+    );
+    ok("u8 f(bool b) { match b { true => 1, false => 0 } }\nu8 main() { 0 }");
+    err(
+        "u8 f(char c) { match c { 'a'..='z' => 1, 'A'..='Z' => 2 } }\nu8 main() { 0 }",
+        "non-exhaustive match: `'\\x00'` not covered",
+    );
+    ok("u8 f(u8 c) { match c { 0..=127 => 1, 128..=255 => 2 } }\nu8 main() { 0 }");
+    err("u8 f(bool b) { match b { true => 1 } }\nu8 main() { 0 }", "`false` not covered");
+    err("u8 f(i32 n) { match n { true => 1, _ => 2 } }\nu8 main() { 0 }", "mismatched types");
+    err("u8 f(u8 n) { match n { 300 => 1, _ => 2 } }\nu8 main() { 0 }", "does not fit in `u8`");
+    err("u8 f(i32 n) { match n { x | y => 1 } }\nu8 main() { 0 }", "cannot bind variables");
+}
+
+#[test]
+fn match_unreachable_arm_warning() {
+    let (_, diags) = check("u8 f(bool b) { match b { _ => 1, true => 2 } }\nu8 main() { 0 }");
+    assert!(!diags.has_errors());
+    assert!(diags.list.iter().any(|d| d.severity == Severity::Warning && d.msg.contains("unreachable match arm")));
+}
+
+#[test]
+fn match_on_enums() {
+    let src = "enum Color { Red, Green, Blue }\n";
+    ok(&format!(
+        "{}[]char name(Color c) {{ match c {{ Color::Red => \"red\", Color::Green => \"green\", Color::Blue => \"blue\" }} }}\nu8 main() {{ 0 }}",
+        src
+    ));
+    err(
+        &format!("{}u8 f(Color c) {{ match c {{ Color::Red => 1, Color::Green => 2 }} }}\nu8 main() {{ 0 }}", src),
+        "`Color::Blue` not covered",
+    );
+    ok(&format!("{}u8 f(Color c) {{ match c {{ Color::Red | Color::Green => 1, _ => 2 }} }}\nu8 main() {{ 0 }}", src));
+    ok(&format!(
+        "{}impl Color {{ u8 .code() {{ match *this {{ Self::Red => 1, _ => 0 }} }} }}\nu8 main() {{ 0 }}",
+        src
+    ));
+}
+
+#[test]
+fn match_on_optionals_and_binding_modes() {
+    let src = "class Node(i32 value, ?*Node next)\n";
+    let t = ok(&format!("{}i32 f(&?*Node r) {{ if some(n) = r {{ n.value }} else {{ 0 }} }}\nu8 main() {{ 0 }}", src));
+    // matching a link to an optional binds a link to the owner's target
+    let has_link_binding = t.bodies.values().any(|b| {
+        b.pats.iter().any(|p| matches!(p.kind, PatKind::Binding { mode: BindingMode::Link { mutable: false }, .. }))
+    });
+    assert!(has_link_binding);
+    let t = ok(&format!(
+        "{}u8 main() {{ mut ?*Node head = none; match head {{ some(n) => {{ x := n }}, none => {{}} }} 0 }}",
+        src
+    ));
+    let moves = main_body(&t).pats.iter().any(|p| matches!(p.kind, PatKind::Binding { mode: BindingMode::Value, .. }));
+    assert!(moves);
+    err(
+        &format!("{}u8 f(?u32 o) {{ match o {{ some(5) => 1, none => 0 }} }}\nu8 main() {{ 0 }}", src),
+        "`some(0)` not covered",
+    );
+    ok(
+        "u8 f(? ?bool o) { match o { none => 0, some(none) => 1, some(some(true)) => 2, some(some(false)) => 3 } }\nu8 main() { 0 }",
+    );
+    err(
+        "class P(*u32 a)\nu8 f(&?P r) { if some(p) = r { 1 } else { 0 } }\nu8 main() { 0 }",
+        "cannot bind a value of the move type `P` through a link",
+    );
+}
+
+/// D12: an optional place reached through a link (`*l`) is matched by transfer; a link to an optional binds links.
+#[test]
+fn match_through_link_transfers_or_links() {
+    let src = "class Node(i32 value, ?*Node next)\n";
+    let t = ok(&format!(
+        "{}u8 main() {{ mut ?*Node h = none\n&mut ?*Node head = &mut h\nif some(mut old) = *head {{ }}\nif some(l) = head {{ l.value = 1 }}\n0 }}",
+        src
+    ));
+    assert_eq!(local_ty(&t, "old"), "*struct");
+    assert_eq!(local_ty(&t, "l"), "&mut struct");
+    let t = ok(&format!("{}u8 main() {{ ?*Node h = none\n&?*Node r = &h\nif some(n) = r {{ }}\n0 }}", src));
+    assert_eq!(local_ty(&t, "n"), "&struct");
+    // moving out through an immutable link is impossible
+    err(
+        &format!("{}i32 f(&?*Node r) {{ if some(n) = *r {{ n.value }} else {{ 0 }} }}\nu8 main() {{ 0 }}", src),
+        "cannot move the value of the move type `*Node` out of this place: it is reached through the immutable link",
+    );
+    // copy payloads are copied either way
+    ok("i32 f(&?i32 r) { if some(x) = *r { x } else if some(y) = r { y } else { 0 } }\nu8 main() { 0 }");
+}

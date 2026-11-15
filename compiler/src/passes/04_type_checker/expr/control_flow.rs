@@ -31,8 +31,11 @@ impl<'p> Checker<'p> {
                 let b = self.common.bool;
                 Cond::Expr(self.check_coerce(e, b))
             }
-            ast::Cond::Pattern { expr, .. } => {
-                Cond::Expr(self.unsupported_expr(expr.span, expr.id, "pattern conditions are"))
+            ast::Cond::Pattern { pat, expr } => {
+                let (s, cx, ty) = self.check_scrutinee(expr);
+                let mut bound = Vec::new();
+                let p = self.check_pat(pat, ty, &cx, &mut bound);
+                Cond::Pattern { pat: p, expr: s }
             }
         }
     }
