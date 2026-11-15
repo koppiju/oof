@@ -1,0 +1,281 @@
+//! The instrumentation table and the instrumentation report.
+//!
+//! - MIR construction (`passes::mir_build`) inserts the *full* instrumentation and records one [`InstrInfo`] per
+//!   runtime operation.
+//! - Hybrid borrow checking (`passes::hbc`) classifies every operation ([`Verdict`]) and erases the proven ones.
+//! - The report pass (`passes::report`) turns the classified table plus the `unsafe` contexts of the program into a
+//!   [`Report`] (book: `hbc/report.md`).
+
+use serde::Serialize;
+
+use crate::datastructures::ir::mir::{InstrId, Origin, RtKind};
+
+/// One entry of the instrumentation table: a runtime operation (or the lifetime check of a destruction group,
+/// or the relocation check of a `push`).
+#[derive(Debug, Clone)]
+pub struct InstrInfo {
+    pub id: InstrId,
+    pub origin: Origin,
+    pub description: String,
+}
+
+/// How much of the instrumentation is removed statically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HbcMode {
+    /// keep the full instrumentation (`--hbc=full`): every operation inserted by MIR construction stays
+    Full,
+    /// run the static analyses and erase what they prove (default)
+    #[default]
+    Optimized,
+}
+
+/// Runtime representation of the ownership forest used by the ownership checks (`O`) and their bookkeeping (`o`)
+/// (book: `hbc/ownership-forest.md`, "Representations"). Both representations use the same header word and the same
+/// instrumentation sites; they trade the cost of a check against the cost of moving an owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OwnershipRepr {
+    /// every object stores its ownership parent (`--ownership-repr=parent`, default): moving an owner costs O(1),
+    /// a check walks the parent chain from the destination, O(depth)
+    #[default]
+    Parent,
+    /// every object stores its ownership root (`--ownership-repr=label`): a check compares one label, O(1); moving
+    /// an owner relabels the moved subtree, O(size of the subtree), unless its root does not change
+    Label,
+}
+
+impl OwnershipRepr {
+    /// The representation named on the command line (`parent` or `label`).
+    pub fn from_name(name: &str) -> Option<OwnershipRepr> {
+        match name {
+            "parent" => Some(OwnershipRepr::Parent),
+            "label" => Some(OwnershipRepr::Label),
+            _ => None,
+        }
+    }
+}
+
+/// Static mode of a function (book: `hbc/static-mode.md`): which residual runtime checks attributed to it are
+/// compile errors. Ordered by strictness, so that the mode of a function is the maximum of the modes declared on it,
+/// its `impl` block and its module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum StaticMode {
+    /// every residual check is allowed (the default)
+    #[default]
+    Off,
+    /// `@static`: every residual check except bounds checks (`B`) is an error
+    Checks,
+    /// `@static(bounds)`: bounds checks are errors as well
+    ChecksAndBounds,
+}
+
+impl StaticMode {
+    /// Whether a residual operation of kind `kind` is a compile error in this mode. Bookkeeping and blocking
+    /// operations never are: bookkeeping only remains while some check observes it, and waiting for a lock is not
+    /// a memory-safety check.
+    pub fn forbids(self, kind: RtKind) -> bool {
+        match self {
+            StaticMode::Off => false,
+            _ if !kind.is_check() => false,
+            StaticMode::Checks => kind != RtKind::BoundsCheck,
+            StaticMode::ChecksAndBounds => true,
+        }
+    }
+}
+
+/// A source of uncertainty that prevented a proof (book: `hbc/report.md`, "Reasons").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ReasonKind {
+    /// a call through a function pointer, to an `extern` function, or to a function whose effects are not known
+    UnknownCallee,
+    /// a link is loaded from or stored into a heap object (or another place whose lifetime is not bounded by a scope)
+    StoredLink,
+    /// the fact holds on some control-flow paths but not on others
+    PathJoin,
+    /// the fact holds in the first iteration of a loop but cannot be shown to hold in later ones
+    Loop,
+    /// the accessed element depends on a value computed at run time
+    DynamicIndex,
+    /// the fact depends on the arguments passed by the callers
+    Parameter,
+    /// the storage may be used by several threads (contexts, shared-mutable storage)
+    Threads,
+    /// links into heap objects are only tracked at run time (the static analysis tracks links into local
+    /// variables only, see `passes::hbc::lifetime`)
+    HeapTarget,
+    /// the field may be moved out through a link somewhere in the program
+    MovedField,
+    /// a user destructor accesses a field of its receiver that may have been moved out of the destroyed object
+    PartiallyMoved,
+    /// another runtime operation (access, ownership or initialization checks and their bookkeeping) reads the
+    /// metadata of a local variable, so the variable keeps its header and links into it stay counted
+    MetadataUse,
+    /// a growable array may still hold elements: it is not known to have been emptied (by `pop` returning `none`)
+    /// since its last `push`
+    RemainingElements,
+}
+
+impl ReasonKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            ReasonKind::UnknownCallee => "unknown callee",
+            ReasonKind::StoredLink => "stored link",
+            ReasonKind::PathJoin => "path join",
+            ReasonKind::Loop => "loop",
+            ReasonKind::DynamicIndex => "dynamic index",
+            ReasonKind::Parameter => "parameter",
+            ReasonKind::Threads => "threads",
+            ReasonKind::HeapTarget => "heap target",
+            ReasonKind::MovedField => "moved field",
+            ReasonKind::PartiallyMoved => "partially moved",
+            ReasonKind::MetadataUse => "metadata use",
+            ReasonKind::RemainingElements => "remaining elements",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Reason {
+    pub kind: ReasonKind,
+    /// what exactly failed, e.g. "'Node.prev' links may point to this object"
+    pub detail: String,
+}
+
+impl Reason {
+    pub fn new(kind: ReasonKind, detail: impl Into<String>) -> Reason {
+        Reason { kind, detail: detail.into() }
+    }
+}
+
+/// Result of the static analysis for one runtime operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// the check cannot fail / the bookkeeping cannot be observed: the operation is erased
+    Proven,
+    /// the check fails whenever it is executed: a compile error (in optimized mode)
+    Refuted(String),
+    /// the operation stays; the reasons explain why
+    Residual(Vec<Reason>),
+}
+
+/// An instrumentation site with its verdict.
+#[derive(Debug, Clone)]
+pub struct Classified {
+    pub info: InstrInfo,
+    pub verdict: Verdict,
+}
+
+impl Classified {
+    pub fn erased(&self) -> bool {
+        self.verdict == Verdict::Proven
+    }
+}
+
+/// All instrumentation sites of a program after hybrid borrow checking, sorted by id.
+#[derive(Debug, Clone, Default)]
+pub struct InstrTable {
+    pub mode: HbcMode,
+    pub entries: Vec<Classified>,
+}
+
+impl InstrTable {
+    /// Number of (checks, bookkeeping operations) that remain (blocking operations are not counted).
+    pub fn remaining(&self) -> (usize, usize) {
+        let rem = self.entries.iter().filter(|e| !e.erased() && !e.info.id.kind.is_blocking());
+        let (mut c, mut b) = (0, 0);
+        for e in rem {
+            if e.info.id.kind.is_check() { c += 1 } else { b += 1 }
+        }
+        (c, b)
+    }
+
+    pub fn total(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// REPORT
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EntryKind {
+    Check,
+    Bookkeeping,
+    Assumption,
+    /// an operation that may wait for another thread (`K`)
+    Blocking,
+}
+
+impl EntryKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            EntryKind::Check => "check",
+            EntryKind::Bookkeeping => "bookkeeping",
+            EntryKind::Assumption => "assumption",
+            EntryKind::Blocking => "blocking",
+        }
+    }
+}
+
+/// Category of a report entry: the property that is checked (or assumed).
+pub fn category(kind: RtKind) -> &'static str {
+    match kind {
+        RtKind::LifetimeCheck | RtKind::LinkCount => "lifetime",
+        RtKind::RelocationCheck => "relocation",
+        RtKind::AccessCheck | RtKind::ViewRegistration => "access",
+        RtKind::OwnershipCheck | RtKind::ParentUpdate => "ownership",
+        RtKind::InitCheck | RtKind::AvailabilityUpdate => "initialization",
+        RtKind::BoundsCheck => "bounds",
+        RtKind::IsolationCheck => "isolation",
+        RtKind::LockAcquire => "blocking",
+        RtKind::DeadlockCheck => "deadlock",
+        RtKind::EmptinessCheck => "linearity",
+    }
+}
+
+/// One entry of the instrumentation report.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportEntry {
+    /// e.g. `L0003`
+    pub id: String,
+    pub kind: EntryKind,
+    pub category: String,
+    /// `file:line:col`
+    pub location: String,
+    pub operation: String,
+    pub reasons: Vec<String>,
+    pub hints: Vec<String>,
+}
+
+/// The entries of one item.
+#[derive(Debug, Clone, Serialize)]
+pub struct ItemReport {
+    /// item path, e.g. `List::push_back`
+    pub item: String,
+    /// `file:line` of the item
+    pub location: String,
+    pub entries: Vec<ReportEntry>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ReportSummary {
+    pub mode: String,
+    pub checks: usize,
+    pub bookkeeping: usize,
+    pub assumptions: usize,
+    /// operations that may wait for another thread
+    pub blocking: usize,
+    pub functions: usize,
+    /// runtime operations of the full instrumentation
+    pub instrumented: usize,
+    /// runtime operations erased by the static analysis
+    pub eliminated: usize,
+}
+
+/// The instrumentation report of a program (book: `hbc/report.md`).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Report {
+    pub items: Vec<ItemReport>,
+    pub summary: ReportSummary,
+}
