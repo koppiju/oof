@@ -1,0 +1,213 @@
+//! Generic parameters, traits and trait implementations (`docs/book/src/types/generics.md`,
+//! `docs/book/src/items/traits.md`).
+//!
+//! The type checker checks generic items once, with their type parameters as [`TyKind::Param`] types, and records
+//! here what monomorphization (pass 5) needs to instantiate them: the generic parameters of every generic item, the
+//! signatures and bodies of generic functions, the traits and their implementations, and the language items (the
+//! intrinsic traits `Copy` and `Clone`, the comparison traits `Eq` and `Ord`).
+//!
+//! **Numbering of type parameters.** `TyKind::Param { index, .. }` is an index into the [`Generics`] of the item
+//! whose signature or body contains it. The parameters an item inherits come first: the parameters of the enclosing
+//! `impl` for its members, and `Self` (index 0) for the members of a trait. A type argument list for an item always
+//! covers all of its parameters, inherited ones included.
+
+use std::collections::{HashMap, HashSet};
+
+use super::def::{DefId, ModuleId};
+use super::sigs::FnSig;
+use super::ty::{TyId, TyKind, Types};
+use crate::datastructures::ir::hir;
+
+/// A declared type parameter with its trait bounds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenericParam {
+    pub name: String,
+    /// the traits the type argument must implement
+    pub bounds: Vec<DefId>,
+}
+
+/// The type parameters of an item, inherited ones first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Generics {
+    pub params: Vec<GenericParam>,
+    /// the number of leading parameters inherited from the enclosing `impl` (or `Self` of a trait)
+    pub inherited: usize,
+}
+
+impl Generics {
+    pub fn len(&self) -> usize {
+        self.params.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.params.is_empty()
+    }
+
+    /// The item's own parameters (after the inherited ones).
+    pub fn own(&self) -> &[GenericParam] {
+        &self.params[self.inherited..]
+    }
+}
+
+/// A trait declaration.
+#[derive(Debug, Clone)]
+pub struct TraitSig {
+    /// the member functions in declaration order
+    pub members: Vec<DefId>,
+    /// the members with a body (provided functions)
+    pub provided: HashSet<DefId>,
+}
+
+/// An `impl Trait for T` block.
+#[derive(Debug, Clone)]
+pub struct TraitImpl {
+    /// the definition of the `impl` item
+    pub def: DefId,
+    pub module: ModuleId,
+    pub trait_: DefId,
+    /// the impl's own type parameters (`impl[T: Eq] Eq for Box[T]`)
+    pub generics: Generics,
+    /// the implementing type, in terms of the impl's type parameters
+    pub self_ty: TyId,
+    /// trait member → the function of this impl implementing it; provided members that are not overridden are
+    /// absent
+    pub members: HashMap<DefId, DefId>,
+}
+
+/// The traits the language itself knows about (`docs/book/src/items/traits.md#intrinsic-traits`,
+/// `docs/book/src/expr/operators.md#comparison-operators`). They are declared in the embedded standard library
+/// (`std.prelude`, `std.cmp`); `None` if a program does not load them (never in a complete program).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LangItems {
+    pub copy: Option<DefId>,
+    pub clone: Option<DefId>,
+    /// `Clone::clone`
+    pub clone_fn: Option<DefId>,
+    pub eq: Option<DefId>,
+    /// `Eq::eq`
+    pub eq_fn: Option<DefId>,
+    pub ord: Option<DefId>,
+    /// `Ord::cmp`
+    pub cmp_fn: Option<DefId>,
+    /// the enum `std.cmp::Ordering` (`Less`, `Equal`, `Greater`)
+    pub ordering: Option<DefId>,
+}
+
+/// The generic part of the front end's output, consumed by monomorphization. After monomorphization, the
+/// program contains no generic items and this table is empty.
+#[derive(Debug, Default)]
+pub struct GenericItems {
+    /// the type parameters of every generic struct, enum and function (including members of generic impls and all
+    /// trait members)
+    pub generics: HashMap<DefId, Generics>,
+    /// the signatures of the generic functions and of all trait members (in terms of their type parameters)
+    pub fns: HashMap<DefId, FnSig>,
+    /// the bodies of the generic functions and of the provided trait functions
+    pub bodies: HashMap<DefId, hir::Body>,
+    pub traits: HashMap<DefId, TraitSig>,
+    pub impls: Vec<TraitImpl>,
+    /// the classes declared `@impl(Clone)` (field-wise clone, `docs/book/src/items/classes.md#impl`)
+    pub derived_clone: HashSet<DefId>,
+    pub lang: LangItems,
+}
+
+impl GenericItems {
+    /// The trait of a trait member function.
+    pub fn trait_of_member(&self, f: DefId) -> Option<DefId> {
+        self.traits.iter().find(|(_, t)| t.members.contains(&f)).map(|(d, _)| *d)
+    }
+}
+
+impl Types {
+    /// Replaces every type parameter `Param { index: i }` in `ty` by `args[i]` (simultaneously). Parameters without
+    /// an argument are kept.
+    pub fn subst(&mut self, ty: TyId, args: &[TyId]) -> TyId {
+        if args.is_empty() {
+            return ty;
+        }
+        self.map_ty(ty, &mut |types, t| match types.kind(t) {
+            TyKind::Param { index, .. } => args.get(*index as usize).copied(),
+            _ => None,
+        })
+    }
+
+    /// Whether `ty` contains a type parameter.
+    pub fn has_params(&self, ty: TyId) -> bool {
+        let mut found = false;
+        self.visit_ty(ty, &mut |k| found |= matches!(k, TyKind::Param { .. }));
+        found
+    }
+
+    /// Rebuilds `ty` bottom-up: `f` may replace a type (returning `Some`), otherwise its components are mapped.
+    pub fn map_ty(&mut self, ty: TyId, f: &mut dyn FnMut(&mut Types, TyId) -> Option<TyId>) -> TyId {
+        if let Some(t) = f(self, ty) {
+            return t;
+        }
+        let kind = self.kind(ty).clone();
+        let mut m = |types: &mut Types, t: TyId| types.map_ty(t, f);
+        let new = match kind {
+            TyKind::Struct { def, args } => TyKind::Struct { def, args: args.iter().map(|a| m(self, *a)).collect() },
+            TyKind::Enum { def, args } => TyKind::Enum { def, args: args.iter().map(|a| m(self, *a)).collect() },
+            TyKind::Fallible { value, errset } => TyKind::Fallible { value: m(self, value), errset },
+            TyKind::Array { elem, len } => TyKind::Array { elem: m(self, elem), len },
+            TyKind::Optional(t) => TyKind::Optional(m(self, t)),
+            TyKind::Owner(t) => TyKind::Owner(m(self, t)),
+            TyKind::Buffer(t) => TyKind::Buffer(m(self, t)),
+            TyKind::Promise(t) => TyKind::Promise(m(self, t)),
+            TyKind::Link { mutable, target } => TyKind::Link { mutable, target: m(self, target) },
+            TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: m(self, elem) },
+            TyKind::Raw { mutable, target } => TyKind::Raw { mutable, target: m(self, target) },
+            TyKind::Fn(fty) => {
+                let params = fty.params.iter().map(|p| m(self, *p)).collect();
+                let ret = m(self, fty.ret);
+                TyKind::Fn(super::ty::FnTy { is_unsafe: fty.is_unsafe, params, ret, errset: fty.errset })
+            }
+            _ => return ty,
+        };
+        self.intern(new)
+    }
+
+    /// Calls `f` on the kind of `ty` and of every type it contains.
+    pub fn visit_ty(&self, ty: TyId, f: &mut dyn FnMut(&TyKind)) {
+        let kind = self.kind(ty);
+        f(kind);
+        match kind {
+            TyKind::Struct { args, .. } | TyKind::Enum { args, .. } => args.iter().for_each(|a| self.visit_ty(*a, f)),
+            TyKind::Fallible { value: t, .. }
+            | TyKind::Array { elem: t, .. }
+            | TyKind::Optional(t)
+            | TyKind::Owner(t)
+            | TyKind::Buffer(t)
+            | TyKind::Promise(t)
+            | TyKind::Link { target: t, .. }
+            | TyKind::Slice { elem: t, .. }
+            | TyKind::Raw { target: t, .. } => self.visit_ty(*t, f),
+            TyKind::Fn(fty) => {
+                fty.params.iter().for_each(|p| self.visit_ty(*p, f));
+                self.visit_ty(fty.ret, f);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subst_replaces_params_simultaneously() {
+        let (mut t, c) = Types::new();
+        let p0 = t.intern(TyKind::Param { index: 0, name: "A".into() });
+        let p1 = t.intern(TyKind::Param { index: 1, name: "B".into() });
+        let pair = t.intern(TyKind::Struct { def: DefId(7), args: vec![p0, p1] });
+        let link = t.link(false, pair);
+        // swapping the parameters must not substitute twice
+        let swapped = t.subst(link, &[p1, p0]);
+        let expected_pair = t.intern(TyKind::Struct { def: DefId(7), args: vec![p1, p0] });
+        assert_eq!(swapped, t.link(false, expected_pair));
+        let concrete = t.subst(link, &[c.i32, c.bool]);
+        assert!(!t.has_params(concrete));
+        assert!(t.has_params(link));
+    }
+}

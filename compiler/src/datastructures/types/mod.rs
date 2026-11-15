@@ -2,4 +2,6 @@
 
 pub mod def;
 pub mod display;
+pub mod generics;
+pub mod sigs;
 pub mod ty;

@@ -1,0 +1,177 @@
+//! Semantic information about items, computed by the type checker before bodies are checked:
+//! struct layouts, enum variants, error sets, function signatures and the types of globals.
+//!
+//! Together with the HIR bodies this is the output of the front end (`Typed`). Monomorphization replaces its generic
+//! items by their instances; the result is consumed by MIR construction and code generation.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use super::def::DefId;
+use super::generics::GenericItems;
+use super::ty::{Common, TyId, Types};
+use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::ir::hir;
+
+#[derive(Debug, Clone)]
+pub struct FieldSig {
+    pub def: DefId,
+    pub name: String,
+    pub ty: TyId,
+    pub is_pub: bool,
+}
+
+/// The user-defined destructor `u0 drop(Self self)` of a struct or enum
+/// (`docs/book/src/ownership/lifecycle.md#destructors`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Destructor {
+    pub def: DefId,
+    /// `@explicit`: the destructor is only called explicitly (`T::drop(x)`), never by implicit destruction, so values
+    /// of the type must always be consumed explicitly
+    pub explicit: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct StructSig {
+    pub fields: Vec<FieldSig>,
+    /// implements `Copy`: declared with `struct` (a `class` never is a copy type)
+    pub is_copy: bool,
+    pub destructor: Option<Destructor>,
+}
+
+#[derive(Debug, Clone)]
+pub struct VariantSig {
+    pub def: DefId,
+    pub name: String,
+    /// payload types (empty for payload-free variants)
+    pub fields: Vec<TyId>,
+    /// the field names of a record variant (`V { T f, U g }`); empty for tuple and payload-free variants
+    pub field_names: Vec<String>,
+    pub discriminant: i128,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumSig {
+    pub variants: Vec<VariantSig>,
+    /// integer type of the discriminant
+    pub repr: TyId,
+    /// copy type: every payload type is a copy type and there is no destructor (`docs/book/src/items/enums.md`)
+    pub is_copy: bool,
+    pub destructor: Option<Destructor>,
+}
+
+impl EnumSig {
+    /// A *sum type*: some variant has a payload (otherwise the enum is C-like).
+    pub fn is_sum_type(&self) -> bool {
+        self.variants.iter().any(|v| !v.fields.is_empty())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ParamSig {
+    pub name: String,
+    pub ty: TyId,
+    pub mutable: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct FnSig {
+    pub params: Vec<ParamSig>,
+    pub ret: TyId,
+    /// `Some(mutable)` for methods: the receiver `this` has type `&Self` / `&mut Self` and is passed first
+    pub receiver: Option<bool>,
+    /// the `Self` type of methods and associated functions
+    pub self_ty: Option<TyId>,
+    /// the error set type of a fallible function (`T f(..) !E`, `docs/book/src/errors.md`); `None` if the function
+    /// cannot fail
+    pub errset: Option<TyId>,
+    /// the type of the value returned to the caller: `ret`, or `Fallible { value: ret, errset }` for a fallible
+    /// function
+    pub result: TyId,
+    pub is_unsafe: bool,
+    /// declared in an `extern "C"` block
+    pub is_extern: bool,
+    /// the static mode declared by `@static` on the function, its impl or its module (book: `hbc/static-mode.md`);
+    /// the `--static` flag of the driver raises it for the whole program
+    pub static_mode: StaticMode,
+}
+
+/// The error ids of the program and the contents of the named error sets (`docs/book/src/items/errsets.md`).
+#[derive(Debug, Default)]
+pub struct ErrorIds {
+    /// every error id of the program, in declaration order (= `DefId` order); at run time, `ids[i]` is represented
+    /// by the number `i + 1` (0 is the success of a fallible call)
+    pub ids: Vec<DefId>,
+    /// the error ids of every named error set: the ids declared by an enumeration, the ids of all operands of a
+    /// union
+    pub sets: HashMap<DefId, BTreeSet<DefId>>,
+}
+
+impl ErrorIds {
+    /// The run-time representation of an error id (stable for a program: its position in declaration order).
+    pub fn code(&self, id: DefId) -> u32 {
+        let i = self.ids.binary_search(&id).expect("not an error id");
+        i as u32 + 1
+    }
+}
+
+/// Output of the front end.
+#[derive(Debug)]
+pub struct Typed {
+    pub types: Types,
+    pub common: Common,
+    pub structs: HashMap<DefId, StructSig>,
+    pub enums: HashMap<DefId, EnumSig>,
+    pub fns: HashMap<DefId, FnSig>,
+    pub errors: ErrorIds,
+    /// type and initializer of global variables
+    pub statics: HashMap<DefId, (TyId, hir::Body)>,
+    /// the shared-mutable (`smu`) global variables (`docs/book/src/concurrency.md#global-variables`)
+    pub smu_statics: HashSet<DefId>,
+    /// the functions lifted from `context` blocks (by `mir_build::contexts`, before MIR construction), with the mode
+    /// of each parameter (one per captured local, in order)
+    pub contexts: HashMap<DefId, Vec<hir::CaptureMode>>,
+    /// the values of the immutable global variables of integer or `char` type whose initializers are constant
+    /// expressions, folded by the type checker (`docs/book/src/items/globals.md`); the code generator emits them as C
+    /// constants instead of initializing them at startup
+    pub static_consts: HashMap<DefId, i128>,
+    /// type-checked function bodies
+    pub bodies: HashMap<DefId, hir::Body>,
+    /// the `main` function, if the program has one
+    pub main: Option<DefId>,
+    /// generic items, traits and implementations; emptied by monomorphization, after which `structs`, `enums`,
+    /// `fns` and `bodies` describe concrete items only
+    pub generic: GenericItems,
+}
+
+impl Typed {
+    /// The user-defined destructor of the struct or enum `def`.
+    pub fn destructor(&self, def: DefId) -> Option<Destructor> {
+        match self.structs.get(&def) {
+            Some(s) => s.destructor,
+            None => self.enums.get(&def).and_then(|e| e.destructor),
+        }
+    }
+
+    /// The destructor that implicit destruction of a value of the struct or enum `def` runs: the user-defined
+    /// destructor unless it is `@explicit`.
+    pub fn implicit_destructor(&self, def: DefId) -> Option<DefId> {
+        self.destructor(def).filter(|d| !d.explicit).map(|d| d.def)
+    }
+
+    /// The structs and enums with a user-defined destructor.
+    pub fn destructors(&self) -> impl Iterator<Item = (DefId, Destructor)> + '_ {
+        let structs = self.structs.iter().filter_map(|(d, s)| Some((*d, s.destructor?)));
+        structs.chain(self.enums.iter().filter_map(|(d, e)| Some((*d, e.destructor?))))
+    }
+
+    /// The struct or enum whose destructor is the function `f`.
+    pub fn destructor_owner(&self, f: DefId) -> Option<(DefId, Destructor)> {
+        self.destructors().find(|(_, d)| d.def == f)
+    }
+
+    /// The struct or enum whose destructor is the function `f`, if it is run by implicit destruction (not
+    /// `@explicit`).
+    pub fn implicit_destructor_owner(&self, f: DefId) -> Option<DefId> {
+        self.destructor_owner(f).filter(|(_, d)| !d.explicit).map(|(owner, _)| owner)
+    }
+}

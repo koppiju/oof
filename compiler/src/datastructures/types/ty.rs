@@ -91,11 +91,11 @@ pub enum TyKind {
     Optional(TyId),
     /// `*T`
     Owner(TyId),
-    /// `*[T]`
+    /// `[T]`
     Buffer(TyId),
     /// `&T`, `&mut T`
     Link { mutable: bool, target: TyId },
-    /// `&[T]`, `&mut [T]`
+    /// `[]T`, `[]mut T`
     Slice { mutable: bool, elem: TyId },
     /// `#T`, `#mut T`
     Raw { mutable: bool, target: TyId },
@@ -164,7 +164,7 @@ pub struct Common {
     pub f64: TyId,
     pub never: TyId,
     pub error: TyId,
-    /// `&[char]`, the type of string literals
+    /// `[]char`, the type of string literals
     pub str: TyId,
 }
 
