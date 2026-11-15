@@ -1,0 +1,99 @@
+//! Tests of monomorphization: the instances created for small programs.
+
+use crate::datastructures::types::def::DefKind;
+use crate::datastructures::types::ty::TyKind;
+use crate::passes::resolver::{Program, load_source};
+use crate::passes::type_checker::check_program;
+use crate::utils::diag::Diags;
+
+/// Type-checks and monomorphizes `src`; panics on errors.
+fn mono(src: &str) -> (Program, crate::datastructures::types::sigs::Typed) {
+    let mut diags = Diags::default();
+    let mut program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors(), "{:#?}", diags.list);
+    let (typed, errs) = super::run(&mut program, typed);
+    assert!(errs.is_empty(), "{:#?}", errs);
+    (program, typed)
+}
+
+/// The names of the functions with bodies.
+fn body_names(program: &Program, typed: &crate::datastructures::types::sigs::Typed) -> Vec<String> {
+    let mut names: Vec<String> = typed.bodies.keys().map(|d| program.def(*d).name.clone()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn one_instance_per_type_argument_list() {
+    let (p, t) = mono(
+        "T id[T](T x) { x }\n\
+         u8 main() { a := id(1); b := id(true); c := id(2); d := id::[u8](3); 0 }",
+    );
+    let names = body_names(&p, &t);
+    assert_eq!(names, vec!["id[bool]", "id[i32]", "id[u8]", "main"]);
+    assert!(t.generic.generics.is_empty() && t.generic.bodies.is_empty());
+}
+
+#[test]
+fn generic_structs_become_concrete_structs() {
+    let (p, t) = mono(
+        "struct Pair[A, B](A first, B second)\n\
+         u8 main() { p := Pair(1u8, true); q := Pair(p, 2); 0 }",
+    );
+    let mut structs: Vec<&str> = t.structs.keys().map(|d| p.def(*d).name.as_str()).collect();
+    structs.sort();
+    assert_eq!(structs, vec!["Pair[Pair[u8, bool], i32]", "Pair[u8, bool]"]);
+    for (d, s) in &t.structs {
+        assert_eq!(p.def(*d).kind, DefKind::Struct);
+        for f in &s.fields {
+            assert!(!t.types.has_params(f.ty));
+            assert_eq!(p.def(f.def).parent, Some(*d));
+        }
+    }
+    // no type in a body mentions a generic struct
+    for b in t.bodies.values() {
+        for e in &b.exprs {
+            if let TyKind::Struct { args, .. } = t.types.kind(e.ty) {
+                assert!(args.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn trait_calls_resolve_to_impls_and_provided_functions() {
+    let (p, t) = mono(
+        "struct P(i32 v)\n\
+         impl Ord for P { Ordering .cmp(&P o) { if this.v < o.v { Ordering::Less } else if this.v == o.v { Ordering::Equal } else { Ordering::Greater } } }\n\
+         bool f(P a, P b) { a < b }\n\
+         u8 main() { x := 3 < 4; 0 }",
+    );
+    let names = body_names(&p, &t);
+    // `a < b` calls the provided `lt` instantiated for `P`, which calls the impl's `cmp`
+    assert!(names.contains(&"P::lt".to_string()), "{names:?}");
+    assert!(names.contains(&"cmp".to_string()), "{names:?}");
+}
+
+#[test]
+fn intrinsic_impls_are_synthesized() {
+    let (p, t) = mono(
+        "use std.cmp::max;\n\
+         @impl(Clone) class S(*i32 v)\n\
+         u8 main() { m := max(1, 2); s := S(new 1); c := s.clone(); 0 }",
+    );
+    let names = body_names(&p, &t);
+    for n in ["max[i32]", "i32::gt", "i32::cmp", "S::clone", "*i32::clone", "i32::clone"] {
+        assert!(names.iter().any(|x| x == n), "missing {n} in {names:?}");
+    }
+}
+
+#[test]
+fn runaway_instantiation_is_reported() {
+    let mut diags = Diags::default();
+    let mut program = load_source("u0 f[T](T x) { f(new x) }\nu8 main() { f(1); 0 }", &mut diags);
+    let typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors(), "{:#?}", diags.list);
+    let (_, errs) = super::run(&mut program, typed);
+    assert!(errs.iter().any(|e| e.msg.contains("does not terminate")), "{errs:#?}");
+}

@@ -1,0 +1,225 @@
+//! Instances of generic structs, enums and functions: creation on first use, with new definitions, signatures in
+//! which the type arguments are substituted, and names that show the type arguments.
+
+use super::{Job, MAX_TYPE_DEPTH, Mono};
+use crate::datastructures::types::def::{Def, DefId, DefKind};
+use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, StructSig, VariantSig};
+use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+use crate::utils::diag::Diag;
+
+impl Mono<'_> {
+    /// `ty` with the type arguments `args` substituted and every generic struct or enum type replaced by its
+    /// instance.
+    pub(super) fn concrete(&mut self, ty: TyId, args: &[TyId]) -> TyId {
+        let t = self.typed.types.subst(ty, args);
+        self.instantiate_types(t)
+    }
+
+    /// Replaces the generic struct and enum types in `ty` (whose type arguments are concrete) by their instances.
+    fn instantiate_types(&mut self, ty: TyId) -> TyId {
+        let kind = self.typed.types.kind(ty).clone();
+        let new = match kind {
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } if !args.is_empty() => {
+                let args: Vec<TyId> = args.iter().map(|a| self.instantiate_types(*a)).collect();
+                let inst = self.adt_instance(def, args);
+                match self.program.def(inst).kind {
+                    DefKind::Enum => TyKind::Enum { def: inst, args: vec![] },
+                    _ => TyKind::Struct { def: inst, args: vec![] },
+                }
+            }
+            TyKind::Fallible { value, errset } => TyKind::Fallible { value: self.instantiate_types(value), errset },
+            TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
+            TyKind::Optional(t) => TyKind::Optional(self.instantiate_types(t)),
+            TyKind::Owner(t) => TyKind::Owner(self.instantiate_types(t)),
+            TyKind::Buffer(t) => TyKind::Buffer(self.instantiate_types(t)),
+            TyKind::Promise(t) => TyKind::Promise(self.instantiate_types(t)),
+            TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.instantiate_types(target) },
+            TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: self.instantiate_types(elem) },
+            TyKind::Raw { mutable, target } => TyKind::Raw { mutable, target: self.instantiate_types(target) },
+            TyKind::Fn(f) => {
+                let params = f.params.iter().map(|p| self.instantiate_types(*p)).collect();
+                let ret = self.instantiate_types(f.ret);
+                TyKind::Fn(FnTy { is_unsafe: f.is_unsafe, params, ret, errset: f.errset })
+            }
+            _ => return ty,
+        };
+        self.typed.types.intern(new)
+    }
+
+    /// The signature `sig` of a generic function for the type arguments `args`.
+    pub(super) fn concrete_sig(&mut self, sig: &FnSig, args: &[TyId]) -> FnSig {
+        let mut out = sig.clone();
+        for p in &mut out.params {
+            p.ty = self.concrete(p.ty, args);
+        }
+        out.ret = self.concrete(sig.ret, args);
+        out.result = self.concrete(sig.result, args);
+        out.self_ty = sig.self_ty.map(|t| self.concrete(t, args));
+        out
+    }
+
+    /// The display form of a concrete type (instances show their type arguments in their names).
+    pub(super) fn ty_display(&self, ty: TyId) -> String {
+        let types = &self.typed.types;
+        render_ty(ty, &mut |t| types.kind(t).clone(), &|d| self.program.def(d).name.clone())
+    }
+
+    /// The nesting depth of a concrete type, counting the type arguments of instances.
+    fn type_depth(&self, ty: TyId) -> usize {
+        let inner = |t: &TyId| self.type_depth(*t);
+        1 + match self.typed.types.kind(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                self.adt_origin.get(def).map(|(_, args)| args.iter().map(inner).max().unwrap_or(0)).unwrap_or(0)
+            }
+            TyKind::Array { elem: t, .. }
+            | TyKind::Optional(t)
+            | TyKind::Owner(t)
+            | TyKind::Buffer(t)
+            | TyKind::Promise(t)
+            | TyKind::Link { target: t, .. }
+            | TyKind::Slice { elem: t, .. }
+            | TyKind::Raw { target: t, .. }
+            | TyKind::Fallible { value: t, .. } => inner(t),
+            TyKind::Fn(f) => f.params.iter().chain(std::iter::once(&f.ret)).map(inner).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// Reports type arguments nested beyond [`MAX_TYPE_DEPTH`] (runaway instantiation); `true` if they are.
+    fn too_deep(&mut self, def: DefId, args: &[TyId]) -> bool {
+        if args.iter().all(|a| self.type_depth(*a) <= MAX_TYPE_DEPTH) {
+            return false;
+        }
+        let d = self.program.def(def);
+        let (module, span, name) = (d.module, d.span, d.name.clone());
+        if !self.diags.iter().any(|x| x.span == span && x.module == module) {
+            self.diags.push(
+                Diag::error(module, span, format!("instantiating `{}` does not terminate", name)).note(format!(
+                    "its type arguments grow without bound (nesting deeper than {}); a generic function must not \
+                     call itself with ever larger type arguments",
+                    MAX_TYPE_DEPTH
+                )),
+            );
+        }
+        true
+    }
+
+    /// A new definition like `of`, named `name`, with the given kind and parent.
+    fn new_def_like(&mut self, of: DefId, kind: DefKind, name: String, parent: Option<DefId>) -> DefId {
+        let d = self.program.def(of);
+        let def = Def { kind, name, module: d.module, parent, is_pub: d.is_pub, span: d.span };
+        self.program.defs.add(def)
+    }
+
+    /// The instance of the generic struct or enum `def` for the concrete type arguments `args`.
+    pub(super) fn adt_instance(&mut self, def: DefId, args: Vec<TyId>) -> DefId {
+        if let Some(d) = self.adt_instances.get(&(def, args.clone())) {
+            return *d;
+        }
+        if self.too_deep(def, &args) {
+            return def;
+        }
+        let shown: Vec<String> = args.iter().map(|a| self.ty_display(*a)).collect();
+        let name = format!("{}[{}]", self.program.def(def).name, shown.join(", "));
+        let kind = self.program.def(def).kind;
+        let parent = self.program.def(def).parent;
+        let inst = self.new_def_like(def, kind, name, parent);
+        self.adt_instances.insert((def, args.clone()), inst);
+        self.adt_origin.insert(inst, (def, args.clone()));
+        if let Some(sig) = self.generic_structs.get(&def).cloned() {
+            self.struct_instance(inst, &sig, &args);
+        } else if let Some(sig) = self.generic_enums.get(&def).cloned() {
+            self.enum_instance(inst, &sig, &args);
+        }
+        inst
+    }
+
+    fn struct_instance(&mut self, inst: DefId, sig: &StructSig, args: &[TyId]) {
+        // registered before the fields are instantiated: a field may refer to the struct itself (behind an owner)
+        self.typed.structs.insert(inst, StructSig { fields: vec![], is_copy: false, destructor: None });
+        let mut fields = Vec::new();
+        for f in &sig.fields {
+            let def = self.new_def_like(f.def, DefKind::Field, f.name.clone(), Some(inst));
+            let ty = self.concrete(f.ty, args);
+            fields.push(FieldSig { def, name: f.name.clone(), ty, is_pub: f.is_pub });
+        }
+        self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
+        let is_copy = sig.is_copy && fields.iter().all(|f| self.is_copy(f.ty));
+        let destructor = sig.destructor.map(|d| Destructor { def: self.fn_instance(d.def, args), explicit: d.explicit });
+        self.typed.structs.insert(inst, StructSig { fields, is_copy, destructor });
+    }
+
+    fn enum_instance(&mut self, inst: DefId, sig: &EnumSig, args: &[TyId]) {
+        self.typed.enums.insert(
+            inst,
+            EnumSig { variants: vec![], repr: sig.repr, is_copy: false, destructor: None },
+        );
+        let mut variants = Vec::new();
+        for v in &sig.variants {
+            let def = self.new_def_like(v.def, DefKind::Variant, v.name.clone(), Some(inst));
+            let fields = v.fields.iter().map(|f| self.concrete(*f, args)).collect();
+            variants.push(VariantSig { def, name: v.name.clone(), fields, field_names: v.field_names.clone(), discriminant: v.discriminant });
+        }
+        self.program.children.insert(inst, variants.iter().map(|v| v.def).collect());
+        let destructor = sig.destructor.map(|d| Destructor { def: self.fn_instance(d.def, args), explicit: d.explicit });
+        let is_copy = destructor.is_none() && variants.iter().flat_map(|v| v.fields.clone()).all(|t| self.is_copy(t));
+        self.typed.enums.insert(inst, EnumSig { variants, repr: sig.repr, is_copy, destructor });
+    }
+
+    /// The instance of the generic function `def` for the concrete type arguments `args` (`def` itself for a
+    /// non-generic function). Its body is created later (`Mono::drain`).
+    pub(super) fn fn_instance(&mut self, def: DefId, args: &[TyId]) -> DefId {
+        if args.is_empty() {
+            return def;
+        }
+        if let Some(d) = self.fn_instances.get(&(def, args.to_vec())) {
+            return *d;
+        }
+        if self.too_deep(def, args) {
+            return def;
+        }
+        let Some(sig) = self.generic.fns.get(&def).cloned() else { return def };
+        let sig = self.concrete_sig(&sig, args);
+        let inherited = self.generic.generics.get(&def).map(|g| g.inherited).unwrap_or(0);
+        let name = self.instance_name(def, sig.self_ty, &args[inherited.min(args.len())..]);
+        let inst = self.add_fn(def, name, sig);
+        self.fn_instances.insert((def, args.to_vec()), inst);
+        self.queue.push_back(Job { def: inst, generic: def, args: args.to_vec() });
+        inst
+    }
+
+    /// A new concrete function like `of` with the given name and signature.
+    pub(super) fn add_fn(&mut self, of: DefId, name: String, sig: FnSig) -> DefId {
+        let kind = self.program.def(of).kind;
+        let inst = self.new_def_like(of, kind, name, None);
+        self.typed.fns.insert(inst, sig);
+        inst
+    }
+
+    /// `Self::name[own args]`, e.g. `Stack[i32]::push`, `max[i32]`, `Point::lt`.
+    pub(super) fn instance_name(&self, def: DefId, self_ty: Option<TyId>, own: &[TyId]) -> String {
+        let mut name = self.program.def(def).name.clone();
+        if let Some(st) = self_ty {
+            name = format!("{}::{}", self.ty_display(st), name);
+        }
+        if !own.is_empty() {
+            let shown: Vec<String> = own.iter().map(|a| self.ty_display(*a)).collect();
+            name = format!("{}[{}]", name, shown.join(", "));
+        }
+        name
+    }
+
+    /// Whether values of the concrete type are copied on transfer (as `mir_build::TyCx::is_copy`).
+    pub(super) fn is_copy(&self, ty: TyId) -> bool {
+        match self.typed.types.kind(ty) {
+            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => true,
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => self.is_copy(*t),
+            TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
+            TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
+            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) | TyKind::Param { .. } => false,
+            TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
+        }
+    }
+}

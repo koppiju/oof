@@ -1,0 +1,156 @@
+//! Monomorphization (pass 5): replaces the generic items of the program by one concrete copy per instance
+//! (`docs/book/src/types/generics.md`), so that the later passes (MIR construction, hybrid borrow checking, the
+//! report and code generation) see concrete items only and analyse every instance separately.
+//!
+//! **Input:** the loaded program and the output of the type checker ([`Typed`]), whose generic items, traits and
+//! impls are in [`Typed::generic`]. HIR bodies may mention generic types with type arguments (`Pair[u32, bool]`),
+//! calls of generic functions with type arguments, and calls of trait members (`Ord::cmp` with `Self = i32`).
+//!
+//! **Output:** a [`Typed`] without generic items: every instance of a generic struct or enum is a new struct or enum
+//! (with new definitions for its fields and variants), every instance of a generic function is a new function with
+//! a copy of the generic body in which all types are substituted; every call names a concrete function. The new
+//! definitions are added to [`Program::defs`]. Their names show the type arguments: `Pair[u32, bool]`, `max[i32]`,
+//! `Stack[i32]::push`, `Point::lt` (a provided trait function for `Self = Point`); the instrumentation report
+//! identifies the checks of an instance by this name (`docs/book/src/hbc/report.md`).
+//!
+//! **Algorithm:** a worklist starting from the concrete function bodies and global initializers. Rewriting a body
+//! ([`rewrite`]) substitutes the type arguments of its instance, replaces generic struct and enum types by their
+//! instances (created on first use, [`instances`]) and every call by its concrete callee: the instance of a generic
+//! function, or for a trait member the implementing function selected by the `Self` type ([`resolve`]). Functions
+//! the language implements (`clone` of owners, arrays and classes declared `@impl(Clone)`, `eq` and `cmp` of
+//! primitive types) get synthesized bodies ([`glue`]). Instances are created only for what is reachable from concrete code.
+//!
+//! Instantiation must terminate: a generic function that calls itself with ever larger type arguments
+//! (`f[T]` calling `f[*T]`) is reported once the nesting of type arguments exceeds [`MAX_TYPE_DEPTH`].
+
+mod glue;
+mod instances;
+mod resolve;
+mod rewrite;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, VecDeque};
+
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::generics::GenericItems;
+use crate::datastructures::types::sigs::{EnumSig, StructSig, Typed};
+use crate::datastructures::types::ty::TyId;
+use crate::passes::resolver::Program;
+use crate::utils::diag::Diag;
+
+/// The maximal nesting depth of the type arguments of an instance.
+pub const MAX_TYPE_DEPTH: usize = 40;
+
+/// Instantiates the generic items of the program (see the module documentation). Errors (runaway
+/// instantiation) are returned as diagnostics.
+pub fn run(program: &mut Program, typed: Typed) -> (Typed, Vec<Diag>) {
+    let mut m = Mono::new(program, typed);
+    m.rewrite_concrete_items();
+    m.drain();
+    m.finish()
+}
+
+/// A body to create and rewrite: the instance `def` of the generic function `generic` with type arguments `args`.
+struct Job {
+    def: DefId,
+    generic: DefId,
+    args: Vec<TyId>,
+}
+
+struct Mono<'a> {
+    program: &'a mut Program,
+    typed: Typed,
+    generic: GenericItems,
+    /// the signatures of the generic structs and enums (removed from `typed`)
+    generic_structs: HashMap<DefId, StructSig>,
+    generic_enums: HashMap<DefId, EnumSig>,
+    /// `(generic struct or enum, type arguments)` → instance
+    adt_instances: HashMap<(DefId, Vec<TyId>), DefId>,
+    /// instance → `(generic struct or enum, type arguments)`
+    adt_origin: HashMap<DefId, (DefId, Vec<TyId>)>,
+    /// `(generic function, type arguments)` → instance (functions synthesized for intrinsic impls included)
+    fn_instances: HashMap<(DefId, Vec<TyId>), DefId>,
+    queue: VecDeque<Job>,
+    diags: Vec<Diag>,
+}
+
+impl<'a> Mono<'a> {
+    fn new(program: &'a mut Program, mut typed: Typed) -> Mono<'a> {
+        let generic = std::mem::take(&mut typed.generic);
+        let is_generic = |d: &DefId| generic.generics.contains_key(d);
+        let generic_structs = typed.structs.extract_if(|d, _| is_generic(d)).collect();
+        let generic_enums = typed.enums.extract_if(|d, _| is_generic(d)).collect();
+        Mono {
+            program,
+            typed,
+            generic,
+            generic_structs,
+            generic_enums,
+            adt_instances: HashMap::new(),
+            adt_origin: HashMap::new(),
+            fn_instances: HashMap::new(),
+            queue: VecDeque::new(),
+            diags: Vec::new(),
+        }
+    }
+
+    /// Rewrites the signatures and bodies of the concrete items: they may mention instances of generic types and
+    /// call generic functions.
+    fn rewrite_concrete_items(&mut self) {
+        let structs: Vec<DefId> = self.typed.structs.keys().copied().collect();
+        for d in structs {
+            let mut sig = self.typed.structs[&d].clone();
+            for f in &mut sig.fields {
+                f.ty = self.concrete(f.ty, &[]);
+            }
+            self.typed.structs.insert(d, sig);
+        }
+        let enums: Vec<DefId> = self.typed.enums.keys().copied().collect();
+        for d in enums {
+            let mut sig = self.typed.enums[&d].clone();
+            for v in &mut sig.variants {
+                for f in &mut v.fields {
+                    *f = self.concrete(*f, &[]);
+                }
+            }
+            self.typed.enums.insert(d, sig);
+        }
+        let fns: Vec<DefId> = self.typed.fns.keys().copied().collect();
+        for d in fns {
+            let sig = self.typed.fns[&d].clone();
+            let sig = self.concrete_sig(&sig, &[]);
+            self.typed.fns.insert(d, sig);
+        }
+        let mut defs: Vec<DefId> = self.typed.bodies.keys().copied().collect();
+        defs.sort();
+        for d in defs {
+            let mut body = self.typed.bodies.remove(&d).expect("body");
+            self.rewrite_body(&mut body, &[]);
+            self.typed.bodies.insert(d, body);
+        }
+        let mut statics: Vec<DefId> = self.typed.statics.keys().copied().collect();
+        statics.sort();
+        for d in statics {
+            let (ty, mut body) = self.typed.statics.remove(&d).expect("static");
+            let ty = self.concrete(ty, &[]);
+            self.rewrite_body(&mut body, &[]);
+            self.typed.statics.insert(d, (ty, body));
+        }
+    }
+
+    /// Creates and rewrites the bodies of the instances, including those requested meanwhile.
+    fn drain(&mut self) {
+        while let Some(job) = self.queue.pop_front() {
+            let Some(generic_body) = self.generic.bodies.get(&job.generic) else { continue };
+            let mut body = generic_body.clone();
+            body.owner = job.def;
+            self.rewrite_body(&mut body, &job.args);
+            self.typed.bodies.insert(job.def, body);
+        }
+    }
+
+    fn finish(self) -> (Typed, Vec<Diag>) {
+        (self.typed, self.diags)
+    }
+}
