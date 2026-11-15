@@ -160,6 +160,11 @@ impl<'a> TyCx<'a> {
         })
     }
 
+    /// Whether a value of the type stores a promise (inline or in objects it owns).
+    pub fn stores_promises(&self, ty: TyId) -> bool {
+        self.reaches(ty, true, &|k| matches!(k, TyKind::Promise(_)))
+    }
+
     /// Whether destroying a value of the type destroys heap storage (which needs a lifetime check).
     pub fn needs_check(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| matches!(k, TyKind::Owner(_) | TyKind::Buffer(_)))

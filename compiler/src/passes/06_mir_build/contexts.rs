@@ -6,6 +6,10 @@
 //! - **Captures** ([`captures`]): each used local is passed as a copy, moved, or by link (`&x` for reads, `&mut x`
 //!   for writes, `&smu x` for shared-mutable variables). In the lifted body, the uses of a local captured by link
 //!   are uses of the target of its parameter (`x` becomes `*x`).
+//! - **Structured contexts** ([`structured`]): a promise whose context uses locals by link must be consumed in the
+//!   scope of those locals, so that the context never outlives what it links to.
+//! - **Shared-mutable storage** ([`structured::smu_storage_rule`]): `smu` storage must not contain links to other
+//!   storage (a link stored there could be used by any thread without a view of its target).
 //!
 //! The lifted functions are named `<function>::context#<n>` (in the report and in runtime failures) and recorded
 //! in [`Typed::contexts`] with the mode of each parameter.
@@ -14,6 +18,7 @@
 //! became. Runs after monomorphization (bodies are concrete).
 
 mod captures;
+mod structured;
 
 use std::collections::VecDeque;
 
@@ -27,9 +32,10 @@ use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
 
 /// Lifts every `context` block of the program into a function of its own (see the module documentation). Returns
-/// the errors (uses a context cannot make).
+/// the errors (uses a context cannot make, promises that may outlive the locals their context links to, links in
+/// shared-mutable storage).
 pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
-    let mut diags = Vec::new();
+    let mut diags = structured::smu_storage_rule(&TyCx { program, typed });
     let mut defs: Vec<DefId> = typed.bodies.keys().copied().collect();
     defs.sort();
     let mut queue: VecDeque<DefId> = defs.into();
@@ -47,6 +53,7 @@ pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
                 }
             }
         }
+        diags.extend(structured::check(&TyCx { program, typed }, &typed.bodies[&def]));
     }
     for (def, (_, body)) in &typed.statics {
         if let Some(c) = outermost_context(body) {

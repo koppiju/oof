@@ -33,8 +33,8 @@
 //! remains; instrumentation ordinals are dense per item and kind.
 //!
 //! **Files:**
-//! - `contexts.rs`: context lifting, with the sub-module `contexts/captures.rs` (how a context uses the locals of
-//!   the enclosing body),
+//! - `contexts.rs`: context lifting, with the sub-modules in `contexts/`: `captures` (how a context uses the locals
+//!   of the enclosing body) and `structured` (structured contexts, links in shared-mutable storage),
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
 //!   descriptions), shared with `hbc` and code generation,
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,

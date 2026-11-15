@@ -786,7 +786,8 @@ fn context_captures_follow_the_uses() {
     assert_eq!(lifted.arg_count, 5);
 }
 
-/// Context lifting: links cannot be copied into a context.
+/// Structured contexts: a promise whose context uses locals by link must be consumed in their scope; links cannot
+/// be copied into a context.
 #[test]
 fn context_lifting_rejects_unstructured_uses() {
     let lift = |src: &str| {
@@ -796,6 +797,15 @@ fn context_lifting_rejects_unstructured_uses() {
         assert!(!diags.has_errors(), "{:?}", diags.list);
         mir_build::lift_contexts(&mut program, &mut typed).into_iter().map(|d| d.msg).collect::<Vec<_>>()
     };
+    let errs = lift("struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { b.v } }\nu8 main() { i32 r = Promise::join(f())\n 0 }");
+    assert!(errs.iter().any(|e| e.contains("must be stored in a local variable or joined right away")), "{errs:?}");
+    let errs = lift("struct B(i32 v)\nu0 g(Promise[i32] p) { i32 r = Promise::join(p) }\n\
+                     u8 main() { b := B(1)\n p := context { b.v }\n g(p)\n 0 }");
+    assert!(errs.iter().any(|e| e.contains("can only be joined or cancelled")), "{errs:?}");
+    // copies and moves only: the promise may go anywhere
+    let errs = lift("struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { c := b\n c.v } }\n\
+                     u8 main() { i32 r = Promise::join(f())\n 0 }");
+    assert!(errs.is_empty(), "{errs:?}");
     let errs = lift("u8 main() { x := 1\n &i32 l = &x\n p := context { *l }\n i32 r = Promise::join(p)\n 0 }");
     assert!(errs.iter().any(|e| e.contains("cannot use a copy of the link `l`")), "{errs:?}");
 }
