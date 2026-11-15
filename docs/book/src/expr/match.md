@@ -1,3 +1,143 @@
 # Pattern matching
 
-> **Status:** this chapter has not been written yet.
+## `match`
+
+```text
+match_expr = "match" expression "{" { match_arm } "}" ;
+match_arm  = pattern [ "if" expression ] "=>" ( expression "," | block_like [ "," ] ) ;
+```
+
+The last arm's `,` may be omitted. A `match` evaluates its *scrutinee* once and then tests the arms from top to
+bottom. The first arm whose pattern matches and whose guard (if any) evaluates to `true` is selected; its bindings
+are established and its expression is evaluated. The value of that expression is the value of the `match`.
+
+The typing rules are those of `if`/`else`: the non-diverging arms are converted to the expected type, or, without
+one, to the type of the first arm to which all others convert (see
+[Unifying branches](../types/conversions.md#unifying-branches)); the `match` is diverging if all arms are.
+
+```oof
+enum Shape { Circle(f32), Rect(f32, f32), Empty }
+
+f32 area(&Shape s) {
+    match *s {
+        Shape::Circle(r)  => 3.14159 * r * r,
+        Shape::Rect(w, h) => w * h,
+        Shape::Empty      => 0.0,
+    }
+}
+```
+
+## Patterns
+
+```text
+pattern      = alternative { "|" alternative } ;
+alternative  = "_"
+             | [ "mut" ] identifier                          // binding
+             | literal_pat [ ( ".." | "..=" ) literal_pat ]  // constant or range
+             | "none"
+             | "some" "(" pattern ")"
+             | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // enum variant, path has at least one "::"
+             | "(" pattern ")" ;
+literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
+```
+
+| Pattern | Matches |
+|---|---|
+| `_` | every value; binds nothing |
+| `x`, `mut x` | every value; binds it to a new variable `x` |
+| `5`, `-1`, `'a'`, `true` | a value equal to the literal |
+| `1..10`, `'a'..='z'` | a value in the range (both bounds required) |
+| `none` | the empty optional |
+| `some(p)` | a non-empty optional whose payload matches `p` |
+| `E::V` | the payload-free variant `V` of enum `E` |
+| `E::V(p1, …, pn)` | the variant `V` whose payload values match `p1 … pn` |
+| `p1 \| p2` | a value matching `p1` or `p2` |
+
+- A single identifier always introduces a binding; enum variants must be written as paths (`E::V`, also
+  `Self::V` inside an `impl`). Constants cannot be used as patterns.
+- Literal and range patterns are allowed for integer types, `char` and `bool`, and their type must be that of the
+  matched value. Range patterns must not be empty.
+- A variant pattern must list exactly one sub-pattern per payload field, positionally (also for record variants).
+- A variant pattern matching an owner `*E` or a link `&E` matches the enum it points to; through a link, the
+  bindings of its sub-patterns follow the rules for matching through a link (below).
+- The alternatives of `|` must not contain bindings.
+- A name may be bound at most once in a pattern.
+
+A pattern is *irrefutable* if it matches every value of its type (`_`, a binding); otherwise it is *refutable*.
+Pattern conditions (`if p = e`, `while p = e`) accept any pattern.
+
+## Bindings
+
+The scrutinee is a place context: it is inspected where it is stored, without being copied or moved as a whole.
+(A value expression is first stored in a temporary.) Bindings are established only after the arm has been
+selected — that is, after its guard has succeeded:
+
+- If the scrutinee is a place of type `E` (or `?T`), a binding receives the matched part by transfer: copy types are
+  copied; move types are moved out. Moving out of an optional place leaves it `none`; moving out of an enum place
+  leaves it moved-out (as a whole), and the payload fields of the matched variant that are not moved out are
+  destroyed when the bindings are established. If no binding moves, the scrutinee is unchanged. A payload can be
+  moved only out of an enum held by a variable, a field of one, or an object owned by one, not out of an enum
+  nested in another payload.
+- This holds for an optional place reached through a link as well (`*l`, `l.f`): moving out of it leaves `none`,
+  which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
+- If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without
+  moving: bindings of copy types receive copies; a binding of an owner type `*T` receives a link `&T` (`&mut T` for a
+  `&mut` link) to the owned object; a binding of any other move type is a compile error. The same holds for an enum
+  place reached through a link. Links into inline payloads are never created
+  (see [Optionals](../types/optionals.md#restrictions)).
+
+```oof
+mut ?*Node head = take_head()
+match head {
+    some(n) => keep(n),          // moves the owner; head is none afterwards
+    none    => {}
+}
+
+&?*Node r = &list.head
+if some(n) = r { io::println("%", n.value) }    // n: &Node, nothing is moved
+if some(n) = &list.head { io::println("%", n.value) }  // the same, without a variable for the link
+
+&mut ?*Node h = &mut list.head
+if some(n) = *h { keep(n) }                     // moves the owner out; list.head is none afterwards
+```
+
+## Guards
+
+`p if g => e`: after `p` has matched, the guard `g` (of type `bool`) is evaluated. During the guard, the bindings of
+`p` are available but refer to the matched parts *in place*: they can be read, but not moved, assigned or linked
+mutably (doing so is a compile error). If `g` is `false`, matching continues with the next arm and nothing has been
+moved. Bindings by link (when matching through a link, see above) move nothing and are already links during the
+guard.
+
+```oof
+match n {
+    0 => "zero",
+    x if x % 2 == 0 => "even",
+    _ => "odd",
+}
+```
+
+## Exhaustiveness
+
+The arms of a `match` must be *exhaustive*: every value of the scrutinee type must be matched by the pattern of at
+least one arm without a guard. Arms with guards are ignored for this check. In particular:
+
+- an enum is covered if every variant is covered (with its payload patterns covering the payload types),
+- an optional is covered by `none` together with `some(p)` where `p` covers `T`,
+- `bool` is covered by `true` and `false`,
+- integers and `char` are covered if the literals and ranges cover the whole value range of the type; in practice
+  this usually requires `_` or a binding.
+
+A non-exhaustive `match` is a compile error. An arm that cannot match any value not matched by earlier
+guard-less arms is reported as a warning (unreachable arm). The check is the usefulness algorithm on pattern matrices (Maranget,
+*Warnings for pattern matching*, JFP 2007); the error names a value that no arm matches, e.g.
+`` `Shape::Rect(_, _)` not covered ``.
+
+```oof
+match c {
+    'a'..='z' => 1,
+    'A'..='Z' => 2,
+}                         // error: '\0' .. '@' and others not covered
+```
+
+Matching on error sets is described in [Error handling](../errors.md).
