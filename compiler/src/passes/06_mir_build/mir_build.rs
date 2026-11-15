@@ -9,6 +9,8 @@
 //! `hbc/runtime-checks.md`) is present; pass 7 (`hbc`) later erases what it proves unnecessary.
 //!
 //! **Phases** (see [`build`] and `.agent/notes/mir-lowering.md`):
+//! 0. context lifting ([`lift_contexts`], run by the driver before [`build`], HIR → HIR): every `context` block
+//!    becomes a function of its own, started by [`hir::ExprKind::Spawn`];
 //! 1. lowering of all bodies ([`lower`]): HIR → control-flow graph. Scope exits are emitted as unelaborated
 //!    `DestroyGroup { check: None }` statements listing every local of the exited scopes (reverse declaration
 //!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
@@ -31,6 +33,8 @@
 //! remains; instrumentation ordinals are dense per item and kind.
 //!
 //! **Files:**
+//! - `contexts.rs`: context lifting, with the sub-module `contexts/captures.rs` (how a context uses the locals of
+//!   the enclosing body),
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
 //!   descriptions), shared with `hbc` and code generation,
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
@@ -43,6 +47,7 @@
 //! - `pretty.rs`: the textual form of MIR (debugging, snapshot tests, `OOFC_DUMP_MIR`).
 
 mod cfg;
+mod contexts;
 mod elaborate;
 mod lower;
 pub mod pretty;
@@ -59,6 +64,7 @@ use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
+pub use self::contexts::lift as lift_contexts;
 pub use crate::datastructures::instrumentation::InstrInfo;
 pub(crate) use self::cfg::{reachable, successors};
 pub(crate) use self::sites::Sites;

@@ -19,10 +19,12 @@ struct Built {
 
 fn build(src: &str) -> Built {
     let mut diags = Diags::default();
-    let program = load_source(src, &mut diags);
-    let typed = check_program(&program, &mut diags);
+    let mut program = load_source(src, &mut diags);
+    let mut typed = check_program(&program, &mut diags);
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "front end errors: {errors:#?}");
+    let lift_errors = mir_build::lift_contexts(&mut program, &mut typed);
+    assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
     let mir = mir_build::build(&program, &typed);
     Built { program, typed, mir }
 }
@@ -716,4 +718,35 @@ fn destructor_checks_fields_moved_out_elsewhere() {
     assert!(!d.contains("check_receiver_available(_1.1)"), "`self.b` is never moved out:\n{d}");
     let without_moves = build(&format!("{PAIR_WITH_DESTRUCTOR}u8 main() {{ 0 }}"));
     assert!(!without_moves.pretty("drop").contains("check_receiver_available"));
+}
+
+/// Context lifting: how a context uses each local of the enclosing body (`docs/book/src/concurrency.md`, "What a
+/// context may use") decides how it is passed to the lifted function.
+#[test]
+fn context_captures_follow_the_uses() {
+    use mini_oof::datastructures::ir::hir::CaptureMode::{self, *};
+    let b = build(
+        "class S(i32 x, *i32 o)\n\
+         u8 main() {\n n := 1\n r := S(2, new 3)\n mut w := S(4, new 5)\n m := S(6, new 7)\n smu i64 c = 0\n\
+          p := context {\n  i32 a = n + r.x + *r.o\n  w.x = a\n  t := m\n  lock c as mut v { v += 1 }\n  t.x\n }\n\
+          i32 res = Promise::join(p)\n 0\n}",
+    );
+    let modes: Vec<Vec<CaptureMode>> = b.typed.contexts.values().cloned().collect();
+    assert_eq!(modes, vec![vec![Copy, Read, Write, Move, Smu]]);
+    let lifted = b.body("context#1");
+    assert_eq!(lifted.arg_count, 5);
+}
+
+/// Context lifting: links cannot be copied into a context.
+#[test]
+fn context_lifting_rejects_unstructured_uses() {
+    let lift = |src: &str| {
+        let mut diags = Diags::default();
+        let mut program = load_source(src, &mut diags);
+        let mut typed = check_program(&program, &mut diags);
+        assert!(!diags.has_errors(), "{:?}", diags.list);
+        mir_build::lift_contexts(&mut program, &mut typed).into_iter().map(|d| d.msg).collect::<Vec<_>>()
+    };
+    let errs = lift("u8 main() { x := 1\n &i32 l = &x\n p := context { *l }\n i32 r = Promise::join(p)\n 0 }");
+    assert!(errs.iter().any(|e| e.contains("cannot use a copy of the link `l`")), "{errs:?}");
 }

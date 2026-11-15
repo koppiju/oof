@@ -1,0 +1,319 @@
+//! How a `context` block uses the locals of the enclosing body (`docs/book/src/concurrency.md`, "What a context may
+//! use"), decided from the uses in its HIR:
+//!
+//! | uses inside the block | capture |
+//! |---|---|
+//! | only copies of the value (copy type) | [`CaptureMode::Copy`] |
+//! | the value (or a part of it) is moved | [`CaptureMode::Move`] |
+//! | the place is written, or linked mutably | [`CaptureMode::Write`] |
+//! | otherwise (the place is read or linked) | [`CaptureMode::Read`], or [`CaptureMode::Write`] if the value stores mutable links |
+//! | a `smu` variable | [`CaptureMode::Smu`] |
+//!
+//! A use is classified like MIR construction treats it: an operand of a copy type copies, an operand of a move
+//! type moves; the base of a field, index or owner dereference is a place with the access of the whole expression
+//! (a copy out of a field reads the base, a move out of it moves the base); the operand of `&`/`&mut`, assignment
+//! targets and the targets of `lock`/`with`/`for x in &..` are places. A link value used by the block (also the
+//! one dereferenced by `*l` and `l.f`) is a copy of the link, which is only allowed for links to shared-mutable
+//! storage: a copied link would let the context reach storage of the enclosing code that no view protects.
+
+use std::collections::{BTreeMap, HashSet};
+
+use crate::datastructures::ir::hir::{
+    BindingMode, Body, CaptureMode, Coercion, Cond, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatId, PatKind,
+};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::mir_build::TyCx;
+
+/// How an expression is used by its parent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Use {
+    /// evaluated into an operand (copied or moved)
+    Value,
+    /// a place that is read (or linked immutably)
+    Read,
+    /// a place that is written (or linked mutably)
+    Write,
+}
+
+/// A captured local with its mode.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Captured {
+    pub local: LocalId,
+    pub mode: CaptureMode,
+}
+
+/// A use of a local of the enclosing body that a context cannot make, with the reason.
+#[derive(Debug, Clone)]
+pub(crate) struct BadCapture {
+    pub span: Span,
+    pub msg: String,
+    pub note: &'static str,
+}
+
+/// The locals of `body` (declared outside of the context block `root`) that the block uses, in the order of the
+/// locals, with their capture modes.
+pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId) -> Result<Vec<Captured>, BadCapture> {
+    let mut c = Classifier { tcx, body, inner: HashSet::new(), uses: BTreeMap::new() };
+    c.declared_inside(root);
+    c.walk(root, Use::Value);
+    let mut out = Vec::new();
+    for (local, (mut mode, span)) in c.uses {
+        // a shared view does not protect the targets of mutable links stored in the value: the enclosing code could
+        // read such a link (a read, allowed by the view) and write through it while the context reads (hole H1 of
+        // the structured-contexts paper); an exclusive view keeps the enclosing code from reading the value at all
+        if mode == CaptureMode::Read && tcx.stores_mut_links(body.local(local).ty) {
+            mode = CaptureMode::Write;
+        }
+        if mode == CaptureMode::Copy {
+            let ty = body.local(local).ty;
+            if tcx.stores_plain_links(ty) {
+                return Err(BadCapture {
+                    span,
+                    msg: format!("a context cannot use a copy of the link `{}`", body.local(local).name),
+                    note: "a link copied into a context could reach storage of the enclosing code while it changes; \
+                           use the linked variable itself in the context (it is then used by link and protected by \
+                           a view while the context runs), or share the data in `smu` storage",
+                });
+            }
+        }
+        out.push(Captured { local, mode });
+    }
+    Ok(out)
+}
+
+struct Classifier<'a, 'b> {
+    tcx: &'b TyCx<'a>,
+    body: &'b Body,
+    /// the locals declared inside the context block
+    inner: HashSet<LocalId>,
+    /// the strongest use of each captured local so far, with the span of the use that decided it
+    uses: BTreeMap<LocalId, (CaptureMode, Span)>,
+}
+
+impl Classifier<'_, '_> {
+    fn ty(&self, e: ExprId) -> TyId {
+        self.body.expr(e).ty
+    }
+
+    fn kind(&self, ty: TyId) -> &TyKind {
+        self.tcx.kind(ty)
+    }
+
+    /// Collects the locals declared inside `e` (they are the context's own).
+    fn declared_inside(&mut self, e: ExprId) {
+        let kind = &self.body.expr(e).kind;
+        self.inner.extend(kind.declared_locals());
+        let (es, ps) = kind.children();
+        for p in ps {
+            self.declared_in_pattern(p);
+        }
+        for x in es {
+            self.declared_inside(x);
+        }
+    }
+
+    fn declared_in_pattern(&mut self, p: PatId) {
+        let mut kind = self.body.pat(p).kind.clone();
+        self.inner.extend(kind.bound_local());
+        let mut subs = Vec::new();
+        kind.visit_ids_mut(&mut |q| subs.push(*q));
+        for q in subs {
+            self.declared_in_pattern(q);
+        }
+    }
+
+    /// Records a use of the local `l` (if it is captured).
+    fn record(&mut self, l: LocalId, u: Use, span: Span) {
+        if self.inner.contains(&l) {
+            return;
+        }
+        let decl = self.body.local(l);
+        let mode = match u {
+            _ if decl.smu => CaptureMode::Smu,
+            Use::Value if self.tcx.is_copy(decl.ty) => CaptureMode::Copy,
+            Use::Value => CaptureMode::Move,
+            Use::Read => CaptureMode::Read,
+            Use::Write => CaptureMode::Write,
+        };
+        let e = self.uses.entry(l).or_insert((mode, span));
+        if rank(mode) > rank(e.0) {
+            *e = (mode, span);
+        }
+    }
+
+    /// The use of the base of a field, index, owner dereference or unwrap whose result is used as `u`: a value of
+    /// a copy type is copied out of the base (a read), a value of a move type moved out of it.
+    fn base_use(&self, u: Use, result_ty: TyId) -> Use {
+        match u {
+            Use::Value if self.tcx.is_copy(result_ty) => Use::Read,
+            other => other,
+        }
+    }
+
+    /// The use of the place of a pattern test (`match`, `if x = e`): a binding by value of a move type moves out of
+    /// it, otherwise the place is only read.
+    fn scrutinee_use(&self, pats: &[PatId]) -> Use {
+        let moves = |p: &PatId| self.pattern_moves(*p);
+        if pats.iter().any(moves) { Use::Value } else { Use::Read }
+    }
+
+    fn pattern_moves(&self, p: PatId) -> bool {
+        let pat = self.body.pat(p);
+        let mut kind = pat.kind.clone();
+        if let PatKind::Binding { mode: BindingMode::Value, .. } = kind
+            && !self.tcx.is_copy(pat.ty)
+        {
+            return true;
+        }
+        let mut subs = Vec::new();
+        kind.visit_ids_mut(&mut |q| subs.push(*q));
+        subs.into_iter().any(|q| self.pattern_moves(q))
+    }
+
+    fn walk_all(&mut self, es: &[ExprId], u: Use) {
+        for e in es {
+            self.walk(*e, u);
+        }
+    }
+
+    fn walk_cond(&mut self, c: &Cond) {
+        match c {
+            Cond::Expr(e) => self.walk(*e, Use::Value),
+            Cond::Pattern { pat, expr } => {
+                let u = self.scrutinee_use(&[*pat]);
+                self.walk(*expr, u)
+            }
+        }
+    }
+
+    /// Classifies the uses in `e`, which its parent uses as `u`.
+    fn walk(&mut self, e: ExprId, u: Use) {
+        let ex = self.body.expr(e);
+        let (ty, span) = (ex.ty, ex.span);
+        match &ex.kind {
+            ExprKind::Local(l) => self.record(*l, u, span),
+            ExprKind::Deref(inner) => match self.kind(self.ty(*inner)) {
+                TyKind::Owner(_) => self.walk(*inner, self.base_use(u, ty)),
+                // the link (or raw pointer) itself is copied
+                _ => self.walk(*inner, Use::Value),
+            },
+            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.walk(*base, self.base_use(u, ty)),
+            ExprKind::Index { base, index } => {
+                let bu = match self.kind(self.ty(*base)) {
+                    TyKind::Slice { .. } => Use::Value,
+                    _ => self.base_use(u, ty),
+                };
+                self.walk(*base, bu);
+                self.walk(*index, Use::Value)
+            }
+            ExprKind::Link { mutable, place } => self.walk(*place, if *mutable { Use::Write } else { Use::Read }),
+            ExprKind::Assign { place, value, .. } => {
+                self.walk(*place, Use::Write);
+                self.walk(*value, Use::Value)
+            }
+            ExprKind::Slice { base, lo, hi, .. } => {
+                let bu = match (self.kind(self.ty(*base)), self.kind(ty)) {
+                    (TyKind::Slice { .. }, _) => Use::Value,
+                    (_, TyKind::Slice { mutable: true, .. }) => Use::Write,
+                    _ => Use::Read,
+                };
+                self.walk(*base, bu);
+                let bounds: Vec<ExprId> = lo.iter().chain(hi.iter()).copied().collect();
+                self.walk_all(&bounds, Use::Value)
+            }
+            ExprKind::Coerce { kind, expr } => {
+                let inner = match (kind, self.kind(ty)) {
+                    // a place converted into a link to (a part of) it
+                    (Coercion::OwnerToLink | Coercion::OptionalOwnerToLink | Coercion::ToSlice, k) => {
+                        let mutable = matches!(
+                            k,
+                            TyKind::Link { mutable: true, .. } | TyKind::Slice { mutable: true, .. }
+                        ) || matches!(k, TyKind::Optional(t) if matches!(self.kind(*t), TyKind::Link { mutable: true, .. }));
+                        if mutable { Use::Write } else { Use::Read }
+                    }
+                    _ => Use::Value,
+                };
+                self.walk(*expr, inner)
+            }
+            ExprKind::Intrinsic { kind, args } => {
+                let u = match kind {
+                    // the length of a place, the printed values: read in place
+                    Intrinsic::Len | Intrinsic::Print | Intrinsic::Println => Use::Read,
+                    _ => Use::Value,
+                };
+                self.walk_all(args, u)
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let pats: Vec<PatId> = arms.iter().map(|a| a.pat).collect();
+                let su = self.scrutinee_use(&pats);
+                self.walk(*scrutinee, su);
+                for a in arms {
+                    if let Some(g) = a.guard {
+                        self.walk(g, Use::Value);
+                    }
+                    self.walk(a.body, u);
+                }
+            }
+            ExprKind::If { cond, then, else_ } => {
+                self.walk_cond(cond);
+                self.walk(*then, u);
+                if let Some(x) = else_ {
+                    self.walk(*x, u);
+                }
+            }
+            ExprKind::While { cond, body, .. } => {
+                self.walk_cond(cond);
+                self.walk(*body, Use::Value)
+            }
+            ExprKind::For { iter, body, .. } => {
+                match iter {
+                    ForIter::Range { lo, hi, .. } => self.walk_all(&[*lo, *hi], Use::Value),
+                    ForIter::Elements { seq, mutable } => {
+                        let su = match self.kind(self.ty(*seq)) {
+                            TyKind::Slice { .. } => Use::Value,
+                            _ if *mutable => Use::Write,
+                            _ => Use::Read,
+                        };
+                        self.walk(*seq, su)
+                    }
+                    ForIter::Consume { seq } => self.walk(*seq, Use::Value),
+                }
+                self.walk(*body, Use::Value)
+            }
+            ExprKind::With { mutable, place, body, .. } => {
+                self.walk(*place, if *mutable { Use::Write } else { Use::Read });
+                self.walk(*body, u)
+            }
+            ExprKind::Lock { targets, body } => {
+                for t in targets {
+                    self.walk(t.place, if t.mutable { Use::Write } else { Use::Read });
+                }
+                self.walk(*body, u)
+            }
+            // a block passes its use on to its value; everything else evaluates its operands
+            ExprKind::Block(b) => {
+                let (es, _) = ex.kind.children();
+                let tail = b.tail;
+                for x in es {
+                    self.walk(x, if Some(x) == tail { u } else { Use::Value });
+                }
+            }
+            kind => {
+                let (es, _) = kind.children();
+                self.walk_all(&es, Use::Value)
+            }
+        }
+    }
+}
+
+/// The order of capture modes: a stronger use decides the capture (`Smu` is decided by the declaration).
+fn rank(m: CaptureMode) -> u8 {
+    match m {
+        CaptureMode::Copy => 0,
+        CaptureMode::Read => 1,
+        CaptureMode::Write => 2,
+        CaptureMode::Move => 3,
+        CaptureMode::Smu => 4,
+    }
+}

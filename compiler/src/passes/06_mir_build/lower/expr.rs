@@ -18,7 +18,11 @@ impl Builder<'_, '_> {
         match &hir.expr(e).kind {
             ExprKind::Block(b) => self.block_into(dest, b),
             ExprKind::Unsafe(x) => self.expr_into(dest, *x),
-            ExprKind::Context(_) | ExprKind::Spawn { .. } => self.unsupported("`context` blocks"),
+            ExprKind::Context(_) => self.error(
+                "internal error: a `context` block was not lifted before MIR construction".into(),
+                "run `mir_build::lift_contexts` first",
+            ),
+            ExprKind::Spawn { .. } => self.unsupported("starting a context"),
             ExprKind::If { cond, then, else_ } => self.if_into(dest, cond, *then, *else_),
             ExprKind::Loop { body, .. } => self.loop_into(dest, *body),
             ExprKind::While { cond, body, .. } => self.while_into(cond, *body),
