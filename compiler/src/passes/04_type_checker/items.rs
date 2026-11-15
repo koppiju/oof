@@ -237,7 +237,7 @@ impl<'p> Checker<'p> {
             let mut reads = Vec::new();
             self.validate_const(&s.value, &mut reads);
             deps.insert(def, reads);
-            self.b = BodyCx::new(def);
+            self.b = BodyCx::new(def, self.common.unit);
             let value = self.check_coerce(&s.value, ty);
             let body = self.finish_body(value);
             self.statics.insert(def, (ty, body));
@@ -258,7 +258,7 @@ impl<'p> Checker<'p> {
             }
             self.enter_fn(def);
             let sig = self.fns[&def].clone();
-            self.b = BodyCx::new(def);
+            self.b = BodyCx::new(def, sig.ret);
             self.b.errset = sig.errset;
             self.b.push_scope();
             if let (Some(mutable), Some(st)) = (sig.receiver, self_ty) {

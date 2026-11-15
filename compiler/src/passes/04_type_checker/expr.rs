@@ -3,6 +3,7 @@
 
 mod blocks;
 mod calls;
+mod control_flow;
 mod memory;
 mod operators;
 mod overloads;
@@ -131,12 +132,18 @@ impl<'p> Checker<'p> {
             K::Index { base, index } => self.check_index(base, index, ex, span, origin),
             K::Unwrap(inner) => self.check_unwrap(inner, span, origin),
             K::Catch { .. } | K::Forward(_) | K::Oof { .. } => self.unsupported_expr(span, origin, "error handling is"),
-            K::If { .. } | K::While { .. } | K::Loop { .. } | K::For { .. } | K::Return(_) | K::Break { .. } | K::Continue => {
-                self.unsupported_expr(span, origin, "control flow is")
+            K::If { cond, then, else_ } => self.check_if(cond, then, else_.as_deref(), ex, span, origin),
+            K::While { cond, body } => self.check_while(cond, body, span, origin),
+            K::Loop { body } => self.check_loop(body, ex, span, origin),
+            K::For { is_mut, ty, binding, iter, body } => {
+                self.check_for(*is_mut, ty.as_ref(), binding, iter, body, span, origin)
             }
             K::Match { .. } => self.unsupported_expr(span, origin, "`match` is"),
             K::Lock { .. } => self.unsupported_expr(span, origin, "`lock` blocks are"),
             K::Context(_) => self.unsupported_expr(span, origin, "`context` blocks are"),
+            K::Return(value) => self.check_return(value.as_deref(), span, origin),
+            K::Break { value } => self.check_break(value.as_deref(), span, origin),
+            K::Continue => self.check_continue(span, origin),
             K::Lambda { .. } => self.unsupported_expr(span, origin, "lambdas are"),
             K::Typeof(inner) => {
                 let v = self.check_expr(inner, Expect::None);

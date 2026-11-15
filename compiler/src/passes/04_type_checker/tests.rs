@@ -3,6 +3,7 @@
 
 mod blocks;
 mod calls;
+mod control_flow;
 mod enums;
 mod generics;
 mod items;

@@ -7,6 +7,18 @@ use super::*;
 // ------------------------------------------------------------------------------------------------
 
 #[test]
+fn optionals() {
+    let t = ok_main(
+        "?u32 a = none\n?u32 b = some(5)\n?u32 c = 5\nu32 v = b ?? 0\nu32 w = b!!\n?u32 x = a ?? b ?? none\nbool e = a == none\nbool f = a == some(3)",
+    );
+    assert!(has_coercion(&t, Coercion::WrapSome));
+    assert_eq!(local_ty(&t, "x"), "?u32");
+    err_main("u32 a = 1\nb := a ?? 2", "the left operand of `??` must be an optional");
+    err_main("u32 a = 1\nb := a!!", "`!!` can only be applied to an optional");
+    ok("u32 f(?u32 o) { u32 n = o ?? return 0; n }\nu8 main() { 0 }");
+}
+
+#[test]
 fn optional_link_restriction() {
     err(
         &format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x!!; 0 }}", POINT),

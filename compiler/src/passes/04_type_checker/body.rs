@@ -1,4 +1,4 @@
-//! State of the body being checked (locals, scopes) and its finalization into a `hir::Body`.
+//! State of the body being checked (locals, scopes, loops) and its finalization into a `hir::Body`.
 
 use std::collections::HashMap;
 
@@ -18,10 +18,29 @@ pub(super) struct LocalInfo {
     pub lock_alias: bool,
 }
 
+/// An enclosing loop, the target of `break` and `continue`.
+#[derive(Debug)]
+pub(super) struct LoopCx {
+    /// a `loop` (which may be left with a value), not `while`/`for`
+    pub is_loop: bool,
+    /// the type of the `break` operands seen so far
+    pub break_ty: Option<TyId>,
+    /// the type the loop's value must have (from the context)
+    pub coerce_to: Option<TyId>,
+    pub has_break: bool,
+}
+
+impl LoopCx {
+    pub(super) fn new(is_loop: bool, coerce_to: Option<TyId>) -> LoopCx {
+        LoopCx { is_loop, break_ty: None, coerce_to, has_break: false }
+    }
+}
+
 /// The state of the body (function or global initializer) being checked.
 #[derive(Debug, Default)]
 pub(super) struct BodyCx {
     pub owner: Option<DefId>,
+    pub ret: Option<TyId>,
     /// the error set type of the function being checked (`None`: it cannot fail)
     pub errset: Option<TyId>,
     pub locals: Vec<hir::LocalDecl>,
@@ -30,15 +49,18 @@ pub(super) struct BodyCx {
     pub pats: Vec<hir::Pat>,
     pub params: Vec<LocalId>,
     pub scopes: Vec<HashMap<String, LocalId>>,
+    pub loops: Vec<LoopCx>,
     pub unsafe_depth: u32,
     pub this_local: Option<LocalId>,
+    /// nesting depth of `context` blocks
+    pub context_depth: u32,
     /// set while checking the place of a `lock` target: `smu` variables may be named
     pub allow_smu: bool,
 }
 
 impl BodyCx {
-    pub(super) fn new(owner: DefId) -> BodyCx {
-        BodyCx { owner: Some(owner), ..Default::default() }
+    pub(super) fn new(owner: DefId, ret: TyId) -> BodyCx {
+        BodyCx { owner: Some(owner), ret: Some(ret), ..Default::default() }
     }
 
     pub(super) fn push_scope(&mut self) {
