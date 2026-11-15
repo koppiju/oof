@@ -1,0 +1,405 @@
+//! Generic parameters (`docs/book/src/types/generics.md`): the type parameters of items and the parameters in scope,
+//! type arguments of generic types, type argument inference at calls, and trait bounds.
+//!
+//! Generic items are checked once, with their type parameters as opaque `TyKind::Param` types: a value of a
+//! parameter type can only be used through the functions of the parameter's bounds (and copied if it is bounded by
+//! `Copy`). Bounds are checked again wherever type arguments are given or inferred, so that every instance that
+//! monomorphization creates satisfies them.
+//!
+//! **Inference** of the type arguments of a call matches the parameter types of the callee against the types of the
+//! arguments, left to right; arguments whose parameter type is fully known by then are checked against it (so that
+//! literals take the parameter type), the others are checked without expectation and matched. Type arguments that
+//! the arguments do not determine are taken from the expected type of the call. A type argument that remains unknown
+//! is an error: it must be given explicitly (`f::[T](..)`).
+
+use super::Checker;
+use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::generics::{GenericParam, Generics};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::Binding;
+use crate::utils::diag::Diag;
+
+/// A bound that a type must satisfy, recorded while signatures are lowered and checked once all impls and the
+/// copy-ness of all types are known.
+#[derive(Debug, Clone)]
+pub(super) struct Obligation {
+    module: ModuleId,
+    span: Span,
+    ty: TyId,
+    trait_: DefId,
+    /// the type parameters in scope where the type was written
+    env: Generics,
+    /// the item whose parameter carries the bound, for the diagnostic
+    required_by: DefId,
+}
+
+impl<'p> Checker<'p> {
+    // --------------------------------------------------------------------------------------------
+    // declarations
+    // --------------------------------------------------------------------------------------------
+
+    /// The generics of an item declaring `params`, after the `inherited` ones. Bounds must name traits; parameter
+    /// names must be unique.
+    pub(super) fn lower_generics(&mut self, inherited: &Generics, params: &[ast::GenericParam]) -> Generics {
+        let mut out = inherited.clone();
+        out.inherited = inherited.len();
+        for p in params {
+            if out.params.iter().any(|q| q.name == p.name.name) {
+                self.error(p.name.span, format!("the type parameter `{}` is declared more than once", p.name.name));
+            }
+            let bounds = p.bounds.iter().filter_map(|b| self.lower_bound(b)).collect();
+            out.params.push(GenericParam { name: p.name.name.clone(), bounds });
+        }
+        out
+    }
+
+    /// The trait named by a bound.
+    fn lower_bound(&mut self, path: &ast::Path) -> Option<DefId> {
+        match self.program.resolve_path(self.module, path) {
+            Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Trait => Some(d),
+            Some(_) => {
+                self.error(path.span, format!("`{}` is not a trait", super::path_str(path)));
+                None
+            }
+            None => {
+                self.error(path.span, format!("cannot find trait `{}` in this scope", super::path_str(path)));
+                None
+            }
+        }
+    }
+
+    /// The type parameters of `def` (empty for non-generic items).
+    pub(super) fn generics_of(&self, def: DefId) -> Generics {
+        self.item_generics.get(&def).cloned().unwrap_or_default()
+    }
+
+    /// The type of the parameter `index` of the generics in scope.
+    pub(super) fn param_ty(&mut self, index: usize) -> TyId {
+        let name = self.generics.params[index].name.clone();
+        self.types.intern(TyKind::Param { index: index as u32, name })
+    }
+
+    /// The types `Param 0 .. Param n` of the generics `g` (the identity substitution).
+    pub(super) fn identity_args(&mut self, g: &Generics) -> Vec<TyId> {
+        g.params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| self.types.intern(TyKind::Param { index: i as u32, name: p.name.clone() }))
+            .collect()
+    }
+
+    /// The type parameter named `name` in scope.
+    pub(super) fn lookup_param(&mut self, name: &str) -> Option<TyId> {
+        let index = self.generics.params.iter().position(|p| p.name == name)?;
+        Some(self.param_ty(index))
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // generic types
+    // --------------------------------------------------------------------------------------------
+
+    /// The type arguments `[A, B]` of the struct or enum `def` written in a type (`Pair[u32, bool]`): one per type
+    /// parameter, satisfying the bounds.
+    pub(super) fn lower_type_args(&mut self, def: DefId, args: &[ast::Type], span: Span) -> Vec<TyId> {
+        let g = self.generics_of(def);
+        let tys: Vec<TyId> = args.iter().map(|a| self.lower_ty(a)).collect();
+        let name = self.program.def(def).name.clone();
+        if g.is_empty() && !tys.is_empty() {
+            self.error(span, format!("`{}` does not take type arguments", name));
+            return vec![];
+        }
+        if tys.len() != g.len() {
+            let params: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
+            self.error_note(
+                span,
+                format!("`{}` takes {} but {} given", name, super::plural(g.len(), "type argument"), tys.len()),
+                format!("write `{}[{}]`", name, params.join(", ")),
+            );
+            return vec![self.common.error; g.len()];
+        }
+        self.require_bounds(def, &g, &tys, span);
+        tys
+    }
+
+    /// The types of the fields of a value of type `ty` (a struct, possibly generic), with the type arguments
+    /// substituted.
+    pub(super) fn struct_field_tys(&mut self, def: DefId, args: &[TyId]) -> Vec<TyId> {
+        let tys: Vec<TyId> = self.structs.get(&def).map(|s| s.fields.iter().map(|f| f.ty).collect()).unwrap_or_default();
+        tys.into_iter().map(|t| self.types.subst(t, args)).collect()
+    }
+
+    /// The type arguments of a struct or enum type (empty for other types).
+    pub(super) fn type_args_of(&mut self, ty: TyId) -> Vec<TyId> {
+        match self.kind_of(ty) {
+            TyKind::Struct { args, .. } | TyKind::Enum { args, .. } => args,
+            _ => vec![],
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // inference
+    // --------------------------------------------------------------------------------------------
+
+    /// Matches `pattern` (a type of a callee's signature, whose type parameters are the unknowns `subst`) against
+    /// the type `actual` of an argument (or the expected type of the result), binding the unknowns it determines.
+    /// Mismatches are ignored here: they are reported when the arguments are converted to the parameter types.
+    /// Implicit conversions are looked through (an owner passed for a link, an array for a slice, a value for an
+    /// optional), and `never` (from `none` or an empty list) determines nothing.
+    pub(super) fn match_ty(&mut self, pattern: TyId, actual: TyId, subst: &mut [Option<TyId>]) {
+        let actual = self.resolve(actual);
+        let (pk, ak) = (self.types.kind(pattern).clone(), self.types.kind(actual).clone());
+        if matches!(ak, TyKind::Never | TyKind::Error) {
+            return;
+        }
+        match (pk, ak) {
+            (TyKind::Param { index, .. }, _) => {
+                if let Some(slot) = subst.get_mut(index as usize)
+                    && slot.is_none()
+                    && !self.contains_never(actual)
+                {
+                    *slot = Some(actual);
+                }
+            }
+            (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
+            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })
+                if d1 == d2 =>
+            {
+                for (p, a) in a1.iter().zip(&a2) {
+                    self.match_ty(*p, *a, subst);
+                }
+            }
+            (TyKind::Optional(p), TyKind::Optional(a))
+            | (TyKind::Owner(p), TyKind::Owner(a))
+            | (TyKind::Buffer(p), TyKind::Buffer(a))
+            | (TyKind::Promise(p), TyKind::Promise(a))
+            | (TyKind::Array { elem: p, .. }, TyKind::Array { elem: a, .. })
+            | (TyKind::Link { target: p, .. }, TyKind::Link { target: a, .. } | TyKind::Owner(a))
+            | (TyKind::Slice { elem: p, .. }, TyKind::Slice { elem: a, .. } | TyKind::Array { elem: a, .. })
+            | (TyKind::Slice { elem: p, .. }, TyKind::Buffer(a))
+            | (TyKind::Raw { target: p, .. }, TyKind::Raw { target: a, .. }) => self.match_ty(p, a, subst),
+            (TyKind::Fn(f), TyKind::Fn(g)) if f.params.len() == g.params.len() => {
+                for (p, a) in f.params.iter().zip(&g.params) {
+                    self.match_ty(*p, *a, subst);
+                }
+                self.match_ty(f.ret, g.ret, subst);
+            }
+            // a link to an array or growable array converts to a slice link
+            (TyKind::Slice { elem: p, .. }, TyKind::Link { target, .. }) => match self.kind_of(target) {
+                TyKind::Array { elem: a, .. } | TyKind::Buffer(a) => self.match_ty(p, a, subst),
+                _ => {}
+            },
+            // the success value of a fallible call
+            (TyKind::Fallible { value: p, .. }, _) => self.match_ty(p, actual, subst),
+            // `T` → `?T`
+            (TyKind::Optional(p), _) => self.match_ty(p, actual, subst),
+            _ => {}
+        }
+    }
+
+    /// `ty` with the known type arguments `subst` substituted; `None` if it contains a parameter that is still
+    /// unknown.
+    pub(super) fn subst_known(&mut self, ty: TyId, subst: &[Option<TyId>]) -> Option<TyId> {
+        let mut unknown = false;
+        self.types.visit_ty(ty, &mut |k| {
+            if let TyKind::Param { index, .. } = k {
+                unknown |= subst.get(*index as usize).is_none_or(|s| s.is_none());
+            }
+        });
+        if unknown {
+            return None;
+        }
+        // parameters that do not occur in `ty` may still be unknown
+        let error = self.common.error;
+        let args: Vec<TyId> = subst.iter().map(|s| s.unwrap_or(error)).collect();
+        Some(self.types.subst(ty, &args))
+    }
+
+    /// The inferred type arguments of a call of `def`: reports those that remain unknown (they become the error
+    /// type).
+    pub(super) fn finish_inference(&mut self, def: DefId, subst: Vec<Option<TyId>>, span: Span) -> Vec<TyId> {
+        let g = self.generics_of(def);
+        let unknown: Vec<&str> =
+            subst.iter().zip(&g.params).filter(|(s, _)| s.is_none()).map(|(_, p)| p.name.as_str()).collect();
+        if !unknown.is_empty() {
+            let name = match self.fn_items.get(&def).and_then(|i| i.self_def) {
+                Some(sd) => format!("{}::{}", self.program.def(sd).name, self.program.def(def).name),
+                None => self.program.def(def).name.clone(),
+            };
+            let all: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
+            self.error_note(
+                span,
+                format!("cannot infer the type argument{} `{}` of `{}`", if unknown.len() == 1 { "" } else { "s" },
+                    unknown.join("`, `"), name),
+                format!("give the type arguments explicitly: `{}::[{}]`", name, all.join(", ")),
+            );
+        }
+        let error = self.common.error;
+        subst.into_iter().map(|s| s.unwrap_or(error)).collect()
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // bounds
+    // --------------------------------------------------------------------------------------------
+
+    /// Requires that the type arguments `args` of `def` (with generics `g`) satisfy the bounds of its parameters.
+    /// While signatures are lowered, the check is deferred until all impls and types are known.
+    pub(super) fn require_bounds(&mut self, def: DefId, g: &Generics, args: &[TyId], span: Span) {
+        for (p, ty) in g.params.iter().zip(args) {
+            for tr in p.bounds.clone() {
+                let ob = Obligation {
+                    module: self.module,
+                    span,
+                    ty: *ty,
+                    trait_: tr,
+                    env: self.generics.clone(),
+                    required_by: def,
+                };
+                if self.defer_obligations {
+                    self.obligations.push(ob);
+                } else {
+                    self.check_obligation(&ob);
+                }
+            }
+        }
+    }
+
+    /// Checks the bounds recorded while lowering signatures.
+    pub(super) fn check_deferred_obligations(&mut self) {
+        self.defer_obligations = false;
+        for ob in std::mem::take(&mut self.obligations) {
+            let (module, env) = (self.module, std::mem::replace(&mut self.generics, ob.env.clone()));
+            self.module = ob.module;
+            self.check_obligation(&ob);
+            self.module = module;
+            self.generics = env;
+        }
+    }
+
+    fn check_obligation(&mut self, ob: &Obligation) {
+        if self.implements(ob.ty, ob.trait_) {
+            return;
+        }
+        let ts = self.ty_str(ob.ty);
+        let tr = self.program.def(ob.trait_).name.clone();
+        let by = self.program.def(ob.required_by).name.clone();
+        let is_copy = Some(ob.trait_) == self.lang.copy;
+        let by_struct = is_copy && self.is_struct_def(ob.required_by);
+        let required = if by_struct {
+            format!("the type arguments of the struct `{}` must be copy types (a struct is always a copy type)", by)
+        } else {
+            format!("required by a bound of `{}`", by)
+        };
+        let note = match self.kind_of(ob.ty) {
+            TyKind::Param { name, .. } => format!("add the bound to the type parameter: `{}: {}`", name, tr),
+            _ if by_struct => format!("declare `{}` as `class` to allow type arguments that are not copy types", by),
+            _ if is_copy => "`Copy` cannot be implemented: the copy types are the primitive types, links, structs, \
+                and arrays, optionals and enums of copy types"
+                .to_string(),
+            _ => format!("implement it: `impl {} for {} {{ .. }}`", tr, ts),
+        };
+        let d = Diag::error(ob.module, ob.span, format!("the trait bound `{}: {}` is not satisfied", ts, tr))
+            .note(required)
+            .note(note);
+        self.diags.push(d);
+    }
+
+    /// Whether `ty` implements the trait `tr`: through a bound (type parameters), intrinsically
+    /// (`docs/book/src/items/traits.md#intrinsic-traits`; primitive types implement `Eq` and `Ord` where the
+    /// operators are built in), or by an `impl` (whose own bounds must hold for the matched type arguments).
+    ///
+    /// Recursive types (`@impl(Clone) class Tree { ?*Tree left }`) are handled coinductively: a goal that is already
+    /// being proven is assumed to hold.
+    pub(super) fn implements(&mut self, ty: TyId, tr: DefId) -> bool {
+        let ty = self.resolve(ty);
+        if self.implements_goals.contains(&(ty, tr)) {
+            return true;
+        }
+        self.implements_goals.push((ty, tr));
+        let holds = self.implements_uncached(ty, tr);
+        self.implements_goals.pop();
+        holds
+    }
+
+    fn implements_uncached(&mut self, ty: TyId, tr: DefId) -> bool {
+        let lang = self.lang;
+        match self.kind_of(ty) {
+            TyKind::Error | TyKind::Never => return true,
+            TyKind::Param { index, .. } => {
+                let bounds = self.generics.params.get(index as usize).map(|p| p.bounds.clone()).unwrap_or_default();
+                // every copy type is a clone type
+                let implied = Some(tr) == lang.clone && lang.copy.is_some_and(|c| bounds.contains(&c));
+                return bounds.contains(&tr) || implied;
+            }
+            TyKind::IntVar(_) | TyKind::FloatVar(_) if !self.is_lang_trait(tr) => {
+                let t = self.resolve_default(ty);
+                return self.implements(t, tr);
+            }
+            _ => {}
+        }
+        if Some(tr) == lang.copy {
+            return self.is_copy(ty);
+        }
+        if Some(tr) == lang.clone && self.is_intrinsic_clone(ty) {
+            return true;
+        }
+        if (Some(tr) == lang.eq && self.supports_eq(ty)) || (Some(tr) == lang.ord && self.supports_ord(ty)) {
+            return true;
+        }
+        self.find_impl(ty, tr).is_some()
+    }
+
+    /// Whether `tr` is one of the traits the language implements for primitive types.
+    fn is_lang_trait(&self, tr: DefId) -> bool {
+        let l = self.lang;
+        [l.copy, l.clone, l.eq, l.ord].contains(&Some(tr))
+    }
+
+    /// The impl of `tr` whose self type matches `ty` and whose bounds hold, with the impl's type arguments.
+    pub(super) fn find_impl(&mut self, ty: TyId, tr: DefId) -> Option<(usize, Vec<TyId>)> {
+        for i in 0..self.trait_impls.len() {
+            if self.trait_impls[i].trait_ != tr {
+                continue;
+            }
+            let (pattern, g) = (self.trait_impls[i].self_ty, self.trait_impls[i].generics.clone());
+            let mut subst = vec![None; g.len()];
+            self.match_ty(pattern, ty, &mut subst);
+            let Some(inst) = self.subst_known(pattern, &subst) else { continue };
+            if self.eq_infer(inst, ty, false).is_none() {
+                continue;
+            }
+            let error = self.common.error;
+            let args: Vec<TyId> = subst.into_iter().map(|s| s.unwrap_or(error)).collect();
+            let bounds_hold =
+                g.params.iter().zip(&args).all(|(p, a)| p.bounds.clone().into_iter().all(|b| self.implements(*a, b)));
+            if bounds_hold {
+                return Some((i, args));
+            }
+        }
+        None
+    }
+
+    /// Whether `ty` implements `Clone` without an impl (`docs/book/src/items/traits.md#clone`): copy types, owners
+    /// and growable arrays of clone types, arrays of clone types, optionals of copy types and of owners of clone types
+    /// (an inline payload cannot be linked, so other optionals cannot be cloned), and classes declared `@impl(Clone)`
+    /// whose fields are clone types.
+    pub(super) fn is_intrinsic_clone(&mut self, ty: TyId) -> bool {
+        if self.is_copy(ty) {
+            return true;
+        }
+        let Some(clone) = self.lang.clone else { return false };
+        match self.kind_of(ty) {
+            TyKind::Owner(t) | TyKind::Buffer(t) | TyKind::Array { elem: t, .. } => self.implements(t, clone),
+            TyKind::Optional(t) => match self.kind_of(t) {
+                TyKind::Owner(target) => self.implements(target, clone),
+                _ => false,
+            },
+            TyKind::Struct { def, args } if self.derived_clone.contains(&def) => {
+                let fields = self.struct_field_tys(def, &args);
+                fields.into_iter().all(|f| self.implements(f, clone))
+            }
+            _ => false,
+        }
+    }
+}

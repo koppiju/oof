@@ -1,0 +1,361 @@
+//! The type checker (pass 4): computes the signatures of all items and type-checks function bodies and global
+//! initializers, producing typed HIR.
+//!
+//! **Input:** the loaded and name-resolved [`Program`] (module ASTs, definitions, `node_defs`, bindings).
+//!
+//! **Output:** [`Typed`]: the type interner, the signatures of structs, enums, functions and globals, and one
+//! `hir::Body` per function and global initializer. Errors are reported to `Diags`; the output is complete even
+//! then (failed expressions become `ExprKind::Error` nodes of the error type, which suppresses follow-up errors).
+//!
+//! **Phases** (see [`check_program`]), each over all items before the next one starts:
+//! 1. item collection: structs, enums, functions (including `impl` and `extern` members), globals and
+//!    the type parameters of generic items (with the implicit `Copy` bounds of struct parameters) and the `@impl`
+//!    requests; then the self types of all impls,
+//! 2. signatures: struct fields, enum variants (payloads and discriminants), function signatures and overload sets,
+//!    global types, then the enum and struct rules that need all signatures (self-containment, copy-ness of sum
+//!    types, the struct rules), then the trait bounds
+//!    of the types written in signatures,
+//! 3. global initializers: type-checked, validated as constant expressions, cyclic initialization reported,
+//! 4. function bodies, then the signature of `main`.
+//!
+//! **Files:**
+//! - `items.rs`: item collection, checking the bodies of all items, `main`,
+//! - `signatures.rs`: signatures of structs, enums, functions and globals; enum and struct rules,
+//! - `structs.rs`: structs versus classes: copy fields, implicit `Copy` bounds, `@impl(...)` requests,
+//! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
+//! - `types.rs`: lowering of AST types, type display, type predicates (copy, numeric, ...),
+//! - `generics.rs`: type parameters, type arguments, type argument inference, trait bounds,
+//! - `infer.rs`: inference variables for untyped literals,
+//! - `coerce.rs`: implicit conversions (`docs/book/src/types/conversions.md`) and their ranking,
+//! - `place.rs`: places and their mutability,
+//! - `body.rs`: per-body state (locals, scopes), HIR node construction, finalization into `hir::Body`,
+//! - `expr.rs`: the expression dispatcher, literals, names and array literals, with the sub-modules in `expr/`:
+//!   `blocks`.
+//!
+//! Generic items are checked once, with their type parameters as opaque types (`generics.rs`).
+//! Monomorphization (pass 5) instantiates them.
+//!
+//! Features outside of the current scope (lambdas, `extend`, ...) are rejected with a "not supported yet"
+//! diagnostic.
+
+mod body;
+mod coerce;
+mod consts;
+mod expr;
+mod generics;
+mod infer;
+mod items;
+mod place;
+mod signatures;
+mod structs;
+mod types;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use self::body::BodyCx;
+use self::generics::Obligation;
+use self::infer::InferTable;
+use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::ir::ast;
+use crate::datastructures::ir::hir;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
+use crate::datastructures::types::sigs::{EnumSig, ErrorIds, FnSig, StructSig, Typed};
+use crate::datastructures::types::ty::{Common, TyId, Types};
+use crate::passes::resolver::{Binding, Program};
+use crate::utils::diag::{Diag, Diags};
+
+/// Type-checks a loaded program. Errors are reported to `diags`; the result is complete (with error types and
+/// `ExprKind::Error` nodes where checking failed) even if errors were reported.
+pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
+    let mut cx = Checker::new(program, diags);
+    cx.collect_items();
+    cx.collect_impls();
+    cx.struct_sigs();
+    cx.enum_sigs();
+    cx.fn_sigs();
+    cx.static_types();
+    cx.enum_rules();
+    cx.struct_rules();
+    cx.check_deferred_obligations();
+    cx.check_statics();
+    cx.check_fn_bodies();
+    cx.check_main();
+    cx.finish()
+}
+
+/// A collected function item with the context it is declared in.
+pub(super) struct FnInfo<'p> {
+    module: ModuleId,
+    item: &'p ast::Item,
+    f: &'p ast::FnItem,
+    /// the struct/enum of the enclosing inherent impl
+    self_def: Option<DefId>,
+    self_ty: Option<TyId>,
+    is_extern: bool,
+    /// the static mode declared on the enclosing `impl` block (`@static impl`)
+    impl_static: StaticMode,
+    /// a member of this trait declaration
+    trait_decl: Option<DefId>,
+    /// a member of an impl of this trait
+    trait_impl: Option<DefId>,
+}
+
+/// A collected `impl` block; its self type is lowered once all items are collected (`collect_impls`).
+pub(super) struct ImplInfo<'p> {
+    module: ModuleId,
+    item: &'p ast::Item,
+    imp: &'p ast::ImplItem,
+    def: DefId,
+}
+
+/// A collected item of kind `T` (`ast::StructItem`, ...) with the module that declares it.
+type ItemOf<'p, T> = (ModuleId, &'p ast::Item, &'p T);
+
+pub(super) struct Checker<'p> {
+    program: &'p Program,
+    diags: &'p mut Diags,
+    types: Types,
+    common: Common,
+    infer: InferTable,
+
+    structs: HashMap<DefId, StructSig>,
+    enums: HashMap<DefId, EnumSig>,
+    fns: HashMap<DefId, FnSig>,
+    errors: ErrorIds,
+    static_tys: HashMap<DefId, TyId>,
+    statics: HashMap<DefId, (TyId, hir::Body)>,
+    /// folded values of constant globals (see [`Typed::static_consts`])
+    static_consts: HashMap<DefId, i128>,
+    bodies: HashMap<DefId, hir::Body>,
+
+    struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
+    enum_items: BTreeMap<DefId, ItemOf<'p, ast::EnumItem>>,
+    fn_items: BTreeMap<DefId, FnInfo<'p>>,
+    static_items: BTreeMap<DefId, ItemOf<'p, ast::StaticItem>>,
+    impl_items: Vec<ImplInfo<'p>>,
+    traits: HashMap<DefId, TraitSig>,
+    /// the `impl Trait for T` blocks
+    trait_impls: Vec<TraitImpl>,
+    /// the static mode declared for each module (`@!static`)
+    module_static: HashMap<ModuleId, StaticMode>,
+    /// the classes declared `@impl(Clone)`
+    derived_clone: HashSet<DefId>,
+    lang: LangItems,
+    /// the type parameters of every generic item
+    item_generics: HashMap<DefId, Generics>,
+    /// bounds recorded while signatures are lowered (checked by `check_deferred_obligations`)
+    obligations: Vec<Obligation>,
+    defer_obligations: bool,
+    /// the `(type, trait)` goals of `implements` being proven (for recursive types)
+    implements_goals: Vec<(TyId, DefId)>,
+    /// values of integer constants (statics, discriminants) computed by `const_int`
+    const_cache: HashMap<DefId, Option<i128>>,
+    /// globals whose constant value is being computed (to detect cycles)
+    const_evaluating: HashSet<DefId>,
+
+    /// the module whose code is being checked (for name lookup and diagnostics)
+    module: ModuleId,
+    /// `Self` in the code being checked
+    self_ty: Option<TyId>,
+    self_def: Option<DefId>,
+    /// the type parameters in scope in the code being checked
+    generics: Generics,
+    /// state of the body being checked
+    b: BodyCx,
+}
+
+impl<'p> Checker<'p> {
+    fn new(program: &'p Program, diags: &'p mut Diags) -> Checker<'p> {
+        let (types, common) = Types::new();
+        Checker {
+            program,
+            diags,
+            types,
+            common,
+            infer: InferTable::default(),
+            structs: HashMap::new(),
+            enums: HashMap::new(),
+            fns: HashMap::new(),
+            errors: ErrorIds::default(),
+            static_tys: HashMap::new(),
+            statics: HashMap::new(),
+            static_consts: HashMap::new(),
+            bodies: HashMap::new(),
+            struct_items: BTreeMap::new(),
+            enum_items: BTreeMap::new(),
+            fn_items: BTreeMap::new(),
+            static_items: BTreeMap::new(),
+            impl_items: Vec::new(),
+            traits: HashMap::new(),
+            module_static: HashMap::new(),
+            trait_impls: Vec::new(),
+            derived_clone: HashSet::new(),
+            lang: LangItems::default(),
+            item_generics: HashMap::new(),
+            obligations: Vec::new(),
+            defer_obligations: true,
+            implements_goals: Vec::new(),
+            const_cache: HashMap::new(),
+            const_evaluating: HashSet::new(),
+            module: program.root,
+            self_ty: None,
+            self_def: None,
+            generics: Generics::default(),
+            b: BodyCx::default(),
+        }
+    }
+
+    /// The output: the signatures and bodies of generic functions and of trait members go to the generic items.
+    fn finish(mut self) -> Typed {
+        let main = self.find_main();
+        let mut generic = GenericItems {
+            traits: self.traits,
+            impls: self.trait_impls,
+            derived_clone: self.derived_clone,
+            lang: self.lang,
+            ..Default::default()
+        };
+        let generic_fns: Vec<DefId> = self
+            .fn_items
+            .iter()
+            .filter(|(d, info)| info.trait_decl.is_some() || self.item_generics.contains_key(*d))
+            .map(|(d, _)| *d)
+            .collect();
+        for f in generic_fns {
+            if let Some(sig) = self.fns.remove(&f) {
+                generic.fns.insert(f, sig);
+            }
+            if let Some(body) = self.bodies.remove(&f) {
+                generic.bodies.insert(f, body);
+            }
+        }
+        generic.generics = self.item_generics;
+        Typed {
+            types: self.types,
+            common: self.common,
+            structs: self.structs,
+            enums: self.enums,
+            fns: self.fns,
+            errors: self.errors,
+            smu_statics: self
+                .static_items
+                .iter()
+                .filter(|(_, (_, _, s))| s.modifier == ast::DeclModifier::Smu)
+                .map(|(d, _)| *d)
+                .collect(),
+            statics: self.statics,
+            contexts: HashMap::new(),
+            static_consts: self.static_consts,
+            bodies: self.bodies,
+            main,
+            generic,
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // diagnostics
+    // --------------------------------------------------------------------------------------------
+
+    pub(super) fn error(&mut self, span: Span, msg: impl Into<String>) {
+        let d = Diag::error(self.module, span, msg);
+        self.diags.push(d);
+    }
+
+    pub(super) fn error_note(&mut self, span: Span, msg: impl Into<String>, note: impl Into<String>) {
+        let d = Diag::error(self.module, span, msg).note(note);
+        self.diags.push(d);
+    }
+
+    /// Reports `what` (e.g. "traits are") as not supported yet.
+    pub(super) fn unsupported(&mut self, span: Span, what: &str) {
+        self.error(span, format!("{} not supported yet", what));
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // context
+    // --------------------------------------------------------------------------------------------
+
+    /// Starts checking code of `module` outside of any `impl` or generic item.
+    fn enter_module(&mut self, module: ModuleId) {
+        self.module = module;
+        self.self_ty = None;
+        self.self_def = None;
+        self.generics = Generics::default();
+    }
+
+    /// Starts checking the signature or body of the function `def` (its module, `Self` and type parameters).
+    fn enter_fn(&mut self, def: DefId) {
+        let info = &self.fn_items[&def];
+        let (module, self_def, self_ty) = (info.module, info.self_def, info.self_ty);
+        self.enter_module(module);
+        self.self_ty = self_ty;
+        self.self_def = self_def;
+        self.generics = self.generics_of(def);
+    }
+
+    /// Starts checking the declaration of the struct, enum or impl `def` of `module` (its type parameters).
+    fn enter_generic_item(&mut self, module: ModuleId, def: DefId) {
+        self.enter_module(module);
+        self.generics = self.generics_of(def);
+    }
+
+    fn has_attr(attrs: &[ast::Attribute], name: &str) -> bool {
+        attrs.iter().any(|a| a.name.name == name)
+    }
+
+    /// The static mode declared by the `@static` attributes among `attrs` (book: `hbc/static-mode.md`): `@static`
+    /// or `@static(bounds)`. Reports arguments other than `bounds`.
+    fn static_mode(&mut self, attrs: &[ast::Attribute]) -> StaticMode {
+        let mut mode = StaticMode::Off;
+        for a in attrs.iter().filter(|a| a.name.name == "static") {
+            mode = mode.max(StaticMode::Checks);
+            for arg in &a.args {
+                match &arg.kind {
+                    ast::ExprKind::Path { path, type_args }
+                        if type_args.is_empty() && path.segments.len() == 1 && path.segments[0].name == "bounds" =>
+                    {
+                        mode = StaticMode::ChecksAndBounds
+                    }
+                    _ => self.error(arg.span, "the only argument of `@static` is `bounds` (`@static(bounds)`)"),
+                }
+            }
+        }
+        mode
+    }
+
+    fn def_of(&self, module: ModuleId, node: ast::NodeId) -> Option<DefId> {
+        self.program.node_defs.get(&(module, node)).copied()
+    }
+
+    /// Resolves a path in the current module, handling `Self::x` inside impls.
+    pub(super) fn lookup_path(&mut self, path: &ast::Path) -> Option<Binding> {
+        if path.segments[0].name == "Self" {
+            let sd = self.self_def?;
+            if path.segments.len() != 2 {
+                return None;
+            }
+            let name = &path.segments[1].name;
+            if let Some(c) = self.program.children(sd).iter().copied().find(|c| self.program.def(*c).name == *name) {
+                return Some(Binding::Def(c));
+            }
+            let fns = self.program.assoc_fns(sd, name);
+            return if fns.is_empty() { None } else { Some(Binding::Fns(fns)) };
+        }
+        self.program.resolve_path(self.module, path)
+    }
+}
+
+/// `a::b::c`
+pub(super) fn path_str(path: &ast::Path) -> String {
+    path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
+}
+
+/// `1 thing`, `2 things`.
+pub(super) fn plural(n: usize, word: &str) -> String {
+    format!("{} {}{}", n, word, if n == 1 { "" } else { "s" })
+}

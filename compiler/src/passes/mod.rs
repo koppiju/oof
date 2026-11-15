@@ -9,4 +9,7 @@ pub mod parser;
 #[path = "03_resolver/resolver.rs"]
 pub mod resolver;
 
+#[path = "04_type_checker/type_checker.rs"]
+pub mod type_checker;
+
 pub mod legacy;

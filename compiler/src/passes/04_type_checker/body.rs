@@ -1,0 +1,270 @@
+//! State of the body being checked (locals, scopes) and its finalization into a `hir::Body`.
+
+use std::collections::HashMap;
+
+use super::Checker;
+use crate::datastructures::ir::ast::NodeId;
+use crate::datastructures::ir::hir::{self, ExprId, LocalId};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+
+/// Facts about a local that only the type checker needs.
+#[derive(Debug, Default)]
+pub(super) struct LocalInfo {
+    /// declared without initializer (an immutable variable may then be assigned once)
+    pub declared_uninit: bool,
+    /// a `lock` binding: its uses denote the locked place (`*v`), see D42
+    pub lock_alias: bool,
+}
+
+/// The state of the body (function or global initializer) being checked.
+#[derive(Debug, Default)]
+pub(super) struct BodyCx {
+    pub owner: Option<DefId>,
+    /// the error set type of the function being checked (`None`: it cannot fail)
+    pub errset: Option<TyId>,
+    pub locals: Vec<hir::LocalDecl>,
+    pub local_info: Vec<LocalInfo>,
+    pub exprs: Vec<hir::Expr>,
+    pub pats: Vec<hir::Pat>,
+    pub params: Vec<LocalId>,
+    pub scopes: Vec<HashMap<String, LocalId>>,
+    pub unsafe_depth: u32,
+    pub this_local: Option<LocalId>,
+    /// set while checking the place of a `lock` target: `smu` variables may be named
+    pub allow_smu: bool,
+}
+
+impl BodyCx {
+    pub(super) fn new(owner: DefId) -> BodyCx {
+        BodyCx { owner: Some(owner), ..Default::default() }
+    }
+
+    pub(super) fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    pub(super) fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    /// Adds a local (not yet in scope, see `declare`).
+    pub(super) fn add_local(
+        &mut self,
+        name: &str,
+        ty: TyId,
+        mutable: bool,
+        kind: hir::LocalKind,
+        span: Span,
+    ) -> LocalId {
+        let id = LocalId(self.locals.len() as u32);
+        self.locals.push(hir::LocalDecl { name: name.to_string(), ty, mutable, kind, smu: false, span });
+        self.local_info.push(LocalInfo::default());
+        id
+    }
+
+    /// Binds `name` in the innermost scope (no checks).
+    pub(super) fn declare(&mut self, name: &str, local: LocalId) {
+        if let Some(s) = self.scopes.last_mut() {
+            s.insert(name.to_string(), local);
+        }
+    }
+
+    pub(super) fn local(&self, l: LocalId) -> &hir::LocalDecl {
+        &self.locals[l.0 as usize]
+    }
+
+    pub(super) fn local_mut(&mut self, l: LocalId) -> &mut hir::LocalDecl {
+        &mut self.locals[l.0 as usize]
+    }
+
+    pub(super) fn info(&self, l: LocalId) -> &LocalInfo {
+        &self.local_info[l.0 as usize]
+    }
+
+    pub(super) fn info_mut(&mut self, l: LocalId) -> &mut LocalInfo {
+        &mut self.local_info[l.0 as usize]
+    }
+
+    /// The innermost local named `name` in scope.
+    pub(super) fn lookup(&self, name: &str) -> Option<LocalId> {
+        self.scopes.iter().rev().find_map(|s| s.get(name).copied())
+    }
+}
+
+impl<'p> Checker<'p> {
+    pub(super) fn add_expr(&mut self, kind: hir::ExprKind, ty: TyId, span: Span, origin: NodeId) -> ExprId {
+        let id = ExprId(self.b.exprs.len() as u32);
+        self.b.exprs.push(hir::Expr { kind, ty, span, origin });
+        id
+    }
+
+    /// The type of an expression (possibly containing inference variables).
+    pub(super) fn ety(&self, id: ExprId) -> TyId {
+        self.b.exprs[id.0 as usize].ty
+    }
+
+    /// The type of an expression with its inference variables resolved, binding unbound ones to their defaults.
+    pub(super) fn ety_default(&mut self, id: ExprId) -> TyId {
+        let t = self.ety(id);
+        self.resolve_default(t)
+    }
+
+    pub(super) fn ex(&self, id: ExprId) -> &hir::Expr {
+        &self.b.exprs[id.0 as usize]
+    }
+
+    /// Adds an expression derived from `of` (a dereference, link or conversion inserted by the checker), with
+    /// the span and origin of `of`.
+    pub(super) fn add_derived_expr(&mut self, kind: hir::ExprKind, ty: TyId, of: ExprId) -> ExprId {
+        let (span, origin) = (self.ex(of).span, self.ex(of).origin);
+        self.add_expr(kind, ty, span, origin)
+    }
+
+    /// The dereference `*e` of a link, owner or raw pointer `e` with target type `target`.
+    pub(super) fn deref_expr(&mut self, e: ExprId, target: TyId) -> ExprId {
+        self.add_derived_expr(hir::ExprKind::Deref(e), target, e)
+    }
+
+    /// An `ExprKind::Error` node, after the error has been reported.
+    pub(super) fn error_expr(&mut self, span: Span, origin: NodeId) -> ExprId {
+        let e = self.common.error;
+        self.add_expr(hir::ExprKind::Error, e, span, origin)
+    }
+
+    /// Reports `msg` and returns an error expression.
+    pub(super) fn invalid_expr(&mut self, span: Span, origin: NodeId, msg: impl Into<String>) -> ExprId {
+        self.error(span, msg);
+        self.error_expr(span, origin)
+    }
+
+    /// Reports `msg` with a note and returns an error expression.
+    pub(super) fn invalid_expr_note(
+        &mut self,
+        span: Span,
+        origin: NodeId,
+        msg: impl Into<String>,
+        note: impl Into<String>,
+    ) -> ExprId {
+        self.error_note(span, msg, note);
+        self.error_expr(span, origin)
+    }
+
+    /// Reports `what` (e.g. "lambdas are") as not supported yet and returns an error expression.
+    pub(super) fn unsupported_expr(&mut self, span: Span, origin: NodeId, what: &str) -> ExprId {
+        self.unsupported(span, what);
+        self.error_expr(span, origin)
+    }
+
+    /// Declares a new local in the innermost scope, reporting redeclarations in the same scope and locals that
+    /// shadow a parameter in the outermost block of a function body.
+    pub(super) fn declare_local(&mut self, name: &str, local: LocalId, span: Span) {
+        if name == "_" {
+            return;
+        }
+        let depth = self.b.scopes.len();
+        if let Some(scope) = self.b.scopes.last() {
+            if scope.contains_key(name) {
+                self.error(span, format!("`{}` is already declared in this scope", name));
+            } else if depth == 2 && !self.b.params.is_empty() {
+                let is_param =
+                    self.b.scopes[0].get(name).is_some_and(|l| self.b.local(*l).kind != hir::LocalKind::This);
+                if is_param {
+                    self.error(span, format!("`{}` is a parameter of this function", name));
+                }
+            }
+        }
+        self.b.declare(name, local);
+    }
+
+    /// Resolves inference variables in a type, deeply. Unbound variables stay variables.
+    pub(super) fn resolve(&mut self, ty: TyId) -> TyId {
+        self.resolve_inner(ty, false)
+    }
+
+    /// Resolves inference variables in a type, binding unbound variables to their default types.
+    pub(super) fn resolve_default(&mut self, ty: TyId) -> TyId {
+        self.resolve_inner(ty, true)
+    }
+
+    fn resolve_inner(&mut self, ty: TyId, default: bool) -> TyId {
+        let ty = self.infer.shallow(&mut self.types, ty);
+        let kind = self.types.kind(ty).clone();
+        let new = match kind {
+            TyKind::IntVar(v) | TyKind::FloatVar(v) => {
+                if !default {
+                    return ty;
+                }
+                let d = self.infer.default_of(&mut self.types, v.0);
+                self.infer.bind(v.0, d);
+                return d;
+            }
+            TyKind::Optional(t) => TyKind::Optional(self.resolve_inner(t, default)),
+            TyKind::Owner(t) => TyKind::Owner(self.resolve_inner(t, default)),
+            TyKind::Buffer(t) => TyKind::Buffer(self.resolve_inner(t, default)),
+            TyKind::Promise(t) => TyKind::Promise(self.resolve_inner(t, default)),
+            TyKind::Array { elem, len } => TyKind::Array { elem: self.resolve_inner(elem, default), len },
+            TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.resolve_inner(target, default) },
+            TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: self.resolve_inner(elem, default) },
+            TyKind::Raw { mutable, target } => TyKind::Raw { mutable, target: self.resolve_inner(target, default) },
+            TyKind::Fn(f) => {
+                let params = f.params.iter().map(|p| self.resolve_inner(*p, default)).collect();
+                let ret = self.resolve_inner(f.ret, default);
+                TyKind::Fn(FnTy { is_unsafe: f.is_unsafe, params, ret, errset: f.errset })
+            }
+            TyKind::Fallible { value, errset } => {
+                TyKind::Fallible { value: self.resolve_inner(value, default), errset }
+            }
+            TyKind::Struct { def, args } => {
+                TyKind::Struct { def, args: args.iter().map(|a| self.resolve_inner(*a, default)).collect() }
+            }
+            TyKind::Enum { def, args } => {
+                TyKind::Enum { def, args: args.iter().map(|a| self.resolve_inner(*a, default)).collect() }
+            }
+            _ => return ty,
+        };
+        self.types.intern(new)
+    }
+
+    /// Finalizes the current body: resolves all inference variables (defaulting the remaining ones) and types the
+    /// literals accordingly.
+    pub(super) fn finish_body(&mut self, value: ExprId) -> hir::Body {
+        for i in 0..self.b.exprs.len() {
+            let ty = self.resolve_default(self.b.exprs[i].ty);
+            self.b.exprs[i].ty = ty;
+            if let hir::ExprKind::Call { ty_args, .. } | hir::ExprKind::FnRef { ty_args, .. } = &self.b.exprs[i].kind {
+                let resolved: Vec<TyId> = ty_args.clone().into_iter().map(|t| self.resolve_default(t)).collect();
+                if let hir::ExprKind::Call { ty_args, .. } | hir::ExprKind::FnRef { ty_args, .. } =
+                    &mut self.b.exprs[i].kind
+                {
+                    *ty_args = resolved;
+                }
+            }
+            // an integer literal that became a float (`f64 x = 1`); negative values are stored as two's complement
+            if let hir::ExprKind::Lit(hir::Lit::Int(v)) = self.b.exprs[i].kind
+                && matches!(self.types.kind(ty), TyKind::Float(_))
+            {
+                let f = if v >> 127 == 1 { v as i128 as f64 } else { v as f64 };
+                self.b.exprs[i].kind = hir::ExprKind::Lit(hir::Lit::Float(f));
+            }
+        }
+        for i in 0..self.b.locals.len() {
+            let ty = self.resolve_default(self.b.locals[i].ty);
+            self.b.locals[i].ty = ty;
+        }
+        for i in 0..self.b.pats.len() {
+            let ty = self.resolve_default(self.b.pats[i].ty);
+            self.b.pats[i].ty = ty;
+        }
+        let b = std::mem::take(&mut self.b);
+        hir::Body {
+            owner: b.owner.expect("body without owner"),
+            params: b.params,
+            locals: b.locals,
+            exprs: b.exprs,
+            pats: b.pats,
+            value,
+        }
+    }
+}

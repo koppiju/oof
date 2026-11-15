@@ -1,0 +1,80 @@
+//! Places and their mutability (see `docs/book/src/expr/index.md#places-and-values`).
+
+use super::Checker;
+use crate::datastructures::ir::ast::DeclModifier;
+use crate::datastructures::ir::hir::{ExprId, ExprKind, LocalKind};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyKind;
+
+/// Mutability of a place expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PlaceMut {
+    Mutable,
+    /// immutable, with the reason (completing "cannot assign to this place: ...")
+    Immutable(String),
+}
+
+impl<'p> Checker<'p> {
+    /// The mutability of `e` if it is a place expression, `None` for value expressions.
+    pub(super) fn place_mut(&mut self, e: ExprId) -> Option<PlaceMut> {
+        match self.ex(e).kind.clone() {
+            ExprKind::Local(l) => {
+                let decl = self.b.local(l);
+                Some(if decl.mutable {
+                    PlaceMut::Mutable
+                } else if decl.kind == LocalKind::This {
+                    PlaceMut::Immutable("`this` cannot be reassigned".into())
+                } else {
+                    PlaceMut::Immutable(format!("`{}` is not declared `mut`", decl.name))
+                })
+            }
+            ExprKind::Static(d) => {
+                let is_mut = self.static_items.get(&d).is_some_and(|(_, _, s)| s.modifier != DeclModifier::None);
+                Some(if is_mut {
+                    PlaceMut::Mutable
+                } else {
+                    PlaceMut::Immutable(format!("the global variable `{}` is not mutable", self.program.def(d).name))
+                })
+            }
+            ExprKind::Deref(inner) => {
+                let ity = self.ety(inner);
+                Some(match self.kind_of(ity) {
+                    TyKind::Owner(_) => match self.place_mut(inner) {
+                        Some(PlaceMut::Immutable(why)) => {
+                            PlaceMut::Immutable(format!("it is the target of an owner in an immutable place ({})", why))
+                        }
+                        _ => PlaceMut::Mutable,
+                    },
+                    TyKind::Link { mutable: true, .. } | TyKind::Raw { mutable: true, .. } => PlaceMut::Mutable,
+                    TyKind::Link { mutable: false, .. } => {
+                        let t = self.ty_str(ity);
+                        PlaceMut::Immutable(format!("it is reached through the immutable link `{}`", t))
+                    }
+                    TyKind::Raw { mutable: false, .. } => {
+                        let t = self.ty_str(ity);
+                        PlaceMut::Immutable(format!("it is reached through the immutable raw pointer `{}`", t))
+                    }
+                    _ => PlaceMut::Mutable,
+                })
+            }
+            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.place_mut(base),
+            ExprKind::Index { base, .. } => {
+                let bty = self.ety(base);
+                match self.kind_of(bty) {
+                    TyKind::Slice { mutable: true, .. } => Some(PlaceMut::Mutable),
+                    TyKind::Slice { mutable: false, .. } => {
+                        let t = self.ty_str(bty);
+                        Some(PlaceMut::Immutable(format!("it is reached through the immutable slice `{}`", t)))
+                    }
+                    _ => self.place_mut(base),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the global `d` is shared-mutable (`static smu T x`).
+    pub(super) fn is_smu_static(&self, d: DefId) -> bool {
+        self.static_items.get(&d).is_some_and(|(_, _, s)| s.modifier == DeclModifier::Smu)
+    }
+}

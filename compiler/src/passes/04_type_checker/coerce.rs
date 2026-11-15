@@ -1,0 +1,297 @@
+//! Implicit conversions (`docs/book/src/types/conversions.md`) and their ranking for overload resolution
+//! (`docs/book/src/expr/calls.md#overload-resolution`).
+
+use super::Checker;
+use super::infer::{BindCheck, InferTable};
+use super::place::PlaceMut;
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
+use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind};
+
+/// identical types (including an untyped literal taking its default type)
+pub(super) const RANK_EXACT: u8 = 0;
+/// `&mut T` → `&T`, owner → link, array/growable array → slice link
+pub(super) const RANK_LINK: u8 = 1;
+/// numeric widening, an untyped literal taking a non-default type
+pub(super) const RANK_WIDEN: u8 = 2;
+/// `T` → `?T`, `none` → `?T`
+pub(super) const RANK_WRAP: u8 = 3;
+
+/// Whether every value of `a` is a value of `b` (and the widening is implicit: `usize`/`isize`/64-bit types
+/// never widen implicitly).
+fn int_widens(a: IntTy, b: IntTy) -> bool {
+    match a {
+        IntTy::U8 | IntTy::U16 | IntTy::U32 => b.bits() > a.bits(),
+        IntTy::I8 | IntTy::I16 | IntTy::I32 => b.is_signed() && b.bits() > a.bits(),
+        _ => false,
+    }
+}
+
+/// Whether every value of `a` is exactly representable in `f`.
+fn int_to_float_exact(a: IntTy, f: FloatTy) -> bool {
+    match f {
+        FloatTy::F32 => a.bits() <= 16,
+        FloatTy::F64 => a.bits() <= 32,
+    }
+}
+
+impl<'p> Checker<'p> {
+    /// Structural equality of two types modulo inference variables. With `commit`, variables are unified/bound.
+    /// Returns the rank of the match (`RANK_EXACT`, or `RANK_WIDEN` if a literal takes a non-default type).
+    pub(super) fn eq_infer(&mut self, a: TyId, b: TyId, commit: bool) -> Option<u8> {
+        let a = self.infer.shallow(&mut self.types, a);
+        let b = self.infer.shallow(&mut self.types, b);
+        if a == b {
+            return Some(RANK_EXACT);
+        }
+        let (ka, kb) = (self.types.kind(a).clone(), self.types.kind(b).clone());
+        match (&ka, &kb) {
+            (TyKind::Error, _) | (_, TyKind::Error) => Some(RANK_EXACT),
+            (TyKind::IntVar(x) | TyKind::FloatVar(x), TyKind::IntVar(y) | TyKind::FloatVar(y)) => {
+                if commit {
+                    self.infer.union(x.0, y.0);
+                }
+                Some(RANK_EXACT)
+            }
+            (TyKind::IntVar(x) | TyKind::FloatVar(x), _) => self.bind_var(x.0, b, commit),
+            (_, TyKind::IntVar(y) | TyKind::FloatVar(y)) => self.bind_var(y.0, a, commit),
+            (TyKind::Optional(x), TyKind::Optional(y))
+            | (TyKind::Owner(x), TyKind::Owner(y))
+            | (TyKind::Buffer(x), TyKind::Buffer(y))
+            | (TyKind::Promise(x), TyKind::Promise(y)) => self.eq_infer(*x, *y, commit),
+            (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) if lx == ly => {
+                self.eq_infer(*x, *y, commit)
+            }
+            (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
+            | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y })
+            | (TyKind::Raw { mutable: mx, target: x }, TyKind::Raw { mutable: my, target: y })
+                if mx == my =>
+            {
+                self.eq_infer(*x, *y, commit)
+            }
+            // type arguments of generic types are invariant
+            (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
+            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })
+                if d1 == d2 && a1.len() == a2.len() =>
+            {
+                let mut rank = RANK_EXACT;
+                for (x, y) in a1.iter().zip(a2) {
+                    rank = rank.max(self.eq_infer(*x, *y, commit)?);
+                }
+                Some(rank)
+            }
+            (TyKind::Fn(f), TyKind::Fn(g))
+                if f.is_unsafe == g.is_unsafe && f.params.len() == g.params.len() && f.errset == g.errset =>
+            {
+                let mut rank = self.eq_infer(f.ret, g.ret, commit)?;
+                for (p, q) in f.params.iter().zip(&g.params) {
+                    rank = rank.max(self.eq_infer(*p, *q, commit)?);
+                }
+                Some(rank)
+            }
+            _ => None,
+        }
+    }
+
+    fn bind_var(&mut self, v: u32, ty: TyId, commit: bool) -> Option<u8> {
+        match self.infer.can_bind(&self.types, v, ty) {
+            BindCheck::Ok => {
+                let default = self.infer.default_of(&mut self.types, v);
+                if commit {
+                    self.infer.bind(v, ty);
+                }
+                Some(if default == ty { RANK_EXACT } else { RANK_WIDEN })
+            }
+            BindCheck::Incompatible => None,
+            BindCheck::OutOfRange { value, span } => {
+                if !commit {
+                    return None;
+                }
+                let t = self.ty_str(ty);
+                let (lo, hi) = match self.types.kind(ty) {
+                    TyKind::Int(it) => it.range(),
+                    _ => (0, 0),
+                };
+                self.error_note(
+                    span,
+                    format!("integer literal `{}` does not fit in `{}`", value, t),
+                    format!("the range of `{}` is {}..={}", t, lo, hi),
+                );
+                self.infer.bind(v, ty);
+                Some(RANK_EXACT)
+            }
+            BindCheck::Unsigned => {
+                if !commit {
+                    return None;
+                }
+                let t = self.ty_str(ty);
+                let span =
+                    self.b.exprs.iter().rev().find(|e| InferTable::var_of(&self.types, e.ty).is_some()).map(|e| e.span);
+                self.error(span.unwrap_or_default(), format!("a negative value cannot have the unsigned type `{}`", t));
+                self.infer.bind(v, ty);
+                Some(RANK_EXACT)
+            }
+        }
+    }
+
+    /// Whether `&mut` may be taken of the place `e` (values are stored in mutable temporaries).
+    pub(super) fn can_link_mut(&mut self, e: ExprId) -> bool {
+        !matches!(self.place_mut(e), Some(PlaceMut::Immutable(_)))
+    }
+
+    /// Tries to convert `e` to type `to`. With `commit`, inference variables are bound and `Coerce` nodes are
+    /// created; otherwise only the rank of the conversion is computed.
+    pub(super) fn coerce_impl(&mut self, e: ExprId, to: TyId, commit: bool) -> Option<(ExprId, u8)> {
+        let from = self.resolve(self.ety(e));
+        let to = self.resolve(to);
+        if let Some(r) = self.eq_infer(from, to, commit) {
+            return Some((e, r));
+        }
+        let (fk, tk) = (self.types.kind(from).clone(), self.types.kind(to).clone());
+        // the conversion node (only when committing)
+        let mk = |this: &mut Self, kind: Coercion, expr: ExprId| -> ExprId {
+            if commit { this.add_derived_expr(ExprKind::Coerce { kind, expr }, to, e) } else { expr }
+        };
+        match (&fk, &tk) {
+            (TyKind::Never, _) => return Some((mk(self, Coercion::Unify, e), RANK_EXACT)),
+            (TyKind::Int(a), TyKind::Int(b)) if int_widens(*a, *b) => {
+                return Some((mk(self, Coercion::NumericWiden, e), RANK_WIDEN));
+            }
+            (TyKind::Int(a), TyKind::Float(f)) if int_to_float_exact(*a, *f) => {
+                return Some((mk(self, Coercion::NumericWiden, e), RANK_WIDEN));
+            }
+            (TyKind::Float(FloatTy::F32), TyKind::Float(FloatTy::F64)) => {
+                return Some((mk(self, Coercion::NumericWiden, e), RANK_WIDEN));
+            }
+            (TyKind::Link { mutable: true, target: x }, TyKind::Link { mutable: false, target: y })
+            | (TyKind::Slice { mutable: true, elem: x }, TyKind::Slice { mutable: false, elem: y })
+                if self.eq_infer(*x, *y, commit).is_some() =>
+            {
+                return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
+            }
+            (TyKind::Optional(x), TyKind::Optional(y)) => {
+                let (kx, ky) = (self.kind_of(*x), self.kind_of(*y));
+                match (kx, ky) {
+                    (TyKind::Never, _) => return Some((mk(self, Coercion::Unify, e), RANK_WRAP)),
+                    (TyKind::Link { mutable: true, target: a }, TyKind::Link { mutable: false, target: b })
+                        if self.eq_infer(a, b, commit).is_some() =>
+                    {
+                        return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
+                    }
+                    (TyKind::Owner(a), TyKind::Link { mutable, target: b })
+                        if (!mutable || self.can_link_mut(e)) && self.eq_infer(a, b, commit).is_some() =>
+                    {
+                        return Some((mk(self, Coercion::OptionalOwnerToLink, e), RANK_LINK));
+                    }
+                    _ => {}
+                }
+            }
+            (TyKind::Owner(x), TyKind::Link { mutable, target: y })
+                if (!mutable || self.can_link_mut(e)) && self.eq_infer(*x, *y, commit).is_some() =>
+            {
+                return Some((mk(self, Coercion::OwnerToLink, e), RANK_LINK));
+            }
+            (TyKind::Array { elem: x, .. } | TyKind::Buffer(x), TyKind::Slice { mutable, elem: y })
+                if (!mutable || self.can_link_mut(e)) && self.eq_infer(*x, *y, commit).is_some() =>
+            {
+                return Some((mk(self, Coercion::ToSlice, e), RANK_LINK));
+            }
+            (TyKind::Link { mutable: lm, target }, TyKind::Slice { mutable, elem: y }) if *lm || !*mutable => {
+                if let TyKind::Array { elem: x, .. } | TyKind::Buffer(x) = self.kind_of(*target)
+                    && self.eq_infer(x, *y, commit).is_some()
+                {
+                    if !commit {
+                        return Some((e, RANK_LINK));
+                    }
+                    // `&a` → slice of `a`; any other link value → slice of its target
+                    let place = match self.ex(e).kind {
+                        ExprKind::Link { place, .. } => place,
+                        _ => self.deref_expr(e, *target),
+                    };
+                    let id = self.add_derived_expr(ExprKind::Coerce { kind: Coercion::ToSlice, expr: place }, to, e);
+                    return Some((id, RANK_LINK));
+                }
+            }
+            _ => {}
+        }
+        if let TyKind::Optional(inner) = tk
+            && self.eq_infer(from, inner, commit).is_some()
+        {
+            return Some((mk(self, Coercion::WrapSome, e), RANK_WRAP));
+        }
+        None
+    }
+
+    /// The rank of converting `e` to `to`, or `None` if it is not convertible.
+    pub(super) fn coerce_rank(&mut self, e: ExprId, to: TyId) -> Option<u8> {
+        self.coerce_impl(e, to, false).map(|r| r.1)
+    }
+
+    /// Converts `e` to `to` if possible (binding inference variables).
+    pub(super) fn try_coerce(&mut self, e: ExprId, to: TyId) -> Option<ExprId> {
+        self.coerce_impl(e, to, true).map(|r| r.0)
+    }
+
+    /// Converts `e` to `to`, reporting a type mismatch if that is impossible.
+    pub(super) fn coerce(&mut self, e: ExprId, to: TyId) -> ExprId {
+        if let Some(id) = self.try_coerce(e, to) {
+            return id;
+        }
+        self.report_mismatch(e, to);
+        e
+    }
+
+    /// Reports that `e` cannot be converted to `to`, with a hint for common mistakes.
+    pub(super) fn report_mismatch(&mut self, e: ExprId, to: TyId) {
+        let from = self.ety(e);
+        let (fs, ts) = (self.ty_str(from), self.ty_str(to));
+        let span = self.ex(e).span;
+        let msg = format!("mismatched types: expected `{}`, found `{}`", ts, fs);
+        let (fk, tk) = (self.kind_of(from), self.kind_of(to));
+        let note = match (&fk, &tk) {
+            (
+                TyKind::Owner(_) | TyKind::Array { .. } | TyKind::Buffer(_),
+                TyKind::Link { mutable: true, .. } | TyKind::Slice { mutable: true, .. },
+            ) if !self.can_link_mut(e) => Some("a mutable link can only be created from a mutable place"),
+            (TyKind::Link { mutable: false, .. }, TyKind::Link { mutable: true, .. }) => {
+                Some("an immutable link cannot be converted to a mutable one")
+            }
+            (TyKind::Link { .. }, TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char) => {
+                Some("links are not dereferenced automatically; use `*`")
+            }
+            (TyKind::Fn(FnTy { errset: None, .. }), TyKind::Fn(FnTy { errset: Some(_), .. })) => {
+                Some("a function without error set clause cannot be used as a fallible function pointer yet")
+            }
+            _ => None,
+        };
+        match note {
+            Some(n) => self.error_note(span, msg, n),
+            None => self.error(span, msg),
+        }
+    }
+
+    /// The common type of the values of several branches (`if`/`else`, `match` arms, `break` operands):
+    /// the type of the first non-diverging branch to which all other branches convert. The branches are
+    /// converted to it. Returns `None` (after which the caller reports an error) if there is no such type.
+    pub(super) fn join_branches(&mut self, branches: &mut [ExprId]) -> Option<TyId> {
+        let mut candidates = Vec::new();
+        for b in branches.iter() {
+            let t = self.resolve(self.ety(*b));
+            if self.types.kind(t) != &TyKind::Never && !candidates.contains(&t) {
+                candidates.push(t);
+            }
+        }
+        if candidates.is_empty() {
+            return Some(self.common.never);
+        }
+        for cand in candidates {
+            let ok = branches.iter().all(|b| self.coerce_rank(*b, cand).is_some());
+            if ok {
+                for b in branches.iter_mut() {
+                    *b = self.try_coerce(*b, cand).unwrap_or(*b);
+                }
+                return Some(self.resolve(cand));
+            }
+        }
+        None
+    }
+}

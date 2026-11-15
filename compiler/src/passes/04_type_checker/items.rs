@@ -1,0 +1,297 @@
+//! Item collection (phase 1), checking the bodies of all items (phases 3 and 4) and the rules for `main`
+//! (`docs/book/src/items/index.md`, `docs/book/src/items/functions.md`).
+
+use std::collections::BTreeMap;
+
+use super::body::BodyCx;
+use super::{Checker, FnInfo, ImplInfo};
+use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::ir::{ast, hir};
+use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::generics::Generics;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::Binding;
+
+impl<'p> Checker<'p> {
+    // --------------------------------------------------------------------------------------------
+    // collection
+    // --------------------------------------------------------------------------------------------
+
+    pub(super) fn collect_items(&mut self) {
+        let program = self.program;
+        for m in &program.modules {
+            self.enter_module(m.id);
+            let module_static = self.static_mode(&m.ast.attrs);
+            self.module_static.insert(m.id, module_static);
+            for item in &m.ast.items {
+                self.collect_item(m.id, item, false);
+            }
+        }
+        self.add_struct_copy_bounds();
+        self.collect_impl_requests();
+    }
+
+    fn collect_item(&mut self, module: ModuleId, item: &'p ast::Item, in_extern: bool) {
+        self.check_item_attrs(item);
+        match &item.kind {
+            ast::ItemKind::Use(_) => {}
+            ast::ItemKind::Extend(_) => self.unsupported(item.span, "`extend` is"),
+            ast::ItemKind::Errset(_) => self.unsupported(item.span, "error sets are"),
+            ast::ItemKind::Trait(_) => self.unsupported(item.span, "traits are"),
+            ast::ItemKind::Struct(s) => {
+                if let Some(d) = self.def_of(module, item.id) {
+                    self.declare_generics(d, &Generics::default(), &s.generics);
+                    self.struct_items.insert(d, (module, item, s));
+                }
+            }
+            ast::ItemKind::Enum(e) => {
+                if let Some(d) = self.def_of(module, item.id) {
+                    self.declare_generics(d, &Generics::default(), &e.generics);
+                    self.enum_items.insert(d, (module, item, e));
+                }
+            }
+            ast::ItemKind::Static(s) => {
+                if let Some(d) = self.def_of(module, item.id) {
+                    self.static_items.insert(d, (module, item, s));
+                }
+            }
+            ast::ItemKind::Fn(f) => {
+                if let Some(d) = self.def_of(module, item.id) {
+                    if in_extern && !f.sig.generics.is_empty() {
+                        self.error(f.sig.name.span, "functions in an `extern` block cannot be generic");
+                    }
+                    self.declare_generics(d, &Generics::default(), &f.sig.generics);
+                    let info = FnInfo {
+                        module,
+                        item,
+                        f,
+                        self_def: None,
+                        self_ty: None,
+                        is_extern: in_extern,
+                        impl_static: StaticMode::Off,
+                        trait_decl: None,
+                        trait_impl: None,
+                    };
+                    self.fn_items.insert(d, info);
+                }
+            }
+            ast::ItemKind::Extern(ext) => {
+                for member in &ext.items {
+                    match &member.kind {
+                        ast::ItemKind::Fn(_) => self.collect_item(module, member, true),
+                        _ => self.error(member.span, "only functions can be declared in an `extern` block"),
+                    }
+                }
+            }
+            ast::ItemKind::Impl(imp) => {
+                if let Some(def) = self.def_of(module, item.id) {
+                    self.declare_generics(def, &Generics::default(), &imp.generics);
+                    self.impl_items.push(ImplInfo { module, item, imp, def });
+                }
+            }
+        }
+    }
+
+    /// Records the type parameters of `def` (if it has any, inherited ones included).
+    fn declare_generics(&mut self, def: DefId, inherited: &Generics, params: &[ast::GenericParam]) -> Generics {
+        let g = self.lower_generics(inherited, params);
+        if !g.is_empty() {
+            self.item_generics.insert(def, g.clone());
+        }
+        g
+    }
+
+    /// Collects the self types of all impls (`docs/book/src/items/traits.md`) and their members. Runs after all
+    /// items are collected, because a self type may name any struct or enum.
+    pub(super) fn collect_impls(&mut self) {
+        for i in 0..self.impl_items.len() {
+            let ImplInfo { module, item, imp, def } = self.impl_items[i];
+            self.imply_copy_bounds(def, module, &[&imp.self_ty]);
+            self.enter_generic_item(module, def);
+            let self_ty = self.lower_ty(&imp.self_ty);
+            let self_def = match self.kind_of(self_ty) {
+                TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => Some(def),
+                _ => None,
+            };
+            if imp.trait_.is_some() {
+                self.unsupported(item.span, "trait implementations are");
+                continue;
+            }
+            if !self.check_impl_params(imp, self_ty) || !self.check_inherent_impl(module, imp, self_ty, self_def) {
+                continue;
+            }
+            let impl_static = self.static_mode(&item.attrs);
+            let impl_generics = self.generics.clone();
+            for member in &imp.items {
+                let ast::ItemKind::Fn(f) = &member.kind else { continue };
+                let Some(d) = self.def_of(module, member.id) else { continue };
+                self.declare_generics(d, &impl_generics, &f.sig.generics);
+                self.imply_fn_copy_bounds(d, module, &f.sig);
+                let info = FnInfo {
+                    module,
+                    item: member,
+                    f,
+                    self_def,
+                    self_ty: Some(self_ty),
+                    is_extern: false,
+                    impl_static,
+                    trait_decl: None,
+                    trait_impl: None,
+                };
+                self.fn_items.insert(d, info);
+            }
+        }
+    }
+
+    /// An inherent impl must be in the module that declares its struct or enum; the self type of a generic one
+    /// is the type applied to the impl's type parameters in order (`impl[A, B] Pair[A, B]`).
+    fn check_inherent_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId, self_def: Option<DefId>) -> bool {
+        let Some(self_def) = self_def else {
+            if !self.is_error_or_never(self_ty) {
+                self.error_note(
+                    imp.self_ty.span,
+                    "the type of an inherent `impl` must be a struct or an enum",
+                    "only traits can be implemented for other types",
+                );
+            }
+            return false;
+        };
+        if self.program.def(self_def).module != module {
+            self.error(imp.self_ty.span, "an inherent `impl` must be in the module that declares its type");
+        }
+        let args = self.type_args_of(self_ty);
+        let identity = self.identity_args(&self.generics.clone());
+        if args != identity {
+            let name = self.program.def(self_def).name.clone();
+            let params: Vec<String> = self.generics_of(self_def).params.iter().map(|p| p.name.clone()).collect();
+            self.error_note(
+                imp.self_ty.span,
+                "an inherent `impl` of a generic type must apply the type to the impl's type parameters",
+                format!("write `impl[{0}] {1}[{0}]`", params.join(", "), name),
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Every type parameter of an impl must occur in its self type (otherwise calls could not determine it).
+    fn check_impl_params(&mut self, imp: &ast::ImplItem, self_ty: TyId) -> bool {
+        let mut used = vec![false; self.generics.len()];
+        self.types.visit_ty(self_ty, &mut |k| {
+            if let TyKind::Param { index, .. } = k {
+                used[*index as usize] = true;
+            }
+        });
+        let mut ok = true;
+        for (p, used) in imp.generics.iter().zip(used) {
+            if !used {
+                self.error(p.name.span, format!("the type parameter `{}` does not occur in the type of the impl", p.name.name));
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // bodies
+    // --------------------------------------------------------------------------------------------
+
+    /// Checks the initializers of the global variables (`docs/book/src/items/globals.md`): their types, that
+    /// they are constant expressions, and that they do not depend on each other cyclically.
+    pub(super) fn check_statics(&mut self) {
+        let items: Vec<_> = self.static_items.iter().map(|(d, (m, _, s))| (*d, *m, *s)).collect();
+        let mut deps = BTreeMap::new();
+        for (def, module, s) in items {
+            self.enter_module(module);
+            let ty = self.static_tys[&def];
+            let mut reads = Vec::new();
+            self.validate_const(&s.value, &mut reads);
+            deps.insert(def, reads);
+            self.b = BodyCx::new(def);
+            let value = self.check_coerce(&s.value, ty);
+            let body = self.finish_body(value);
+            self.statics.insert(def, (ty, body));
+        }
+        self.report_init_cycles(&deps);
+        self.fold_static_consts();
+    }
+
+    pub(super) fn check_fn_bodies(&mut self) {
+        self.defer_obligations = false;
+        let defs: Vec<DefId> = self.fn_items.keys().copied().collect();
+        for def in defs {
+            let info = &self.fn_items[&def];
+            let (f, self_ty) = (info.f, info.self_ty);
+            let Some(block) = &f.body else { continue };
+            if info.is_extern {
+                continue;
+            }
+            self.enter_fn(def);
+            let sig = self.fns[&def].clone();
+            self.b = BodyCx::new(def);
+            self.b.errset = sig.errset;
+            self.b.push_scope();
+            if let (Some(mutable), Some(st)) = (sig.receiver, self_ty) {
+                let ty = self.types.link(mutable, st);
+                let l = self.b.add_local("this", ty, false, hir::LocalKind::This, f.sig.name.span);
+                self.b.params.push(l);
+                self.b.this_local = Some(l);
+            }
+            for (p, ast_p) in sig.params.iter().zip(&f.sig.params) {
+                let l = self.b.add_local(&p.name, p.ty, p.mutable, hir::LocalKind::Param, ast_p.name.span);
+                self.b.params.push(l);
+                self.b.declare(&p.name, l);
+            }
+            let value = self.check_fn_block(block, sig.ret, &f.sig);
+            self.b.pop_scope();
+            let body = self.finish_body(value);
+            self.bodies.insert(def, body);
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // main
+    // --------------------------------------------------------------------------------------------
+
+    /// The function `main` of the root module.
+    pub(super) fn find_main(&self) -> Option<DefId> {
+        match self.program.lookup(self.program.root, "main") {
+            Some(Binding::Fns(fs)) => fs.into_iter().find(|f| self.program.def(*f).module == self.program.root),
+            _ => None,
+        }
+    }
+
+    /// `main` must be declared as `u8 main()`, not `pub`, not `unsafe`, without error set clause, and not overloaded.
+    pub(super) fn check_main(&mut self) {
+        let Some(main) = self.find_main() else { return };
+        let Some(info) = self.fn_items.get(&main) else { return };
+        let (module, item, f) = (info.module, info.item, info.f);
+        self.enter_module(module);
+        let sig = &self.fns[&main];
+        let ok = sig.params.is_empty()
+            && sig.ret == self.common.u8
+            && !item.is_pub
+            && !f.sig.is_unsafe
+            && f.sig.generics.is_empty();
+        let fallible = sig.errset.is_some();
+        if !ok {
+            self.error_note(
+                f.sig.span,
+                "invalid signature of `main`",
+                "`main` must be declared as `u8 main()` (not `pub`, not `unsafe`)",
+            );
+        }
+        if fallible {
+            self.error_note(
+                f.sig.span,
+                "`main` cannot have an error set clause",
+                "handle the errors in `main`, e.g. panic on them with `!!`",
+            );
+        }
+        if let Some(Binding::Fns(fs)) = self.program.lookup(module, "main")
+            && fs.len() > 1
+        {
+            self.error(f.sig.name.span, "`main` cannot be overloaded");
+        }
+    }
+}

@@ -1,0 +1,491 @@
+//! Expressions: the dispatcher over all expression kinds, literals, names and array literals
+//! (`docs/book/src/expr/index.md`). The other expression kinds are checked in the sub-modules.
+
+mod blocks;
+
+use super::infer::InferTable;
+use super::types::{int_suffix_ty, primitive};
+use super::{Checker, path_str};
+use crate::datastructures::ir::ast;
+use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Lit};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::sigs::VariantSig;
+use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+use crate::passes::lexer::FloatSuffix;
+use crate::passes::resolver::Binding;
+
+/// What the context expects of an expression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Expect {
+    None,
+    /// a type that guides the typing of literals such as `none`, but is not enforced
+    Hint(TyId),
+    /// the expression must be converted to this type (branches of block-like expressions are converted
+    /// individually)
+    Coerce(TyId),
+}
+
+impl Expect {
+    pub(super) fn ty(self) -> Option<TyId> {
+        match self {
+            Expect::None => None,
+            Expect::Hint(t) | Expect::Coerce(t) => Some(t),
+        }
+    }
+
+    /// The same kind of expectation for a component type.
+    pub(super) fn with(self, ty: TyId) -> Expect {
+        match self {
+            Expect::Coerce(_) => Expect::Coerce(ty),
+            _ => Expect::Hint(ty),
+        }
+    }
+}
+
+/// Strips parentheses.
+pub(super) fn unparen(e: &ast::Expr) -> &ast::Expr {
+    match &e.kind {
+        ast::ExprKind::Paren(inner) => unparen(inner),
+        _ => e,
+    }
+}
+
+impl<'p> Checker<'p> {
+    /// Checks `e` and converts it to `ty`.
+    pub(super) fn check_coerce(&mut self, e: &ast::Expr, ty: TyId) -> ExprId {
+        self.check_expr(e, Expect::Coerce(ty))
+    }
+
+    pub(super) fn check_expr(&mut self, e: &ast::Expr, ex: Expect) -> ExprId {
+        let id = self.check_expr_kind(e, ex);
+        match ex {
+            Expect::Coerce(t) => self.coerce(id, t),
+            _ => id,
+        }
+    }
+
+    /// The expectation for a component of the expected type (e.g. the payload of `?T`), which `component`
+    /// selects from the kind of the expected type; `Expect::None` if it has no such component.
+    fn expect_component(&mut self, ex: Expect, component: impl Fn(TyKind) -> Option<TyId>) -> Expect {
+        match ex.ty().map(|t| self.kind_of(t)).and_then(component) {
+            Some(t) => ex.with(t),
+            None => Expect::None,
+        }
+    }
+
+    /// Checks an expression without the final conversion to an expected type.
+    fn check_expr_kind(&mut self, e: &ast::Expr, ex: Expect) -> ExprId {
+        use ast::ExprKind as K;
+        let (span, origin) = (e.span, e.id);
+        match &e.kind {
+            K::Lit(lit) => self.check_lit(lit, false, span, origin),
+            K::Path { path, type_args } => self.check_path_expr(path, type_args, ex, span, origin),
+            K::This => match self.b.this_local {
+                Some(l) => self.local_expr(l, span, origin),
+                None => self.invalid_expr(span, origin, "`this` can only be used in methods"),
+            },
+            K::None | K::Some(_) | K::Link { .. } | K::New(_) | K::NewBuffer(_) | K::Field { .. } | K::Index { .. } | K::Unwrap(_) => {
+                self.unsupported_expr(span, origin, "optionals, links, owners and places are")
+            }
+            K::List(xs) => self.check_list(xs, ex, span, origin),
+            K::Repeat { elem, count } => self.check_repeat(elem, count, ex, span, origin),
+            K::Paren(inner) => self.check_expr_kind(inner, ex),
+            K::Block(b) => self.check_block(b, ex),
+            K::Unsafe(inner) => {
+                self.b.unsafe_depth += 1;
+                let v = self.check_expr(inner, ex);
+                self.b.unsafe_depth -= 1;
+                let ty = self.ety(v);
+                self.add_expr(ExprKind::Unsafe(v), ty, span, origin)
+            }
+            K::Discard(inner) => {
+                let v = self.check_expr(inner, Expect::None);
+                self.ety_default(v);
+                let unit = self.common.unit;
+                self.add_expr(ExprKind::Discard(v), unit, span, origin)
+            }
+            K::Unary { .. } | K::Binary { .. } | K::Assign { .. } | K::Cast { .. } => {
+                self.unsupported_expr(span, origin, "operators are")
+            }
+            K::Range { .. } => self.invalid_expr(
+                span,
+                origin,
+                "a range can only be used as the iterand of `for`, as an index, or as a pattern",
+            ),
+            K::Call { .. } => self.unsupported_expr(span, origin, "calls are"),
+            K::MethodCall { .. } => self.unsupported_expr(span, origin, "method calls are"),
+            K::Catch { .. } | K::Forward(_) | K::Oof { .. } => self.unsupported_expr(span, origin, "error handling is"),
+            K::If { .. } | K::While { .. } | K::Loop { .. } | K::For { .. } | K::Return(_) | K::Break { .. } | K::Continue => {
+                self.unsupported_expr(span, origin, "control flow is")
+            }
+            K::Match { .. } => self.unsupported_expr(span, origin, "`match` is"),
+            K::Lock { .. } => self.unsupported_expr(span, origin, "`lock` blocks are"),
+            K::Context(_) => self.unsupported_expr(span, origin, "`context` blocks are"),
+            K::Lambda { .. } => self.unsupported_expr(span, origin, "lambdas are"),
+            K::Typeof(inner) => {
+                let v = self.check_expr(inner, Expect::None);
+                let t = self.ety_default(v);
+                let name = self.ty_str_qualified(t);
+                let str = self.common.str;
+                self.add_expr(ExprKind::Str(name.into_bytes()), str, span, origin)
+            }
+            K::Sizeof(t) => {
+                let ty = self.lower_ty(t);
+                let usize = self.common.usize;
+                self.add_expr(ExprKind::SizeOf(ty), usize, span, origin)
+            }
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // literals (`docs/book/src/lexical/literals.md`)
+    // --------------------------------------------------------------------------------------------
+
+    /// Checks a literal, `negative` for the operand of a unary `-` (so that e.g. `-128i8` is in range).
+    /// Unsuffixed numbers get an inference variable.
+    fn check_lit(&mut self, lit: &ast::Lit, negative: bool, span: Span, origin: ast::NodeId) -> ExprId {
+        match lit {
+            ast::Lit::Int { value, suffix } => {
+                let v = if negative { -(*value as i128) } else { *value as i128 };
+                let ty = match suffix {
+                    Some(s) => {
+                        let it = int_suffix_ty(*s);
+                        let (lo, hi) = it.range();
+                        if v < lo || v > hi {
+                            if negative && !it.is_signed() {
+                                self.error(span, format!("cannot negate a value of the unsigned type `{}`", it.name()));
+                            } else {
+                                self.error(span, format!("integer literal `{}` does not fit in `{}`", v, it.name()));
+                            }
+                        }
+                        self.types.int(it)
+                    }
+                    None => {
+                        let t = self.infer.new_int(&mut self.types, v, span);
+                        if negative {
+                            let var = InferTable::var_of(&self.types, t).unwrap();
+                            self.infer.mark_signed(var);
+                        }
+                        t
+                    }
+                };
+                self.add_expr(ExprKind::Lit(Lit::Int(v as u128)), ty, span, origin)
+            }
+            ast::Lit::Float { value, suffix } => {
+                let ty = match suffix {
+                    Some(FloatSuffix::F32) => self.common.f32,
+                    Some(FloatSuffix::F64) => self.common.f64,
+                    None => self.infer.new_float(&mut self.types),
+                };
+                let v = if negative { -*value } else { *value };
+                self.add_expr(ExprKind::Lit(Lit::Float(v)), ty, span, origin)
+            }
+            ast::Lit::Bool(b) => {
+                let t = self.common.bool;
+                self.add_expr(ExprKind::Lit(Lit::Bool(*b)), t, span, origin)
+            }
+            ast::Lit::Char(c) => {
+                let t = self.common.char;
+                self.add_expr(ExprKind::Lit(Lit::Char(*c)), t, span, origin)
+            }
+            ast::Lit::Str(s) => {
+                let t = self.common.str;
+                self.add_expr(ExprKind::Str(s.clone()), t, span, origin)
+            }
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // names
+    // --------------------------------------------------------------------------------------------
+
+    /// A use of local `l`. `smu` variables can only be named in `lock` targets; the binding of a `lock` stands
+    /// for the locked place (`docs/book/src/concurrency.md`).
+    pub(super) fn local_expr(&mut self, l: hir::LocalId, span: Span, origin: ast::NodeId) -> ExprId {
+        let decl = self.b.local(l);
+        let (ty, smu, name) = (decl.ty, decl.smu, decl.name.clone());
+        if smu && !self.b.allow_smu {
+            self.error_note(
+                span,
+                format!("the shared-mutable variable `{}` can only be accessed in a `lock` block", name),
+                format!("write `lock {} as v {{ .. }}` (or `as mut v` to modify it)", name),
+            );
+        }
+        let id = self.add_expr(ExprKind::Local(l), ty, span, origin);
+        if self.b.info(l).lock_alias
+            && let TyKind::Link { target, .. } = self.kind_of(ty)
+        {
+            return self.add_expr(ExprKind::Deref(id), target, span, origin);
+        }
+        id
+    }
+
+    fn check_path_expr(
+        &mut self,
+        path: &ast::Path,
+        type_args: &[ast::Type],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
+        if let [segment] = path.segments.as_slice() {
+            if let Some(l) = self.b.lookup(&segment.name) {
+                return self.local_expr(l, span, origin);
+            }
+            if primitive(&segment.name).is_some() {
+                return self.invalid_expr(span, origin, format!("`{}` is a type, not a value", segment.name));
+            }
+        }
+        let name = path_str(path);
+        match self.lookup_path(path) {
+            None => self.invalid_expr(span, origin, format!("cannot find value `{}` in this scope", name)),
+            Some(Binding::Module(_)) => self.invalid_expr(span, origin, format!("`{}` is a module, not a value", name)),
+            Some(Binding::Fns(fs)) => self.fn_ref(&name, &fs, &explicit, ex, span, origin),
+            Some(Binding::Def(d)) => match self.program.def(d).kind {
+                DefKind::Static => {
+                    if self.is_smu_static(d) && !self.b.allow_smu {
+                        self.error_note(
+                            span,
+                            format!("the shared-mutable global `{}` can only be accessed in a `lock` block", name),
+                            format!("write `lock {} as v {{ .. }}` (or `as mut v` to modify it)", name),
+                        );
+                    }
+                    let ty = self.static_tys.get(&d).copied().unwrap_or(self.common.error);
+                    self.add_expr(ExprKind::Static(d), ty, span, origin)
+                }
+                DefKind::Variant => {
+                    let parent = self.program.def(d).parent.unwrap();
+                    if self.variant_has_payload(d) {
+                        return self.invalid_expr_note(
+                            span,
+                            origin,
+                            format!("the variant `{}` has a payload", name),
+                            format!("construct a value with its payload: `{}(..)`", name),
+                        );
+                    }
+                    let args = self.payload_free_variant_args(parent, explicit, ex, span);
+                    let ty = self.types.intern(TyKind::Enum { def: parent, args });
+                    self.add_expr(ExprKind::Const(d), ty, span, origin)
+                }
+                DefKind::Struct | DefKind::Enum | DefKind::Primitive | DefKind::Extension => self.invalid_expr_note(
+                    span,
+                    origin,
+                    format!("`{}` is a type, not a value", name),
+                    format!("call it to construct a value: `{}(..)`", name),
+                ),
+                DefKind::Errset => self.invalid_expr_note(
+                    span,
+                    origin,
+                    format!("`{}` is an error set, not a value", name),
+                    format!("name one of its error ids: `{}::ID`", name),
+                ),
+                _ => self.invalid_expr(span, origin, format!("`{}` is not a value", name)),
+            },
+        }
+    }
+
+    /// The type arguments of the generic enum `def` for a payload-free variant: explicit (`E::V::[T]`) or those
+    /// of the expected type.
+    fn payload_free_variant_args(&mut self, def: DefId, explicit: Vec<TyId>, ex: Expect, span: Span) -> Vec<TyId> {
+        let g = self.generics_of(def);
+        if g.is_empty() {
+            return vec![];
+        }
+        if explicit.len() == g.len() {
+            self.require_bounds(def, &g, &explicit, span);
+            return explicit;
+        }
+        if let Some(TyKind::Enum { def: d, args }) = ex.ty().map(|t| self.kind_of(t))
+            && d == def
+        {
+            return args;
+        }
+        self.finish_inference(def, vec![None; g.len()], span)
+    }
+
+    /// Whether the enum variant `variant` has a payload.
+    pub(super) fn variant_has_payload(&self, variant: DefId) -> bool {
+        self.variant_sig(variant).is_some_and(|(_, v)| !v.fields.is_empty())
+    }
+
+    /// The enum of the variant `variant` and the variant's signature.
+    pub(super) fn variant_sig(&self, variant: DefId) -> Option<(DefId, VariantSig)> {
+        let parent = self.program.def(variant).parent?;
+        let v = self.enums.get(&parent)?.variants.iter().find(|v| v.def == variant)?;
+        Some((parent, v.clone()))
+    }
+
+    /// A function used as a value (`docs/book/src/types/functions.md`). Among overloads, the expected function
+    /// pointer type selects one. A generic function is instantiated with the `explicit` type arguments or those that
+    /// make its type the expected one.
+    fn fn_ref(
+        &mut self,
+        name: &str,
+        fs: &[DefId],
+        explicit: &[TyId],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        if fs.iter().any(|f| self.program.intrinsics.contains_key(f)) {
+            return self.invalid_expr(
+                span,
+                origin,
+                format!("the built-in function `{}` cannot be used as a value", name),
+            );
+        }
+        let expected = ex.ty().map(|t| self.resolve(t));
+        let mut fn_tys = Vec::new();
+        for f in fs {
+            let Some(sig) = self.fns.get(f) else { continue };
+            if sig.receiver.is_some() {
+                continue;
+            }
+            let generic = self.types.intern(TyKind::Fn(FnTy {
+                is_unsafe: sig.is_unsafe,
+                params: sig.params.iter().map(|p| p.ty).collect(),
+                ret: sig.ret,
+                errset: sig.errset,
+            }));
+            let n = self.generics_of(*f).len();
+            let ty_args = if n == 0 {
+                vec![]
+            } else if explicit.len() == n {
+                explicit.to_vec()
+            } else {
+                let mut subst = vec![None; n];
+                if let Some(t) = expected {
+                    self.match_ty(generic, t, &mut subst);
+                }
+                match subst.into_iter().collect::<Option<Vec<TyId>>>() {
+                    Some(args) => args,
+                    None => continue,
+                }
+            };
+            let ty = self.types.subst(generic, &ty_args);
+            fn_tys.push((*f, ty, ty_args));
+        }
+        let chosen = match expected {
+            Some(t) if fn_tys.len() > 1 => fn_tys.iter().position(|(_, ft, _)| *ft == t),
+            _ if fn_tys.len() == 1 => Some(0),
+            _ => None,
+        };
+        match chosen {
+            Some(i) => {
+                let (f, ty, ty_args) = fn_tys.swap_remove(i);
+                if !ty_args.is_empty() {
+                    let g = self.generics_of(f);
+                    self.require_bounds(f, &g, &ty_args, span);
+                }
+                self.add_expr(ExprKind::FnRef { def: f, ty_args }, ty, span, origin)
+            }
+            None if fn_tys.is_empty() && fs.iter().any(|f| !self.generics_of(*f).is_empty()) => self.invalid_expr_note(
+                span,
+                origin,
+                format!("cannot infer the type arguments of the generic function `{}`", name),
+                format!("give them explicitly: `{}::[..]`", name),
+            ),
+            None if fn_tys.is_empty() => self.unsupported_expr(span, origin, "methods as values are"),
+            None => self.invalid_expr_note(
+                span,
+                origin,
+                format!("`{}` is overloaded; cannot determine which function is meant", name),
+                "the expected function pointer type selects the overload",
+            ),
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // array literals (`docs/book/src/types/arrays.md`)
+    // --------------------------------------------------------------------------------------------
+
+    /// `[a, b, c]`: the elements have one common type, taken from the expected array type if there is one.
+    fn check_list(&mut self, xs: &[ast::Expr], ex: Expect, span: Span, origin: ast::NodeId) -> ExprId {
+        let elem_expect = match ex.ty().map(|t| self.kind_of(t)) {
+            Some(TyKind::Array { elem, .. } | TyKind::Buffer(elem)) => Some(elem),
+            _ => None,
+        };
+        let mut ids: Vec<ExprId> = Vec::new();
+        let elem = match elem_expect {
+            Some(t) => {
+                for x in xs {
+                    ids.push(self.check_expr(x, ex.with(t)));
+                }
+                if matches!(ex, Expect::Coerce(_)) {
+                    t
+                } else {
+                    match self.join_branches(&mut ids) {
+                        Some(t) => t,
+                        None => {
+                            self.error(span, "the elements of an array literal must have the same type");
+                            self.common.error
+                        }
+                    }
+                }
+            }
+            None => {
+                for x in xs {
+                    let hint = ids.first().map(|f| Expect::Hint(self.ety(*f))).unwrap_or(Expect::None);
+                    ids.push(self.check_expr(x, hint));
+                }
+                if xs.is_empty() {
+                    self.common.never
+                } else {
+                    match self.join_branches(&mut ids) {
+                        Some(t) => t,
+                        None => {
+                            let found = self.quoted_types(&ids);
+                            let msg =
+                                format!("the elements of an array literal must have the same type, found {}", found);
+                            self.error(span, msg);
+                            self.common.error
+                        }
+                    }
+                }
+            }
+        };
+        if self.is_zero_sized_value_ty(elem) {
+            self.error(span, "array elements cannot have type `u0`");
+        }
+        let ty = self.types.intern(TyKind::Array { elem, len: xs.len() as u64 });
+        self.add_expr(ExprKind::List(ids), ty, span, origin)
+    }
+
+    /// `[e; n]` with a constant `n`; only copy values can be repeated.
+    fn check_repeat(
+        &mut self,
+        elem: &ast::Expr,
+        count: &ast::Expr,
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let elem_ex = self.expect_component(ex, |k| match k {
+            TyKind::Array { elem, .. } | TyKind::Buffer(elem) => Some(elem),
+            _ => None,
+        });
+        let v = self.check_expr(elem, elem_ex);
+        let n = self.const_len(count, "the length of a repetition cannot be negative");
+        let et = self.ety(v);
+        if !self.is_copy(et) {
+            let t = self.ty_str(et);
+            self.unsupported(elem.span, &format!("repeating a value of the move type `{}` is", t));
+        }
+        let ty = self.types.intern(TyKind::Array { elem: et, len: n });
+        self.add_expr(ExprKind::Repeat { elem: v, count: n }, ty, span, origin)
+    }
+
+    /// The types of `ids` for diagnostics: "`a`, `b`, `c`".
+    pub(super) fn quoted_types(&mut self, ids: &[ExprId]) -> String {
+        let tys: Vec<String> = ids
+            .iter()
+            .map(|i| {
+                let t = self.ety(*i);
+                format!("`{}`", self.ty_str(t))
+            })
+            .collect();
+        tys.join(", ")
+    }
+}

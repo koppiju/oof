@@ -1,0 +1,355 @@
+//! Lowering of AST types, type display and type predicates.
+
+use super::{Checker, path_str};
+use crate::datastructures::ir::ast;
+use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind};
+use crate::passes::lexer::IntSuffix;
+use crate::datastructures::types::display::render_ty;
+use crate::passes::resolver::{Binding, Program};
+
+/// The name of an item, qualified with its module if `qualified`.
+fn def_name(program: &Program, def: DefId, qualified: bool) -> String {
+    let d = program.def(def);
+    if qualified { format!("{}::{}", program.module(d.module).name, d.name) } else { d.name.clone() }
+}
+
+/// The primitive type named `name` (`docs/book/src/types/primitive.md`).
+pub(super) fn primitive(name: &str) -> Option<TyKind> {
+    Some(match name {
+        "u0" => TyKind::Unit,
+        "bool" => TyKind::Bool,
+        "char" => TyKind::Char,
+        "u8" => TyKind::Int(IntTy::U8),
+        "u16" => TyKind::Int(IntTy::U16),
+        "u32" => TyKind::Int(IntTy::U32),
+        "u64" => TyKind::Int(IntTy::U64),
+        "usize" => TyKind::Int(IntTy::Usize),
+        "i8" => TyKind::Int(IntTy::I8),
+        "i16" => TyKind::Int(IntTy::I16),
+        "i32" => TyKind::Int(IntTy::I32),
+        "i64" => TyKind::Int(IntTy::I64),
+        "isize" => TyKind::Int(IntTy::Isize),
+        "f32" => TyKind::Float(FloatTy::F32),
+        "f64" => TyKind::Float(FloatTy::F64),
+        _ => return None,
+    })
+}
+
+/// The type of an integer literal with suffix `s` (`docs/book/src/lexical/literals.md`).
+pub(super) fn int_suffix_ty(s: IntSuffix) -> IntTy {
+    match s {
+        IntSuffix::U8 => IntTy::U8,
+        IntSuffix::U16 => IntTy::U16,
+        IntSuffix::U32 => IntTy::U32,
+        IntSuffix::U64 => IntTy::U64,
+        IntSuffix::Usize => IntTy::Usize,
+        IntSuffix::I8 => IntTy::I8,
+        IntSuffix::I16 => IntTy::I16,
+        IntSuffix::I32 => IntTy::I32,
+        IntSuffix::I64 => IntTy::I64,
+        IntSuffix::Isize => IntTy::Isize,
+    }
+}
+
+impl<'p> Checker<'p> {
+    /// Lowers an AST type in the current module (`self.module`, `Self` = `self.self_ty`).
+    pub(super) fn lower_ty(&mut self, t: &ast::Type) -> TyId {
+        use ast::TypeKind as K;
+        match &t.kind {
+            K::Path { path, args } => self.lower_path_ty(path, args, t),
+            K::SelfType => match self.self_ty {
+                Some(s) => s,
+                None => {
+                    self.error(t.span, "`Self` can only be used inside an `impl`");
+                    self.common.error
+                }
+            },
+            K::Array { elem, len } => {
+                let elem = self.lower_ty(elem);
+                let len = self.const_len(len, "an array length cannot be negative");
+                self.types.intern(TyKind::Array { elem, len })
+            }
+            K::Optional(inner) => {
+                let inner = self.lower_ty(inner);
+                self.types.optional(inner)
+            }
+            K::Owner(inner) => {
+                let inner = self.lower_pointee(inner);
+                self.types.owner(inner)
+            }
+            K::Buffer(inner) => {
+                let inner = self.lower_ty(inner);
+                self.types.intern(TyKind::Buffer(inner))
+            }
+            K::Link { mutable, target } => {
+                let target = self.lower_pointee(target);
+                if *mutable && matches!(self.types.kind(target), TyKind::Smu(_)) {
+                    self.error_note(
+                        t.span,
+                        "a link to shared-mutable storage is written `&smu T`",
+                        "whether the storage is read or written is decided by the `lock` block that accesses it",
+                    );
+                }
+                self.types.link(*mutable, target)
+            }
+            K::Slice { mutable, elem } => {
+                let elem = self.lower_ty(elem);
+                self.types.intern(TyKind::Slice { mutable: *mutable, elem })
+            }
+            K::Smu(_) => {
+                self.error_note(
+                    t.span,
+                    "a `smu` type can only be the target of a link or an owner (`&smu T`, `*smu T`)",
+                    "declare a shared-mutable variable with `smu T name = ..`; `smu` fields are not supported yet",
+                );
+                self.common.error
+            }
+            K::Raw { mutable, target } => {
+                let target = self.lower_ty(target);
+                self.types.intern(TyKind::Raw { mutable: *mutable, target })
+            }
+            K::Fn { is_unsafe, ret, params, errset } => {
+                let ret = self.lower_ty(ret);
+                let params = params.iter().map(|p| self.lower_ty(p)).collect();
+                if !errset.is_empty() {
+                    self.unsupported(t.span, "error set clauses are");
+                }
+                let errset = None;
+                self.types.intern(TyKind::Fn(FnTy { is_unsafe: *is_unsafe, params, ret, errset }))
+            }
+        }
+    }
+
+    /// The target type of a link or owner: `smu T` is allowed here (shared-mutable storage, a root of its own).
+    fn lower_pointee(&mut self, t: &ast::Type) -> TyId {
+        match &t.kind {
+            ast::TypeKind::Smu(inner) => {
+                let inner = self.lower_ty(inner);
+                self.types.intern(TyKind::Smu(inner))
+            }
+            _ => self.lower_ty(t),
+        }
+    }
+
+    fn lower_path_ty(&mut self, path: &ast::Path, args: &[ast::Type], t: &ast::Type) -> TyId {
+        if path.segments.len() == 1 {
+            let name = path.segments[0].name.as_str();
+            if let Some(kind) = primitive(name) {
+                if !args.is_empty() {
+                    self.error(t.span, format!("`{}` does not take type arguments", name));
+                }
+                return self.types.intern(kind);
+            }
+            if name == "Self"
+                && let Some(s) = self.self_ty
+            {
+                return s;
+            }
+            if let Some(param) = self.lookup_param(name) {
+                if !args.is_empty() {
+                    self.error(t.span, format!("the type parameter `{}` does not take type arguments", name));
+                }
+                return param;
+            }
+            if self.is_builtin_promise(name) {
+                if args.len() != 1 {
+                    self.error(t.span, "`Promise` takes exactly one type argument: `Promise[T]`");
+                    return self.common.error;
+                }
+                let inner = self.lower_ty(&args[0]);
+                return self.types.intern(TyKind::Promise(inner));
+            }
+        }
+        let binding = self.program.resolve_path(self.module, path);
+        match binding {
+            Some(Binding::Def(d)) => match self.program.def(d).kind {
+                DefKind::Struct => {
+                    let args = self.lower_type_args(d, args, t.span);
+                    self.types.intern(TyKind::Struct { def: d, args })
+                }
+                DefKind::Enum => {
+                    let args = self.lower_type_args(d, args, t.span);
+                    self.types.intern(TyKind::Enum { def: d, args })
+                }
+                DefKind::Trait => {
+                    self.error_note(
+                        t.span,
+                        format!("the trait `{}` cannot be used as a type", path_str(path)),
+                        "there are no trait objects; use a type parameter with a bound: `[T: Trait]`",
+                    );
+                    self.common.error
+                }
+                DefKind::Extension => {
+                    self.unsupported(t.span, "`extend` types are");
+                    self.common.error
+                }
+                _ => {
+                    self.error(t.span, format!("`{}` is not a type", path_str(path)));
+                    self.common.error
+                }
+            },
+            Some(_) => {
+                self.error(t.span, format!("`{}` is not a type", path_str(path)));
+                self.common.error
+            }
+            None => {
+                self.error(t.span, format!("cannot find type `{}` in this scope", path_str(path)));
+                self.common.error
+            }
+        }
+    }
+
+    /// Display form of a type for diagnostics (struct and enum names unqualified).
+    pub(super) fn ty_str(&mut self, ty: TyId) -> String {
+        let ty = self.resolve(ty);
+        self.ty_string(ty, false)
+    }
+
+    /// Display form of a type as produced by `typeof` (struct and enum names qualified with their module).
+    pub(super) fn ty_str_qualified(&mut self, ty: TyId) -> String {
+        let ty = self.resolve(ty);
+        self.ty_string(ty, true)
+    }
+
+    fn ty_string(&mut self, ty: TyId, qualified: bool) -> String {
+        let (infer, types, program) = (&mut self.infer, &mut self.types, self.program);
+        let mut kind_of = |t: TyId| {
+            let t = infer.shallow(types, t);
+            types.kind(t).clone()
+        };
+        render_ty(ty, &mut kind_of, &|d| def_name(program, d, qualified))
+    }
+
+    /// Whether `name` denotes the built-in `Promise` type (not shadowed by an item of the current module).
+    pub(super) fn is_builtin_promise(&self, name: &str) -> bool {
+        name == "Promise" && self.program.lookup(self.module, name).is_none()
+    }
+
+    /// Whether values of the type are copied (rather than moved) on transfer.
+    pub(super) fn is_copy(&mut self, ty: TyId) -> bool {
+        let ty = self.resolve(ty);
+        match self.types.kind(ty).clone() {
+            TyKind::Unit => false,
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
+            TyKind::Errset(_) => true,
+            TyKind::Enum { def, args } if args.is_empty() => self.enums.get(&def).is_none_or(|e| e.is_copy),
+            // a generic enum: no destructor and copy payloads (`docs/book/src/items/enums.md`)
+            TyKind::Enum { def, args } => {
+                let Some(sig) = self.enums.get(&def) else { return true };
+                if sig.destructor.is_some() {
+                    return false;
+                }
+                let payloads: Vec<TyId> = sig.variants.iter().flat_map(|v| v.fields.iter().copied()).collect();
+                payloads.into_iter().all(|t| {
+                    let t = self.types.subst(t, &args);
+                    self.is_copy(t)
+                })
+            }
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::Array { elem, .. } => self.is_copy(elem),
+            TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(inner),
+            // a struct is a copy type (its type arguments are bounded by `Copy`), a class never is
+            TyKind::Struct { def, .. } => self.structs.get(&def).is_some_and(|s| s.is_copy),
+            // a type parameter bounded by `Copy`
+            TyKind::Param { index, .. } => self.lang.copy.is_some_and(|c| {
+                self.generics.params.get(index as usize).is_some_and(|p| p.bounds.contains(&c))
+            }),
+            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) => false,
+            TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
+        }
+    }
+
+    /// Whether the enum `def` is a sum type (has a variant with a payload).
+    pub(super) fn is_sum_type(&self, def: DefId) -> bool {
+        self.enums.get(&def).is_some_and(|e| e.is_sum_type())
+    }
+
+    /// `u0` and types equivalent to it (`[T; 0]`), which cannot be the type of a variable, parameter or field.
+    pub(super) fn is_zero_sized_value_ty(&self, ty: TyId) -> bool {
+        match self.types.kind(ty) {
+            TyKind::Unit => true,
+            TyKind::Array { elem, len } => *len == 0 || self.is_zero_sized_value_ty(*elem),
+            _ => false,
+        }
+    }
+
+    /// Whether values of the type can be passed to and returned from extern functions
+    /// (`docs/book/src/items/extern.md`).
+    pub(super) fn is_ffi_safe(&self, ty: TyId) -> bool {
+        matches!(
+            self.types.kind(ty),
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Raw { .. } | TyKind::Error
+        )
+    }
+
+    /// Size in bytes of primitive types (for `sizeof` in constant expressions).
+    pub(super) fn primitive_size(&self, ty: TyId) -> Option<u64> {
+        Some(match self.types.kind(ty) {
+            TyKind::Unit => 0,
+            TyKind::Bool | TyKind::Char => 1,
+            TyKind::Int(it) => (it.bits() / 8) as u64,
+            TyKind::Float(FloatTy::F32) => 4,
+            TyKind::Float(FloatTy::F64) => 8,
+            TyKind::Raw { .. } => 8,
+            TyKind::Array { elem, len } => self.primitive_size(*elem)? * len,
+            _ => return None,
+        })
+    }
+
+    /// The kind of the (resolved) type.
+    pub(super) fn kind_of(&mut self, ty: TyId) -> TyKind {
+        let ty = self.resolve(ty);
+        self.types.kind(ty).clone()
+    }
+
+    pub(super) fn is_error_or_never(&mut self, ty: TyId) -> bool {
+        matches!(self.kind_of(ty), TyKind::Error | TyKind::Never)
+    }
+
+    /// `u0`, `never` or the error type: the types of expressions that need not be used.
+    pub(super) fn is_unit_like(&mut self, ty: TyId) -> bool {
+        matches!(self.kind_of(ty), TyKind::Unit | TyKind::Never | TyKind::Error)
+    }
+
+    /// Whether `==` is defined for the type.
+    pub(super) fn supports_eq(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
+            TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never => true,
+            TyKind::Enum { def, .. } => !self.is_sum_type(def),
+            TyKind::Errset(_) | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::Optional(inner) => {
+                let inner = self.resolve(inner);
+                inner == self.common.never || self.supports_eq(inner)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `<`, `<=`, `>`, `>=` are defined for the type.
+    pub(super) fn supports_ord(&mut self, ty: TyId) -> bool {
+        matches!(
+            self.kind_of(ty),
+            TyKind::Char
+                | TyKind::Int(_)
+                | TyKind::Float(_)
+                | TyKind::IntVar(_)
+                | TyKind::FloatVar(_)
+                | TyKind::Raw { .. }
+                | TyKind::Error
+                | TyKind::Never
+        )
+    }
+
+    /// Whether the type (deeply) contains `never` (an uninferable `none` or empty list).
+    pub(super) fn contains_never(&self, ty: TyId) -> bool {
+        match self.types.kind(ty) {
+            TyKind::Never => true,
+            TyKind::Optional(t) | TyKind::Owner(t) | TyKind::Buffer(t) | TyKind::Promise(t) => self.contains_never(*t),
+            TyKind::Array { elem, .. } | TyKind::Slice { elem, .. } => self.contains_never(*elem),
+            TyKind::Link { target, .. } | TyKind::Raw { target, .. } => self.contains_never(*target),
+            _ => false,
+        }
+    }
+}

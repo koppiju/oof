@@ -1,0 +1,285 @@
+//! Blocks, statements, variable declarations and unpacking (`docs/book/src/expr/blocks.md`,
+//! `docs/book/src/expr/index.md#statements`).
+
+use super::{Expect, unparen};
+use crate::datastructures::ir::ast;
+use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Intrinsic, LocalId, LocalKind};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::FieldSig;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::type_checker::{Checker, plural};
+use crate::utils::diag::Diag;
+
+impl<'p> Checker<'p> {
+    pub(super) fn check_block(&mut self, b: &ast::Block, ex: Expect) -> ExprId {
+        self.b.push_scope();
+        let mut stmts = Vec::new();
+        let mut diverges = false;
+        for s in &b.stmts {
+            if let Some(st) = self.check_stmt(s, &mut diverges) {
+                stmts.push(st);
+            }
+        }
+        let (tail, ty) = match &b.tail {
+            Some(t) => {
+                let id = self.check_expr(t, ex);
+                (Some(id), self.ety(id))
+            }
+            None => (None, if diverges { self.common.never } else { self.common.unit }),
+        };
+        self.b.pop_scope();
+        self.add_expr(ExprKind::Block(hir::Block { stmts, tail }), ty, b.span, b.id)
+    }
+
+    /// The body of a function: its value is returned. A missing value is reported at the end of the body.
+    pub(in crate::passes::type_checker) fn check_fn_block(
+        &mut self,
+        b: &ast::Block,
+        ret: TyId,
+        sig: &ast::FnSig,
+    ) -> ExprId {
+        let unit = self.common.unit;
+        // a final `if` without `else` (or a loop) has type `u0`: report the missing value instead of a mismatch
+        let tail_is_unit_form = b.tail.as_ref().is_some_and(|t| {
+            matches!(
+                &unparen(t).kind,
+                ast::ExprKind::If { else_: None, .. } | ast::ExprKind::While { .. } | ast::ExprKind::For { .. }
+            )
+        });
+        let ex = if tail_is_unit_form && ret != unit { Expect::Hint(ret) } else { Expect::Coerce(ret) };
+        let id = self.check_block(b, ex);
+        let t = self.resolve(self.ety(id));
+        if ret != unit && t == unit {
+            let r = self.ty_str(ret);
+            let end = Span::new(b.span.hi.saturating_sub(1), b.span.hi);
+            let note = if tail_is_unit_form {
+                "the final expression has type `u0` (an `if` without `else` or a loop); every path must end with a value or `return`"
+            } else {
+                "end the body with an expression without `;`, or use `return`"
+            };
+            let msg = format!("missing return value: `{}` must return a value of type `{}`", sig.name.name, r);
+            let d = Diag::error(self.module, end, msg)
+                .label(self.module, sig.ret.span, "return type declared here")
+                .note(note);
+            self.diags.push(d);
+        }
+        id
+    }
+
+    /// Checks a statement; `diverges` is set if it never completes.
+    fn check_stmt(&mut self, s: &ast::Stmt, diverges: &mut bool) -> Option<hir::Stmt> {
+        match &s.kind {
+            ast::StmtKind::Local { modifier, ty, name, init } => {
+                Some(self.check_local_decl(*modifier, ty.as_ref(), name, init.as_ref(), s.span, diverges))
+            }
+            ast::StmtKind::Unpack { targets, value } => Some(self.check_unpack(targets, value, s.span)),
+            ast::StmtKind::Expr { expr, semi } => {
+                let id = self.check_expr(expr, Expect::None);
+                let t = self.ety_default(id);
+                if t == self.common.never {
+                    *diverges = true;
+                }
+                self.check_unused_value(id, t, expr.span, *semi);
+                Some(hir::Stmt::Expr(id))
+            }
+        }
+    }
+
+    /// `T x = e`, `x := e`, `mut T x`, ...: the type is declared or inferred from the initializer.
+    fn check_local_decl(
+        &mut self,
+        modifier: ast::DeclModifier,
+        ty: Option<&ast::Type>,
+        name: &ast::Ident,
+        init: Option<&ast::Expr>,
+        span: Span,
+        diverges: &mut bool,
+    ) -> hir::Stmt {
+        let declared = ty.map(|t| self.lower_ty(t));
+        let init_id = match (declared, init) {
+            (Some(t), Some(e)) => Some(self.check_coerce(e, t)),
+            (None, Some(e)) => Some(self.check_expr(e, Expect::None)),
+            (_, None) => None,
+        };
+        let ty = match (declared, init_id) {
+            (Some(t), _) => t,
+            (None, Some(id)) => self.inferred_local_ty(id, name),
+            (None, None) => {
+                self.error(name.span, format!("`{}` needs a type or an initializer", name.name));
+                self.common.error
+            }
+        };
+        self.check_value_ty(ty, span, "a variable");
+        if let Some(id) = init_id
+            && self.resolve(self.ety(id)) == self.common.never
+        {
+            *diverges = true;
+        }
+        let l = self.add_var_local(name, ty, modifier);
+        self.b.info_mut(l).declared_uninit = init.is_none();
+        self.declare_local(&name.name, l, name.span);
+        hir::Stmt::Local { local: l, init: init_id }
+    }
+
+    /// The type of a variable declared without a type: the (defaulted) type of its initializer, which must not
+    /// contain `never` (as the type of `none` or `[]` does).
+    fn inferred_local_ty(&mut self, init: ExprId, name: &ast::Ident) -> TyId {
+        let t = self.ety_default(init);
+        if t == self.common.never {
+            self.common.error
+        } else if self.contains_never(t) {
+            self.error_note(
+                name.span,
+                format!("cannot infer the type of `{}`", name.name),
+                format!("declare the type explicitly: `T {} = ..`", name.name),
+            );
+            self.common.error
+        } else {
+            t
+        }
+    }
+
+    /// Adds a variable declared with `modifier` (not yet in scope).
+    fn add_var_local(&mut self, name: &ast::Ident, ty: TyId, modifier: ast::DeclModifier) -> LocalId {
+        let mutable = matches!(modifier, ast::DeclModifier::Mut | ast::DeclModifier::Smu);
+        let l = self.b.add_local(&name.name, ty, mutable, LocalKind::Var, name.span);
+        if modifier == ast::DeclModifier::Smu {
+            self.b.local_mut(l).smu = true;
+        }
+        l
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // unused values (`docs/book/src/expr/blocks.md#statement-termination`)
+    // --------------------------------------------------------------------------------------------
+
+    /// Values must be used: only the last expression of a block is its value, and the result of a statement
+    /// `e;` must be `u0`, unless `e` calls a `@discardable` function (or `pop`). `discard e` drops a value.
+    fn check_unused_value(&mut self, id: ExprId, t: TyId, span: Span, semi: bool) {
+        if self.is_unit_like(t) {
+            return;
+        }
+        let ts = self.ty_str(t);
+        if !semi {
+            self.error_note(
+                span,
+                format!("unused value of type `{}`", ts),
+                "only the last expression of a block is its value; use `discard e` to evaluate and drop a value",
+            );
+        } else if !self.is_discardable_call(id) {
+            let what = if self.is_call(id) { "result" } else { "value" };
+            self.error_note(
+                span,
+                format!("unused {} of type `{}`", what, ts),
+                "use `discard e` to evaluate and drop a value",
+            );
+        }
+    }
+
+    /// The function called by `id`, looking through `unsafe` and the argument temporaries of named arguments.
+    fn call_callee(&self, id: ExprId) -> Option<DefId> {
+        match &self.ex(id).kind {
+            ExprKind::Call { callee, .. } => Some(*callee),
+            ExprKind::Block(b) if b.stmts.iter().all(|s| matches!(s, hir::Stmt::Local { .. })) => {
+                b.tail.and_then(|t| self.call_callee(t))
+            }
+            ExprKind::Unsafe(e) => self.call_callee(*e),
+            _ => None,
+        }
+    }
+
+    fn is_call(&self, id: ExprId) -> bool {
+        self.call_callee(id).is_some()
+            || matches!(self.ex(id).kind, ExprKind::CallIndirect { .. } | ExprKind::Intrinsic { .. })
+    }
+
+    fn is_discardable_call(&self, id: ExprId) -> bool {
+        match self.call_callee(id) {
+            Some(d) => self.fn_items.get(&d).is_some_and(|i| Self::has_attr(&i.item.attrs, "discardable")),
+            None => matches!(self.ex(id).kind, ExprKind::Intrinsic { kind: Intrinsic::Pop, .. }),
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // unpacking (`docs/book/src/expr/blocks.md#unpacking`)
+    // --------------------------------------------------------------------------------------------
+
+    /// `a, mut b, .. := s`: binds the fields of a struct value in declaration order; `..` skips fields.
+    fn check_unpack(&mut self, targets: &[ast::UnpackTarget], value: &ast::Expr, span: Span) -> hir::Stmt {
+        let v = self.check_expr(value, Expect::None);
+        let t = self.ety_default(v);
+        let fields = self.unpacked_fields(t, value.span);
+        let rest: Vec<usize> = targets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| matches!(t, ast::UnpackTarget::Rest(_)))
+            .map(|(i, _)| i)
+            .collect();
+        if rest.len() > 1 {
+            self.error(span, "`..` can appear at most once in an unpacking");
+        }
+        let n_targets = targets.len() - rest.len();
+        let n_fields = fields.as_ref().map(|f| f.len()).unwrap_or(n_targets);
+        let ok_count = if rest.is_empty() { n_targets == n_fields } else { n_targets <= n_fields };
+        if fields.is_some() && !ok_count {
+            self.error(span, format!("{} for {}", plural(n_targets, "target"), plural(n_fields, "field")));
+        }
+        // the local bound to each field
+        let mut out: Vec<Option<LocalId>> = vec![None; n_fields];
+        let mut to_declare = Vec::new();
+        let rest_at = rest.first().copied();
+        for (i, target) in targets.iter().enumerate() {
+            // targets after `..` count from the last field
+            let field_idx = match rest_at {
+                Some(r) if i > r => n_fields as isize - (targets.len() - i) as isize,
+                _ => i as isize,
+            };
+            let field_idx = usize::try_from(field_idx).ok().filter(|i| *i < n_fields);
+            if let ast::UnpackTarget::Binding { modifier, name } = target {
+                let fty = match (&fields, field_idx) {
+                    (Some(fs), Some(i)) => fs[i].ty,
+                    _ => self.common.error,
+                };
+                let l = self.add_var_local(name, fty, *modifier);
+                if let Some(i) = field_idx {
+                    out[i] = Some(l);
+                }
+                to_declare.push((name.name.clone(), l, name.span));
+            }
+        }
+        for (name, l, span) in to_declare {
+            self.declare_local(&name, l, span);
+        }
+        hir::Stmt::Unpack { targets: out, value: v }
+    }
+
+    /// The fields of the unpacked value of type `t`, which must be a struct without destructor whose fields
+    /// are all visible; `None` after an error.
+    fn unpacked_fields(&mut self, t: TyId, span: Span) -> Option<Vec<FieldSig>> {
+        match self.kind_of(t) {
+            TyKind::Struct { def, args } => {
+                let mut sig = self.structs[&def].clone();
+                for f in &mut sig.fields {
+                    f.ty = self.types.subst(f.ty, &args);
+                }
+                if sig.destructor.is_some() {
+                    self.error(
+                        span,
+                        format!("`{}` has a destructor and cannot be unpacked", self.program.def(def).name),
+                    );
+                }
+                for f in &sig.fields {
+                    self.check_field_visible(def, &f.name, f.is_pub, span);
+                }
+                Some(sig.fields)
+            }
+            TyKind::Error => None,
+            _ => {
+                let ts = self.ty_str(t);
+                self.error(span, format!("unpacking requires a value of a struct type, found `{}`", ts));
+                None
+            }
+        }
+    }
+}
