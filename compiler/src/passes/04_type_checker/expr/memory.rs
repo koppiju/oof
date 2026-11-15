@@ -84,8 +84,28 @@ impl<'p> Checker<'p> {
                 "write `a[lo..hi]`; it is a mutable slice `[]mut T` where one is expected",
             );
         }
+        // a link to shared-mutable storage (`&counter`, `&*owner`) has type `&smu T`
+        let saved = self.b.allow_smu;
+        self.b.allow_smu =
+            matches!(unparen(operand).kind, ast::ExprKind::Path { .. } | ast::ExprKind::Unary { op: ast::UnOp::Deref, .. });
         let v = self.check_expr(operand, Expect::None);
+        self.b.allow_smu = saved;
         let t = self.ety_default(v);
+        if self.is_smu_place(v) {
+            if mutable {
+                self.error_note(
+                    span,
+                    "a link to shared-mutable storage is written `&x`, of type `&smu T`",
+                    "whether the storage is read or written is decided by the `lock` block that accesses it",
+                );
+            }
+            let target = match self.kind_of(t) {
+                TyKind::Smu(_) => t,
+                _ => self.types.intern(TyKind::Smu(t)),
+            };
+            let ty = self.types.link(false, target);
+            return self.add_expr(ExprKind::Link { mutable: false, place: v }, ty, span, origin);
+        }
         if mutable {
             self.require_mutable_place(v, span, "cannot create a mutable link to this place");
         }

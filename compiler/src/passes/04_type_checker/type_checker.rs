@@ -33,7 +33,7 @@
 //! - `body.rs`: per-body state (locals, scopes, loops), HIR node construction, finalization into `hir::Body`,
 //! - `expr.rs`: the expression dispatcher, literals, names and array literals, with the sub-modules in `expr/`:
 //!   `blocks`, `operators`, `memory`, `control_flow`, `patterns` (with `exhaustiveness`), `calls`, `methods`,
-//!   `overloads` and `errors` (error handling).
+//!   `overloads`, `errors` (error handling) and `concurrency`.
 //!
 //! Generic items are checked once, with their type parameters as opaque types (`generics.rs`); traits and their
 //! impls are checked in `traits.rs`. Monomorphization (pass 5) instantiates them.

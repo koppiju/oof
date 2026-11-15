@@ -205,6 +205,10 @@ fn forwarding_needs_a_superset_clause() {
         "cannot forward errors of `MathErr`: this function has no error set clause",
     );
     err(&with_sets("u32 f() !empty { div(1, 2)! }\nu8 main() { 0 }"), "this function has no error set clause");
+    err(
+        &with_sets("u32 f() !MathErr { p := context { div(1, 2)! }\n Promise::join(p) }\nu8 main() { 0 }"),
+        "cannot forward errors of `MathErr` out of a `context` block",
+    );
 }
 
 #[test]

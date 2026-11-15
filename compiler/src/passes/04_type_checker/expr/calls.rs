@@ -61,6 +61,16 @@ impl<'p> Checker<'p> {
             let ty = self.types.intern(kind);
             return Some(self.call_primitive_ctor(ty, args, span, origin));
         }
+        if let [ty, f] = path.segments.as_slice()
+            && self.is_builtin_promise(&ty.name)
+        {
+            return Some(self.call_promise_fn(f, args, span, origin));
+        }
+        if let [m, f] = path.segments.as_slice()
+            && m.name == "context"
+        {
+            return Some(self.call_context_fn(f, args, span, origin));
+        }
         let name = path_str(path);
         let call = match self.lookup_path(path) {
             Some(Binding::Fns(fs)) => {

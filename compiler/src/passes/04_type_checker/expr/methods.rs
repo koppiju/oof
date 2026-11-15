@@ -5,6 +5,7 @@
 //! `push` and `pop`; promises have none (they are consumed by `Promise::join(p)`).
 
 use super::Expect;
+use super::concurrency::is_promise_fn;
 use super::overloads::Cand;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
@@ -65,6 +66,14 @@ impl<'p> Checker<'p> {
                 TyKind::Error => return self.reject_call(args, span, origin),
                 TyKind::Buffer(elem) if name.name == "push" || name.name == "pop" => {
                     return self.call_buffer_method(recv, elem, name, args, span, origin);
+                }
+                TyKind::Promise(_) if is_promise_fn(&name.name) => {
+                    self.error_note(
+                        name.span,
+                        format!("`{}` is not a method: methods never consume their receiver", name.name),
+                        format!("use `Promise::{}(p)`", name.name),
+                    );
+                    return self.reject_call(args, span, origin);
                 }
                 _ => {}
             }

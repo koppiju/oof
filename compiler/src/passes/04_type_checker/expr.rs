@@ -3,6 +3,7 @@
 
 mod blocks;
 mod calls;
+mod concurrency;
 mod control_flow;
 mod errors;
 mod exhaustiveness;
@@ -147,8 +148,8 @@ impl<'p> Checker<'p> {
                 self.check_for(*is_mut, ty.as_ref(), binding, iter, body, span, origin)
             }
             K::Match { scrutinee, arms } => self.check_match(scrutinee, arms, ex, span, origin),
-            K::Lock { .. } => self.unsupported_expr(span, origin, "`lock` blocks are"),
-            K::Context(_) => self.unsupported_expr(span, origin, "`context` blocks are"),
+            K::Lock { targets, body } => self.check_lock(targets, body, ex, span, origin),
+            K::Context(body) => self.check_context(body, ex, span, origin),
             K::Return(value) => self.check_return(value.as_deref(), span, origin),
             K::Break { value } => self.check_break(value.as_deref(), span, origin),
             K::Continue => self.check_continue(span, origin),

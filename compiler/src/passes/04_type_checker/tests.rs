@@ -3,6 +3,7 @@
 
 mod blocks;
 mod calls;
+mod concurrency;
 mod control_flow;
 mod enums;
 mod errors;
