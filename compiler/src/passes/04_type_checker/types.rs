@@ -306,6 +306,14 @@ impl<'p> Checker<'p> {
         self.types.kind(ty).clone()
     }
 
+    pub(super) fn is_int(&mut self, ty: TyId) -> bool {
+        matches!(self.kind_of(ty), TyKind::Int(_) | TyKind::IntVar(_))
+    }
+
+    pub(super) fn is_numeric(&mut self, ty: TyId) -> bool {
+        matches!(self.kind_of(ty), TyKind::Int(_) | TyKind::IntVar(_) | TyKind::Float(_) | TyKind::FloatVar(_))
+    }
+
     pub(super) fn is_error_or_never(&mut self, ty: TyId) -> bool {
         matches!(self.kind_of(ty), TyKind::Error | TyKind::Never)
     }

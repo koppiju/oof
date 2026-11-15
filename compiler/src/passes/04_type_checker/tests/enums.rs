@@ -13,6 +13,21 @@ fn enum_is_copy(t: &Typed, name: &str) -> bool {
 }
 
 #[test]
+fn c_like_enums() {
+    let t = ok(
+        "enum Color { Red, Green, Blue }\nenum Http { Ok = 200, NotFound = 404 }\nenum Neg { A = -1, B }\nu8 main() {\n c := Color::Green\n u8 n = c as u8\n b := c == Color::Red\n u16 s = Http::NotFound as u16\n 0\n}\n",
+    );
+    let reprs: Vec<String> = t.enums.values().map(|e| ty_name(&t, e.repr)).collect();
+    assert!(
+        reprs.contains(&"u8".to_string()) && reprs.contains(&"u16".to_string()) && reprs.contains(&"i8".to_string())
+    );
+    err("enum Color { Red, Green }\nu8 main() { Color d = 2 as Color; 0 }", "no conversion from integers to enums");
+    err("enum E { A = 1, B = 1 }\nu8 main() { 0 }", "same discriminant");
+    err("enum Color { Red, Green }\nu8 main() { x := Color::Red < Color::Green; 0 }", "cannot be applied");
+    err("enum E { A, B }\nimpl E { u0 drop(Self self) {} }\nu8 main() { 0 }", "cannot have a destructor");
+}
+
+#[test]
 fn sum_type_declarations() {
     let t = ok(&format!("{SHAPE}{ITEM}enum List {{ Cons(u32, ?*List), Nil }}\nu8 main() {{ 0 }}"));
     let rect = t.enums.values().flat_map(|e| &e.variants).find(|v| v.name == "Rect").expect("Rect");
@@ -29,4 +44,10 @@ fn sum_type_declarations() {
     err("enum Bad { A(Bad), B }\nu8 main() { 0 }", "`Bad` contains itself");
     err("struct S(E e)\nenum E { A(S), B }\nu8 main() { 0 }", "contains itself");
     err(&format!("{SHAPE}struct C(Item i)\n{ITEM}u8 main() {{ 0 }}"), "is not a copy type");
+}
+
+#[test]
+fn sum_types_have_no_equality_or_conversion() {
+    err(&format!("{SHAPE}u8 main() {{ x := Shape::Empty == Shape::Empty; 0 }}"), "cannot be applied");
+    err(&format!("{SHAPE}u8 main() {{ x := Shape::Empty as u8; 0 }}"), "only C-like enums convert to integers");
 }

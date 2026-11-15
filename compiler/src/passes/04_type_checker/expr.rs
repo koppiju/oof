@@ -3,6 +3,7 @@
 
 mod blocks;
 mod memory;
+mod operators;
 
 use super::infer::InferTable;
 use super::types::{int_suffix_ty, primitive};
@@ -41,6 +42,11 @@ impl Expect {
             Expect::Coerce(_) => Expect::Coerce(ty),
             _ => Expect::Hint(ty),
         }
+    }
+
+    /// The expected type as a mere hint (for operands, whose conversion is decided by the operator).
+    pub(super) fn hint(self) -> Expect {
+        self.ty().map(Expect::Hint).unwrap_or(Expect::None)
     }
 }
 
@@ -99,6 +105,7 @@ impl<'p> Checker<'p> {
                 let ty = self.ety(v);
                 self.add_expr(ExprKind::Unsafe(v), ty, span, origin)
             }
+            K::Unary { op, operand } => self.check_unary(*op, operand, ex, span, origin),
             K::Link { mutable, operand } => self.check_link(*mutable, operand, span, origin),
             K::New(inner) => self.check_new(inner, ex, span, origin),
             K::NewBuffer(t) => self.check_new_buffer(t, span, origin),
@@ -108,9 +115,9 @@ impl<'p> Checker<'p> {
                 let unit = self.common.unit;
                 self.add_expr(ExprKind::Discard(v), unit, span, origin)
             }
-            K::Unary { .. } | K::Binary { .. } | K::Assign { .. } | K::Cast { .. } => {
-                self.unsupported_expr(span, origin, "operators are")
-            }
+            K::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, ex, span, origin),
+            K::Assign { op, place, value } => self.check_assign(*op, place, value, span, origin),
+            K::Cast { expr, ty } => self.check_cast(expr, ty, span, origin),
             K::Range { .. } => self.invalid_expr(
                 span,
                 origin,

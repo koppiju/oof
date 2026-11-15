@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::Checker;
 use crate::datastructures::ir::ast::NodeId;
-use crate::datastructures::ir::hir::{self, ExprId, LocalId};
+use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
@@ -97,6 +97,12 @@ impl<'p> Checker<'p> {
     pub(super) fn add_expr(&mut self, kind: hir::ExprKind, ty: TyId, span: Span, origin: NodeId) -> ExprId {
         let id = ExprId(self.b.exprs.len() as u32);
         self.b.exprs.push(hir::Expr { kind, ty, span, origin });
+        id
+    }
+
+    pub(super) fn add_pat(&mut self, kind: hir::PatKind, ty: TyId, span: Span, origin: NodeId) -> PatId {
+        let id = PatId(self.b.pats.len() as u32);
+        self.b.pats.push(hir::Pat { kind, ty, span, origin });
         id
     }
 

@@ -110,6 +110,11 @@ impl InferTable {
         }
     }
 
+    pub fn kind(&mut self, v: u32) -> VarKind {
+        let r = self.find(v);
+        self.vars[r as usize].kind
+    }
+
     /// Records that the variable's literal was negated (it cannot become unsigned).
     pub fn mark_signed(&mut self, v: u32) {
         let r = self.find(v);

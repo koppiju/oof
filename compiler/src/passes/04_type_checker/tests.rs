@@ -1,9 +1,11 @@
 //! Tests of the type checker: small programs that must check, and programs with the expected diagnostics.
 //! The shared helpers are here, the tests are in `tests/`, by topic.
 
+mod blocks;
 mod calls;
 mod enums;
 mod items;
+mod literals_operators;
 mod memory;
 
 use super::check_program;

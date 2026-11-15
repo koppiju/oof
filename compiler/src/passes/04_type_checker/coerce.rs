@@ -2,10 +2,10 @@
 //! (`docs/book/src/expr/calls.md#overload-resolution`).
 
 use super::Checker;
-use super::infer::{BindCheck, InferTable};
+use super::infer::{BindCheck, InferTable, VarKind};
 use super::place::PlaceMut;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
-use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind};
+use crate::datastructures::types::ty::{ErrsetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
 
 /// identical types (including an untyped literal taking its default type)
 pub(super) const RANK_EXACT: u8 = 0;
@@ -286,6 +286,33 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// Brings the operands of a binary operator to a common type: equal types, or one operand implicitly
+    /// converted to the type of the other (`docs/book/src/expr/operators.md`), or `all` for two error set values.
+    pub(super) fn unify_operands(&mut self, l: ExprId, r: ExprId) -> Option<(ExprId, ExprId, TyId)> {
+        let (lt, rt) = (self.ety(l), self.ety(r));
+        if self.eq_infer(lt, rt, true).is_some() {
+            let t = self.resolve(lt);
+            let t = if self.types.kind(t) == &TyKind::Error { self.resolve(rt) } else { t };
+            return Some((l, r, t));
+        }
+        let lt = self.resolve(lt);
+        if self.types.kind(lt) != &TyKind::Never
+            && let Some(r2) = self.try_coerce(r, lt)
+        {
+            return Some((l, r2, lt));
+        }
+        let rt = self.resolve(rt);
+        if let Some(l2) = self.try_coerce(l, rt) {
+            return Some((l2, r, rt));
+        }
+        // values of any two error sets can be compared (`docs/book/src/items/errsets.md#error-sets-as-types`)
+        if let (TyKind::Errset(_), TyKind::Errset(_)) = (self.kind_of(lt), self.kind_of(rt)) {
+            let all = self.types.intern(TyKind::Errset(ErrsetTy::All));
+            return Some((self.coerce(l, all), self.coerce(r, all), all));
+        }
+        None
+    }
+
     /// The common type of the values of several branches (`if`/`else`, `match` arms, `break` operands):
     /// the type of the first non-diverging branch to which all other branches convert. The branches are
     /// converted to it. Returns `None` (after which the caller reports an error) if there is no such type.
@@ -310,5 +337,14 @@ impl<'p> Checker<'p> {
             }
         }
         None
+    }
+
+    /// Whether `ty` is an unbound integer variable (the type of an untyped integer literal expression).
+    pub(super) fn is_int_var(&mut self, ty: TyId) -> bool {
+        let t = self.infer.shallow(&mut self.types, ty);
+        match self.types.kind(t) {
+            TyKind::IntVar(v) | TyKind::FloatVar(v) => self.infer.kind(v.0) == VarKind::Int,
+            _ => false,
+        }
     }
 }

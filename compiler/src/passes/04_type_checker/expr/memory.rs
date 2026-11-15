@@ -6,7 +6,7 @@ use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic, Lit};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 
 /// Whether a value of this kind can be indexed and sliced.
@@ -18,6 +18,44 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
     // dereferences and links
     // --------------------------------------------------------------------------------------------
+
+    /// `*e` of an owner, link or (in an unsafe context) raw pointer.
+    pub(super) fn check_deref(&mut self, operand: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
+        let v = self.check_expr(operand, Expect::None);
+        let t = self.ety(v);
+        match self.kind_of(t) {
+            TyKind::Owner(target) | TyKind::Link { target, .. } => {
+                self.check_smu_access(target, span);
+                self.add_expr(ExprKind::Deref(v), target, span, origin)
+            }
+            TyKind::Raw { target, .. } => {
+                if self.b.unsafe_depth == 0 {
+                    self.error_note(
+                        span,
+                        "dereferencing a raw pointer requires an unsafe context",
+                        "wrap the expression in `unsafe`",
+                    );
+                }
+                self.add_expr(ExprKind::Deref(v), target, span, origin)
+            }
+            TyKind::Error => self.error_expr(span, origin),
+            _ => {
+                let ts = self.ty_str(t);
+                self.invalid_expr(span, origin, format!("cannot dereference a value of type `{}`", ts))
+            }
+        }
+    }
+
+    /// Reports an access to shared-mutable storage (a place of type `smu T`) outside of a `lock` target or link.
+    pub(super) fn check_smu_access(&mut self, target: TyId, span: Span) {
+        if !self.b.allow_smu && matches!(self.kind_of(target), TyKind::Smu(_)) {
+            self.error_note(
+                span,
+                "shared-mutable storage can only be accessed in a `lock` block",
+                "write `lock *p as v { .. }` (or `as mut v` to modify it)",
+            );
+        }
+    }
 
     /// Inserts dereferences of owners and links until `stop` accepts the type.
     pub(super) fn autoderef(&mut self, mut v: ExprId, stop: impl Fn(&TyKind) -> bool) -> ExprId {
@@ -65,6 +103,12 @@ impl<'p> Checker<'p> {
             "a link cannot point into the inline payload of an optional",
             "store the payload behind an owner (`?*T`) and link to the owner's target",
         );
+    }
+
+    /// A link to the place `place` (as the receiver of a method), with the span of `place`.
+    pub(super) fn link_to(&mut self, place: ExprId, place_ty: TyId, mutable: bool) -> ExprId {
+        let ty = self.types.link(mutable, place_ty);
+        self.add_derived_expr(ExprKind::Link { mutable, place }, ty, place)
     }
 
     /// `a[lo..hi]`, `a[lo..=hi]`, `a[..]`, ...: a slice of an array, growable array or slice; a mutable slice

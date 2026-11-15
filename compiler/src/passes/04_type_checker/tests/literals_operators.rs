@@ -1,0 +1,96 @@
+//! Literals, type inference and operators.
+
+use super::*;
+
+// ------------------------------------------------------------------------------------------------
+// literals and inference
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn literal_defaults() {
+    let t = ok_main("a := 7\nb := 3000000000\nc := 10000000000000000000\nd := 1.5\ne := -5\nf := 'x'\ng := true");
+    assert_eq!(local_ty(&t, "a"), "i32");
+    assert_eq!(local_ty(&t, "b"), "i64");
+    assert_eq!(local_ty(&t, "c"), "u64");
+    assert_eq!(local_ty(&t, "d"), "f64");
+    assert_eq!(local_ty(&t, "e"), "i32");
+    assert_eq!(local_ty(&t, "f"), "char");
+    assert_eq!(local_ty(&t, "g"), "bool");
+}
+
+#[test]
+fn literals_take_type_from_context() {
+    let t = ok_main("u8 a = 200\nf64 e = 3\ni8 x = -128\nx2 := 7u64\nu64 y = 1 + 2\nf32 z = 1.5");
+    assert_eq!(local_ty(&t, "x2"), "u64");
+    // `f64 e = 3` becomes a float literal
+    let b = main_body(&t);
+    assert!(b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Lit(Lit::Float(f)) if f == 3.0)));
+    // `-128` is a single negative literal
+    assert!(b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Lit(Lit::Int(v)) if v as i128 == -128)));
+}
+
+#[test]
+fn literal_out_of_range() {
+    err_main("u8 b = 300", "integer literal `300` does not fit in `u8`");
+    err_main("x := 300u8", "does not fit in `u8`");
+    err_main("u8 x = -1", "unsigned");
+    err_main("i32 x = 1.5", "mismatched types: expected `i32`, found `{float}`");
+    err_main("bool b = 1", "mismatched types");
+}
+
+#[test]
+fn literal_typed_by_other_operand() {
+    let t = ok_main("u8 a = 1\nb := a + 2\nc := 2 * a");
+    assert_eq!(local_ty(&t, "b"), "u8");
+    assert_eq!(local_ty(&t, "c"), "u8");
+}
+
+// ------------------------------------------------------------------------------------------------
+// operators
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn operator_widening() {
+    let t = ok_main("u8 a = 1\nu32 b = 2\nu32 c = a + b\nbool lt = a < b\ni64 w = b");
+    assert!(has_coercion(&t, Coercion::NumericWiden));
+    assert_eq!(local_ty(&t, "lt"), "bool");
+}
+
+#[test]
+fn operator_errors() {
+    err_main("u32 b = 2\ni32 d = -1\ne := b + d", "mismatched operand types for `+`: `u32` and `i32`");
+    err_main("x := true + false", "operator `+` cannot be applied to values of type `bool`");
+    err_main("x := 'a' < 1", "mismatched operand types");
+    err_main("u32 x = 1\ny := -x", "cannot negate a value of the unsigned type `u32`");
+    err_main("x := !1", "cannot apply `!`");
+    err_main("i32 a = 1\n&i32 r = &a\nx := r + 1", "links are not dereferenced");
+    err_main("i32 a = 1\n&i32 r = &a\nx := r == r", "links and owners cannot be compared");
+    err_main("x := 1 && true", "mismatched types: expected `bool`");
+}
+
+/// `e == none` tests any optional for emptiness, also optionals whose payload has no `==`.
+#[test]
+fn compare_with_none() {
+    let src = "struct Node(i32 v)\n";
+    let t = ok(&format!(
+        "{}u8 main() {{ ?*Node n = none\nbool a = n == none\nbool b = none != n\n?&i32 l = none\nbool c = (l) == none\n0 }}",
+        src
+    ));
+    // lowered to a test that inspects the optional in place
+    assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Match { .. })));
+    ok_main("?i32 x = some(1)\nbool a = x == none\nbool b = none == none\nbool c = x == some(1)");
+    err_main("i32 x = 1\nbool a = x == none", "only optionals can be compared with `none`, found `i32`");
+}
+
+#[test]
+fn operator_kinds() {
+    ok_main(
+        "x := 1 << 3\ny := 7u8 >> 1u32\nz := 5 & 3 | 1 ^ 2\nb := true & false\nc := 'a' <= 'z'\nf := 1.5 % 2.0\nn := ~0u8",
+    );
+}
+
+#[test]
+fn shifts_keep_left_type() {
+    let t = ok_main("u8 a = 1\nb := a << 3u64");
+    assert_eq!(local_ty(&t, "b"), "u8");
+}
