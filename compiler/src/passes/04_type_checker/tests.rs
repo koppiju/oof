@@ -9,9 +9,10 @@ mod generics;
 mod items;
 mod literals_operators;
 mod memory;
+mod traits;
 
 use super::check_program;
-use crate::datastructures::ir::hir::{BindingMode, Body, Coercion, ExprKind, Lit, PatKind};
+use crate::datastructures::ir::hir::{BindingMode, Body, Coercion, ExprKind, Intrinsic, Lit, PatKind};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::resolver::load_source;
@@ -53,6 +54,21 @@ fn err(src: &str, needle: &str) {
         errors,
         src
     );
+}
+
+/// Expects a warning containing `needle` (in its message or notes) and no errors.
+#[track_caller]
+fn warn(src: &str, needle: &str) {
+    let (_, diags) = check(src);
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert!(errors.is_empty(), "unexpected errors: {:#?}\nin:\n{}", errors, src);
+    let warnings: Vec<String> = diags
+        .list
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .map(|d| format!("{} [{}]", d.msg, d.notes.join("; ")))
+        .collect();
+    assert!(warnings.iter().any(|m| m.contains(needle)), "expected a warning containing {:?}, got {:#?}", needle, warnings);
 }
 
 #[track_caller]

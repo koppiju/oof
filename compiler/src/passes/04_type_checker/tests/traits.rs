@@ -1,0 +1,151 @@
+//! Traits, trait impls, method resolution through traits, the orphan rule, `Eq`/`Ord` operators and `Clone`.
+
+use super::*;
+
+const SHAPE: &str = "trait Shape { f64 .area(); Self unit(); bool .big() { this.area() > 10.0 } }\n\
+                     struct Sq(f64 s)\n";
+
+#[test]
+fn trait_impls_and_method_calls() {
+    let t = ok(&format!(
+        "{SHAPE}impl Shape for Sq {{ f64 .area() {{ this.s * this.s }} Self unit() {{ Sq(1.0) }} }}\n\
+         u8 main() {{ q := Sq(2.0); a := q.area(); b := q.big(); u := Sq::unit(); c := Shape::area(&q); 0 }}"
+    ));
+    assert_eq!(local_ty(&t, "a"), "f64");
+    assert_eq!(local_ty(&t, "b"), "bool");
+    // trait calls are calls of the trait member with `Self` as type argument
+    let calls = main_body(&t).exprs.iter().filter(|e| matches!(&e.kind, ExprKind::Call { ty_args, .. } if ty_args.len() == 1)).count();
+    assert!(calls >= 4, "{calls}");
+}
+
+#[test]
+fn impl_members_must_match_the_trait() {
+    err(&format!("{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} }}\nu8 main() {{ 0 }}"), "missing `Sq unit()`");
+    err(
+        &format!("{SHAPE}impl Shape for Sq {{ i32 .area() {{ 1 }} Self unit() {{ Sq(1.0) }} }}\nu8 main() {{ 0 }}"),
+        "the return types differ",
+    );
+    err(
+        &format!("{SHAPE}impl Shape for Sq {{ f64 mut.area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} }}\nu8 main() {{ 0 }}"),
+        "different kind of function",
+    );
+    err(
+        &format!("{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} u0 .extra() {{ }} }}\nu8 main() {{ 0 }}"),
+        "`extra` is not a member of the trait `Shape`",
+    );
+    err(
+        &format!("{SHAPE}impl Shape for Sq {{ pub f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} }}\nu8 main() {{ 0 }}"),
+        "`pub` is not allowed",
+    );
+}
+
+#[test]
+fn override_of_provided_functions() {
+    ok(&format!(
+        "{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} override bool .big() {{ true }} }}\nu8 main() {{ 0 }}"
+    ));
+    err(
+        &format!("{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} bool .big() {{ true }} }}\nu8 main() {{ 0 }}"),
+        "mark the redefinition `override`",
+    );
+    err(
+        &format!("{SHAPE}impl Shape for Sq {{ override f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} }}\nu8 main() {{ 0 }}"),
+        "does not replace a provided function",
+    );
+}
+
+#[test]
+fn trait_declaration_rules() {
+    err("trait T { u0 .f(); u0 .f(); }\nu8 main() { 0 }", "trait members cannot be overloaded");
+    err("trait T { pub u0 .f(); }\nu8 main() { 0 }", "`pub` is not allowed here");
+    err("trait T[X] { }\nu8 main() { 0 }", "generic traits are not supported yet");
+    err("trait T { }\nu0 f(T x) { }\nu8 main() { 0 }", "cannot be used as a type");
+}
+
+#[test]
+fn method_resolution_prefers_inherent_methods_and_detects_ambiguity() {
+    let src = "trait A { u8 .m(); }\ntrait B { u8 .m(); }\nstruct S(u8 v)\n\
+               impl A for S { u8 .m() { 1 } }\nimpl B for S { u8 .m() { 2 } }\n";
+    err(&format!("{src}u8 main() {{ S(0).m() }}"), "`m` is ambiguous");
+    ok(&format!("{src}u8 main() {{ A::m(&S(0)) + B::m(&S(0)) }}"));
+    // an inherent method wins over trait methods
+    ok(&format!("{src}impl S {{ u8 .m() {{ 3 }} }}\nu8 main() {{ S(0).m() }}"));
+    // through owners and links
+    ok("trait A { u8 .m(); }\nstruct S(u8 v)\nimpl A for S { u8 .m() { this.v } }\nu8 main() { h := new S(1); l := &*h; h.m() + l.m() }");
+}
+
+#[test]
+fn associated_trait_functions_through_types_and_parameters() {
+    ok("trait Z { Self zero(); }\nstruct N(i32 v)\nimpl Z for N { Self zero() { N(0) } }\n\
+        T make[T: Z]() { T::zero() }\nu8 main() { N a = make(); b := N::zero(); N c = Z::zero(); 0 }");
+    err("trait Z { Self zero(); }\nu8 main() { x := Z::zero(); 0 }", "cannot infer the type argument `Self`");
+}
+
+#[test]
+fn orphan_rule_and_conflicting_impls() {
+    err("trait T { }\nstruct S()\nimpl T for S { }\nimpl T for S { }\nu8 main() { 0 }", "conflicting implementations of `T` for `S`");
+    err(
+        "trait T { }\nstruct B[X](X v)\nimpl[X] T for B[X] { }\nimpl T for B[i32] { }\nu8 main() { 0 }",
+        "conflicting implementations",
+    );
+    err("impl Ord for i32 { Ordering .cmp(&i32 o) { Ordering::Equal } }\nu8 main() { 0 }", "foreign trait `Ord` for the foreign type `i32`");
+    // a local trait may be implemented for any type
+    ok("trait T { u8 .v(); }\nimpl T for i32 { u8 .v() { 1 } }\nimpl T for *bool { u8 .v() { 2 } }\nu8 main() { 3.v() }");
+}
+
+#[test]
+fn comparison_operators_use_eq_and_ord() {
+    let src = "struct P(i32 x)\n\
+               impl Eq for P { bool .eq(&P o) { this.x == o.x } }\n\
+               impl Ord for P { Ordering .cmp(&P o) { if this.x < o.x { Ordering::Less } else { Ordering::Greater } } }\n\
+               u8 main() { a := P(1) == P(2); b := P(1) < P(2); c := P(1) != P(2); 0 }";
+    let t = ok(src);
+    assert_eq!(local_ty(&t, "a"), "bool");
+    err("struct P(i32 x)\nu8 main() { a := P(1) == P(2); 0 }", "operator `==` cannot be applied");
+    err("enum C { A, B }\nimpl Eq for C { bool .eq(&C o) { true } }\nu8 main() { 0 }", "implements `Eq` already");
+}
+
+#[test]
+fn clone_and_copy() {
+    ok("@impl(Clone) class S(*i32 v, ?*S next)\nu8 main() { s := S(new 1, none); t := s.clone(); h := new 2; g := h.clone(); 0 }");
+    err("class N(*i32 v)\n@impl(Clone) class S(N n)\nu8 main() { 0 }", "`@impl(Clone)` is not possible for `S`: field `n`");
+    err("class N(*i32 v)\nu8 main() { n := N(new 1); m := n.clone(); 0 }", "no method `clone`");
+    err("struct C(i32 v)\nimpl Clone for C { Self .clone() { C(1) } }\nu8 main() { 0 }", "copy type and cannot implement `Clone`");
+    ok("struct C(i32 v)\nu8 main() { a := C(1); b := a; c := a; 0 }");
+    ok("struct P(i32 x)\n@impl(Clone) class C(P p, *P q, [P] r)\nu8 main() { c := C(P(1), new P(2), new [P]); d := c.clone(); 0 }");
+    err("struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
+    err("class C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
+}
+
+/// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`
+/// (`docs/book/src/items/traits.md#impl`).
+#[test]
+fn impl_requests() {
+    warn("@impl(Clone)\nstruct S(i32 v)\nu8 main() { 0 }", "`@impl(Clone)` is redundant: the struct `S` is a copy type");
+    warn("@impl(Copy)\nstruct S(i32 v)\nu8 main() { 0 }", "`@impl(Copy)` is redundant");
+    err("@impl(Copy)\nclass C(i32 v)\nu8 main() { 0 }", "the class `C` cannot implement `Copy`: a class is always moved");
+    err("@impl(Eq)\nclass C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Eq` for `C` [only `Clone`");
+    err("@impl(Clone, Nope)\nclass C(i32 v)\nu8 main() { 0 }", "cannot find trait `Nope`");
+    err("struct P(i32 x)\n@impl(P)\nclass C(i32 v)\nu8 main() { 0 }", "`P` is not a trait");
+    err("@impl(Clone[i32])\nclass C(i32 v)\nu8 main() { 0 }", "the arguments of `@impl` must be trait names");
+    err("@impl\nclass C(i32 v)\nu8 main() { 0 }", "`@impl` needs the traits to implement");
+    err(
+        "@impl(Clone)\nclass C(*i32 v)\nimpl Clone for C { Self .clone() { C(new 1) } }\nu8 main() { 0 }",
+        "`C` is declared `@impl(Clone)` and cannot implement `Clone` explicitly too",
+    );
+    err(
+        "class N(*i32 v)\n@impl(Clone)\nclass C(i32 a, N n)\nu8 main() { 0 }",
+        "`@impl(Clone)` is not possible for `C`: field `n` of type `N` does not implement `Clone`",
+    );
+    // a field of a class that implements `Clone` itself
+    ok("class N(*i32 v)\nimpl Clone for N { Self .clone() { N(new 1) } }\n@impl(Clone)\nclass C(N n)\n\
+        u8 main() { c := C(N(new 1)); d := c.clone(); 0 }");
+}
+
+#[test]
+fn replace_and_swap() {
+    let t = ok("u8 main() { mut a := 1; mut b := 2; old := replace(&mut a, 5); swap(&mut a, &mut b); 0 }");
+    assert_eq!(local_ty(&t, "old"), "i32");
+    err_main("a := 1\nx := replace(&a, 2)", "must be a mutable link");
+    err_main("mut a := 1\nx := replace(&mut a, true)", "mismatched types");
+}

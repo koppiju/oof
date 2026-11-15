@@ -1,6 +1,8 @@
 // The prelude: its public names are available in every module without `use`
 // (`docs/book/src/items/modules.md#name-resolution`). `replace` and `swap` are implemented by the compiler.
 
+use std.cmp::{Eq, Ord, Ordering}
+
 // The values of a copy type are duplicated bit by bit on every transfer (`docs/book/src/items/traits.md#copy`).
 pub trait Copy {}
 

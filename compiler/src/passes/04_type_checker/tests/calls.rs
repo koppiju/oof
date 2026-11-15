@@ -14,6 +14,35 @@ fn overload_resolution() {
 }
 
 #[test]
+fn methods_and_associated_functions() {
+    let src = "struct Counter(u32 n)\nimpl Counter {\n Counter zero() { Counter(0) }\n u32 .get() { this.n }\n u0 mut.add(u32 d) { this.n += d }\n}\n";
+    let t = ok(&format!(
+        "{}u8 main() {{\n mut c := Counter::zero()\n c.add(5)\n u32 v = c.get()\n mut h := new Counter(0)\n h.add(1)\n u32 w = Counter(3).get()\n Counter::add(&mut c, 2)\n 0\n}}",
+        src
+    ));
+    let b = main_body(&t);
+    assert!(b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Link { mutable: true, .. })));
+    err(
+        &format!("{}u8 main() {{ Counter a = Counter(1); a.add(1); 0 }}", src),
+        "cannot call the mutating method `add`",
+    );
+    err(&format!("{}u8 main() {{ k := new Counter(0); k.add(1); 0 }}", src), "cannot call the mutating method");
+    err(
+        &format!("{}u8 main() {{ mut c := Counter(0); &Counter l = &c; l.add(1); 0 }}", src),
+        "cannot call the mutating method",
+    );
+    err(
+        &format!("{}u8 main() {{ c := Counter(0); x := c.zero(); 0 }}", src),
+        "is an associated function of `Counter`, not a method",
+    );
+    err(&format!("{}u8 main() {{ c := Counter(0); x := c.nope(); 0 }}", src), "no method `nope` on type `Counter`");
+    err("struct C(u32 n)\nimpl C { u0 .reset() { this.n = 0 } }\nu8 main() { 0 }", "immutable link `&C`");
+    ok(
+        "struct C(u32 n)\nimpl C { C make() { Self::other() }\n C other() { C(1) }\n Self .me() { C(this.n) } }\nu8 main() { 0 }",
+    );
+}
+
+#[test]
 fn function_pointers() {
     ok("i32 add(i32 a, i32 b) { a + b }\nu8 main() { fn i32 (i32, i32) op = add; i32 r = op(2, 3); 0 }");
     err(

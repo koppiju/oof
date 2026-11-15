@@ -83,6 +83,7 @@ fn std_module_source(name: &str) -> Option<&'static str> {
              // they take a format string with `%` placeholders followed by one argument per placeholder.\n",
         ),
         PRELUDE => Some(include_str!("std/prelude.oof")),
+        "std.cmp" => Some(include_str!("std/cmp.oof")),
         _ => None,
     }
 }

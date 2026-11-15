@@ -87,6 +87,19 @@ fn arrays_and_slices() {
 }
 
 #[test]
+fn growable_arrays() {
+    let t = ok_main(
+        "mut [u32] v = new [u32]\nv.push(1)\nv.push(2)\n[]u32 view = &v\nusize n = v.len\n?u32 last = v.pop()\nw := new [1, 2, 3]\nu32 first = v[0]",
+    );
+    assert_eq!(local_ty(&t, "w"), "[i32]");
+    let b = main_body(&t);
+    assert!(b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Intrinsic { kind: Intrinsic::Push, .. })));
+    err_main("v := new [u32]\nv.push(1)", "cannot modify this growable array");
+    err_main("mut v := new [u32]\nv.push(true)", "mismatched types");
+    err_main("mut v := new [u32]\nn := v.len()", "`len` is a field");
+}
+
+#[test]
 fn buffer_literal_takes_expected_element_type() {
     let t = ok_main("[u8] v = new [1, 2]\nx := [none, some(1)]");
     assert_eq!(local_ty(&t, "v"), "[u8]");

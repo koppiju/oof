@@ -6,6 +6,7 @@ mod calls;
 mod control_flow;
 mod exhaustiveness;
 mod memory;
+mod methods;
 mod operators;
 mod overloads;
 mod patterns;
@@ -129,7 +130,9 @@ impl<'p> Checker<'p> {
                 "a range can only be used as the iterand of `for`, as an index, or as a pattern",
             ),
             K::Call { callee, args } => self.check_call(callee, args, ex, span, origin),
-            K::MethodCall { .. } => self.unsupported_expr(span, origin, "method calls are"),
+            K::MethodCall { receiver, name, type_args, args } => {
+                self.check_method_call(receiver, name, type_args, args, ex, span, origin)
+            }
             K::Field { base, name } => self.check_field(base, name, span, origin),
             K::Index { base, index } => self.check_index(base, index, ex, span, origin),
             K::Unwrap(inner) => self.check_unwrap(inner, span, origin),

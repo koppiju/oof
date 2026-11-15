@@ -1,0 +1,231 @@
+//! Method calls `e.m(args)` (`docs/book/src/expr/calls.md#method-calls`): the receiver is dereferenced through
+//! owners and links until a type is reached that has a method `m`, first among its inherent methods, then among the
+//! methods of the traits in scope implemented for it (`docs/book/src/items/traits.md#method-resolution`; for a type
+//! parameter, the traits of its bounds). The receiver is passed as a link. Growable arrays have the built-in methods
+//! `push` and `pop`; promises have none (they are consumed by `Promise::join(p)`).
+
+use super::Expect;
+use super::overloads::Cand;
+use crate::datastructures::ir::ast;
+use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::type_checker::Checker;
+
+/// The receiver of a method call after dereferencing: a place.
+struct Receiver {
+    place: ExprId,
+    ty: TyId,
+    /// the span of the receiver expression
+    span: Span,
+}
+
+/// The method being called: its name and explicit type arguments.
+struct MethodName<'a> {
+    name: &'a ast::Ident,
+    explicit: Vec<TyId>,
+}
+
+/// What a method name denotes for a receiver type (one step of the automatic dereferencing).
+enum MethodLookup {
+    /// methods of the inherent impls (overloads of one name)
+    Inherent(Vec<DefId>),
+    /// the method `member` of a trait that is in scope and implemented for the type, or of a bound of a type
+    /// parameter
+    Trait(DefId),
+    /// methods of several such traits (the call must name the trait)
+    Ambiguous(Vec<DefId>),
+    /// only associated functions of that name (which method syntax cannot call)
+    AssocOnly,
+    None,
+}
+
+impl<'p> Checker<'p> {
+    // the parameters describe the call
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn check_method_call(
+        &mut self,
+        receiver: &ast::Expr,
+        name: &ast::Ident,
+        type_args: &[ast::Type],
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
+        let m = MethodName { name, explicit };
+        let mut place = self.check_expr(receiver, Expect::None);
+        loop {
+            let ty = self.ety_default(place);
+            let recv = Receiver { place, ty, span: receiver.span };
+            let kind = self.kind_of(ty);
+            match kind {
+                TyKind::Error => return self.reject_call(args, span, origin),
+                TyKind::Buffer(elem) if name.name == "push" || name.name == "pop" => {
+                    return self.call_buffer_method(recv, elem, name, args, span, origin);
+                }
+                _ => {}
+            }
+            match self.lookup_method(ty, &name.name) {
+                MethodLookup::Inherent(methods) => return self.call_inherent_method(methods, recv, &m, args, ex, span, origin),
+                MethodLookup::Trait(member) => return self.call_trait_method(member, recv, &m, args, ex, span, origin),
+                MethodLookup::Ambiguous(members) => {
+                    self.report_ambiguous_trait_fn(&name.name, &members, name.span);
+                    return self.reject_call(args, span, origin);
+                }
+                MethodLookup::AssocOnly => {
+                    let type_name = self.ty_str(ty);
+                    self.error_note(
+                        name.span,
+                        format!("`{}` is an associated function of `{}`, not a method", name.name, type_name),
+                        format!("call it as `{}::{}(..)`", type_name, name.name),
+                    );
+                    return self.reject_call(args, span, origin);
+                }
+                MethodLookup::None => {}
+            }
+            match kind {
+                TyKind::Owner(target) | TyKind::Link { target, .. } => place = self.deref_expr(place, target),
+                k => {
+                    let ts = self.ty_str(ty);
+                    let msg = format!("no method `{}` on type `{}`", name.name, ts);
+                    if name.name == "len" && matches!(k, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_)) {
+                        self.error_note(name.span, msg, "`len` is a field: write `x.len`");
+                    } else {
+                        self.error(name.span, msg);
+                    }
+                    return self.reject_call(args, span, origin);
+                }
+            }
+        }
+    }
+
+    /// A method of the inherent impls of the receiver's struct or enum. The type arguments of a generic type are
+    /// the leading type arguments of its methods.
+    // the parameters describe the call
+    #[allow(clippy::too_many_arguments)]
+    fn call_inherent_method(
+        &mut self,
+        methods: Vec<DefId>,
+        recv: Receiver,
+        m: &MethodName,
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let methods = self.check_visible_fns(&m.name.name, &methods, m.name.span);
+        let mut known = self.type_args_of(recv.ty);
+        known.extend(m.explicit.iter().copied());
+        let cands: Vec<Cand> = methods.iter().map(|f| self.cand_of(*f, false, &known, ex)).collect();
+        self.finish_method_call(&cands, recv, m, args, span, origin)
+    }
+
+    /// A method of a trait (in scope and implemented for the receiver's type, or a bound of a type parameter): the
+    /// trait member with the receiver's type as `Self`.
+    // the parameters describe the call
+    #[allow(clippy::too_many_arguments)]
+    fn call_trait_method(
+        &mut self,
+        member: DefId,
+        recv: Receiver,
+        m: &MethodName,
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        if !m.explicit.is_empty() {
+            self.error(span, format!("the trait method `{}` has no type parameters", m.name.name));
+        }
+        let cand = self.cand_of(member, false, &[recv.ty], ex);
+        self.finish_method_call(&[cand], recv, m, args, span, origin)
+    }
+
+    /// Resolves the call among the methods `cands`, then links the receiver (`&place` or `&mut place`).
+    fn finish_method_call(
+        &mut self,
+        cands: &[Cand],
+        recv: Receiver,
+        m: &MethodName,
+        args: &[ast::Arg],
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let name = &m.name.name;
+        let Some(resolved) = self.resolve_overload(name, cands, args, span) else {
+            return self.error_expr(span, origin);
+        };
+        let def = cands[resolved.cand].def;
+        let mutable = self.fns[&def].receiver.unwrap_or(false);
+        if mutable {
+            let what = format!("cannot call the mutating method `{}` on this place", name);
+            self.require_mutable_place(recv.place, recv.span, &what);
+        }
+        if self.points_into_inline_payload(recv.place) {
+            self.error_note(
+                recv.span,
+                "a method receiver cannot be linked inside the inline payload of an optional",
+                "store the payload behind an owner (`?*T`)",
+            );
+        }
+        self.check_unsafe_call(def, name, span);
+        let link = self.link_to(recv.place, recv.ty, mutable);
+        self.finish_call(def, resolved, vec![link], span, origin)
+    }
+
+    /// `b.push(x)` and `b.pop()` of a growable array `b` (which must be a mutable place) with elements `elem`.
+    fn call_buffer_method(
+        &mut self,
+        recv: Receiver,
+        elem: TyId,
+        name: &ast::Ident,
+        args: &[ast::Arg],
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        self.require_mutable_place(recv.place, recv.span, "cannot modify this growable array");
+        let link = self.link_to(recv.place, recv.ty, true);
+        if name.name == "push" {
+            // `DefId(u32::MAX)`: a pseudo candidate for the intrinsic
+            let cand = Cand::plain(DefId(u32::MAX), vec![("value".into(), elem)]);
+            let Some(resolved) = self.resolve_overload("push", &[cand], args, span) else {
+                return self.error_expr(span, origin);
+            };
+            let unit = self.common.unit;
+            let args = vec![link, resolved.args[0]];
+            let call = self.add_expr(ExprKind::Intrinsic { kind: Intrinsic::Push, args }, unit, span, origin);
+            return self.wrap_prelude(resolved.prelude, call);
+        }
+        if !args.is_empty() {
+            self.error(span, "`pop` takes no arguments");
+            self.check_args_unhinted(args);
+        }
+        let ot = self.types.optional(elem);
+        self.add_expr(ExprKind::Intrinsic { kind: Intrinsic::Pop, args: vec![link] }, ot, span, origin)
+    }
+
+    /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the
+    /// inherent methods first, then the methods of the traits (`docs/book/src/items/traits.md#method-resolution`).
+    fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
+        let mut assoc_only = false;
+        if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = self.kind_of(ty) {
+            let fs = self.program.assoc_fns(def, name);
+            let methods: Vec<DefId> =
+                fs.iter().copied().filter(|f| self.fns.get(f).is_some_and(|s| s.receiver.is_some())).collect();
+            if !methods.is_empty() {
+                return MethodLookup::Inherent(methods);
+            }
+            assoc_only = !fs.is_empty();
+        }
+        let members = self.trait_members_named(ty, name, true);
+        match members.as_slice() {
+            [m] => MethodLookup::Trait(*m),
+            [] if assoc_only => MethodLookup::AssocOnly,
+            [] => MethodLookup::None,
+            _ => MethodLookup::Ambiguous(members),
+        }
+    }
+}

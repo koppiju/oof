@@ -37,6 +37,10 @@ pub(super) struct CandGenerics {
 }
 
 impl Cand {
+    /// A non-generic candidate.
+    pub(super) fn plain(def: DefId, params: Vec<(String, TyId)>) -> Cand {
+        Cand { def, params, generic: None }
+    }
 }
 
 /// The outcome of overload resolution.
