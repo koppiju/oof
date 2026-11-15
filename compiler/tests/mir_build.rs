@@ -124,6 +124,62 @@ fn#4() -> u0 {
 }
 
 #[test]
+fn conditional_move_uses_a_drop_flag() {
+    snapshot(
+        &format!("{POINT}u0 cond(bool c) {{\n p := new Point(1, 2)\n if c {{ consume(p) }}\n}}\nu8 main() {{ 0 }}"),
+        "cond",
+        r#"
+fn#4(_1: bool) -> u0 {
+    let _0: u0;
+    let _2: u0;
+    let _3: *struct#0; // p
+    let _4: struct#0;
+    let _5: bool;
+    let _6: bool;
+    bb0: {
+        _6 = const false;
+        StorageLive(_3);
+        _6 = const false;
+        StorageLive(_4);
+        _4 = struct#0(const 1_i32, const 2_i32);
+        _3 = new(move _4);
+        _6 = const true;
+        StorageDead(_4);
+        StorageLive(_5);
+        _5 = copy _1;
+        if copy _5 -> [true: bb2, false: bb3];
+    }
+    bb1: {
+        StorageDead(_5);
+        if copy _6 -> [true: bb5, false: bb6];
+    }
+    bb2: {
+        _6 = const false;
+        _0 = fn#3(move _3) -> bb4;
+    }
+    bb3: {
+        goto bb1;
+    }
+    bb4: {
+        goto bb1;
+    }
+    bb5: {
+        DestroyGroup([_3], check L0001);
+        goto bb6;
+    }
+    bb6: {
+        _6 = const false;
+        StorageDead(_3);
+        _6 = const false;
+        StorageDead(_1);
+        return;
+    }
+}
+"#,
+    );
+}
+
+#[test]
 fn dynamic_index_is_bounds_checked() {
     snapshot(
         "i32 index([i32; 4] a, usize i) { a[i] }\ni32 konst([i32; 4] a) { a[2] }\nu8 main() { 0 }",
@@ -261,8 +317,16 @@ fn use_after_move_is_an_error() {
 
 #[test]
 fn use_of_possibly_uninitialized_is_an_error() {
+    let b = build("u8 main() {\n i32 x\n if true { x = 1 }\n y := x + 1\n 0\n}");
+    assert_eq!(b.errors(), vec!["use of possibly uninitialized variable `x`"]);
     let b = build("u8 main() {\n i32 x\n y := x + 1\n 0\n}");
     assert_eq!(b.errors(), vec!["use of uninitialized variable `x`"]);
+}
+
+#[test]
+fn deferred_initialization_is_accepted() {
+    let b = build("u8 main() {\n u32 z\n if true { z = 1 } else { z = 2 }\n w := z\n 0\n}");
+    assert!(b.errors().is_empty(), "{:?}", b.errors());
 }
 
 #[test]
@@ -378,6 +442,17 @@ fn#3(_1: *struct#0) -> *i32 {
     );
 }
 
+/// The drop flags of a parameter's paths start set: the parameter is initialized on entry.
+#[test]
+fn drop_flags_of_parameters_start_initialized() {
+    let b = build("class P(*i32 a, *i32 b)\nu0 f(*P p, bool c) { if c { x := p.a } }\nu8 main() { 0 }");
+    assert!(b.errors().is_empty(), "{:?}", b.errors());
+    let f = b.pretty("f");
+    let entry = f.split("bb0: {").nth(1).and_then(|s| s.lines().nth(1)).unwrap_or_default();
+    assert!(entry.ends_with("= const true;"), "the flag of `p.a` starts set:\n{f}");
+    assert!(f.contains("shell(_1)"), "the storage of `*p` is freed as a shell:\n{f}");
+}
+
 const PAIR_WITH_DESTRUCTOR: &str =
     "class P(*i32 a, *i32 b)\nimpl P {\n    u0 drop(Self self) { x := *self.a + *self.b }\n}\n";
 
@@ -404,16 +479,32 @@ fn#5(_1: struct#0) -> *i32 {
     );
 }
 
+/// A field moved out on some paths only is available to the destructor if its drop flag is set.
+#[test]
+fn destructor_availability_follows_drop_flags() {
+    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}u0 g(P p, bool c) {{ if c {{ x := p.a }} }}\nu8 main() {{ 0 }}"));
+    assert!(b.errors().is_empty(), "{:?}", b.errors());
+    let g = b.pretty("g");
+    let group = g.lines().find(|l| l.contains("destructor(_1")).unwrap_or_default();
+    assert!(group.trim().starts_with("DestroyGroup([destructor(_1, [_6, avail])])"), "flag of `p.a`:\n{g}");
+    assert!(g.contains("_6 = const false;"), "the flag is cleared by the move:\n{g}");
+}
+
 /// A struct assigned field by field is constructed when its last field is assigned: after a partial move its
-/// destructor still runs.
+/// destructor still runs, and a struct completed on some paths only runs it under its own drop flag, set by the
+/// assignment that completes it.
 #[test]
 fn struct_built_field_by_field_runs_its_destructor() {
     let b = build(&format!(
-        "{PAIR_WITH_DESTRUCTOR}u0 f() {{ mut P p\n p.a = new 1\n p.b = new 2\n x := p.a }}\nu8 main() {{ 0 }}"
+        "{PAIR_WITH_DESTRUCTOR}u0 f() {{ mut P p\n p.a = new 1\n p.b = new 2\n x := p.a }}\n\
+         u0 g(bool c) {{ mut P p\n p.a = new 1\n if c {{ p.b = new 2 }} }}\nu8 main() {{ 0 }}"
     ));
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     let f = b.pretty("f");
     assert!(f.contains(", [moved, avail])"), "the destructor of `p` runs:\n{f}");
+    let g = b.pretty("g");
+    assert!(g.contains("DestroyGroup([destructor("), "the destructor of `p` runs under its flag:\n{g}");
+    assert_eq!(g.matches("= const true;").count(), 2, "the flags of `p.b` and `p` are set:\n{g}");
 }
 
 /// The frame storage of a local with a header is checked at the end of its scope even if none of its remaining

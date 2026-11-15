@@ -23,6 +23,7 @@
 //! - `instrumentation.rs`: assignments with their bookkeeping (`l`, `o`) and ownership checks (`O`),
 //! - `expr.rs`: the expression dispatcher (`expr_into`) and assignments,
 //! - `statements.rs`: blocks and statements,
+//! - `control_flow.rs`: `if`, short-circuit operators,
 //! - `calls.rs`: calls, aggregates of constructors and intrinsics,
 //! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links,
 //! - `receiver_availability.rs`: availability checks (`I`) of the receiver's fields in user destructors (the
@@ -30,6 +31,7 @@
 
 mod availability;
 mod calls;
+mod control_flow;
 mod expr;
 mod instrumentation;
 mod moves;
@@ -211,6 +213,10 @@ impl<'a> Builder<'a, '_> {
         let origin = self.origin;
         self.body.blocks[self.cur.0 as usize].terminator = Terminator { kind, origin };
         self.cur = self.new_block();
+    }
+
+    fn goto(&mut self, target: BlockId) {
+        self.terminate(TerminatorKind::Goto(target));
     }
 
     /// Registers an instrumentation site at the current origin.

@@ -19,11 +19,7 @@ impl Builder<'_, '_> {
             ExprKind::Block(b) => self.block_into(dest, b),
             ExprKind::Unsafe(x) => self.expr_into(dest, *x),
             ExprKind::Context(_) | ExprKind::Spawn { .. } => self.unsupported("`context` blocks"),
-            ExprKind::If { .. }
-            | ExprKind::Return(_)
-            | ExprKind::Binary { op: BinOp::And | BinOp::Or | BinOp::Coalesce, .. } => {
-                self.unsupported("`if`, `return`, `&&`, `||` and `??`")
-            }
+            ExprKind::If { cond, then, else_ } => self.if_into(dest, cond, *then, *else_),
             ExprKind::Loop { .. }
             | ExprKind::While { .. }
             | ExprKind::For { .. }
@@ -32,11 +28,16 @@ impl Builder<'_, '_> {
             ExprKind::Match { .. } => self.unsupported("`match` expressions"),
             ExprKind::With { binding, mutable, place, body } => self.with_into(dest, *binding, *mutable, *place, *body),
             ExprKind::Lock { .. } => self.unsupported("`lock` blocks"),
+            ExprKind::Return(v) => self.return_from(*v),
             ExprKind::Handle { .. } | ExprKind::CallValue | ExprKind::Throw(_) | ExprKind::PanicWithError(_) => {
                 self.unsupported("error handling")
             }
             ExprKind::Error => self.terminate(TerminatorKind::Panic("compile error".into())),
             ExprKind::Assign { op, place, value } => self.assign_expr(*op, *place, *value),
+            ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {
+                self.short_circuit_into(dest, *op, *lhs, *rhs)
+            }
+            ExprKind::Binary { op: BinOp::Coalesce, lhs, rhs } => self.coalesce_into(dest, *lhs, *rhs),
             ExprKind::Call { callee, args, .. } => self.call_into(dest, *callee, args),
             ExprKind::CallIndirect { callee, args } => {
                 let c = self.operand(*callee);

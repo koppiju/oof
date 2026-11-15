@@ -1,8 +1,8 @@
 //! Locals, temporaries and scopes.
 //!
 //! Every local lives in a scope: the locals of a block in its block scope, temporaries in the temp scope of the
-//! enclosing statement. Leaving scopes emits their exit: one unelaborated destruction group of all their locals
-//! (book: `hbc/destruction.md`, "Destruction groups") and the `StorageDead`s.
+//! enclosing statement. Leaving scopes (normally, or by `return`) emits their exit: one unelaborated destruction
+//! group of all their locals (book: `hbc/destruction.md`, "Destruction groups") and the `StorageDead`s.
 
 use super::Builder;
 use crate::datastructures::ir::hir::LocalId;
