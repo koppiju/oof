@@ -1,3 +1,68 @@
 # Appendix: Differences to mini-oof
 
-> **Status:** this chapter has not been written yet.
+*This appendix is informative.*
+
+mini-oof is a small subset of oof that was designed to demonstrate hybrid borrow checking. Its compiler and its own
+language reference predate this book. oof is not a superset of mini-oof: some mini-oof spellings were replaced.
+This appendix lists the differences for readers who know mini-oof.
+
+## Changed spellings
+
+| mini-oof | oof | Notes |
+|---|---|---|
+| `.moof` source files | `.oof` | |
+| `void` | `u0` | |
+| `int` (64-bit signed) | `i8` … `i64`, `isize`, `u8` … `u64`, `usize` | `int` corresponds to `i64` |
+| `float` (64-bit) | `f32`, `f64` | `float` corresponds to `f64` |
+| `struct S ( T a, T b )` | `struct S(T a, T b)` | same field list in parentheses; a struct is always a copy type, so its fields must be copy types ([Structs](../items/structs.md)) |
+| `class C ( fields )` | `class C(fields)` | a class is always moved and may own memory ([Classes](../items/classes.md)) |
+| `with drop(C c) { ... }` / `__drop__(C c)` | `impl C { u0 drop(Self self) { ... } }` | see [Object lifecycle](../ownership/lifecycle.md) |
+| `extern { ... }` | `extern "C" { ... }` | the ABI is named |
+| `bool(e)`, `char(e)`, `int(e)` | `e as bool` is not allowed; `e != 0`, `e as char`, `e as i64` | explicit conversions use `as` |
+| `&[T]` (slice) | `[]T`, `[]mut T` | `&[T]` is a link to a growable array; slices are created by range indexing `a[lo..hi]` |
+| `-3` (signed literal) | unary minus applied to `3` | `[-1; 3]` is valid in oof |
+
+The memory type constructors keep their mini-oof meaning: `*T` owner (with inherited mutability; mini-oof's `*mut T`
+is gone), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]` array. Slices are written `[]T` /
+`[]mut T` instead of `&[T]`. oof adds `#mut T`.
+
+## Changed semantics
+
+| Topic | mini-oof | oof |
+|---|---|---|
+| Implicit conversions | `bool → char → int → float`, chains of up to three conversions, `&T → #T`, `[T; N] → [T]` | only lossless numeric widening, never chained; raw pointers and buffers need explicit operations ([Conversions](../types/conversions.md)) |
+| `if`/`while` conditions | may be implicitly converted to `bool` | must have type `bool` |
+| `if` | not usable as a value in the compiler | an expression with a value ([Control flow](../expr/control-flow.md)) |
+| Shadowing | not allowed | allowed in nested scopes, not in the same scope ([Blocks](../expr/blocks.md#shadowing)) |
+| Indexing | `a[i]` yields a link `&T`; reads are written `*a[i]` | `a[i]` is a place of type `T` ([Arrays](../types/arrays.md)) |
+| String literals | `[char; len]` without terminating zero | `[]char` to static storage, zero byte stored after the end ([Literals](../lexical/literals.md)) |
+| `[e; n]` | `e` evaluated `n` times | `e` evaluated once and copied or cloned |
+| Synthesized constructor | private unless all fields are `pub` | private unless the struct or class is `@pub_init` |
+| Global variables | always immutable | may be mutable (`@tls` or `smu`, see [Global variables](../items/globals.md)) |
+| Function overloading | not allowed | allowed for different parameter lists ([Calls](../expr/calls.md#overload-resolution)) |
+| Integer overflow | unspecified | checked, panics ([Primitive types](../types/primitive.md)) |
+| `?T` | type only, no way to construct or inspect it | `none`, `some(e)`, `if some(x) = e`, `??`, `!!`, `match` ([Optionals](../types/optionals.md)) |
+
+## Constructs new in oof
+
+- primitive types `bool`, `char` as distinct types, all sized integers, `f32`
+- enums with and without payloads, `match` with exhaustiveness checking
+- error sets, `!ErrSet` in signatures, `oof::E`, postfix `!` and `!!`, `catch` ([Error handling](../errors.md))
+- traits, `impl` blocks, methods (`.m`, `mut.m`), associated functions, `this`, `Self`
+- generics `Name[T]` with trait bounds
+- `extend`, attributes (`@impl`, `@pub_init`, `@tls`, `@explicit`, `@implicit`, `@discardable`, ...)
+- `loop`, `for`, `break`/`continue` (without labels), `return` as an expression
+- `x := e` shorthand declarations and `x, y := s` unpacking (instead of the `var` and `unpack` keywords), `discard`, `typeof`, `sizeof`
+- optional semicolons: a line break ends a statement ([Statement termination](../expr/blocks.md#statement-termination))
+- `lock` blocks (held views) and, as a design, `context` blocks and `smu` storage ([Concurrency](../concurrency.md))
+- compound assignment, `%`, bitwise and shift operators, `as`, `??`, ranges
+- lambdas and function pointer types (mini-oof has no function pointers)
+- named arguments
+- `use` with `std` paths, brace lists, wildcards and renaming ([Modules](../items/modules.md))
+- the [instrumentation report](../hbc/report.md) and [static mode](../hbc/static-mode.md)
+
+## Unchanged
+
+Type-first declarations, immutability by default with `mut`, the `use` statement's dot-separated module paths and
+`::` item paths, `pub`, `new`, the `unsafe` prefix (`unsafe f()`, `unsafe { }`), the treatment of owners and links in
+hybrid borrow checking, and the rule that items can be declared only at module level.
