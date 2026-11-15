@@ -1,0 +1,2 @@
+// The prelude: its public names are available in every module without `use`
+// (`docs/book/src/items/modules.md#name-resolution`). `replace` and `swap` are implemented by the compiler.
