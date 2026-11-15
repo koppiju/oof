@@ -1,0 +1,341 @@
+//! Traits and trait impls (`docs/book/src/items/traits.md`): trait declarations, the language items, the rules for
+//! `impl Trait for T` (members, `override`, signatures, the orphan rule, conflicting impls), and the lookup of
+//! methods through traits (`docs/book/src/items/traits.md#method-resolution`).
+//!
+//! Traits are not generic, and their members have no type parameters of their own; inside a trait, `Self` is the
+//! type parameter 0, bounded by the trait itself. A call of a trait member is represented in HIR by the member with
+//! the `Self` type as its type argument; monomorphization selects the implementing function.
+
+use std::collections::{HashMap, HashSet};
+
+use super::{Checker, FnInfo};
+use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::ir::ast;
+use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::generics::{GenericParam, Generics, LangItems, TraitImpl, TraitSig};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::Binding;
+use crate::utils::diag::Diag;
+
+impl<'p> Checker<'p> {
+    // --------------------------------------------------------------------------------------------
+    // declarations
+    // --------------------------------------------------------------------------------------------
+
+    /// Collects a trait and its members. Inside the trait, `Self` is the type parameter 0 bounded by the trait.
+    pub(super) fn collect_trait(&mut self, module: ModuleId, item: &'p ast::Item, t: &'p ast::TraitItem) {
+        let Some(def) = self.def_of(module, item.id) else { return };
+        if !t.generics.is_empty() {
+            self.unsupported(t.name.span, "generic traits are");
+        }
+        let self_generics =
+            Generics { params: vec![GenericParam { name: "Self".into(), bounds: vec![def] }], inherited: 0 };
+        let self_ty = self.types.intern(TyKind::Param { index: 0, name: "Self".into() });
+        let mut sig = TraitSig { members: Vec::new(), provided: HashSet::new() };
+        let mut names: HashSet<&str> = HashSet::new();
+        for member in &t.items {
+            let ast::ItemKind::Fn(f) = &member.kind else {
+                self.error(member.span, "only functions can be declared in a trait");
+                continue;
+            };
+            let Some(d) = self.def_of(module, member.id) else { continue };
+            if member.is_pub {
+                self.error(member.span, "trait members have the visibility of the trait; `pub` is not allowed here");
+            }
+            if !names.insert(f.sig.name.name.as_str()) {
+                self.error(f.sig.name.span, format!("trait members cannot be overloaded: `{}` is declared twice", f.sig.name.name));
+            }
+            if !f.sig.generics.is_empty() {
+                self.unsupported(f.sig.name.span, "type parameters of trait functions are");
+            }
+            let mut g = self_generics.clone();
+            g.inherited = 1;
+            self.item_generics.insert(d, g);
+            if f.body.is_some() {
+                sig.provided.insert(d);
+            }
+            sig.members.push(d);
+            let info = FnInfo {
+                module,
+                item: member,
+                f,
+                self_def: Some(def),
+                self_ty: Some(self_ty),
+                is_extern: false,
+                impl_static: StaticMode::Off,
+                trait_decl: Some(def),
+                trait_impl: None,
+            };
+            self.fn_items.insert(d, info);
+        }
+        self.traits.insert(def, sig);
+    }
+
+    /// Finds the intrinsic traits and the comparison traits in the embedded standard library.
+    pub(super) fn find_lang_items(&mut self) {
+        let program = self.program;
+        let find = |module: &str, name: &str| -> Option<DefId> {
+            let m = program.module_named(module)?;
+            match program.module(m).names.get(name) {
+                Some(Binding::Def(d)) => Some(*d),
+                _ => None,
+            }
+        };
+        let member = |tr: Option<DefId>, name: &str| -> Option<DefId> {
+            program.children(tr?).iter().copied().find(|c| program.def(*c).name == name)
+        };
+        let (copy, clone, eq, ord) =
+            (find("std.prelude", "Copy"), find("std.prelude", "Clone"), find("std.cmp", "Eq"), find("std.cmp", "Ord"));
+        self.lang = LangItems {
+            copy,
+            clone,
+            clone_fn: member(clone, "clone"),
+            eq,
+            eq_fn: member(eq, "eq"),
+            ord,
+            cmp_fn: member(ord, "cmp"),
+            ordering: find("std.cmp", "Ordering"),
+        };
+    }
+
+    /// The trait named in `impl Trait for T`.
+    pub(super) fn impl_trait(&mut self, path: &ast::Path) -> Option<DefId> {
+        match self.program.resolve_path(self.module, path) {
+            Some(Binding::Def(d)) if self.traits.contains_key(&d) => Some(d),
+            Some(_) => {
+                self.error(path.span, format!("`{}` is not a trait", super::path_str(path)));
+                None
+            }
+            None => {
+                self.error(path.span, format!("cannot find trait `{}` in this scope", super::path_str(path)));
+                None
+            }
+        }
+    }
+
+    /// Records `impl tr for self_ty` (the impl `def` in `module`), checking the orphan rule
+    /// (`docs/book/src/items/traits.md#the-orphan-rule`): the impl must be in the module that declares the trait or
+    /// in the module that declares the (nominal) type.
+    pub(super) fn add_trait_impl(&mut self, module: ModuleId, def: DefId, tr: DefId, self_ty: TyId) {
+        let trait_module = self.program.def(tr).module;
+        let type_module = match self.kind_of(self_ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => Some(self.program.def(def).module),
+            _ => None,
+        };
+        if module != trait_module && type_module != Some(module) {
+            let (tn, ts) = (self.program.def(tr).name.clone(), self.ty_str(self_ty));
+            let span = self.program.def(def).span;
+            let note = if type_module.is_some() {
+                "an impl must be in the module that declares the trait or the type".to_string()
+            } else {
+                format!("`{}` is not a struct or enum, so only the module declaring `{}` can implement it", ts, tn)
+            };
+            self.error_note(span, format!("cannot implement the foreign trait `{}` for the foreign type `{}`", tn, ts), note);
+        }
+        let generics = self.generics.clone();
+        self.trait_impls.push(TraitImpl { def, module, trait_: tr, generics, self_ty, members: HashMap::new() });
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // impl rules
+    // --------------------------------------------------------------------------------------------
+
+    /// Checks every trait impl against its trait (`docs/book/src/items/traits.md#trait-impls`) and records which
+    /// function implements which member; then reports conflicting impls.
+    pub(super) fn trait_impl_rules(&mut self) {
+        for i in 0..self.trait_impls.len() {
+            let (def, module, tr, self_ty) = {
+                let imp = &self.trait_impls[i];
+                (imp.def, imp.module, imp.trait_, imp.self_ty)
+            };
+            self.enter_generic_item(module, def);
+            let fns: Vec<DefId> = self.program.impls.iter().find(|x| x.def == def).map(|x| x.fns.clone()).unwrap_or_default();
+            let mut members = HashMap::new();
+            for f in fns {
+                if let Some(m) = self.check_impl_member(tr, self_ty, f)
+                    && members.insert(m, f).is_some()
+                {
+                    let span = self.program.def(f).span;
+                    self.error(span, format!("`{}` is defined more than once in this impl", self.program.def(f).name));
+                }
+            }
+            self.report_missing_members(def, tr, self_ty, &members);
+            self.check_intrinsic_conflict(def, tr, self_ty);
+            self.trait_impls[i].members = members;
+        }
+        self.report_conflicting_impls();
+    }
+
+    /// Checks the impl function `f` (in `impl tr for self_ty`) against the trait member of the same name; returns
+    /// that member.
+    fn check_impl_member(&mut self, tr: DefId, self_ty: TyId, f: DefId) -> Option<DefId> {
+        let info = &self.fn_items[&f];
+        let (item, sig) = (info.item, &info.f.sig);
+        let name = sig.name.name.clone();
+        if item.is_pub {
+            self.error(item.span, "`pub` is not allowed on the members of a trait impl (they have the trait's visibility)");
+        }
+        let trait_name = self.program.def(tr).name.clone();
+        let Some(member) = self.program.children(tr).iter().copied().find(|m| self.program.def(*m).name == name) else {
+            self.error_note(
+                sig.name.span,
+                format!("`{}` is not a member of the trait `{}`", name, trait_name),
+                "helper functions go into an inherent impl of the type",
+            );
+            return None;
+        };
+        if !sig.generics.is_empty() {
+            self.error(sig.name.span, "the functions of a trait impl cannot have type parameters of their own");
+        }
+        let provided = self.traits[&tr].provided.contains(&member);
+        match (provided, sig.is_override) {
+            (true, false) => self.error_note(
+                sig.name.span,
+                format!("`{}` redefines the provided function `{}::{}`", name, trait_name, name),
+                format!("mark the redefinition `override`: `override .. {}(..)`", name),
+            ),
+            (false, true) => self.error(
+                sig.span,
+                format!("`override` on `{}`, which does not replace a provided function of `{}`", name, trait_name),
+            ),
+            _ => {}
+        }
+        let expected = self.member_sig_for(member, self_ty);
+        let actual = self.fns[&f].clone();
+        let mut problems = Vec::new();
+        if expected.receiver != actual.receiver {
+            problems.push("it is a different kind of function (method, mutating method or associated function)");
+        }
+        let (ep, ap): (Vec<TyId>, Vec<TyId>) =
+            (expected.params.iter().map(|p| p.ty).collect(), actual.params.iter().map(|p| p.ty).collect());
+        if ep != ap {
+            problems.push("the parameter types differ");
+        }
+        if expected.ret != actual.ret {
+            problems.push("the return types differ");
+        }
+        if expected.is_unsafe != actual.is_unsafe {
+            problems.push("`unsafe` differs");
+        }
+        match (actual.errset, expected.errset) {
+            (Some(a), Some(e)) if !self.errset_subset(a, e) => problems.push("its error set is not a subset of the trait's"),
+            (Some(_), None) => problems.push("it has an error set clause but the trait's function cannot fail"),
+            _ => {}
+        }
+        if !problems.is_empty() {
+            let want = self.sig_display(&name, &expected);
+            let d = Diag::error(self.module, sig.span, format!("`{}` does not match its declaration in `{}`", name, trait_name))
+                .note(problems.join("; "))
+                .note(format!("expected `{}`", want));
+            self.diags.push(d);
+        }
+        Some(member)
+    }
+
+    /// The signature of the trait member `member` for the implementing type `self_ty`.
+    pub(super) fn member_sig_for(&mut self, member: DefId, self_ty: TyId) -> crate::datastructures::types::sigs::FnSig {
+        let mut sig = self.fns[&member].clone();
+        for p in &mut sig.params {
+            p.ty = self.types.subst(p.ty, &[self_ty]);
+        }
+        sig.ret = self.types.subst(sig.ret, &[self_ty]);
+        sig.result = self.types.subst(sig.result, &[self_ty]);
+        sig.self_ty = Some(self_ty);
+        sig
+    }
+
+    /// `R .name(A a)` for diagnostics.
+    fn sig_display(&mut self, name: &str, sig: &crate::datastructures::types::sigs::FnSig) -> String {
+        let params: Vec<String> = sig.params.iter().map(|p| format!("{} {}", self.ty_str(p.ty), p.name)).collect();
+        let prefix = match sig.receiver {
+            Some(true) => "mut.",
+            Some(false) => ".",
+            None => "",
+        };
+        format!("{} {}{}({})", self.ty_str(sig.ret), prefix, name, params.join(", "))
+    }
+
+    /// Every required function of the trait must be defined by the impl.
+    fn report_missing_members(&mut self, def: DefId, tr: DefId, self_ty: TyId, members: &HashMap<DefId, DefId>) {
+        let sig = self.traits[&tr].clone();
+        let missing: Vec<DefId> =
+            sig.members.iter().copied().filter(|m| !sig.provided.contains(m) && !members.contains_key(m)).collect();
+        if missing.is_empty() {
+            return;
+        }
+        let (tn, ts) = (self.program.def(tr).name.clone(), self.ty_str(self_ty));
+        let mut d = Diag::error(self.module, self.program.def(def).span, format!("the impl of `{}` for `{}` is missing required functions", tn, ts));
+        for m in missing {
+            let name = self.program.def(m).name.clone();
+            let msig = self.member_sig_for(m, self_ty);
+            d = d.note(format!("missing `{}`", self.sig_display(&name, &msig)));
+        }
+        self.diags.push(d);
+    }
+
+    /// Impls of the intrinsic traits that the language already provides: `Clone` of copy types and of classes
+    /// declared `@impl(Clone)`, `Eq` of types with a built-in `==`.
+    fn check_intrinsic_conflict(&mut self, def: DefId, tr: DefId, self_ty: TyId) {
+        let span = self.program.def(def).span;
+        let ts = self.ty_str(self_ty);
+        if Some(tr) == self.lang.clone {
+            if self.is_copy(self_ty) {
+                self.error_note(span, format!("`{}` is a copy type and cannot implement `Clone` explicitly", ts), "copy types are cloned by copying");
+            } else if let TyKind::Struct { def, .. } = self.kind_of(self_ty)
+                && self.derived_clone.contains(&def)
+            {
+                self.error(span, format!("`{}` is declared `@impl(Clone)` and cannot implement `Clone` explicitly too", ts));
+            }
+        }
+        if Some(tr) == self.lang.eq && self.supports_eq(self_ty) && !self.is_error_or_never(self_ty) {
+            self.error(span, format!("`{}` implements `Eq` already (`==` is built in)", ts));
+        }
+    }
+
+    /// At most one impl of a trait for a type (`docs/book/src/items/traits.md#the-orphan-rule`, rule 4). Impls
+    /// whose self types could match a common type conflict (type parameters match anything).
+    fn report_conflicting_impls(&mut self) {
+        for j in 0..self.trait_impls.len() {
+            for i in 0..j {
+                let (a, b) = (&self.trait_impls[i], &self.trait_impls[j]);
+                if a.trait_ != b.trait_ || !self.may_overlap(a.self_ty, b.self_ty) {
+                    continue;
+                }
+                let (tr, ty, first, second, module) = (b.trait_, b.self_ty, a.def, b.def, b.module);
+                let (tn, ts) = (self.program.def(tr).name.clone(), self.ty_str(ty));
+                let first_module = self.program.def(first).module;
+                let d = Diag::error(module, self.program.def(second).span, format!("conflicting implementations of `{}` for `{}`", tn, ts))
+                    .label(first_module, self.program.def(first).span, "the other implementation");
+                self.diags.push(d);
+            }
+        }
+    }
+
+    /// Whether two impl self types may denote a common type: equal up to type parameters, which match anything.
+    fn may_overlap(&self, a: TyId, b: TyId) -> bool {
+        if a == b {
+            return true;
+        }
+        let (ka, kb) = (self.types.kind(a), self.types.kind(b));
+        match (ka, kb) {
+            (TyKind::Param { .. }, _) | (_, TyKind::Param { .. }) => true,
+            (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
+            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 }) => {
+                d1 == d2 && a1.iter().zip(a2).all(|(x, y)| self.may_overlap(*x, *y))
+            }
+            (TyKind::Optional(x), TyKind::Optional(y))
+            | (TyKind::Owner(x), TyKind::Owner(y))
+            | (TyKind::Buffer(x), TyKind::Buffer(y))
+            | (TyKind::Promise(x), TyKind::Promise(y)) => self.may_overlap(*x, *y),
+            (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) => lx == ly && self.may_overlap(*x, *y),
+            (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
+            | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y })
+            | (TyKind::Raw { mutable: mx, target: x }, TyKind::Raw { mutable: my, target: y }) => mx == my && self.may_overlap(*x, *y),
+            _ => false,
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // method lookup
+    // --------------------------------------------------------------------------------------------
+}

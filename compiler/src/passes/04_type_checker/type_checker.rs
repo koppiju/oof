@@ -8,12 +8,12 @@
 //! then (failed expressions become `ExprKind::Error` nodes of the error type, which suppresses follow-up errors).
 //!
 //! **Phases** (see [`check_program`]), each over all items before the next one starts:
-//! 1. item collection: structs, enums, functions (including `impl` and `extern` members), globals and
+//! 1. item collection: structs, enums, traits, functions (including `impl`, trait and `extern` members), globals and
 //!    the type parameters of generic items (with the implicit `Copy` bounds of struct parameters) and the `@impl`
 //!    requests; then the self types of all impls,
 //! 2. signatures: error sets (their ids and the numbering of all error ids), struct fields, enum variants (payloads
 //!    and discriminants), function signatures and overload sets, global types, then the enum and struct rules that
-//!    need all signatures (self-containment, copy-ness of sum types, the struct rules), then the trait bounds
+//!    need all signatures (trait impls, self-containment, copy-ness of sum types, the struct rules), then the trait bounds
 //!    of the types written in signatures,
 //! 3. global initializers: type-checked, validated as constant expressions, cyclic initialization reported,
 //! 4. function bodies, then the signature of `main`.
@@ -26,6 +26,7 @@
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
 //! - `types.rs`: lowering of AST types, type display, type predicates (copy, numeric, ...),
 //! - `generics.rs`: type parameters, type arguments, type argument inference, trait bounds,
+//! - `traits.rs`: traits, trait impls (members, `override`, the orphan rule), method lookup through traits,
 //! - `infer.rs`: inference variables for untyped literals,
 //! - `coerce.rs`: implicit conversions (`docs/book/src/types/conversions.md`) and their ranking,
 //! - `place.rs`: places and their mutability,
@@ -33,8 +34,8 @@
 //! - `expr.rs`: the expression dispatcher, literals, names and array literals, with the sub-modules in `expr/`:
 //!   `blocks`.
 //!
-//! Generic items are checked once, with their type parameters as opaque types (`generics.rs`).
-//! Monomorphization (pass 5) instantiates them.
+//! Generic items are checked once, with their type parameters as opaque types (`generics.rs`); traits and their
+//! impls are checked in `traits.rs`. Monomorphization (pass 5) instantiates them.
 //!
 //! Features outside of the current scope (lambdas, `extend`, ...) are rejected with a "not supported yet"
 //! diagnostic.
@@ -50,6 +51,7 @@ mod items;
 mod place;
 mod signatures;
 mod structs;
+mod traits;
 mod types;
 
 #[cfg(test)]
@@ -81,6 +83,7 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
     cx.struct_sigs();
     cx.enum_sigs();
     cx.fn_sigs();
+    cx.trait_impl_rules();
     cx.static_types();
     cx.enum_rules();
     cx.struct_rules();

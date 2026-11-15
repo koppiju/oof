@@ -27,6 +27,7 @@ impl<'p> Checker<'p> {
                 self.collect_item(m.id, item, false);
             }
         }
+        self.find_lang_items();
         self.add_struct_copy_bounds();
         self.collect_impl_requests();
     }
@@ -41,7 +42,7 @@ impl<'p> Checker<'p> {
                     self.errset_items.insert(d, (module, item, e));
                 }
             }
-            ast::ItemKind::Trait(_) => self.unsupported(item.span, "traits are"),
+            ast::ItemKind::Trait(t) => self.collect_trait(module, item, t),
             ast::ItemKind::Struct(s) => {
                 if let Some(d) = self.def_of(module, item.id) {
                     self.declare_generics(d, &Generics::default(), &s.generics);
@@ -117,20 +118,45 @@ impl<'p> Checker<'p> {
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => Some(def),
                 _ => None,
             };
-            if imp.trait_.is_some() {
-                self.unsupported(item.span, "trait implementations are");
+            let trait_ = match &imp.trait_ {
+                Some(path) => match self.impl_trait(path) {
+                    Some(tr) => Some(tr),
+                    None => continue,
+                },
+                None => None,
+            };
+            if !self.check_impl_params(imp, self_ty) {
                 continue;
             }
-            if !self.check_impl_params(imp, self_ty) || !self.check_inherent_impl(module, imp, self_ty, self_def) {
-                continue;
-            }
+            let trait_impl = match trait_ {
+                Some(tr) if Some(tr) == self.lang.copy => {
+                    self.error_note(
+                        item.span,
+                        "`Copy` cannot be implemented explicitly",
+                        "a `struct` is always a copy type and a `class` never is",
+                    );
+                    continue;
+                }
+                Some(tr) => {
+                    self.add_trait_impl(module, def, tr, self_ty);
+                    Some(tr)
+                }
+                None => {
+                    if !self.check_inherent_impl(module, imp, self_ty, self_def) {
+                        continue;
+                    }
+                    None
+                }
+            };
             let impl_static = self.static_mode(&item.attrs);
             let impl_generics = self.generics.clone();
             for member in &imp.items {
                 let ast::ItemKind::Fn(f) = &member.kind else { continue };
                 let Some(d) = self.def_of(module, member.id) else { continue };
                 self.declare_generics(d, &impl_generics, &f.sig.generics);
-                self.imply_fn_copy_bounds(d, module, &f.sig);
+                if trait_impl.is_none() {
+                    self.imply_fn_copy_bounds(d, module, &f.sig);
+                }
                 let info = FnInfo {
                     module,
                     item: member,
@@ -140,7 +166,7 @@ impl<'p> Checker<'p> {
                     is_extern: false,
                     impl_static,
                     trait_decl: None,
-                    trait_impl: None,
+                    trait_impl,
                 };
                 self.fn_items.insert(d, info);
             }
