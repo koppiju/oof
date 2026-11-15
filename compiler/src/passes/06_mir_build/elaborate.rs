@@ -22,6 +22,7 @@
 
 mod dataflow;
 mod diagnostics;
+mod move_checks;
 mod move_paths;
 mod plan;
 mod rewrite;

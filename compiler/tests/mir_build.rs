@@ -353,6 +353,31 @@ fn copying_an_enum_with_links_retains_them() {
     assert!(!retains[1].contains("Downcast"), "the copy retains the whole value: {retains:?}");
 }
 
+/// Moving a field out of the target of an owner leaves a *shell*: the remaining fields are destroyed, then only the
+/// storage of the target is checked and freed (book: `ownership/copy-move.md`). Before the move, the target is
+/// checked to have no links (`storage(..)` member, D13): a link into it could reach the moved-out field.
+#[test]
+fn moving_out_of_an_owner_target_frees_its_storage() {
+    snapshot(
+        "class P(*i32 a, *i32 b)\n*i32 f(*P p) { p.a }\nu8 main() { 0 }",
+        "f",
+        r"
+fn#3(_1: *struct#0) -> *i32 {
+    let _0: *i32;
+    let _2: u0;
+    bb0: {
+        rt o0001 set_parent(_1, none);
+        DestroyGroup([storage((*_1))], check L0002);
+        _0 = move (*_1).0;
+        rt o0002 set_parent(_0, none);
+        DestroyGroup([(*_1).1, shell(_1)], check L0001);
+        StorageDead(_1);
+        return;
+    }
+}",
+    );
+}
+
 const PAIR_WITH_DESTRUCTOR: &str =
     "class P(*i32 a, *i32 b)\nimpl P {\n    u0 drop(Self self) { x := *self.a + *self.b }\n}\n";
 

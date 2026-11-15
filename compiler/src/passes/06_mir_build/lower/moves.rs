@@ -11,7 +11,7 @@
 //!   moved out (book: `items/globals.md`).
 //!
 //! Places reached from a local through fields and owners only are tracked by drop elaboration, which reports uses
-//! of moved-out places.
+//! of moved-out places; links to them are covered by the lifetime checks of moves (`elaborate::move_checks`).
 
 use super::Builder;
 use crate::datastructures::ir::mir::{Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind};

@@ -201,6 +201,10 @@ impl Rewriter<'_, '_, '_> {
         for (k, st) in bb.statements.into_iter().enumerate() {
             let origin = st.origin;
             if !matches!(st.kind, StatementKind::DestroyGroup { check: None, .. } | StatementKind::Drop(_)) {
+                if let StatementKind::Assign(_, rv) = &st.kind {
+                    let checks = self.move_checks(rv.operands(), origin);
+                    stmts.extend(checks);
+                }
                 let upd = self.flag_updates(b, k, &st.kind, origin);
                 stmts.push(st);
                 stmts.extend(upd);
@@ -249,6 +253,8 @@ impl Rewriter<'_, '_, '_> {
         }
         // calls: moved arguments before, the destination (and the paths it completes) at the start of the target
         if let TerminatorKind::Call { args, destination, target, callee } = &bb.terminator.kind {
+            let checks = self.move_checks(args, bb.terminator.origin);
+            stmts.extend(checks);
             let effects = self.cx.call_effects(&self.locals, callee, args);
             self.flag_stmts(&effects, bb.terminator.origin, &mut stmts);
             if let Some(i) = self.cx.exact(&self.locals, destination) {
