@@ -15,7 +15,9 @@
 //!    operations (`l`, `O`, `o`, `B`) are inserted with provisional ids. Lowering runs over all
 //!    bodies first because the fields moved out (through links) anywhere in the program decide where availability
 //!    is tracked.
-//! 2. per body, availability instrumentation (`I`, `i`) for those fields ([`lower::availability`]);
+//! 2. per body, availability instrumentation (`I`, `i`) for those fields ([`lower::availability`]), and in user
+//!    destructors the availability checks (`I`) of the receiver's fields that are moved out of values of the
+//!    struct anywhere in the program ([`lower::receiver_availability`]);
 //! 3. per body, drop elaboration ([`elaborate`]): definite-initialization analysis (maybe-init / maybe-uninit /
 //!    maybe-moved per move path), diagnostics for uses of uninitialized or moved places, and the elaboration of
 //!    drops: drops of definitely uninitialized places are removed, drops of maybe-initialized places get drop
@@ -86,9 +88,11 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
         out.diags.extend(errors);
         lowered.push((module, body, sites));
     }
+    let partially_moved = lower::partially_moved_fields(&tcx, lowered.iter().map(|(_, body, _)| body));
     // phases 2-4 per body
     for (module, mut body, mut sites) in lowered {
         lower::availability(&tcx, &mut body, &mut sites, &moved_fields);
+        lower::receiver_availability(&tcx, &mut body, &mut sites, &partially_moved);
         out.diags.extend(elaborate::elaborate(&tcx, &mut body, &mut sites, module));
         cfg::remove_unreachable(&mut body);
         sites::renumber(&mut body, &sites, &mut out.instrs);

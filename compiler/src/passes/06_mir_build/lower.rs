@@ -24,7 +24,9 @@
 //! - `expr.rs`: the expression dispatcher (`expr_into`) and assignments,
 //! - `statements.rs`: blocks and statements,
 //! - `calls.rs`: calls, aggregates of constructors and intrinsics,
-//! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links.
+//! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links,
+//! - `receiver_availability.rs`: availability checks (`I`) of the receiver's fields in user destructors (the
+//!   destroyed object may have been partially moved out).
 
 mod availability;
 mod calls;
@@ -33,6 +35,7 @@ mod instrumentation;
 mod moves;
 mod operands;
 mod places;
+mod receiver_availability;
 mod rvalues;
 mod scopes;
 mod statements;
@@ -51,6 +54,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
 pub(crate) use self::availability::availability;
+pub(crate) use self::receiver_availability::{partially_moved_fields, receiver_availability};
 
 /// The state of lowering one body.
 pub(crate) struct Builder<'a, 'b> {

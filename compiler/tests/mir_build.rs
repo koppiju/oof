@@ -426,3 +426,15 @@ fn partially_moved_local_with_header_checks_its_storage() {
     let group = f.lines().find(|l| l.contains("storage(")).unwrap_or_default();
     assert!(group.contains("check L"), "the storage of `s` is checked:\n{f}");
 }
+
+/// The destructor checks its accesses to the receiver's fields that are moved out of values of the struct somewhere
+/// in the program (`I`), and only those.
+#[test]
+fn destructor_checks_fields_moved_out_elsewhere() {
+    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}*i32 f(P p) {{ p.a }}\nu8 main() {{ 0 }}"));
+    let d = b.pretty("drop");
+    assert!(d.contains("check_receiver_available(_1.0)"), "`self.a` is checked:\n{d}");
+    assert!(!d.contains("check_receiver_available(_1.1)"), "`self.b` is never moved out:\n{d}");
+    let without_moves = build(&format!("{PAIR_WITH_DESTRUCTOR}u8 main() {{ 0 }}"));
+    assert!(!without_moves.pretty("drop").contains("check_receiver_available"));
+}
