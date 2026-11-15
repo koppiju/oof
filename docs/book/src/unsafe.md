@@ -1,3 +1,158 @@
 # Unsafe code and FFI
 
-> **Status:** this chapter has not been written yet.
+oof guarantees memory safety for code outside of unsafe contexts: every link is valid when it is used, every owner
+is unique, and every access is within bounds — proven at compile time or checked at run time
+(see [Memory safety: hybrid borrow checking](hbc/index.md)). Some operations cannot be checked in this way.
+They are allowed only in an *unsafe context*, and the programmer is responsible for upholding the guarantees there.
+
+## Unsafe contexts
+
+```text
+unsafe_block = "unsafe" block ;
+unsafe_expr  = "unsafe" prefix ;            // prefix operator, see Operators
+```
+
+An unsafe context is
+
+- the block of an `unsafe { ... }` expression, including everything nested in it except lambda bodies,
+- the operand of the prefix operator `unsafe e`.
+
+`unsafe { }` is a block-like expression; its value is the value of the block. `unsafe e` has the type and value of
+`e`. The unsafe context covers the operand only: in `unsafe f() + g()` only the call of `f` is in it.
+
+The body of a function declared `unsafe` is *not* automatically an unsafe context; unsafe operations in it must be
+wrapped as well. `unsafe` on a function declaration states that *callers* must uphold conditions that the compiler
+cannot check (documented by the function); see [Functions](items/functions.md).
+
+```oof
+unsafe u8 read_byte(#u8 p) {
+    unsafe *p               // the operation itself still needs an unsafe context
+}
+
+u8 b = unsafe read_byte(ptr)
+u8 c = read_byte(ptr)       // error: call of an unsafe function outside an unsafe context
+```
+
+## Unsafe operations
+
+The following operations require an unsafe context:
+
+1. dereferencing a raw pointer: `*p` for `p` of type `#T` or `#mut T`, as a read, a write, or as the base of a field
+   access or index (`(*p).x`, `(*p)[i]`); raw pointers are never dereferenced automatically,
+2. calling a function declared `unsafe`, including every function declared in an `extern` block,
+3. calling through a function pointer of type `unsafe fn R (…)`,
+4. calling standard library functions that are declared `unsafe` (for example those creating owners from raw
+   pointers or reading uninitialized memory).
+
+All other operations are safe, including creating raw pointers (`&x as #T`, `&mut x as #mut T`), converting them
+to and from `usize`, comparing them and computing addresses with `p + n` (see [Operators](expr/operators.md)).
+
+An unsafe context does not switch off any check: bounds checks, overflow checks and the checks inserted for
+hybrid borrow checking are performed as everywhere else. Every unsafe context is listed in the
+[instrumentation report](hbc/report.md), so that the places where safety depends on the programmer can be found.
+
+## Raw pointers
+
+A raw pointer `#T` / `#mut T` is an address without any guarantee (see
+[Owners, links and raw pointers](types/indirection.md#raw-pointers)). It may be null, dangling, misaligned or point to
+something that is not a `T`. It does not participate in hybrid borrow checking: a raw pointer neither protects its
+target from destruction nor is it invalidated when its target is destroyed or relocated.
+
+`*p` is a place of type `T`. Reading it, writing it and creating a link from it (`&*p`, `&mut *p`) are the ways in which
+raw pointers interact with safe code.
+
+## Undefined behavior
+
+A program whose execution performs one of the following has *undefined behavior*: the language makes no promise
+about what it does, before or after that point. Undefined behavior can be caused only by code in unsafe contexts
+(or by foreign code).
+
+- dereferencing a raw pointer that is null, dangling, misaligned, or does not point into a single live object of
+  type `T` (or into the elements of an array or buffer of `T`),
+- writing through a raw pointer derived from an immutable link `&T`, from an immutable owner `*T`, or into the static
+  storage of a string literal,
+- reading a value that is not valid for its type: uninitialized memory; a `bool` other than 0 or 1; an enum
+  discriminant that names no variant; a link, owner or function pointer that is null or does not point to a valid
+  object of its type,
+- violating one of the obligations below,
+- a data race (see [Concurrency](concurrency.md)),
+- calling a foreign function with a declaration that does not match its definition, or violating its documented
+  preconditions.
+
+Panics, integer overflow, failed bounds checks and failed hybrid borrow checks are *not* undefined behavior; they are
+well-defined aborts (see [Runtime checks](hbc/runtime-checks.md)).
+
+## Obligations towards hybrid borrow checking
+
+Hybrid borrow checking keeps links valid by tracking, statically or at run time, which links point into which objects,
+which accesses are in progress, and which object owns which (see [Overview](hbc/overview.md)). Raw pointers bypass
+this tracking. Unsafe code must therefore maintain the following invariants:
+
+1. **Lifetime.** An object must not be destroyed, freed or reused while a link into it exists. Unsafe code that frees
+   memory or ends the life of an object by other means than the language's own destruction (for example through a C
+   `free`) must ensure that no link points into it. See [Lifetime protection](hbc/lifetime.md).
+2. **Links created from raw pointers.** `&*p` and `&mut *p` may be created only if `p` points to a live object of type
+   `T` that was created by oof code (a local, a global, a heap object, an element of an array or buffer). The new link
+   is then an ordinary link and is checked like every other one. A link to memory not created by oof (for example
+   returned by a C library) is allowed, but the programmer must guarantee that this memory outlives the link and is
+   not moved; no check can detect a violation.
+3. **Accesses.** A write through a raw pointer must not take place while another access to the same object is in
+   progress, in particular during a held view (`lock` block) of it, and a read must not take place during a conflicting
+   write access. See [Links and views](hbc/links-views.md).
+4. **Ownership.** Every object has at most one owner and the ownership graph is a forest
+   (see [The ownership forest](hbc/ownership-forest.md)). Unsafe code must not duplicate an owner (for example by
+   copying its bits through a raw pointer and using both copies), must not create an owner for an object that already
+   has one or that was not allocated by `new` or the corresponding library function, and must not install an object
+   as a descendant of itself.
+5. **Initialization state.** Moving a value out through a raw pointer leaves the source logically uninitialized; the
+   program must not use or destroy the source afterwards, unless a valid value is written back first.
+6. **Address stability.** An object that a link points into must not be moved to another address by raw memory
+   operations (for example `memcpy` followed by freeing the source). See
+   [Address stability](hbc/address-stability.md).
+7. **Metadata.** The bookkeeping data that the compiler maintains for runtime checks (link counts, access states,
+   parent pointers; see [Runtime checks](hbc/runtime-checks.md)) must not be read or modified through raw pointers.
+   Its layout is not part of the language.
+
+Code in [static mode](hbc/static-mode.md) has no runtime bookkeeping to protect, but obligations 1–6 apply all the same:
+the compiler's static proofs assume them.
+
+## Interfacing with C
+
+Functions written in C are declared in an `extern "C"` block (see [`extern`](items/extern.md)):
+
+```oof
+extern "C" {
+    i32 puts(#char s)
+    #mut u8 malloc(usize size)
+    u0 free(#mut u8 p)
+}
+
+u8 main() {
+    discard unsafe puts("hello" as #char)    // the i32 result is not used
+    0
+}
+```
+
+- Foreign functions are implicitly `unsafe`. They have no body, use the C calling convention of the target, and their
+  names are not mangled. The C standard library is always linked.
+- Their parameter and return types must be *C-compatible*: integer and floating point types, `bool`, `char`, raw
+  pointers, and `u0` as return type. They correspond to C types as follows:
+
+  | oof | C |
+  |---|---|
+  | `u0` (return type) | `void` |
+  | `bool` | `_Bool` |
+  | `char` | `char` |
+  | `u8` … `u64`, `i8` … `i64` | `uint8_t` … `uint64_t`, `int8_t` … `int64_t` |
+  | `usize`, `isize` | `size_t`, `ptrdiff_t` |
+  | `f32`, `f64` | `float`, `double` |
+  | `#T`, `#mut T` | `const T*`, `T*` |
+
+  Links, owners, slices, optionals, structs and enums cannot appear in foreign signatures.
+- **Strings.** String literals are stored with a terminating zero byte after their last byte, which is not part of
+  the slice (see [Literals](lexical/literals.md#string-literals)). Converting a slice link to a raw pointer
+  (`s as #char`) yields the address of its first element, so a *string literal* converted this way is a valid C
+  string. Other slices are not zero-terminated; passing them to functions that expect C strings is undefined behavior
+  unless a zero byte has been appended explicitly.
+- Memory allocated by C must be released by C; memory allocated by `new` must not be passed to C's `free`.
+- A panic must not propagate into C code; since panics abort the program (no unwinding), this needs no precaution.
