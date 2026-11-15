@@ -21,11 +21,39 @@ r := add(2, 3)
 sort(&mut items, fn bool (&Item a, &Item b) { a.key < b.key })
 ```
 
+## Arrow lambdas (planned, 0.0.2)
+
+From version 0.0.2 on, lambdas are written with an arrow, and this form replaces the `fn` form above (oof keeps
+one way to write a lambda):
+
+```text
+lambda        = "(" [ lambda_param { "," lambda_param } ] ")" "=>" expression ;
+lambda_param  = [ "mut" ] [ type ] identifier ;
+```
+
+- The body is any expression; a body with statements is a block: `(u32 a) => { log(a); a * 2 }`.
+- A parameter type may be left out when the lambda has an expected function type (a declaration, an argument, a
+  field or a return value of type `fn R (A1, …, An)`); the types are then taken from it. Without an expected type,
+  every parameter needs a type.
+- There is no return type in the lambda itself: it is `R` of the expected type, or else the type of the body (and
+  of all `return` operands).
+- The rules of this page (no captures, not generic, not `unsafe`) are unchanged. `fn` then only appears in function
+  types.
+
+```oof
+fn u32 (u32, u32) add = (a, b) => a + b
+mul := (u32 a, u32 b) => a * b                 // fn u32 (u32, u32)
+hello := () => io::println("hello")            // fn u0 ()
+sort(&mut items, (a, b) => a.key < b.key)      // types from the parameter of sort
+```
+
+A parenthesised expression followed by `=>` is always a lambda; `(a, b) { … }` without an arrow is not a lambda.
+
 ## No captures
 
 A lambda does not capture anything. Its body may refer to items (functions, types, global variables, constants)
 and to its own parameters and local variables, but not to local variables, parameters or `this` of the enclosing
-function. `break`, `continue` and labels cannot refer to loops outside the lambda.
+function. `break` and `continue` cannot refer to loops outside the lambda.
 
 ```oof
 u32 base = 10

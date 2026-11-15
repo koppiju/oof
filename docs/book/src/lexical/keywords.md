@@ -29,10 +29,8 @@ identifier elsewhere.
 The names of the primitive types (`u0`, `bool`, `char`, `u8` … `u64`, `usize`, `i8` … `i64`, `isize`, `f32`, `f64`)
 are not keywords but predeclared type names; they cannot be redeclared.
 
-## Labels
+## No labels
 
-```text
-label = "'" identifier ;
-```
-
-Labels name loops (`'outer: while ...`) and are the targets of `break 'outer` and `continue 'outer`.
+oof has no loop labels: `break` and `continue` always apply to the innermost loop. A `'` followed by an identifier
+that is not a character literal (`'outer`) is an error. To leave several nested loops at once, put them into a
+function and use `return`.
