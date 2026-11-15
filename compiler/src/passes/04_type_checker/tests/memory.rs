@@ -6,9 +6,40 @@ use super::*;
 // optionals
 // ------------------------------------------------------------------------------------------------
 
+#[test]
+fn optional_link_restriction() {
+    err(
+        &format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x!!; 0 }}", POINT),
+        "inline payload of an optional",
+    );
+    ok(&format!("{}u8 main() {{ ?*Point x = some(new Point(1, 2)); r := &*x!!; 0 }}", POINT));
+    // D33 also covers fields, array elements and slices inside the payload, but not other storage it refers to
+    err_main("?[i32; 3] a = some([1, 2, 3])\n[]i32 s = a!![0..2]", "inline payload of an optional");
+    err(&format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x!!.y; 0 }}", POINT), "inline payload");
+    ok_main("mut b := new [1, 2]\n?[]i32 o = some(b[0..2])\n&i32 e = &o!![0]");
+}
+
 // ------------------------------------------------------------------------------------------------
 // owners, links, slices, arrays, buffers
 // ------------------------------------------------------------------------------------------------
+
+#[test]
+fn owner_to_link_coercions() {
+    let t = ok(&format!(
+        "{}i32 get(&Point p) {{ p.x }}\nu0 set(&mut Point p) {{ p.x = 1 }}\nu8 main() {{\n mut a := new Point(1, 2)\n i32 v = get(a)\n set(a)\n &Point r = a\n 0\n}}",
+        POINT
+    ));
+    assert!(has_coercion(&t, Coercion::OwnerToLink));
+    err(
+        &format!("{}u0 set(&mut Point p) {{ p.x = 1 }}\nu8 main() {{ a := new Point(1, 2); set(a); 0 }}", POINT),
+        "mutable link can only be created from a mutable place",
+    );
+    ok(&format!("{}u8 main() {{ mut Point a = Point(1, 2); &mut Point w = &mut a; &Point r = w; 0 }}", POINT));
+    err(
+        &format!("{}u8 main() {{ Point a = Point(1, 2); &Point r = &a; &mut Point w = r; 0 }}", POINT),
+        "immutable link cannot be converted",
+    );
+}
 
 #[test]
 fn optional_owner_to_optional_link() {
@@ -49,6 +80,14 @@ fn buffer_literal_takes_expected_element_type() {
 fn optional_link_weakening() {
     let t = ok("struct N(i32 v, ?&mut N prev)\ni32 f(&N n) { ?&N p = n.prev; 0 }\nu8 main() { 0 }");
     assert!(has_coercion(&t, Coercion::LinkWeaken));
+}
+
+#[test]
+fn new_forms() {
+    let t = ok_main("p := new 5u32\nq := new ([0u8; 4])\nr := new u32(7)");
+    assert_eq!(local_ty(&t, "p"), "*u32");
+    assert_eq!(local_ty(&t, "q"), "*[u8; 4]");
+    assert_eq!(local_ty(&t, "r"), "*u32");
 }
 
 #[test]

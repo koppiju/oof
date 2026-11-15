@@ -3,6 +3,42 @@
 use super::*;
 
 #[test]
+fn overload_resolution() {
+    let src = "u0 put(u8 x) {}\nu0 put(u32 x) {}\nu0 put(f64 x) {}\n";
+    ok(&format!("{}u8 main() {{ put(7u8); put(5.0); 0 }}", src));
+    ok("u0 put(u8 x) {}\nu0 put(u32 x) {}\nu8 main() { u16 n = 1; put(n); 0 }");
+    err(&format!("{}u8 main() {{ put(7); 0 }}", src), "ambiguous call to `put`");
+    err(&format!("{}u8 main() {{ put(true); 0 }}", src), "no overload of `put` matches");
+    err("u0 put(u8 x) {}\nu0 put(u8 y) {}\nu8 main() { 0 }", "already declared with these parameter types");
+    ok("u0 f([]u32 s) {}\nu0 f(u32 x) {}\nu8 main() { [u32; 2] a = [1, 2]; f(&a); f(3); 0 }");
+}
+
+#[test]
+fn function_pointers() {
+    ok("i32 add(i32 a, i32 b) { a + b }\nu8 main() { fn i32 (i32, i32) op = add; i32 r = op(2, 3); 0 }");
+    err(
+        "i32 add(i32 a, i32 b) { a + b }\nu8 main() { fn i32 (i32, i32) op = add; i32 r = op(2); 0 }",
+        "expected 2 arguments, found 1",
+    );
+}
+
+#[test]
+fn unsafe_and_extern() {
+    let src = "extern \"C\" {\n usize strlen(#char s);\n}\nunsafe u8 peek(#u8 p) { unsafe *p }\n";
+    ok(&format!("{}u8 main() {{ usize n = unsafe strlen(\"hi\" as #char); 0 }}", src));
+    err(
+        &format!("{}u8 main() {{ usize n = strlen(\"hi\" as #char); 0 }}", src),
+        "call to unsafe function `strlen` requires an unsafe context",
+    );
+    err("u8 bad(#u8 p) { *p }\nu8 main() { 0 }", "dereferencing a raw pointer requires an unsafe context");
+    ok(&format!(
+        "{}u8 main() {{ mut u8 x = 1; #mut u8 p = &mut x as #mut u8; u8 y = unsafe peek(p as #u8); unsafe {{ *p = 2 }}; usize a = p as usize; 0 }}",
+        src
+    ));
+    err("extern \"C\" { u0 f(&u8 x); }\nu8 main() { 0 }", "not FFI-safe");
+}
+
+#[test]
 fn raw_pointer_arithmetic() {
     ok_main("[u8; 4] a = [1, 2, 3, 4]\n#u8 p = &a[0] as #u8\n#u8 q = p + 1\nisize d = q - p\nbool lt = p < q");
 }
@@ -22,6 +58,18 @@ fn typeof_and_sizeof() {
     let b = main_body(&t);
     assert!(b.exprs.iter().any(|e| matches!(&e.kind, ExprKind::Str(s) if s == b"u8")));
     assert!(b.exprs.iter().any(|e| matches!(e.kind, ExprKind::SizeOf(_))));
+}
+
+#[test]
+fn printing() {
+    let src = "use std.io\n";
+    ok(&format!("{}u8 main() {{ io::println(\"% %\", 1, \"x\"); io::print(\"%\", 2.5); 0 }}", src));
+    err(
+        &format!("{}u8 main() {{ io::println(\"% %\", 1); 0 }}", src),
+        "the format string has 2 placeholders but 1 argument was given",
+    );
+    err(&format!("{}u8 main() {{ []char f = \"%\"; io::println(f, 1); 0 }}", src), "must be a string literal");
+    err(&format!("{}struct P(i32 x)\nu8 main() {{ io::println(\"%\", P(1)); 0 }}", src), "cannot be printed");
 }
 
 #[test]

@@ -4,6 +4,7 @@
 mod blocks;
 mod calls;
 mod enums;
+mod generics;
 mod items;
 mod literals_operators;
 mod memory;

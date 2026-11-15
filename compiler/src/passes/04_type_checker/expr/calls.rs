@@ -1,0 +1,529 @@
+//! Calls of functions, function pointers, constructors and trait functions (`docs/book/src/expr/calls.md`); method
+//! calls are in `methods.rs`, the overload resolution is in `overloads.rs`. A call of a fallible function has the
+//! type `Fallible` and must be handled (`errors.rs`).
+//!
+//! A call of a generic function or constructor infers its type arguments (`generics.rs`) unless they are given
+//! explicitly (`f::[T](..)`, `Pair::[A, B](..)`; for an associated function of a generic type, the explicit list
+//! covers the type's parameters first). A call of a trait function (`Tr::f(..)`, `T::f(..)` for a type parameter
+//! `T`, `Self::f(..)`, `S::f(..)` for a type `S` implementing the trait) is a call of the trait member with the
+//! `Self` type as its type argument; monomorphization selects the implementing function.
+
+use super::overloads::{Cand, ResolvedCall, arg_count_msg};
+use super::{Expect, unparen};
+use crate::datastructures::ir::ast;
+use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+use crate::passes::resolver::Binding;
+use crate::passes::type_checker::types::primitive;
+use crate::passes::type_checker::{Checker, path_str, plural};
+
+impl<'p> Checker<'p> {
+    pub(super) fn check_call(
+        &mut self,
+        callee: &ast::Expr,
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        if let ast::ExprKind::Path { path, type_args } = &unparen(callee).kind {
+            let is_local = path.segments.len() == 1 && self.b.lookup(&path.segments[0].name).is_some();
+            if !is_local {
+                let explicit: Option<Vec<TyId>> =
+                    (!type_args.is_empty()).then(|| type_args.iter().map(|t| self.lower_ty(t)).collect());
+                if let Some(call) = self.check_named_call(callee, path, explicit, args, ex, span, origin) {
+                    return call;
+                }
+            }
+        }
+        self.check_indirect_call(callee, args, span, origin)
+    }
+
+    /// A call of a named function, constructor, trait function or primitive conversion (`u32(x)`); `None` if the
+    /// path names a global variable (which may hold a function pointer).
+    // the parameters describe the call
+    #[allow(clippy::too_many_arguments)]
+    fn check_named_call(
+        &mut self,
+        callee: &ast::Expr,
+        path: &ast::Path,
+        explicit: Option<Vec<TyId>>,
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> Option<ExprId> {
+        if let [segment] = path.segments.as_slice()
+            && let Some(kind) = primitive(&segment.name)
+        {
+            let ty = self.types.intern(kind);
+            return Some(self.call_primitive_ctor(ty, args, span, origin));
+        }
+        let name = path_str(path);
+        let call = match self.lookup_path(path) {
+            Some(Binding::Fns(fs)) => {
+                // `Self::f` in a generic impl: the impl's type arguments are those of `Self`
+                let known = match (explicit, path.segments[0].name.as_str(), self.self_ty) {
+                    (Some(e), _, _) => e,
+                    (None, "Self", Some(st)) => self.type_args_of(st),
+                    _ => vec![],
+                };
+                self.call_fns(&name, &fs, &known, args, ex, span, origin)
+            }
+            Some(Binding::Def(d)) => match self.program.def(d).kind {
+                DefKind::Struct => self.call_ctor(d, explicit.unwrap_or_default(), args, ex, span, origin),
+                DefKind::Variant => self.call_variant(d, &name, explicit.unwrap_or_default(), args, ex, span, origin),
+                DefKind::Static => return None,
+                DefKind::AssocFn if self.member_trait(d).is_some() => {
+                    let known_self = if path.segments[0].name == "Self" { self.self_ty } else { None };
+                    self.call_trait_fn(d, known_self, args, ex, span, origin)
+                }
+                _ => {
+                    self.error(callee.span, format!("`{}` is not a function", name));
+                    self.reject_call(args, span, origin)
+                }
+            },
+            Some(Binding::Module(_)) => {
+                self.error(callee.span, format!("`{}` is a module, not a function", name));
+                self.reject_call(args, span, origin)
+            }
+            None => match self.type_path_trait_fn(path) {
+                Ok(Some((member, self_ty))) => self.call_trait_fn(member, Some(self_ty), args, ex, span, origin),
+                Ok(None) => {
+                    self.error(callee.span, format!("cannot find function `{}` in this scope", name));
+                    self.reject_call(args, span, origin)
+                }
+                Err(()) => self.reject_call(args, span, origin),
+            },
+        };
+        Some(call)
+    }
+
+    /// `T::f` for a type `T` (a type parameter, `Self`, or a non-generic struct or enum) and a function `f` of a
+    /// trait usable for `T` (`docs/book/src/expr/calls.md#associated-functions`): the trait member and the type.
+    /// `Err` after reporting an ambiguity.
+    fn type_path_trait_fn(&mut self, path: &ast::Path) -> Result<Option<(DefId, TyId)>, ()> {
+        let [ty_name, f] = path.segments.as_slice() else { return Ok(None) };
+        let ty = if ty_name.name == "Self" {
+            self.self_ty
+        } else if let Some(p) = self.lookup_param(&ty_name.name) {
+            Some(p)
+        } else {
+            match self.program.lookup(self.module, &ty_name.name) {
+                Some(Binding::Def(d)) if !self.item_generics.contains_key(&d) => match self.program.def(d).kind {
+                    DefKind::Struct => Some(self.types.intern(TyKind::Struct { def: d, args: vec![] })),
+                    DefKind::Enum => Some(self.types.intern(TyKind::Enum { def: d, args: vec![] })),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        let Some(ty) = ty else { return Ok(None) };
+        let mut members = self.trait_members_named(ty, &f.name, false);
+        members.extend(self.trait_members_named(ty, &f.name, true));
+        match members.as_slice() {
+            [] => Ok(None),
+            [m] => Ok(Some((*m, ty))),
+            _ => {
+                self.report_ambiguous_trait_fn(&f.name, &members, path.span);
+                Err(())
+            }
+        }
+    }
+
+    /// Reports that several traits provide `name`; the call must name the trait.
+    pub(super) fn report_ambiguous_trait_fn(&mut self, name: &str, members: &[DefId], span: Span) {
+        let traits: Vec<String> = members
+            .iter()
+            .filter_map(|m| self.member_trait(*m))
+            .map(|t| format!("`{}::{}(..)`", self.program.def(t).name, name))
+            .collect();
+        self.error_note(
+            span,
+            format!("`{}` is ambiguous: it is provided by several traits", name),
+            format!("call it through the trait: {}", traits.join(" or ")),
+        );
+    }
+    /// A call through a function pointer (`docs/book/src/types/functions.md`).
+    fn check_indirect_call(
+        &mut self,
+        callee: &ast::Expr,
+        args: &[ast::Arg],
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let c = self.check_expr(callee, Expect::None);
+        let ct = self.ety(c);
+        match self.kind_of(ct) {
+            TyKind::Fn(f) => self.call_fn_ptr(c, &f, args, span, origin),
+            TyKind::Error => self.reject_call(args, span, origin),
+            _ => {
+                let ts = self.ty_str(ct);
+                self.error(callee.span, format!("a value of type `{}` cannot be called", ts));
+                self.reject_call(args, span, origin)
+            }
+        }
+    }
+
+    fn call_fn_ptr(&mut self, callee: ExprId, f: &FnTy, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+        if args.iter().any(|a| a.name.is_some()) {
+            self.error(span, "named arguments cannot be used in calls through function pointers");
+        }
+        if args.len() != f.params.len() {
+            self.error(span, arg_count_msg(f.params.len(), args.len()));
+        }
+        let mut ids = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            ids.push(match f.params.get(i) {
+                Some(t) => self.check_coerce(&a.value, *t),
+                None => self.check_expr(&a.value, Expect::None),
+            });
+        }
+        if f.is_unsafe && self.b.unsafe_depth == 0 {
+            self.error_note(
+                span,
+                "a call through an `unsafe fn` pointer requires an unsafe context",
+                "wrap the call in `unsafe`",
+            );
+        }
+        let result = self.fallible_ty(f.ret, f.errset);
+        self.add_expr(ExprKind::CallIndirect { callee, args: ids }, result, span, origin)
+    }
+
+    /// The result of a call that was rejected (after reporting the error): the arguments are still checked.
+    pub(super) fn reject_call(&mut self, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+        self.check_args_unhinted(args);
+        self.error_expr(span, origin)
+    }
+
+    /// `u32(x)` is `x` converted to `u32`.
+    fn call_primitive_ctor(&mut self, ty: TyId, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+        if args.len() != 1 || args[0].name.is_some() {
+            let ts = self.ty_str(ty);
+            self.error(span, format!("`{}(..)` takes exactly one positional argument", ts));
+            return self.reject_call(args, span, origin);
+        }
+        self.check_coerce(&args[0].value, ty)
+    }
+
+    /// The functions of `fs` visible from the current module. If none is, that is reported and all are
+    /// returned (to continue checking the call).
+    pub(super) fn check_visible_fns(&mut self, name: &str, fs: &[DefId], span: Span) -> Vec<DefId> {
+        let visible: Vec<DefId> = fs
+            .iter()
+            .copied()
+            .filter(|f| {
+                let d = self.program.def(*f);
+                d.is_pub || d.module == self.module
+            })
+            .collect();
+        if visible.is_empty() && !fs.is_empty() {
+            self.error(span, format!("function `{}` is private", name));
+            return fs.to_vec();
+        }
+        visible
+    }
+
+    // the parameters describe the call
+    #[allow(clippy::too_many_arguments)]
+    fn call_fns(
+        &mut self,
+        name: &str,
+        fs: &[DefId],
+        known: &[TyId],
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        if let Some(kind) = fs.first().and_then(|f| self.program.intrinsics.get(f)).copied() {
+            return match kind {
+                Intrinsic::Replace | Intrinsic::Swap => self.call_replace_swap(name, kind, args, span, origin),
+                _ => self.call_print(name, kind, args, span, origin),
+            };
+        }
+        let fs = self.check_visible_fns(name, fs, span);
+        let fs: Vec<DefId> = fs.into_iter().filter(|f| self.fns.contains_key(f)).collect();
+        if !known.is_empty() {
+            for f in &fs {
+                self.check_explicit_count(*f, known.len(), span);
+            }
+        }
+        let cands: Vec<Cand> = fs.iter().map(|f| self.cand_of(*f, true, known, ex)).collect();
+        let Some(resolved) = self.resolve_overload(name, &cands, args, span) else {
+            return self.error_expr(span, origin);
+        };
+        let def = cands[resolved.cand].def;
+        self.check_unsafe_call(def, name, span);
+        self.check_destructor_call(def, name, span);
+        self.finish_call(def, resolved, vec![], span, origin)
+    }
+
+    /// Explicit type arguments must cover all type parameters of the callee.
+    fn check_explicit_count(&mut self, def: DefId, given: usize, span: Span) {
+        let g = self.generics_of(def);
+        if g.len() != given && given > 0 {
+            let name = self.program.def(def).name.clone();
+            let ps: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
+            self.error_note(
+                span,
+                format!("`{}` takes {} but {} given", name, plural(g.len(), "type argument"), given),
+                if g.is_empty() { "it is not generic".to_string() } else { format!("its type parameters are `{}`", ps.join("`, `")) },
+            );
+        }
+    }
+
+    /// The call node of a resolved call of `def`, with `leading` arguments (the receiver link of a method) before
+    /// the resolved ones: the type arguments must satisfy the bounds; the result type is instantiated.
+    pub(super) fn finish_call(
+        &mut self,
+        def: DefId,
+        resolved: ResolvedCall,
+        leading: Vec<ExprId>,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let ty_args = resolved.ty_args;
+        if !ty_args.is_empty() {
+            let g = self.generics_of(def);
+            self.require_bounds(def, &g, &ty_args, span);
+        }
+        let result = self.fns[&def].result;
+        let result = self.types.subst(result, &ty_args);
+        let mut all = leading;
+        all.extend(resolved.args);
+        let call = self.add_expr(ExprKind::Call { callee: def, ty_args, args: all }, result, span, origin);
+        self.wrap_prelude(resolved.prelude, call)
+    }
+
+    /// A call of the trait member `member` as a function: `Tr::f(..)`, `T::f(..)`, `Self::f(..)`. The `Self` type is
+    /// `known_self`, or inferred from the arguments and the expected type. Methods take the receiver link
+    /// explicitly as the first argument.
+    pub(super) fn call_trait_fn(
+        &mut self,
+        member: DefId,
+        known_self: Option<TyId>,
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let name = self.program.def(member).name.clone();
+        let known: Vec<TyId> = known_self.into_iter().collect();
+        let cand = self.cand_of(member, true, &known, ex);
+        let Some(resolved) = self.resolve_overload(&name, &[cand], args, span) else {
+            return self.error_expr(span, origin);
+        };
+        self.check_unsafe_call(member, &name, span);
+        self.finish_call(member, resolved, vec![], span, origin)
+    }
+
+    /// `replace(&mut place, value)` (stores `value` in `place` and yields the old value) and `swap(&mut a, &mut b)`
+    /// (exchanges the values of two places), for places of any type (`docs/book/src/ownership/copy-move.md`).
+    fn call_replace_swap(&mut self, name: &str, kind: Intrinsic, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+        if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
+            self.error(span, format!("`{}` takes exactly two positional arguments", name));
+            return self.reject_call(args, span, origin);
+        }
+        let first = self.check_expr(&args[0].value, Expect::None);
+        let link_ty = self.ety_default(first);
+        let target = match self.kind_of(link_ty) {
+            TyKind::Link { mutable: true, target } => target,
+            TyKind::Error => {
+                self.check_expr(&args[1].value, Expect::None);
+                return self.error_expr(span, origin);
+            }
+            _ => {
+                let ts = self.ty_str(link_ty);
+                self.error_note(
+                    args[0].value.span,
+                    format!("the first argument of `{}` must be a mutable link, found `{}`", name, ts),
+                    format!("write `{}(&mut place, ..)`", name),
+                );
+                self.check_expr(&args[1].value, Expect::None);
+                return self.error_expr(span, origin);
+            }
+        };
+        let (second, result) = match kind {
+            Intrinsic::Replace => (self.check_coerce(&args[1].value, target), target),
+            _ => (self.check_coerce(&args[1].value, link_ty), self.common.unit),
+        };
+        self.add_expr(ExprKind::Intrinsic { kind, args: vec![first, second] }, result, span, origin)
+    }
+
+    /// A destructor can be called explicitly only if it is `@explicit`; other destructors run only when a value is
+    /// destroyed implicitly (`docs/book/src/ownership/lifecycle.md#destructors`).
+    fn check_destructor_call(&mut self, def: DefId, name: &str, span: Span) {
+        let mut dtors = self.structs.values().map(|s| s.destructor).chain(self.enums.values().map(|e| e.destructor));
+        if dtors.any(|d| d.is_some_and(|d| d.def == def && !d.explicit)) {
+            self.error_note(
+                span,
+                format!("the destructor `{}` cannot be called explicitly", name),
+                "it runs when a value is destroyed; destroy a value early with `discard x`, or declare the destructor \
+                 `@explicit` to make calling it the only way to destroy values of the type",
+            );
+        }
+    }
+
+    pub(super) fn check_unsafe_call(&mut self, def: DefId, name: &str, span: Span) {
+        if self.fns[&def].is_unsafe && self.b.unsafe_depth == 0 {
+            self.error_note(
+                span,
+                format!("call to unsafe function `{}` requires an unsafe context", name),
+                format!("wrap the call in `unsafe`: `unsafe {}(..)`", name),
+            );
+        }
+    }
+
+    /// The field-wise constructor `S(a, b)` / `S(x: a, y: b)` of a struct, private to the struct's module
+    /// unless the struct is `@pub_init` (`docs/book/src/items/structs.md`). The type arguments of a generic struct
+    /// are `known` (explicit) or inferred.
+    fn call_ctor(
+        &mut self,
+        def: DefId,
+        known: Vec<TyId>,
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let name = self.program.def(def).name.clone();
+        let def_module = self.program.def(def).module;
+        if def_module != self.module {
+            let pub_init =
+                self.struct_items.get(&def).is_some_and(|(_, item, _)| Self::has_attr(&item.attrs, "pub_init"));
+            if !pub_init {
+                self.error_note(
+                    span,
+                    format!("the field-wise constructor of `{}` is private to its module", name),
+                    "mark the struct `@pub_init` to make it public",
+                );
+            }
+        }
+        self.check_explicit_count(def, known.len(), span);
+        let fields = self.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
+        let g = self.generics_of(def);
+        let identity = self.identity_args(&g);
+        let generic_ty = self.types.intern(TyKind::Struct { def, args: identity });
+        let generic = self.cand_generics(def, &known, generic_ty, ex);
+        let cand = Cand { def, params: fields.iter().map(|f| (f.name.clone(), f.ty)).collect(), generic };
+        let Some(resolved) = self.resolve_overload(&name, &[cand], args, span) else {
+            return self.error_expr(span, origin);
+        };
+        self.require_bounds(def, &g, &resolved.ty_args, span);
+        let ty = self.types.intern(TyKind::Struct { def, args: resolved.ty_args });
+        let init = self.add_expr(ExprKind::StructInit { def, fields: resolved.args }, ty, span, origin);
+        self.wrap_prelude(resolved.prelude, init)
+    }
+
+    /// The construction `E::V(a, b)` / `E::V(f: a, g: b)` of an enum value holding the variant `V`, whose payload
+    /// fields are the arguments; named arguments only for record variants (`docs/book/src/items/enums.md`).
+    /// Variant constructors are as visible as their enum.
+    // the parameters describe the call
+    #[allow(clippy::too_many_arguments)]
+    fn call_variant(
+        &mut self,
+        def: DefId,
+        name: &str,
+        known: Vec<TyId>,
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let Some((parent, v)) = self.variant_sig(def) else { return self.reject_call(args, span, origin) };
+        if v.fields.is_empty() {
+            self.error(span, format!("the variant `{}` has no payload and cannot be called", name));
+            return self.reject_call(args, span, origin);
+        }
+        self.check_explicit_count(parent, known.len(), span);
+        let params = v.fields.iter().enumerate().map(|(i, t)| (v.field_names.get(i).cloned().unwrap_or_default(), *t));
+        let g = self.generics_of(parent);
+        let identity = self.identity_args(&g);
+        let generic_ty = self.types.intern(TyKind::Enum { def: parent, args: identity });
+        let generic = self.cand_generics(parent, &known, generic_ty, ex);
+        let cand = Cand { def, params: params.collect(), generic };
+        let Some(resolved) = self.resolve_overload(name, &[cand], args, span) else {
+            return self.error_expr(span, origin);
+        };
+        self.require_bounds(parent, &g, &resolved.ty_args, span);
+        let ty = self.types.intern(TyKind::Enum { def: parent, args: resolved.ty_args });
+        let init = self.add_expr(ExprKind::VariantInit { variant: def, fields: resolved.args }, ty, span, origin);
+        self.wrap_prelude(resolved.prelude, init)
+    }
+
+    /// `io::println(fmt, args..)` / `io::print(fmt, args..)`: one `%` placeholder in the format string literal
+    /// per further argument, which must be printable.
+    fn call_print(
+        &mut self,
+        name: &str,
+        kind: Intrinsic,
+        args: &[ast::Arg],
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        if args.iter().any(|a| a.name.is_some()) {
+            self.error(span, format!("`{}` does not take named arguments", name));
+        }
+        let mut ids = Vec::new();
+        let placeholders = match args.first().map(|a| &unparen(&a.value).kind) {
+            Some(ast::ExprKind::Lit(ast::Lit::Str(s))) => {
+                ids.push(self.check_expr(&args[0].value, Expect::None));
+                Some(s.iter().filter(|b| **b == b'%').count())
+            }
+            Some(_) => {
+                self.error_note(
+                    args[0].value.span,
+                    format!("the first argument of `{}` must be a string literal", name),
+                    "the format string contains one `%` placeholder per further argument",
+                );
+                ids.push(self.check_expr(&args[0].value, Expect::None));
+                None
+            }
+            None => {
+                self.error(span, format!("`{}` needs a format string", name));
+                None
+            }
+        };
+        for a in args.iter().skip(1) {
+            let id = self.check_expr(&a.value, Expect::None);
+            self.check_printable(id, a.value.span);
+            ids.push(id);
+        }
+        if let Some(n) = placeholders {
+            let given = args.len() - 1;
+            if n != given {
+                let msg = format!(
+                    "the format string has {} but {} {} given",
+                    plural(n, "placeholder"),
+                    plural(given, "argument"),
+                    if given == 1 { "was" } else { "were" }
+                );
+                self.error(span, msg);
+            }
+        }
+        let unit = self.common.unit;
+        self.add_expr(ExprKind::Intrinsic { kind, args: ids }, unit, span, origin)
+    }
+
+    /// Printable are `bool`, `char`, integers, floating point numbers and `[]char`.
+    fn check_printable(&mut self, id: ExprId, span: Span) {
+        let t = self.ety_default(id);
+        let printable = match self.kind_of(t) {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Error | TyKind::Never => true,
+            TyKind::Slice { elem, .. } => elem == self.common.char,
+            _ => false,
+        };
+        if !printable {
+            let ts = self.ty_str(t);
+            let note = if matches!(self.kind_of(t), TyKind::Link { .. } | TyKind::Owner(_)) {
+                "links and owners are not dereferenced automatically; print `*x`"
+            } else {
+                "printable are `bool`, `char`, integers, floating point numbers and `[]char`"
+            };
+            self.error_note(span, format!("a value of type `{}` cannot be printed", ts), note);
+        }
+    }
+}

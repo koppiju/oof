@@ -2,8 +2,10 @@
 //! (`docs/book/src/expr/index.md`). The other expression kinds are checked in the sub-modules.
 
 mod blocks;
+mod calls;
 mod memory;
 mod operators;
+mod overloads;
 
 use super::infer::InferTable;
 use super::types::{int_suffix_ty, primitive};
@@ -123,7 +125,7 @@ impl<'p> Checker<'p> {
                 origin,
                 "a range can only be used as the iterand of `for`, as an index, or as a pattern",
             ),
-            K::Call { .. } => self.unsupported_expr(span, origin, "calls are"),
+            K::Call { callee, args } => self.check_call(callee, args, ex, span, origin),
             K::MethodCall { .. } => self.unsupported_expr(span, origin, "method calls are"),
             K::Field { base, name } => self.check_field(base, name, span, origin),
             K::Index { base, index } => self.check_index(base, index, ex, span, origin),

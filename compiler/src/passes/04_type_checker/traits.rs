@@ -338,4 +338,54 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
     // method lookup
     // --------------------------------------------------------------------------------------------
+
+    /// Whether the trait `tr` is in scope in the current module: declared there, imported by `use` (explicitly,
+    /// under any name, or by a wildcard), or part of the prelude (`docs/book/src/items/traits.md#visibility-of-methods`).
+    pub(super) fn trait_in_scope(&self, tr: DefId) -> bool {
+        let d = self.program.def(tr);
+        if d.module == self.module || self.program.lookup(self.module, &d.name) == Some(Binding::Def(tr)) {
+            return true;
+        }
+        self.program.module(self.module).names.values().any(|b| *b == Binding::Def(tr))
+    }
+
+    /// The traits usable for a receiver (or `T::f` path) of type `ty` that have a member named `name`: the bounds of
+    /// a type parameter; otherwise the traits in scope that are implemented for the type. Trait impls of link types
+    /// are not considered: method syntax looks through links to their targets.
+    pub(super) fn trait_members_named(&mut self, ty: TyId, name: &str, methods: bool) -> Vec<DefId> {
+        let ty = self.resolve(ty);
+        let traits: Vec<DefId> = match self.kind_of(ty) {
+            TyKind::Param { index, .. } => {
+                let mut bounds = self.generics.params[index as usize].bounds.clone();
+                // a `Copy` bound implies `Clone`
+                if let (Some(copy), Some(clone)) = (self.lang.copy, self.lang.clone)
+                    && bounds.contains(&copy)
+                {
+                    bounds.push(clone);
+                }
+                bounds
+            }
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Error => return vec![],
+            _ => {
+                let mut ts: Vec<DefId> = self.traits.keys().copied().filter(|t| self.trait_in_scope(*t)).collect();
+                ts.sort();
+                ts
+            }
+        };
+        let mut out = Vec::new();
+        for tr in traits {
+            let member = self.program.children(tr).iter().copied().find(|m| self.program.def(*m).name == name);
+            let Some(member) = member else { continue };
+            let is_method = self.fns.get(&member).is_some_and(|s| s.receiver.is_some());
+            if is_method == methods && (matches!(self.kind_of(ty), TyKind::Param { .. }) || self.implements(ty, tr)) {
+                out.push(member);
+            }
+        }
+        out
+    }
+
+    /// The trait of a trait member function.
+    pub(super) fn member_trait(&self, f: DefId) -> Option<DefId> {
+        self.fn_items.get(&f).and_then(|i| i.trait_decl)
+    }
 }

@@ -47,6 +47,21 @@ fn sum_type_declarations() {
 }
 
 #[test]
+fn construction() {
+    let t = ok(&format!(
+        "{SHAPE}u8 main() {{\n a := Shape::Circle(1.5)\n b := Shape::Rect(w: 2.0, h: 3.0)\n c := Shape::Rect(h: 1.0, w: 2.0)\n d := Shape::Empty\n 0\n}}"
+    ));
+    assert_eq!(local_ty(&t, "b"), "enum");
+    let inits = main_body(&t).exprs.iter().filter(|e| matches!(e.kind, ExprKind::VariantInit { .. })).count();
+    assert_eq!(inits, 3);
+    err(&format!("{SHAPE}u8 main() {{ a := Shape::Circle(1.0, 2.0); 0 }}"), "expected 1 argument, found 2");
+    err(&format!("{SHAPE}u8 main() {{ a := Shape::Circle(r: 1.0); 0 }}"), "there is no parameter named `r`");
+    err(&format!("{SHAPE}u8 main() {{ a := Shape::Circle(true); 0 }}"), "mismatched types");
+    err(&format!("{SHAPE}u8 main() {{ a := Shape::Circle; 0 }}"), "the variant `Shape::Circle` has a payload");
+    err(&format!("{SHAPE}u8 main() {{ a := Shape::Empty(); 0 }}"), "has no payload and cannot be called");
+}
+
+#[test]
 fn sum_types_have_no_equality_or_conversion() {
     err(&format!("{SHAPE}u8 main() {{ x := Shape::Empty == Shape::Empty; 0 }}"), "cannot be applied");
     err(&format!("{SHAPE}u8 main() {{ x := Shape::Empty as u8; 0 }}"), "only C-like enums convert to integers");
