@@ -239,6 +239,14 @@ impl<'p> Checker<'p> {
             }
         }
         let name = path_str(path);
+        match self.error_id_by_path(path) {
+            Ok(Some(id)) => {
+                let ty = self.error_id_ty(id);
+                return self.add_expr(ExprKind::Const(id), ty, span, origin);
+            }
+            Err(msg) => return self.invalid_expr(span, origin, msg),
+            Ok(None) => {}
+        }
         match self.lookup_path(path) {
             None => self.invalid_expr(span, origin, format!("cannot find value `{}` in this scope", name)),
             Some(Binding::Module(_)) => self.invalid_expr(span, origin, format!("`{}` is a module, not a value", name)),

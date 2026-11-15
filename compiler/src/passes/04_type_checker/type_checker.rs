@@ -11,9 +11,9 @@
 //! 1. item collection: structs, enums, functions (including `impl` and `extern` members), globals and
 //!    the type parameters of generic items (with the implicit `Copy` bounds of struct parameters) and the `@impl`
 //!    requests; then the self types of all impls,
-//! 2. signatures: struct fields, enum variants (payloads and discriminants), function signatures and overload sets,
-//!    global types, then the enum and struct rules that need all signatures (self-containment, copy-ness of sum
-//!    types, the struct rules), then the trait bounds
+//! 2. signatures: error sets (their ids and the numbering of all error ids), struct fields, enum variants (payloads
+//!    and discriminants), function signatures and overload sets, global types, then the enum and struct rules that
+//!    need all signatures (self-containment, copy-ness of sum types, the struct rules), then the trait bounds
 //!    of the types written in signatures,
 //! 3. global initializers: type-checked, validated as constant expressions, cyclic initialization reported,
 //! 4. function bodies, then the signature of `main`.
@@ -22,6 +22,7 @@
 //! - `items.rs`: item collection, checking the bodies of all items, `main`,
 //! - `signatures.rs`: signatures of structs, enums, functions and globals; enum and struct rules,
 //! - `structs.rs`: structs versus classes: copy fields, implicit `Copy` bounds, `@impl(...)` requests,
+//! - `errsets.rs`: error sets, error set types and clauses, error ids,
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
 //! - `types.rs`: lowering of AST types, type display, type predicates (copy, numeric, ...),
 //! - `generics.rs`: type parameters, type arguments, type argument inference, trait bounds,
@@ -41,6 +42,7 @@
 mod body;
 mod coerce;
 mod consts;
+mod errsets;
 mod expr;
 mod generics;
 mod infer;
@@ -75,6 +77,7 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
     let mut cx = Checker::new(program, diags);
     cx.collect_items();
     cx.collect_impls();
+    cx.errset_sigs();
     cx.struct_sigs();
     cx.enum_sigs();
     cx.fn_sigs();
@@ -135,6 +138,7 @@ pub(super) struct Checker<'p> {
 
     struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
     enum_items: BTreeMap<DefId, ItemOf<'p, ast::EnumItem>>,
+    errset_items: BTreeMap<DefId, ItemOf<'p, ast::ErrsetItem>>,
     fn_items: BTreeMap<DefId, FnInfo<'p>>,
     static_items: BTreeMap<DefId, ItemOf<'p, ast::StaticItem>>,
     impl_items: Vec<ImplInfo<'p>>,
@@ -188,6 +192,7 @@ impl<'p> Checker<'p> {
             bodies: HashMap::new(),
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
+            errset_items: BTreeMap::new(),
             fn_items: BTreeMap::new(),
             static_items: BTreeMap::new(),
             impl_items: Vec::new(),

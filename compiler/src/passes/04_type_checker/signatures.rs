@@ -180,10 +180,7 @@ impl<'p> Checker<'p> {
         let sig = &f.sig;
         let params = self.param_sigs(sig, is_extern);
         let ret = self.lower_ty(&sig.ret);
-        if !sig.errset.is_empty() {
-            self.unsupported(sig.span, "error set clauses are");
-        }
-        let errset = None;
+        let errset = self.lower_errset_clause(&sig.errset);
         if is_extern {
             if errset.is_some() {
                 self.error(sig.span, "functions in an `extern` block cannot have an error set clause");
@@ -238,7 +235,7 @@ impl<'p> Checker<'p> {
             receiver,
             self_ty,
             errset,
-            result: ret,
+            result: self.fallible_ty(ret, errset),
             is_unsafe: sig.is_unsafe || is_extern,
             is_extern,
             static_mode,

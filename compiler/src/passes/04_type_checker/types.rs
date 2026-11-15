@@ -112,10 +112,7 @@ impl<'p> Checker<'p> {
             K::Fn { is_unsafe, ret, params, errset } => {
                 let ret = self.lower_ty(ret);
                 let params = params.iter().map(|p| self.lower_ty(p)).collect();
-                if !errset.is_empty() {
-                    self.unsupported(t.span, "error set clauses are");
-                }
-                let errset = None;
+                let errset = self.lower_errset_clause(errset);
                 self.types.intern(TyKind::Fn(FnTy { is_unsafe: *is_unsafe, params, ret, errset }))
             }
         }
@@ -162,6 +159,12 @@ impl<'p> Checker<'p> {
             }
         }
         let binding = self.program.resolve_path(self.module, path);
+        if let Some(set) = self.errset_type_of(path, binding.as_ref()) {
+            if !args.is_empty() {
+                self.error(t.span, "an error set does not take type arguments");
+            }
+            return set;
+        }
         match binding {
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Struct => {

@@ -168,6 +168,12 @@ impl<'p> Checker<'p> {
             {
                 return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
             }
+            (TyKind::Errset(_), TyKind::Errset(_)) if self.errset_subset(from, to) => {
+                return Some((mk(self, Coercion::ErrsetSubset, e), RANK_WIDEN));
+            }
+            (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_errsets_widen(f, g, commit) => {
+                return Some((mk(self, Coercion::ErrsetSubset, e), RANK_WIDEN));
+            }
             (TyKind::Optional(x), TyKind::Optional(y)) => {
                 let (kx, ky) = (self.kind_of(*x), self.kind_of(*y));
                 match (kx, ky) {
@@ -219,6 +225,17 @@ impl<'p> Checker<'p> {
             return Some((mk(self, Coercion::WrapSome, e), RANK_WRAP));
         }
         None
+    }
+
+    /// Whether a pointer to a function of type `f` converts to `g` by its error set alone: the types are equal
+    /// except that `g` has a superset of the errors of `f` (`docs/book/src/errors.md#function-pointers`). An
+    /// infallible function does not convert to a fallible pointer type yet (the representations differ).
+    fn fn_errsets_widen(&mut self, f: &FnTy, g: &FnTy, commit: bool) -> bool {
+        let (Some(a), Some(b)) = (f.errset, g.errset) else { return false };
+        let same_sig = FnTy { errset: g.errset, ..f.clone() };
+        let same_sig = self.types.intern(TyKind::Fn(same_sig));
+        let g_ty = self.types.intern(TyKind::Fn(g.clone()));
+        self.errset_subset(a, b) && self.eq_infer(same_sig, g_ty, commit).is_some()
     }
 
     /// The rank of converting `e` to `to`, or `None` if it is not convertible.
