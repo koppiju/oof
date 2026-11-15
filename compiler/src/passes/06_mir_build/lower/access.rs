@@ -1,17 +1,28 @@
 //! Access checks (`A`) for held views (book: `hbc/links-views.md`, "Held views"; `concurrency.md`): inserted into
 //! the lowered body before every read and write of a place that may lie in a root of a type on which some `lock`
-//! block holds a view, or that is shared-mutable storage (the held-type set, [`HeldTypes::all`]).
+//! block or context holds a view, or that is shared-mutable storage (the held-type set, [`HeldTypes::all`]).
+//!
+//! Views of contexts protect more than the root they are registered on (`docs/book/src/concurrency.md`, "What a
+//! context may use"): a context uses the whole subtree its root owns. For roots of the types contexts hold views
+//! on ([`HeldTypes::contexts`]),
+//!
+//! - an access to a place reached from the root through owners and growable arrays (a heap object it owns) is also
+//!   checked against the root itself (its *owning root*), and
+//! - creating a link to such a place counts as an access (a read for `&`, a write for `&mut`): a link created while
+//!   a context holds a view on the subtree could otherwise be used to reach the subtree later without passing the
+//!   owning root.
 //!
 //! Intrinsics that modify the place they are given a link to (`push`, `pop`, `replace`, `swap`) write it.
 //!
 //! [`HeldTypes::all`]: super::HeldTypes::all
+//! [`HeldTypes::contexts`]: super::HeldTypes::contexts
 
 use super::Builder;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     Callee, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement, StatementKind, TerminatorKind,
 };
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 
 /// The places an assignment's rvalue reads, for access checks.
@@ -59,7 +70,7 @@ impl Builder<'_, '_> {
     }
 
     /// Whether an access to `p` may conflict with a held view: it may reach a root of a type in the held-type set,
-    /// and not through the binding of a `lock` block.
+    /// and not through the binding of a `lock` block (or a context's parameter holding its view).
     fn needs_access_check(&self, p: &Place) -> bool {
         if p.global.is_some() || self.lock_bindings.contains(&p.local) {
             return false;
@@ -71,6 +82,37 @@ impl Builder<'_, '_> {
         let path = self.path_types(p);
         let named = self.body.local(p.local).name.is_some();
         path.iter().enumerate().any(|(i, (_, t))| (i > 0 || named) && self.held.all.contains(t))
+    }
+
+    /// The owning root of `p` if it is another root than `p`'s own and contexts hold views on roots of its type: the
+    /// place up to the last dereferenced link (or the local), from which `p` is reached through owners and growable
+    /// arrays only.
+    fn owning_root(&self, p: &Place) -> Option<Place> {
+        if p.global.is_some() || self.held.contexts.is_empty() || self.lock_bindings.contains(&p.local) {
+            return None;
+        }
+        let e = self.tcx.explicit_derefs(&self.body.locals, p);
+        let mut owning = Place::local(e.local);
+        let mut through_owner = false;
+        let mut cur = Place::local(e.local);
+        for proj in &e.projection {
+            if matches!(proj, Projection::Deref) {
+                match self.place_kind(&cur) {
+                    Some(TyKind::Owner(_) | TyKind::Buffer(_)) => through_owner = true,
+                    Some(TyKind::Optional(t)) if matches!(self.kind(*t), TyKind::Owner(_)) => through_owner = true,
+                    _ => {
+                        owning = cur.project(Projection::Deref);
+                        through_owner = false;
+                    }
+                }
+            }
+            cur = cur.project(proj.clone());
+        }
+        let ty = match self.place_ty(&owning) {
+            PTy::Ty(t) => t,
+            _ => return None,
+        };
+        (through_owner && self.held.contexts.contains(&ty)).then_some(owning)
     }
 
     /// The access check of `p` at `origin`, if one is needed.
@@ -85,8 +127,28 @@ impl Builder<'_, '_> {
         Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write } }), origin })
     }
 
-    /// Inserts the access checks into the lowered body: before assignments (reads, then the write) and before calls
-    /// (the arguments, then what the call writes).
+    /// The checks of an access to `p`: of its root and of its owning root (see the module documentation).
+    fn access_checks_of(&mut self, p: &Place, write: bool, origin: Origin, out: &mut Vec<Statement>) {
+        if let Some(q) = self.owning_root(p) {
+            out.extend(self.access_check(q, write, origin));
+        }
+        out.extend(self.access_check(p.clone(), write, origin));
+    }
+
+    /// Whether creating a link to `p` counts as an access: `p` lies in a root (or the subtree of a root) of a type
+    /// contexts hold views on. (Links to shared-mutable storage are not accesses: using them needs the lock.)
+    fn link_is_access(&self, p: &Place) -> bool {
+        if self.held.contexts.is_empty() || self.lock_bindings.contains(&p.local) || p.global.is_some() {
+            return false;
+        }
+        if matches!(self.place_kind(p), Some(TyKind::Smu(_))) {
+            return false;
+        }
+        self.owning_root(p).is_some() || self.path_types(p).last().is_some_and(|(_, t)| self.held.contexts.contains(t))
+    }
+
+    /// Inserts the access checks into the lowered body: before assignments (reads, then the write, then the place
+    /// a link is created to) and before calls (the arguments, then what the call writes).
     pub(super) fn access_checks(&mut self) {
         let mut blocks = std::mem::take(&mut self.body.blocks);
         for bb in &mut blocks {
@@ -95,8 +157,13 @@ impl Builder<'_, '_> {
                 if let StatementKind::Assign(dest, rv) = &s.kind {
                     let mut accesses: Vec<(Place, bool)> = reads(rv).into_iter().map(|p| (p, false)).collect();
                     accesses.push((dest.clone(), true));
+                    if let Rvalue::Link { mutable, place } | Rvalue::SliceOf { mutable, place, .. } = rv
+                        && self.link_is_access(place)
+                    {
+                        accesses.push((place.clone(), *mutable));
+                    }
                     for (p, write) in accesses {
-                        stmts.extend(self.access_check(p, write, s.origin));
+                        self.access_checks_of(&p, write, s.origin, &mut stmts);
                     }
                 }
                 stmts.push(s);
@@ -105,10 +172,10 @@ impl Builder<'_, '_> {
                 let places: Vec<Place> = args.iter().filter_map(|a| a.place()).cloned().collect();
                 let origin = bb.terminator.origin;
                 for p in &places {
-                    stmts.extend(self.access_check(p.clone(), false, origin));
+                    self.access_checks_of(p, false, origin, &mut stmts);
                 }
                 for p in call_writes(callee, &places) {
-                    stmts.extend(self.access_check(p, true, origin));
+                    self.access_checks_of(&p, true, origin, &mut stmts);
                 }
             }
             bb.statements = stmts;

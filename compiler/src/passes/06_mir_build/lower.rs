@@ -28,7 +28,7 @@
 //! - `patterns.rs`: pattern tests and bindings,
 //! - `guards.rs`: pattern guards (bindings in place, read-only, until the guard has succeeded),
 //! - `calls.rs`: calls, aggregates of constructors and intrinsics,
-//! - `concurrency.rs`: `lock` blocks,
+//! - `concurrency.rs`: `lock` blocks, context starts, joins and cancellation,
 //! - `errors.rs`: handled calls of fallible functions, throwing errors and panicking with them,
 //! - `access.rs`: access checks (`A`) for held views (a pass over the lowered body),
 //! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links,
@@ -74,9 +74,12 @@ pub(crate) use self::receiver_availability::{partially_moved_fields, receiver_av
 /// Types of places on which views may be held or that are shared-mutable storage ("held-type sets").
 #[derive(Debug, Default)]
 pub(crate) struct HeldTypes {
-    /// the types of the targets of `lock` blocks (of shared-mutable targets: of their contents): accesses to roots
-    /// of these types get access checks
+    /// the types of the targets of `lock` blocks (of shared-mutable targets: of their contents) and of the locals
+    /// contexts use by link for reading or writing: accesses to roots of these types get access checks
     pub all: HashSet<TyId>,
+    /// the types of the locals contexts use by link for reading or writing: links to (and owners in) roots of these
+    /// types are checked when they are created or followed, since a context's view protects the whole subtree
+    pub contexts: HashSet<TyId>,
 }
 
 /// The held-type sets of the program.
@@ -93,6 +96,11 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
                         _ => ty,
                     });
                 }
+            }
+            for c in concurrency::view_captures(&e.kind) {
+                let ty = body.local(c.local).ty;
+                held.all.insert(ty);
+                held.contexts.insert(ty);
             }
         }
     }
@@ -216,6 +224,10 @@ pub(crate) fn lower_body(
     b.expr_into(&dest, hir.value);
     b.cleanup(0);
     b.terminate(TerminatorKind::Return);
+    // the parameters of a context function passed by link are the holders of the context's views
+    if let Some(modes) = tcx.typed.contexts.get(&owner) {
+        b.lock_bindings.extend(params.iter().zip(modes).filter(|(_, m)| m.holds_view()).map(|(p, _)| *p));
+    }
     if !b.held.all.is_empty() {
         b.access_checks();
     }
@@ -252,11 +264,6 @@ impl<'a> Builder<'a, '_> {
     fn error(&mut self, msg: String, note: &str) {
         let module = self.tcx.def_module(self.owner);
         self.errors.push(Diag::error(module, self.origin.span, msg).note(note));
-    }
-
-    /// Reports a construct that cannot be lowered yet (`what` names it).
-    fn unsupported(&mut self, what: &str) {
-        self.error(format!("not supported yet: {what}"), "MIR construction cannot lower this construct yet");
     }
 
     fn push(&mut self, kind: StatementKind) {

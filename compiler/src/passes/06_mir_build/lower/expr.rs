@@ -22,7 +22,7 @@ impl Builder<'_, '_> {
                 "internal error: a `context` block was not lifted before MIR construction".into(),
                 "run `mir_build::lift_contexts` first",
             ),
-            ExprKind::Spawn { .. } => self.unsupported("starting a context"),
+            ExprKind::Spawn { func, captures } => self.spawn_into(dest, *func, captures),
             ExprKind::If { cond, then, else_ } => self.if_into(dest, cond, *then, *else_),
             ExprKind::Loop { body, .. } => self.loop_into(dest, *body),
             ExprKind::While { cond, body, .. } => self.while_into(cond, *body),

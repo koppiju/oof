@@ -408,6 +408,44 @@ fn moving_out_by_indexing_or_of_a_global_is_an_error() {
     assert!(e.contains("out of `G`: `G` is a global variable"), "{e}");
 }
 
+/// Linear types (D46): every implicit destruction site of a value whose destructor is not accessible is an error,
+/// once per variable; consuming the value on every path is accepted.
+#[test]
+fn implicit_destruction_of_linear_values_is_an_error() {
+    let msg = "value of linear type `Promise[i32]` must be consumed: call `Promise::join` or `Promise::cancel`";
+    let sites = [
+        // scope exit, early return, overwrite, discarded temporary, `_` in unpacking, inside a struct, owned
+        "u8 main() { p := context { 1 }\n 0 }",
+        "u0 f(Promise[i32] p) { return }\nu8 main() { 0 }",
+        "u8 main() { mut p := context { 1 }\n p = context { 2 }\n i32 r = Promise::join(p)\n 0 }",
+        "u8 main() { discard context { 1 }\n 0 }",
+        "class P(Promise[i32] a, i32 b)\nu8 main() { _, b := P(context { 1 }, 2)\n 0 }",
+        "class P(Promise[i32] a, i32 b)\nu8 main() { x := P(context { 1 }, 2)\n 0 }",
+        "class B(Promise[i32] p)\nu8 main() { x := new B(context { 1 })\n 0 }",
+    ];
+    for src in sites {
+        let e = single_error(src);
+        assert!(e.contains(msg), "{src}: {e}");
+    }
+    let e = single_error("u8 main() { p := context { 1 }\n if true { i32 r = Promise::join(p) }\n 0 }");
+    assert!(e.contains("consumed on some paths only"), "{e}");
+    let ok = build("u8 main() { p := context { 1 }\n mut i32 r = 0\n if true { r = Promise::join(p) } else { r = Promise::join(p) }\n 0 }");
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+}
+
+/// Growable arrays of linear elements may be destroyed: their destruction is preceded by an emptiness check `E`.
+/// Optionals whose payload a pattern took out (or that are `none` on the failing branch) hold no linear value.
+#[test]
+fn linear_elements_and_payloads_need_no_implicit_destruction() {
+    let b = build("u8 main() { mut ps := new [Promise[i32]]\n ps.push(context { 1 })\n while some(p) = ps.pop() { i32 r = Promise::join(p) }\n 0 }");
+    assert!(b.errors().is_empty(), "{:?}", b.errors());
+    assert!(b.pretty("main").contains("check_empty(_"), "{}", b.pretty("main"));
+    let ok = build("?Promise[i32] f() { none }\nu8 main() { o := f()\n if some(p) = o { i32 r = Promise::join(p) }\n 0 }");
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    let e = single_error("?Promise[i32] f() { none }\nu8 main() { o := f()\n if false { if some(p) = o { Promise::cancel(p) } }\n 0 }");
+    assert!(e.contains("must be consumed"), "{e}");
+}
+
 /// A buffer literal is an empty buffer followed by one `push` (without relocation check) per element, evaluated
 /// before the buffer is created.
 #[test]
@@ -437,6 +475,17 @@ fn#0(_1: i32) -> u0 {
 }
 "#,
     );
+}
+
+/// An `@explicit` destructor's body destroys only the fields of `self`, which must not be linear themselves.
+#[test]
+fn explicit_destructors_destroy_the_fields_of_self() {
+    let src = "class H(i32 fd, Promise[i32] p)\nimpl H {\n @explicit\n u0 drop(Self self) { }\n}\n\
+               u8 main() { H::drop(H(1, context { 2 }))\n 0 }";
+    assert!(single_error(src).contains("value of linear type `Promise[i32]` must be consumed"));
+    let ok = build("class H(i32 fd, Promise[i32] p)\nimpl H {\n @explicit\n u0 drop(Self self) { i32 r = Promise::join(self.p) }\n}\n\
+                    u8 main() { H::drop(H(1, context { 2 }))\n 0 }");
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
 #[test]

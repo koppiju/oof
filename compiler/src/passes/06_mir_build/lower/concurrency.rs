@@ -1,13 +1,23 @@
-//! Concurrency (`docs/book/src/concurrency.md`): `lock` blocks.
+//! Concurrency (`docs/book/src/concurrency.md`): `lock` blocks, context starts, joins and cancellation.
 //!
 //! - A `lock` block registers a held view on every ordinary target (`a`) and acquires the reader-writer locks of all
 //!   shared-mutable targets together (`K`), after the deadlock check `D` (the thread must not hold a lock when it may
 //!   wait, D45). The views and locks are released at the exit of the block's scope.
+//! - A context start ([`hir::ExprKind::Spawn`]) passes the captured locals to the lifted function: copies, moves, or
+//!   links (`&x`, `&mut x`, `&smu x`). The start registers the context's view on every local passed by link for
+//!   reading or writing (`a`, released when the promise is joined) and checks the isolation (`T`) of the values the
+//!   context may reach through them; both sites are part of the call ([`Spawn`]).
+//! - `Promise::join` / `Promise::cancel` wait for the context, after the deadlock check `D`; the value of a cancelled
+//!   context is destroyed at the end of the statement.
 
 use super::Builder;
 use super::scopes::ScopeKind;
-use crate::datastructures::ir::hir::{ExprId, LockTarget};
-use crate::datastructures::ir::mir::{Place, RtKind, RtOpKind, Rvalue, Wait};
+use crate::datastructures::ir::hir::{self, Capture, CaptureMode, ExprId, Intrinsic, LockTarget};
+use crate::datastructures::ir::mir::{
+    Callee, Operand, Place, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, Wait,
+};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl Builder<'_, '_> {
     /// `lock` block: views on ordinary targets, locks on shared-mutable ones (see the module documentation); binds
@@ -43,4 +53,83 @@ impl Builder<'_, '_> {
         let desc = format!("deadlock check: no lock may be held at `{what}`, which may wait");
         self.rt(RtKind::DeadlockCheck, RtOpKind::CheckNoLocksHeld { wait }, desc);
     }
+
+    /// `Promise::join(p)` / `Promise::cancel(p)`: the deadlock check, then the wait. The value of a cancelled context
+    /// goes to a temporary of the statement (destroyed at its end).
+    pub(super) fn join_into(&mut self, dest: &Place, kind: Intrinsic, promise: ExprId) {
+        let p = self.operand(promise);
+        let what = if kind == Intrinsic::Cancel { "Promise::cancel" } else { "Promise::join" };
+        self.deadlock_check(Wait::Join, what.to_string());
+        let callee = Callee::Intrinsic { kind, site: None };
+        if kind == Intrinsic::Cancel {
+            let value = match self.kind(self.ty(promise)) {
+                TyKind::Promise(t) => *t,
+                _ => self.tcx.typed.common.unit,
+            };
+            let t = Place::local(self.temp(value));
+            self.emit_call(&t, callee, vec![p]);
+        } else {
+            self.emit_call(dest, callee, vec![p]);
+        }
+    }
+
+    /// A context start: the arguments of the lifted function `func` and the sites of the start (see the module
+    /// documentation).
+    pub(super) fn spawn_into(&mut self, dest: &Place, func: DefId, captures: &[Capture]) {
+        let params: Vec<TyId> = self.tcx.typed.fns[&func].params.iter().map(|p| p.ty).collect();
+        let mut ops = Vec::new();
+        let mut args = Vec::new();
+        for (c, param_ty) in captures.iter().zip(params) {
+            let place = self.local_place(c.local);
+            let name = self.desc(&place);
+            let ty = self.hir.local(c.local).ty;
+            let op = match c.mode {
+                // a copied link (to shared-mutable storage) is counted: the context may outlive the call that
+                // starts it, so the copy goes through a temporary, whose store retains it (`l`), and the context
+                // releases it as its parameter
+                CaptureMode::Copy if self.tcx.has_link(ty) => {
+                    let t = Place::local(self.temp(ty));
+                    self.assign(t.clone(), Rvalue::Use(Operand::Copy(place)));
+                    Operand::Move(t)
+                }
+                CaptureMode::Copy => Operand::Copy(place),
+                CaptureMode::Move => self.move_or_copy(place, ty),
+                CaptureMode::Read | CaptureMode::Write | CaptureMode::Smu => {
+                    let t = Place::local(self.temp(param_ty));
+                    self.assign(t.clone(), Rvalue::Link { mutable: c.mode == CaptureMode::Write, place });
+                    Operand::Move(t)
+                }
+            };
+            ops.push(op);
+            let view = c.mode.holds_view().then(|| {
+                let kind = if c.mode == CaptureMode::Write { "an exclusive" } else { "a shared" };
+                let desc = format!("context view: {kind} view of `{name}` while the context runs");
+                self.site(RtKind::ViewRegistration, desc)
+            });
+            let isolation = (c.mode != CaptureMode::Copy && c.mode != CaptureMode::Smu && self.may_reach_others(ty))
+                .then(|| {
+                    let desc = format!("isolation check: no link connects `{name}` with storage the context cannot use");
+                    self.site(RtKind::IsolationCheck, desc)
+                });
+            args.push(SpawnArg { mode: c.mode, view, isolation });
+        }
+        self.emit_call(dest, Callee::Spawn(Box::new(Spawn { func, args })), ops);
+    }
+
+    /// Whether a value of the type may be connected by links with other storage: it owns heap objects (which links
+    /// may point into) or stores links.
+    fn may_reach_others(&self, ty: TyId) -> bool {
+        self.tcx.reaches(ty, true, &|k| {
+            matches!(k, TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Link { .. } | TyKind::Slice { .. })
+        })
+    }
+}
+
+/// The places on which a context holds views while it runs: the locals it uses by link for reading or writing.
+pub(crate) fn view_captures(e: &hir::ExprKind) -> impl Iterator<Item = &Capture> {
+    let captures: &[Capture] = match e {
+        hir::ExprKind::Spawn { captures, .. } => captures,
+        _ => &[],
+    };
+    captures.iter().filter(|c| c.mode.holds_view())
 }

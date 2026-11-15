@@ -106,9 +106,8 @@ impl Builder<'_, '_> {
                 }
                 self.emit_call(dest, callee(None), ops);
             }
-            Intrinsic::Join | Intrinsic::Cancel | Intrinsic::Cancelled => {
-                self.unsupported("`Promise::join`, `Promise::cancel` and `cancelled`")
-            }
+            Intrinsic::Join | Intrinsic::Cancel => self.join_into(dest, kind, args[0]),
+            Intrinsic::Cancelled => self.emit_call(dest, callee(None), vec![]),
         }
     }
 
