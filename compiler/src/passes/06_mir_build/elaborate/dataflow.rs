@@ -24,6 +24,7 @@ use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, Callee, Const, Local, LocalDecl, Operand, Place, Projection, Rvalue, StatementKind,
     TerminatorKind,
 };
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::mir_build::{TyCx, successors};
 
@@ -115,6 +116,8 @@ pub(super) struct Analysis<'t, 'a> {
     /// operands of `&place`, slices and raw addresses)
     pub frame_links: HashMap<Local, Vec<Place>>,
     pub arg_count: usize,
+    /// the struct or enum whose `@explicit` destructor the body is (see [`super::linearity::explicit_destructor_of`])
+    pub explicit_destructor_of: Option<DefId>,
 }
 
 impl Analysis<'_, '_> {

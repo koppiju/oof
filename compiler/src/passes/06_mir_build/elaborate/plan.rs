@@ -12,7 +12,7 @@
 //! which is checked: a link into it would dangle once the frame storage ends, whatever parts remain.
 
 use super::dataflow::{Analysis, State};
-use crate::datastructures::ir::mir::{LocalDecl, Place, Projection, StatementKind};
+use crate::datastructures::ir::mir::{Local, LocalDecl, Place, Projection, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 
@@ -22,6 +22,9 @@ pub(super) struct Action {
     /// the path whose drop flag the destruction is conditional on
     pub flag: Option<usize>,
     pub role: Role,
+    /// the value is a growable array of linear elements: it must be empty when it is destroyed (check `E`, set by
+    /// the [linearity](super::linearity) check)
+    pub check_empty: bool,
 }
 
 /// What an action destroys of the value at its place.
@@ -49,7 +52,7 @@ pub(super) enum Availability {
 
 impl Action {
     fn new(place: Place, flag: Option<usize>, role: Role) -> Action {
-        Action { place, flag, role }
+        Action { place, flag, role, check_empty: false }
     }
 
     fn value(place: Place, flag: Option<usize>) -> Action {
@@ -159,7 +162,7 @@ impl Analysis<'_, '_> {
         }
         match self.tcx.kind(path.ty) {
             TyKind::Struct { def, .. } => {
-                if s.maybe_init(p) && self.runs_destructor(*def) {
+                if s.maybe_init(p) && self.runs_destructor(*def, &place) {
                     let fields = self.field_availability(p, *def, s);
                     let flag = s.maybe_uninit(p).then_some(p);
                     out.push(Action::new(place.clone(), flag, Role::Destructor(fields)));
@@ -191,9 +194,11 @@ impl Analysis<'_, '_> {
         }
     }
 
-    /// Whether destroying the partially moved struct `def` runs its user destructor: it has one.
-    fn runs_destructor(&self, def: DefId) -> bool {
+    /// Whether destroying the partially moved struct `def` at `place` runs its user destructor: it has one, and the
+    /// place is not the receiver of the struct's own `@explicit` destructor (whose body destroys only the fields).
+    fn runs_destructor(&self, def: DefId, place: &Place) -> bool {
         self.tcx.typed.destructor(def).is_some()
+            && !(self.explicit_destructor_of == Some(def) && place.whole_local() == Some(Local(1)))
     }
 
     /// The availability of every field of the partially moved struct `def` at path `p`, assuming the struct itself

@@ -9,8 +9,9 @@
 //! 2. the definite-initialization analysis ([`dataflow`]): maybe-initialized, maybe-uninitialized and
 //!    maybe-moved per move path, at the entry of every block;
 //! 3. one pass over the reachable code: diagnostics for uses of uninitialized or moved places and second
-//!    assignments to immutable variables ([`diagnostics`]) and a drop plan for every drop site ([`plan`]); drop
-//!    plans:
+//!    assignments to immutable variables ([`diagnostics`]), a drop plan for every drop site ([`plan`]), and errors
+//!    for the implicit destruction of values of linear types at drop sites, or emptiness checks for growable arrays
+//!    of linear elements ([`linearity`]); drop plans:
 //!    members that are definitely initialized are destroyed together, partially moved values field by field
 //!    (after their user destructor, told which fields are available), owners whose target has been (partially)
 //!    moved out as shells (only the target's storage is freed),
@@ -22,6 +23,7 @@
 
 mod dataflow;
 mod diagnostics;
+mod linearity;
 mod move_checks;
 mod move_paths;
 mod plan;
@@ -31,6 +33,7 @@ use std::collections::{HashMap, HashSet};
 
 use self::dataflow::Analysis;
 use self::diagnostics::UseChecker;
+use self::linearity::LinearityChecker;
 use self::move_paths::Paths;
 use self::plan::Plan;
 use self::rewrite::Rewriter;
@@ -45,12 +48,14 @@ use crate::utils::diag::Diag;
 /// Elaborates the drops of a lowered body; returns the diagnostics of the definite-initialization analysis.
 pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: ModuleId) -> Vec<Diag> {
     let (paths, frame_links) = Paths::of_body(tcx, body);
-    let cx = Analysis { tcx, paths, frame_links, arg_count: body.arg_count };
+    let explicit_destructor_of = linearity::explicit_destructor_of(tcx, body.owner);
+    let cx = Analysis { tcx, paths, frame_links, arg_count: body.arg_count, explicit_destructor_of };
     let ins = cx.fixpoint(body);
     let live = reachable(body);
 
     // diagnostics and drop plans
     let mut checker = UseChecker { cx: &cx, body, module, reported: HashSet::new(), diags: Vec::new() };
+    let mut linearity = LinearityChecker::new(tcx, body, module);
     let mut plans: HashMap<(usize, usize), Plan> = HashMap::new();
     let mut completions: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     let mut flagged: Vec<usize> = Vec::new();
@@ -61,7 +66,8 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
         let Some(mut s) = ins[b].clone() else { continue };
         for (k, st) in bb.statements.iter().enumerate() {
             checker.statement(&s, &st.kind, st.origin);
-            if let Some(plan) = cx.plan_site(&body.locals, &st.kind, &s) {
+            if let Some(mut plan) = cx.plan_site(&body.locals, &st.kind, &s) {
+                linearity.site(body, &mut plan, st.origin);
                 for f in plan.actions.iter().flat_map(|a| a.flags()) {
                     if !flagged.contains(&f) {
                         flagged.push(f);
@@ -80,7 +86,8 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
             completions.insert((b, bb.statements.len()), completed);
         }
     }
-    let diags = checker.diags;
+    let mut diags = checker.diags;
+    diags.extend(linearity.diags);
 
     // drop flags
     let bool_ty = tcx.typed.common.bool;

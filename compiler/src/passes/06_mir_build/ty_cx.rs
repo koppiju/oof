@@ -128,7 +128,8 @@ impl<'a> TyCx<'a> {
     }
 
     /// Whether destroying a value of the type does anything at all (destructors, links to release, heap storage
-    /// to check and free), or is subject to the rules for linear types (promises).
+    /// to check and free), or is subject to the rules for linear types (promises; drop elaboration reports their
+    /// implicit destruction).
     pub fn needs_destroy(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| match k {
             TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Promise(_) => {
