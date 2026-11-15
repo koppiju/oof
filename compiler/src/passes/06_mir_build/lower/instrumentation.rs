@@ -2,6 +2,7 @@
 //! owners, and the ownership checks (`O`) before owners are moved into heap objects.
 
 use super::Builder;
+use super::guards::GuardAccess;
 use crate::datastructures::ir::mir::{
     AggregateKind, Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
 };
@@ -118,6 +119,12 @@ impl Builder<'_, '_> {
 
     /// `dest = rv` plus the bookkeeping of the stored value: `l` for copied links, `o` for stored owners.
     pub(super) fn assign(&mut self, dest: Place, rv: Rvalue) {
+        if !self.guard_bindings.is_empty() {
+            self.check_guard_access(&dest, GuardAccess::Assign);
+            if let Rvalue::Link { mutable: true, place } | Rvalue::SliceOf { mutable: true, place, .. } = &rv {
+                self.check_guard_access(place, GuardAccess::MutableLink);
+            }
+        }
         let dty = self.place_ty_id(&dest);
         let retains = self.copied_links(&dest, dty, &rv);
         // ownership parents of the stored owners (`o`)

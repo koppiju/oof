@@ -23,7 +23,7 @@ impl Builder<'_, '_> {
             ExprKind::Loop { body, .. } => self.loop_into(dest, *body),
             ExprKind::While { cond, body, .. } => self.while_into(cond, *body),
             ExprKind::For { binding, iter, body, .. } => self.for_into(*binding, iter, *body),
-            ExprKind::Match { .. } => self.unsupported("`match` expressions"),
+            ExprKind::Match { scrutinee, arms } => self.match_into(dest, *scrutinee, arms),
             ExprKind::With { binding, mutable, place, body } => self.with_into(dest, *binding, *mutable, *place, *body),
             ExprKind::Lock { .. } => self.unsupported("`lock` blocks"),
             ExprKind::Return(v) => self.return_from(*v),

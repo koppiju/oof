@@ -406,6 +406,25 @@ fn moving_out_by_indexing_or_of_a_global_is_an_error() {
     assert!(e.contains("out of `G`: `G` is a global variable"), "{e}");
 }
 
+const ITEM: &str = "class Res(*i32 p)\nenum Item { Pair(Res, Res), Nothing }\n";
+
+/// Moving a payload field out of an enum consumes the enum: it is moved into a temporary, the bindings take their
+/// fields from there, and the payload fields not moved out are destroyed right away (book: `expr/match.md`).
+#[test]
+fn moving_a_payload_consumes_the_enum() {
+    let b = build(&format!("{ITEM}u0 f(Item it) {{ match it {{ Item::Pair(a, _) => {{}}, Item::Nothing => {{}} }} }}\nu8 main() {{ 0 }}"));
+    assert!(b.errors().is_empty(), "{:?}", b.errors());
+    let f = b.pretty("f");
+    assert!(f.contains("= move _1;"), "the enum is moved as a whole:\n{f}");
+    assert!(f.contains("= move (_") && f.contains(" as v0).0;"), "the binding takes the first field:\n{f}");
+    assert!(f.contains("as v0).1"), "the second field is destroyed:\n{f}");
+    let bad = build(&format!("{ITEM}u0 f(Item it) {{ if Item::Pair(a, _) = it {{ }}\n x := it }}\nu8 main() {{ 0 }}"));
+    assert_eq!(bad.errors(), vec!["use of moved value `it`"]);
+    // copies leave the enum intact
+    let ok = build("enum Pt { P(i32, i32) }\nu0 f(Pt p) { if Pt::P(x, _) = p { }\n q := p }\nu8 main() { 0 }");
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+}
+
 /// A copy of an enum holding links retains the links of the variant held: the retain names the whole value.
 #[test]
 fn copying_an_enum_with_links_retains_them() {
@@ -448,6 +467,78 @@ fn#3(_1: *struct#0) -> *i32 {
     }
 }",
     );
+}
+
+/// The bindings of a guarded arm refer to the scrutinee in place during the guard; they are moved only after it
+/// has succeeded (book: `expr/match.md`, "Guards").
+#[test]
+fn guard_reads_bindings_in_place_and_moves_after_success() {
+    snapshot(
+        "struct B(i32 v)\ni32 f(?*B o) { match o { some(b) if b.v > 0 => b.v, _ => 0 } }\nu8 main() { 0 }",
+        "f",
+        r"
+fn#2(_1: ?*struct#0) -> i32 {
+    let _0: i32;
+    let _2: u0;
+    let _3: bool;
+    let _4: bool;
+    let _5: *struct#0; // b
+    let _6: *struct#0;
+    bb0: {
+        rt o0001 set_parent(_1, none);
+        StorageLive(_3);
+        _3 = is_some(_1);
+        if copy _3 -> [true: bb3, false: bb2];
+    }
+    bb1: {
+        StorageDead(_3);
+        DestroyGroup([_1], check L0001);
+        StorageDead(_1);
+        return;
+    }
+    bb2: {
+        _0 = const 0_i32;
+        goto bb1;
+    }
+    bb3: {
+        StorageLive(_4);
+        _4 = Gt(copy (*(_1 as some)).0, const 0_i32);
+        if copy _4 -> [true: bb4, false: bb5];
+    }
+    bb4: {
+        StorageLive(_5);
+        StorageLive(_6);
+        _6 = move (_1 as some);
+        SetNone(_1);
+        _5 = move _6;
+        _0 = copy (*_5).0;
+        DestroyGroup([_5], check L0002);
+        StorageDead(_6);
+        StorageDead(_5);
+        StorageDead(_4);
+        goto bb1;
+    }
+    bb5: {
+        StorageDead(_4);
+        goto bb2;
+    }
+}",
+    );
+}
+
+#[test]
+fn bindings_cannot_be_moved_or_changed_in_a_guard() {
+    let leaf = "struct L(i32 v)\nbool eat(*L l) { true }\nu0 bump(&mut L l) { }\n";
+    let cases = [
+        ("some(l) if eat(l) => {}", "cannot move out of the binding `l` in a guard"),
+        ("some(mut l) if { l.v = 1; true } => {}", "cannot assign to a part of the binding `l` in a guard"),
+        ("some(mut l) if { bump(&mut *l); true } => {}", "cannot link mutably to a part of the binding `l` in a guard"),
+    ];
+    for (arm, msg) in cases {
+        let src = format!("{leaf}u0 f(?*L o) {{ match o {{ {arm}, _ => {{}} }} }}\nu8 main() {{ 0 }}");
+        let e = single_error(&src);
+        assert!(e.starts_with(msg), "{arm}: {e}");
+    }
 }
 
 /// The drop flags of a parameter's paths start set: the parameter is initialized on entry.

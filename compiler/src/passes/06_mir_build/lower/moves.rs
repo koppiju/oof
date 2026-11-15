@@ -8,12 +8,15 @@
 //! - any other non-optional value reached through a link cannot be moved out (D14): the place would be left
 //!   moved-out where the compiler cannot see it; `replace`/`swap` exchange it for a new value instead;
 //! - elements cannot be moved out by indexing (unless they are optionals, which are taken), and globals are never
-//!   moved out (book: `items/globals.md`).
+//!   moved out (book: `items/globals.md`);
+//! - a payload field is moved out of an enum only if the enum itself is tracked (it is then consumed as a whole,
+//!   see `patterns::bind`), not out of an enum nested in another payload.
 //!
 //! Places reached from a local through fields and owners only are tracked by drop elaboration, which reports uses
 //! of moved-out places; links to them are covered by the lifetime checks of moves (`elaborate::move_checks`).
 
 use super::Builder;
+use super::guards::GuardAccess;
 use crate::datastructures::ir::mir::{Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -41,6 +44,8 @@ const NOTE_REPLACE: &str = "a value reached through a link cannot be left moved-
                             take its value (which leaves `none`)";
 const NOTE_INDEX: &str = "elements cannot be left moved-out; exchange the element with `replace(&mut a[i], \
                           new_value)` or `swap`, or use optional elements and take them (which leaves `none`)";
+const NOTE_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object owned \
+                            by one (the enum is consumed); bind the outer payload first and match it on its own";
 const NOTE_GLOBAL: &str = "a global variable is never moved out; empty an optional global with `replace`";
 
 impl Builder<'_, '_> {
@@ -50,6 +55,7 @@ impl Builder<'_, '_> {
         if self.tcx.is_copy(ty) {
             return Operand::Copy(p);
         }
+        self.check_guard_access(&p, GuardAccess::Move);
         match self.move_kind(&p, ty) {
             Err(Forbidden { msg, note }) => {
                 self.error(msg, note);
@@ -100,6 +106,13 @@ impl Builder<'_, '_> {
         }
         if p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_))) {
             return Err(Forbidden { msg: format!("{} by indexing", what()), note: NOTE_INDEX });
+        }
+        if let Some(k) = p.projection.iter().position(|x| matches!(x, Projection::Downcast(_))) {
+            let e = Place { local: p.local, projection: p.projection[..k].to_vec(), global: None };
+            if p.projection.len() != k + 2 || self.tcx.tracked_prefix_len(locals, &e) != k {
+                let msg = format!("{}: the enum holding it is nested in another value's payload", what());
+                return Err(Forbidden { msg, note: NOTE_PAYLOAD });
+            }
         }
         Ok(MoveOut::Plain)
     }

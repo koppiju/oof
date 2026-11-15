@@ -1,9 +1,9 @@
-//! Control flow: conditionals, `loop`, `while`, short-circuit operators and jumps out of scopes.
+//! Control flow: conditionals, `loop`, `while`, `match`, short-circuit operators and jumps out of scopes.
 
 use super::Builder;
-use super::scopes::LoopCx;
+use super::scopes::{LoopCx, ScopeKind};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{Cond, ExprId};
+use crate::datastructures::ir::hir::{self, Cond, ExprId, PatId};
 use crate::datastructures::ir::mir::{BlockId, Const, Operand, Place, Projection, Rvalue, TerminatorKind};
 use crate::datastructures::types::ty::TyKind;
 
@@ -20,10 +20,33 @@ impl Builder<'_, '_> {
         Operand::Copy(Place::local(t))
     }
 
+    /// The place of a scrutinee (`match`, `if let`, `while let`).
+    fn scrutinee(&mut self, e: ExprId) -> Place {
+        if self.is_place(e) { self.place(e) } else { self.eval_to_temp(e) }
+    }
+
     /// Lowers the body of a loop (its value is discarded).
     pub(super) fn loop_body(&mut self, body: ExprId) {
         let sink = Place::local(self.unit_sink);
         self.temp_scope(|this| this.expr_into(&sink, body));
+    }
+
+    /// Opens a block scope for a pattern condition `pat = expr`, tests the pattern and binds its variables.
+    /// Returns the depth of the scope and the block reached when the pattern does not match.
+    fn enter_pattern(&mut self, pat: PatId, expr: ExprId) -> (usize, BlockId) {
+        let depth = self.push_scope(ScopeKind::Block);
+        let p = self.scrutinee(expr);
+        let fail = self.new_block();
+        let binds = self.test_pat(pat, p, fail);
+        self.bind(binds);
+        (depth, fail)
+    }
+
+    /// Continues in the `fail` block of [`Self::enter_pattern`]: exits and closes the pattern's scope.
+    fn leave_failed_pattern(&mut self, depth: usize, fail: BlockId) {
+        self.cur = fail;
+        self.cleanup(depth);
+        self.scopes.pop();
     }
 
     pub(super) fn if_into(&mut self, dest: &Place, cond: &Cond, then: ExprId, else_: Option<ExprId>) {
@@ -43,7 +66,17 @@ impl Builder<'_, '_> {
                 }
                 self.goto(join);
             }
-            Cond::Pattern { .. } => self.unsupported("pattern conditions"),
+            Cond::Pattern { pat, expr } => {
+                let (depth, fail) = self.enter_pattern(*pat, *expr);
+                self.expr_into(dest, then);
+                self.cleanup(depth);
+                self.goto(join);
+                self.leave_failed_pattern(depth, fail);
+                if let Some(e) = else_ {
+                    self.expr_into(dest, e);
+                }
+                self.goto(join);
+            }
         }
         self.cur = join;
     }
@@ -74,9 +107,43 @@ impl Builder<'_, '_> {
                 self.in_loop(lp, |this| this.loop_body(body));
                 self.goto(header);
             }
-            Cond::Pattern { .. } => self.unsupported("pattern conditions"),
+            Cond::Pattern { pat, expr } => {
+                let (depth, fail) = self.enter_pattern(*pat, *expr);
+                let lp = LoopCx { break_bb: exit, continue_bb: header, dest: None, depth };
+                self.in_loop(lp, |this| this.loop_body(body));
+                self.cleanup(depth);
+                self.goto(header);
+                self.leave_failed_pattern(depth, fail);
+                self.goto(exit);
+            }
         }
         self.cur = exit;
+    }
+
+    pub(super) fn match_into(&mut self, dest: &Place, scrutinee: ExprId, arms: &[hir::Arm]) {
+        self.push_scope(ScopeKind::Block);
+        let p = self.scrutinee(scrutinee);
+        let join = self.new_block();
+        for arm in arms {
+            let saved = self.set_origin(arm.body);
+            let next = self.new_block();
+            let binds = self.test_pat(arm.pat, p.clone(), next);
+            let depth = self.push_scope(ScopeKind::Block);
+            let binds = match arm.guard {
+                Some(g) => self.guard(binds, g, depth, next),
+                None => binds,
+            };
+            self.bind(binds);
+            self.expr_into(dest, arm.body);
+            self.cleanup(depth);
+            self.scopes.pop();
+            self.goto(join);
+            self.cur = next;
+            self.origin = saved;
+        }
+        self.terminate(TerminatorKind::Unreachable);
+        self.cur = join;
+        self.pop_scope();
     }
 
     /// `lhs && rhs` / `lhs || rhs`: `rhs` is only evaluated if `lhs` does not decide the result.

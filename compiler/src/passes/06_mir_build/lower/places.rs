@@ -46,9 +46,12 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// The place of a HIR local: its MIR local.
+    /// The place of a HIR local: its MIR local, or the matched part a guard binding denotes.
     pub(super) fn local_place(&mut self, l: LocalId) -> Place {
-        Place::local(self.local_of(l))
+        match self.guard_bindings.get(&l) {
+            Some(p) => p.clone(),
+            None => Place::local(self.local_of(l)),
+        }
     }
 
     /// Evaluates a value expression into a new temporary of the current scope.

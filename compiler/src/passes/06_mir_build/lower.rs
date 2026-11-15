@@ -23,8 +23,10 @@
 //! - `instrumentation.rs`: assignments with their bookkeeping (`l`, `o`) and ownership checks (`O`),
 //! - `expr.rs`: the expression dispatcher (`expr_into`) and assignments,
 //! - `statements.rs`: blocks and statements,
-//! - `control_flow.rs`: `if`, `loop`, `while`, short-circuit operators,
+//! - `control_flow.rs`: `if`, `loop`, `while`, `match`, short-circuit operators,
 //! - `loops.rs`: `for` loops over ranges and sequences,
+//! - `patterns.rs`: pattern tests and bindings,
+//! - `guards.rs`: pattern guards (bindings in place, read-only, until the guard has succeeded),
 //! - `calls.rs`: calls, aggregates of constructors and intrinsics,
 //! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links,
 //! - `receiver_availability.rs`: availability checks (`I`) of the receiver's fields in user destructors (the
@@ -34,10 +36,12 @@ mod availability;
 mod calls;
 mod control_flow;
 mod expr;
+mod guards;
 mod instrumentation;
 mod loops;
 mod moves;
 mod operands;
+mod patterns;
 mod places;
 mod receiver_availability;
 mod rvalues;
@@ -47,7 +51,7 @@ mod statements;
 use std::collections::{HashMap, HashSet};
 
 use self::scopes::{LoopCx, Scope, ScopeKind};
-use super::{Sites, TyCx};
+use super::{PTy, Sites, TyCx};
 use crate::datastructures::ir::hir::{self, ExprId, LocalId};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, Place, Projection, RETURN_PLACE, RtKind, RtOp,
@@ -74,6 +78,9 @@ pub(crate) struct Builder<'a, 'b> {
     /// origin of the emitted statements
     origin: Origin,
     sites: &'b mut Sites,
+    /// the by-value bindings of the pattern whose guard is being lowered, with the matched part each denotes in
+    /// place (see `guards.rs`)
+    guard_bindings: HashMap<LocalId, Place>,
     /// value expressions already evaluated into a (scope-extended) temporary
     preplaced: HashMap<ExprId, Local>,
     /// destination of values that are not used (statements of type `u0`, loop bodies, `break` without loop value)
@@ -130,6 +137,7 @@ pub(crate) fn lower_body(
         loops: Vec::new(),
         origin,
         sites,
+        guard_bindings: HashMap::new(),
         preplaced: HashMap::new(),
         unit_sink: RETURN_PLACE,
         ret_value: Place::local(RETURN_PLACE),
@@ -173,6 +181,10 @@ impl<'a> Builder<'a, '_> {
 
     fn kind(&self, ty: TyId) -> &'a TyKind {
         self.tcx.kind(ty)
+    }
+
+    fn place_ty(&self, p: &Place) -> PTy {
+        self.tcx.place_ty(&self.body.locals, p)
     }
 
     fn place_ty_id(&self, p: &Place) -> TyId {

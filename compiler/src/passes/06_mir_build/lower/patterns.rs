@@ -1,0 +1,215 @@
+//! Pattern tests and bindings.
+
+use super::Builder;
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::hir::{BindingMode, LocalId, PatId, PatKind};
+use crate::datastructures::ir::mir::{BlockId, Const, Local, Operand, Origin, Place, Projection, Rvalue, StatementKind};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::mir_build::PTy;
+
+/// A variable bound by a pattern: bound after all tests of the pattern (and its guard, see `guards`) succeeded.
+pub(super) struct Bind {
+    pub(super) local: LocalId,
+    /// the matched part the variable is bound from
+    pub(super) place: Place,
+    pub(super) mode: BindingMode,
+}
+
+/// Maximum number of links and owners dereferenced to reach the type of a pattern.
+const MAX_PATTERN_DEREFS: usize = 4;
+
+impl Builder<'_, '_> {
+    /// Continues in a new block if `cond` is `!fail_if`, jumps to `fail` otherwise.
+    fn branch_on(&mut self, cond: Operand, fail_if: bool, fail: BlockId) {
+        let ok = self.new_block();
+        let (then, else_) = if fail_if { (fail, ok) } else { (ok, fail) };
+        self.branch(cond, then, else_);
+        self.cur = ok;
+    }
+
+    /// Continues if `a op b` holds, jumps to `fail` otherwise.
+    fn test_cmp(&mut self, op: BinOp, a: Operand, b: Const, fail: BlockId) {
+        let t = Place::local(self.temp(self.tcx.typed.common.bool));
+        self.push(StatementKind::Assign(t.clone(), Rvalue::Binary(op, a, Operand::Const(b))));
+        self.branch_on(Operand::Copy(t), false, fail);
+    }
+
+    /// Continues if the enum place holds the variant with discriminant `disc`, jumps to `fail` otherwise.
+    fn test_discriminant(&mut self, place: Place, disc: i128, repr: TyId, fail: BlockId) {
+        let t = self.temp(repr);
+        self.push(StatementKind::Assign(Place::local(t), Rvalue::Discriminant(place)));
+        self.test_cmp(BinOp::Eq, Operand::Copy(Place::local(t)), Const::Int { value: disc as u128, ty: repr }, fail);
+    }
+
+    /// The constant of a literal pattern value of type `ty`.
+    fn pat_const(&self, value: i128, ty: TyId) -> Const {
+        match self.kind(ty) {
+            TyKind::Char => Const::Char(value as u8),
+            TyKind::Bool => Const::Bool(value != 0),
+            _ => Const::Int { value: value as u128, ty },
+        }
+    }
+
+    /// Derefs links and owners until the place has the pattern's type.
+    fn adjust(&self, mut p: Place, want: TyId) -> Place {
+        for _ in 0..MAX_PATTERN_DEREFS {
+            match self.place_ty(&p) {
+                PTy::Ty(t) if t == want => break,
+                PTy::Ty(t) if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner(_)) => {
+                    p = p.project(Projection::Deref)
+                }
+                _ => break,
+            }
+        }
+        p
+    }
+
+    /// Emits the tests of a pattern against `place`; control continues in `self.cur` on success and jumps to
+    /// `fail` otherwise. Returns the bindings to perform on success.
+    pub(super) fn test_pat(&mut self, pat: PatId, place: Place, fail: BlockId) -> Vec<Bind> {
+        let hir = self.hir;
+        let pt = hir.pat(pat);
+        let saved = std::mem::replace(&mut self.origin, Origin { span: pt.span, node: pt.origin });
+        let place = self.adjust(place, pt.ty);
+        let mut binds = Vec::new();
+        match &pt.kind {
+            PatKind::Wild => {}
+            PatKind::Binding { local, mode } => binds.push(Bind { local: *local, place, mode: *mode }),
+            PatKind::Lit { value } => {
+                let c = self.pat_const(*value, pt.ty);
+                self.test_cmp(BinOp::Eq, Operand::Copy(place), c, fail);
+            }
+            PatKind::Range { lo, hi, inclusive } => {
+                let lo = self.pat_const(*lo, pt.ty);
+                let hi = self.pat_const(*hi, pt.ty);
+                self.test_cmp(BinOp::Ge, Operand::Copy(place.clone()), lo, fail);
+                self.test_cmp(if *inclusive { BinOp::Le } else { BinOp::Lt }, Operand::Copy(place), hi, fail);
+            }
+            PatKind::Bool(b) => self.branch_on(Operand::Copy(place), !*b, fail),
+            PatKind::None | PatKind::Some(_) => {
+                let is_some = self.is_some(&place);
+                self.branch_on(is_some, matches!(pt.kind, PatKind::None), fail);
+                if let PatKind::Some(sub) = &pt.kind {
+                    binds = self.test_pat(*sub, place.project(Projection::Payload), fail);
+                }
+            }
+            PatKind::Const(def) => match self.variant_info(*def) {
+                Some((_, _, disc, repr)) => self.test_discriminant(place, disc, repr, fail),
+                None => self.test_cmp(BinOp::Eq, Operand::Copy(place), Const::Def(*def), fail),
+            },
+            PatKind::Variant { def, fields } => {
+                if let Some((_, vi, disc, repr)) = self.variant_info(*def) {
+                    self.test_discriminant(place.clone(), disc, repr, fail);
+                    for (i, f) in fields.iter().enumerate() {
+                        let fp = place.project(Projection::Downcast(vi)).project(Projection::Field(i as u32));
+                        binds.extend(self.test_pat(*f, fp, fail));
+                    }
+                }
+            }
+            PatKind::Or(alts) => {
+                let ok = self.new_block();
+                for (k, alt) in alts.iter().enumerate() {
+                    let last = k + 1 == alts.len();
+                    let alt_fail = if last { fail } else { self.new_block() };
+                    let b = self.test_pat(*alt, place.clone(), alt_fail);
+                    if k == 0 {
+                        binds = b;
+                    }
+                    self.goto(ok);
+                    if !last {
+                        self.cur = alt_fail;
+                    }
+                }
+                self.cur = ok;
+            }
+        }
+        self.origin = saved;
+        binds
+    }
+
+    /// Declares and initializes the variables bound by a matched pattern.
+    ///
+    /// Moving a payload field out of an enum place consumes the whole enum (book: `expr/match.md`, "Bindings"):
+    /// the enum is moved into a temporary first (so that drop elaboration sees the place moved out), the bindings
+    /// take their fields from there, and the fields that no binding moves out are destroyed right away.
+    pub(super) fn bind(&mut self, mut binds: Vec<Bind>) {
+        let consumed = self.consume_enums(&mut binds);
+        // payload fields moved into bindings (copied fields stay in the enum and are destroyed with the rest)
+        let taken: Vec<Place> = binds
+            .iter()
+            .filter(|b| b.mode == BindingMode::Value && !self.tcx.is_copy(self.place_ty_id(&b.place)))
+            .map(|b| b.place.clone())
+            .collect();
+        for b in binds {
+            let l = self.declare(b.local);
+            let ty = self.body.locals[l.0 as usize].ty;
+            match b.mode {
+                BindingMode::Value => {
+                    let op = self.move_or_copy(b.place, ty);
+                    self.assign(Place::local(l), Rvalue::Use(op));
+                }
+                BindingMode::Link { mutable } => {
+                    let mut p = b.place;
+                    if matches!(self.place_kind(&p), Some(TyKind::Owner(_))) {
+                        p = p.project(Projection::Deref);
+                    }
+                    self.assign(Place::local(l), Rvalue::Link { mutable, place: p });
+                }
+            }
+        }
+        for (variant, t) in consumed {
+            self.destroy_rest(&variant, &taken);
+            self.push(StatementKind::StorageDead(t));
+        }
+    }
+
+    /// Moves every enum that a binding moves a payload field out of into a temporary of its own and redirects the
+    /// bindings of its payload there. Returns the variant place in each temporary and the temporary.
+    fn consume_enums(&mut self, binds: &mut [Bind]) -> Vec<(Place, Local)> {
+        let mut consumed: Vec<(Place, u32, Local)> = Vec::new();
+        for b in binds.iter() {
+            if let Some((e, vi)) = self.moved_payload(b)
+                && !consumed.iter().any(|(c, _, _)| *c == e)
+            {
+                let t = self.temp_unscoped(self.place_ty_id(&e));
+                self.assign(Place::local(t), Rvalue::Use(Operand::Move(e.clone())));
+                consumed.push((e, vi, t));
+            }
+        }
+        for b in binds.iter_mut() {
+            if let Some((e, _, t)) = consumed.iter().find(|(e, _, _)| b.place.starts_with(e)) {
+                b.place = Place::local(*t).project_all(&b.place.projection[e.projection.len()..]);
+            }
+        }
+        consumed.into_iter().map(|(_, vi, t)| (Place::local(t).project(Projection::Downcast(vi)), t)).collect()
+    }
+
+    /// Destroys the payload fields of `variant` (a consumed enum viewed as its variant) that are not `taken`.
+    fn destroy_rest(&mut self, variant: &Place, taken: &[Place]) {
+        let PTy::Variant { def, vi } = self.place_ty(variant) else { return };
+        let n = self.tcx.typed.enums.get(&def).map_or(0, |e| e.variants[vi as usize].fields.len());
+        for j in 0..n {
+            let field = variant.project(Projection::Field(j as u32));
+            if !taken.contains(&field) && self.tcx.needs_destroy(self.place_ty_id(&field)) {
+                self.push(StatementKind::Drop(field));
+            }
+        }
+    }
+
+    /// The enum place and variant whose payload field the binding moves out of: a move-type field bound by value
+    /// (optional fields are taken instead, leaving `none` in the enum) of an enum whose state drop elaboration tracks.
+    fn moved_payload(&self, b: &Bind) -> Option<(Place, u32)> {
+        let n = b.place.projection.len();
+        if b.mode != BindingMode::Value || n < 2 || b.place.global.is_some() {
+            return None;
+        }
+        let [Projection::Downcast(vi), Projection::Field(_)] = &b.place.projection[n - 2..] else { return None };
+        let ty = self.place_ty_id(&b.place);
+        if self.tcx.is_copy(ty) || matches!(self.kind(ty), TyKind::Optional(_)) {
+            return None;
+        }
+        let e = Place { local: b.place.local, projection: b.place.projection[..n - 2].to_vec(), global: None };
+        // only a tracked enum can be consumed; moving out of another one is reported by `move_or_copy`
+        (self.tcx.tracked_prefix_len(&self.body.locals, &e) == e.projection.len()).then_some((e, *vi))
+    }
+}
