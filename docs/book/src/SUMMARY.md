@@ -52,7 +52,7 @@
     - [The instrumentation report](hbc/report.md)
     - [Static mode](hbc/static-mode.md)
 - [Unsafe code and FFI](unsafe.md)
-- [Concurrency (planned)](concurrency.md)
+- [Concurrency (preview)](concurrency.md)
 
 ---
 

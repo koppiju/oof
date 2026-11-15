@@ -1,3 +1,318 @@
-# Concurrency (planned)
+# Concurrency
 
-> **Status:** this chapter has not been written yet.
+> **Status:** preview since 0.0.1, to be stabilised in 0.1.0. The features below are implemented, but the design
+> may still change; the limitations of the current implementation are listed under [Implementation](#implementation),
+> the remaining design questions under [Open points](#open-points).
+
+## Goal
+
+Safe oof code is free of data races and of deadlocks: two threads never access the same storage concurrently unless both accesses are
+reads or the accesses are synchronized. As for memory safety, the guarantee is established statically where possible
+and checked at run time otherwise, and every check — as well as every place where a thread may block — is listed in
+the [instrumentation report](hbc/report.md).
+
+The design rests on three constructs:
+
+- **context blocks** run code concurrently and are always joined before the variables they use go away;
+- **shared-mutable variables** (`smu`) are the only storage that several threads may write;
+- **lock blocks** give a block of code shared or exclusive access to a place.
+
+## Context blocks
+
+```text
+context_block = "context" block ;
+```
+
+A context block starts the evaluation of its block concurrently with the code that follows it and evaluates to a
+`Promise[T]`, where `T` is the type of the block.
+
+```oof
+Promise[i64] sum = context {
+    mut total := 0i64
+    for x in &left { total += *x }
+    total
+}
+i64 right_sum = sum_of(&right)                  // runs concurrently with the context
+i64 all = Promise::join(sum) + right_sum        // waits for the context and takes its result
+```
+
+`Promise[T]` is a *linear* type: its destructor is private to the standard library, so a promise cannot be destroyed
+implicitly (see [Object lifecycle](ownership/lifecycle.md#destructors)). It must be consumed on every path by one of
+
+```oof
+pub T  Promise::join(Promise[T] p)      // waits for the context and returns its value
+pub u0 Promise::cancel(Promise[T] p)    // requests cancellation, waits for the context to stop, discards the value
+```
+
+Forgetting to join or cancel a promise is a compile error. Promises can be collected in a growable array; an array of
+promises may be destroyed once it is empty, which is checked at run time (`E`) unless the compiler proves it — as it
+does when the promises are popped until `pop` returns `none`
+([emptiness](hbc/runtime-checks.md#emptiness)):
+
+```oof
+mut workers := new [Promise[i64]]
+for i in 0..8 {
+    k := i as i64
+    workers.push(context { work(k) })
+}
+mut total := 0i64
+while some(w) = workers.pop() { total += Promise::join(w) }
+```
+
+Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `bool`, `false`
+outside of contexts and in contexts that have not been cancelled); `cancel` returns only after the context has
+finished, and destroys its value.
+
+```oof
+p := context {
+    mut i64 rounds = 0
+    while !context::cancelled() { rounds += 1 }
+    rounds
+}
+Promise::cancel(p)
+```
+
+Contexts are therefore *structured*: a promise whose context uses variables of the enclosing function by link cannot be
+moved out of the scope that owns those variables — it must be joined or cancelled there, so the context never outlives
+what it links to. The same holds for a context that copies a link to `smu` storage (`&smu T`): the link may point to
+a local `smu` variable, so the promise must be joined or cancelled in the scope of the link variable; while the context
+runs, the copied link is counted like any other stored link. A promise whose context only uses copies of values
+without links, moved (isolated) values and `smu` globals may be moved and returned freely.
+
+### What a context may use
+
+A context block may use the variables of the enclosing function. How a variable may be used determines what the rest
+of the function may do with it while the context runs:
+
+| Use inside the context | Requirement | While the context runs |
+|---|---|---|
+| copy of a value of a copy type | — | nothing |
+| move of a value (incl. owners) | the value must be **isolated** (see below) | the variable is moved-out |
+| read through `x` or `&x` | — | the enclosing code may read `x` but not write it |
+| write through `x` or `&mut x` | `x` is a mutable place | the enclosing code may not access `x` |
+| a `smu` variable | — | both sides access it in `lock` blocks |
+
+The restrictions in the last column are implemented as [held views](hbc/links-views.md#held-views) that the context
+holds on the storage roots it uses, from its start until it is joined. An access by the enclosing code that conflicts
+with them is a compile error if it definitely happens while the context runs (the promise is live and the access is
+in the same function), and otherwise a runtime check `A` that panics.
+
+A value that stores mutable links (`&mut T`, `[]mut T`, also inside objects it owns) is always used as if it were
+written: a shared view would not protect the targets of those links, since the enclosing code could read such a
+link out of the value and write through it while the context reads the same storage. A context that only reads a
+doubly linked list with a `&mut` link to its tail therefore holds an exclusive view on the list, and the enclosing
+code may not read it until the promise is joined.
+
+```oof
+mut acc := Acc(5)
+p := context { acc.total * 2 }    // reads `acc`: a shared view on it
+acc.total = 7                     // error: `acc` cannot be written here: a running context reads it
+i32 r = Promise::join(p)
+acc.total = 7                     // fine: the context has finished
+```
+
+How a variable is used is decided by its uses in the block: a value of a copy type that is only used as a value is
+copied; a value that is moved (or a part of it) is moved; a variable that is assigned to or linked mutably is used for
+writing; any other use (reading a field, linking immutably, iterating over it) is a read.
+
+A context's view covers the whole storage the variable owns, not only its own storage root: while a context uses a
+variable, accesses to objects it owns (through owners and growable arrays) are checked against the view on the
+variable, and so is creating a link into them (`&` counts as a read, `&mut` as a write). The context itself and the
+functions it calls access the storage freely.
+
+A context cannot use a copy of a link (a link variable, or a value containing links) other than a link to
+shared-mutable storage: the link could reach storage of the enclosing code that no view protects. Use the linked
+variable itself, which the context then uses by link, under a view.
+
+### Isolation
+
+A value moved into a context is *isolated* if no link from outside points into the value or into anything it owns, and
+no link inside it points to storage outside of it (except to `smu` storage and to immutable static data). Links between
+objects inside the value — including cycles — are allowed. A `mut` variable can therefore be moved into a context
+only if no link to it exists. The same holds for the objects owned by a variable a context uses by link: no link from
+outside may point into them (links into the variable's own storage are allowed: the context's view protects it).
+
+Isolation is proven statically where possible: when the value's type stores no links (except to shared-mutable
+storage) and owns no objects of a type that any link of the program points into. Otherwise it is checked when the
+context starts, and the check is listed in the report with the code `T`: the check visits the value's ownership
+subtree, discounts the links between its objects, and fails if a counted link from outside points into it or one of
+its links points outside.
+
+```oof
+mut l := List::empty()                 // a doubly linked list: `prev` links point into the list itself
+for i in 1..=100 { l.push_back(i) }
+p := context {
+    mut list := l                      // moved: isolated, the internal links are fine
+    list.push_back(1000)
+    list.sum_backwards()
+}
+```
+
+## Shared-mutable variables
+
+```oof
+smu i64 counter = 0
+smu stats := Stats(0, 0)
+```
+
+The modifier `smu` declares a *shared-mutable* variable. Its storage carries a reader-writer lock and may be used by
+several contexts at the same time. `smu` is also part of types: a link to shared-mutable storage has type `&smu T`,
+an owner of a shared-mutable heap object `*smu T`, and class fields can be declared `smu`. A `smu` place can only be
+accessed inside a `lock` block; a plain link `&T` to it cannot be formed.
+
+```oof
+smu i64 counter = 0
+&smu i64 c = &counter                  // `&` of shared-mutable storage: a `&smu` link
+*smu Account a = new Account(100, 0)   // `new` into a `*smu T`: the new object is shared-mutable storage
+lock *c as mut v, *a as w { v += w.balance }
+```
+
+Shared-mutable storage holds no links to other storage (only values, owners and `&smu` links): any thread could
+follow such a link under the lock and reach storage that no view protects. Contexts use shared-mutable variables
+of the enclosing function by link (`&smu`); shared-mutable globals are used directly.
+
+## Lock blocks
+
+```text
+lock_block  = "lock" lock_target { "," lock_target } block ;
+lock_target = place "as" [ "mut" ] identifier ;   // see Links and views
+```
+
+```oof
+lock counter as mut c {
+    c += 1
+}
+lock stats as s {
+    io::println("% hits", s.hits)
+}
+lock from as mut a, to as mut b {       // both locks are acquired together
+    a.balance -= amount
+    b.balance += amount
+}
+```
+
+`lock x as v` holds a shared (read) view of `x` for the duration of the block, `lock x as mut v` an exclusive (write)
+view. Inside the block the place is accessed through the binding, which denotes the locked place itself (`c += 1`,
+`s.hits`, `&s` act directly on it).
+
+- On `smu` storage, a lock block acquires the storage's reader-writer lock and **waits** if another thread holds a
+  conflicting lock. Locks taken by one block are acquired together, in an order fixed by the implementation, so that
+  two blocks locking the same places in a different order cannot deadlock each other (see
+  [Deadlock freedom](#deadlock-freedom)).
+- Acquiring a lock that the *same* thread already holds in a conflicting mode can never succeed; it is a compile error
+  or, if it cannot be detected statically, a panic.
+- On ordinary storage (not `smu`), a lock block is a [held view](hbc/links-views.md#held-views): conflicts are rejected
+  statically or panic, they never wait.
+
+The report lists every lock acquisition on `smu` storage that may wait (code `K`). Links taken through the binding
+of a lock block on `smu` storage remain checked when they are used: an access to shared-mutable storage through a
+link outlasting the block (a check `A`) panics unless the thread holds the lock.
+
+## Deadlock freedom
+
+Safe oof code cannot deadlock. This follows from one rule:
+
+> **A thread never waits while it holds a lock.**
+
+Waiting means acquiring a lock on `smu` storage or joining or cancelling a promise. Consequently, inside a `lock` block on `smu` storage
+
+- no further lock on `smu` storage may be acquired — take several locks together in one `lock` block instead,
+  which acquires them atomically in a fixed global order;
+- no promise may be joined or cancelled; a `context` started inside the block must therefore be joined after it, so
+  its promise must not capture links to variables local to the block;
+- no function may be called that may do either of these.
+
+```oof
+lock from as mut a {
+    lock to as mut b { .. }        // error: waiting for a lock while holding one
+}
+lock from as mut a, to as mut b {  // ok: both locks are acquired together
+    a.balance -= amount
+    b.balance += amount
+}
+```
+
+Joins must not form a cycle either: two contexts that each join the other's promise would wait forever without
+holding any lock. Promises therefore stay on the *spawn tree*: neither `smu` storage nor global variables may hold a
+promise (a compile error, also for promises inside the values or objects stored there). A promise is held only by
+local variables, parameters, results and the objects they own, so it moves only along calls, returns and captures,
+from the code that started its context towards that code's own callers and contexts.
+
+```oof
+smu [Promise[i64]] waiting = new [Promise[i64]]   // error: shared-mutable storage cannot hold promises
+@tls static mut ?Promise[i64] pending = none        // error: a global variable cannot hold promises
+```
+
+Because promises stay on the spawn tree, joins form a tree. A thread that holds locks never waits, so it always runs
+until it releases them; every waiting thread therefore waits for a thread that makes progress, and the graph of
+waiting threads can never contain a cycle.
+
+The compiler checks the rule statically. Every wait gets a deadlock check `D`, which is
+
+- a compile error if a lock is held at the wait on every path (a nested `lock`, a join inside a `lock` block);
+- erased if no lock can be held there and the function is never called while a lock may be held (directly, through
+  other functions, or — for functions whose address is taken — through a function pointer);
+- kept otherwise: it panics if the thread is about to wait while holding a lock.
+
+A call made inside a `lock` block on `smu` storage to a function that waits on every path is a compile error as
+well. Like every other runtime check, `D` turns a potential deadlock into a reported, reproducible failure at the
+point of the mistake, instead of a hang. Acquiring a lock that the same thread already holds is covered by the same
+check.
+
+```oof
+static smu i64 total = 0
+u0 add_one() { lock total as mut t { t += 1 } }
+u0 apply(fn u0 () f) { f() }
+
+lock other as mut o {
+    add_one()              // error: `add_one` waits (locks or joins) on every path
+    apply(add_one)         // the wait in `add_one` keeps its check `D`, which panics here
+}
+```
+
+The guarantee assumes that lock blocks terminate; an infinite loop inside a lock block blocks all threads that wait
+for the lock, as it would without locks.
+
+## Global variables
+
+A mutable global variable must be either thread-local (`@tls`, each thread has its own copy) or `smu`. No global
+variable may hold a promise (see [Deadlock freedom](#deadlock-freedom)).
+See [Global variables](items/globals.md).
+
+## Atomic bookkeeping
+
+Link counts and view states are updated with atomic operations only on storage that several threads may use at the
+same time. The compiler decides this statically, per type: the *shared types* are the types of the variables
+contexts use by link and of shared-mutable storage, together with every type stored in them (fields, payloads,
+elements, the targets of owners and links). A storage root of a shared type is reached only through places and links
+whose types are shared too, so every thread uses atomic operations on it; all other roots are used by one thread at a
+time — values moved into a context change threads only when the context starts and is joined, which orders the
+accesses — and keep plain (non-atomic) bookkeeping.
+
+## Implementation
+
+The v1 implementation (compiler and runtime `oofrt`):
+
+- **Threads.** Every context runs on a thread of its own (`pthread_create` when it starts, `pthread_join` when its
+  promise is joined or cancelled); there is no thread pool. The block is compiled into a function of its own (named
+  `f::context#n` in the report) whose parameters are the variables it uses.
+- **Locks.** The reader-writer lock of shared-mutable storage lives in the header of its storage root (no extra
+  memory); waiting spins briefly and then yields the processor. A `lock` block locks all its `smu` targets in the
+  order of their addresses; a root named twice is locked once.
+- **Contexts as calls.** For the analyses of the enclosing function, starting a context is like calling a function
+  that keeps the links it is given: the variables a context uses by link keep their metadata and the links into them
+  stay counted; their lifetime checks at the end of their scope stay in the report (the promise is joined before,
+  but the analysis does not use this yet).
+- **Shared-mutable storage** is a local variable, a global or a heap object (`*smu T`); `smu` class fields are not
+  supported yet.
+- **Cancellation** is only observed through `context::cancelled()`; a cancelled context does not stop at waits.
+- **Panics** inside a context abort the whole program.
+- **`this`** is a link, so a context inside a method cannot use `this` (use a local variable first).
+
+## Open points
+
+- Unstructured (detached) contexts that may outlive their scope, restricted to isolated and `smu` captures.
+- Cancellation at wait points, and the behaviour of panics inside contexts (currently: the whole program aborts).
+- `smu` class fields: a lock per field (a nested storage root) or per object.
+- Using the structured join to prove the lifetime checks of variables used by contexts, and fewer access checks on
+  storage that is shared-mutable (links taken in a `lock` block that provably end in the block).
