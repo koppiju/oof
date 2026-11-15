@@ -5,6 +5,7 @@ mod blocks;
 mod calls;
 mod control_flow;
 mod enums;
+mod errors;
 mod generics;
 mod items;
 mod literals_operators;

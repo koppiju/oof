@@ -4,6 +4,7 @@
 mod blocks;
 mod calls;
 mod control_flow;
+mod errors;
 mod exhaustiveness;
 mod memory;
 mod methods;
@@ -129,14 +130,16 @@ impl<'p> Checker<'p> {
                 origin,
                 "a range can only be used as the iterand of `for`, as an index, or as a pattern",
             ),
-            K::Call { callee, args } => self.check_call(callee, args, ex, span, origin),
-            K::MethodCall { receiver, name, type_args, args } => {
-                self.check_method_call(receiver, name, type_args, args, ex, span, origin)
+            K::Call { .. } | K::MethodCall { .. } => {
+                let call = self.check_call_expr(e, ex).expect("a call");
+                self.require_handled(call)
             }
             K::Field { base, name } => self.check_field(base, name, span, origin),
             K::Index { base, index } => self.check_index(base, index, ex, span, origin),
             K::Unwrap(inner) => self.check_unwrap(inner, span, origin),
-            K::Catch { .. } | K::Forward(_) | K::Oof { .. } => self.unsupported_expr(span, origin, "error handling is"),
+            K::Catch { expr, binding, handler } => self.check_catch(expr, binding.as_ref(), handler, ex, span, origin),
+            K::Forward(call) => self.check_forward(call, span, origin),
+            K::Oof { error, abort } => self.check_oof(error, *abort, span, origin),
             K::If { cond, then, else_ } => self.check_if(cond, then, else_.as_deref(), ex, span, origin),
             K::While { cond, body } => self.check_while(cond, body, span, origin),
             K::Loop { body } => self.check_loop(body, ex, span, origin),

@@ -1,0 +1,298 @@
+//! Error sets and error handling (`docs/book/src/errors.md`, `docs/book/src/items/errsets.md`).
+
+use super::*;
+use crate::datastructures::ir::hir::Handler;
+use crate::datastructures::types::ty::ErrsetTy;
+
+/// Error sets used by several tests.
+const SETS: &str = "errset MathErr { DIV_ZERO, OVERFLOW }\n\
+                    errset IoErr { NOT_FOUND, DENIED }\n\
+                    errset ParseErr { NOT_FOUND, BAD }\n\
+                    errset AppErr = IoErr | ParseErr\n\
+                    u32 div(u32 a, u32 b) !MathErr {\n if b == 0 { oof::DIV_ZERO }\n a / b\n}\n";
+
+fn with_sets(rest: &str) -> String {
+    format!("{}{}", SETS, rest)
+}
+
+/// The handlers of all `Handle` expressions of `main`.
+fn handlers(t: &Typed) -> Vec<Handler> {
+    main_body(t)
+        .exprs
+        .iter()
+        .filter_map(|e| match e.kind {
+            ExprKind::Handle { handler, .. } => Some(handler),
+            _ => None,
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------------------------------------
+// declarations
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn error_ids_are_numbered_in_declaration_order() {
+    let t = ok(&with_sets("u8 main() { 0 }"));
+    assert_eq!(t.errors.ids.len(), 6);
+    let codes: Vec<u32> = t.errors.ids.iter().map(|id| t.errors.code(*id)).collect();
+    assert_eq!(codes, vec![1, 2, 3, 4, 5, 6]);
+    assert!(t.errors.ids.windows(2).all(|w| w[0] < w[1]));
+}
+
+#[test]
+fn unions_contain_the_ids_of_their_operands() {
+    let t = ok(&with_sets("errset All3 = AppErr | MathErr\nu8 main() { 0 }"));
+    let size_of = |n: usize| t.errors.sets.values().filter(|ids| ids.len() == n).count();
+    // MathErr, IoErr, ParseErr: 2 ids; AppErr: 4; All3: 6
+    assert_eq!(size_of(2), 3);
+    assert_eq!(size_of(4), 1);
+    assert_eq!(size_of(6), 1);
+}
+
+#[test]
+fn errset_declaration_rules() {
+    err("errset E { A, A }\nu8 main() { 0 }", "the error id `A` is declared twice in `E`");
+    err("errset X = Y | MathErr\nerrset Y = X | MathErr\nerrset MathErr { A }\nu8 main() { 0 }", "contains itself");
+    err("errset E { A }\nerrset U = all | E\nu8 main() { 0 }", "`all` cannot be an operand of an error set union");
+    err("errset E { A }\nerrset U = empty | E\nu8 main() { 0 }", "`empty` cannot be an operand");
+    err("errset E { A }\nerrset U = E | Nope\nu8 main() { 0 }", "cannot find error set `Nope`");
+    err("struct S(u32 x)\nerrset E { A }\nerrset U = E | S\nu8 main() { 0 }", "`S` is not an error set");
+    err(
+        "errset E { A }\nerrset F { B }\npub errset U = E | F\nu8 main() { 0 }",
+        "the public error set `U` cannot contain the private error set `E`",
+    );
+}
+
+// ------------------------------------------------------------------------------------------------
+// error ids as values
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn error_ids_are_copy_values_of_their_set() {
+    let t = ok(&with_sets("u8 main() {\n e := IoErr::DENIED\n f := e\n g := e\n bool same = f == g\n 0\n}"));
+    assert!(matches!(t.types.kind(main_body(&t).locals[0].ty), TyKind::Errset(ErrsetTy::Union(s)) if s.len() == 1));
+    let t = ok(&with_sets("u8 main() {\n IoErr e = IoErr::DENIED\n AppErr a = e\n all x = a\n bool b = a == e\n 0\n}"));
+    assert!(has_coercion(&t, Coercion::ErrsetSubset));
+    // ids of unrelated sets can be compared too
+    ok(&with_sets("u8 main() {\n bool b = IoErr::DENIED == MathErr::OVERFLOW\n 0\n}"));
+    err(&with_sets("u8 main() {\n bool b = IoErr::DENIED < IoErr::NOT_FOUND\n 0\n}"), "cannot be applied");
+    err(&with_sets("u8 main() {\n AppErr a = IoErr::DENIED\n IoErr b = a\n 0\n}"), "expected `IoErr`, found `AppErr`");
+    err(
+        &with_sets("u8 main() {\n x := IoErr::DENIED as u32\n 0\n}"),
+        "cannot convert a value of type `IoErr` to `u32`",
+    );
+    err(&with_sets("u8 main() { x := MathErr\n 0 }"), "`MathErr` is an error set, not a value");
+}
+
+#[test]
+fn error_ids_through_unions() {
+    ok(&with_sets("u8 main() { AppErr a = AppErr::DENIED\n 0 }"));
+    err(
+        &with_sets("u8 main() { x := AppErr::NOT_FOUND\n 0 }"),
+        "`AppErr::NOT_FOUND` is ambiguous in the union `AppErr`",
+    );
+    err(&with_sets("u8 main() { x := AppErr::NOPE\n 0 }"), "the error set `AppErr` has no error id `NOPE`");
+}
+
+#[test]
+fn matching_error_ids_is_exhaustive_over_the_set() {
+    ok(&with_sets(
+        "u32 f(IoErr e) {\n match e {\n IoErr::NOT_FOUND => 1,\n IoErr::DENIED => 2,\n }\n}\nu8 main() { 0 }",
+    ));
+    ok(&with_sets(
+        "u32 f(AppErr e) {\n match e {\n AppErr::DENIED | IoErr::NOT_FOUND => 1,\n ParseErr::NOT_FOUND => 2,\n ParseErr::BAD => 3,\n }\n}\nu8 main() { 0 }",
+    ));
+    err(
+        &with_sets(
+            "u32 f(AppErr e) {\n match e {\n IoErr::NOT_FOUND => 1,\n IoErr::DENIED => 2,\n }\n}\nu8 main() { 0 }",
+        ),
+        "non-exhaustive match: `ParseErr::NOT_FOUND` not covered",
+    );
+    // `all` is open: it always needs a wildcard
+    err(&with_sets("u32 f(all e) {\n match e {\n IoErr::DENIED => 1,\n }\n}\nu8 main() { 0 }"), "`_` not covered");
+    ok(&with_sets("u32 f(all e) {\n match e {\n IoErr::DENIED => 1,\n _ => 2,\n }\n}\nu8 main() { 0 }"));
+    err(
+        &with_sets("u32 f(IoErr e) {\n match e {\n MathErr::DIV_ZERO => 1,\n _ => 2,\n }\n}\nu8 main() { 0 }"),
+        "`MathErr::DIV_ZERO` is not an error id of `IoErr`",
+    );
+    err(
+        &with_sets("u32 f(u32 x) {\n match x {\n IoErr::DENIED => 1,\n _ => 2,\n }\n}\nu8 main() { 0 }"),
+        "found the error id",
+    );
+}
+
+// ------------------------------------------------------------------------------------------------
+// handling fallible calls
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn fallible_calls_must_be_handled() {
+    err(&with_sets("u8 main() { u32 d = div(1, 2)\n 0 }"), "unhandled errors of `MathErr` from call to `div`");
+    err(&with_sets("u8 main() { discard div(1, 2)\n 0 }"), "unhandled errors of `MathErr`");
+    err(
+        &with_sets(
+            "struct S(u32 x)\nimpl S { u32 .get() !IoErr { this.x } }\nu8 main() { s := S(1)\n x := s.get() + 1\n 0 }",
+        ),
+        "unhandled errors of `IoErr` from call to `get`",
+    );
+    err(
+        &with_sets("u8 main() { fn u32 (u32, u32) !MathErr op = div\n u32 r = op(1, 2)\n 0 }"),
+        "unhandled errors of `MathErr` from call through a function pointer",
+    );
+    let t = ok(&with_sets(
+        "u8 main() {\n u32 a = div(1, 2) catch { 0 }\n u32 b = div(1, 2)!!\n discard div(4, 2)!!\n 0\n}",
+    ));
+    assert!(matches!(handlers(&t).as_slice(), [Handler::Catch { binding: None, .. }, Handler::Abort, Handler::Abort]));
+}
+
+#[test]
+fn handlers_apply_to_calls_of_fallible_functions_only() {
+    err(
+        &with_sets("u8 main() { u32 x = 5 catch { 1 }\n 0 }"),
+        "`catch` can only be applied to a call of a fallible function",
+    );
+    err(&with_sets("u32 g() { 1 }\nu32 f() !MathErr { g()! }\nu8 main() { 0 }"), "`!` can only be applied to a call");
+    // `!!` on a call of an infallible function unwraps its optional result
+    let t = ok(&with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()!!\n 0 }"));
+    assert!(handlers(&t).is_empty());
+    // `f()!!!!`: the first `!!` handles the error, the second unwraps the optional
+    let t = ok(&with_sets("?u32 g() !IoErr { none }\nu8 main() { u32 x = g()!!!!\n 0 }"));
+    assert_eq!(handlers(&t), vec![Handler::Abort]);
+    assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Unwrap(_))));
+}
+
+#[test]
+fn catch_is_typed_like_if_else() {
+    let t =
+        ok(&with_sets("u8 main() {\n x := div(1, 2) catch e { if e == MathErr::OVERFLOW { 1 } else { 2 } }\n 0\n}"));
+    assert_eq!(local_ty(&t, "x"), "u32");
+    let e = main_body(&t).locals.iter().find(|l| l.name == "e").unwrap();
+    assert!(matches!(t.types.kind(e.ty), TyKind::Errset(ErrsetTy::Union(s)) if s.len() == 1));
+    let t = ok(&with_sets("u8 main() { ?u32 t = div(1, 2) catch { none }\n 0 }"));
+    assert!(has_coercion(&t, Coercion::WrapSome));
+    ok(&with_sets("u32 f() { div(1, 0) catch { return 1 } }\nu8 main() { 0 }"));
+    ok(&with_sets("u8 main() { for i in 0..3 { u32 q = div(6, i) catch { continue }\n } 0 }"));
+    err(
+        &with_sets("u8 main() { x := div(1, 2) catch { true }\n 0 }"),
+        "the call and the `catch` block have incompatible types",
+    );
+    err(
+        &with_sets("u8 main() { u32 x = div(1, 2) catch { true }\n 0 }"),
+        "mismatched types: expected `u32`, found `bool`",
+    );
+    // the binding is immutable and local to the handler
+    err(
+        &with_sets("u8 main() { u32 x = div(1, 2) catch e { e = MathErr::OVERFLOW\n 0 }\n 0 }"),
+        "`e` is not declared `mut`",
+    );
+    err(&with_sets("u8 main() { u32 x = div(1, 2) catch e { 0 }\n f := e\n 0 }"), "cannot find value `e`");
+}
+
+#[test]
+fn forwarding_needs_a_superset_clause() {
+    let t = ok(&with_sets("u32 f() !MathErr | IoErr { div(1, 2)! }\nu8 main() { 0 }"));
+    let f = t.bodies.values().find(|b| b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Handle { .. }))).unwrap();
+    assert!(f.exprs.iter().any(|e| matches!(e.kind, ExprKind::Handle { handler: Handler::Forward, .. })));
+    ok(&with_sets("u32 f() !all { div(1, 2)! }\nu8 main() { 0 }"));
+    ok(&with_sets("u0 g() !IoErr { }\nu0 f() !AppErr { g()!\n discard div(1, 2)!! }\nu8 main() { 0 }"));
+    err(
+        &with_sets("u32 f() !IoErr { div(1, 2)! }\nu8 main() { 0 }"),
+        "cannot forward errors of `MathErr`: `MathErr` is not a subset of `IoErr`, the error set of this function",
+    );
+    err(
+        &with_sets("u32 f() { div(1, 2)! }\nu8 main() { 0 }"),
+        "cannot forward errors of `MathErr`: this function has no error set clause",
+    );
+    err(&with_sets("u32 f() !empty { div(1, 2)! }\nu8 main() { 0 }"), "this function has no error set clause");
+}
+
+#[test]
+fn throwing_errors() {
+    ok(&with_sets("u32 f() !AppErr { oof::DENIED }\nu8 main() { 0 }"));
+    ok(&with_sets("u32 f() !AppErr { oof::ParseErr::NOT_FOUND }\nu8 main() { 0 }"));
+    ok(&with_sets("u32 f(?u32 o) !AppErr { o ?? oof::AppErr::BAD }\nu8 main() { 0 }"));
+    ok(&with_sets("u32 f() !AppErr { IoErr e = IoErr::DENIED\n oof e }\nu8 main() { 0 }"));
+    ok(&with_sets("u32 f() !all { oof::MathErr::OVERFLOW }\nu8 main() { 0 }"));
+    err(&with_sets("u32 f() !AppErr { oof::NOT_FOUND }\nu8 main() { 0 }"), "the error id `NOT_FOUND` is ambiguous");
+    err(&with_sets("u32 f() !IoErr { oof::OVERFLOW }\nu8 main() { 0 }"), "`OVERFLOW` is not an error id of `IoErr`");
+    err(
+        &with_sets("u32 f() !IoErr { oof::MathErr::OVERFLOW }\nu8 main() { 0 }"),
+        "`MathErr::OVERFLOW` is not an error id of `IoErr`, the error set of this function",
+    );
+    err(
+        &with_sets("u32 f() { oof::MathErr::OVERFLOW }\nu8 main() { 0 }"),
+        "cannot throw errors of `MathErr`: this function has no error set clause",
+    );
+    err(&with_sets("u32 f() { oof::OVERFLOW }\nu8 main() { 0 }"), "this function has no error set clause");
+    err(
+        &with_sets("u32 f() !IoErr { AppErr e = AppErr::DENIED\n oof e }\nu8 main() { 0 }"),
+        "`AppErr` is not a subset of `IoErr`",
+    );
+    err(&with_sets("u32 f() !IoErr { oof 3 }\nu8 main() { 0 }"), "`oof` needs an error id");
+    err(&with_sets("u32 f() !IoErr { oof::IoErr::NOPE }\nu8 main() { 0 }"), "`IoErr::NOPE` is not an error id");
+}
+
+#[test]
+fn panicking_with_errors() {
+    let t = ok(&with_sets(
+        "u8 main() {\n if false { oof::MathErr::OVERFLOW!! }\n e := IoErr::DENIED\n if false { oof e!! }\n 0\n}",
+    ));
+    let panics = main_body(&t).exprs.iter().filter(|e| matches!(e.kind, ExprKind::PanicWithError(_))).count();
+    assert_eq!(panics, 2);
+    // an unqualified id is looked up in the function's own set
+    ok(&with_sets("u32 f() !IoErr { oof::DENIED!! }\nu8 main() { 0 }"));
+    err(&with_sets("u8 main() { oof::OVERFLOW!!\n 0 }"), "qualify it with its error set");
+    err(&with_sets("u32 f() !IoErr { oof::OVERFLOW!! }\nu8 main() { 0 }"), "qualify it with its error set");
+}
+
+// ------------------------------------------------------------------------------------------------
+// where errors cannot occur, function pointers
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn functions_that_cannot_have_error_sets() {
+    err(&with_sets("u8 main() !MathErr { 0 }"), "`main` cannot have an error set clause");
+    ok(&with_sets("u8 main() !empty { 0 }"));
+    err(
+        &with_sets("struct S(u32 x)\nimpl S { u0 drop(Self self) !MathErr { } }\nu8 main() { 0 }"),
+        "a destructor cannot have an error set clause",
+    );
+    err(
+        &with_sets("extern \"C\" {\n i32 abs(i32 x) !MathErr;\n}\nu8 main() { 0 }"),
+        "functions in an `extern` block cannot have an error set clause",
+    );
+    err(&with_sets("u32 f() !Nope { 1 }\nu8 main() { 0 }"), "cannot find error set `Nope`");
+}
+
+#[test]
+fn function_pointers_with_error_sets() {
+    let t = ok(&with_sets("u8 main() {\n fn u32 (u32, u32) !MathErr op = div\n u32 r = op(6, 3)!!\n 0\n}"));
+    let op = main_body(&t).locals.iter().find(|l| l.name == "op").unwrap();
+    assert!(matches!(t.types.kind(op.ty), TyKind::Fn(f) if f.errset.is_some()));
+    // a superset of the errors, and `!all`
+    let t = ok(&with_sets(
+        "u8 main() {\n fn u32 (u32, u32) !MathErr | IoErr op = div\n fn u32 (u32, u32) !all op2 = div\n 0\n}",
+    ));
+    assert!(has_coercion(&t, Coercion::ErrsetSubset));
+    err(&with_sets("u8 main() { fn u32 (u32, u32) !IoErr op = div\n 0 }"), "mismatched types");
+    err(
+        &with_sets("u8 main() { fn u32 (u32, u32) op = div\n 0 }"),
+        "expected `fn u32 (u32, u32)`, found `fn u32 (u32, u32) !MathErr`",
+    );
+    err(
+        &with_sets("u32 plain(u32 a, u32 b) { a }\nu8 main() { fn u32 (u32, u32) !MathErr op = plain\n 0 }"),
+        "cannot be used as a fallible function pointer yet",
+    );
+}
+
+#[test]
+fn error_set_types_display_their_sets() {
+    let src = with_sets("u8 main() { x := typeof(IoErr::DENIED)\n 0 }");
+    let t = ok(&src);
+    let s = main_body(&t).exprs.iter().find_map(|e| match &e.kind {
+        ExprKind::Str(s) => Some(String::from_utf8(s.clone()).unwrap()),
+        _ => None,
+    });
+    assert_eq!(s.as_deref(), Some("src::IoErr"));
+}
