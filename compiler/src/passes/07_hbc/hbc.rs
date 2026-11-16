@@ -20,6 +20,7 @@
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
 //! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types, refutation), `l` |
+//! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
@@ -41,6 +42,7 @@
 //! fail, where nothing is refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
 
 pub(crate) mod bounds;
+pub(crate) mod concurrency;
 pub(crate) mod dataflow;
 pub(crate) mod emptiness;
 pub(crate) mod erase;
@@ -154,6 +156,9 @@ impl Hbc<'_, '_> {
             self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
             self.verdicts.extend(bounds::Bounds::new(rel, body).run());
         }
+        let (verdicts, diags) = concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible);
+        self.verdicts.extend(verdicts);
+        self.diags.extend(diags);
         let (verdicts, diags) = emptiness::classify(rel, self.program, &mir.bodies, &infeasible);
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);

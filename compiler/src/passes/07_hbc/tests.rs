@@ -2,6 +2,7 @@
 //! verdicts of the sites of one function. The shared helpers are here, the tests are in `tests/`, by analysis.
 
 mod bounds;
+mod concurrency;
 mod emptiness;
 mod full_mode;
 mod function_summaries;
