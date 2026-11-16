@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 
 use crate::datastructures::ir::mir::{BlockId, Body};
+use crate::passes::mir_build::successors;
 
 /// The states leaving a block along its successor edges.
 pub(crate) type Edges<S> = Vec<(BlockId, Option<S>)>;
@@ -46,4 +47,9 @@ pub(crate) fn forward<S: Clone>(
         }
     }
     ins
+}
+
+/// Successor edges of a block, each paired with a copy of `state`.
+pub(crate) fn same_on_all_edges<S: Clone>(body: &Body, b: usize, state: Option<S>) -> Vec<(BlockId, Option<S>)> {
+    successors(&body.blocks[b].terminator.kind).into_iter().map(|s| (s, state.clone())).collect()
 }

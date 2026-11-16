@@ -4,12 +4,17 @@
 mod bounds;
 mod emptiness;
 mod full_mode;
+mod function_summaries;
 mod ownership;
 
+use std::collections::HashMap;
+
+use super::summaries;
+use super::types::TypeRel;
 use crate::datastructures::instrumentation::{HbcMode, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::RtKind;
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::passes::mir_build;
+use crate::passes::mir_build::{self, TyCx};
 use crate::passes::resolver::{Program, load_source};
 use crate::passes::type_checker::check_program;
 use crate::utils::diag::Diags;

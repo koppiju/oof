@@ -10,6 +10,31 @@ fn ownership_type_level() {
 }
 
 #[test]
+fn ownership_fresh_object() {
+    let o =
+        run(&format!("{NODE}u0 append(&mut Node n, i32 v) {{ n.next = some(new Node(v, none)) }}\nu8 main() {{ 0 }}"));
+    assert!(o.all_proven("append", RtKind::OwnershipCheck));
+}
+
+#[test]
+fn ownership_fresh_object_with_local_link() {
+    let o = run(&format!(
+        "{NODE}u0 append(&mut Node n, i32 v) {{ mut x := new Node(v, none)\n &Node r = &*x\n n.next = some(x) }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(o.all_proven("append", RtKind::OwnershipCheck));
+}
+
+#[test]
+fn ownership_escaped_link_is_not_fresh() {
+    let o = run(&format!(
+        "{NODE}u0 keep(&Node r) {{ }}\nstruct Holder(?&Node r)\n\
+         u0 append(&mut Node n, &mut Holder h, i32 v) {{ mut x := new Node(v, none)\n h.r = some(&*x)\n n.next = some(x) }}\n\
+         u8 main() {{ 0 }}"
+    ));
+    assert!(!o.reasons("append", RtKind::OwnershipCheck).is_empty());
+}
+
+#[test]
 fn ownership_disjoint_local_roots() {
     let o = run(&format!("{NODE}u0 join(*Node a, *Node b) {{ mut z := a\n z.next = some(b) }}\nu8 main() {{ 0 }}"));
     assert!(o.all_proven("join", RtKind::OwnershipCheck));

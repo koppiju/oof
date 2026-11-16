@@ -6,7 +6,13 @@
 //!
 //! 1. **Type-level reachability.** No root type that an object of `X`'s type can own (transitively, including
 //!    its own type) is a possible root type of `Y`. Then `Y` cannot lie in the subtree of `X`.
-//! 2. **Disjoint local roots.** `d` is reached from a named local owner variable `z` through owners only (no link
+//! 2. **Freshness.** `X` was allocated by `new` in this function (with an initial value whose owners are themselves
+//!    fresh or `none`), only fresh values were installed into its subtree since, and every link into its subtree
+//!    is held in a local variable of this function (tracked as the *holders* of `x`) that has not escaped (not
+//!    stored, not passed to a function that may retain it). `d` is reached neither from `x` nor from one of its
+//!    holders. Since a link is the only way to name an object other than through its owner chain, `Y` cannot be
+//!    in the subtree of `X`.
+//! 3. **Disjoint local roots.** `d` is reached from a named local owner variable `z` through owners only (no link
 //!    is dereferenced), and `x` is held by a different local. Distinct locals are distinct ownership roots, so
 //!    their subtrees are disjoint (forest invariant) and `X`, being the root of its own tree, is no ancestor of
 //!    `Y`, which lies in the tree of `z`.
@@ -22,18 +28,27 @@
 //! a check reads the root label of its destination `Y`; every move that changes the root of `Y` moves `Y` or one of
 //! its ancestors, whose root type owns `Y`'s type, so that move's `o` is kept and relabels the subtree containing `Y`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::dataflow::{forward, same_on_all_edges};
 use super::{Hbc, sorted_defs};
 use crate::passes::mir_build::MirOutput;
+use super::summaries::Summaries;
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
-use crate::datastructures::ir::mir::{Body, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{
+    Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+};
 use crate::datastructures::types::ty::TyId;
+
+/// Fresh locals with the holders of links into their subtrees.
+type Fresh = BTreeMap<Local, BTreeSet<Local>>;
 
 pub(crate) struct Ownership<'r> {
     pub rel: &'r TypeRel<'r>,
     pub body: &'r Body,
+    pub summaries: &'r Summaries,
+    addressed: HashSet<Local>,
     /// locals whose value may come from a parameter (flow-insensitive)
     from_param: HashSet<Local>,
 }
@@ -44,33 +59,246 @@ pub(crate) fn dest_roots(rel: &TypeRel, body: &Body, p: &Place) -> Option<TySet>
 }
 
 impl<'r> Ownership<'r> {
-    pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Ownership<'r> {
+    pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> Ownership<'r> {
+        let mut addressed = HashSet::new();
         let mut from_param: HashSet<Local> = body.args().collect();
         let mut changed = true;
         while changed {
             changed = false;
             for bb in &body.blocks {
                 for st in &bb.statements {
-                    if let StatementKind::Assign(d, rv) = &st.kind
-                        && let (Some(d), Rvalue::Use(Operand::Move(q)) | Rvalue::Some(Operand::Move(q))) =
+                    if let StatementKind::Assign(d, rv) = &st.kind {
+                        if let Rvalue::Link { place, .. }
+                        | Rvalue::RawAddr { place, .. }
+                        | Rvalue::SliceOf { place, .. } = rv
+                            && place.global.is_none()
+                            && rel.first_crossing(&body.locals, place).1 == Crossing::None
+                        {
+                            addressed.insert(place.local);
+                        }
+                        if let (Some(d), Rvalue::Use(Operand::Move(q)) | Rvalue::Some(Operand::Move(q))) =
                             (d.whole_local(), rv)
-                        && q.global.is_none()
-                        && from_param.contains(&q.local)
-                        && from_param.insert(d)
-                    {
-                        changed = true;
+                            && q.global.is_none()
+                            && from_param.contains(&q.local)
+                            && from_param.insert(d)
+                        {
+                            changed = true;
+                        }
                     }
                 }
             }
         }
-        Ownership { rel, body, from_param }
+        Ownership { rel, body, summaries, addressed, from_param }
     }
 
     fn ty(&self, p: &Place) -> Option<TyId> {
         self.rel.place_ty(&self.body.locals, p)
     }
 
-    fn classify(&self, owner: &Place, dest: &Place) -> Verdict {
+    fn has_owners(&self, p: &Place) -> bool {
+        self.ty(p).is_none_or(|t| self.rel.has_owners(t))
+    }
+
+    /// The fresh local whose subtree a place lies in: rooted at the fresh local through owners only, or reached
+    /// through one of its holders.
+    fn subtree_of(&self, s: &Fresh, p: &Place) -> Option<Local> {
+        if p.global.is_some() {
+            return None;
+        }
+        if s.contains_key(&p.local) {
+            let cs = self.rel.crossings(&self.body.locals, p);
+            if cs.iter().all(|(_, c)| matches!(c, Crossing::Owner(_) | Crossing::Buffer(_))) {
+                return Some(p.local);
+            }
+            return None;
+        }
+        s.iter().find(|(_, hs)| hs.contains(&p.local)).map(|(f, _)| *f)
+    }
+
+    /// The fresh local whose holder set contains the operand's link (if the operand is a holder).
+    fn held_by(&self, s: &Fresh, op: &Operand) -> Option<Local> {
+        let p = match op {
+            Operand::Copy(p) | Operand::Move(p) => p,
+            Operand::Const(_) => return None,
+        };
+        if p.global.is_some() || !p.projection.iter().all(|x| matches!(x, Projection::Payload)) {
+            return None;
+        }
+        s.iter().find(|(_, hs)| hs.contains(&p.local)).map(|(f, _)| *f)
+    }
+
+    /// Freshness of a value assigned to a local: `Some(holders)` if all owners in it are fresh (or absent).
+    fn fresh_value(&self, s: &Fresh, op: &Operand) -> Option<BTreeSet<Local>> {
+        match op {
+            Operand::Const(_) => Some(BTreeSet::new()),
+            Operand::Move(p) | Operand::Copy(p) => {
+                if let Some(l) = p.whole_local()
+                    && let Some(h) = s.get(&l)
+                {
+                    return Some(h.clone());
+                }
+                (!self.has_owners(p)).then(BTreeSet::new)
+            }
+        }
+    }
+
+    fn kill(s: &mut Fresh, f: Option<Local>) {
+        if let Some(f) = f {
+            s.remove(&f);
+        }
+    }
+
+    fn statement(&self, s: &mut Fresh, st: &StatementKind) {
+        match st {
+            StatementKind::Assign(dest, rv) => {
+                // links into fresh subtrees
+                let link_into = match rv {
+                    Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } | Rvalue::RawAddr { place, .. } => {
+                        self.subtree_of(s, place)
+                    }
+                    Rvalue::Use(o) | Rvalue::Some(o) | Rvalue::Cast(o, _) => self.held_by(s, o),
+                    _ => None,
+                };
+                if let Some(f) = link_into {
+                    match dest.whole_local() {
+                        Some(d)
+                            if !matches!(rv, Rvalue::RawAddr { .. }) && self.rel.is_linkish(self.body.local(d).ty) =>
+                        {
+                            s.get_mut(&f).expect("fresh").insert(d);
+                        }
+                        _ => Self::kill(s, Some(f)),
+                    }
+                }
+                // links into fresh subtrees stored into aggregates or heap objects escape
+                match rv {
+                    Rvalue::Aggregate(_, ops) => {
+                        for o in ops {
+                            let f = self.held_by(s, o);
+                            Self::kill(s, f);
+                        }
+                    }
+                    Rvalue::New(o) | Rvalue::Repeat(o, _) => {
+                        let f = self.held_by(s, o);
+                        Self::kill(s, f);
+                    }
+                    _ => {}
+                }
+                // freshness of the assigned value
+                let generated = match rv {
+                    Rvalue::New(o) | Rvalue::Use(o) | Rvalue::Some(o) => self.fresh_value(s, o),
+                    Rvalue::Aggregate(_, ops) => {
+                        let mut hs = BTreeSet::new();
+                        let mut ok = true;
+                        for o in ops {
+                            match self.fresh_value(s, o) {
+                                Some(h) => hs.extend(h),
+                                None => ok = false,
+                            }
+                        }
+                        ok.then_some(hs)
+                    }
+                    _ => None,
+                };
+                for o in rv.operands() {
+                    if let Operand::Move(p) = o
+                        && let Some(l) = p.whole_local()
+                    {
+                        s.remove(&l);
+                    }
+                }
+                match dest.whole_local() {
+                    Some(d) => {
+                        s.remove(&d);
+                        if let Some(h) = generated
+                            && !self.addressed.contains(&d)
+                        {
+                            s.insert(d, h);
+                        }
+                    }
+                    None => {
+                        // a write into a fresh subtree keeps it fresh only if the stored value is fresh as well
+                        let target = self.subtree_of(s, dest);
+                        if let Some(f) = target {
+                            let value_owners = self.ty(dest).is_none_or(|t| self.rel.has_owners(t));
+                            match (value_owners, generated) {
+                                (false, _) => {}
+                                (true, Some(h)) => {
+                                    if let Some(e) = s.get_mut(&f) {
+                                        e.extend(h);
+                                    }
+                                }
+                                (true, None) => Self::kill(s, Some(f)),
+                            }
+                        }
+                    }
+                }
+            }
+            StatementKind::DestroyGroup { places, .. } => {
+                for p in places {
+                    if let Some(l) = p.whole_local() {
+                        s.remove(&l);
+                    }
+                }
+            }
+            StatementKind::StorageDead(l) => {
+                s.remove(l);
+            }
+            StatementKind::Drop(p) => {
+                if let Some(l) = p.whole_local() {
+                    s.remove(&l);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn terminator(&self, s: &mut Fresh, t: &TerminatorKind) {
+        let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
+        let mut derived = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let Some(f) = self.held_by(s, a) else { continue };
+            let retained = match callee {
+                Callee::Fn(def) => self.summaries.retains(*def, i) != Some(false),
+                Callee::Intrinsic { kind, .. } => !matches!(
+                    kind,
+                    crate::datastructures::ir::hir::Intrinsic::Println
+                        | crate::datastructures::ir::hir::Intrinsic::Print
+                        | crate::datastructures::ir::hir::Intrinsic::Len
+                ),
+                Callee::Indirect(_) | Callee::Spawn(_) => true,
+            };
+            if retained {
+                Self::kill(s, Some(f));
+            } else {
+                derived.push(f);
+            }
+        }
+        for a in args {
+            if let Operand::Move(p) = a
+                && let Some(l) = p.whole_local()
+            {
+                s.remove(&l);
+            }
+        }
+        let returns_links = self.ty(destination).is_some_and(|t| self.rel.has_links(t));
+        if let Some(d) = destination.whole_local() {
+            s.remove(&d);
+        }
+        if returns_links {
+            for f in derived {
+                match destination.whole_local() {
+                    Some(d) if self.rel.is_linkish(self.body.local(d).ty) => {
+                        if let Some(e) = s.get_mut(&f) {
+                            e.insert(d);
+                        }
+                    }
+                    _ => Self::kill(s, Some(f)),
+                }
+            }
+        }
+    }
+
+    fn classify(&self, s: &Fresh, owner: &Place, dest: &Place) -> Verdict {
         let rel = self.rel;
         let Some(roots) = dest_roots(rel, self.body, dest) else { return Verdict::Proven };
         // 1. type-level reachability
@@ -82,7 +310,14 @@ impl<'r> Ownership<'r> {
         }
         let owner_local = (owner.global.is_none() && rel.first_crossing(&self.body.locals, owner).1 == Crossing::None)
             .then_some(owner.local);
-        // 2. disjoint local roots
+        // 2. freshness
+        if let Some(t) = owner_local
+            && let Some(holders) = s.get(&t)
+            && (dest.global.is_some() || (dest.local != t && !holders.contains(&dest.local)))
+        {
+            return Verdict::Proven;
+        }
+        // 3. disjoint local roots
         let cs = rel.crossings(&self.body.locals, dest);
         let owners_only = cs.iter().all(|(_, c)| matches!(c, Crossing::Owner(_)));
         let named = self.body.local(dest.local).name.is_some();
@@ -128,12 +363,34 @@ impl<'r> Ownership<'r> {
 
     /// Verdicts of all ownership checks of the body.
     pub fn run(&self) -> HashMap<InstrId, Verdict> {
+        let join = |acc: &mut Fresh, new: &Fresh| {
+            let before = acc.clone();
+            acc.retain(|k, _| new.contains_key(k));
+            for (k, h) in acc.iter_mut() {
+                h.extend(new[k].iter().copied());
+            }
+            *acc != before
+        };
+        let transfer = |b: usize, s: &Fresh| {
+            let mut s = s.clone();
+            let bb = &self.body.blocks[b];
+            for st in &bb.statements {
+                self.statement(&mut s, &st.kind);
+            }
+            self.terminator(&mut s, &bb.terminator.kind);
+            same_on_all_edges(self.body, b, Some(s))
+        };
+        let ins = forward(self.body, Fresh::new(), &join, &transfer);
         let mut out = HashMap::new();
-        for st in self.body.blocks.iter().flat_map(|bb| &bb.statements) {
-            if let StatementKind::Rt(op) = &st.kind
-                && let RtOpKind::CheckNotAncestor { owner, destination } = &op.kind
-            {
-                out.insert(op.id, self.classify(owner, destination));
+        for (b, s) in ins.into_iter().enumerate() {
+            let Some(mut s) = s else { continue };
+            for st in &self.body.blocks[b].statements {
+                if let StatementKind::Rt(op) = &st.kind
+                    && let RtOpKind::CheckNotAncestor { owner, destination } = &op.kind
+                {
+                    out.insert(op.id, self.classify(&s, owner, destination));
+                }
+                self.statement(&mut s, &st.kind);
             }
         }
         out

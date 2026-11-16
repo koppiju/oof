@@ -301,6 +301,27 @@ impl<'a> TypeRel<'a> {
         self.tcx.place_ty_id(locals, place)
     }
 
+    /// Whether values of the type are links (or slices), possibly optional, or the result of a fallible call
+    /// returning one (whose success value is reached through `Payload`, like the payload of an optional).
+    pub fn is_linkish(&self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Link { .. } | TyKind::Slice { .. } => true,
+            TyKind::Optional(i) => matches!(self.kind(*i), TyKind::Link { .. } | TyKind::Slice { .. }),
+            TyKind::Fallible { value, .. } => self.is_linkish(*value),
+            _ => false,
+        }
+    }
+
+    /// Whether a value of the type contains owners or buffers (inline).
+    pub fn has_owners(&self, t: TyId) -> bool {
+        !self.owned_children(t).is_empty()
+    }
+
+    /// Whether a value of the type contains links (inline).
+    pub fn has_links(&self, t: TyId) -> bool {
+        self.tcx.has_link(t)
+    }
+
     pub fn is_int(&self, t: TyId) -> bool {
         matches!(self.kind(t), TyKind::Int(_))
     }

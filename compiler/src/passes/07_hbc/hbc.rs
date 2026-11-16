@@ -17,9 +17,10 @@
 //!
 //! | Module | Operations |
 //! |---|---|
-//! | [`ownership`] | `O` (type-level reachability, disjoint local roots), `o` |
+//! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots), `o` |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
+//! | [`summaries`] | function summaries (`retains` link parameters) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): the checks are classified and erased first; then the bookkeeping they alone
 //! observe (`o`) is erased (Observation 2 of the design notes: bookkeeping only serves checks).
@@ -27,17 +28,19 @@
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
 //! runtime failures do not depend on the precision of the analysis.
 //!
-//! **Files:** one module per analysis (table above), plus `types.rs` (type-level relations: root types,
-//! containment, ownership reachability, crossings of places), `dataflow.rs` (the forward dataflow solver),
-//! `feasibility.rs` (blocks reachable only through failure edges of calls that cannot fail, where nothing is
-//! refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
+//! **Files:** one module per analysis (table above), `lifetime/` (the link-flow analysis), plus `types.rs`
+//! (type-level relations: root types, containment, ownership reachability, crossings of places), `dataflow.rs`
+//! (the forward dataflow solver), `feasibility.rs` (blocks reachable only through failure edges of calls that cannot
+//! fail, where nothing is refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
 
 pub(crate) mod bounds;
 pub(crate) mod dataflow;
 pub(crate) mod emptiness;
 pub(crate) mod erase;
 pub(crate) mod feasibility;
+pub(crate) mod lifetime;
 pub(crate) mod ownership;
+pub(crate) mod summaries;
 pub(crate) mod types;
 
 use std::collections::{HashMap, HashSet};
@@ -130,6 +133,7 @@ impl Hbc<'_, '_> {
     fn optimize(&mut self, mir: &mut MirOutput) {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
+        let summaries = summaries::compute(rel, &mir.bodies);
         // refutations only in blocks that some execution may reach (ids are stable across erasure)
         let failure_free = feasibility::failure_free(rel, &mir.bodies);
         let infeasible: HashSet<InstrId> =
@@ -138,7 +142,7 @@ impl Hbc<'_, '_> {
         // 1. checks
         for d in &defs {
             let body = &mir.bodies[d];
-            self.verdicts.extend(ownership::Ownership::new(rel, body).run());
+            self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
             self.verdicts.extend(bounds::Bounds::new(rel, body).run());
         }
         let (verdicts, diags) = emptiness::classify(rel, self.program, &mir.bodies, &infeasible);
