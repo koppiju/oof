@@ -20,6 +20,7 @@
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
 //! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types, refutation), `l` |
+//! | [`access`] | `A` (root-type filter), `a`, `i` |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
@@ -27,8 +28,8 @@
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
-//! bookkeeping they alone observe (`o`) is erased (Observation 2 of the design notes: bookkeeping only serves
-//! checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
+//! bookkeeping they alone observe (`o`, `a`, `i`) is erased (Observation 2 of the design notes: bookkeeping only
+//! serves checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
 //! still read the metadata of a local; its type-level filter uses the result of the uncounted-holder analysis,
 //! which does not depend on `L`/`R` verdicts), and finally link counts (`l`) are erased where no remaining
 //! lifetime or relocation check can observe them.
@@ -41,6 +42,7 @@
 //! (the forward dataflow solver), `feasibility.rs` (blocks reachable only through failure edges of calls that cannot
 //! fail, where nothing is refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
 
+pub(crate) mod access;
 pub(crate) mod bounds;
 pub(crate) mod concurrency;
 pub(crate) mod dataflow;
@@ -136,7 +138,11 @@ impl Hbc<'_, '_> {
             Some(Verdict::Residual(r)) if !r.is_empty() => r[0].kind,
             _ => ReasonKind::PathJoin,
         };
-        let detail = format!("observed by {}", self.code(observer));
+        let detail = if observer == id {
+            "the view may be registered again while it is held (recursion)".to_string()
+        } else {
+            format!("observed by {}", self.code(observer))
+        };
         self.verdicts.insert(id, Verdict::Residual(vec![Reason::new(kind, detail)]));
     }
 
@@ -156,6 +162,7 @@ impl Hbc<'_, '_> {
             self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
             self.verdicts.extend(bounds::Bounds::new(rel, body).run());
         }
+        self.verdicts.extend(access::classify(rel, &mir.bodies));
         let (verdicts, diags) = concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible);
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);
@@ -180,6 +187,17 @@ impl Hbc<'_, '_> {
 
         // 2. bookkeeping observed only by those checks
         self.parent_updates(mir);
+        let (views, kept) = access::erasable_views(rel, &mir.bodies, &self.proven());
+        for id in views {
+            self.verdicts.insert(id, Verdict::Proven);
+        }
+        let (avail, kept_i) = access::erasable_availability(rel, &mir.bodies);
+        for id in avail {
+            self.verdicts.insert(id, Verdict::Proven);
+        }
+        for (id, o) in kept.into_iter().chain(kept_i) {
+            self.observed_by(id, o);
+        }
         self.erase(mir);
 
         // 3. lifetime and relocation checks (the metadata uses of callees are those of the remaining operations)

@@ -1,6 +1,7 @@
 //! Unit tests of the analyses: each test compiles a small program, runs hybrid borrow checking and inspects the
 //! verdicts of the sites of one function. The shared helpers are here, the tests are in `tests/`, by analysis.
 
+mod access;
 mod bounds;
 mod concurrency;
 mod emptiness;
