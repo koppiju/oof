@@ -1,4 +1,4 @@
-//! Function summaries (`retains`).
+//! Function summaries (`retains`, `uses_metadata`).
 
 use super::*;
 
@@ -18,4 +18,30 @@ fn summaries_detect_retained_parameters() {
     assert_eq!(s.retains(by_name["keep"], 0), Some(true));
     assert_eq!(s.retains(by_name["read"], 0), Some(false));
     assert_eq!(s.retains(by_name["forward"], 0), Some(true));
+}
+
+/// Summaries of a program's functions, by name.
+fn summaries_of(src: &str, check: impl FnOnce(&summaries::Summaries, &dyn Fn(&str) -> DefId)) {
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let mir = mir_build::build(&program, &typed);
+    let tcx = TyCx { program: &program, typed: &typed };
+    let rel = TypeRel::new(&tcx);
+    let mut s = summaries::compute(&rel, &mir.bodies);
+    summaries::compute_metadata_uses(&rel, &mir.bodies, &mut s);
+    let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name && d.kind == DefKind::Fn).unwrap().0;
+    check(&s, &def);
+}
+
+#[test]
+fn summaries_detect_metadata_uses_of_link_parameters() {
+    let src = "use std.io\nstruct P(i32 x)\n\
+               u0 locked(&mut P p) { lock *p as mut v { io::println(\"%\", p.x) } }\n\
+               u0 forward(&mut P p) { locked(p) }\nstruct Q(i32 x)\ni32 read(&Q q) { q.x }\nu8 main() { 0 }";
+    summaries_of(src, |s, def| {
+        assert_eq!(s.uses_metadata(def("locked"), 0), Some(true));
+        assert_eq!(s.uses_metadata(def("forward"), 0), Some(true), "uses of callees are included");
+        assert_eq!(s.uses_metadata(def("read"), 0), Some(false));
+    });
 }

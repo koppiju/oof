@@ -53,3 +53,29 @@ pub(crate) fn forward<S: Clone>(
 pub(crate) fn same_on_all_edges<S: Clone>(body: &Body, b: usize, state: Option<S>) -> Vec<(BlockId, Option<S>)> {
     successors(&body.blocks[b].terminator.kind).into_iter().map(|s| (s, state.clone())).collect()
 }
+
+/// Blocks that lie on a cycle of the control-flow graph (inside a loop).
+pub(crate) fn in_cycle(body: &Body) -> Vec<bool> {
+    let n = body.blocks.len();
+    let succ: Vec<Vec<usize>> = body
+        .blocks
+        .iter()
+        .map(|b| successors(&b.terminator.kind).into_iter().map(|s| s.0 as usize).collect())
+        .collect();
+    (0..n)
+        .map(|start| {
+            let mut seen = vec![false; n];
+            let mut stack: Vec<usize> = succ[start].clone();
+            while let Some(x) = stack.pop() {
+                if x == start {
+                    return true;
+                }
+                if !seen[x] {
+                    seen[x] = true;
+                    stack.extend(succ[x].iter().copied());
+                }
+            }
+            false
+        })
+        .collect()
+}

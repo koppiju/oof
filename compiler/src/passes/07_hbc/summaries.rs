@@ -4,9 +4,16 @@
 //!   outlives the call (a heap object, a field, a global, an aggregate, or a parameter of a callee that retains
 //!   it). Returning the link is *not* a retain; callers treat the result of a call that returns links as derived
 //!   from all link arguments.
+//! - `uses_metadata(i)`: a runtime operation of the function, or of a callee it passes the link to, may read or
+//!   write the metadata (header) of the storage root that link parameter `i` points into: a held view, an access
+//!   or availability check or update, an ownership operation, or a checked destruction of a place reached through
+//!   the link. Computed by [`compute_metadata_uses`] on the operations that remain after the other checks and the
+//!   bookkeeping observed only by them have been erased (phase 2 of `hbc`); until then the map is empty, which
+//!   makes every callee unknown (conservative). A caller's local whose links are passed to such a parameter needs
+//!   its header (`lifetime`, header-free locals, condition 2).
 //!
 //! Calls through function pointers and to functions without a body (`extern`) use the unknown-callee summary:
-//! every parameter retained.
+//! every parameter retained and its metadata used.
 //!
 //! *Soundness.* All summaries are least fixpoints over the call graph starting from "no effect": an effect is
 //! recorded as soon as one statement of the function or one callee's summary has it, and the iteration stops when
@@ -24,6 +31,9 @@ use crate::datastructures::types::def::DefId;
 pub(crate) struct Summaries {
     /// per function with a body: whether parameter `i` may be retained
     pub retains: HashMap<DefId, Vec<bool>>,
+    /// per function with a body: whether the metadata of the root parameter `i` points into may be used (empty
+    /// until [`compute_metadata_uses`] has run)
+    pub uses_metadata: HashMap<DefId, Vec<bool>>,
 }
 
 impl Summaries {
@@ -31,12 +41,21 @@ impl Summaries {
     pub fn retains(&self, f: DefId, i: usize) -> Option<bool> {
         self.retains.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
     }
+
+    /// Whether `f` may use the metadata of the root its link parameter `i` points into; `None` for unknown callees.
+    pub fn uses_metadata(&self, f: DefId, i: usize) -> Option<bool> {
+        self.uses_metadata.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
+    }
 }
 
-/// The summaries of all functions with a body (least fixpoint, see the module documentation).
+/// The summaries of all functions with a body (least fixpoint, see the module documentation), except
+/// `uses_metadata` ([`compute_metadata_uses`]).
 pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
     let defs = sorted_defs(bodies);
-    let mut sums = Summaries { retains: no_params(bodies) };
+    let mut sums = Summaries {
+        retains: no_params(bodies),
+        uses_metadata: HashMap::new(),
+    };
     loop {
         let mut changed = false;
         for d in &defs {
@@ -48,6 +67,25 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         }
         if !changed {
             return sums;
+        }
+    }
+}
+
+/// Computes the `uses_metadata` summaries (least fixpoint) from the runtime operations remaining in `bodies`.
+pub(crate) fn compute_metadata_uses(rel: &TypeRel, bodies: &HashMap<DefId, Body>, sums: &mut Summaries) {
+    let defs = sorted_defs(bodies);
+    sums.uses_metadata = no_params(bodies);
+    loop {
+        let mut changed = false;
+        for d in &defs {
+            let used = marked_params(rel, &bodies[d], sums, &|e| match e {
+                Event::Uses(t) => Some(t),
+                _ => None,
+            });
+            changed |= mark(sums.uses_metadata.get_mut(d).expect("summary"), used);
+        }
+        if !changed {
+            return;
         }
     }
 }

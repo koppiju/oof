@@ -4,13 +4,13 @@
 //! analysis computes, flow-sensitively, the set of targets of the links each holder may contain: `Local(x)` (a link
 //! into the storage of local `x` of this function), `Param(i)` (derived from link parameter `i`) or `Other`
 //! (anything else: links loaded from heap objects, struct fields, call results). On the way it reports [`Event`]s:
-//! escapes of links.
+//! escapes of links, inspections of headers by lifetime checks, and other uses of headers.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Local, Operand, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
@@ -45,16 +45,50 @@ pub(crate) enum Escape {
 #[derive(Debug, Clone)]
 pub(crate) enum Event {
     Escape(BTreeSet<Tgt>, Escape),
+    /// a lifetime check (of a destruction, or before a move) reads the header of local `root`; `holders` may still
+    /// contain links into it
+    Inspect {
+        root: Local,
+        holders: Vec<Local>,
+    },
+    /// another runtime operation reads or writes the header of the root of one of these targets: in this body, or in
+    /// a callee the link is passed to (by its `uses_metadata` summary)
+    Uses(BTreeSet<Tgt>),
 }
 
 /// The link-flow analysis of one body.
 pub(crate) struct LinkFlow<'r> {
     pub rel: &'r TypeRel<'r>,
     pub body: &'r Body,
-    /// the effects of callees on their link parameters (`retains`)
+    /// the effects of callees on their link parameters (`retains`, `uses_metadata`)
     pub summaries: &'r Summaries,
 }
 
+
+/// Places named by a runtime operation (whose roots' metadata it may read or write).
+pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
+    match op {
+        RtOpKind::Retain { link } | RtOpKind::Release { link } => vec![link],
+        RtOpKind::CheckUnlinked { place }
+        | RtOpKind::EnterView { place, .. }
+        | RtOpKind::ExitView { place, .. }
+        | RtOpKind::CheckAccess { place, .. }
+        | RtOpKind::SetAvailable { place, .. }
+        | RtOpKind::CheckAvailable { place } => vec![place],
+        RtOpKind::CheckBufferUnlinked { buffer } | RtOpKind::CheckEmpty { buffer } => vec![buffer],
+        RtOpKind::SetParent { owner, parent_place } => {
+            let mut v = vec![owner];
+            v.extend(parent_place.iter());
+            v
+        }
+        RtOpKind::CheckNotAncestor { owner, destination } => vec![owner, destination],
+        RtOpKind::AcquireLocks { targets } => targets.iter().map(|(p, _)| p).collect(),
+        // the receiver check of a destructor reads the mask passed to it, not the metadata of a root
+        RtOpKind::CheckBounds { .. } | RtOpKind::CheckReceiverAvailable { .. } | RtOpKind::CheckNoLocksHeld { .. } => {
+            vec![]
+        }
+    }
+}
 
 impl<'r> LinkFlow<'r> {
     /// Whether the local is a holder.
@@ -171,10 +205,21 @@ impl<'r> LinkFlow<'r> {
                 }
                 self.assign_to(s, dest, tg, ev);
             }
-            StatementKind::DestroyGroup { places, .. } => {
+            StatementKind::DestroyGroup { places, check, .. } => {
                 for p in places {
                     if let Some(h) = p.whole_local() {
                         s.remove(&h);
+                    }
+                }
+                if check.is_some() {
+                    for p in places {
+                        if let Some(root) = self.local_root(p) {
+                            ev(Event::Inspect { root, holders: self.holders_of(s, root) });
+                        } else {
+                            // the check reads the header of the root the place lies in (through a link, possibly
+                            // into a local of this function or of a caller)
+                            ev(Event::Uses(self.link_root(s, p)));
+                        }
                     }
                 }
             }
@@ -182,17 +227,34 @@ impl<'r> LinkFlow<'r> {
                 if let Some(h) = p.whole_local() {
                     s.remove(&h);
                 }
+                if let Some(x) = self.local_root(p) {
+                    // a remaining unelaborated drop is treated as a use of the header
+                    ev(Event::Uses([Tgt::Local(x)].into()));
+                }
             }
+            StatementKind::Rt(op) => match &op.kind {
+                RtOpKind::Retain { .. } | RtOpKind::Release { .. } => {}
+                // a lifetime check on the frame storage of a local (before a move out of it), like a checked
+                // destruction of the local
+                RtOpKind::CheckUnlinked { place } if self.local_root(place).is_some() => {
+                    let root = place.local;
+                    ev(Event::Inspect { root, holders: self.holders_of(s, root) });
+                }
+                k => {
+                    for p in rt_places(k) {
+                        ev(Event::Uses(self.link_root(s, p)));
+                    }
+                }
+            },
             // a dead holder holds nothing: its value was destroyed or moved out before (or, for the result of a failed
             // call, it never held one)
             StatementKind::StorageDead(l) => {
                 s.remove(l);
             }
-            StatementKind::Rt(_)
-            | StatementKind::ReleaseLocks { .. }
-            | StatementKind::StorageLive(_)
-            | StatementKind::SetNone(_)
-            | StatementKind::Nop => {}
+            StatementKind::ReleaseLocks { targets } => {
+                ev(Event::Uses(targets.iter().flat_map(|(p, _)| self.link_root(s, p)).collect()));
+            }
+            StatementKind::StorageLive(_) | StatementKind::SetNone(_) | StatementKind::Nop => {}
         }
     }
 
@@ -201,12 +263,25 @@ impl<'r> LinkFlow<'r> {
         (p.global.is_none() && self.rel.first_crossing(&self.body.locals, p).1 == Crossing::None).then_some(p.local)
     }
 
+    fn holders_of(&self, s: &Pts, root: Local) -> Vec<Local> {
+        s.iter().filter(|(_, t)| t.contains(&Tgt::Local(root))).map(|(h, _)| *h).collect()
+    }
+
     /// Transfer function of a terminator (calls); reports its events to `ev`.
     pub fn terminator(&self, s: &mut Pts, t: &TerminatorKind, ev: &mut dyn FnMut(Event)) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
         let targets: Vec<Option<BTreeSet<Tgt>>> = args.iter().map(|a| self.operand_targets(s, a)).collect();
         for (i, t) in targets.iter().enumerate() {
             let Some(t) = t.as_ref().filter(|t| !t.is_empty()) else { continue };
+            let uses = match callee {
+                Callee::Fn(def) => self.summaries.uses_metadata(*def, i) != Some(false),
+                // views and isolation checks of the context read the headers of the roots passed by link
+                Callee::Spawn(_) => true,
+                _ => false,
+            };
+            if uses {
+                ev(Event::Uses(t.clone()));
+            }
             let escape = match callee {
                 Callee::Fn(def) => match self.summaries.retains(*def, i) {
                     Some(false) => None,

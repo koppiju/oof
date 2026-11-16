@@ -5,6 +5,7 @@ mod bounds;
 mod emptiness;
 mod full_mode;
 mod function_summaries;
+mod lifetime;
 mod ownership;
 
 use std::collections::HashMap;
@@ -14,7 +15,7 @@ use super::types::TypeRel;
 use crate::datastructures::instrumentation::{HbcMode, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::RtKind;
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::passes::mir_build::{self, TyCx};
+use crate::passes::mir_build::{self, MirOutput, TyCx};
 use crate::passes::resolver::{Program, load_source};
 use crate::passes::type_checker::check_program;
 use crate::utils::diag::Diags;
@@ -22,6 +23,7 @@ use crate::utils::diag::Diags;
 /// The results of [`run`].
 struct Out {
     program: Program,
+    mir: MirOutput,
     hbc: super::HbcOutput,
 }
 
@@ -37,7 +39,7 @@ fn run(src: &str) -> Out {
     let mut mir = mir_build::build(&program, &typed);
     assert!(mir.diags.is_empty(), "MIR errors: {:#?}", mir.diags);
     let hbc = super::run(&program, &typed, &mut mir, HbcMode::Optimized);
-    Out { program, hbc }
+    Out { program, mir, hbc }
 }
 
 impl Out {

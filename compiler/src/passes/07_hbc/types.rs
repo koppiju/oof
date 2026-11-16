@@ -32,6 +32,11 @@ impl TySet {
         !self.all && self.set.is_empty()
     }
 
+    pub fn extend(&mut self, o: &TySet) {
+        self.all |= o.all;
+        self.set.extend(o.set.iter().copied());
+    }
+
     pub fn intersects(&self, o: &TySet) -> bool {
         if self.is_empty() || o.is_empty() {
             return false;
@@ -217,6 +222,17 @@ impl<'a> TypeRel<'a> {
         out
     }
 
+    /// Root types of all heap objects (and element buffers) owned, transitively, by a value of type `t`.
+    pub fn heap_roots_of_value(&self, t: TyId) -> TySet {
+        let mut out = TySet::default();
+        let c = self.owned_children(t);
+        out.all |= c.all;
+        for x in c.set {
+            out.extend(&self.owns_star(x));
+        }
+        out
+    }
+
     /// The *last* crossing of a place: it determines the storage root the place lies in.
     pub fn last_crossing(&self, locals: &[LocalDecl], place: &Place) -> Crossing {
         let mut cross = Crossing::None;
@@ -324,5 +340,14 @@ impl<'a> TypeRel<'a> {
 
     pub fn is_int(&self, t: TyId) -> bool {
         matches!(self.kind(t), TyKind::Int(_))
+    }
+
+    /// Human-readable name of a root type for reports.
+    pub fn name(&self, t: TyId) -> String {
+        match self.kind(t) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.tcx.program.def(*def).name.clone(),
+            TyKind::Buffer(e) => format!("[{}]", self.name(*e)),
+            _ => crate::passes::mir_build::pretty::ty_name(self.tcx.typed, t),
+        }
     }
 }

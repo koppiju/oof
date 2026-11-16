@@ -1,0 +1,82 @@
+//! Lifetime checks (`L`): links into locals, linkable heap types.
+
+use super::*;
+
+#[test]
+fn local_link_is_uncounted() {
+    let o = run("use std.io\nu8 main() { x := 5\n &i32 r = &x\n io::println(\"%\", *r)\n 0 }");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+    let body = &o.mir.bodies[&o.def("main")];
+    assert_eq!(body.uncounted_roots.len(), 1);
+}
+
+#[test]
+fn local_link_passed_to_reader_is_uncounted() {
+    let o = run("struct P(i32 x)\ni32 get(&P p) { p.x }\nu8 main() { p := P(1)\n &P r = &p\n y := get(r)\n 0 }");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn local_link_stored_in_heap_is_counted() {
+    let o = run("struct P(i32 x)\nstruct H(&P p)\nu0 keep(&P p) { h := new H(p) }\n\
+         u8 main() { p := P(1)\n keep(&p)\n 0 }");
+    assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
+}
+
+/// The frame storage of a partially moved local is checked at the end of its scope (`storage(_)` member): with a
+/// link stored in a heap object the check stays, with a local link released by the same group it is proven.
+#[test]
+fn partially_moved_local_keeps_its_storage_check() {
+    let o = run("struct N(i32 v)\nclass S(i32 a, *N b)\nstruct H(?&i32 r)\n\
+         u0 keep(&mut H h) { s := S(1, new N(2))\n h.r = some(&s.a)\n x := s.b }\n\
+         u8 main() { mut h := new H(none)\n keep(h)\n 0 }");
+    assert!(o.reasons("keep", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
+}
+
+#[test]
+fn link_outliving_its_target_in_a_loop_is_counted() {
+    let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 { x := i\n r = some(&x) }\n 0 }");
+    let reasons = o.reasons("main", RtKind::LifetimeCheck);
+    assert!(reasons.contains(&ReasonKind::Loop), "{reasons:?}");
+}
+
+#[test]
+fn stored_links_keep_heap_checks() {
+    let o = run("class N(i32 v, ?*N next, ?&N prev)\n\
+         u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n 0 }");
+    assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
+}
+
+#[test]
+fn links_returned_by_fallible_calls_are_tracked() {
+    // the result of a fallible call is a holder: moving its value out on success, and failing, end its links
+    let o = run("errset E { NO }\n&i32 pick(&i32 a, bool ok) !E {\n if !ok { oof::NO }\n a\n}\n\
+         u8 main() {\n x := 5\n &i32 r = pick(&x, true) catch { return 1 }\n &i32 s = pick(&x, false)!!\n 0\n}");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn lifetime_check_on_an_error_path_is_kept() {
+    // throwing destroys `n` while the caller's holder links to it: the check of that exit stays
+    let o = run("errset E { FAIL }\nstruct Node(i32 v)\nstruct Holder(?&Node link)\n\
+         u0 attach(&mut Holder h, bool fail) !E {\n n := new Node(7)\n h.link = some(&*n)\n if fail { oof::FAIL }\n h.link = none\n}\n\
+         u8 main() { 0 }");
+    let v = o.verdicts("attach", RtKind::LifetimeCheck);
+    assert_eq!(v.len(), 2, "one check on the normal exit, one on the error path: {v:?}");
+    assert!(v.iter().all(|v| *v != Verdict::Proven), "{v:?}");
+}
+
+/// Regression (fuzzer finding 006): the callee registers a held view on the root its link parameter points into,
+/// so the caller's local behind the link keeps its header, although the caller performs no operation on it.
+#[test]
+fn local_linked_to_a_callee_using_its_metadata_keeps_its_header() {
+    let o = run("use std.io\nstruct I(i32 v)\nstruct O(i32 id, I inner)\n\
+         u0 touch(&mut I p) { lock *p as mut v { io::println(\"%\", p.v) } }\n\
+         struct Q(i32 v)\ni32 read(&Q q) { q.v }\n\
+         u8 main() { mut o := O(1, I(2))\n touch(&mut o.inner)\n q := Q(3)\n k := read(&q)\n 0 }");
+    let main = &o.mir.bodies[&o.def("main")];
+    let named = |l: &crate::datastructures::ir::mir::Local| main.local(*l).name.clone();
+    let header_free: Vec<_> = main.uncounted_roots.iter().filter_map(named).collect();
+    assert_eq!(header_free.len(), 1, "only `q` is header-free: {header_free:?}");
+    assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::MetadataUse));
+}

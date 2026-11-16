@@ -4,7 +4,8 @@
 //! `mir_build`), and the mode: [`HbcMode::Full`] keeps every operation, [`HbcMode::Optimized`] runs the analyses.
 //!
 //! **Output:** [`HbcOutput`]: the classified instrumentation table ([`InstrTable`]) and the diagnostics of refuted
-//! checks; in optimized mode the bodies are changed in place: every proven operation is erased.
+//! checks; in optimized mode the bodies are changed in place: every proven operation is erased, and the decisions
+//! that change the code generator's output are recorded (`Body::uncounted_roots`).
 //!
 //! Every runtime operation is classified as
 //!
@@ -18,17 +19,20 @@
 //! | Module | Operations |
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
+//! | [`lifetime`] | `L`, `R` (links into locals) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
-//! | [`summaries`] | function summaries (`retains` link parameters) |
+//! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters) |
 //!
-//! **Phases** (see [`Hbc::optimize`]): the checks are classified and erased first; then the bookkeeping they alone
-//! observe (`o`) is erased (Observation 2 of the design notes: bookkeeping only serves checks).
+//! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
+//! bookkeeping they alone observe (`o`) is erased (Observation 2 of the design notes: bookkeeping only serves
+//! checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
+//! still read the metadata of a local).
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
 //! runtime failures do not depend on the precision of the analysis.
 //!
-//! **Files:** one module per analysis (table above), `lifetime/` (the link-flow analysis), plus `types.rs`
+//! **Files:** one module per analysis (table above, `lifetime/` has sub-modules per sub-analysis), plus `types.rs`
 //! (type-level relations: root types, containment, ownership reachability, crossings of places), `dataflow.rs`
 //! (the forward dataflow solver), `feasibility.rs` (blocks reachable only through failure edges of calls that cannot
 //! fail, where nothing is refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
@@ -54,6 +58,7 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 
+use self::lifetime::{LinkFlow, LocalLinks};
 use self::types::TypeRel;
 
 /// Result of hybrid borrow checking.
@@ -133,13 +138,13 @@ impl Hbc<'_, '_> {
     fn optimize(&mut self, mir: &mut MirOutput) {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
-        let summaries = summaries::compute(rel, &mir.bodies);
+        let mut summaries = summaries::compute(rel, &mir.bodies);
         // refutations only in blocks that some execution may reach (ids are stable across erasure)
         let failure_free = feasibility::failure_free(rel, &mir.bodies);
         let infeasible: HashSet<InstrId> =
             defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], &failure_free)).collect();
 
-        // 1. checks
+        // 1. checks other than lifetime and relocation
         for d in &defs {
             let body = &mir.bodies[d];
             self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
@@ -166,6 +171,22 @@ impl Hbc<'_, '_> {
 
         // 2. bookkeeping observed only by those checks
         self.parent_updates(mir);
+        self.erase(mir);
+
+        // 3. lifetime and relocation checks (the metadata uses of callees are those of the remaining operations)
+        summaries::compute_metadata_uses(rel, &mir.bodies, &mut summaries);
+        let names = |f: DefId| item_path(self.program, f);
+        let mut links: HashMap<DefId, LocalLinks> = HashMap::new();
+        for d in &defs {
+            let flow = LinkFlow { rel, body: &mir.bodies[d], summaries: &summaries };
+            links.insert(*d, lifetime::local_links(&flow, &names));
+        }
+        for d in &defs {
+            mir.bodies.get_mut(d).expect("body").uncounted_roots = links[d].header_free.clone();
+        }
+        for d in &defs {
+            self.lifetime_checks(&mir.bodies[d], &links[d]);
+        }
         self.erase(mir);
     }
 }
