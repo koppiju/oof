@@ -3,12 +3,14 @@
 //! **Input:** the fully instrumented MIR of all bodies and the table of all instrumentation sites (pass 6,
 //! `mir_build`), and the mode: [`HbcMode::Full`] keeps every operation, [`HbcMode::Optimized`] runs the analyses.
 //!
-//! **Output:** [`HbcOutput`]: the classified instrumentation table ([`InstrTable`]); in optimized mode the bodies
-//! are changed in place: every proven operation is erased.
+//! **Output:** [`HbcOutput`]: the classified instrumentation table ([`InstrTable`]) and the diagnostics of refuted
+//! checks; in optimized mode the bodies are changed in place: every proven operation is erased.
 //!
 //! Every runtime operation is classified as
 //!
 //! - **proven**: the check cannot fail, or the bookkeeping cannot be observed by any remaining check — erased;
+//! - **refuted**: the check fails whenever it is executed — a compile error; only checks whose failure is definite
+//!   are refuted;
 //! - **residual**: the operation stays, with the reasons that prevented a proof (book: `hbc/report.md`).
 //!
 //! The analyses (analysis notes `hbc-analysis.md`):
@@ -16,6 +18,7 @@
 //! | Module | Operations |
 //! |---|---|
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
+//! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): the checks are classified and the proven ones erased; bookkeeping, which only
 //! serves checks (Observation 2 of the design notes), stays.
@@ -24,11 +27,15 @@
 //! runtime failures do not depend on the precision of the analysis.
 //!
 //! **Files:** one module per analysis (table above), plus `types.rs` (type-level queries: kinds of types, types of
-//! places), `dataflow.rs` (the forward dataflow solver), `erase.rs` (removal of erased operations) and `tests.rs`.
+//! places), `dataflow.rs` (the forward dataflow solver), `feasibility.rs` (blocks reachable only through failure
+//! edges of calls that cannot fail, where nothing is refuted), `erase.rs` (removal of erased operations) and
+//! `tests.rs`.
 
 pub(crate) mod bounds;
 pub(crate) mod dataflow;
+pub(crate) mod emptiness;
 pub(crate) mod erase;
+pub(crate) mod feasibility;
 pub(crate) mod types;
 
 use std::collections::{HashMap, HashSet};
@@ -39,6 +46,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{MirOutput, TyCx};
 use crate::passes::resolver::Program;
+use crate::utils::diag::Diag;
 
 use self::types::TypeRel;
 
@@ -46,15 +54,18 @@ use self::types::TypeRel;
 #[derive(Debug, Default)]
 pub struct HbcOutput {
     pub table: InstrTable,
+    /// refuted checks (compile errors)
+    pub diags: Vec<Diag>,
 }
 
 /// Classifies every runtime operation of `mir` and, in optimized mode, erases the proven ones from the bodies.
 pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, mode: HbcMode) -> HbcOutput {
     let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
+    let mut diags = Vec::new();
     if mode == HbcMode::Optimized {
         let tcx = TyCx { program, typed };
         let rel = TypeRel::new(&tcx);
-        let mut hbc = Hbc { rel: &rel, verdicts: &mut verdicts };
+        let mut hbc = Hbc { program, rel: &rel, verdicts: &mut verdicts, diags: &mut diags };
         hbc.optimize(mir);
     }
     let entries = mir
@@ -65,13 +76,15 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, mode: HbcMode)
             verdict: verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new())),
         })
         .collect();
-    HbcOutput { table: InstrTable { mode, entries } }
+    HbcOutput { table: InstrTable { mode, entries }, diags }
 }
 
 /// The state of the optimized mode.
 struct Hbc<'h, 'r> {
+    program: &'h Program,
     rel: &'r TypeRel<'r>,
     verdicts: &'h mut HashMap<InstrId, Verdict>,
+    diags: &'h mut Vec<Diag>,
 }
 
 /// The items of the bodies, sorted (the analyses visit bodies in a deterministic order).
@@ -99,10 +112,18 @@ impl Hbc<'_, '_> {
     fn optimize(&mut self, mir: &mut MirOutput) {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
+        // refutations only in blocks that some execution may reach (ids are stable across erasure)
+        let failure_free = feasibility::failure_free(rel, &mir.bodies);
+        let infeasible: HashSet<InstrId> =
+            defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], &failure_free)).collect();
+
         for d in &defs {
             let body = &mir.bodies[d];
             self.verdicts.extend(bounds::Bounds::new(rel, body).run());
         }
+        let (verdicts, diags) = emptiness::classify(rel, self.program, &mir.bodies, &infeasible);
+        self.verdicts.extend(verdicts);
+        self.diags.extend(diags);
         let receiver_checks = receiver_checks(&mir.bodies);
         for i in &mir.instrs {
             if i.id.kind == RtKind::InitCheck {
