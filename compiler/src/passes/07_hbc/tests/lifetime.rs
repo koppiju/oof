@@ -6,6 +6,7 @@ use super::*;
 fn local_link_is_uncounted() {
     let o = run("use std.io\nu8 main() { x := 5\n &i32 r = &x\n io::println(\"%\", *r)\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
+    assert!(o.all_proven("main", RtKind::LinkCount));
     let body = &o.mir.bodies[&o.def("main")];
     assert_eq!(body.uncounted_roots.len(), 1);
 }
@@ -14,6 +15,7 @@ fn local_link_is_uncounted() {
 fn local_link_passed_to_reader_is_uncounted() {
     let o = run("struct P(i32 x)\ni32 get(&P p) { p.x }\nu8 main() { p := P(1)\n &P r = &p\n y := get(r)\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
+    assert!(o.all_proven("main", RtKind::LinkCount));
 }
 
 #[test]
@@ -31,6 +33,7 @@ fn partially_moved_local_keeps_its_storage_check() {
          u0 keep(&mut H h) { s := S(1, new N(2))\n h.r = some(&s.a)\n x := s.b }\n\
          u8 main() { mut h := new H(none)\n keep(h)\n 0 }");
     assert!(o.reasons("keep", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
+    assert!(!o.all_proven("keep", RtKind::LinkCount));
 }
 
 /// The local link ends before the move out of `s` (whose check, like the storage check, reads the header of `s`):
@@ -68,6 +71,7 @@ fn links_returned_by_fallible_calls_are_tracked() {
     let o = run("errset E { NO }\n&i32 pick(&i32 a, bool ok) !E {\n if !ok { oof::NO }\n a\n}\n\
          u8 main() {\n x := 5\n &i32 r = pick(&x, true) catch { return 1 }\n &i32 s = pick(&x, false)!!\n 0\n}");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
+    assert!(o.all_proven("main", RtKind::LinkCount));
 }
 
 #[test]

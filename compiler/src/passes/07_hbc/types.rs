@@ -52,6 +52,14 @@ impl TySet {
             _ => TySet { all: false, set: self.set.intersection(&o.set).copied().collect() },
         }
     }
+
+    /// Whether every element of `self` is in `o`.
+    pub fn subset_of(&self, o: &TySet) -> bool {
+        if o.all {
+            return true;
+        }
+        !self.all && self.set.iter().all(|t| o.set.contains(t))
+    }
 }
 
 /// The first point at which a place leaves the storage of its base local (or global).

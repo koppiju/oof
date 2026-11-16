@@ -1,11 +1,12 @@
-//! Root types inspected by lifetime checks and possibly targeted by retains.
+//! Root types inspected by lifetime checks and possibly targeted by retains, and the erasure of link counts
+//! (`l`, book: `hbc/runtime-checks.md`, "Elimination").
 
 use std::collections::{BTreeSet, HashMap};
 
 use super::header_free::LocalLinks;
 use super::link_flow::Tgt;
 use super::linkable::link_target;
-use crate::datastructures::ir::mir::{Body, Local, Place, RtOpKind, StatementKind};
+use crate::datastructures::ir::mir::{Body, InstrId, Local, Place, RtOpKind, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::sorted_defs;
@@ -17,8 +18,8 @@ use crate::passes::hbc::types::{TySet, TypeRel};
 /// through the place's last crossing, or the type of its base local if `counted_local` says that the local carries
 /// a link count.
 ///
-/// This is the one definition of "the roots a destruction inspects": the verdicts of the checks and the reasons
-/// reported for them use it. (Example: destroying the fields of a partially moved owner parameter
+/// This is the one definition of "the roots a destruction inspects": the checks' own analysis ([`group_inspected`])
+/// and the reasons reported for them use it. (Example: destroying the fields of a partially moved owner parameter
 /// `p` checks the object `*p`, which a link parameter may alias.)
 pub(crate) fn destruction_roots(
     rel: &TypeRel,
@@ -47,9 +48,42 @@ pub(crate) fn destruction_roots(
     out
 }
 
+/// Root types whose link counts a destruction group's check reads.
+pub(crate) fn group_inspected(rel: &TypeRel, body: &Body, places: &[Place]) -> TySet {
+    destruction_roots(rel, body, places, true, &|l| !body.uncounted_roots.contains(&l))
+}
+
+/// Possible root types of the targets of a link (or slice, or optional of those) of type `ty`.
+pub(crate) fn link_target_roots(rel: &TypeRel, ty: Option<TyId>) -> TySet {
+    ty.and_then(|t| link_target(rel, t)).map(|u| rel.containers(u)).unwrap_or_else(TySet::all)
+}
+
+/// Possible root types of the link stored in a retained place.
+pub(crate) fn retain_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Option<&BTreeSet<Tgt>>) -> TySet {
+    let any = || link_target_roots(rel, rel.place_ty(&body.locals, link));
+    match targets {
+        Some(ts) => {
+            let mut out = TySet::default();
+            for t in ts {
+                match t {
+                    Tgt::Local(l) if body.uncounted_roots.contains(l) => {}
+                    Tgt::Local(l) => {
+                        out.set.insert(body.local(*l).ty);
+                    }
+                    Tgt::Param(_) | Tgt::Other => out.extend(&any()),
+                }
+            }
+            out
+        }
+        None => any(),
+    }
+}
+
 /// The retains (`l`) of the program.
 #[derive(Debug, Default)]
 pub(crate) struct Retains {
+    /// the retains, with the possible root types of the retained link ([`retain_roots`])
+    pub counted: Vec<(InstrId, TySet)>,
     /// the heap root types some counted retain may target ([`retain_heap_roots`])
     pub counted_heap: TySet,
 }
@@ -65,14 +99,16 @@ impl Retains {
                 let RtOpKind::Retain { link } = &op.kind else { continue };
                 let targets = links[&d].retains.get(&op.id).cloned().flatten();
                 out.counted_heap.extend(&retain_heap_roots(rel, body, link, targets.as_ref()));
+                out.counted.push((op.id, retain_roots(rel, body, link, targets.as_ref())));
             }
         }
         out
     }
 }
 
-/// Possible root types of the *heap* storage the link stored in a retained place may point into: links into locals
-/// of the body (`Tgt::Local`) are left out, and links of unknown origin count by [`TypeRel::heap_containers`].
+/// Possible root types of the *heap* storage the link stored in a retained place may point into: like
+/// [`retain_roots`], but links into locals of the body (`Tgt::Local`) are left out, and links of unknown origin
+/// count by [`TypeRel::heap_containers`].
 fn retain_heap_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Option<&BTreeSet<Tgt>>) -> TySet {
     let any = || {
         let ty = rel.place_ty(&body.locals, link);
@@ -82,6 +118,31 @@ fn retain_heap_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Option<&
         Some(ts) if ts.iter().all(|t| matches!(t, Tgt::Local(_))) => TySet::default(),
         _ => any(),
     }
+}
+
+/// Observation 2 for link counts. `inspected` are the root types whose counts remaining checks read; `retains`
+/// the possible root types of every retain. Returns the retains that can be erased.
+///
+/// *Soundness.* Let `C` be the set of root types that no remaining check inspects and that no remaining retain may
+/// target (computed as a fixpoint: a retain that is kept forces all its root types out of `C`). Objects of a type
+/// in `C` never have their count incremented; their count is only decremented by releases (which cannot fail)
+/// and never read. Erasing the retains whose root types all lie in `C` therefore changes no check outcome. Retains
+/// into roots without a header are no-ops anyway.
+pub(crate) fn erase_link_counts(inspected: &TySet, retains: &[(InstrId, TySet)]) -> Vec<InstrId> {
+    let mut not_c = inspected.clone();
+    loop {
+        let mut changed = false;
+        for (_, s) in retains {
+            if s.intersects(&not_c) && !s.subset_of(&not_c) {
+                not_c.extend(s);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    retains.iter().filter(|(_, s)| !s.intersects(&not_c)).map(|(id, _)| *id).collect()
 }
 
 /// The element buffer type `[E]` of a buffer place (or of a link to a buffer).

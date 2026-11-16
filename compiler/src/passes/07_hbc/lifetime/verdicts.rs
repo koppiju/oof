@@ -1,13 +1,17 @@
-//! Verdicts of lifetime checks (`L`) and relocation checks (`R`), from the results of the analyses of this module.
+//! Verdicts of lifetime checks (`L`), relocation checks (`R`) and link counts (`l`), from the results of the
+//! analyses of this module.
+
+use std::collections::HashSet;
 
 use super::header_free::LocalLinks;
-use super::link_counts::{buffer_roots, destruction_roots};
+use super::link_counts::{Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected};
 use super::linkable::heap_reasons;
 use crate::datastructures::instrumentation::{Reason, Verdict};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::passes::hbc::types::{Crossing, TySet};
-use crate::passes::hbc::Hbc;
+use crate::passes::hbc::{Hbc, sorted_defs};
+use crate::passes::mir_build::MirOutput;
 
 /// A lifetime or relocation check of a body.
 enum CheckSite<'b> {
@@ -76,6 +80,40 @@ impl Hbc<'_, '_> {
             reasons.dedup();
             let v = if reasons.is_empty() { Verdict::Proven } else { Verdict::Residual(reasons) };
             self.verdicts.insert(id, v);
+        }
+    }
+
+    /// `l`: retains are erased by Observation 2 (see [`erase_link_counts`]).
+    pub(in crate::passes::hbc) fn link_counts(&mut self, mir: &MirOutput, retains: &Retains) {
+        let rel = self.rel;
+        let mut inspected: Vec<(InstrId, TySet)> = Vec::new();
+        for d in sorted_defs(&mir.bodies) {
+            let body = &mir.bodies[&d];
+            for (id, site) in check_sites(body) {
+                let roots = match site {
+                    CheckSite::Lifetime(places) => group_inspected(rel, body, places),
+                    CheckSite::Relocation(buf) => buffer_roots(rel, body, buf),
+                };
+                inspected.push((id, roots));
+            }
+        }
+        let mut all = TySet::default();
+        for (_, s) in &inspected {
+            all.extend(s);
+        }
+        let erasable: HashSet<InstrId> = erase_link_counts(&all, &retains.counted).into_iter().collect();
+        for (id, s) in &retains.counted {
+            if erasable.contains(id) {
+                self.verdicts.insert(*id, Verdict::Proven);
+            } else {
+                let observer = inspected.iter().find(|(_, i)| i.intersects(s)).or(inspected.first()).map(|(c, _)| *c);
+                match observer {
+                    Some(c) => self.observed_by(*id, c),
+                    None => {
+                        self.verdicts.insert(*id, Verdict::Residual(Vec::new()));
+                    }
+                }
+            }
         }
     }
 }

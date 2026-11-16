@@ -1,4 +1,4 @@
-//! Lifetime checks (`L`) and relocation checks (`R`).
+//! Lifetime checks (`L`), relocation checks (`R`) and link counting (`l`).
 //!
 //! # Links into local variables (header-free roots)
 //!
@@ -58,7 +58,9 @@
 //!
 //! *No circularity.* The counted heap root types depend on the link creations and retains of the bodies and on the
 //! local-link analysis, not on the verdicts computed here, so they are fixed before the checks are classified and
-//! no fixpoint is needed.
+//! no fixpoint is needed. Erasing link counts afterwards (Observation 2) removes only retains whose root types no
+//! remaining check inspects; since a remaining check on `T` exists only because some retain may target `T`, that
+//! retain is inspected and stays, so recomputing the filter after the erasure would prove nothing more.
 //!
 //! *Handles of growable arrays.* The root type `[E]` names both a local holding a buffer handle and the element
 //! buffer. A link to a handle (`&mut [E]`, e.g. a buffer passed to a function that pushes onto it) points into
@@ -66,13 +68,19 @@
 //! (or if `[E]` is also the type of heap objects, an owner `*([E])`); otherwise its retains do not make the
 //! element buffer counted.
 //!
+//! # Link counting (`l`)
+//!
+//! Bookkeeping is erased where no remaining check can observe it (book: `hbc/runtime-checks.md`, "Elimination"),
+//! see [`link_counts::erase_link_counts`].
+//!
 //! # Files
 //!
 //! - `link_flow.rs`: the link-flow analysis (holders and the targets of their links),
 //! - `header_free.rs`: header-free locals,
 //! - `linkable.rs`: linkable root types and the reasons for checks on heap roots,
-//! - `link_counts.rs`: root types inspected by destructions and targeted by retains,
-//! - `verdicts.rs`: the verdicts of `L` and `R` from the results of the analyses.
+//! - `link_counts.rs`: root types inspected by checks and targeted by retains, counted retains, erasure of link
+//!   counts,
+//! - `verdicts.rs`: the verdicts of `L`, `R` and `l` from the results of the analyses.
 
 mod header_free;
 mod link_counts;

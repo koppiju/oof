@@ -19,7 +19,7 @@
 //! | Module | Operations |
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
-//! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types) |
+//! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types), `l` |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters) |
@@ -27,7 +27,8 @@
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`) is erased (Observation 2 of the design notes: bookkeeping only serves
 //! checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
-//! still read the metadata of a local).
+//! still read the metadata of a local), and finally link counts (`l`) are erased where no remaining
+//! lifetime or relocation check can observe them.
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
 //! runtime failures do not depend on the precision of the analysis.
@@ -191,6 +192,10 @@ impl Hbc<'_, '_> {
         for d in &defs {
             self.lifetime_checks(&mir.bodies[d], &links[d], &counted);
         }
+        self.erase(mir);
+
+        // 4. link counts
+        self.link_counts(mir, &retains);
         self.erase(mir);
     }
 }
