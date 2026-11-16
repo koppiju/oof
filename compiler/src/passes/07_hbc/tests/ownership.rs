@@ -1,0 +1,55 @@
+//! Ownership checks (`O`) and parent updates (`o`).
+
+use super::*;
+
+#[test]
+fn ownership_type_level() {
+    let o = run("struct Leaf(i32 x)\nclass Tree(?*Leaf leaf)\n\
+                 u0 put(&mut Tree t, *Leaf l) { t.leaf = some(l) }\nu8 main() { 0 }");
+    assert!(o.all_proven("put", RtKind::OwnershipCheck));
+}
+
+#[test]
+fn ownership_disjoint_local_roots() {
+    let o = run(&format!("{NODE}u0 join(*Node a, *Node b) {{ mut z := a\n z.next = some(b) }}\nu8 main() {{ 0 }}"));
+    assert!(o.all_proven("join", RtKind::OwnershipCheck));
+}
+
+#[test]
+fn ownership_through_parameter_link_stays() {
+    let o = run(&format!("{NODE}u0 link(&mut Node from, *Node to) {{ from.next = some(to) }}\nu8 main() {{ 0 }}"));
+    assert!(o.reasons("link", RtKind::OwnershipCheck).contains(&ReasonKind::Parameter));
+    // the parent updates observed by the remaining check stay
+    assert!(o.verdicts("link", RtKind::ParentUpdate).iter().any(|v| *v != Verdict::Proven));
+}
+
+#[test]
+fn parent_updates_erased_without_ownership_checks() {
+    let o = run(&format!("{NODE}u8 main() {{ mut a := new Node(1, none)\n a.next = some(new Node(2, none))\n 0 }}"));
+    assert!(o.all_proven("main", RtKind::OwnershipCheck));
+    assert!(o.all_proven("main", RtKind::ParentUpdate));
+}
+
+/// An owner installed through a link into an element of a growable array: the destination root is the element
+/// storage, which records the holder of the handle; an object that can own the holder needs a check.
+#[test]
+fn ownership_through_a_link_into_element_storage() {
+    let src = "class Elem(i32 v, ?*Holder child)\nclass Holder([Elem] items)\n";
+    let o = run(&format!("{src}u0 put(&mut Elem e, *Holder h) {{ e.child = some(h) }}\nu8 main() {{ 0 }}"));
+    assert!(o.reasons("put", RtKind::OwnershipCheck).contains(&ReasonKind::Parameter));
+    // moving a growable array handle into an element of the same type of array
+    let o = run("class E(?[E] sub)\nu0 put(&mut E e, [E] b) { e.sub = some(b) }\nu8 main() { 0 }");
+    assert!(!o.reasons("put", RtKind::OwnershipCheck).is_empty(), "the element storage is an owned root");
+}
+
+/// Owners in enum payloads have ownership parents like owners in fields: installing them into a heap object is
+/// checked unless the payload types of the enum cannot own the destination (type-level, over all variants).
+#[test]
+fn ownership_of_owners_in_enum_payloads() {
+    let src = "struct Leaf(i32 x)\nenum Kid { Leaf(*Leaf), Node(*Tree), Empty }\nenum Leaves { One(*Leaf), Two(*Leaf, *Leaf) }\n\
+               class Tree(Kid kid, Leaves leaves)\n";
+    let o = run(&format!("{src}u0 put(&mut Tree t, *Tree k) {{ t.kid = Kid::Node(k) }}\nu8 main() {{ 0 }}"));
+    assert!(!o.reasons("put", RtKind::OwnershipCheck).is_empty());
+    let o = run(&format!("{src}u0 put(&mut Tree t, *Leaf l) {{ t.leaves = Leaves::One(l) }}\nu8 main() {{ 0 }}"));
+    assert!(o.all_proven("put", RtKind::OwnershipCheck), "leaves cannot own a tree");
+}

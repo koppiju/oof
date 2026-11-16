@@ -1,20 +1,299 @@
-//! Type-level queries used by the analyses: the kinds of types and the types of places.
+//! Type-level relations used by the analyses: inline containment, ownership reachability and the possible
+//! storage roots of a place.
+//!
+//! A *root type* is the type of a storage root: the declared type of a local, the target type `T` of an owner
+//! `*T` (a heap object), or a growable-array type `[E]` standing for its element buffer. (A local holding a buffer
+//! handle and the buffer's element storage share the id `[E]`; conflating them only makes the analyses more
+//! conservative.)
 
-use crate::datastructures::ir::mir::{LocalDecl, Place};
+use std::collections::{BTreeSet, HashMap};
+
+use crate::datastructures::ir::mir::{LocalDecl, Place, Projection};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::mir_build::TyCx;
+use crate::passes::mir_build::{PTy, TyCx};
+
+/// A set of types, possibly "all types" (for generic code and raw pointers).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TySet {
+    pub all: bool,
+    pub set: BTreeSet<TyId>,
+}
+
+impl TySet {
+    pub fn all() -> TySet {
+        TySet { all: true, set: BTreeSet::new() }
+    }
+
+    pub fn one(t: TyId) -> TySet {
+        TySet { all: false, set: [t].into_iter().collect() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.all && self.set.is_empty()
+    }
+
+    pub fn intersects(&self, o: &TySet) -> bool {
+        if self.is_empty() || o.is_empty() {
+            return false;
+        }
+        self.all || o.all || self.set.iter().any(|t| o.set.contains(t))
+    }
+}
+
+/// The first point at which a place leaves the storage of its base local (or global).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Crossing {
+    /// the place stays inside its base (local root, or a global)
+    None,
+    /// through the owner `*T` (or `?*T`): the root is a heap object of type `T`
+    Owner(TyId),
+    /// into the element storage of the growable array of type `buf` (`[E]`)
+    Buffer(TyId),
+    /// through a link, slice or raw pointer to a value of type `target` (the element type for slices)
+    Link(TyId),
+    /// a dereference whose target type is not known (generic code)
+    Unknown,
+}
 
 pub(crate) struct TypeRel<'a> {
     pub tcx: &'a TyCx<'a>,
+    /// inline contents of every type (the type itself, its fields, elements, payloads; not through owners or links)
+    inline: Vec<BTreeSet<TyId>>,
+    /// whether the inline contents contain a generic parameter
+    generic: Vec<bool>,
+    containers: std::cell::RefCell<HashMap<TyId, TySet>>,
+    owns: std::cell::RefCell<HashMap<TyId, TySet>>,
 }
 
 impl<'a> TypeRel<'a> {
     pub fn new(tcx: &'a TyCx<'a>) -> TypeRel<'a> {
-        TypeRel { tcx }
+        let n = tcx.typed.types.len();
+        let mut inline = Vec::with_capacity(n);
+        let mut generic = Vec::with_capacity(n);
+        for i in 0..n {
+            let mut set = BTreeSet::new();
+            let mut g = false;
+            let mut stack = vec![TyId(i as u32)];
+            while let Some(t) = stack.pop() {
+                if !set.insert(t) {
+                    continue;
+                }
+                match tcx.kind(t) {
+                    TyKind::Struct { def, .. } => {
+                        if let Some(s) = tcx.typed.structs.get(def) {
+                            stack.extend(s.fields.iter().map(|f| f.ty));
+                        }
+                    }
+                    TyKind::Enum { def, .. } => {
+                        if let Some(e) = tcx.typed.enums.get(def) {
+                            stack.extend(e.variants.iter().flat_map(|v| v.fields.iter().copied()));
+                        }
+                    }
+                    TyKind::Array { elem, len } if *len > 0 => stack.push(*elem),
+                    TyKind::Optional(x) | TyKind::Smu(x) | TyKind::Fallible { value: x, .. } => stack.push(*x),
+                    TyKind::Param { .. } => g = true,
+                    _ => {}
+                }
+            }
+            inline.push(set);
+            generic.push(g);
+        }
+        TypeRel { tcx, inline, generic, containers: Default::default(), owns: Default::default() }
     }
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {
         self.tcx.kind(t)
+    }
+
+    /// Types stored inline in a storage root of type `r` (for `[E]`: also the elements).
+    fn contents(&self, r: TyId) -> (BTreeSet<TyId>, bool) {
+        let i = r.0 as usize;
+        if i >= self.inline.len() {
+            return (BTreeSet::new(), true);
+        }
+        let mut set = self.inline[i].clone();
+        let mut g = self.generic[i];
+        if let TyKind::Buffer(e) = self.kind(r) {
+            let j = e.0 as usize;
+            set.extend(self.inline[j].iter().copied());
+            g |= self.generic[j];
+        }
+        (set, g)
+    }
+
+    /// Whether a value of type `u` can be stored inline in a root of type `r`.
+    pub fn inline_in(&self, u: TyId, r: TyId) -> bool {
+        let (set, g) = self.contents(r);
+        g || set.contains(&u)
+    }
+
+    /// All root types a link to a value of type `u` may point into.
+    pub fn containers(&self, u: TyId) -> TySet {
+        if let Some(s) = self.containers.borrow().get(&u) {
+            return s.clone();
+        }
+        let s = if matches!(self.kind(u), TyKind::Param { .. }) {
+            TySet::all()
+        } else {
+            let mut s = TySet::default();
+            for r in 0..self.inline.len() {
+                let r = TyId(r as u32);
+                if self.inline_in(u, r) {
+                    s.set.insert(r);
+                }
+            }
+            s
+        };
+        self.containers.borrow_mut().insert(u, s.clone());
+        s
+    }
+
+    /// Root types directly owned by a value of type `t` (through owners and buffers stored inline in it).
+    pub fn owned_children(&self, t: TyId) -> TySet {
+        let (set, g) = self.contents(t);
+        let mut out = TySet { all: g, set: BTreeSet::new() };
+        for x in set {
+            match self.kind(x) {
+                TyKind::Owner(target) => {
+                    out.set.insert(*target);
+                }
+                TyKind::Buffer(_) => {
+                    out.set.insert(x);
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Root types of the objects directly owned by a value of type `t` in the sense of ownership parents: targets
+    /// of owners stored inline, or in the elements of growable arrays stored inline, and the element storage of
+    /// those arrays (which records the root holding its handle). These are the objects whose parent an `o` on the
+    /// value writes, and that an `O` on the value inspects.
+    pub fn parented_roots(&self, t: TyId) -> TySet {
+        let mut out = TySet::default();
+        let mut stack = vec![t];
+        let mut seen = BTreeSet::new();
+        while let Some(x) = stack.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            let (set, g) = self.contents(x);
+            out.all |= g;
+            for y in set {
+                match self.kind(y) {
+                    TyKind::Owner(target) => {
+                        out.set.insert(*target);
+                    }
+                    TyKind::Buffer(e) => {
+                        out.set.insert(y);
+                        stack.push(*e);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// Ownership reachability `T ≥ U`: the root types of all objects an object of root type `t` can own
+    /// transitively, including `t` itself.
+    pub fn owns_star(&self, t: TyId) -> TySet {
+        if let Some(s) = self.owns.borrow().get(&t) {
+            return s.clone();
+        }
+        let mut out = TySet::one(t);
+        let mut stack = vec![t];
+        while let Some(x) = stack.pop() {
+            let c = self.owned_children(x);
+            out.all |= c.all;
+            for y in c.set {
+                if out.set.insert(y) {
+                    stack.push(y);
+                }
+            }
+        }
+        self.owns.borrow_mut().insert(t, out.clone());
+        out
+    }
+
+    /// The *last* crossing of a place: it determines the storage root the place lies in.
+    pub fn last_crossing(&self, locals: &[LocalDecl], place: &Place) -> Crossing {
+        let mut cross = Crossing::None;
+        self.walk(locals, place, &mut |_, c| cross = c);
+        cross
+    }
+
+    /// The first crossing of a place and the number of projections before it.
+    pub fn first_crossing(&self, locals: &[LocalDecl], place: &Place) -> (usize, Crossing) {
+        let mut first = None;
+        self.walk(locals, place, &mut |k, c| {
+            if first.is_none() {
+                first = Some((k, c))
+            }
+        });
+        first.unwrap_or((place.projection.len(), Crossing::None))
+    }
+
+    /// Number of crossings of a place.
+    pub fn crossings(&self, locals: &[LocalDecl], place: &Place) -> Vec<(usize, Crossing)> {
+        let mut out = Vec::new();
+        self.walk(locals, place, &mut |k, c| out.push((k, c)));
+        out
+    }
+
+    /// Calls `f(k, crossing)` for every projection `k` of the place that leaves the current storage root.
+    fn walk(&self, locals: &[LocalDecl], place: &Place, f: &mut dyn FnMut(usize, Crossing)) {
+        let base = match place.global {
+            Some(g) => self.tcx.static_ty(g),
+            None => locals[place.local.0 as usize].ty,
+        };
+        let mut t = PTy::Ty(base);
+        for (k, p) in place.projection.iter().enumerate() {
+            if let PTy::Ty(ty) = t {
+                let ty = match (p, self.kind(ty)) {
+                    // a dereference of an optional is a dereference of its payload
+                    (Projection::Deref, TyKind::Optional(inner)) => *inner,
+                    _ => ty,
+                };
+                let c = match (p, self.kind(ty)) {
+                    (Projection::Payload, _) => None,
+                    (_, TyKind::Owner(target)) => Some(Crossing::Owner(*target)),
+                    (Projection::Deref | Projection::Index(_) | Projection::ConstIndex(_), TyKind::Buffer(_)) => {
+                        Some(Crossing::Buffer(ty))
+                    }
+                    (_, TyKind::Link { target, .. } | TyKind::Raw { target, .. }) => {
+                        if matches!(self.kind(*target), TyKind::Param { .. }) {
+                            Some(Crossing::Unknown)
+                        } else {
+                            Some(Crossing::Link(*target))
+                        }
+                    }
+                    (
+                        Projection::Deref | Projection::Index(_) | Projection::ConstIndex(_),
+                        TyKind::Slice { elem, .. },
+                    ) => Some(Crossing::Link(*elem)),
+                    (Projection::Deref, TyKind::Param { .. }) => Some(Crossing::Unknown),
+                    _ => None,
+                };
+                if let Some(c) = c {
+                    f(k, c);
+                }
+            }
+            t = self.tcx.project_ty(t, p);
+        }
+    }
+
+    /// Root types the storage root of `place` may have, ignoring the base local (`None` if the place does not
+    /// leave its base).
+    pub fn crossing_roots(&self, c: &Crossing) -> Option<TySet> {
+        match c {
+            Crossing::None => None,
+            Crossing::Owner(t) => Some(TySet::one(*t)),
+            Crossing::Buffer(b) => Some(TySet::one(*b)),
+            Crossing::Link(u) => Some(self.containers(*u)),
+            Crossing::Unknown => Some(TySet::all()),
+        }
     }
 
     /// Type of a place, if sized.

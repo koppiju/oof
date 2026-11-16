@@ -4,6 +4,7 @@
 mod bounds;
 mod emptiness;
 mod full_mode;
+mod ownership;
 
 use crate::datastructures::instrumentation::{HbcMode, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::RtKind;
@@ -71,3 +72,6 @@ impl Out {
             .collect()
     }
 }
+
+/// A list node type used by several tests.
+const NODE: &str = "class Node(i32 v, ?*Node next)\n";

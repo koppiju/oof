@@ -17,25 +17,27 @@
 //!
 //! | Module | Operations |
 //! |---|---|
+//! | [`ownership`] | `O` (type-level reachability, disjoint local roots), `o` |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
 //!
-//! **Phases** (see [`Hbc::optimize`]): the checks are classified and the proven ones erased; bookkeeping, which only
-//! serves checks (Observation 2 of the design notes), stays.
+//! **Phases** (see [`Hbc::optimize`]): the checks are classified and erased first; then the bookkeeping they alone
+//! observe (`o`) is erased (Observation 2 of the design notes: bookkeeping only serves checks).
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
 //! runtime failures do not depend on the precision of the analysis.
 //!
-//! **Files:** one module per analysis (table above), plus `types.rs` (type-level queries: kinds of types, types of
-//! places), `dataflow.rs` (the forward dataflow solver), `feasibility.rs` (blocks reachable only through failure
-//! edges of calls that cannot fail, where nothing is refuted), `erase.rs` (removal of erased operations) and
-//! `tests.rs`.
+//! **Files:** one module per analysis (table above), plus `types.rs` (type-level relations: root types,
+//! containment, ownership reachability, crossings of places), `dataflow.rs` (the forward dataflow solver),
+//! `feasibility.rs` (blocks reachable only through failure edges of calls that cannot fail, where nothing is
+//! refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
 
 pub(crate) mod bounds;
 pub(crate) mod dataflow;
 pub(crate) mod emptiness;
 pub(crate) mod erase;
 pub(crate) mod feasibility;
+pub(crate) mod ownership;
 pub(crate) mod types;
 
 use std::collections::{HashMap, HashSet};
@@ -44,9 +46,10 @@ use crate::datastructures::instrumentation::{Classified, HbcMode, InstrTable, Re
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind, RtOpKind, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
-use crate::passes::mir_build::{MirOutput, TyCx};
+use crate::passes::mir_build::{MirOutput, TyCx, pretty};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::items::item_path;
 
 use self::types::TypeRel;
 
@@ -108,7 +111,22 @@ impl Hbc<'_, '_> {
         }
     }
 
-    /// Classifies all operations and erases the proven ones (see the module documentation).
+    /// `L3 in `f``: an instrumentation id with its item, for reasons.
+    fn code(&self, id: InstrId) -> String {
+        format!("{} in `{}`", pretty::instr_id(&id), item_path(self.program, id.item))
+    }
+
+    /// Marks a kept bookkeeping operation as residual, naming a check that may observe it.
+    fn observed_by(&mut self, id: InstrId, observer: InstrId) {
+        let kind = match self.verdicts.get(&observer) {
+            Some(Verdict::Residual(r)) if !r.is_empty() => r[0].kind,
+            _ => ReasonKind::PathJoin,
+        };
+        let detail = format!("observed by {}", self.code(observer));
+        self.verdicts.insert(id, Verdict::Residual(vec![Reason::new(kind, detail)]));
+    }
+
+    /// Classifies all operations and erases the proven ones, phase by phase (see the module documentation).
     fn optimize(&mut self, mir: &mut MirOutput) {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
@@ -117,8 +135,10 @@ impl Hbc<'_, '_> {
         let infeasible: HashSet<InstrId> =
             defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], &failure_free)).collect();
 
+        // 1. checks
         for d in &defs {
             let body = &mir.bodies[d];
+            self.verdicts.extend(ownership::Ownership::new(rel, body).run());
             self.verdicts.extend(bounds::Bounds::new(rel, body).run());
         }
         let (verdicts, diags) = emptiness::classify(rel, self.program, &mir.bodies, &infeasible);
@@ -138,6 +158,10 @@ impl Hbc<'_, '_> {
                 self.verdicts.insert(i.id, Verdict::Residual(vec![r]));
             }
         }
+        self.erase(mir);
+
+        // 2. bookkeeping observed only by those checks
+        self.parent_updates(mir);
         self.erase(mir);
     }
 }
