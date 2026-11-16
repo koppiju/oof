@@ -1,4 +1,4 @@
-//! Lifetime checks (`L`): links into locals, linkable heap types.
+//! Lifetime checks (`L`): links into locals, linkable heap types, refutation.
 
 use super::*;
 
@@ -66,6 +66,20 @@ fn stored_links_keep_heap_checks() {
 }
 
 #[test]
+fn definite_violation_is_refuted() {
+    let o = run("struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p!!\n p = none\n 0 }");
+    assert_eq!(o.hbc.diags.len(), 1);
+    assert!(o.hbc.diags[0].msg.contains("always fails"), "{}", o.hbc.diags[0].msg);
+}
+
+#[test]
+fn conditional_violation_is_not_refuted() {
+    let o = run("struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n mut ?&P r = none\n \
+         if true { r = some(&*p!!) }\n p = none\n 0 }");
+    assert!(o.hbc.diags.is_empty());
+}
+
+#[test]
 fn links_returned_by_fallible_calls_are_tracked() {
     // the result of a fallible call is a holder: moving its value out on success, and failing, end its links
     let o = run("errset E { NO }\n&i32 pick(&i32 a, bool ok) !E {\n if !ok { oof::NO }\n a\n}\n\
@@ -98,4 +112,25 @@ fn local_linked_to_a_callee_using_its_metadata_keeps_its_header() {
     let header_free: Vec<_> = main.uncounted_roots.iter().filter_map(named).collect();
     assert_eq!(header_free.len(), 1, "only `q` is header-free: {header_free:?}");
     assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::MetadataUse));
+}
+
+/// Regression (fuzzer findings 005, 011, 014): a growable array without element storage carries no count, so links
+/// that may point into an empty array do not make its destruction fail definitely.
+#[test]
+fn links_into_possibly_empty_buffers_are_not_refuted() {
+    let o = run("u8 main() { mut a := new [i32]\n []i32 s = &a\n discard a\n\
+         mut b := new [i32]\n []mut i32 t = b[0..0]\n b = new [i32]\n 0 }");
+    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+}
+
+#[test]
+fn links_proving_buffer_storage_are_refuted() {
+    // the element link and the slice with a positive constant bound prove that the storage exists
+    for link in ["&i32 r = &b[0]", "[]i32 r = b[0..1]"] {
+        let o = run(&format!("u8 main() {{ mut b := new [i32]\n b.push(1)\n {link}\n discard b\n 0 }}"));
+        assert_eq!(o.hbc.diags.len(), 1, "{link}");
+        let d = &o.hbc.diags[0];
+        assert!(d.msg.contains("destroying the value moved out of `b`"), "the variable is named: {}", d.msg);
+        assert!(d.notes.iter().any(|n| n.contains("before `b` is destroyed")), "{:?}", d.notes);
+    }
 }

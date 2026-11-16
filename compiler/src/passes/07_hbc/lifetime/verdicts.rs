@@ -6,12 +6,17 @@ use std::collections::HashSet;
 use super::header_free::LocalLinks;
 use super::link_counts::{Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected};
 use super::linkable::heap_reasons;
-use crate::datastructures::instrumentation::{Reason, Verdict};
+use super::refutation::Refutation;
+use crate::datastructures::instrumentation::{InstrInfo, Reason, Verdict, category};
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, InstrId, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{
+    Body, Callee, InstrId, Local, Operand, Place, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+};
 use crate::passes::hbc::types::{Crossing, TySet};
 use crate::passes::hbc::{Hbc, sorted_defs};
-use crate::passes::mir_build::MirOutput;
+use crate::passes::mir_build::{MirOutput, pretty};
+use crate::utils::diag::Diag;
+use crate::utils::items::def_module;
 
 /// A lifetime or relocation check of a body.
 enum CheckSite<'b> {
@@ -83,6 +88,44 @@ impl Hbc<'_, '_> {
         }
     }
 
+    /// Reports a check that always fails (a compile error) and records it as refuted.
+    pub(in crate::passes::hbc) fn refute(&mut self, body: &Body, instrs: &[InstrInfo], r: Refutation) {
+        let Some(info) = instrs.iter().find(|i| i.id == r.check) else { return };
+        let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
+        let mut what =
+            info.description.split_once(": ").map(|(_, w)| w.to_string()).unwrap_or_else(|| info.description.clone());
+        // a temporary holding a value moved out of a variable (`discard x`) is named by that variable
+        let source = moved_from_variable(body, r.target);
+        if let Some(x) = source.filter(|x| *x != r.target) {
+            what = what.replace(&format!("`{}`", desc(r.target)), &format!("the value moved out of `{}`", desc(x)));
+        }
+        let msg = format!(
+            "{} check {} always fails: {what}, but `{}` still links into it",
+            category(r.check.kind),
+            pretty::instr_id(&r.check),
+            desc(r.holder)
+        );
+        let module = def_module(self.program, body.owner);
+        let holder = match body.local(r.holder).name {
+            Some(_) => format!("the link stored in `{}`", desc(r.holder)),
+            None => "the link".to_string(),
+        };
+        let note = match (r.check.kind, source) {
+            (RtKind::RelocationCheck, _) => {
+                format!("{holder} must end before the growable array may grow; use an index instead of a link")
+            }
+            (_, Some(x)) => format!("{holder} must end before `{}` is destroyed", desc(x)),
+            (_, None) => format!("{holder} must end before the linked object is destroyed"),
+        };
+        let mut d = Diag::error(module, info.origin.span, msg.clone()).note(note);
+        let decl = body.local(r.holder);
+        if decl.name.is_some() {
+            d = d.label(module, decl.span, format!("`{}` is declared here", desc(r.holder)));
+        }
+        self.diags.push(d);
+        self.verdicts.insert(r.check, Verdict::Refuted(msg));
+    }
+
     /// `l`: retains are erased by Observation 2 (see [`erase_link_counts`]).
     pub(in crate::passes::hbc) fn link_counts(&mut self, mir: &MirOutput, retains: &Retains) {
         let rel = self.rel;
@@ -116,4 +159,25 @@ impl Hbc<'_, '_> {
             }
         }
     }
+}
+
+/// The user variable whose value local `l` holds: `l` itself if it is named, or, for a temporary assigned exactly
+/// once by moving a whole local out (`discard x`, an overwrite of `x`), the variable that local's value came from.
+fn moved_from_variable(body: &Body, l: Local) -> Option<Local> {
+    let mut cur = l;
+    // every step goes to a different local, so the chain is at most as long as the number of locals
+    for _ in 0..body.locals.len() {
+        if body.local(cur).name.is_some() {
+            return Some(cur);
+        }
+        let mut sources = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+            StatementKind::Assign(dest, rv) if dest.whole_local() == Some(cur) => Some(rv),
+            _ => None,
+        });
+        match (sources.next(), sources.next()) {
+            (Some(Rvalue::Use(Operand::Move(q))), None) => cur = q.whole_local()?,
+            _ => return None,
+        }
+    }
+    None
 }

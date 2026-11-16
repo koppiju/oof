@@ -68,6 +68,13 @@
 //! (or if `[E]` is also the type of heap objects, an owner `*([E])`); otherwise its retains do not make the
 //! element buffer counted.
 //!
+//! # Refutation
+//!
+//! [`MustLinks`] is a *must* analysis: holder `h` definitely contains a counted link to `LocalRoot(x)`, to the heap
+//! object currently owned by the local owner `x` (`Owned(x)`), or into the element buffer of the local buffer `x`
+//! (`BufData(x)`). A lifetime / relocation check that inspects such a target while the fact holds fails whenever it
+//! is executed; it is reported as a compile error in optimized mode ([`refutation`]).
+//!
 //! # Link counting (`l`)
 //!
 //! Bookkeeping is erased where no remaining check can observe it (book: `hbc/runtime-checks.md`, "Elimination"),
@@ -78,6 +85,7 @@
 //! - `link_flow.rs`: the link-flow analysis (holders and the targets of their links),
 //! - `header_free.rs`: header-free locals,
 //! - `linkable.rs`: linkable root types and the reasons for checks on heap roots,
+//! - `refutation.rs`: the must analysis finding checks that always fail,
 //! - `link_counts.rs`: root types inspected by checks and targeted by retains, counted retains, erasure of link
 //!   counts,
 //! - `verdicts.rs`: the verdicts of `L`, `R` and `l` from the results of the analyses.
@@ -86,9 +94,11 @@ mod header_free;
 mod link_counts;
 mod link_flow;
 mod linkable;
+mod refutation;
 mod verdicts;
 
 pub(crate) use self::header_free::{LocalLinks, local_links};
 pub(crate) use self::link_counts::Retains;
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Tgt};
 pub(crate) use self::linkable::linkable_roots;
+pub(crate) use self::refutation::MustLinks;

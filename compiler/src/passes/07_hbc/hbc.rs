@@ -10,8 +10,8 @@
 //! Every runtime operation is classified as
 //!
 //! - **proven**: the check cannot fail, or the bookkeeping cannot be observed by any remaining check — erased;
-//! - **refuted**: the check fails whenever it is executed — a compile error; only checks whose failure is definite
-//!   are refuted;
+//! - **refuted**: the check fails whenever it is executed — a compile error (book: `hbc/lifetime.md`, "A program
+//!   that definitely violates the rule is rejected"); only checks whose failure is definite are refuted;
 //! - **residual**: the operation stays, with the reasons that prevented a proof (book: `hbc/report.md`).
 //!
 //! The analyses (analysis notes `hbc-analysis.md`):
@@ -19,7 +19,7 @@
 //! | Module | Operations |
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
-//! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types), `l` |
+//! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types, refutation), `l` |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters) |
@@ -59,7 +59,7 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 
-use self::lifetime::{LinkFlow, LocalLinks, Retains};
+use self::lifetime::{LinkFlow, LocalLinks, MustLinks, Retains};
 use self::types::TypeRel;
 
 /// Result of hybrid borrow checking.
@@ -178,9 +178,13 @@ impl Hbc<'_, '_> {
         summaries::compute_metadata_uses(rel, &mir.bodies, &mut summaries);
         let names = |f: DefId| item_path(self.program, f);
         let mut links: HashMap<DefId, LocalLinks> = HashMap::new();
+        let mut refutations = Vec::new();
         for d in &defs {
-            let flow = LinkFlow { rel, body: &mir.bodies[d], summaries: &summaries };
+            let body = &mir.bodies[d];
+            let flow = LinkFlow { rel, body, summaries: &summaries };
             links.insert(*d, lifetime::local_links(&flow, &names));
+            let refuted = MustLinks::new(rel, body).refutations().into_iter();
+            refutations.extend(refuted.filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));
         }
         for d in &defs {
             mir.bodies.get_mut(d).expect("body").uncounted_roots = links[d].header_free.clone();
@@ -191,6 +195,9 @@ impl Hbc<'_, '_> {
         let counted = linkable.intersection(&retains.counted_heap);
         for d in &defs {
             self.lifetime_checks(&mir.bodies[d], &links[d], &counted);
+        }
+        for (d, r) in refutations {
+            self.refute(&mir.bodies[&d], &mir.instrs, r);
         }
         self.erase(mir);
 
