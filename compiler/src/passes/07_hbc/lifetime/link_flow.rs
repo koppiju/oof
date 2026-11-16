@@ -345,6 +345,27 @@ impl<'r> LinkFlow<'r> {
         self.terminator(s, &bb.terminator.kind, ev);
     }
 
+    /// The targets each holder may contain at some point of the body (the union of the converged states).
+    pub fn all_targets(&self) -> Pts {
+        let mut out = self.entry();
+        let mut add = |s: &Pts| {
+            for (h, t) in s {
+                out.entry(*h).or_default().extend(t.iter().copied());
+            }
+        };
+        for (b, s) in self.solve().into_iter().enumerate() {
+            let Some(mut s) = s else { continue };
+            let bb = &self.body.blocks[b];
+            for st in &bb.statements {
+                self.statement(&mut s, &st.kind, &mut |_| {});
+                add(&s);
+            }
+            self.terminator(&mut s, &bb.terminator.kind, &mut |_| {});
+            add(&s);
+        }
+        out
+    }
+
     /// The in-state of every block.
     fn solve(&self) -> Vec<Option<Pts>> {
         let join = |acc: &mut Pts, new: &Pts| {

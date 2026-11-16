@@ -244,6 +244,29 @@ impl<'a> TypeRel<'a> {
         out
     }
 
+    /// User destructors run when a value of type `t` is destroyed: those of the structs and enums stored in it inline
+    /// and in every object it owns (transitively).
+    pub fn destructors(&self, t: TyId) -> std::collections::BTreeSet<crate::datastructures::types::def::DefId> {
+        let mut roots = self.heap_roots_of_value(t);
+        roots.set.insert(t);
+        let typed = self.tcx.typed;
+        if roots.all || self.contents(t).1 {
+            // generic code may destroy values of any type
+            return typed.destructors().filter(|(_, d)| !d.explicit).map(|(_, d)| d.def).collect();
+        }
+        let mut out = BTreeSet::new();
+        for r in roots.set {
+            for x in self.contents(r).0 {
+                if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = self.kind(x)
+                    && let Some(d) = typed.implicit_destructor(*def)
+                {
+                    out.insert(d);
+                }
+            }
+        }
+        out
+    }
+
     /// Ownership reachability `T ≥ U`: the root types of all objects an object of root type `t` can own
     /// transitively, including `t` itself.
     pub fn owns_star(&self, t: TyId) -> TySet {

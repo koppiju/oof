@@ -43,24 +43,29 @@
 //!
 //! - the *linkable root types*: the root types into which some link creation of the program (`&place`, slices)
 //!   points, by the last crossing of the linked place ([`linkable`]), and
-//! - the heap root types some retain may target ([`Retains`]): by the link-flow targets of the retained holder
-//!   (links into locals of the function are left out) or else by the target type of the link
-//!   (`TypeRel::heap_containers`).
+//! - the heap root types some *counted* retain may target ([`Retains`]): every retain except those of the
+//!   uncounted holders (`uncounted`), by the link-flow targets of the retained holder (links into locals of the
+//!   function are left out) or else by the target type of the link (`TypeRel::heap_containers`).
 //!
 //! *Soundness.* Link counts are only incremented by retains (`l`): link creations and moves do not touch them,
 //! releases only decrement. Fix a heap object `o` of root type `T` and an execution of the fully instrumented
 //! program, and consider a check that reads the count of `o`. The count equals the number of live link values
-//! into `o` that carry a contribution. Every such value got its contribution from a retain (contributions are
-//! created only by retains and move with the values); a link into `o` exists only if some link creation points
-//! into a root of type `T`, and the retain's root types over-approximate the roots of the retained value. So if
-//! `T` is not a counted heap root type, no live value into `o` carries a contribution at
+//! into `o` that carry a contribution. (a) Values held by uncounted holders: by the soundness argument of
+//! `uncounted`, no check reading the count of a possible target of an uncounted value executes while that value
+//! lives, so at the check none of them points into `o`. (b) Every other value got its contribution from a counted
+//! retain (contributions are created only by retains and move with the values); a link into `o` exists only if
+//! some link creation points into a root of type `T`, and the retain's root types over-approximate the roots of
+//! the retained value. So if `T` is not a counted heap root type, no live value into `o` carries a contribution at
 //! the check, the count is zero and the check passes: erasing it does not change the behaviour of the program.
 //!
-//! *No circularity.* The counted heap root types depend on the link creations and retains of the bodies and on the
-//! local-link analysis, not on the verdicts computed here, so they are fixed before the checks are classified and
-//! no fixpoint is needed. Erasing link counts afterwards (Observation 2) removes only retains whose root types no
-//! remaining check inspects; since a remaining check on `T` exists only because some retain may target `T`, that
-//! retain is inspected and stays, so recomputing the filter after the erasure would prove nothing more.
+//! *No circularity.* The uncounted holders are computed from the bodies after the checks other than `L`/`R` have
+//! been classified, the function summaries and the local-link analysis; their candidate condition is about the
+//! roots that *may be destroyed or relocated* during a holder's life (destruction statements, `push`, the callees'
+//! `destroys` summaries), not about which `L`/`R` checks remain. Neither depends on the verdicts computed here, so
+//! the counted heap root types are fixed before the checks are classified and no fixpoint is needed. Erasing link
+//! counts afterwards (Observation 2) removes only counted retains whose root types no remaining check inspects;
+//! since a remaining check on `T` exists only because some counted retain may target `T`, that retain is
+//! inspected and stays, so recomputing the filter after the erasure would prove nothing more.
 //!
 //! *Handles of growable arrays.* The root type `[E]` names both a local holding a buffer handle and the element
 //! buffer. A link to a handle (`&mut [E]`, e.g. a buffer passed to a function that pushes onto it) points into
@@ -98,7 +103,7 @@ mod refutation;
 mod verdicts;
 
 pub(crate) use self::header_free::{LocalLinks, local_links};
-pub(crate) use self::link_counts::Retains;
+pub(crate) use self::link_counts::{Retains, buffer_roots, destruction_roots, link_target_roots};
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Tgt};
 pub(crate) use self::linkable::linkable_roots;
 pub(crate) use self::refutation::MustLinks;

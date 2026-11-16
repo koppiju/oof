@@ -4,6 +4,12 @@
 //!   outlives the call (a heap object, a field, a global, an aggregate, or a parameter of a callee that retains
 //!   it). Returning the link is *not* a retain; callers treat the result of a call that returns links as derived
 //!   from all link arguments.
+//! - `destroys`: the root types of the heap objects (and element buffers) the function may destroy, overwrite or
+//!   relocate while it runs, including in its callees, and of the roots whose link counts the checks of those
+//!   destructions read (see `lifetime::destruction_roots`: the root containing a place destroyed by a checked
+//!   group, e.g. the object of a partially moved owner parameter, which a link parameter may alias). Destroying an
+//!   owner destroys the objects it owns, so the set is ownership-closed. Owner parameters are locals of the
+//!   function: destroying them at its end (or earlier) is included like any destruction.
 //! - `uses_metadata(i)`: a runtime operation of the function, or of a callee it passes the link to, may read or
 //!   write the metadata (header) of the storage root that link parameter `i` points into: a held view, an access
 //!   or availability check or update, an ownership operation, or a checked destruction of a place reached through
@@ -12,25 +18,30 @@
 //!   makes every callee unknown (conservative). A caller's local whose links are passed to such a parameter needs
 //!   its header (`lifetime`, header-free locals, condition 2).
 //!
-//! Calls through function pointers and to functions without a body (`extern`) use the unknown-callee summary:
-//! every parameter retained and its metadata used.
+//! **Calls** include the implicit ones: destroying a value runs the user destructors of every object it owns
+//! (destruction glue), so a function that destroys a value of a type with a destructor (transitively) calls that
+//! destructor ([`callees`]). Calls through function pointers and to functions without a body (`extern`) use the
+//! unknown-callee summary: every parameter retained and its metadata used, every root type destroyed.
 //!
 //! *Soundness.* All summaries are least fixpoints over the call graph starting from "no effect": an effect is
 //! recorded as soon as one statement of the function or one callee's summary has it, and the iteration stops when
-//! no summary changes, so every finite chain of calls that has an effect is accounted for.
+//! no summary changes, so every finite chain of (explicit or implicit) calls that has an effect is accounted for.
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::lifetime::{Escape, Event, LinkFlow, Tgt};
+use super::lifetime::{Escape, Event, LinkFlow, Tgt, buffer_roots, destruction_roots};
 use super::sorted_defs;
-use super::types::TypeRel;
-use crate::datastructures::ir::mir::Body;
+use super::types::{TySet, TypeRel};
+use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Summaries {
     /// per function with a body: whether parameter `i` may be retained
     pub retains: HashMap<DefId, Vec<bool>>,
+    /// per function with a body: root types it may destroy or relocate (including in callees)
+    pub destroys: HashMap<DefId, TySet>,
     /// per function with a body: whether the metadata of the root parameter `i` points into may be used (empty
     /// until [`compute_metadata_uses`] has run)
     pub uses_metadata: HashMap<DefId, Vec<bool>>,
@@ -46,6 +57,67 @@ impl Summaries {
     pub fn uses_metadata(&self, f: DefId, i: usize) -> Option<bool> {
         self.uses_metadata.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
     }
+
+    /// Root types `f` may destroy or relocate; all types for unknown callees.
+    pub fn destroys(&self, f: DefId) -> TySet {
+        self.destroys.get(&f).cloned().unwrap_or_else(TySet::all)
+    }
+}
+
+/// The places a statement destroys and whether the destruction is checked: the members of a destruction group
+/// (checked if the group has a lifetime check), or an overwritten place (`Drop`: unchecked, its glue only checks
+/// the objects the value owns).
+pub(crate) fn destroyed_places(st: &StatementKind) -> Option<(&[Place], bool)> {
+    match st {
+        StatementKind::DestroyGroup { places, check, .. } => Some((places, check.is_some())),
+        StatementKind::Drop(p) => Some((std::slice::from_ref(p), false)),
+        _ => None,
+    }
+}
+
+/// The functions a body may call: explicit calls (`None` for calls through function pointers) and the user
+/// destructors run by the destruction of values (destruction groups and drops).
+pub(crate) fn callees(rel: &TypeRel, body: &Body) -> Vec<Option<DefId>> {
+    let mut out = Vec::new();
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            let Some((places, _)) = destroyed_places(&st.kind) else { continue };
+            for p in places {
+                match rel.place_ty(&body.locals, p) {
+                    Some(t) => out.extend(rel.destructors(t).into_iter().map(Some)),
+                    None => out.push(None),
+                }
+            }
+        }
+        match &bb.terminator.kind {
+            TerminatorKind::Call { callee: Callee::Fn(f), .. } => out.push(Some(*f)),
+            TerminatorKind::Call { callee: Callee::Indirect(_), .. } => out.push(None),
+            _ => {}
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Root types a body itself (without its callees) may destroy or relocate.
+fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
+    let mut out = TySet::default();
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            // the function's own locals are no link targets of its callers: only heap roots and the roots behind
+            // crossings count
+            if let Some((places, checked)) = destroyed_places(&st.kind) {
+                out.extend(&destruction_roots(rel, body, places, checked, &|_| false));
+            }
+        }
+        if let TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, .. }, args, .. } =
+            &bb.terminator.kind
+        {
+            out.extend(&buffer_roots(rel, body, args.first().and_then(Operand::place)));
+        }
+    }
+    out
 }
 
 /// The summaries of all functions with a body (least fixpoint, see the module documentation), except
@@ -54,8 +126,10 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
     let defs = sorted_defs(bodies);
     let mut sums = Summaries {
         retains: no_params(bodies),
+        destroys: defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect(),
         uses_metadata: HashMap::new(),
     };
+    let calls: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
     loop {
         let mut changed = false;
         for d in &defs {
@@ -64,6 +138,17 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
                 _ => None,
             });
             changed |= mark(sums.retains.get_mut(d).expect("summary"), retained);
+            let mut destroys = sums.destroys[d].clone();
+            for c in &calls[d] {
+                match c {
+                    Some(c) => destroys.extend(&sums.destroys(*c)),
+                    None => destroys.extend(&TySet::all()),
+                }
+            }
+            if destroys != sums.destroys[d] {
+                sums.destroys.insert(*d, destroys);
+                changed = true;
+            }
         }
         if !changed {
             return sums;

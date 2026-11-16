@@ -126,7 +126,7 @@ impl Hbc<'_, '_> {
         self.verdicts.insert(r.check, Verdict::Refuted(msg));
     }
 
-    /// `l`: retains are erased by Observation 2 (see [`erase_link_counts`]).
+    /// `l`: retains of uncounted holders are erased; the others by Observation 2 (see [`erase_link_counts`]).
     pub(in crate::passes::hbc) fn link_counts(&mut self, mir: &MirOutput, retains: &Retains) {
         let rel = self.rel;
         let mut inspected: Vec<(InstrId, TySet)> = Vec::new();
@@ -139,6 +139,9 @@ impl Hbc<'_, '_> {
                 };
                 inspected.push((id, roots));
             }
+        }
+        for id in &retains.uncounted {
+            self.verdicts.insert(*id, Verdict::Proven);
         }
         let mut all = TySet::default();
         for (_, s) in &inspected {

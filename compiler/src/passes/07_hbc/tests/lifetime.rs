@@ -59,6 +59,29 @@ fn unlinked_heap_types_need_no_lifetime_check() {
 }
 
 #[test]
+fn heap_checks_without_counted_links_are_proven() {
+    // `&*a` points into a `Node`, but `sum` destroys nothing while it holds the link: the link is uncounted, so no
+    // count of a `Node` is ever incremented and destroying `a` (and its successor) needs no check
+    let o = run(&format!(
+        "{NODE}i32 sum(&Node n) {{ n.v }}\n\
+         u8 main() {{ mut a := new Node(1, some(new Node(2, none)))\n discard sum(&*a)\n a.next = none\n 0 }}"
+    ));
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn links_to_buffer_handles_do_not_keep_relocation_checks() {
+    // the copies of `out` are counted (`put` relocates the buffer while its parameter lives), but they point to
+    // the handle `b`, a local, not into an element buffer; the only link into an element buffer (`&b` as a slice)
+    // is uncounted. (Once the check is proven, nothing observes the copies' counts and they are erased too.)
+    let o = run("u0 put(&mut [u8] out, u8 c) { out.push(c) }\n\
+         u0 gen(&mut [u8] out) { put(out, 1u8)\n put(out, 2u8) }\n\
+         usize count([]u8 s) { s.len }\n\
+         u8 main() { mut b := new [u8]\n gen(&mut b)\n discard count(&b)\n 0 }");
+    assert!(o.all_proven("put", RtKind::RelocationCheck));
+}
+
+#[test]
 fn stored_links_keep_heap_checks() {
     let o = run("class N(i32 v, ?*N next, ?&N prev)\n\
          u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n 0 }");

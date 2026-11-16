@@ -1,4 +1,4 @@
-//! Function summaries (`retains`, `uses_metadata`).
+//! Function summaries (`retains`, `destroys`, `uses_metadata`).
 
 use super::*;
 
@@ -18,6 +18,28 @@ fn summaries_detect_retained_parameters() {
     assert_eq!(s.retains(by_name["keep"], 0), Some(true));
     assert_eq!(s.retains(by_name["read"], 0), Some(false));
     assert_eq!(s.retains(by_name["forward"], 0), Some(true));
+}
+
+#[test]
+fn summaries_destroys_include_callees_and_destructors() {
+    let src = "class Node(i32 v, ?*Node next)\nstruct Guard(i32 id)\n\
+               @tls\nstatic mut ?*Node G = none\n\
+               impl Guard { u0 drop(Self self) { G = none } }\n\
+               u0 clear(&mut Node n) { n.next = none }\nu0 outer(&mut Node n) { clear(n) }\n\
+               u0 guarded() { g := Guard(1) }\ni32 read(&Node n) { n.v }\nu8 main() { 0 }";
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let mir = mir_build::build(&program, &typed);
+    let tcx = TyCx { program: &program, typed: &typed };
+    let rel = TypeRel::new(&tcx);
+    let s = summaries::compute(&rel, &mir.bodies);
+    let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name && d.kind == DefKind::Fn).unwrap().0;
+    let node = s.destroys(def("clear"));
+    assert!(!node.is_empty() && !node.all);
+    assert_eq!(s.destroys(def("outer")), node, "effects of callees are included");
+    assert_eq!(s.destroys(def("guarded")), node, "effects of destructors run by destruction glue are included");
+    assert!(s.destroys(def("read")).is_empty());
 }
 
 /// Summaries of a program's functions, by name.

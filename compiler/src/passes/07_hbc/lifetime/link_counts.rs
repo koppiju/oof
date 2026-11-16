@@ -18,9 +18,10 @@ use crate::passes::hbc::types::{TySet, TypeRel};
 /// through the place's last crossing, or the type of its base local if `counted_local` says that the local carries
 /// a link count.
 ///
-/// This is the one definition of "the roots a destruction inspects": the checks' own analysis ([`group_inspected`])
-/// and the reasons reported for them use it. (Example: destroying the fields of a partially moved owner parameter
-/// `p` checks the object `*p`, which a link parameter may alias.)
+/// This is the one definition of "the roots a destruction inspects": the checks' own analysis
+/// ([`group_inspected`]), the `destroys` summaries and the live-range exposure of uncounted holders all use it, so a
+/// link that a check may observe is never treated as unobservable by another analysis. (Example: destroying the
+/// fields of a partially moved owner parameter `p` checks the object `*p`, which a link parameter may alias.)
 pub(crate) fn destruction_roots(
     rel: &TypeRel,
     body: &Body,
@@ -79,17 +80,20 @@ pub(crate) fn retain_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Op
     }
 }
 
-/// The retains (`l`) of the program.
+/// The retains (`l`) of the program, split by the uncounted-holder analysis (`uncounted`, applied through
+/// `Body::uncounted_links`).
 #[derive(Debug, Default)]
 pub(crate) struct Retains {
-    /// the retains, with the possible root types of the retained link ([`retain_roots`])
+    /// retains of uncounted holders: they are erased, and their holders release nothing
+    pub uncounted: Vec<InstrId>,
+    /// the other retains, with the possible root types of the retained link ([`retain_roots`])
     pub counted: Vec<(InstrId, TySet)>,
     /// the heap root types some counted retain may target ([`retain_heap_roots`])
     pub counted_heap: TySet,
 }
 
 impl Retains {
-    /// Classifies the retains of all bodies.
+    /// Classifies the retains of all bodies (after `Body::uncounted_links` has been set).
     pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, links: &HashMap<DefId, LocalLinks>) -> Retains {
         let mut out = Retains::default();
         for d in sorted_defs(bodies) {
@@ -97,9 +101,13 @@ impl Retains {
             for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
                 let StatementKind::Rt(op) = &st.kind else { continue };
                 let RtOpKind::Retain { link } = &op.kind else { continue };
-                let targets = links[&d].retains.get(&op.id).cloned().flatten();
-                out.counted_heap.extend(&retain_heap_roots(rel, body, link, targets.as_ref()));
-                out.counted.push((op.id, retain_roots(rel, body, link, targets.as_ref())));
+                if link.whole_local().is_some_and(|l| body.uncounted_links.contains(&l)) {
+                    out.uncounted.push(op.id);
+                } else {
+                    let targets = links[&d].retains.get(&op.id).cloned().flatten();
+                    out.counted_heap.extend(&retain_heap_roots(rel, body, link, targets.as_ref()));
+                    out.counted.push((op.id, retain_roots(rel, body, link, targets.as_ref())));
+                }
             }
         }
         out

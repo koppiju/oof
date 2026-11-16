@@ -7,6 +7,7 @@ mod full_mode;
 mod function_summaries;
 mod lifetime;
 mod ownership;
+mod uncounted;
 
 use std::collections::HashMap;
 

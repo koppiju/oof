@@ -5,7 +5,7 @@
 //!
 //! **Output:** [`HbcOutput`]: the classified instrumentation table ([`InstrTable`]) and the diagnostics of refuted
 //! checks; in optimized mode the bodies are changed in place: every proven operation is erased, and the decisions
-//! that change the code generator's output are recorded (`Body::uncounted_roots`).
+//! that change the code generator's output are recorded (`Body::uncounted_roots`, `Body::uncounted_links`).
 //!
 //! Every runtime operation is classified as
 //!
@@ -22,12 +22,14 @@
 //! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types, refutation), `l` |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
-//! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters) |
+//! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
+//! | [`uncounted`] | link holders whose links need no count (`l`) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`) is erased (Observation 2 of the design notes: bookkeeping only serves
 //! checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
-//! still read the metadata of a local), and finally link counts (`l`) are erased where no remaining
+//! still read the metadata of a local; its type-level filter uses the result of the uncounted-holder analysis,
+//! which does not depend on `L`/`R` verdicts), and finally link counts (`l`) are erased where no remaining
 //! lifetime or relocation check can observe them.
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
@@ -47,6 +49,7 @@ pub(crate) mod lifetime;
 pub(crate) mod ownership;
 pub(crate) mod summaries;
 pub(crate) mod types;
+pub(crate) mod uncounted;
 
 use std::collections::{HashMap, HashSet};
 
@@ -186,8 +189,11 @@ impl Hbc<'_, '_> {
             let refuted = MustLinks::new(rel, body).refutations().into_iter();
             refutations.extend(refuted.filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));
         }
+        let mut uncounted = uncounted::compute(rel, &mir.bodies, &summaries, &links);
         for d in &defs {
-            mir.bodies.get_mut(d).expect("body").uncounted_roots = links[d].header_free.clone();
+            let body = mir.bodies.get_mut(d).expect("body");
+            body.uncounted_roots = links[d].header_free.clone();
+            body.uncounted_links = uncounted.remove(d).unwrap_or_default();
         }
         // heap roots whose count may be non-zero: linked by some link creation *and* targeted by a counted retain
         let retains = Retains::classify(rel, &mir.bodies, &links);
