@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::link_flow::{Escape, Event, LinkFlow, Tgt};
 use crate::datastructures::instrumentation::{Reason, ReasonKind};
-use crate::datastructures::ir::mir::{Local, Place, StatementKind};
+use crate::datastructures::ir::mir::{InstrId, Local, Place, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::dataflow::in_cycle;
 use crate::passes::hbc::types::Crossing;
@@ -19,6 +19,8 @@ pub(crate) struct LocalLinks {
     pub header_free: BTreeSet<Local>,
     /// why a linked local keeps its count
     pub reasons: HashMap<Local, Vec<Reason>>,
+    /// targets of whole-holder retains
+    pub retains: HashMap<InstrId, Option<BTreeSet<Tgt>>>,
 }
 
 /// Runs the local-link analysis on one body (`names`: item paths of functions, for reasons).
@@ -81,6 +83,13 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                     kind,
                     format!("{} may still link to `{}` when it is destroyed", hs.join(", "), name(root)),
                 ));
+            }
+        }
+        Event::Retain(id, t) => {
+            let e = out.retains.entry(id).or_insert_with(|| t.clone());
+            // several states for one retain (cannot happen: each statement is visited once per block)
+            if *e != t {
+                *e = None;
             }
         }
     });

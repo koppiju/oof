@@ -43,6 +43,15 @@ impl TySet {
         }
         self.all || o.all || self.set.iter().any(|t| o.set.contains(t))
     }
+
+    /// The types in both sets.
+    pub fn intersection(&self, o: &TySet) -> TySet {
+        match (self.all, o.all) {
+            (true, _) => o.clone(),
+            (_, true) => self.clone(),
+            _ => TySet { all: false, set: self.set.intersection(&o.set).copied().collect() },
+        }
+    }
 }
 
 /// The first point at which a place leaves the storage of its base local (or global).
@@ -68,6 +77,9 @@ pub(crate) struct TypeRel<'a> {
     generic: Vec<bool>,
     containers: std::cell::RefCell<HashMap<TyId, TySet>>,
     owns: std::cell::RefCell<HashMap<TyId, TySet>>,
+    /// growable-array types `[E]` that are also the target of an owner type `*([E])`: their root type id names
+    /// heap objects holding a handle as well as element buffers
+    owned_buffers: BTreeSet<TyId>,
 }
 
 impl<'a> TypeRel<'a> {
@@ -103,7 +115,13 @@ impl<'a> TypeRel<'a> {
             inline.push(set);
             generic.push(g);
         }
-        TypeRel { tcx, inline, generic, containers: Default::default(), owns: Default::default() }
+        let owned_buffers = (0..n)
+            .filter_map(|i| match tcx.kind(TyId(i as u32)) {
+                TyKind::Owner(t) if matches!(tcx.kind(*t), TyKind::Buffer(_)) => Some(*t),
+                _ => None,
+            })
+            .collect();
+        TypeRel { tcx, inline, generic, containers: Default::default(), owns: Default::default(), owned_buffers }
     }
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {
@@ -150,6 +168,23 @@ impl<'a> TypeRel<'a> {
             s
         };
         self.containers.borrow_mut().insert(u, s.clone());
+        s
+    }
+
+    /// The root types of the *heap* storage (heap objects and element buffers) a link to a value of type `u` may point
+    /// into: [`containers`](Self::containers) without the locals that hold a growable-array handle. The root type
+    /// `[E]` names both a local holding the handle and the element buffer; the element buffer stores values of the
+    /// types inline in `E` only, so a link to the handle (`u = [E]`) points into the buffer's storage only if `E`
+    /// itself contains a `[E]` inline, or if `[E]` is also the type of heap objects (some owner type `*([E])`).
+    pub fn heap_containers(&self, u: TyId) -> TySet {
+        let mut s = self.containers(u);
+        if let TyKind::Buffer(e) = self.kind(u)
+            && !s.all
+            && !self.owned_buffers.contains(&u)
+            && !self.inline_in(u, *e)
+        {
+            s.set.remove(&u);
+        }
         s
     }
 

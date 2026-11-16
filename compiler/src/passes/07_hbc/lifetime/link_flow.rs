@@ -4,13 +4,14 @@
 //! analysis computes, flow-sensitively, the set of targets of the links each holder may contain: `Local(x)` (a link
 //! into the storage of local `x` of this function), `Param(i)` (derived from link parameter `i`) or `Other`
 //! (anything else: links loaded from heap objects, struct fields, call results). On the way it reports [`Event`]s:
-//! escapes of links, inspections of headers by lifetime checks, and other uses of headers.
+//! escapes of links, inspections of headers by lifetime checks, other uses of headers, and retains.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Local, Operand, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
@@ -54,6 +55,8 @@ pub(crate) enum Event {
     /// another runtime operation reads or writes the header of the root of one of these targets: in this body, or in
     /// a callee the link is passed to (by its `uses_metadata` summary)
     Uses(BTreeSet<Tgt>),
+    /// a retain of the link stored in a place; `Some(targets)` if the place is a whole holder
+    Retain(InstrId, Option<BTreeSet<Tgt>>),
 }
 
 /// The link-flow analysis of one body.
@@ -233,7 +236,12 @@ impl<'r> LinkFlow<'r> {
                 }
             }
             StatementKind::Rt(op) => match &op.kind {
-                RtOpKind::Retain { .. } | RtOpKind::Release { .. } => {}
+                RtOpKind::Retain { link } => {
+                    let t =
+                        link.whole_local().filter(|h| self.holder(*h)).map(|h| s.get(&h).cloned().unwrap_or_default());
+                    ev(Event::Retain(op.id, t));
+                }
+                RtOpKind::Release { .. } => {}
                 // a lifetime check on the frame storage of a local (before a move out of it), like a checked
                 // destruction of the local
                 RtOpKind::CheckUnlinked { place } if self.local_root(place).is_some() => {

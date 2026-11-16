@@ -1,6 +1,10 @@
-//! Links into heap objects: the types links point to, and the reasons reported for checks on heap roots.
+//! Linkable root types (type-level filter): the root types of heap objects into which some link of the program
+//! may point, and the reasons reported for checks on them.
+
+use std::collections::BTreeSet;
 
 use crate::datastructures::instrumentation::{Reason, ReasonKind};
+use crate::datastructures::ir::mir::{Body, StatementKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::types::{TySet, TypeRel};
 
@@ -15,6 +19,24 @@ pub(crate) fn link_target(rel: &TypeRel, ty: TyId) -> Option<TyId> {
         TyKind::Slice { elem, .. } => Some(*elem),
         _ => None,
     }
+}
+
+/// Root types of heap objects (and element buffers) into which some link of the program may point.
+pub(crate) fn linkable_roots<'b>(rel: &TypeRel, bodies: impl Iterator<Item = &'b Body>) -> TySet {
+    let mut out = TySet::default();
+    for body in bodies {
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                if let StatementKind::Assign(_, rv) = &st.kind
+                    && let Some(place) = rv.linked_place()
+                    && let Some(r) = rel.crossing_roots(&rel.last_crossing(&body.locals, place))
+                {
+                    out.extend(&r);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Struct fields storing links that may point into a root of one of the types in `roots` (e.g. `Node.prev`).
@@ -34,11 +56,17 @@ pub(crate) fn stored_link_fields(rel: &TypeRel, roots: &TySet) -> Vec<String> {
     out
 }
 
-/// Reasons why a heap root of one of the types `roots` may be linked.
-pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet) -> Vec<Reason> {
-    let names: Vec<String> = roots.set.iter().take(3).map(|t| format!("'{}'", rel.name(*t))).collect();
+/// Reasons why a heap root of one of the types `roots` may be linked (`counted`: the counted heap root types).
+pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet, counted: &TySet) -> Vec<Reason> {
+    let mut hit = TySet { all: false, set: BTreeSet::new() };
+    if roots.all || counted.all {
+        hit = roots.clone();
+    } else {
+        hit.set = roots.set.intersection(&counted.set).copied().collect();
+    }
+    let names: Vec<String> = hit.set.iter().take(3).map(|t| format!("'{}'", rel.name(*t))).collect();
     let what = if names.is_empty() { "the destroyed objects".to_string() } else { names.join(", ") };
-    let fields = stored_link_fields(rel, roots);
+    let fields = stored_link_fields(rel, &hit);
     if fields.is_empty() {
         vec![Reason::new(
             ReasonKind::HeapTarget,

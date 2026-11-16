@@ -33,11 +33,26 @@ fn partially_moved_local_keeps_its_storage_check() {
     assert!(o.reasons("keep", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
 }
 
+/// The local link ends before the move out of `s` (whose check, like the storage check, reads the header of `s`):
+/// both checks are proven and `s` needs no header.
+#[test]
+fn partially_moved_local_with_local_link_is_proven() {
+    let o = run("use std.io\nstruct N(i32 v)\nclass S(i32 a, *N b)\n\
+         u8 main() { s := S(1, new N(2))\n { r := &s.a\n io::println(\"%\", *r) }\n x := s.b\n 0 }");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
 #[test]
 fn link_outliving_its_target_in_a_loop_is_counted() {
     let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 { x := i\n r = some(&x) }\n 0 }");
     let reasons = o.reasons("main", RtKind::LifetimeCheck);
     assert!(reasons.contains(&ReasonKind::Loop), "{reasons:?}");
+}
+
+#[test]
+fn unlinked_heap_types_need_no_lifetime_check() {
+    let o = run(&format!("{NODE}u8 main() {{ mut a := new Node(1, none)\n a = new Node(2, none)\n 0 }}"));
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
 
 #[test]

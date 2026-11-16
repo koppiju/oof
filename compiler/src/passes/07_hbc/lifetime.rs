@@ -35,17 +35,43 @@
 //!
 //! (Implemented in [`header_free`].)
 //!
-//! # Links into heap objects
+//! # Links into heap objects (type-level filter)
 //!
-//! Links into heap objects (and element buffers) are counted: a lifetime check on a group with heap objects and a
-//! relocation check stay, with the struct fields that may store links into them as the reason ([`linkable`]).
+//! A lifetime check on a group whose heap objects all have root types into which no *counted* link may point
+//! cannot fail; the same holds for a relocation check on such an element buffer type. The *counted heap root
+//! types* are the intersection of
+//!
+//! - the *linkable root types*: the root types into which some link creation of the program (`&place`, slices)
+//!   points, by the last crossing of the linked place ([`linkable`]), and
+//! - the heap root types some retain may target ([`Retains`]): by the link-flow targets of the retained holder
+//!   (links into locals of the function are left out) or else by the target type of the link
+//!   (`TypeRel::heap_containers`).
+//!
+//! *Soundness.* Link counts are only incremented by retains (`l`): link creations and moves do not touch them,
+//! releases only decrement. Fix a heap object `o` of root type `T` and an execution of the fully instrumented
+//! program, and consider a check that reads the count of `o`. The count equals the number of live link values
+//! into `o` that carry a contribution. Every such value got its contribution from a retain (contributions are
+//! created only by retains and move with the values); a link into `o` exists only if some link creation points
+//! into a root of type `T`, and the retain's root types over-approximate the roots of the retained value. So if
+//! `T` is not a counted heap root type, no live value into `o` carries a contribution at
+//! the check, the count is zero and the check passes: erasing it does not change the behaviour of the program.
+//!
+//! *No circularity.* The counted heap root types depend on the link creations and retains of the bodies and on the
+//! local-link analysis, not on the verdicts computed here, so they are fixed before the checks are classified and
+//! no fixpoint is needed.
+//!
+//! *Handles of growable arrays.* The root type `[E]` names both a local holding a buffer handle and the element
+//! buffer. A link to a handle (`&mut [E]`, e.g. a buffer passed to a function that pushes onto it) points into
+//! the storage holding the handle, which is an element buffer of type `[E]` only if `E` stores a `[E]` inline
+//! (or if `[E]` is also the type of heap objects, an owner `*([E])`); otherwise its retains do not make the
+//! element buffer counted.
 //!
 //! # Files
 //!
 //! - `link_flow.rs`: the link-flow analysis (holders and the targets of their links),
 //! - `header_free.rs`: header-free locals,
-//! - `linkable.rs`: the targets of links and the reasons for checks on heap roots,
-//! - `link_counts.rs`: root types inspected by destructions and relocations,
+//! - `linkable.rs`: linkable root types and the reasons for checks on heap roots,
+//! - `link_counts.rs`: root types inspected by destructions and targeted by retains,
 //! - `verdicts.rs`: the verdicts of `L` and `R` from the results of the analyses.
 
 mod header_free;
@@ -55,4 +81,6 @@ mod linkable;
 mod verdicts;
 
 pub(crate) use self::header_free::{LocalLinks, local_links};
+pub(crate) use self::link_counts::Retains;
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Tgt};
+pub(crate) use self::linkable::linkable_roots;

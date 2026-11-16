@@ -46,13 +46,13 @@ fn check_sites(body: &Body) -> Vec<(InstrId, CheckSite<'_>)> {
 
 impl Hbc<'_, '_> {
     /// Verdicts of the lifetime checks of destruction groups and of the relocation checks of one body: proven
-    /// unless a checked root may be linked by a counted link (a counted local, or any heap root, see the module
-    /// documentation of `lifetime`).
-    pub(in crate::passes::hbc) fn lifetime_checks(&mut self, body: &Body, links: &LocalLinks) {
+    /// unless a checked root may be linked by a counted link (a counted local, or a heap root of one of the
+    /// `counted` heap root types, see the module documentation of `lifetime`).
+    pub(in crate::passes::hbc) fn lifetime_checks(&mut self, body: &Body, links: &LocalLinks, counted: &TySet) {
         let rel = self.rel;
         let heap = |roots: &TySet, reasons: &mut Vec<Reason>| {
-            if !roots.is_empty() {
-                reasons.extend(heap_reasons(rel, roots));
+            if roots.intersects(counted) {
+                reasons.extend(heap_reasons(rel, roots, counted));
             }
         };
         let place_reasons = |p: &Place, reasons: &mut Vec<Reason>| {

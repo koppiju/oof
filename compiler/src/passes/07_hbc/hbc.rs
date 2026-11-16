@@ -19,7 +19,7 @@
 //! | Module | Operations |
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
-//! | [`lifetime`] | `L`, `R` (links into locals) |
+//! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters) |
@@ -58,7 +58,7 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 
-use self::lifetime::{LinkFlow, LocalLinks};
+use self::lifetime::{LinkFlow, LocalLinks, Retains};
 use self::types::TypeRel;
 
 /// Result of hybrid borrow checking.
@@ -184,8 +184,12 @@ impl Hbc<'_, '_> {
         for d in &defs {
             mir.bodies.get_mut(d).expect("body").uncounted_roots = links[d].header_free.clone();
         }
+        // heap roots whose count may be non-zero: linked by some link creation *and* targeted by a counted retain
+        let retains = Retains::classify(rel, &mir.bodies, &links);
+        let linkable = lifetime::linkable_roots(rel, defs.iter().map(|d| &mir.bodies[d]));
+        let counted = linkable.intersection(&retains.counted_heap);
         for d in &defs {
-            self.lifetime_checks(&mir.bodies[d], &links[d]);
+            self.lifetime_checks(&mir.bodies[d], &links[d], &counted);
         }
         self.erase(mir);
     }
