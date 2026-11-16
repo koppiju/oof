@@ -25,4 +25,8 @@ pub mod mir_build;
 #[path = "07_hbc/hbc.rs"]
 pub mod hbc;
 
+/// The instrumentation report.
+#[path = "08_report/report.rs"]
+pub mod report;
+
 pub mod legacy;
