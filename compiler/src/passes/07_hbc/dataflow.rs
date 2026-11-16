@@ -1,0 +1,49 @@
+//! A small forward dataflow solver over MIR control-flow graphs.
+
+use std::collections::VecDeque;
+
+use crate::datastructures::ir::mir::{BlockId, Body};
+
+/// The states leaving a block along its successor edges.
+pub(crate) type Edges<S> = Vec<(BlockId, Option<S>)>;
+
+/// Solves a forward dataflow problem. `transfer(b, in)` returns the states flowing out of block `b` along each of
+/// its successor edges (`None` = the edge is not taken, e.g. after a check that always fails). `join(acc, new)`
+/// merges a new incoming state and returns whether `acc` changed. Returns the in-state of every block (`None` for
+/// blocks that are not reached).
+pub(crate) fn forward<S: Clone>(
+    body: &Body,
+    entry: S,
+    join: &dyn Fn(&mut S, &S) -> bool,
+    transfer: &dyn Fn(usize, &S) -> Edges<S>,
+) -> Vec<Option<S>> {
+    let n = body.blocks.len();
+    let mut ins: Vec<Option<S>> = vec![None; n];
+    if n == 0 {
+        return ins;
+    }
+    ins[0] = Some(entry);
+    let mut queue: VecDeque<usize> = VecDeque::from([0]);
+    let mut queued = vec![false; n];
+    queued[0] = true;
+    while let Some(b) = queue.pop_front() {
+        queued[b] = false;
+        let Some(state) = ins[b].clone() else { continue };
+        for (succ, out) in transfer(b, &state) {
+            let Some(out) = out else { continue };
+            let s = succ.0 as usize;
+            let changed = match &mut ins[s] {
+                Some(acc) => join(acc, &out),
+                slot @ None => {
+                    *slot = Some(out);
+                    true
+                }
+            };
+            if changed && !queued[s] {
+                queued[s] = true;
+                queue.push_back(s);
+            }
+        }
+    }
+    ins
+}

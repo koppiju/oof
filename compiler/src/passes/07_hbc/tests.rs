@@ -1,0 +1,72 @@
+//! Unit tests of the analyses: each test compiles a small program, runs hybrid borrow checking and inspects the
+//! verdicts of the sites of one function. The shared helpers are here, the tests are in `tests/`, by analysis.
+
+mod bounds;
+mod full_mode;
+
+use crate::datastructures::instrumentation::{HbcMode, ReasonKind, Verdict};
+use crate::datastructures::ir::mir::RtKind;
+use crate::datastructures::types::def::{DefId, DefKind};
+use crate::passes::mir_build;
+use crate::passes::resolver::{Program, load_source};
+use crate::passes::type_checker::check_program;
+use crate::utils::diag::Diags;
+
+/// The results of [`run`].
+struct Out {
+    program: Program,
+    hbc: super::HbcOutput,
+}
+
+/// Compiles `src` and runs hybrid borrow checking in optimized mode.
+fn run(src: &str) -> Out {
+    let mut diags = Diags::default();
+    let mut program = load_source(src, &mut diags);
+    let mut typed = check_program(&program, &mut diags);
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert!(errors.is_empty(), "front end errors: {errors:#?}");
+    let lift_errors = mir_build::lift_contexts(&mut program, &mut typed);
+    assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
+    let mut mir = mir_build::build(&program, &typed);
+    assert!(mir.diags.is_empty(), "MIR errors: {:#?}", mir.diags);
+    let hbc = super::run(&program, &typed, &mut mir, HbcMode::Optimized);
+    Out { program, hbc }
+}
+
+impl Out {
+    fn def(&self, name: &str) -> DefId {
+        self.program
+            .defs
+            .iter()
+            .find(|(_, d)| d.name == name && matches!(d.kind, DefKind::Fn | DefKind::AssocFn))
+            .unwrap_or_else(|| panic!("no function `{name}`"))
+            .0
+    }
+
+    /// Verdicts of the sites of one kind in a function, in id order.
+    fn verdicts(&self, f: &str, kind: RtKind) -> Vec<Verdict> {
+        let d = self.def(f);
+        self.hbc
+            .table
+            .entries
+            .iter()
+            .filter(|e| e.info.id.item == d && e.info.id.kind == kind)
+            .map(|e| e.verdict.clone())
+            .collect()
+    }
+
+    fn all_proven(&self, f: &str, kind: RtKind) -> bool {
+        let v = self.verdicts(f, kind);
+        !v.is_empty() && v.iter().all(|v| *v == Verdict::Proven)
+    }
+
+    fn reasons(&self, f: &str, kind: RtKind) -> Vec<ReasonKind> {
+        self.verdicts(f, kind)
+            .into_iter()
+            .flat_map(|v| match v {
+                Verdict::Residual(r) => r.into_iter().map(|r| r.kind).collect(),
+                _ => vec![],
+            })
+            .collect()
+    }
+}

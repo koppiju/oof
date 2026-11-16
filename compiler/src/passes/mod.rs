@@ -21,4 +21,8 @@ pub mod monomorphization;
 #[path = "06_mir_build/mir_build.rs"]
 pub mod mir_build;
 
+/// Hybrid borrow checking: static elimination of runtime checks on MIR.
+#[path = "07_hbc/hbc.rs"]
+pub mod hbc;
+
 pub mod legacy;

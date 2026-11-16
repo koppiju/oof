@@ -1,0 +1,136 @@
+//! Hybrid borrow checking (pass 7): static elimination of runtime checks and bookkeeping.
+//!
+//! **Input:** the fully instrumented MIR of all bodies and the table of all instrumentation sites (pass 6,
+//! `mir_build`), and the mode: [`HbcMode::Full`] keeps every operation, [`HbcMode::Optimized`] runs the analyses.
+//!
+//! **Output:** [`HbcOutput`]: the classified instrumentation table ([`InstrTable`]); in optimized mode the bodies
+//! are changed in place: every proven operation is erased.
+//!
+//! Every runtime operation is classified as
+//!
+//! - **proven**: the check cannot fail, or the bookkeeping cannot be observed by any remaining check — erased;
+//! - **residual**: the operation stays, with the reasons that prevented a proof (book: `hbc/report.md`).
+//!
+//! The analyses (analysis notes `hbc-analysis.md`):
+//!
+//! | Module | Operations |
+//! |---|---|
+//! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
+//!
+//! **Phases** (see [`Hbc::optimize`]): the checks are classified and the proven ones erased; bookkeeping, which only
+//! serves checks (Observation 2 of the design notes), stays.
+//!
+//! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
+//! runtime failures do not depend on the precision of the analysis.
+//!
+//! **Files:** one module per analysis (table above), plus `types.rs` (type-level queries: kinds of types, types of
+//! places), `dataflow.rs` (the forward dataflow solver), `erase.rs` (removal of erased operations) and `tests.rs`.
+
+pub(crate) mod bounds;
+pub(crate) mod dataflow;
+pub(crate) mod erase;
+pub(crate) mod types;
+
+use std::collections::{HashMap, HashSet};
+
+use crate::datastructures::instrumentation::{Classified, HbcMode, InstrTable, Reason, ReasonKind, Verdict};
+use crate::datastructures::ir::mir::{Body, InstrId, RtKind, RtOpKind, StatementKind};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::Typed;
+use crate::passes::mir_build::{MirOutput, TyCx};
+use crate::passes::resolver::Program;
+
+use self::types::TypeRel;
+
+/// Result of hybrid borrow checking.
+#[derive(Debug, Default)]
+pub struct HbcOutput {
+    pub table: InstrTable,
+}
+
+/// Classifies every runtime operation of `mir` and, in optimized mode, erases the proven ones from the bodies.
+pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, mode: HbcMode) -> HbcOutput {
+    let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
+    if mode == HbcMode::Optimized {
+        let tcx = TyCx { program, typed };
+        let rel = TypeRel::new(&tcx);
+        let mut hbc = Hbc { rel: &rel, verdicts: &mut verdicts };
+        hbc.optimize(mir);
+    }
+    let entries = mir
+        .instrs
+        .iter()
+        .map(|i| Classified {
+            info: i.clone(),
+            verdict: verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new())),
+        })
+        .collect();
+    HbcOutput { table: InstrTable { mode, entries } }
+}
+
+/// The state of the optimized mode.
+struct Hbc<'h, 'r> {
+    rel: &'r TypeRel<'r>,
+    verdicts: &'h mut HashMap<InstrId, Verdict>,
+}
+
+/// The items of the bodies, sorted (the analyses visit bodies in a deterministic order).
+fn sorted_defs(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
+    let mut defs: Vec<DefId> = bodies.keys().copied().collect();
+    defs.sort();
+    defs
+}
+
+impl Hbc<'_, '_> {
+    /// The operations proven so far.
+    fn proven(&self) -> HashSet<InstrId> {
+        self.verdicts.iter().filter(|(_, v)| **v == Verdict::Proven).map(|(id, _)| *id).collect()
+    }
+
+    /// Erases the operations proven so far from all bodies.
+    fn erase(&self, mir: &mut MirOutput) {
+        let ids = self.proven();
+        for body in mir.bodies.values_mut() {
+            erase::remove(body, &ids);
+        }
+    }
+
+    /// Classifies all operations and erases the proven ones (see the module documentation).
+    fn optimize(&mut self, mir: &mut MirOutput) {
+        let rel = self.rel;
+        let defs = sorted_defs(&mir.bodies);
+        for d in &defs {
+            let body = &mir.bodies[d];
+            self.verdicts.extend(bounds::Bounds::new(rel, body).run());
+        }
+        let receiver_checks = receiver_checks(&mir.bodies);
+        for i in &mir.instrs {
+            if i.id.kind == RtKind::InitCheck {
+                let r = match receiver_checks.contains(&i.id) {
+                    true => Reason::new(
+                        ReasonKind::PartiallyMoved,
+                        "the field is moved out of values of this type elsewhere, and the destructor runs on \
+                         partially moved values too",
+                    ),
+                    false => Reason::new(ReasonKind::MovedField, "the field may be moved out through a link elsewhere"),
+                };
+                self.verdicts.insert(i.id, Verdict::Residual(vec![r]));
+            }
+        }
+        self.erase(mir);
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// The availability checks of receiver fields in user destructors.
+fn receiver_checks(bodies: &HashMap<DefId, Body>) -> HashSet<InstrId> {
+    let stmts = bodies.values().flat_map(|b| b.blocks.iter()).flat_map(|bb| bb.statements.iter());
+    stmts
+        .filter_map(|st| match &st.kind {
+            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckReceiverAvailable { .. }) => Some(op.id),
+            _ => None,
+        })
+        .collect()
+}
