@@ -17,7 +17,7 @@
 //!
 //! | Module | Operations |
 //! |---|---|
-//! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots), `o` |
+//! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
 //! | [`summaries`] | function summaries (`retains` link parameters) |

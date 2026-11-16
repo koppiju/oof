@@ -55,6 +55,54 @@ fn parent_updates_erased_without_ownership_checks() {
     assert!(o.all_proven("main", RtKind::ParentUpdate));
 }
 
+/// `l = n.next; if some(mut x) = l { ...; n.next = some(x) }` with the body of the `if` in `between`.
+fn put_back(between: &str) -> String {
+    format!(
+        "{NODE}u0 touch(&mut Node n) {{ }}\n\
+         u0 bump(&mut Node n, &mut Node m) {{ mut ?*Node l = n.next\n\
+         if some(mut x) = l {{ {between}\n n.next = some(x) }} }}\n\
+         u8 main() {{ 0 }}"
+    )
+}
+
+#[test]
+fn ownership_put_back_into_place_of_origin() {
+    let o = run(&put_back("x.v += 1"));
+    assert!(o.all_proven("bump", RtKind::OwnershipCheck));
+}
+
+#[test]
+fn ownership_put_back_after_call_stays() {
+    let o = run(&put_back("touch(&mut *x)"));
+    assert!(!o.reasons("bump", RtKind::OwnershipCheck).is_empty());
+}
+
+#[test]
+fn ownership_put_back_after_install_stays() {
+    // moving `m.next` below `x` adds an edge: `n` may now lie in `x`'s subtree
+    let o = run(&put_back("x.next = m.next"));
+    assert!(!o.reasons("bump", RtKind::OwnershipCheck).is_empty());
+}
+
+#[test]
+fn ownership_install_into_other_container_stays() {
+    let o = run(&format!(
+        "{NODE}u0 move_next(&mut Node n, &mut Node m) {{ mut ?*Node l = n.next\n\
+         if some(x) = l {{ m.next = some(x) }} }}\n\
+         u8 main() {{ 0 }}"
+    ));
+    assert!(!o.reasons("move_next", RtKind::OwnershipCheck).is_empty());
+}
+
+#[test]
+fn ownership_put_back_through_reassigned_link_stays() {
+    let o = run(&format!(
+        "{NODE}u0 f(&mut Node n, &mut Node m) {{ mut &mut Node c = n\n mut ?*Node l = c.next\n c = m\n\
+         if some(x) = l {{ c.next = some(x) }} }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
+}
+
 /// An owner installed through a link into an element of a growable array: the destination root is the element
 /// storage, which records the holder of the handle; an object that can own the holder needs a check.
 #[test]
