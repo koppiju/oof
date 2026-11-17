@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use super::{FnCx, local_expr};
 use crate::datastructures::ir::mir::{BasicBlock, Callee, Operand, Place, RETURN_PLACE, TerminatorKind};
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::{Cx, not_supported_yet};
 
 impl Cx<'_> {
@@ -20,9 +20,16 @@ impl Cx<'_> {
             }
             TerminatorKind::Switch { value, targets, otherwise } => {
                 let ty = self.operand_ty(f, value);
-                let v = self.operand(f, value, ty);
+                let mut v = self.operand(f, value, ty);
                 let cty = match ty {
-                    Some(t) => self.cty(t),
+                    Some(t) => {
+                        if let TyKind::Enum { .. } = self.kind(t) {
+                            v = format!("({v}).tag");
+                            "int64_t".to_string()
+                        } else {
+                            self.cty(t)
+                        }
+                    }
                     None => "uint64_t".to_string(),
                 };
                 let mut s = format!("switch ({v}) {{");

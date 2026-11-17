@@ -20,7 +20,7 @@ use std::fmt::Write as _;
 
 use super::{Cx, c_str, not_supported_yet};
 use crate::datastructures::ir::mir::{BasicBlock, Body, Local, Origin, Place, StatementKind};
-use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::utils::items;
 
@@ -32,6 +32,8 @@ enum PlaceTy {
     SliceTarget { elem: TyId, fat: String },
     /// `*b` for a buffer `b`; the string is the C lvalue of the `oofrt_buffer`
     BufferTarget { elem: TyId, buf: String },
+    /// variant `vi` of the enum `def` (after `Downcast`); the place's expression is the enum value
+    Variant { def: DefId, vi: u32 },
 }
 
 /// A place translated to C.

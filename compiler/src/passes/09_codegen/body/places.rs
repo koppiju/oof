@@ -122,7 +122,22 @@ impl Cx<'_> {
                 },
                 _ => unsupported(pc, "payload of a non-optional type"),
             },
-            (Projection::Downcast(_), _) => unsupported(pc, "downcast (enums are not supported yet)"),
+            (Projection::Downcast(vi), PlaceTy::Ty(ty)) => match self.kind(*ty) {
+                TyKind::Enum { def, .. } => {
+                    let def = *def;
+                    self.adt_cty(def);
+                    PlaceC { expr: pc.expr, ty: PlaceTy::Variant { def, vi: *vi }, root: pc.root }
+                }
+                TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. } => self.project_through_deref(f, pc, proj),
+                _ => unsupported(pc, "downcast of a non-enum type"),
+            },
+            (Projection::Field(i), PlaceTy::Variant { def, vi }) => {
+                let fty = self.typed.enums.get(def).and_then(|e| e.variants.get(*vi as usize)).map(|v| v.fields[*i as usize]);
+                match fty {
+                    Some(fty) => PlaceC { expr: format!("{}.u.v{vi}.f{i}", pc.expr), ty: PlaceTy::Ty(fty), root: pc.root },
+                    None => unsupported(pc, "unknown variant"),
+                }
+            }
             _ => unsupported(pc, "projection of an unsized place"),
         }
     }
@@ -159,6 +174,7 @@ impl Cx<'_> {
                 TyKind::Slice { .. } | TyKind::Buffer(_) => format!("({}).len", pc.expr),
                 _ => "oof_unsupported_len".to_string(),
             },
+            PlaceTy::Variant { .. } => "oof_unsupported_len".to_string(),
         }
     }
 

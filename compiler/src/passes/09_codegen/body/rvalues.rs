@@ -1,5 +1,7 @@
 //! C statements for assignments of rvalues.
 
+use std::fmt::Write as _;
+
 use super::{Dest, FnCx, PlaceC, PlaceTy};
 use crate::datastructures::ir::ast::UnOp;
 use crate::datastructures::ir::mir::{AggregateKind, Operand, Origin, Place, Rvalue};
@@ -34,6 +36,7 @@ impl Cx<'_> {
                     PlaceTy::Ty(_) => format!("&{}", pc.expr),
                     PlaceTy::SliceTarget { fat, .. } => format!("({fat}).ptr"),
                     PlaceTy::BufferTarget { buf, .. } => format!("({buf}).data"),
+                    PlaceTy::Variant { .. } => format!("&{}", pc.expr),
                 };
                 format!("{dst} = ({cty})({v});")
             }
@@ -137,6 +140,7 @@ impl Cx<'_> {
                 let pc = self.place(f, p);
                 let cty = self.cty(dty);
                 match self.place_ty(&pc).map(|t| self.kind(t).clone()) {
+                    Some(TyKind::Enum { .. }) => format!("{dst} = ({cty})({}).tag;", pc.expr),
                     Some(TyKind::Optional(_)) => {
                         let t = self.place_ty(&pc).unwrap();
                         let e = self.is_some_expr(t, &pc.expr);
@@ -176,10 +180,11 @@ impl Cx<'_> {
                         }
                         _ => format!("(({scty}){{({ecty} *)&{}, {root}, 1}})", pc.expr),
                     },
+                    PlaceTy::Variant { .. } => format!("(({scty}){{({ecty} *)&{}, {root}, 1}})", pc.expr),
                 }
             }
             _ => match &pc.ty {
-                PlaceTy::Ty(_) => format!("oof_mklink((void *)&{}, {root})", pc.expr),
+                PlaceTy::Ty(_) | PlaceTy::Variant { .. } => format!("oof_mklink((void *)&{}, {root})", pc.expr),
                 PlaceTy::SliceTarget { fat, .. } => format!("oof_mklink((void *)({fat}).ptr, ({fat}).root)"),
                 PlaceTy::BufferTarget { buf, .. } => format!("oof_mklink((void *)&{buf}, {root})"),
             },
@@ -200,7 +205,7 @@ impl Cx<'_> {
         inits
     }
 
-    /// `dst = aggregate` for a struct or array value.
+    /// `dst = aggregate` for a struct, array or enum variant value.
     pub(super) fn aggregate(&mut self, f: &FnCx, dst: &str, dty: TyId, kind: &AggregateKind, ops: &[Operand]) -> String {
         match kind {
             AggregateKind::Struct(def) => {
@@ -225,7 +230,22 @@ impl Cx<'_> {
                 let vals: Vec<String> = ops.iter().map(|op| self.operand(f, op, elem)).collect();
                 format!("{dst} = ({cty}){{{{{}}}}};", vals.join(", "))
             }
-            AggregateKind::Variant(_) => format!("{};", not_supported_yet("enums")),
+            AggregateKind::Variant(vdef) => {
+                let Some(parent) = self.program.def(*vdef).parent else { return "/* bad variant */".into() };
+                let cty = self.adt_cty(parent);
+                let Some(sig) = self.typed.enums.get(&parent) else { return format!("{dst} = ({cty}){{0}};") };
+                let Some((vi, v)) = sig.variants.iter().enumerate().find(|(_, v)| v.def == *vdef) else {
+                    return format!("{dst} = ({cty}){{0}};");
+                };
+                let repr = self.cty(sig.repr);
+                let mut s = format!("{dst} = ({cty}){{ .tag = ({repr})INT64_C({})", v.discriminant);
+                let inits = self.field_inits(f, ops, &v.fields);
+                if !inits.is_empty() {
+                    let _ = write!(s, ", .u.v{vi} = {{{}}}", inits.join(", "));
+                }
+                s.push_str(" };");
+                s
+            }
         }
     }
 }

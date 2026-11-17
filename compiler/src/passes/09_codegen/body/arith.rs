@@ -16,6 +16,7 @@ impl Cx<'_> {
         let Some(from) = from else { return format!("(({cty})({v}))") };
         match (self.kind(from).clone(), self.kind(to).clone()) {
             (TyKind::Float(_), TyKind::Int(i)) => format!("oof_sat_{}((double)({v}))", i.name()),
+            (TyKind::Enum { .. }, _) => format!("(({cty})({v}).tag)"),
             (TyKind::Link { .. }, _) => format!("(({cty})({v}).ptr)"),
             (TyKind::Raw { .. }, TyKind::Int(_)) => format!("(({cty})(uintptr_t)({v}))"),
             (TyKind::Int(_), TyKind::Raw { .. }) => format!("(({cty})(uintptr_t)({v}))"),
@@ -99,11 +100,12 @@ impl Cx<'_> {
 
 impl Cx<'_> {
     /// C expression telling whether the values `a` and `b` (side-effect free C expressions) of type `ty` are equal
-    /// (`docs/book/src/expr/operators.md#comparison-operators`): links compare their targets' addresses, and
-    /// optionals are equal iff both are `none`, or both are `some` with equal payloads.
+    /// (`docs/book/src/expr/operators.md#comparison-operators`): links compare their targets' addresses, enums their
+    /// tags, and optionals are equal iff both are `none`, or both are `some` with equal payloads.
     fn eq_expr(&mut self, ty: TyId, a: &str, b: &str) -> String {
         match self.kind(ty).clone() {
             TyKind::Link { .. } => format!("(({a}).ptr == ({b}).ptr)"),
+            TyKind::Enum { .. } => format!("(({a}).tag == ({b}).tag)"),
             TyKind::Optional(inner) => {
                 let (sa, sb) = (self.is_some_expr(ty, a), self.is_some_expr(ty, b));
                 let (pa, pb) = (self.payload_expr(ty, a), self.payload_expr(ty, b));

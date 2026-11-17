@@ -16,6 +16,7 @@
 //! | `f32` / `f64` | `float` / `double` |
 //! | `u0`, never | erased: no locals, fields or parameters; functions returning it are `void` |
 //! | struct `S` | `struct oof_S_<def>` (fields `f<index>`) |
+//! | enum `E` | `struct oof_E_<def> { tag; union { struct {..} v<variant>; } u; }` |
 //! | error set | `uint32_t`: the number of the error id (`ErrorIds::code`, 1-based) |
 //! | `[T; N]` | `struct oof_T_<ty> { T a[N]; }` (assignable) |
 //! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (header in front) |

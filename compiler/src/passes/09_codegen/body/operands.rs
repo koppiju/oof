@@ -4,7 +4,7 @@ use super::{FnCx, PlaceTy};
 use crate::datastructures::ir::mir::{Const, Operand};
 use crate::datastructures::types::def::DefKind;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
-use crate::passes::codegen::{Cx, not_supported_yet};
+use crate::passes::codegen::Cx;
 use crate::passes::codegen::types::OptRepr;
 
 impl Cx<'_> {
@@ -48,6 +48,7 @@ impl Cx<'_> {
                     PlaceTy::Ty(_) => pc.expr,
                     PlaceTy::SliceTarget { fat, .. } => fat.clone(),
                     PlaceTy::BufferTarget { buf, .. } => buf.clone(),
+                    PlaceTy::Variant { .. } => pc.expr,
                 }
             }
             Operand::Const(c) => self.constant(c, expected),
@@ -89,7 +90,18 @@ impl Cx<'_> {
                 }
                 let def = self.program.def(*d);
                 match def.kind {
-                    DefKind::Variant => not_supported_yet("enums"),
+                    DefKind::Variant => {
+                        let Some(parent) = def.parent else { return "0".into() };
+                        let cty = self.adt_cty(parent);
+                        let (repr, disc) = match self.typed.enums.get(&parent) {
+                            Some(sig) => {
+                                let disc = sig.variants.iter().find(|v| v.def == *d).map(|v| v.discriminant).unwrap_or(0);
+                                (self.cty(sig.repr), disc)
+                            }
+                            None => ("int64_t".to_string(), 0),
+                        };
+                        format!("(({cty}){{ .tag = ({repr})INT64_C({disc}) }})")
+                    }
                     DefKind::ErrorId => format!("((uint32_t){})", self.typed.errors.code(*d)),
                     _ => format!("((uint32_t){})", d.0),
                 }

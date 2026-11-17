@@ -563,8 +563,62 @@ fn arrays_and_unit_functions() {
 }
 
 // ------------------------------------------------------------------------------------------------
-// SLICES
+// ENUMS, SLICES
 // ------------------------------------------------------------------------------------------------
+
+#[test]
+fn enum_payloads_via_downcast() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let c = w.typed.common;
+    let e = w.def(DefKind::Enum, "Shape", None);
+    let circle = w.def(DefKind::Variant, "Circle", Some(e));
+    let rect = w.def(DefKind::Variant, "Rect", Some(e));
+    let empty = w.def(DefKind::Variant, "Empty", Some(e));
+    w.typed.enums.insert(
+        e,
+        mini_oof::datastructures::types::sigs::EnumSig {
+            variants: vec![
+                mini_oof::datastructures::types::sigs::VariantSig { def: circle, name: "Circle".into(), fields: vec![c.i32], field_names: vec![], discriminant: 0 },
+                mini_oof::datastructures::types::sigs::VariantSig { def: rect, name: "Rect".into(), fields: vec![c.i32, c.i32], field_names: vec![], discriminant: 1 },
+                mini_oof::datastructures::types::sigs::VariantSig { def: empty, name: "Empty".into(), fields: vec![], field_names: vec![], discriminant: 2 },
+            ],
+            repr: c.u8,
+            is_copy: true,
+            destructor: None,
+        },
+    );
+    let shape = w.ty(TyKind::Enum { def: e, args: vec![] });
+    let mut b = B::new(main, c.u8, &[]);
+    let s = b.local(shape);
+    b.set(s, Rvalue::Aggregate(AggregateKind::Variant(rect), vec![int(3, c.i32), int(4, c.i32)]));
+    let s2 = b.local(shape);
+    b.set(s2, Rvalue::Use(Operand::Const(Const::Def(empty))));
+    let d = b.local(c.u8);
+    b.set(d, Rvalue::Discriminant(Place::local(s)));
+    let d2 = b.local(c.u8);
+    b.set(d2, Rvalue::Discriminant(Place::local(s2)));
+    println(&mut b, c.unit, vec![str_("% %"), copy(d), copy(d2)]);
+    let is_rect = b.block();
+    let other = b.block();
+    b.term(TerminatorKind::Switch { value: copy(d), targets: vec![(1, is_rect)], otherwise: other });
+    b.at(is_rect);
+    let rp = Place::local(s).project(Projection::Downcast(1));
+    let sum = b.local(c.i32);
+    b.set(
+        sum,
+        Rvalue::Binary(BinOp::Add, Operand::Copy(rp.project(Projection::Field(0))), Operand::Copy(rp.project(Projection::Field(1)))),
+    );
+    b.set(RETURN_PLACE, Rvalue::Cast(copy(sum), c.u8));
+    b.ret();
+    b.at(other);
+    b.set(RETURN_PLACE, Rvalue::Use(int(1, c.u8)));
+    b.ret();
+    w.add(b);
+    let Some(o) = run(&w, "enums") else { return };
+    assert_eq!(stdout(&o), "1 2\n");
+    assert_eq!(o.status.code(), Some(7), "{}", stderr(&o));
+}
 
 #[test]
 fn slices_of_arrays_with_bounds() {

@@ -98,7 +98,17 @@ impl<'a> Cx<'a> {
                 }
                 format!("struct {tag}")
             }
-            TyKind::Enum { .. } => not_supported_yet("enums"),
+            TyKind::Enum { def, .. } => {
+                let def = *def;
+                let tag = format!("oof_E_{}", def.0);
+                self.fwd_struct(&tag);
+                if define {
+                    self.define_enum(def, &tag);
+                } else {
+                    self.pending_types.push(ty);
+                }
+                format!("struct {tag}")
+            }
             TyKind::Array { elem, len } => {
                 let (elem, len) = (*elem, *len);
                 let tag = format!("oof_T_{}", ty.0);
@@ -234,11 +244,44 @@ impl<'a> Cx<'a> {
         });
     }
 
-    /// Ensures the definition of a struct given by its `DefId`, returns its C type.
+    fn define_enum(&mut self, def: DefId, tag: &str) {
+        self.define(tag, |cx| {
+            let Some(sig) = cx.typed.enums.get(&def) else {
+                return "    int64_t tag;\n".to_string();
+            };
+            let mut s = format!("    {} tag;\n", cx.cty(sig.repr));
+            let mut union = String::new();
+            for (vi, v) in sig.variants.iter().enumerate() {
+                let mut fields = String::new();
+                for (fi, f) in v.fields.iter().enumerate() {
+                    if cx.is_zst(*f) {
+                        continue;
+                    }
+                    let _ = writeln!(fields, "            {} f{fi};", cx.cty(*f));
+                }
+                if !fields.is_empty() {
+                    let _ = writeln!(union, "        struct {{\n{fields}        }} v{vi}; /* {} */", v.name);
+                }
+            }
+            if !union.is_empty() {
+                let _ = writeln!(s, "    union {{\n{union}    }} u;");
+            }
+            s
+        })
+    }
+
+    /// Ensures the definition of a struct or enum given by its `DefId`, returns its C type.
     pub(crate) fn adt_cty(&mut self, def: DefId) -> String {
-        let tag = format!("oof_S_{}", def.0);
-        self.fwd_struct(&tag);
-        self.define_struct(def, &tag);
-        format!("struct {tag}")
+        if self.typed.enums.contains_key(&def) {
+            let tag = format!("oof_E_{}", def.0);
+            self.fwd_struct(&tag);
+            self.define_enum(def, &tag);
+            format!("struct {tag}")
+        } else {
+            let tag = format!("oof_S_{}", def.0);
+            self.fwd_struct(&tag);
+            self.define_struct(def, &tag);
+            format!("struct {tag}")
+        }
     }
 }

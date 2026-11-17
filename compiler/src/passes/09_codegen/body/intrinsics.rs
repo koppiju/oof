@@ -137,6 +137,7 @@ impl Cx<'_> {
                 };
                 format!("if ({s}) {{ {inner}}} else oofrt_print_str(\"none\", 4); ")
             }
+            TyKind::Enum { .. } => format!("oofrt_print_i64((int64_t)({e}).tag); "),
             TyKind::Errset(_) => format!("oofrt_print_u64((uint64_t)({e})); "),
             TyKind::Buffer(_) => format!("oofrt_print_str(\"<buffer of \", 11); oofrt_print_u64(({e}).len); oofrt_print_str(\">\", 1); "),
             _ => "oofrt_print_str(\"<value>\", 7); ".into(),
