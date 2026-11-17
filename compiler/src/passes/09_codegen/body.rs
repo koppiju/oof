@@ -1,0 +1,181 @@
+//! C code of MIR bodies: one C function per body, one label per basic block.
+//!
+//! Locals become C locals `_N`; locals with a header (see [`Cx::find_headered`]) are stored as
+//! `struct { oofrt_header h; T v; } _N_r` and accessed as `_N_r.v`. Every place is translated into a C lvalue
+//! together with the header expression of the storage root it lies in ([`PlaceC`]), which links need.
+//!
+//! **Files** (sub-modules in `body/`, each an `impl Cx` block): `places` (places and storage roots), `operands`
+//! (operands, constants, optional values), `rvalues` (assignments), `arith` (checked arithmetic, casts),
+//! `terminators` (control flow, calls), `intrinsics` (printing, length).
+
+mod arith;
+mod intrinsics;
+mod operands;
+mod places;
+mod rvalues;
+mod terminators;
+
+use std::collections::HashSet;
+use std::fmt::Write as _;
+
+use super::{Cx, c_str, not_supported_yet};
+use crate::datastructures::ir::mir::{BasicBlock, Body, Local, Origin, Place, StatementKind};
+use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::ty::TyId;
+use crate::utils::items;
+
+/// Type of a place: a sized oof type, or the unsized target of a slice / buffer.
+#[derive(Debug, Clone)]
+enum PlaceTy {
+    Ty(TyId),
+    /// `*s` for a slice `s`; the string is the C expression of the slice value
+    SliceTarget { elem: TyId, fat: String },
+    /// `*b` for a buffer `b`; the string is the C lvalue of the `oofrt_buffer`
+    BufferTarget { elem: TyId, buf: String },
+}
+
+/// A place translated to C.
+#[derive(Debug, Clone)]
+struct PlaceC {
+    /// C lvalue (meaningless for unsized targets)
+    expr: String,
+    ty: PlaceTy,
+    /// C expression of the `oofrt_header *` of the storage root containing the place (may be `NULL`)
+    root: String,
+}
+
+/// The destination of an assignment: its C lvalue and its type.
+#[derive(Debug, Clone, Copy)]
+struct Dest<'d> {
+    expr: &'d str,
+    ty: TyId,
+}
+
+/// Root expression marking the frame storage of the place's local (used to find the locals that need a header).
+const LOCAL_ROOT: &str = "@local";
+
+/// The state of generating one C function.
+struct FnCx<'b> {
+    body: &'b Body,
+    module: ModuleId,
+    /// locals stored with a header
+    headered: HashSet<Local>,
+    out: String,
+}
+
+impl Cx<'_> {
+    /// The C function of a body.
+    pub(crate) fn gen_body(&mut self, body: &Body) -> String {
+        let module = items::def_module(self.program, body.owner);
+        let mut f = FnCx { body, module, headered: HashSet::new(), out: String::new() };
+        self.find_headered(&mut f);
+
+        let proto = self.body_prototype(body);
+        let mut out = String::new();
+        let _ = writeln!(out, "/* {} */", items::item_path(self.program, body.owner));
+        let _ = writeln!(out, "{proto} {{");
+        for (i, decl) in body.locals.iter().enumerate() {
+            if self.is_zst(decl.ty) {
+                continue;
+            }
+            let cty = self.cty(decl.ty);
+            let comment = decl.name.as_ref().map(|n| format!(" /* {n} */")).unwrap_or_default();
+            if f.headered.contains(&Local(i as u32)) {
+                let _ = writeln!(
+                    out,
+                    "    struct {{ oofrt_header h; {cty} v; }} _{i}_r = {{OOFRT_FRAME_HEADER}};{comment}"
+                );
+            } else {
+                let _ = writeln!(out, "    {cty} _{i};{comment}");
+            }
+        }
+        for arg in body.args() {
+            if self.is_zst(body.local(arg).ty) {
+                continue;
+            }
+            let _ = writeln!(out, "    {} = p{};", local_expr(&f, arg), arg.0);
+        }
+        for (i, block) in body.blocks.iter().enumerate() {
+            let _ = writeln!(f.out, "bb{i}: ;");
+            self.gen_block(&mut f, block);
+        }
+        out.push_str(&f.out);
+        out.push_str("}\n");
+        out
+    }
+
+    /// Locals that are the storage root of a linked place.
+    fn find_headered(&mut self, f: &mut FnCx) {
+        let mut places: Vec<&Place> = Vec::new();
+        for block in &f.body.blocks {
+            for stmt in &block.statements {
+                // links into roots that hybrid borrow checking proved uncounted carry a null root
+                if let StatementKind::Assign(_, rv) = &stmt.kind
+                    && let Some(place) = rv.linked_place()
+                    && (place.global.is_some() || !f.body.uncounted_roots.contains(&place.local))
+                {
+                    places.push(place)
+                }
+            }
+        }
+        for p in places {
+            if p.global.is_some() || self.is_zst(f.body.local(p.local).ty) {
+                continue;
+            }
+            if self.walk_place(f, p, Some(LOCAL_ROOT)).root == LOCAL_ROOT {
+                f.headered.insert(p.local);
+            }
+        }
+    }
+
+    /// `oofrt_panic(msg, file, line, col)`.
+    fn panic_call(&mut self, f: &FnCx, msg: &str, origin: Origin) -> String {
+        let (file, line, col) = self.location(f.module, origin.span.lo);
+        format!("oofrt_panic({}, {}, {line}, {col})", c_str(msg.as_bytes()), c_str(file.as_bytes()))
+    }
+
+    fn gen_block(&mut self, f: &mut FnCx, block: &BasicBlock) {
+        for stmt in &block.statements {
+            let origin = stmt.origin;
+            match &stmt.kind {
+                StatementKind::Assign(place, rv) => {
+                    let code = self.assign(f, place, rv, origin);
+                    if !code.is_empty() {
+                        let _ = writeln!(f.out, "    {code}");
+                    }
+                }
+                StatementKind::StorageLive(l) => {
+                    if f.headered.contains(l) {
+                        let _ = writeln!(f.out, "    _{}_r.h = OOFRT_FRAME_HEADER;", l.0);
+                    }
+                }
+                StatementKind::ReleaseLocks { .. } => {
+                    let _ = writeln!(f.out, "    {};", not_supported_yet("locks"));
+                }
+                StatementKind::StorageDead(_) | StatementKind::Nop => {}
+                StatementKind::SetNone(place) => {
+                    let pc = self.place(f, place);
+                    if let Some(ty) = self.place_ty(&pc) {
+                        let none = self.none_expr(ty);
+                        let _ = writeln!(f.out, "    {} = {none};", pc.expr);
+                    }
+                }
+                StatementKind::DestroyGroup { .. } => {
+                    let _ = writeln!(f.out, "    {};", not_supported_yet("destruction groups"));
+                }
+                StatementKind::Drop(_) => {
+                    let _ = writeln!(f.out, "    {};", not_supported_yet("drops"));
+                }
+                StatementKind::Rt(_) => {
+                    let _ = writeln!(f.out, "    {};", not_supported_yet("runtime checks and their bookkeeping"));
+                }
+            }
+        }
+        self.terminator(f, block);
+    }
+}
+
+/// The C lvalue of a local.
+fn local_expr(f: &FnCx, l: Local) -> String {
+    if f.headered.contains(&l) { format!("_{}_r.v", l.0) } else { format!("_{}", l.0) }
+}

@@ -1,0 +1,167 @@
+//! C expressions of operands and constants, and of optional values.
+
+use super::{FnCx, PlaceTy};
+use crate::datastructures::ir::mir::{Const, Operand};
+use crate::datastructures::types::def::DefKind;
+use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
+use crate::passes::codegen::{Cx, not_supported_yet};
+use crate::passes::codegen::types::OptRepr;
+
+impl Cx<'_> {
+    /// The type of an operand, if known (`None` for function and payload-free variant constants and unsized places).
+    pub(super) fn operand_ty(&mut self, f: &FnCx, op: &Operand) -> Option<TyId> {
+        match op {
+            Operand::Copy(p) | Operand::Move(p) => {
+                let pc = self.place(f, p);
+                self.place_ty(&pc)
+            }
+            Operand::Const(c) => match c {
+                Const::Int { ty, .. } | Const::Float { ty, .. } => Some(*ty),
+                Const::Bool(_) => Some(self.typed.common.bool),
+                Const::Char(_) => Some(self.typed.common.char),
+                Const::Unit => Some(self.typed.common.unit),
+                Const::Str(_) => Some(self.typed.common.str),
+                Const::None { ty } => match self.kind(*ty) {
+                    TyKind::Optional(_) => Some(*ty),
+                    _ => None,
+                },
+                Const::Fn(_) | Const::Def(_) => None,
+            },
+        }
+    }
+
+    /// Whether the operand has no C value.
+    pub(super) fn is_zst_operand(&mut self, f: &FnCx, op: &Operand) -> bool {
+        match op {
+            Operand::Const(Const::Unit) => true,
+            Operand::Const(_) => false,
+            _ => self.operand_ty(f, op).map(|t| self.is_zst(t)).unwrap_or(false),
+        }
+    }
+
+    /// C expression of an operand; `expected` is the type of the destination if known.
+    pub(super) fn operand(&mut self, f: &FnCx, op: &Operand, expected: Option<TyId>) -> String {
+        match op {
+            Operand::Copy(p) | Operand::Move(p) => {
+                let pc = self.place(f, p);
+                match &pc.ty {
+                    PlaceTy::Ty(_) => pc.expr,
+                    PlaceTy::SliceTarget { fat, .. } => fat.clone(),
+                    PlaceTy::BufferTarget { buf, .. } => buf.clone(),
+                }
+            }
+            Operand::Const(c) => self.constant(c, expected),
+        }
+    }
+
+    /// C expression of a constant (`expected`: the type of the destination, for `none`).
+    pub(crate) fn constant(&mut self, c: &Const, expected: Option<TyId>) -> String {
+        match c {
+            Const::Int { value, ty } => {
+                let cty = self.cty(*ty);
+                format!("(({cty})UINT64_C({}))", *value as u64)
+            }
+            Const::Float { value, ty } => {
+                let lit = if value.is_nan() {
+                    "(0.0 / 0.0)".to_string()
+                } else if value.is_infinite() {
+                    if *value > 0.0 { "(1.0 / 0.0)".into() } else { "(-1.0 / 0.0)".into() }
+                } else {
+                    format!("{value:e}")
+                };
+                match self.kind(*ty) {
+                    TyKind::Float(FloatTy::F32) => format!("((float){lit})"),
+                    _ => format!("((double){lit})"),
+                }
+            }
+            Const::Bool(b) => if *b { "true" } else { "false" }.to_string(),
+            Const::Char(c) => format!("((uint8_t){c})"),
+            Const::Unit => "/* u0 */ 0".to_string(),
+            Const::Str(bytes) => {
+                let name = self.string_literal(bytes);
+                let cty = self.cty(self.typed.common.str);
+                format!("(({cty}){{{name}, NULL, {}}})", bytes.len())
+            }
+            Const::Fn(d) => self.fn_name(*d),
+            Const::Def(d) => {
+                if (d.0 as usize) >= self.program.defs.len() {
+                    return format!("((uint32_t){})", d.0);
+                }
+                let def = self.program.def(*d);
+                match def.kind {
+                    DefKind::Variant => not_supported_yet("enums"),
+                    DefKind::ErrorId => format!("((uint32_t){})", self.typed.errors.code(*d)),
+                    _ => format!("((uint32_t){})", d.0),
+                }
+            }
+            Const::None { ty } => {
+                let opt = match expected {
+                    Some(e) if matches!(self.kind(e), TyKind::Optional(_)) => e,
+                    _ => *ty,
+                };
+                self.none_expr(opt)
+            }
+        }
+    }
+
+    /// C expression of `none` of the optional type `opt`.
+    pub(super) fn none_expr(&mut self, opt: TyId) -> String {
+        match self.kind(opt).clone() {
+            TyKind::Optional(inner) => match self.opt_repr(inner) {
+                OptRepr::Ptr => "NULL".to_string(),
+                _ => format!("(({}){{0}})", self.cty(opt)),
+            },
+            _ => "NULL".to_string(),
+        }
+    }
+
+    /// C expression of `some(val)` of the optional type `opt`.
+    pub(super) fn some_expr(&mut self, opt: TyId, val: &str) -> String {
+        match self.kind(opt).clone() {
+            TyKind::Optional(inner) => match self.opt_repr(inner) {
+                OptRepr::Ptr | OptRepr::Fat => val.to_string(),
+                OptRepr::Tagged => {
+                    let cty = self.cty(opt);
+                    if self.is_zst(inner) {
+                        format!("(({cty}){{true}})")
+                    } else {
+                        format!("(({cty}){{true, {val}}})")
+                    }
+                }
+            },
+            _ => val.to_string(),
+        }
+    }
+
+    /// C condition testing whether an optional value expression holds `some`.
+    pub(super) fn is_some_expr(&mut self, opt: TyId, e: &str) -> String {
+        match self.kind(opt).clone() {
+            TyKind::Optional(inner) => match self.opt_repr(inner) {
+                OptRepr::Ptr => format!("({e} != NULL)"),
+                OptRepr::Fat => format!("(({e}).ptr != NULL)"),
+                OptRepr::Tagged => format!("({e}).some"),
+            },
+            _ => "true".to_string(),
+        }
+    }
+
+    /// C expression of the payload of an optional value expression known to be `some`.
+    pub(super) fn payload_expr(&mut self, opt: TyId, e: &str) -> String {
+        match self.kind(opt).clone() {
+            TyKind::Optional(inner) => match self.opt_repr(inner) {
+                OptRepr::Ptr | OptRepr::Fat => e.to_string(),
+                OptRepr::Tagged => format!("({e}).val"),
+            },
+            _ => e.to_string(),
+        }
+    }
+
+    /// `oofrt_link` value of a link-like value expression (link, slice, optional of those)
+    pub(super) fn as_link(&mut self, ty: TyId, e: &str) -> String {
+        match self.kind(ty) {
+            TyKind::Link { .. } => e.to_string(),
+            TyKind::Optional(inner) if matches!(self.kind(*inner), TyKind::Link { .. }) => e.to_string(),
+            _ => format!("oof_mklink((void *)({e}).ptr, ({e}).root)"),
+        }
+    }
+}

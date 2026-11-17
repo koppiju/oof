@@ -29,4 +29,7 @@ pub mod hbc;
 #[path = "08_report/report.rs"]
 pub mod report;
 
+#[path = "09_codegen/codegen.rs"]
+pub mod codegen;
+
 pub mod legacy;

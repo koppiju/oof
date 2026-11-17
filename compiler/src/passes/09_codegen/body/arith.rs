@@ -1,0 +1,167 @@
+//! Checked arithmetic, comparisons and casts.
+
+use std::fmt::Write as _;
+
+use super::{Dest, FnCx};
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::mir::{Operand, Origin};
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
+use crate::passes::codegen::Cx;
+use crate::passes::codegen::types::int_cty;
+
+impl Cx<'_> {
+    /// `v as to` (from the operand type `from`, if known); float to integer conversions saturate.
+    pub(super) fn cast(&mut self, from: Option<TyId>, to: TyId, v: &str) -> String {
+        let cty = self.cty(to);
+        let Some(from) = from else { return format!("(({cty})({v}))") };
+        match (self.kind(from).clone(), self.kind(to).clone()) {
+            (TyKind::Float(_), TyKind::Int(i)) => format!("oof_sat_{}((double)({v}))", i.name()),
+            (TyKind::Link { .. }, _) => format!("(({cty})({v}).ptr)"),
+            (TyKind::Raw { .. }, TyKind::Int(_)) => format!("(({cty})(uintptr_t)({v}))"),
+            (TyKind::Int(_), TyKind::Raw { .. }) => format!("(({cty})(uintptr_t)({v}))"),
+            _ => format!("(({cty})({v}))"),
+        }
+    }
+
+    /// `dest = a op b`. Integer arithmetic is checked: overflow, division by zero and out-of-range shift amounts
+    /// panic.
+    pub(super) fn binary(&mut self, f: &FnCx, dest: Dest, op: BinOp, a: &Operand, b: &Operand, origin: Origin) -> String {
+        let Dest { expr: dst, ty: dty } = dest;
+        let aty = self.operand_ty(f, a).or_else(|| self.operand_ty(f, b)).unwrap_or(dty);
+        let bty = self.operand_ty(f, b).unwrap_or(aty);
+        let va = self.operand(f, a, Some(aty));
+        let vb = self.operand(f, b, Some(bty));
+        let kind = self.kind(aty).clone();
+        let cty = self.cty(dty);
+        if op == BinOp::Coalesce {
+            let s = self.is_some_expr(aty, &va);
+            let p = self.payload_expr(aty, &va);
+            return format!("{dst} = {s} ? {p} : {vb};");
+        }
+        if matches!(op, BinOp::Eq | BinOp::Ne) && !matches!(kind, TyKind::Int(_)) {
+            let eq = self.eq_expr(aty, &va, &vb);
+            let not = if op == BinOp::Ne { "!" } else { "" };
+            return format!("{dst} = ({cty}){not}{eq};");
+        }
+        let TyKind::Int(int) = kind else {
+            // floats, bools, chars, pointers
+            let c = match op {
+                BinOp::And => "&&",
+                BinOp::Or => "||",
+                _ => c_binop(op),
+            };
+            return format!("{dst} = ({cty})({va} {c} {vb});");
+        };
+        let acty = self.cty(aty);
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let builtin = match op {
+                    BinOp::Add => "__builtin_add_overflow",
+                    BinOp::Sub => "__builtin_sub_overflow",
+                    _ => "__builtin_mul_overflow",
+                };
+                let p = self.panic_call(f, "integer overflow", origin);
+                format!("{{ {acty} t; if ({builtin}({va}, {vb}, &t)) {p}; {dst} = t; }}")
+            }
+            BinOp::Div | BinOp::Rem => {
+                let pz = self.panic_call(f, "division by zero", origin);
+                let mut s = format!("{{ {acty} x = {va}, y = {vb}; if (y == 0) {pz}; ");
+                if int.is_signed() {
+                    let po = self.panic_call(f, "integer overflow", origin);
+                    let _ = write!(s, "if (y == -1 && x == {}) {po}; ", min_literal(int));
+                }
+                let c = if op == BinOp::Div { "/" } else { "%" };
+                let _ = write!(s, "{dst} = ({acty})(x {c} y); }}");
+                s
+            }
+            BinOp::Shl | BinOp::Shr => {
+                let bits = int.bits();
+                let p = self.panic_call(f, "shift amount out of range", origin);
+                let ucty = int_cty(unsigned_of(int));
+                let shift = if op == BinOp::Shl {
+                    format!("({acty})(({ucty})x << s)")
+                } else {
+                    format!("({acty})(x >> s)")
+                };
+                let neg_check = match self.kind(bty) {
+                    TyKind::Int(bi) if bi.is_signed() => format!("({vb}) < 0 || "),
+                    _ => String::new(),
+                };
+                format!(
+                    "{{ {acty} x = {va}; if ({neg_check}(uint64_t)({vb}) >= {bits}) {p}; unsigned s = (unsigned)({vb}); {dst} = {shift}; }}"
+                )
+            }
+            // bitwise operators and comparisons cannot fail
+            _ => format!("{dst} = ({cty})({va} {} {vb});", c_binop(op)),
+        }
+    }
+}
+
+impl Cx<'_> {
+    /// C expression telling whether the values `a` and `b` (side-effect free C expressions) of type `ty` are equal
+    /// (`docs/book/src/expr/operators.md#comparison-operators`): links compare their targets' addresses, and
+    /// optionals are equal iff both are `none`, or both are `some` with equal payloads.
+    fn eq_expr(&mut self, ty: TyId, a: &str, b: &str) -> String {
+        match self.kind(ty).clone() {
+            TyKind::Link { .. } => format!("(({a}).ptr == ({b}).ptr)"),
+            TyKind::Optional(inner) => {
+                let (sa, sb) = (self.is_some_expr(ty, a), self.is_some_expr(ty, b));
+                let (pa, pb) = (self.payload_expr(ty, a), self.payload_expr(ty, b));
+                let payloads = self.eq_expr(inner, &pa, &pb);
+                format!("({sa} == {sb} && (!{sa} || {payloads}))")
+            }
+            _ => format!("(({a}) == ({b}))"),
+        }
+    }
+}
+
+/// The C operator of a binary operator (`&&`/`||` are lowered to control flow; `??` never reaches C as an
+/// operator).
+fn c_binop(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Rem => "%",
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
+        BinOp::BitAnd => "&",
+        BinOp::BitXor => "^",
+        BinOp::BitOr => "|",
+        BinOp::Lt => "<",
+        BinOp::Le => "<=",
+        BinOp::Gt => ">",
+        BinOp::Ge => ">=",
+        BinOp::Eq => "==",
+        BinOp::Ne => "!=",
+        BinOp::And => "&",
+        BinOp::Or => "|",
+        BinOp::Coalesce => "??",
+    }
+}
+
+/// The unsigned integer type of the same width.
+fn unsigned_of(i: IntTy) -> IntTy {
+    use IntTy::*;
+    match i {
+        I8 => U8,
+        I16 => U16,
+        I32 => U32,
+        I64 => U64,
+        Isize => Usize,
+        other => other,
+    }
+}
+
+/// The C literal of the minimum of a signed integer type (`0` for unsigned types).
+fn min_literal(i: IntTy) -> String {
+    use IntTy::*;
+    match i {
+        I8 => "INT8_MIN".into(),
+        I16 => "INT16_MIN".into(),
+        I32 => "INT32_MIN".into(),
+        I64 | Isize => "INT64_MIN".into(),
+        _ => "0".into(),
+    }
+}

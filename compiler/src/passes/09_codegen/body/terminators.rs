@@ -1,0 +1,87 @@
+//! Terminators and calls.
+
+use std::fmt::Write as _;
+
+use super::{FnCx, local_expr};
+use crate::datastructures::ir::mir::{BasicBlock, Callee, Operand, Place, RETURN_PLACE, TerminatorKind};
+use crate::datastructures::types::ty::TyId;
+use crate::passes::codegen::{Cx, not_supported_yet};
+
+impl Cx<'_> {
+    /// The C statement of a block's terminator.
+    pub(super) fn terminator(&mut self, f: &mut FnCx, block: &BasicBlock) {
+        let term = &block.terminator;
+        let origin = term.origin;
+        let code = match &term.kind {
+            TerminatorKind::Goto(b) => format!("goto bb{};", b.0),
+            TerminatorKind::If { cond, then, else_ } => {
+                let c = self.operand(f, cond, Some(self.typed.common.bool));
+                format!("if ({c}) goto bb{}; else goto bb{};", then.0, else_.0)
+            }
+            TerminatorKind::Switch { value, targets, otherwise } => {
+                let ty = self.operand_ty(f, value);
+                let v = self.operand(f, value, ty);
+                let cty = match ty {
+                    Some(t) => self.cty(t),
+                    None => "uint64_t".to_string(),
+                };
+                let mut s = format!("switch ({v}) {{");
+                for (val, target) in targets {
+                    let _ = write!(s, " case ({cty})UINT64_C({}): goto bb{};", *val as u64, target.0);
+                }
+                let _ = write!(s, " default: goto bb{}; }}", otherwise.0);
+                s
+            }
+            TerminatorKind::Call { callee, args, destination, target } => {
+                let mut s = self.call(f, callee, args, destination);
+                let _ = write!(s, " goto bb{};", target.0);
+                s
+            }
+            TerminatorKind::Return => {
+                if self.is_zst(f.body.local(RETURN_PLACE).ty) {
+                    "return;".to_string()
+                } else {
+                    format!("return {};", local_expr(f, RETURN_PLACE))
+                }
+            }
+            TerminatorKind::Panic(msg) => format!("{};", self.panic_call(f, msg, origin)),
+            TerminatorKind::PanicError { .. } => format!("{};", not_supported_yet("fallible results")),
+            TerminatorKind::Unreachable => "__builtin_unreachable();".to_string(),
+        };
+        let _ = writeln!(f.out, "    {code}");
+    }
+
+    /// `dest = callee(args);` (zero-sized arguments and results omitted).
+    pub(super) fn call(&mut self, f: &mut FnCx, callee: &Callee, args: &[Operand], dest: &Place) -> String {
+        let d = self.place(f, dest);
+        let dty = self.place_ty(&d);
+        let dest_zst = dty.map(|t| self.is_zst(t)).unwrap_or(true);
+        let callee_expr = match callee {
+            Callee::Intrinsic { kind, .. } => return self.intrinsic(f, *kind, args, &d),
+            Callee::Spawn(_) => return format!("{};", not_supported_yet("starting contexts")),
+            Callee::Fn(def) => self.fn_name(*def),
+            Callee::Indirect(op) => {
+                let v = self.operand(f, op, None);
+                format!("({v})")
+            }
+        };
+        // expected parameter types (for `none` constants)
+        let param_tys: Vec<TyId> = match callee {
+            Callee::Fn(def) => match self.bodies.get(def) {
+                Some(b) => b.args().map(|a| b.local(a).ty).collect(),
+                None => self.typed.fns.get(def).map(|s| s.params.iter().map(|p| p.ty).collect()).unwrap_or_default(),
+            },
+            _ => Vec::new(),
+        };
+        let mut vals = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let pty = param_tys.get(i).copied();
+            if pty.map(|t| self.is_zst(t)).unwrap_or(false) || self.is_zst_operand(f, a) {
+                continue;
+            }
+            vals.push(self.operand(f, a, pty));
+        }
+        let call = format!("{callee_expr}({})", vals.join(", "));
+        if dest_zst { format!("{call};") } else { format!("{} = {call};", d.expr) }
+    }
+}

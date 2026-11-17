@@ -1,0 +1,231 @@
+//! C statements for assignments of rvalues.
+
+use super::{Dest, FnCx, PlaceC, PlaceTy};
+use crate::datastructures::ir::ast::UnOp;
+use crate::datastructures::ir::mir::{AggregateKind, Operand, Origin, Place, Rvalue};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::codegen::{Cx, not_supported_yet};
+
+impl Cx<'_> {
+    /// C statements for `place = rvalue`.
+    pub(super) fn assign(&mut self, f: &mut FnCx, place: &Place, rv: &Rvalue, origin: Origin) -> String {
+        let d = self.place(f, place);
+        let Some(dty) = self.place_ty(&d) else {
+            return "/* assignment to an unsized place */".to_string();
+        };
+        if self.is_zst(dty) {
+            return String::new();
+        }
+        let dst = d.expr.clone();
+        match rv {
+            Rvalue::Use(op) => {
+                let v = self.operand(f, op, Some(dty));
+                format!("{dst} = {v};")
+            }
+            Rvalue::Link { place, .. } => {
+                let pc = self.place(f, place);
+                let v = self.make_link(f, dty, pc);
+                format!("{dst} = {v};")
+            }
+            Rvalue::RawAddr { place, .. } => {
+                let pc = self.place(f, place);
+                let cty = self.cty(dty);
+                let v = match &pc.ty {
+                    PlaceTy::Ty(_) => format!("&{}", pc.expr),
+                    PlaceTy::SliceTarget { fat, .. } => format!("({fat}).ptr"),
+                    PlaceTy::BufferTarget { buf, .. } => format!("({buf}).data"),
+                };
+                format!("{dst} = ({cty})({v});")
+            }
+            Rvalue::Unary(op, a) => {
+                let ty = self.operand_ty(f, a).unwrap_or(dty);
+                let v = self.operand(f, a, Some(ty));
+                let cty = self.cty(dty);
+                match (op, self.kind(ty).clone()) {
+                    (UnOp::Neg, TyKind::Int(i)) if i.is_signed() => {
+                        let p = self.panic_call(f, "integer overflow", origin);
+                        format!(
+                            "{{ {cty} t; if (__builtin_sub_overflow(({cty})0, {v}, &t)) {p}; {dst} = t; }}"
+                        )
+                    }
+                    (UnOp::Neg, _) => format!("{dst} = ({cty})(-{v});"),
+                    (UnOp::Not, TyKind::Bool) => format!("{dst} = !{v};"),
+                    (UnOp::Not | UnOp::BitNot, _) => format!("{dst} = ({cty})(~{v});"),
+                    (UnOp::Deref, _) => {
+                        let t = self.as_link(ty, &v);
+                        format!("{dst} = *({cty} *)({t}).ptr;")
+                    }
+                }
+            }
+            Rvalue::Binary(op, a, b) => self.binary(f, Dest { expr: &dst, ty: dty }, *op, a, b, origin),
+            Rvalue::Cast(op, to) => {
+                let from = self.operand_ty(f, op);
+                let v = self.operand(f, op, from);
+                let e = self.cast(from, *to, &v);
+                format!("{dst} = {e};")
+            }
+            Rvalue::Some(op) => {
+                let inner = match self.kind(dty) {
+                    TyKind::Optional(i) => Some(*i),
+                    _ => None,
+                };
+                let v = if self.is_zst_operand(f, op) { String::new() } else { self.operand(f, op, inner) };
+                let e = self.some_expr(dty, &v);
+                format!("{dst} = {e};")
+            }
+            Rvalue::Aggregate(kind, ops) => self.aggregate(f, &dst, dty, kind, ops),
+            Rvalue::Repeat(op, n) => {
+                let TyKind::Array { elem, .. } = self.kind(dty).clone() else {
+                    return "/* repeat into a non-array */".to_string();
+                };
+                if self.is_zst(elem) || *n == 0 {
+                    return String::new();
+                }
+                let ecty = self.cty(elem);
+                let v = self.operand(f, op, Some(elem));
+                format!("{{ {ecty} v = {v}; for (uint64_t i = 0; i < {n}; i++) {dst}.a[i] = v; }}")
+            }
+            Rvalue::New(op) => {
+                let target = match self.kind(dty).clone() {
+                    TyKind::Owner(t) => t,
+                    TyKind::Optional(i) => match self.kind(i) {
+                        TyKind::Owner(t) => *t,
+                        _ => return "/* new into a non-owner */".to_string(),
+                    },
+                    _ => return "/* new into a non-owner */".to_string(),
+                };
+                if self.is_zst(target) {
+                    return format!("{{ void *o = oofrt_alloc(0, 1); {dst} = o; }}");
+                }
+                let tcty = self.cty(target);
+                let v = self.operand(f, op, Some(target));
+                format!(
+                    "{{ {tcty} v = {v}; {tcty} *o = oofrt_alloc(sizeof({tcty}), _Alignof({tcty})); *o = v; {dst} = o; }}"
+                )
+            }
+            Rvalue::NewBuffer => format!("{dst} = (oofrt_buffer){{0}};"),
+            Rvalue::Len(p) => {
+                let pc = self.place(f, p);
+                let l = self.len_expr(f, pc);
+                format!("{dst} = {l};")
+            }
+            Rvalue::IsSome(p) => {
+                let pc = self.place(f, p);
+                let e = match self.place_ty(&pc) {
+                    Some(t) => self.is_some_expr(t, &pc.expr),
+                    None => "true".into(),
+                };
+                format!("{dst} = {e};")
+            }
+            Rvalue::SliceOf { place, lo, hi, .. } => {
+                let pc = self.place(f, place);
+                let whole = self.make_link(f, dty, pc);
+                let scty = self.cty(dty);
+                let usize_ = self.typed.common.usize;
+                let lo = self.operand(f, lo, Some(usize_));
+                let hi = match hi {
+                    Some(h) => self.operand(f, h, Some(usize_)),
+                    None => "s.len".to_string(),
+                };
+                let p = self.panic_call(f, "slice out of bounds", origin);
+                format!(
+                    "{{ {scty} s = {whole}; uint64_t lo = (uint64_t)({lo}), hi = (uint64_t)({hi}); if (lo > hi || hi > s.len) {p}; s.ptr += lo; s.len = hi - lo; {dst} = s; }}"
+                )
+            }
+            Rvalue::Failure(_) => format!("{};", not_supported_yet("fallible results")),
+            Rvalue::Discriminant(p) => {
+                let pc = self.place(f, p);
+                let cty = self.cty(dty);
+                match self.place_ty(&pc).map(|t| self.kind(t).clone()) {
+                    Some(TyKind::Optional(_)) => {
+                        let t = self.place_ty(&pc).unwrap();
+                        let e = self.is_some_expr(t, &pc.expr);
+                        format!("{dst} = ({cty}){e};")
+                    }
+                    _ => format!("{dst} = ({cty})({});", pc.expr),
+                }
+            }
+        }
+    }
+
+    /// Value of type `dty` (a link, slice, or optional of those) linking to `pc`.
+    pub(super) fn make_link(&mut self, f: &FnCx, dty: TyId, pc: PlaceC) -> String {
+        let target_kind = match self.kind(dty).clone() {
+            TyKind::Optional(i) => self.kind(i).clone(),
+            k => k,
+        };
+        let root = pc.root.clone();
+        match target_kind {
+            TyKind::Slice { elem, .. } => {
+                let scty = self.cty(dty);
+                let ecty = self.cty_ref(elem);
+                let pc = self.autoderef_to_seq(f, pc);
+                match &pc.ty {
+                    PlaceTy::SliceTarget { fat, .. } => fat.clone(),
+                    PlaceTy::BufferTarget { buf, .. } => {
+                        format!("(({scty}){{({ecty} *)({buf}).data, oof_hdr(({buf}).data), ({buf}).len}})")
+                    }
+                    PlaceTy::Ty(t) => match self.kind(*t).clone() {
+                        TyKind::Array { len, .. } => {
+                            format!("(({scty}){{({ecty} *)&{}, {}, {len}}})", pc.expr, pc.root)
+                        }
+                        TyKind::Slice { .. } => pc.expr.clone(),
+                        TyKind::Buffer(_) => {
+                            let b = pc.expr;
+                            format!("(({scty}){{({ecty} *)({b}).data, oof_hdr(({b}).data), ({b}).len}})")
+                        }
+                        _ => format!("(({scty}){{({ecty} *)&{}, {root}, 1}})", pc.expr),
+                    },
+                }
+            }
+            _ => match &pc.ty {
+                PlaceTy::Ty(_) => format!("oof_mklink((void *)&{}, {root})", pc.expr),
+                PlaceTy::SliceTarget { fat, .. } => format!("oof_mklink((void *)({fat}).ptr, ({fat}).root)"),
+                PlaceTy::BufferTarget { buf, .. } => format!("oof_mklink((void *)&{buf}, {root})"),
+            },
+        }
+    }
+
+    /// Designated initializers `.fN = value` of the fields of a struct or variant (zero-sized fields omitted).
+    fn field_inits(&mut self, f: &FnCx, ops: &[Operand], fields: &[TyId]) -> Vec<String> {
+        let mut inits = Vec::new();
+        for (i, op) in ops.iter().enumerate() {
+            let fty = fields.get(i).copied();
+            if fty.is_some_and(|t| self.is_zst(t)) || self.is_zst_operand(f, op) {
+                continue;
+            }
+            let v = self.operand(f, op, fty);
+            inits.push(format!(".f{i} = {v}"));
+        }
+        inits
+    }
+
+    /// `dst = aggregate` for a struct or array value.
+    pub(super) fn aggregate(&mut self, f: &FnCx, dst: &str, dty: TyId, kind: &AggregateKind, ops: &[Operand]) -> String {
+        match kind {
+            AggregateKind::Struct(def) => {
+                let cty = self.adt_cty(*def);
+                let fields = self.tcx().struct_def_fields(*def);
+                let inits = self.field_inits(f, ops, &fields);
+                if inits.is_empty() {
+                    format!("{dst} = ({cty}){{0}};")
+                } else {
+                    format!("{dst} = ({cty}){{{}}};", inits.join(", "))
+                }
+            }
+            AggregateKind::Array(_) => {
+                let cty = self.cty(dty);
+                let elem = match self.kind(dty) {
+                    TyKind::Array { elem, .. } => Some(*elem),
+                    _ => None,
+                };
+                if ops.is_empty() || elem.map(|e| self.is_zst(e)).unwrap_or(false) {
+                    return format!("{dst} = ({cty}){{0}};");
+                }
+                let vals: Vec<String> = ops.iter().map(|op| self.operand(f, op, elem)).collect();
+                format!("{dst} = ({cty}){{{{{}}}}};", vals.join(", "))
+            }
+            AggregateKind::Variant(_) => format!("{};", not_supported_yet("enums")),
+        }
+    }
+}

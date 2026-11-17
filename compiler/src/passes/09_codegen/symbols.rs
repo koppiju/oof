@@ -1,0 +1,126 @@
+//! Names in the generated C code: functions and their prototypes, string literals and source locations.
+
+use std::fmt::Write as _;
+
+use super::Cx;
+use crate::datastructures::ir::mir;
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::ty::TyId;
+
+impl Cx<'_> {
+    /// Whether the body of `def` is a C function (functions and global initializers).
+    pub(crate) fn is_fn_def(&self, def: DefId) -> bool {
+        if (def.0 as usize) >= self.program.defs.len() {
+            return true;
+        }
+        matches!(self.program.def(def).kind, DefKind::Fn | DefKind::AssocFn | DefKind::Static)
+    }
+
+    /// Type of a global variable.
+    pub(crate) fn global(&self, def: DefId) -> TyId {
+        match self.typed.statics.get(&def) {
+            Some((ty, _)) => *ty,
+            None => self.typed.common.error,
+        }
+    }
+
+    /// `R name(T1, ...)`-style prototype: zero-sized parameters are dropped, a zero-sized result is `void`.
+    fn prototype(
+        &mut self,
+        name: &str,
+        ret: TyId,
+        params: impl IntoIterator<Item = (TyId, Option<String>)>,
+    ) -> String {
+        let ret = if self.is_zst(ret) { "void".to_string() } else { self.cty(ret) };
+        let mut ps = Vec::new();
+        for (ty, param_name) in params {
+            if self.is_zst(ty) {
+                continue;
+            }
+            let cty = self.cty(ty);
+            ps.push(match param_name {
+                Some(n) => format!("{cty} {n}"),
+                None => cty,
+            });
+        }
+        let ps = if ps.is_empty() { "void".to_string() } else { ps.join(", ") };
+        format!("{ret} {name}({ps})")
+    }
+
+    /// C name of a function; declares functions without MIR body from their signature.
+    pub(crate) fn fn_name(&mut self, def: DefId) -> String {
+        let is_extern = self.typed.fns.get(&def).map(|s| s.is_extern).unwrap_or(false);
+        let name = if is_extern && !self.bodies.contains_key(&def) {
+            self.program.def(def).name.clone()
+        } else {
+            format!("oof_f_{}", def.0)
+        };
+        if !self.bodies.contains_key(&def)
+            && self.protos_done.insert(def)
+            && let Some(sig) = self.typed.fns.get(&def)
+        {
+            let proto = self.prototype(&name, sig.result, sig.params.iter().map(|p| (p.ty, None)));
+            let _ = writeln!(self.fn_protos, "{proto};");
+        }
+        name
+    }
+
+    /// `R oof_f_N(T1 p1, ...)` for a body.
+    pub(crate) fn body_prototype(&mut self, body: &mir::Body) -> String {
+        let name = self.fn_name(body.owner);
+        let params: Vec<(TyId, Option<String>)> =
+            body.args().map(|arg| (body.local(arg).ty, Some(format!("p{}", arg.0)))).collect();
+        self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params)
+    }
+
+    /// Name of a static string literal holding `bytes`.
+    pub(crate) fn string_literal(&mut self, bytes: &[u8]) -> String {
+        if let Some(name) = self.strings.get(bytes) {
+            return name.clone();
+        }
+        let name = format!("oof_str_{}", self.strings.len());
+        let mut init: Vec<String> = bytes.iter().map(|b| b.to_string()).collect();
+        init.push("0".into());
+        let _ = writeln!(self.statics, "static uint8_t {name}[] = {{{}}};", init.join(", "));
+        self.strings.insert(bytes.to_vec(), name.clone());
+        name
+    }
+
+    /// File name, 1-based line and column of a byte offset in a module (like
+    /// [`items::location`](crate::utils::items::location), with the line starts of every module computed once).
+    pub(crate) fn location(&mut self, module: ModuleId, offset: usize) -> (String, u32, u32) {
+        let Some(m) = self.program.modules.get(module.0 as usize) else {
+            return ("<unknown>".to_string(), 0, 0);
+        };
+        let starts = self.line_cache.entry(module).or_insert_with(|| {
+            let newlines = m.source.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1);
+            std::iter::once(0).chain(newlines).collect()
+        });
+        let offset = offset.min(m.source.len());
+        let line = match starts.binary_search(&offset) {
+            Ok(i) => i,
+            Err(i) => i - 1,
+        };
+        let col = offset - starts[line];
+        (m.file.display().to_string(), line as u32 + 1, col as u32 + 1)
+    }
+}
+
+/// A C string literal for arbitrary bytes.
+pub(crate) fn c_str(bytes: &[u8]) -> String {
+    let mut s = String::from("\"");
+    for &b in bytes {
+        match b {
+            b'"' => s.push_str("\\\""),
+            b'\\' => s.push_str("\\\\"),
+            b'\n' => s.push_str("\\n"),
+            b'\t' => s.push_str("\\t"),
+            0x20..=0x7e => s.push(b as char),
+            _ => {
+                let _ = write!(s, "\\{:03o}", b);
+            }
+        }
+    }
+    s.push('"');
+    s
+}

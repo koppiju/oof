@@ -1,0 +1,604 @@
+//! End-to-end tests of the C code generator: MIR bodies are built by hand, translated to C, compiled with
+//! `$CC` together with the runtime and executed.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use mini_oof::passes::codegen::{build_executable, build_executable_with, emit_c};
+use mini_oof::datastructures::ir::hir::Intrinsic;
+use mini_oof::datastructures::ir::mir::*;
+use mini_oof::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
+use mini_oof::passes::resolver::{ModuleData, Program};
+use mini_oof::datastructures::types::sigs::{FieldSig, StructSig, Typed};
+use mini_oof::datastructures::types::ty::{TyId, TyKind, Types};
+use mini_oof::datastructures::ir::ast::{self, BinOp, NodeId};
+use mini_oof::datastructures::span::Span;
+
+// ------------------------------------------------------------------------------------------------
+// PROGRAM / TYPED SCAFFOLDING
+// ------------------------------------------------------------------------------------------------
+
+struct World {
+    program: Program,
+    typed: Typed,
+    bodies: HashMap<DefId, Body>,
+}
+
+impl World {
+    fn new(source: &str) -> World {
+        let mut program = Program::default();
+        program.modules.push(ModuleData {
+            id: ModuleId(0),
+            name: "src".into(),
+            file: PathBuf::from("test.oof"),
+            source: source.to_string(),
+            ast: ast::Module { attrs: vec![], items: vec![] },
+            names: HashMap::new(),
+            globs: vec![],
+        });
+        program.root = ModuleId(0);
+        let (types, common) = Types::new();
+        let typed = Typed {
+            types,
+            common,
+            structs: HashMap::new(),
+            enums: HashMap::new(),
+            fns: HashMap::new(),
+            errors: Default::default(),
+            statics: HashMap::new(),
+            smu_statics: Default::default(),
+            contexts: HashMap::new(),
+            static_consts: HashMap::new(),
+            bodies: HashMap::new(),
+            main: None,
+            generic: Default::default(),
+        };
+        World { program, typed, bodies: HashMap::new() }
+    }
+
+    fn def(&mut self, kind: DefKind, name: &str, parent: Option<DefId>) -> DefId {
+        self.program.defs.add(Def {
+            kind,
+            name: name.into(),
+            module: ModuleId(0),
+            parent,
+            is_pub: true,
+            span: Span::default(),
+        })
+    }
+
+    fn ty(&mut self, kind: TyKind) -> TyId {
+        self.typed.types.intern(kind)
+    }
+
+    /// a struct with the given fields; returns (def, type)
+    fn struct_(&mut self, name: &str, fields: &[(&str, TyId)]) -> (DefId, TyId) {
+        let def = self.def(DefKind::Struct, name, None);
+        let fields = fields
+            .iter()
+            .map(|(n, t)| FieldSig { def: self.def(DefKind::Field, n, Some(def)), name: n.to_string(), ty: *t, is_pub: true })
+            .collect();
+        self.typed.structs.insert(def, StructSig { fields, is_copy: false, destructor: None });
+        let ty = self.ty(TyKind::Struct { def, args: vec![] });
+        (def, ty)
+    }
+
+    fn add(&mut self, b: B) {
+        self.bodies.insert(b.body.owner, b.body);
+    }
+
+    fn c(&self) -> String {
+        emit_c(&self.program, &self.typed, &self.bodies)
+    }
+}
+
+/// Builder of a MIR body.
+struct B {
+    body: Body,
+    cur: BlockId,
+    span: Span,
+}
+
+fn origin(span: Span) -> Origin {
+    Origin { span, node: NodeId(0) }
+}
+
+impl B {
+    fn new(owner: DefId, ret: TyId, params: &[TyId]) -> B {
+        let mut locals = vec![LocalDecl { ty: ret, mutable: true, smu: false, name: None, span: Span::default() }];
+        for p in params {
+            locals.push(LocalDecl { ty: *p, mutable: false, smu: false, name: None, span: Span::default() });
+        }
+        let body = Body {
+            owner,
+            locals,
+            arg_count: params.len(),
+            blocks: vec![BasicBlock {
+                statements: vec![],
+                terminator: Terminator { kind: TerminatorKind::Unreachable, origin: origin(Span::default()) },
+            }],
+            span: Span::default(),
+            uncounted_roots: Default::default(),
+            uncounted_links: Default::default(),
+        };
+        B { body, cur: BlockId(0), span: Span::default() }
+    }
+
+    fn local(&mut self, ty: TyId) -> Local {
+        self.body.locals.push(LocalDecl { ty, mutable: true, smu: false, name: None, span: Span::default() });
+        Local(self.body.locals.len() as u32 - 1)
+    }
+
+    fn block(&mut self) -> BlockId {
+        self.body.blocks.push(BasicBlock {
+            statements: vec![],
+            terminator: Terminator { kind: TerminatorKind::Unreachable, origin: origin(Span::default()) },
+        });
+        BlockId(self.body.blocks.len() as u32 - 1)
+    }
+
+    fn at(&mut self, b: BlockId) {
+        self.cur = b;
+    }
+
+    fn stmt(&mut self, kind: StatementKind) {
+        let o = origin(self.span);
+        self.body.blocks[self.cur.0 as usize].statements.push(Statement { kind, origin: o });
+    }
+
+    fn assign(&mut self, place: Place, rv: Rvalue) {
+        self.stmt(StatementKind::Assign(place, rv));
+    }
+
+    fn set(&mut self, l: Local, rv: Rvalue) {
+        self.assign(Place::local(l), rv);
+    }
+
+    fn term(&mut self, kind: TerminatorKind) {
+        let o = origin(self.span);
+        self.body.blocks[self.cur.0 as usize].terminator = Terminator { kind, origin: o };
+    }
+
+    fn ret(&mut self) {
+        self.term(TerminatorKind::Return);
+    }
+
+    fn call(&mut self, callee: Callee, args: Vec<Operand>, dest: Place) {
+        let next = self.block();
+        self.term(TerminatorKind::Call { callee, args, destination: dest, target: next });
+        self.at(next);
+    }
+}
+
+fn int(value: i128, ty: TyId) -> Operand {
+    Operand::Const(Const::Int { value: value as u128, ty })
+}
+
+fn copy(l: Local) -> Operand {
+    Operand::Copy(Place::local(l))
+}
+
+fn mv(l: Local) -> Operand {
+    Operand::Move(Place::local(l))
+}
+
+fn str_(s: &str) -> Operand {
+    Operand::Const(Const::Str(s.as_bytes().to_vec()))
+}
+
+fn println(b: &mut B, unit: TyId, args: Vec<Operand>) {
+    let tmp = b.local(unit);
+    b.call(Callee::Intrinsic { kind: Intrinsic::Println, site: None }, args, Place::local(tmp));
+}
+
+// ------------------------------------------------------------------------------------------------
+// COMPILING AND RUNNING
+// ------------------------------------------------------------------------------------------------
+
+fn have_cc() -> bool {
+    let cc = std::env::var("CC").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "cc".into());
+    Command::new(cc).arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+fn out_path(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("codegen");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+/// Compiles and runs the program; `None` if no C compiler is available.
+fn run(world: &World, name: &str) -> Option<Output> {
+    if !have_cc() {
+        eprintln!("skipping {name}: no C compiler");
+        return None;
+    }
+    let c = world.c();
+    let exe = out_path(name);
+    if let Err(e) = build_executable(&c, &exe) {
+        panic!("{e}\n--- C source ---\n{c}");
+    }
+    Some(Command::new(&exe).output().unwrap())
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn main_def(w: &mut World) -> DefId {
+    let m = w.def(DefKind::Fn, "main", None);
+    w.typed.main = Some(m);
+    m
+}
+
+// ------------------------------------------------------------------------------------------------
+// TESTS
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn main_returns_exit_code() {
+    let mut w = World::new("u8 main() { return 42; }\n");
+    let main = main_def(&mut w);
+    let u8_ = w.typed.common.u8;
+    let mut b = B::new(main, u8_, &[]);
+    b.set(RETURN_PLACE, Rvalue::Use(int(42, u8_)));
+    b.ret();
+    w.add(b);
+    let c = w.c();
+    assert!(c.contains("int main(void)"), "{c}");
+    let Some(o) = run(&w, "exit42") else { return };
+    assert_eq!(o.status.code(), Some(42), "{}", stderr(&o));
+}
+
+/// `u64 fact(u64 n)` with a loop, `If` and `Switch`, called from main, result printed.
+#[test]
+fn factorial_loop_with_switch() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let fact = w.def(DefKind::Fn, "fact", None);
+    let c = w.typed.common;
+
+    // fact
+    let mut b = B::new(fact, c.u64, &[c.u64]);
+    let n = Local(1);
+    let i = b.local(c.u64);
+    let cond = b.local(c.bool);
+    b.set(RETURN_PLACE, Rvalue::Use(int(1, c.u64)));
+    b.set(i, Rvalue::Use(int(1, c.u64)));
+    let head = b.block();
+    let body = b.block();
+    let exit = b.block();
+    b.term(TerminatorKind::Goto(head));
+    b.at(head);
+    b.set(cond, Rvalue::Binary(BinOp::Le, copy(i), copy(n)));
+    b.term(TerminatorKind::If { cond: copy(cond), then: body, else_: exit });
+    b.at(body);
+    b.set(RETURN_PLACE, Rvalue::Binary(BinOp::Mul, copy(RETURN_PLACE), copy(i)));
+    b.set(i, Rvalue::Binary(BinOp::Add, copy(i), int(1, c.u64)));
+    b.term(TerminatorKind::Goto(head));
+    b.at(exit);
+    b.ret();
+    w.add(b);
+
+    // main
+    let mut b = B::new(main, c.u8, &[]);
+    let x = b.local(c.u64);
+    b.call(Callee::Fn(fact), vec![int(5, c.u64)], Place::local(x));
+    println(&mut b, c.unit, vec![str_("fact(5) = %"), copy(x)]);
+    let yes = b.block();
+    let no = b.block();
+    b.term(TerminatorKind::Switch { value: copy(x), targets: vec![(24, no), (120, yes)], otherwise: no });
+    b.at(yes);
+    b.set(RETURN_PLACE, Rvalue::Use(int(7, c.u8)));
+    b.ret();
+    b.at(no);
+    b.set(RETURN_PLACE, Rvalue::Use(int(1, c.u8)));
+    b.ret();
+    w.add(b);
+
+    let Some(o) = run(&w, "fact") else { return };
+    assert_eq!(stdout(&o), "fact(5) = 120\n");
+    assert_eq!(o.status.code(), Some(7));
+}
+
+#[test]
+fn println_formats_arguments_by_type() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let c = w.typed.common;
+    let mut b = B::new(main, c.u8, &[]);
+    let s = b.local(c.str);
+    b.set(s, Rvalue::Use(str_("text")));
+    let neg = b.local(c.i32);
+    b.set(neg, Rvalue::Unary(ast::UnOp::Neg, int(5, c.i32)));
+    println(
+        &mut b,
+        c.unit,
+        vec![
+            str_("int % str % bool % char % u64 % f64 %!"),
+            copy(neg),
+            copy(s),
+            Operand::Const(Const::Bool(true)),
+            Operand::Const(Const::Char(b'x')),
+            int(18446744073709551615, c.u64),
+            Operand::Const(Const::Float { value: 2.5, ty: c.f64 }),
+        ],
+    );
+    let tmp = b.local(c.unit);
+    b.call(Callee::Intrinsic { kind: Intrinsic::Print, site: None }, vec![str_("no newline")], Place::local(tmp));
+    b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
+    b.ret();
+    w.add(b);
+    let Some(o) = run(&w, "println") else { return };
+    assert_eq!(stdout(&o), "int -5 str text bool true char x u64 18446744073709551615 f64 2.5!\nno newline");
+    assert_eq!(o.status.code(), Some(0));
+}
+
+/// struct construction, field access, links and derefs, and a call with a struct argument
+#[test]
+fn structs_fields_and_links() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let area = w.def(DefKind::Fn, "area", None);
+    let c = w.typed.common;
+    let (pdef, point) = w.struct_("Point", &[("x", c.i32), ("unit", c.unit), ("y", c.i32)]);
+    let link = w.typed.types.link(false, point);
+
+    // i32 area(&Point p) { return p.x * p.y; }
+    let mut b = B::new(area, c.i32, &[link]);
+    let p = Place::local(Local(1)).project(Projection::Deref);
+    b.set(
+        RETURN_PLACE,
+        Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(p.project(Projection::Field(0))),
+            Operand::Copy(p.project(Projection::Field(2))),
+        ),
+    );
+    b.ret();
+    w.add(b);
+
+    let mut b = B::new(main, c.u8, &[]);
+    let pt = b.local(point);
+    b.set(
+        pt,
+        Rvalue::Aggregate(AggregateKind::Struct(pdef), vec![int(3, c.i32), Operand::Const(Const::Unit), int(4, c.i32)]),
+    );
+    // pt.y = pt.y + 1
+    let y = Place::local(pt).project(Projection::Field(2));
+    b.assign(y.clone(), Rvalue::Binary(BinOp::Add, Operand::Copy(y.clone()), int(1, c.i32)));
+    let l = b.local(link);
+    b.set(l, Rvalue::Link { mutable: false, place: Place::local(pt) });
+    let a = b.local(c.i32);
+    b.call(Callee::Fn(area), vec![copy(l)], Place::local(a));
+    let x = b.local(c.i32);
+    b.set(x, Rvalue::Use(Operand::Copy(Place::local(l).project(Projection::Deref).project(Projection::Field(0)))));
+    let sum = b.local(c.i32);
+    b.set(sum, Rvalue::Binary(BinOp::Add, copy(a), copy(x)));
+    println(&mut b, c.unit, vec![str_("% %"), copy(a), copy(l)]);
+    b.set(RETURN_PLACE, Rvalue::Cast(copy(sum), c.u8));
+    b.ret();
+    w.add(b);
+
+    let Some(o) = run(&w, "structs") else { return };
+    assert_eq!(o.status.code(), Some(18), "{}", stderr(&o)); // 3*5 + 3
+    assert_eq!(stdout(&o), "15 <value>\n");
+}
+
+/// Owners and optionals of owners.
+#[test]
+fn owners_and_optionals() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let c = w.typed.common;
+    // class Node(i32 val; ?*Node next;)
+    let node_def = w.def(DefKind::Struct, "Node", None);
+    let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
+    let own = w.typed.types.owner(node);
+    let opt_own = w.typed.types.optional(own);
+    let f0 = w.def(DefKind::Field, "val", Some(node_def));
+    let f1 = w.def(DefKind::Field, "next", Some(node_def));
+    w.typed.structs.insert(
+        node_def,
+        StructSig {
+            fields: vec![
+                FieldSig { def: f0, name: "val".into(), ty: c.i32, is_pub: true },
+                FieldSig { def: f1, name: "next".into(), ty: opt_own, is_pub: true },
+            ],
+            is_copy: false,
+            destructor: None,
+        },
+    );
+
+    let mut b = B::new(main, c.u8, &[]);
+    // a = new Node(1, none); b = new Node(2, some(a))
+    let tmp = b.local(node);
+    b.set(
+        tmp,
+        Rvalue::Aggregate(AggregateKind::Struct(node_def), vec![int(1, c.i32), Operand::Const(Const::None { ty: opt_own })]),
+    );
+    let a = b.local(own);
+    b.set(a, Rvalue::New(mv(tmp)));
+    let sa = b.local(opt_own);
+    b.set(sa, Rvalue::Some(mv(a)));
+    let tmp2 = b.local(node);
+    b.set(tmp2, Rvalue::Aggregate(AggregateKind::Struct(node_def), vec![int(2, c.i32), mv(sa)]));
+    let n = b.local(own);
+    b.set(n, Rvalue::New(mv(tmp2)));
+    // v = n.val + n.next!!.val
+    let v1 = b.local(c.i32);
+    b.set(v1, Rvalue::Use(Operand::Copy(Place::local(n).project(Projection::Deref).project(Projection::Field(0)))));
+    let has_next = b.local(c.bool);
+    let next = Place::local(n).project(Projection::Deref).project(Projection::Field(1));
+    b.set(has_next, Rvalue::IsSome(next.clone()));
+    let v2 = b.local(c.i32);
+    b.set(
+        v2,
+        Rvalue::Use(Operand::Copy(next.project(Projection::Payload).project(Projection::Deref).project(Projection::Field(0)))),
+    );
+    let v = b.local(c.i32);
+    b.set(v, Rvalue::Binary(BinOp::Add, copy(v1), copy(v2)));
+    println(&mut b, c.unit, vec![str_("% %"), copy(v), copy(has_next)]);
+    b.set(RETURN_PLACE, Rvalue::Cast(copy(v), c.u8));
+    b.ret();
+    w.add(b);
+
+    let Some(o) = run(&w, "owners") else { return };
+    assert_eq!(stdout(&o), "3 true\n", "{}", stderr(&o));
+    assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
+}
+
+/// Without the drops, ASan must report the leak (only when ASan is available).
+#[test]
+fn missing_drop_is_detected_by_asan() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let c = w.typed.common;
+    let own = w.typed.types.owner(c.i64);
+    let mut b = B::new(main, c.u8, &[]);
+    let o = b.local(own);
+    b.set(o, Rvalue::New(int(1, c.i64)));
+    b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
+    b.ret();
+    w.add(b);
+    if !have_cc() {
+        return;
+    }
+    let exe = out_path("leak");
+    if build_executable_with(&w.c(), &exe, &["-fsanitize=address"]).is_err() {
+        return;
+    }
+    let o = Command::new(&exe).env("ASAN_OPTIONS", "detect_leaks=1").output().unwrap();
+    if stderr(&o).contains("LeakSanitizer does not work") {
+        return;
+    }
+    assert!(!o.status.success(), "leak not detected");
+    assert!(stderr(&o).contains("LeakSanitizer"), "{}", stderr(&o));
+}
+
+#[test]
+fn integer_overflow_panics_with_location() {
+    let src = "u8 main() {\n    i8 x = 100;\n    return x + x;\n}\n";
+    let mut w = World::new(src);
+    let main = main_def(&mut w);
+    let c = w.typed.common;
+    let mut b = B::new(main, c.u8, &[]);
+    let x = b.local(c.i8);
+    b.set(x, Rvalue::Use(int(100, c.i8)));
+    let y = b.local(c.i8);
+    let lo = src.find("x + x").unwrap();
+    b.span = Span::new(lo, lo + 5);
+    b.set(y, Rvalue::Binary(BinOp::Add, copy(x), copy(x)));
+    b.span = Span::default();
+    b.set(RETURN_PLACE, Rvalue::Cast(copy(y), c.u8));
+    b.ret();
+    w.add(b);
+    let Some(o) = run(&w, "overflow") else { return };
+    assert!(!o.status.success());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(o.status.signal(), Some(6), "expected SIGABRT");
+    }
+    let err = stderr(&o);
+    assert!(err.contains("integer overflow"), "{err}");
+    assert!(err.contains("test.oof:3:12"), "{err}");
+}
+
+#[test]
+fn division_by_zero_and_shift_panic() {
+    for (name, op, rhs, msg) in [
+        ("divzero", BinOp::Div, 0, "division by zero"),
+        ("remzero", BinOp::Rem, 0, "division by zero"),
+        ("shift", BinOp::Shl, 32, "shift amount out of range"),
+    ] {
+        let mut w = World::new("");
+        let main = main_def(&mut w);
+        let c = w.typed.common;
+        let mut b = B::new(main, c.u8, &[]);
+        let x = b.local(c.u32);
+        let r = b.local(c.u32);
+        b.set(r, Rvalue::Use(int(rhs, c.u32)));
+        b.set(x, Rvalue::Binary(op, int(7, c.u32), copy(r)));
+        b.set(RETURN_PLACE, Rvalue::Cast(copy(x), c.u8));
+        b.ret();
+        w.add(b);
+        let Some(o) = run(&w, name) else { return };
+        assert!(!o.status.success(), "{name}");
+        assert!(stderr(&o).contains(msg), "{name}: {}", stderr(&o));
+    }
+}
+
+#[test]
+fn arrays_and_unit_functions() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let noop = w.def(DefKind::Fn, "noop", None);
+    let c = w.typed.common;
+    let arr = w.ty(TyKind::Array { elem: c.i64, len: 3 });
+
+    let mut b = B::new(noop, c.unit, &[c.unit, c.i64]);
+    println(&mut b, c.unit, vec![str_("noop %"), copy(Local(2))]);
+    b.ret();
+    w.add(b);
+
+    let mut b = B::new(main, c.u8, &[]);
+    let a = b.local(arr);
+    b.set(a, Rvalue::Repeat(int(4, c.i64), 3));
+    b.assign(Place::local(a).project(Projection::ConstIndex(2)), Rvalue::Use(int(9, c.i64)));
+    let u = b.local(c.unit);
+    b.call(Callee::Fn(noop), vec![Operand::Const(Const::Unit), Operand::Copy(Place::local(a).project(Projection::ConstIndex(2)))], Place::local(u));
+    let len = b.local(c.usize);
+    b.set(len, Rvalue::Len(Place::local(a)));
+    println(&mut b, c.unit, vec![str_("% %"), copy(a), copy(len)]);
+    b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
+    b.ret();
+    w.add(b);
+    let Some(o) = run(&w, "arrays") else { return };
+    assert_eq!(stdout(&o), "noop 9\n[4, 4, 9] 3\n");
+}
+
+// ------------------------------------------------------------------------------------------------
+// SLICES
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn slices_of_arrays_with_bounds() {
+    for (name, hi, ok) in [("slice_ok", 4, true), ("slice_oob", 9, false)] {
+        let src = "u8 main() {\n    []i32 s = a[1..hi];\n}\n";
+        let mut w = World::new(src);
+        let main = main_def(&mut w);
+        let c = w.typed.common;
+        let arr = w.ty(TyKind::Array { elem: c.i32, len: 5 });
+        let slice = w.ty(TyKind::Slice { mutable: false, elem: c.i32 });
+        let mut b = B::new(main, c.u8, &[]);
+        let a = b.local(arr);
+        b.set(a, Rvalue::Aggregate(AggregateKind::Array(arr), (1..=5).map(|k| int(k, c.i32)).collect()));
+        let s = b.local(slice);
+        let lo = src.find("a[").unwrap();
+        b.span = Span::new(lo, lo + 8);
+        b.set(s, Rvalue::SliceOf { mutable: false, place: Place::local(a), lo: int(1, c.usize), hi: Some(int(hi, c.usize)) });
+        b.span = Span::default();
+        let len = b.local(c.usize);
+        b.set(len, Rvalue::Len(Place::local(s)));
+        let tail = b.local(slice);
+        b.set(tail, Rvalue::SliceOf { mutable: false, place: Place::local(s).project(Projection::Deref), lo: int(2, c.usize), hi: None });
+        println(&mut b, c.unit, vec![str_("% % %"), copy(s), copy(len), copy(tail)]);
+        b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
+        b.ret();
+        w.add(b);
+        let Some(o) = run(&w, name) else { return };
+        if ok {
+            assert_eq!(stdout(&o), "[2, 3, 4] 3 [4]\n", "{}", stderr(&o));
+            assert_eq!(o.status.code(), Some(0));
+        } else {
+            assert!(!o.status.success());
+            assert!(stderr(&o).contains("slice out of bounds"), "{}", stderr(&o));
+            assert!(stderr(&o).contains("test.oof:2:15"), "{}", stderr(&o));
+        }
+    }
+}

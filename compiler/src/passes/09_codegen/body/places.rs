@@ -1,0 +1,178 @@
+//! C lvalues of MIR places and the storage roots (header expressions) they lie in.
+
+use super::{FnCx, PlaceC, PlaceTy, local_expr};
+use crate::datastructures::ir::mir::{Place, Projection};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::codegen::{Cx, not_supported_yet};
+use crate::passes::codegen::types::OptRepr;
+
+impl Cx<'_> {
+    /// The C place of a MIR place.
+    pub(super) fn place(&mut self, f: &FnCx, place: &Place) -> PlaceC {
+        self.walk_place(f, place, None)
+    }
+
+    /// The C place of a MIR place; `root_override` replaces the root expression of the local's frame storage
+    /// (see [`Cx::find_headered`]).
+    pub(super) fn walk_place(&mut self, f: &FnCx, place: &Place, root_override: Option<&str>) -> PlaceC {
+        let base = match place.global {
+            Some(g) => {
+                PlaceC { expr: not_supported_yet("globals"), ty: PlaceTy::Ty(self.global(g)), root: "NULL".into() }
+            }
+            None => {
+                let local = place.local;
+                let root = match root_override {
+                    Some(r) => r.to_string(),
+                    None if f.headered.contains(&local) => format!("(&_{}_r.h)", local.0),
+                    None => "NULL".to_string(),
+                };
+                PlaceC { expr: local_expr(f, local), ty: PlaceTy::Ty(f.body.local(local).ty), root }
+            }
+        };
+        place.projection.iter().fold(base, |pc, proj| self.project(f, pc, proj))
+    }
+
+    /// `proj` applied to the target of the link, owner or raw pointer `pc` (implicit dereference).
+    fn project_through_deref(&mut self, f: &FnCx, pc: PlaceC, proj: &Projection) -> PlaceC {
+        let d = self.project(f, pc, &Projection::Deref);
+        self.project(f, d, proj)
+    }
+
+    /// The C place of `pc` projected by `proj`.
+    pub(super) fn project(&mut self, f: &FnCx, pc: PlaceC, proj: &Projection) -> PlaceC {
+        let index = |p: &Projection| match p {
+            Projection::Index(l) => local_expr(f, *l),
+            Projection::ConstIndex(c) => format!("{c}"),
+            _ => unreachable!(),
+        };
+        match (proj, &pc.ty) {
+            (Projection::Field(i), PlaceTy::Ty(ty)) => match self.kind(*ty) {
+                TyKind::Struct { def, .. } => {
+                    let fty = self.typed.structs.get(def).map(|s| s.fields[*i as usize].ty).unwrap_or(*ty);
+                    PlaceC { expr: format!("{}.f{i}", pc.expr), ty: PlaceTy::Ty(fty), root: pc.root }
+                }
+                TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. } => self.project_through_deref(f, pc, proj),
+                _ => unsupported(pc, "field projection on a non-struct type"),
+            },
+            (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
+                TyKind::Array { elem, .. } => {
+                    PlaceC { expr: format!("{}.a[{}]", pc.expr, index(proj)), ty: PlaceTy::Ty(elem), root: pc.root }
+                }
+                TyKind::Slice { elem, .. } => {
+                    let fat = pc.expr.clone();
+                    let pc = PlaceC { expr: String::new(), ty: PlaceTy::SliceTarget { elem, fat }, root: pc.root };
+                    self.project(f, pc, proj)
+                }
+                TyKind::Buffer(elem) => {
+                    let buf = pc.expr.clone();
+                    let pc = PlaceC { expr: String::new(), ty: PlaceTy::BufferTarget { elem, buf }, root: pc.root };
+                    self.project(f, pc, proj)
+                }
+                TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. } => self.project_through_deref(f, pc, proj),
+                _ => unsupported(pc, "index projection on a non-sequence type"),
+            },
+            (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::SliceTarget { elem, fat }) => PlaceC {
+                expr: format!("({fat}).ptr[{}]", index(proj)),
+                ty: PlaceTy::Ty(*elem),
+                root: format!("({fat}).root"),
+            },
+            (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::BufferTarget { elem, buf }) => {
+                let ecty = self.cty_ref(*elem);
+                PlaceC {
+                    expr: format!("(({ecty} *)({buf}).data)[{}]", index(proj)),
+                    ty: PlaceTy::Ty(*elem),
+                    root: format!("oof_hdr(({buf}).data)"),
+                }
+            }
+            (Projection::Deref, PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
+                TyKind::Owner(t) => {
+                    let e = pc.expr;
+                    PlaceC { expr: format!("(*{e})"), ty: PlaceTy::Ty(t), root: format!("oof_hdr({e})") }
+                }
+                TyKind::Raw { target, .. } => {
+                    PlaceC { expr: format!("(*{})", pc.expr), ty: PlaceTy::Ty(target), root: "NULL".into() }
+                }
+                TyKind::Link { target, .. } => {
+                    let tcty = self.cty_ref(target);
+                    PlaceC {
+                        expr: format!("(*({tcty} *)({}).ptr)", pc.expr),
+                        ty: PlaceTy::Ty(target),
+                        root: format!("({}).root", pc.expr),
+                    }
+                }
+                TyKind::Slice { elem, .. } => {
+                    PlaceC { expr: String::new(), ty: PlaceTy::SliceTarget { elem, fat: pc.expr }, root: pc.root }
+                }
+                TyKind::Buffer(elem) => {
+                    PlaceC { expr: String::new(), ty: PlaceTy::BufferTarget { elem, buf: pc.expr }, root: pc.root }
+                }
+                TyKind::Optional(_) => {
+                    // deref of an optional owner/link known to be some
+                    let p = self.project(f, pc, &Projection::Payload);
+                    self.project(f, p, proj)
+                }
+                _ => unsupported(pc, "deref of a non-pointer type"),
+            },
+            (Projection::Payload, PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
+                TyKind::Optional(inner) => match self.opt_repr(inner) {
+                    OptRepr::Ptr | OptRepr::Fat => PlaceC { expr: pc.expr, ty: PlaceTy::Ty(inner), root: pc.root },
+                    OptRepr::Tagged => {
+                        PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(inner), root: pc.root }
+                    }
+                },
+                _ => unsupported(pc, "payload of a non-optional type"),
+            },
+            (Projection::Downcast(_), _) => unsupported(pc, "downcast (enums are not supported yet)"),
+            _ => unsupported(pc, "projection of an unsized place"),
+        }
+    }
+
+    /// The type of a sized C place.
+    pub(super) fn place_ty(&self, pc: &PlaceC) -> Option<TyId> {
+        match pc.ty {
+            PlaceTy::Ty(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Dereferences links, owners and raw pointers to sequences, buffers and slices.
+    pub(super) fn autoderef(&mut self, f: &FnCx, mut pc: PlaceC) -> PlaceC {
+        for _ in 0..8 {
+            match pc.ty {
+                PlaceTy::Ty(t) if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. }) => {
+                    pc = self.project(f, pc, &Projection::Deref);
+                }
+                _ => break,
+            }
+        }
+        pc
+    }
+
+    /// Length of an array, slice or buffer place.
+    pub(super) fn len_expr(&mut self, f: &FnCx, pc: PlaceC) -> String {
+        let pc = self.autoderef(f, pc);
+        match &pc.ty {
+            PlaceTy::SliceTarget { fat, .. } => format!("({fat}).len"),
+            PlaceTy::BufferTarget { buf, .. } => format!("({buf}).len"),
+            PlaceTy::Ty(t) => match self.kind(*t) {
+                TyKind::Array { len, .. } => format!("((uint64_t){len})"),
+                TyKind::Slice { .. } | TyKind::Buffer(_) => format!("({}).len", pc.expr),
+                _ => "oof_unsupported_len".to_string(),
+            },
+        }
+    }
+
+    /// Dereferences links, owners and raw pointers until the place is an array, slice or buffer.
+    pub(super) fn autoderef_to_seq(&mut self, f: &FnCx, pc: PlaceC) -> PlaceC {
+        match pc.ty {
+            PlaceTy::Ty(t) if matches!(self.kind(t), TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_)) => pc,
+            PlaceTy::Ty(_) => self.autoderef(f, pc),
+            _ => pc,
+        }
+    }
+}
+
+/// A place the code generator does not support: a C expression that fails to compile, naming the reason.
+fn unsupported(pc: PlaceC, what: &str) -> PlaceC {
+    PlaceC { expr: format!("oof_unsupported /* {what}: {} */", pc.expr), ty: pc.ty, root: "NULL".into() }
+}
