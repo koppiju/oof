@@ -3,7 +3,7 @@
 use super::{FnCx, PlaceC, PlaceTy, local_expr};
 use crate::datastructures::ir::mir::{Place, Projection};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{Cx, not_supported_yet};
+use crate::passes::codegen::Cx;
 use crate::passes::codegen::types::OptRepr;
 
 impl Cx<'_> {
@@ -16,9 +16,7 @@ impl Cx<'_> {
     /// (see [`Cx::find_headered`]).
     pub(super) fn walk_place(&mut self, f: &FnCx, place: &Place, root_override: Option<&str>) -> PlaceC {
         let base = match place.global {
-            Some(g) => {
-                PlaceC { expr: not_supported_yet("globals"), ty: PlaceTy::Ty(self.global(g)), root: "NULL".into() }
-            }
+            Some(g) => PlaceC { expr: format!("oof_g_{}", g.0), ty: PlaceTy::Ty(self.global(g)), root: "NULL".into() },
             None => {
                 let local = place.local;
                 let root = match root_override {

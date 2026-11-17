@@ -33,9 +33,9 @@
 //! (`struct { oofrt_header h; T v; } _N_r`), so that links to them can be counted like links into heap roots
 //! (book: `hbc/runtime-checks.md`, "Metadata").
 //!
-//! **Phases** (see `Cx::run`): prototypes of all functions, function bodies, `main`; then the type definitions
-//! requested on the way are emitted until none is pending (`Cx::drain`). The output sections are concatenated in
-//! dependency order.
+//! **Phases** (see `Cx::run`): prototypes of all functions, function bodies, globals and their initialization,
+//! `main`; then the type definitions requested on the way are emitted until none is pending (`Cx::drain`). The
+//! output sections are concatenated in dependency order.
 //!
 //! **Files:**
 //! - `body.rs`: C code of MIR bodies, with the sub-modules in `body/`: `places`, `operands`, `rvalues`,
@@ -88,6 +88,9 @@ pub(crate) struct Cx<'a> {
     /// types used behind pointers whose definitions are still to be emitted
     pending_types: Vec<TyId>,
 
+    /// global variables
+    globals: String,
+
     /// prototypes of functions (oof functions with bodies, called externs)
     fn_protos: String,
     protos_done: HashSet<DefId>,
@@ -111,6 +114,7 @@ impl<'a> Cx<'a> {
             defined: HashSet::new(),
             in_progress: HashSet::new(),
             pending_types: Vec::new(),
+            globals: String::new(),
             fn_protos: String::new(),
             protos_done: HashSet::new(),
             statics: String::new(),
@@ -128,7 +132,8 @@ impl<'a> Cx<'a> {
     fn run(&mut self) -> String {
         let mut owners: Vec<DefId> = self.bodies.keys().copied().collect();
         owners.sort();
-        owners.retain(|d| self.is_fn_def(*d));
+        // constant globals need no initializer function
+        owners.retain(|d| self.is_fn_def(*d) && !self.typed.static_consts.contains_key(d));
 
         // prototypes first, so that bodies can call each other in any order
         for def in &owners {
@@ -145,6 +150,35 @@ impl<'a> Cx<'a> {
             functions.push('\n');
         }
 
+        // globals: constants are emitted as C constants (which the C compiler folds into their uses); the others
+        // are initialized by their initializer bodies (if present) before `main`
+        let mut statics: Vec<DefId> = self.typed.statics.keys().copied().collect();
+        statics.sort();
+        let mut init = String::from("static void oof_init_globals(void) {\n");
+        for def in statics {
+            let ty = self.typed.statics[&def].0;
+            if let Some(&value) = self.typed.static_consts.get(&def) {
+                let cty = self.cty(ty);
+                let c = self.constant(&mir::Const::Int { value: value as u128, ty }, None);
+                let _ = writeln!(self.globals, "static const {cty} oof_g_{} = {c};", def.0);
+                continue;
+            }
+            if !self.is_zst(ty) {
+                let cty = self.cty(ty);
+                let _ = writeln!(self.globals, "static {cty} oof_g_{};", def.0);
+            }
+            if self.bodies.contains_key(&def) {
+                let f = self.fn_name(def);
+                if self.is_zst(ty) {
+                    let _ = writeln!(init, "    {f}();");
+                } else {
+                    let _ = writeln!(init, "    oof_g_{} = {f}();", def.0);
+                }
+            }
+        }
+        init.push_str("}\n\n");
+        functions.push_str(&init);
+
         let mut main = String::new();
         if let Some(m) = self.typed.main {
             let name = self.fn_name(m);
@@ -153,9 +187,9 @@ impl<'a> Cx<'a> {
                 None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
             };
             if returns_value {
-                let _ = writeln!(main, "int main(void) {{\n    return (int){name}();\n}}");
+                let _ = writeln!(main, "int main(void) {{\n    oof_init_globals();\n    return (int){name}();\n}}");
             } else {
-                let _ = writeln!(main, "int main(void) {{\n    {name}();\n    return 0;\n}}");
+                let _ = writeln!(main, "int main(void) {{\n    oof_init_globals();\n    {name}();\n    return 0;\n}}");
             }
         }
 
@@ -169,6 +203,8 @@ impl<'a> Cx<'a> {
         out.push_str(&self.fwd);
         out.push_str("\n/* types */\n");
         out.push_str(&self.defs);
+        out.push_str("\n/* globals */\n");
+        out.push_str(&self.globals);
         out.push_str("\n/* functions */\n");
         out.push_str(&self.fn_protos);
         out.push_str("\n/* literals */\n");

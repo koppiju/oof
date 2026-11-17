@@ -563,8 +563,38 @@ fn arrays_and_unit_functions() {
 }
 
 // ------------------------------------------------------------------------------------------------
-// ENUMS, SLICES
+// GLOBALS, ENUMS, SLICES
 // ------------------------------------------------------------------------------------------------
+
+#[test]
+fn globals_are_initialized_before_main() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let g = w.def(DefKind::Static, "counter", None);
+    let c = w.typed.common;
+    let hir_body = mini_oof::datastructures::ir::hir::Body {
+        owner: g,
+        params: vec![],
+        locals: vec![],
+        exprs: vec![],
+        pats: vec![],
+        value: mini_oof::datastructures::ir::hir::ExprId(0),
+    };
+    w.typed.statics.insert(g, (c.u32, hir_body));
+    // initializer: 5
+    let mut b = B::new(g, c.u32, &[]);
+    b.set(RETURN_PLACE, Rvalue::Use(int(5, c.u32)));
+    b.ret();
+    w.add(b);
+    // main: counter = counter + 1; return counter
+    let mut b = B::new(main, c.u8, &[]);
+    b.assign(Place::global(g), Rvalue::Binary(BinOp::Add, Operand::Copy(Place::global(g)), int(1, c.u32)));
+    b.set(RETURN_PLACE, Rvalue::Cast(Operand::Copy(Place::global(g)), c.u8));
+    b.ret();
+    w.add(b);
+    let Some(o) = run(&w, "globals") else { return };
+    assert_eq!(o.status.code(), Some(6), "{}", stderr(&o));
+}
 
 #[test]
 fn enum_payloads_via_downcast() {
@@ -655,4 +685,24 @@ fn slices_of_arrays_with_bounds() {
             assert!(stderr(&o).contains("test.oof:2:15"), "{}", stderr(&o));
         }
     }
+}
+
+/// Immutable integer globals with constant initializers become C constants (folded into their uses by the C
+/// compiler) without run-time initialization; other globals are initialized before `main`.
+#[test]
+fn constant_globals_are_c_constants() {
+    use mini_oof::passes::{mir_build, resolver::load_source, type_checker::check_program};
+    use mini_oof::utils::diag::Diags;
+    let src = "static i64 N = 1000 * 3\nstatic ?i32 O = some(1)\nu8 main() { i64 n = N\n 0 }\n";
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors());
+    let mir = mir_build::build(&program, &typed);
+    let c = emit_c(&program, &typed, &mir.bodies);
+    let n = typed.statics.keys().copied().find(|d| typed.static_consts.contains_key(d)).expect("folded global");
+    let o = typed.statics.keys().copied().find(|d| *d != n).expect("other global");
+    assert!(c.contains(&format!("static const int64_t oof_g_{} = ((int64_t)UINT64_C(3000));", n.0)), "{c}");
+    assert!(!c.contains(&format!("oof_g_{} = oof_f_", n.0)), "{c}");
+    assert!(c.contains(&format!("oof_g_{} = oof_f_", o.0)), "{c}");
 }
