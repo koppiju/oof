@@ -118,6 +118,9 @@ impl Cx<'_> {
                         PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(inner), root: pc.root }
                     }
                 },
+                TyKind::Fallible { value, .. } => {
+                    PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(value), root: pc.root }
+                }
                 _ => unsupported(pc, "payload of a non-optional type"),
             },
             (Projection::Downcast(vi), PlaceTy::Ty(ty)) => match self.kind(*ty) {

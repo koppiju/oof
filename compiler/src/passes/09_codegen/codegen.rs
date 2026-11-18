@@ -18,6 +18,7 @@
 //! | struct `S` | `struct oof_S_<def>` (fields `f<index>`) |
 //! | enum `E` | `struct oof_E_<def> { tag; union { struct {..} v<variant>; } u; }` |
 //! | error set | `uint32_t`: the number of the error id (`ErrorIds::code`, 1-based) |
+//! | result of a fallible call (`Fallible`) | `struct oof_F_<value ty> { uint32_t err; T val; }` (`err` 0 = success) |
 //! | `[T; N]` | `struct oof_T_<ty> { T a[N]; }` (assignable) |
 //! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (header in front) |
 //! | `&T` | `oofrt_link { ptr, root }` |
@@ -87,6 +88,8 @@ pub(crate) struct Cx<'a> {
     in_progress: HashSet<String>,
     /// types used behind pointers whose definitions are still to be emitted
     pending_types: Vec<TyId>,
+    /// value types of fallible results used in function pointer types whose definitions are still to be emitted
+    pending_fallible: Vec<TyId>,
 
     /// global variables
     globals: String,
@@ -98,6 +101,8 @@ pub(crate) struct Cx<'a> {
     /// string literals
     statics: String,
     strings: HashMap<Vec<u8>, String>,
+    /// whether the table of error id names (`oof_error_names`) has been emitted
+    error_names_done: bool,
 
     line_cache: HashMap<ModuleId, Vec<usize>>,
 }
@@ -114,11 +119,13 @@ impl<'a> Cx<'a> {
             defined: HashSet::new(),
             in_progress: HashSet::new(),
             pending_types: Vec::new(),
+            pending_fallible: Vec::new(),
             globals: String::new(),
             fn_protos: String::new(),
             protos_done: HashSet::new(),
             statics: String::new(),
             strings: HashMap::new(),
+            error_names_done: false,
             line_cache: HashMap::new(),
         }
     }
@@ -217,8 +224,16 @@ impl<'a> Cx<'a> {
 
     /// Emits pending type definitions until nothing is left.
     fn drain(&mut self) {
-        while let Some(ty) = self.pending_types.pop() {
-            self.cty(ty);
+        loop {
+            if let Some(ty) = self.pending_types.pop() {
+                self.cty(ty);
+                continue;
+            }
+            if let Some(value) = self.pending_fallible.pop() {
+                self.fallible_cty(value, true);
+                continue;
+            }
+            break;
         }
     }
 }

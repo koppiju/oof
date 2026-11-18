@@ -6,7 +6,7 @@ use super::{Dest, FnCx, PlaceC, PlaceTy};
 use crate::datastructures::ir::ast::UnOp;
 use crate::datastructures::ir::mir::{AggregateKind, Operand, Origin, Place, Rvalue};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{Cx, not_supported_yet};
+use crate::passes::codegen::Cx;
 
 impl Cx<'_> {
     /// C statements for `place = rvalue`.
@@ -135,12 +135,16 @@ impl Cx<'_> {
                     "{{ {scty} s = {whole}; uint64_t lo = (uint64_t)({lo}), hi = (uint64_t)({hi}); if (lo > hi || hi > s.len) {p}; s.ptr += lo; s.len = hi - lo; {dst} = s; }}"
                 )
             }
-            Rvalue::Failure(_) => format!("{};", not_supported_yet("fallible results")),
+            Rvalue::Failure(error) => {
+                let e = self.operand(f, error, None);
+                format!("{dst}.err = {e};")
+            }
             Rvalue::Discriminant(p) => {
                 let pc = self.place(f, p);
                 let cty = self.cty(dty);
                 match self.place_ty(&pc).map(|t| self.kind(t).clone()) {
                     Some(TyKind::Enum { .. }) => format!("{dst} = ({cty})({}).tag;", pc.expr),
+                    Some(TyKind::Fallible { .. }) => format!("{dst} = ({cty})({}).err;", pc.expr),
                     Some(TyKind::Optional(_)) => {
                         let t = self.place_ty(&pc).unwrap();
                         let e = self.is_some_expr(t, &pc.expr);

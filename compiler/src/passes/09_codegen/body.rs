@@ -19,9 +19,9 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use super::{Cx, c_str, not_supported_yet};
-use crate::datastructures::ir::mir::{BasicBlock, Body, Local, Origin, Place, StatementKind};
+use crate::datastructures::ir::mir::{BasicBlock, Body, Local, Origin, Place, RETURN_PLACE, StatementKind};
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::items;
 
 /// Type of a place: a sized oof type, or the unsized target of a slice / buffer.
@@ -96,6 +96,10 @@ impl Cx<'_> {
                 continue;
             }
             let _ = writeln!(out, "    {} = p{};", local_expr(&f, arg), arg.0);
+        }
+        // the result of a fallible function is a success until a failure is assigned (see `mir::RETURN_PLACE`)
+        if let TyKind::Fallible { .. } = self.kind(body.local(RETURN_PLACE).ty) {
+            let _ = writeln!(out, "    {}.err = 0;", local_expr(&f, RETURN_PLACE));
         }
         for (i, block) in body.blocks.iter().enumerate() {
             let _ = writeln!(f.out, "bb{i}: ;");

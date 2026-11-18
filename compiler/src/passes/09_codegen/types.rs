@@ -85,7 +85,10 @@ impl<'a> Cx<'a> {
             TyKind::IntVar(_) => "int64_t".to_string(),
             TyKind::FloatVar(_) => "double".to_string(),
             TyKind::Errset(_) => "uint32_t".to_string(),
-            TyKind::Fallible { .. } => not_supported_yet("fallible results"),
+            TyKind::Fallible { value, .. } => {
+                let value = *value;
+                self.fallible_cty(value, define)
+            }
             TyKind::Param { .. } | TyKind::Error => "int64_t".to_string(),
             TyKind::Struct { def, .. } => {
                 let def = *def;
@@ -187,7 +190,7 @@ impl<'a> Cx<'a> {
                 let name = format!("oof_T_{}", ty.0);
                 if !self.defined.contains(&name) && self.in_progress.insert(name.clone()) {
                     let ret = match fty.errset {
-                        Some(_) => not_supported_yet("fallible results"),
+                        Some(_) => self.fallible_cty(fty.ret, false),
                         None if self.is_zst(fty.ret) => "void".to_string(),
                         None => self.cty_ref_value(fty.ret),
                     };
@@ -205,6 +208,25 @@ impl<'a> Cx<'a> {
                 name
             }
         }
+    }
+
+    /// `struct oof_F_<value> { uint32_t err; T val; }`: the result of a fallible function returning `value` (one C type
+    /// per value type, whatever the error set). With `define`, the definition is emitted right away.
+    pub(crate) fn fallible_cty(&mut self, value: TyId, define: bool) -> String {
+        let tag = format!("oof_F_{}", value.0);
+        self.fwd_struct(&tag);
+        if define {
+            self.define(&tag, |cx| {
+                let mut s = "    uint32_t err;\n".to_string();
+                if !cx.is_zst(value) {
+                    let _ = writeln!(s, "    {} val;", cx.cty(value));
+                }
+                s
+            });
+        } else {
+            self.pending_fallible.push(value);
+        }
+        format!("struct {tag}")
     }
 
     /// C type of a by-value type in a position that does not need its definition yet (function

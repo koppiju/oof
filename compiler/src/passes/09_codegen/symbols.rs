@@ -86,6 +86,23 @@ impl Cx<'_> {
         name
     }
 
+    /// Name of the static table of the names (`Set::ID`) of all error ids, indexed by their numbers (book:
+    /// `errors.md#panics`).
+    pub(crate) fn error_names(&mut self) -> &'static str {
+        const NAME: &str = "oof_error_names";
+        if !self.error_names_done {
+            self.error_names_done = true;
+            let mut names = vec![c_str(b"?")];
+            for id in &self.typed.errors.ids {
+                let def = self.program.def(*id);
+                let set = def.parent.map(|p| self.program.def(p).name.as_str()).unwrap_or("?");
+                names.push(c_str(format!("{}::{}", set, def.name).as_bytes()));
+            }
+            let _ = writeln!(self.statics, "static const char *const {NAME}[] = {{{}}};", names.join(", "));
+        }
+        NAME
+    }
+
     /// File name, 1-based line and column of a byte offset in a module (like
     /// [`items::location`](crate::utils::items::location), with the line starts of every module computed once).
     pub(crate) fn location(&mut self, module: ModuleId, offset: usize) -> (String, u32, u32) {

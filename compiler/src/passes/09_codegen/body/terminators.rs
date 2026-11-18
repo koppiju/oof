@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use super::{FnCx, local_expr};
 use crate::datastructures::ir::mir::{BasicBlock, Callee, Operand, Place, RETURN_PLACE, TerminatorKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{Cx, not_supported_yet};
+use crate::passes::codegen::{Cx, c_str, not_supported_yet};
 
 impl Cx<'_> {
     /// The C statement of a block's terminator.
@@ -52,7 +52,13 @@ impl Cx<'_> {
                 }
             }
             TerminatorKind::Panic(msg) => format!("{};", self.panic_call(f, msg, origin)),
-            TerminatorKind::PanicError { .. } => format!("{};", not_supported_yet("fallible results")),
+            TerminatorKind::PanicError { error, call } => {
+                let names = self.error_names();
+                let e = self.operand(f, error, None);
+                let callee = call.as_ref().map(|c| c_str(c.as_bytes())).unwrap_or_else(|| "NULL".into());
+                let (file, line, col) = self.location(f.module, origin.span.lo);
+                format!("oofrt_panic_error({names}[{e}], {callee}, {}, {line}, {col});", c_str(file.as_bytes()))
+            }
             TerminatorKind::Unreachable => "__builtin_unreachable();".to_string(),
         };
         let _ = writeln!(f.out, "    {code}");
