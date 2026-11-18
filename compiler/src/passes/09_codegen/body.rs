@@ -169,8 +169,15 @@ impl Cx<'_> {
                 StatementKind::DestroyGroup { .. } => {
                     let _ = writeln!(f.out, "    {};", not_supported_yet("destruction groups"));
                 }
-                StatementKind::Drop(_) => {
-                    let _ = writeln!(f.out, "    {};", not_supported_yet("drops"));
+                StatementKind::Drop(place) => {
+                    let pc = self.place(f, place);
+                    if let Some(ty) = self.place_ty(&pc)
+                        && self.needs_drop(ty)
+                        && !uncounted_holder(f.body, place)
+                    {
+                        let g = self.glue(ty);
+                        let _ = writeln!(f.out, "    {g}(&{}, {});", pc.expr, pc.root);
+                    }
                 }
                 StatementKind::Rt(_) => {
                     let _ = writeln!(f.out, "    {};", not_supported_yet("runtime checks and their bookkeeping"));
@@ -179,6 +186,11 @@ impl Cx<'_> {
         }
         self.terminator(f, block);
     }
+}
+
+/// Whether `place` is a whole link holder whose link is not counted (destroying it releases nothing).
+fn uncounted_holder(body: &Body, place: &Place) -> bool {
+    place.whole_local().is_some_and(|l| body.uncounted_links.contains(&l))
 }
 
 /// The C lvalue of a local.

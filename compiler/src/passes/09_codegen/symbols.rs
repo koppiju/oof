@@ -7,6 +7,11 @@ use crate::datastructures::ir::mir;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::TyId;
 
+/// The hidden parameter of an implicit destructor: one bit per field of the receiver (1 = available; fields from
+/// index 63 on share bit 63). The destruction running the destructor passes it (book: `hbc/destruction.md`,
+/// "Partially moved objects").
+const AVAIL_PARAM_DECL: &str = "uint64_t oof_avail";
+
 impl Cx<'_> {
     /// Whether the body of `def` is a C function (functions and global initializers).
     pub(crate) fn is_fn_def(&self, def: DefId) -> bool {
@@ -24,12 +29,14 @@ impl Cx<'_> {
         }
     }
 
-    /// `R name(T1, ...)`-style prototype: zero-sized parameters are dropped, a zero-sized result is `void`.
+    /// `R name(T1, ...)`-style prototype: zero-sized parameters are dropped, a zero-sized result is `void`;
+    /// `hidden` parameters (C declarations) follow the others.
     fn prototype(
         &mut self,
         name: &str,
         ret: TyId,
         params: impl IntoIterator<Item = (TyId, Option<String>)>,
+        hidden: &[&str],
     ) -> String {
         let ret = if self.is_zst(ret) { "void".to_string() } else { self.cty(ret) };
         let mut ps = Vec::new();
@@ -43,6 +50,7 @@ impl Cx<'_> {
                 None => cty,
             });
         }
+        ps.extend(hidden.iter().map(|h| h.to_string()));
         let ps = if ps.is_empty() { "void".to_string() } else { ps.join(", ") };
         format!("{ret} {name}({ps})")
     }
@@ -59,18 +67,23 @@ impl Cx<'_> {
             && self.protos_done.insert(def)
             && let Some(sig) = self.typed.fns.get(&def)
         {
-            let proto = self.prototype(&name, sig.result, sig.params.iter().map(|p| (p.ty, None)));
+            let proto = self.prototype(&name, sig.result, sig.params.iter().map(|p| (p.ty, None)), &[]);
             let _ = writeln!(self.fn_protos, "{proto};");
         }
         name
     }
 
-    /// `R oof_f_N(T1 p1, ...)` for a body.
+    /// `R oof_f_N(T1 p1, ...)` for a body. An implicit destructor also takes the availability mask of its
+    /// receiver's fields ([`AVAIL_PARAM_DECL`]).
     pub(crate) fn body_prototype(&mut self, body: &mir::Body) -> String {
         let name = self.fn_name(body.owner);
         let params: Vec<(TyId, Option<String>)> =
             body.args().map(|arg| (body.local(arg).ty, Some(format!("p{}", arg.0)))).collect();
-        self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params)
+        let hidden: &[&str] = match self.typed.implicit_destructor_owner(body.owner) {
+            Some(_) => &[AVAIL_PARAM_DECL],
+            None => &[],
+        };
+        self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params, hidden)
     }
 
     /// Name of a static string literal holding `bytes`.

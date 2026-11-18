@@ -3,7 +3,7 @@
 //!
 //! **Input:** the program, its types and the MIR bodies after hybrid borrow checking (pass 7): the runtime
 //! operations that remain, and the decisions recorded in the bodies (`Body::uncounted_roots`: locals that need
-//! no header).
+//! no header; `Body::uncounted_links`: link holders whose links are not counted).
 //!
 //! **Output:** the C source ([`emit_c`]); [`build_executable`] compiles it with the system C compiler.
 //!
@@ -35,18 +35,20 @@
 //! (book: `hbc/runtime-checks.md`, "Metadata").
 //!
 //! **Phases** (see `Cx::run`): prototypes of all functions, function bodies, globals and their initialization,
-//! `main`; then the type definitions requested on the way are emitted until none is pending (`Cx::drain`). The
-//! output sections are concatenated in dependency order.
+//! `main`; then the glue functions and type definitions requested on the way are emitted until none is pending
+//! (`Cx::drain`). The output sections are concatenated in dependency order.
 //!
 //! **Files:**
 //! - `body.rs`: C code of MIR bodies, with the sub-modules in `body/`: `places`, `operands`, `rvalues`,
 //!   `arith`, `terminators` and `intrinsics`,
 //! - `types.rs`: C types and type definitions,
+//! - `destruction.rs`: destroy glue,
 //! - `symbols.rs`: function names and prototypes, string literals, source locations,
 //! - `c_compiler.rs`: compiling the C code and the runtime into an executable.
 
 mod body;
 mod c_compiler;
+mod destruction;
 mod symbols;
 mod types;
 
@@ -91,6 +93,12 @@ pub(crate) struct Cx<'a> {
     /// value types of fallible results used in function pointer types whose definitions are still to be emitted
     pending_fallible: Vec<TyId>,
 
+    /// destroy glue
+    glue_protos: String,
+    glue_bodies: String,
+    glue_names: HashMap<TyId, String>,
+    glue_queue: Vec<TyId>,
+
     /// global variables
     globals: String,
 
@@ -120,6 +128,10 @@ impl<'a> Cx<'a> {
             in_progress: HashSet::new(),
             pending_types: Vec::new(),
             pending_fallible: Vec::new(),
+            glue_protos: String::new(),
+            glue_bodies: String::new(),
+            glue_names: HashMap::new(),
+            glue_queue: Vec::new(),
             globals: String::new(),
             fn_protos: String::new(),
             protos_done: HashSet::new(),
@@ -200,7 +212,7 @@ impl<'a> Cx<'a> {
             }
         }
 
-        // definitions of types used behind pointers may still be pending
+        // glue may define more types and request more glue
         self.drain();
 
         let mut out = String::new();
@@ -212,19 +224,27 @@ impl<'a> Cx<'a> {
         out.push_str(&self.defs);
         out.push_str("\n/* globals */\n");
         out.push_str(&self.globals);
+        out.push_str("\n/* destroy glue */\n");
+        out.push_str(&self.glue_protos);
         out.push_str("\n/* functions */\n");
         out.push_str(&self.fn_protos);
         out.push_str("\n/* literals */\n");
         out.push_str(&self.statics);
+        out.push('\n');
+        out.push_str(&self.glue_bodies);
         out.push('\n');
         out.push_str(&functions);
         out.push_str(&main);
         out
     }
 
-    /// Emits pending type definitions until nothing is left.
+    /// Emits pending glue and type definitions until nothing is left.
     fn drain(&mut self) {
         loop {
+            if let Some(ty) = self.glue_queue.pop() {
+                self.gen_glue(ty);
+                continue;
+            }
             if let Some(ty) = self.pending_types.pop() {
                 self.cty(ty);
                 continue;

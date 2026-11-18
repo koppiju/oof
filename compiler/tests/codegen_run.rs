@@ -221,6 +221,25 @@ fn run(world: &World, name: &str) -> Option<Output> {
     Some(Command::new(&exe).output().unwrap())
 }
 
+/// Like `run`, but with AddressSanitizer (leak detection) if the compiler supports it.
+fn run_asan(world: &World, name: &str) -> Option<Output> {
+    if !have_cc() {
+        eprintln!("skipping {name}: no C compiler");
+        return None;
+    }
+    let c = world.c();
+    let exe = out_path(name);
+    let sanitized = build_executable_with(&c, &exe, &["-fsanitize=address", "-g"]).is_ok();
+    if !sanitized {
+        eprintln!("{name}: -fsanitize=address unavailable, running without");
+        if let Err(e) = build_executable(&c, &exe) {
+            panic!("{e}\n--- C source ---\n{c}");
+        }
+    }
+    let output = Command::new(&exe).env("ASAN_OPTIONS", "detect_leaks=1").output().unwrap();
+    Some(output)
+}
+
 fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
@@ -389,9 +408,9 @@ fn structs_fields_and_links() {
     assert_eq!(stdout(&o), "15 <value>\n");
 }
 
-/// Owners and optionals of owners.
+/// Owners, optionals of owners, and destroy glue; checked for leaks with ASan.
 #[test]
-fn owners_and_optionals() {
+fn owners_buffers_and_drop() {
     let mut w = World::new("");
     let main = main_def(&mut w);
     let c = w.typed.common;
@@ -443,11 +462,14 @@ fn owners_and_optionals() {
     let v = b.local(c.i32);
     b.set(v, Rvalue::Binary(BinOp::Add, copy(v1), copy(v2)));
     println(&mut b, c.unit, vec![str_("% %"), copy(v), copy(has_next)]);
+    b.stmt(StatementKind::Drop(Place::local(n)));
     b.set(RETURN_PLACE, Rvalue::Cast(copy(v), c.u8));
     b.ret();
     w.add(b);
 
-    let Some(o) = run(&w, "owners") else { return };
+    let c_src = w.c();
+    assert!(c_src.contains("oof_destroy_"), "{c_src}");
+    let Some(o) = run_asan(&w, "owners") else { return };
     assert_eq!(stdout(&o), "3 true\n", "{}", stderr(&o));
     assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
 }
