@@ -2,24 +2,27 @@
 //!
 //! Locals become C locals `_N`; locals with a header (see [`Cx::find_headered`]) are stored as
 //! `struct { oofrt_header h; T v; } _N_r` and accessed as `_N_r.v`. Every place is translated into a C lvalue
-//! together with the header expression of the storage root it lies in ([`PlaceC`]), which links need.
+//! together with the header expression of the storage root it lies in ([`PlaceC`]), which runtime operations and
+//! links need.
 //!
 //! **Files** (sub-modules in `body/`, each an `impl Cx` block): `places` (places and storage roots), `operands`
 //! (operands, constants, optional values), `rvalues` (assignments), `arith` (checked arithmetic, casts),
-//! `terminators` (control flow, calls), `intrinsics` (printing, length).
+//! `runtime_ops` (runtime operations), `terminators` (control flow, calls), `intrinsics`
+//! (printing, length).
 
 mod arith;
 mod intrinsics;
 mod operands;
 mod places;
 mod rvalues;
+mod runtime_ops;
 mod terminators;
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use super::{Cx, c_str, not_supported_yet};
-use crate::datastructures::ir::mir::{BasicBlock, Body, Local, Origin, Place, RETURN_PLACE, StatementKind};
+use crate::datastructures::ir::mir::{BasicBlock, Body, Local, Origin, Place, RETURN_PLACE, RtOpKind, StatementKind};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::items;
@@ -110,17 +113,30 @@ impl Cx<'_> {
         out
     }
 
-    /// Locals that are the storage root of a linked place.
+    /// Locals that are the storage root of a linked place or of a place inspected by a runtime operation.
     fn find_headered(&mut self, f: &mut FnCx) {
         let mut places: Vec<&Place> = Vec::new();
         for block in &f.body.blocks {
             for stmt in &block.statements {
-                // links into roots that hybrid borrow checking proved uncounted carry a null root
-                if let StatementKind::Assign(_, rv) = &stmt.kind
-                    && let Some(place) = rv.linked_place()
-                    && (place.global.is_some() || !f.body.uncounted_roots.contains(&place.local))
-                {
-                    places.push(place)
+                match &stmt.kind {
+                    // links into roots that hybrid borrow checking proved uncounted carry a null root
+                    StatementKind::Assign(_, rv) => {
+                        if let Some(place) = rv.linked_place()
+                            && (place.global.is_some() || !f.body.uncounted_roots.contains(&place.local))
+                        {
+                            places.push(place)
+                        }
+                    }
+                    StatementKind::Rt(op) => match &op.kind {
+                        RtOpKind::CheckUnlinked { place }
+                        | RtOpKind::EnterView { place, .. }
+                        | RtOpKind::ExitView { place, .. }
+                        | RtOpKind::CheckAccess { place, .. }
+                        | RtOpKind::SetAvailable { place, .. }
+                        | RtOpKind::CheckAvailable { place } => places.push(place),
+                        _ => {}
+                    },
+                    _ => {}
                 }
             }
         }
@@ -179,8 +195,9 @@ impl Cx<'_> {
                         let _ = writeln!(f.out, "    {g}(&{}, {});", pc.expr, pc.root);
                     }
                 }
-                StatementKind::Rt(_) => {
-                    let _ = writeln!(f.out, "    {};", not_supported_yet("runtime checks and their bookkeeping"));
+                StatementKind::Rt(op) => {
+                    let code = self.rt_op(f, op, origin);
+                    let _ = writeln!(f.out, "    {code}");
                 }
             }
         }

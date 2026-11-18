@@ -1,15 +1,18 @@
-//! Names in the generated C code: functions and their prototypes, string literals and source locations.
+//! Names in the generated C code: functions and their prototypes, string literals, instrumentation sites and
+//! source locations.
 
 use std::fmt::Write as _;
 
 use super::Cx;
-use crate::datastructures::ir::mir;
+use crate::datastructures::ir::mir::{self, InstrId};
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::TyId;
+use crate::utils::items;
 
 /// The hidden parameter of an implicit destructor: one bit per field of the receiver (1 = available; fields from
-/// index 63 on share bit 63). The destruction running the destructor passes it (book: `hbc/destruction.md`,
-/// "Partially moved objects").
+/// index 63 on share bit 63). The destruction running the destructor passes it; field accesses in the destructor
+/// body that may hit a moved-out field check it (`I`, book: `hbc/destruction.md`, "Partially moved objects").
+pub(crate) const AVAIL_PARAM: &str = "oof_avail";
 const AVAIL_PARAM_DECL: &str = "uint64_t oof_avail";
 
 impl Cx<'_> {
@@ -74,7 +77,7 @@ impl Cx<'_> {
     }
 
     /// `R oof_f_N(T1 p1, ...)` for a body. An implicit destructor also takes the availability mask of its
-    /// receiver's fields ([`AVAIL_PARAM_DECL`]).
+    /// receiver's fields ([`AVAIL_PARAM`]).
     pub(crate) fn body_prototype(&mut self, body: &mir::Body) -> String {
         let name = self.fn_name(body.owner);
         let params: Vec<(TyId, Option<String>)> =
@@ -116,8 +119,28 @@ impl Cx<'_> {
         NAME
     }
 
-    /// File name, 1-based line and column of a byte offset in a module (like
-    /// [`items::location`](crate::utils::items::location), with the line starts of every module computed once).
+    /// Name of the static `oofrt_site` of an instrumentation site (code, item, file, line, column; what runtime
+    /// failures report, book: `hbc/runtime-checks.md`, "Failure").
+    pub(crate) fn site(&mut self, id: InstrId, module: ModuleId, span_lo: usize) -> String {
+        if let Some(name) = self.sites.get(&id) {
+            return name.clone();
+        }
+        let name = format!("oof_site_{}", self.sites.len());
+        let item = items::item_path(self.program, id.item);
+        let (file, line, col) = self.location(module, span_lo);
+        let _ = writeln!(
+            self.statics,
+            "static const oofrt_site {name} = {{{}, {}, {}, {line}, {col}}};",
+            c_str(id.to_string().as_bytes()),
+            c_str(item.as_bytes()),
+            c_str(file.as_bytes())
+        );
+        self.sites.insert(id, name.clone());
+        name
+    }
+
+    /// File name, 1-based line and column of a byte offset in a module (like [`items::location`], with the line
+    /// starts of every module computed once).
     pub(crate) fn location(&mut self, module: ModuleId, offset: usize) -> (String, u32, u32) {
         let Some(m) = self.program.modules.get(module.0 as usize) else {
             return ("<unknown>".to_string(), 0, 0);

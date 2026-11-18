@@ -30,9 +30,9 @@
 //! | `?*T`, `?&T`, `?[]T`, `?fn` | the inner representation, `NULL` pointer = `none` |
 //! | other `?T` | `struct oof_T_<ty> { bool some; T val; }` |
 //!
-//! Locals that are the root of a place that is linked are stored together with an `oofrt_header`
-//! (`struct { oofrt_header h; T v; } _N_r`), so that links to them can be counted like links into heap roots
-//! (book: `hbc/runtime-checks.md`, "Metadata").
+//! Locals that are the root of a place that is linked (or inspected by a runtime operation) are stored
+//! together with an `oofrt_header` (`struct { oofrt_header h; T v; } _N_r`), so that links to them can be
+//! counted like links into heap roots (book: `hbc/runtime-checks.md`, "Metadata").
 //!
 //! **Phases** (see `Cx::run`): prototypes of all functions, function bodies, globals and their initialization,
 //! `main`; then the glue functions and type definitions requested on the way are emitted until none is pending
@@ -40,22 +40,26 @@
 //!
 //! **Files:**
 //! - `body.rs`: C code of MIR bodies, with the sub-modules in `body/`: `places`, `operands`, `rvalues`,
-//!   `arith`, `terminators` and `intrinsics`,
+//!   `arith`, `runtime_ops`, `terminators` and `intrinsics`,
 //! - `types.rs`: C types and type definitions,
 //! - `destruction.rs`: destroy glue,
-//! - `symbols.rs`: function names and prototypes, string literals, source locations,
+//! - `link_glue.rs`: retain glue for copies of values whose links depend on the variant held (enum payloads),
+//! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
+//! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
 //! - `c_compiler.rs`: compiling the C code and the runtime into an executable.
 
 mod body;
 mod c_compiler;
 mod destruction;
+mod glue;
+mod link_glue;
 mod symbols;
 mod types;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::datastructures::ir::mir;
+use crate::datastructures::ir::mir::{self, InstrId};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
@@ -98,6 +102,9 @@ pub(crate) struct Cx<'a> {
     glue_bodies: String,
     glue_names: HashMap<TyId, String>,
     glue_queue: Vec<TyId>,
+    /// retain glue (`link_glue.rs`)
+    retain_names: HashMap<TyId, String>,
+    retain_queue: Vec<TyId>,
 
     /// global variables
     globals: String,
@@ -106,8 +113,9 @@ pub(crate) struct Cx<'a> {
     fn_protos: String,
     protos_done: HashSet<DefId>,
 
-    /// string literals
+    /// sites and string literals
     statics: String,
+    sites: HashMap<InstrId, String>,
     strings: HashMap<Vec<u8>, String>,
     /// whether the table of error id names (`oof_error_names`) has been emitted
     error_names_done: bool,
@@ -132,10 +140,13 @@ impl<'a> Cx<'a> {
             glue_bodies: String::new(),
             glue_names: HashMap::new(),
             glue_queue: Vec::new(),
+            retain_names: HashMap::new(),
+            retain_queue: Vec::new(),
             globals: String::new(),
             fn_protos: String::new(),
             protos_done: HashSet::new(),
             statics: String::new(),
+            sites: HashMap::new(),
             strings: HashMap::new(),
             error_names_done: false,
             line_cache: HashMap::new(),
@@ -228,7 +239,7 @@ impl<'a> Cx<'a> {
         out.push_str(&self.glue_protos);
         out.push_str("\n/* functions */\n");
         out.push_str(&self.fn_protos);
-        out.push_str("\n/* literals */\n");
+        out.push_str("\n/* sites and literals */\n");
         out.push_str(&self.statics);
         out.push('\n');
         out.push_str(&self.glue_bodies);
@@ -241,6 +252,10 @@ impl<'a> Cx<'a> {
     /// Emits pending glue and type definitions until nothing is left.
     fn drain(&mut self) {
         loop {
+            if let Some(ty) = self.retain_queue.pop() {
+                self.gen_retain_glue(ty);
+                continue;
+            }
             if let Some(ty) = self.glue_queue.pop() {
                 self.gen_glue(ty);
                 continue;

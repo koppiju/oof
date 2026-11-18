@@ -143,6 +143,11 @@ impl Cx<'_> {
         }
     }
 
+    /// The C expression of the header of the storage root containing a place.
+    pub(super) fn root_of(&mut self, f: &FnCx, place: &Place) -> String {
+        self.place(f, place).root
+    }
+
     /// The type of a sized C place.
     pub(super) fn place_ty(&self, pc: &PlaceC) -> Option<TyId> {
         match pc.ty {
@@ -162,6 +167,24 @@ impl Cx<'_> {
             }
         }
         pc
+    }
+
+    /// C lvalue of the `oofrt_buffer` of a (possibly linked) buffer place.
+    pub(super) fn buffer_lvalue(&mut self, f: &FnCx, pc: PlaceC) -> Option<(String, TyId)> {
+        self.buffer_handle(f, pc).map(|(buf, elem, _)| (buf, elem))
+    }
+
+    /// [`Self::buffer_lvalue`] plus the header expression of the root holding the handle.
+    pub(super) fn buffer_handle(&mut self, f: &FnCx, pc: PlaceC) -> Option<(String, TyId, String)> {
+        let pc = self.autoderef(f, pc);
+        match &pc.ty {
+            PlaceTy::BufferTarget { elem, buf } => Some((buf.clone(), *elem, pc.root)),
+            PlaceTy::Ty(t) => match self.kind(*t) {
+                TyKind::Buffer(elem) => Some((pc.expr.clone(), *elem, pc.root)),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// Length of an array, slice or buffer place.

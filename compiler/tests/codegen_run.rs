@@ -169,6 +169,10 @@ impl B {
         self.term(TerminatorKind::Call { callee, args, destination: dest, target: next });
         self.at(next);
     }
+
+    fn rt(&mut self, item: DefId, kind: RtKind, ordinal: u32, op: RtOpKind) {
+        self.stmt(StatementKind::Rt(RtOp { id: InstrId { item, kind, ordinal }, kind: op }));
+    }
 }
 
 fn int(value: i128, ty: TyId) -> Operand {
@@ -555,8 +559,83 @@ fn division_by_zero_and_shift_panic() {
     }
 }
 
+/// `L` check on a local that is still linked: fails with the site id in the message; after releasing the
+/// link it passes.
 #[test]
-fn arrays_and_unit_functions() {
+fn lifetime_check_reports_site_id() {
+    for release in [false, true] {
+        let src = "u8 main() {\n    i32 x = 1;\n    &i32 r = &x;\n}\n";
+        let mut w = World::new(src);
+        let main = main_def(&mut w);
+        let c = w.typed.common;
+        let link = w.typed.types.link(false, c.i32);
+        let mut b = B::new(main, c.u8, &[]);
+        let x = b.local(c.i32);
+        let r = b.local(link);
+        b.stmt(StatementKind::StorageLive(x));
+        b.set(x, Rvalue::Use(int(1, c.i32)));
+        b.set(r, Rvalue::Link { mutable: false, place: Place::local(x) });
+        b.rt(main, RtKind::LinkCount, 1, RtOpKind::Retain { link: Place::local(r) });
+        if release {
+            b.rt(main, RtKind::LinkCount, 2, RtOpKind::Release { link: Place::local(r) });
+        }
+        let lo = src.rfind('}').unwrap();
+        b.span = Span::new(lo, lo + 1);
+        b.rt(main, RtKind::LifetimeCheck, 3, RtOpKind::CheckUnlinked { place: Place::local(x) });
+        b.stmt(StatementKind::StorageDead(x));
+        b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
+        b.ret();
+        w.add(b);
+        let Some(o) = run(&w, if release { "lifetime_ok" } else { "lifetime_fail" }) else { return };
+        if release {
+            assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+        } else {
+            assert!(!o.status.success());
+            let err = stderr(&o);
+            assert!(err.contains("runtime check L0004 in main failed"), "{err}");
+            assert!(err.contains("test.oof:4:1"), "{err}");
+        }
+    }
+}
+
+/// links into heap objects are counted in the object's header; destroying it while linked fails
+#[test]
+fn lifetime_check_on_heap_object() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let helper = w.def(DefKind::Fn, "drop_it", None);
+    let c = w.typed.common;
+    let own = w.typed.types.owner(c.i32);
+    let link = w.typed.types.link(false, c.i32);
+    let opt_link = w.typed.types.optional(link);
+
+    // u0 drop_it(*i32 o) { L check; drop o }
+    let mut b = B::new(helper, c.unit, &[own]);
+    b.rt(helper, RtKind::LifetimeCheck, 0, RtOpKind::CheckUnlinked { place: Place::local(Local(1)).project(Projection::Deref) });
+    b.stmt(StatementKind::Drop(Place::local(Local(1))));
+    b.ret();
+    w.add(b);
+
+    let mut b = B::new(main, c.u8, &[]);
+    let o = b.local(own);
+    b.set(o, Rvalue::New(int(5, c.i32)));
+    let r = b.local(opt_link);
+    b.set(r, Rvalue::Link { mutable: false, place: Place::local(o).project(Projection::Deref) });
+    b.rt(main, RtKind::LinkCount, 0, RtOpKind::Retain { link: Place::local(r) });
+    println(&mut b, c.unit, vec![str_("%"), copy(r)]);
+    let u = b.local(c.unit);
+    b.call(Callee::Fn(helper), vec![mv(o)], Place::local(u));
+    b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
+    b.ret();
+    w.add(b);
+    let Some(o) = run(&w, "heap_lifetime") else { return };
+    assert_eq!(stdout(&o), "5\n");
+    let err = stderr(&o);
+    assert!(err.contains("runtime check L0001 in drop_it failed"), "{err}");
+}
+
+#[test]
+fn arrays_bounds_check_and_unit_functions() {
     let mut w = World::new("");
     let main = main_def(&mut w);
     let noop = w.def(DefKind::Fn, "noop", None);
@@ -576,12 +655,16 @@ fn arrays_and_unit_functions() {
     b.call(Callee::Fn(noop), vec![Operand::Const(Const::Unit), Operand::Copy(Place::local(a).project(Projection::ConstIndex(2)))], Place::local(u));
     let len = b.local(c.usize);
     b.set(len, Rvalue::Len(Place::local(a)));
+    let i = b.local(c.usize);
+    b.set(i, Rvalue::Use(int(3, c.usize)));
     println(&mut b, c.unit, vec![str_("% %"), copy(a), copy(len)]);
+    b.rt(main, RtKind::BoundsCheck, 0, RtOpKind::CheckBounds { index: copy(i), len: copy(len) });
     b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
     b.ret();
     w.add(b);
     let Some(o) = run(&w, "arrays") else { return };
     assert_eq!(stdout(&o), "noop 9\n[4, 4, 9] 3\n");
+    assert!(stderr(&o).contains("runtime check B0001 in main failed: index out of bounds"), "{}", stderr(&o));
 }
 
 // ------------------------------------------------------------------------------------------------
