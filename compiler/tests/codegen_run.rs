@@ -414,7 +414,7 @@ fn structs_fields_and_links() {
     assert_eq!(stdout(&o), "15 <value>\n");
 }
 
-/// Owners, optionals of owners, and destroy glue; checked for leaks with ASan.
+/// Owners, optionals of owners, buffers of owners, and destroy glue; checked for leaks with ASan.
 #[test]
 fn owners_buffers_and_drop() {
     let mut w = World::new("");
@@ -438,6 +438,10 @@ fn owners_buffers_and_drop() {
             destructor: None,
         },
     );
+    let own_i32 = w.typed.types.owner(c.i32);
+    let buf = w.ty(TyKind::Buffer(own_i32));
+    let buf_link = w.typed.types.link(true, buf);
+    let opt_own_i32 = w.typed.types.optional(own_i32);
 
     let mut b = B::new(main, c.u8, &[]);
     // a = new Node(1, none); b = new Node(2, some(a))
@@ -468,6 +472,37 @@ fn owners_buffers_and_drop() {
     let v = b.local(c.i32);
     b.set(v, Rvalue::Binary(BinOp::Add, copy(v1), copy(v2)));
     println(&mut b, c.unit, vec![str_("% %"), copy(v), copy(has_next)]);
+
+    // buffer of owners: push 5 owners, pop one, drop the popped one and the buffer
+    let bf = b.local(buf);
+    b.set(bf, Rvalue::NewBuffer);
+    let bl = b.local(buf_link);
+    b.set(bl, Rvalue::Link { mutable: true, place: Place::local(bf) });
+    for k in 0..5 {
+        let o = b.local(own_i32);
+        b.set(o, Rvalue::New(int(10 + k, c.i32)));
+        let u = b.local(c.unit);
+        b.call(Callee::Intrinsic { kind: Intrinsic::Push, site: None }, vec![copy(bl), mv(o)], Place::local(u));
+    }
+    let popped = b.local(opt_own_i32);
+    b.call(Callee::Intrinsic { kind: Intrinsic::Pop, site: None }, vec![copy(bl)], Place::local(popped));
+    let len = b.local(c.usize);
+    b.set(len, Rvalue::Len(Place::local(bf)));
+    let last = b.local(c.i32);
+    b.set(
+        last,
+        Rvalue::Use(Operand::Copy(Place::local(popped).project(Projection::Payload).project(Projection::Deref))),
+    );
+    let idx = b.local(c.usize);
+    b.set(idx, Rvalue::Use(int(1, c.usize)));
+    let second = b.local(c.i32);
+    b.set(
+        second,
+        Rvalue::Use(Operand::Copy(Place::local(bf).project(Projection::Index(idx)).project(Projection::Deref))),
+    );
+    println(&mut b, c.unit, vec![str_("len % last % second %"), copy(len), copy(last), copy(second)]);
+    b.stmt(StatementKind::Drop(Place::local(popped)));
+    b.stmt(StatementKind::Drop(Place::local(bf)));
     b.stmt(StatementKind::Drop(Place::local(n)));
     b.set(RETURN_PLACE, Rvalue::Cast(copy(v), c.u8));
     b.ret();
@@ -476,7 +511,7 @@ fn owners_buffers_and_drop() {
     let c_src = w.c();
     assert!(c_src.contains("oof_destroy_"), "{c_src}");
     let Some(o) = run_asan(&w, "owners") else { return };
-    assert_eq!(stdout(&o), "3 true\n", "{}", stderr(&o));
+    assert_eq!(stdout(&o), "3 true\nlen 4 last 14 second 11\n", "{}", stderr(&o));
     assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
 }
 
@@ -670,7 +705,7 @@ fn arrays_bounds_check_and_unit_functions() {
 }
 
 // ------------------------------------------------------------------------------------------------
-// GLOBALS, ENUMS, SLICES, DESTRUCTION GROUPS
+// GLOBALS, ENUMS, SLICES, DESTRUCTION GROUPS, PUSH SITES
 // ------------------------------------------------------------------------------------------------
 
 #[test]
@@ -873,6 +908,42 @@ fn destroy_group_with_mutual_links() {
             assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
         }
     }
+}
+
+/// `push` reports a failed relocation check with the site of the intrinsic call.
+#[test]
+fn push_relocation_check_uses_call_site() {
+    let mut w = World::new("");
+    let main = main_def(&mut w);
+    let c = w.typed.common;
+    let buf = w.ty(TyKind::Buffer(c.i32));
+    let buf_link = w.typed.types.link(true, buf);
+    let elem_link = w.typed.types.link(false, c.i32);
+    let mut b = B::new(main, c.u8, &[]);
+    let bf = b.local(buf);
+    b.set(bf, Rvalue::NewBuffer);
+    let bl = b.local(buf_link);
+    b.set(bl, Rvalue::Link { mutable: true, place: Place::local(bf) });
+    let site = InstrId { item: main, kind: RtKind::RelocationCheck, ordinal: 2 };
+    let push = |b: &mut B, v: i128| {
+        let u = b.local(c.unit);
+        b.call(Callee::Intrinsic { kind: Intrinsic::Push, site: Some(site) }, vec![copy(bl), int(v, c.i32)], Place::local(u));
+    };
+    push(&mut b, 1);
+    let zero = b.local(c.usize);
+    b.set(zero, Rvalue::Use(int(0, c.usize)));
+    let r = b.local(elem_link);
+    b.set(r, Rvalue::Link { mutable: false, place: Place::local(bf).project(Projection::Index(zero)) });
+    b.rt(main, RtKind::LinkCount, 0, RtOpKind::Retain { link: Place::local(r) });
+    for k in 2..=5 {
+        push(&mut b, k);
+    }
+    b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
+    b.ret();
+    w.add(b);
+    let Some(o) = run(&w, "push_reloc") else { return };
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("runtime check R0003 in main failed"), "{}", stderr(&o));
 }
 
 /// Immutable integer globals with constant initializers become C constants (folded into their uses by the C

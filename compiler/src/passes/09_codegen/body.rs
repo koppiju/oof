@@ -8,7 +8,7 @@
 //! **Files** (sub-modules in `body/`, each an `impl Cx` block): `places` (places and storage roots), `operands`
 //! (operands, constants, optional values), `rvalues` (assignments), `arith` (checked arithmetic, casts),
 //! `runtime_ops` (runtime operations, destruction groups), `terminators` (control flow, calls), `intrinsics`
-//! (printing, length).
+//! (printing, growable arrays, ...).
 
 mod arith;
 mod intrinsics;
@@ -66,13 +66,15 @@ struct FnCx<'b> {
     /// locals stored with a header
     headered: HashSet<Local>,
     out: String,
+    /// site of the last relocation check, used for buffer growth inside `push`
+    last_r_site: Option<String>,
 }
 
 impl Cx<'_> {
     /// The C function of a body.
     pub(crate) fn gen_body(&mut self, body: &Body) -> String {
         let module = items::def_module(self.program, body.owner);
-        let mut f = FnCx { body, module, headered: HashSet::new(), out: String::new() };
+        let mut f = FnCx { body, module, headered: HashSet::new(), out: String::new(), last_r_site: None };
         self.find_headered(&mut f);
 
         let proto = self.body_prototype(body);
@@ -105,6 +107,7 @@ impl Cx<'_> {
             let _ = writeln!(out, "    {}.err = 0;", local_expr(&f, RETURN_PLACE));
         }
         for (i, block) in body.blocks.iter().enumerate() {
+            f.last_r_site = None;
             let _ = writeln!(f.out, "bb{i}: ;");
             self.gen_block(&mut f, block);
         }

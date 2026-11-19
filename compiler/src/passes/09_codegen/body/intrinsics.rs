@@ -1,17 +1,19 @@
-//! Intrinsics: printing and length.
+//! Intrinsics: printing, length, growable-array operations, `replace` and `swap`.
 
 use std::fmt::Write as _;
 
 use super::{FnCx, PlaceC};
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Const, Operand};
+use crate::datastructures::ir::mir::{Const, InstrId, Operand, Origin};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::{Cx, c_str, not_supported_yet};
 
 impl Cx<'_> {
-    /// The C statement of an intrinsic call storing its result into `d`.
-    pub(super) fn intrinsic(&mut self, f: &mut FnCx, i: Intrinsic, args: &[Operand], d: &PlaceC) -> String {
-        let dest_zst = self.place_ty(d).map(|t| self.is_zst(t)).unwrap_or(true);
+    /// The C statement of an intrinsic call storing its result into `d` (`isite`: the site of the relocation check
+    /// of `push`, if it was not proven).
+    pub(super) fn intrinsic(&mut self, f: &mut FnCx, i: Intrinsic, isite: Option<InstrId>, args: &[Operand], d: &PlaceC, origin: Origin) -> String {
+        let dty = self.place_ty(d);
+        let dest_zst = dty.map(|t| self.is_zst(t)).unwrap_or(true);
         match i {
             Intrinsic::Print | Intrinsic::Println => self.print(f, args, i == Intrinsic::Println),
             Intrinsic::Len => {
@@ -20,11 +22,81 @@ impl Cx<'_> {
                 let l = self.len_expr(f, pc);
                 if dest_zst { String::new() } else { format!("{} = {l};", d.expr) }
             }
-            Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap => {
-                format!("{};", not_supported_yet("`push`, `pop`, `replace` and `swap`"))
+            Intrinsic::Push => {
+                let (Some(p), Some(v)) = (args.first().and_then(Operand::place), args.get(1)) else {
+                    return "/* malformed push */".into();
+                };
+                let pc = self.place(f, p);
+                let Some((buf, elem, holder)) = self.buffer_handle(f, pc) else {
+                    return "/* push on a non-buffer */".into();
+                };
+                let owner = self.storage_owner(&holder);
+                // no site: the relocation check was proven by hybrid borrow checking (`NULL` skips it)
+                let site = match (isite, f.last_r_site.clone()) {
+                    (Some(id), _) => format!("&{}", self.site(id, f.module, origin.span.lo)),
+                    (None, Some(s)) => format!("&{s}"),
+                    (None, None) => "NULL".to_string(),
+                };
+                if self.is_zst(elem) {
+                    return format!("{{ oofrt_buffer_reserve_one(&{buf}, 1, 1, {owner}, {site}); ({buf}).len++; }}");
+                }
+                let ecty = self.cty(elem);
+                let val = self.operand(f, v, Some(elem));
+                format!(
+                    "{{ {ecty} v = {val}; oofrt_buffer_reserve_one(&{buf}, sizeof({ecty}), _Alignof({ecty}), {owner}, {site}); (({ecty} *)({buf}).data)[({buf}).len++] = v; }}"
+                )
+            }
+            Intrinsic::Pop => {
+                let Some(p) = args.first().and_then(Operand::place) else { return String::new() };
+                let pc = self.place(f, p);
+                let Some((buf, elem)) = self.buffer_lvalue(f, pc) else { return "/* pop on a non-buffer */".into() };
+                let Some(dty) = dty.filter(|_| !dest_zst) else {
+                    return format!("if (({buf}).len) ({buf}).len--;");
+                };
+                let none = self.none_expr(dty);
+                let val = if self.is_zst(elem) {
+                    String::new()
+                } else {
+                    let ecty = self.cty(elem);
+                    format!("(({ecty} *)({buf}).data)[--({buf}).len]")
+                };
+                let some = self.some_expr(dty, &val);
+                let dec = if self.is_zst(elem) { format!("({buf}).len--; ") } else { String::new() };
+                format!("if (({buf}).len == 0) {} = {none}; else {{ {dec}{} = {some}; }}", d.expr, d.expr)
+            }
+            Intrinsic::Replace => {
+                let (Some(l), Some(v)) = (args.first(), args.get(1)) else { return "/* malformed replace */".into() };
+                let lty = self.operand_ty(f, l);
+                let Some(TyKind::Link { target, .. }) = lty.map(|t| self.kind(t).clone()) else {
+                    return "/* replace through a non-link */".into();
+                };
+                if self.is_zst(target) {
+                    return String::new();
+                }
+                let tcty = self.cty(target);
+                let lv = self.operand(f, l, lty);
+                let vv = self.operand(f, v, Some(target));
+                let store = if dest_zst { String::new() } else { format!("{} = *p; ", d.expr) };
+                format!("{{ {tcty} v = {vv}; {tcty} *p = ({tcty} *)({lv}).ptr; {store}*p = v; }}")
             }
             Intrinsic::Join | Intrinsic::Cancel | Intrinsic::Cancelled => {
                 format!("{};", not_supported_yet("promise operations"))
+            }
+            Intrinsic::Swap => {
+                let (Some(a), Some(b)) = (args.first(), args.get(1)) else { return "/* malformed swap */".into() };
+                let aty = self.operand_ty(f, a);
+                let Some(TyKind::Link { target, .. }) = aty.map(|t| self.kind(t).clone()) else {
+                    return "/* swap through a non-link */".into();
+                };
+                if self.is_zst(target) {
+                    return String::new();
+                }
+                let tcty = self.cty(target);
+                let va = self.operand(f, a, aty);
+                let vb = self.operand(f, b, aty);
+                format!(
+                    "{{ {tcty} *pa = ({tcty} *)({va}).ptr, *pb = ({tcty} *)({vb}).ptr; {tcty} t = *pa; *pa = *pb; *pb = t; }}"
+                )
             }
         }
     }

@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use super::{FnCx, local_expr};
-use crate::datastructures::ir::mir::{BasicBlock, Callee, Operand, Place, RETURN_PLACE, TerminatorKind};
+use crate::datastructures::ir::mir::{BasicBlock, Callee, Operand, Origin, Place, RETURN_PLACE, TerminatorKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::{Cx, c_str, not_supported_yet};
 
@@ -40,7 +40,7 @@ impl Cx<'_> {
                 s
             }
             TerminatorKind::Call { callee, args, destination, target } => {
-                let mut s = self.call(f, callee, args, destination);
+                let mut s = self.call(f, callee, args, destination, origin);
                 let _ = write!(s, " goto bb{};", target.0);
                 s
             }
@@ -65,12 +65,12 @@ impl Cx<'_> {
     }
 
     /// `dest = callee(args);` (zero-sized arguments and results omitted).
-    pub(super) fn call(&mut self, f: &mut FnCx, callee: &Callee, args: &[Operand], dest: &Place) -> String {
+    pub(super) fn call(&mut self, f: &mut FnCx, callee: &Callee, args: &[Operand], dest: &Place, origin: Origin) -> String {
         let d = self.place(f, dest);
         let dty = self.place_ty(&d);
         let dest_zst = dty.map(|t| self.is_zst(t)).unwrap_or(true);
         let callee_expr = match callee {
-            Callee::Intrinsic { kind, .. } => return self.intrinsic(f, *kind, args, &d),
+            Callee::Intrinsic { kind, site } => return self.intrinsic(f, *kind, *site, args, &d, origin),
             Callee::Spawn(_) => return format!("{};", not_supported_yet("starting contexts")),
             Callee::Fn(def) => self.fn_name(*def),
             Callee::Indirect(op) => {

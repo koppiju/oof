@@ -99,6 +99,7 @@ impl Cx<'_> {
                 format!("oofrt_check_unlinked({root}, &{site});")
             }
             RtOpKind::CheckBufferUnlinked { buffer } => {
+                f.last_r_site = Some(site.clone());
                 let pc = self.place(f, buffer);
                 match self.buffer_lvalue(f, pc) {
                     Some((b, _)) => format!("oofrt_check_unlinked(oof_hdr(({b}).data), &{site});"),

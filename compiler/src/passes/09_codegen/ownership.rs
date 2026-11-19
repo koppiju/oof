@@ -121,6 +121,15 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// C expression of the parent or root label (`storage_owner` of `oofrt_buffer_reserve_one`) that new element
+    /// storage of a growable array whose handle lies in the root `holder` gets.
+    pub(crate) fn storage_owner(&self, holder: &str) -> String {
+        match self.ownership_repr {
+            OwnershipRepr::Parent => format!("oofrt_storage_parent_of({holder})"),
+            OwnershipRepr::Label => format!("oofrt_storage_root_of({holder})"),
+        }
+    }
+
     /// The pointee type if `ty` is an owner or an optional owner represented as a nullable pointer.
     fn owner_target(&self, ty: TyId) -> Option<TyId> {
         match self.kind(ty) {
