@@ -1,12 +1,82 @@
-//! Runtime operations of hybrid borrow checking.
+//! Runtime operations of hybrid borrow checking and destruction groups.
 
-use super::FnCx;
-use crate::datastructures::ir::mir::{Origin, Place, Projection, RtOp, RtOpKind};
+use std::fmt::Write as _;
+
+use super::{FnCx, PlaceC, local_expr, uncounted_holder};
+use crate::datastructures::ir::mir::{
+    FieldAvailability, InstrId, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
+};
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::{Cx, not_supported_yet};
-use crate::passes::codegen::destruction::avail_bit;
+use crate::passes::codegen::destruction::{Phase, avail_bit};
 use crate::passes::codegen::symbols::AVAIL_PARAM;
 
 impl Cx<'_> {
+    /// A destruction group (book: `hbc/destruction.md`, "The protocol"): each phase of the protocol on all members
+    /// before the next phase starts; the lifetime check only if the group has a site (hybrid borrow checking may
+    /// have proven it); uncounted link holders release nothing. Of a shell only the target's storage is checked
+    /// and freed; of a destructor member only the user destructor runs; of a storage member only its root is checked
+    /// (see [`PartialMember`]).
+    pub(super) fn destroy_group(
+        &mut self,
+        f: &mut FnCx,
+        places: &[Place],
+        partial: &[(usize, PartialMember)],
+        check: Option<InstrId>,
+        origin: Origin,
+    ) -> String {
+        let site = check.map(|id| self.site(id, f.module, origin.span.lo));
+        let site_arg = site.as_ref().map(|s| format!("&{s}")).unwrap_or_else(|| "NULL".to_string());
+        let pcs: Vec<(PlaceC, TyId, Member)> = places
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let pc = self.place(f, p);
+                let member = match partial.iter().find(|(k, _)| *k == i).map(|(_, m)| m) {
+                    Some(PartialMember::Shell) => Member::Shell,
+                    Some(PartialMember::Storage) => Member::Storage,
+                    Some(PartialMember::Destructor(fields)) => Member::Destructor(moved_conditions(f, fields)),
+                    None if uncounted_holder(f.body, p) => Member::UncountedHolder,
+                    None => Member::Value,
+                };
+                self.place_ty(&pc).map(|t| (pc, t, member))
+            })
+            .collect();
+        let mut out = String::new();
+        for phase in Phase::ALL {
+            if phase == Phase::Check && site.is_none() {
+                continue;
+            }
+            for (pc, ty, member) in &pcs {
+                match member {
+                    Member::Shell => shell_phase(&mut out, phase, &pc.expr, &site_arg),
+                    Member::Destructor(moved) => {
+                        if phase == Phase::Hooks
+                            && let TyKind::Struct { def, .. } = self.kind(*ty)
+                        {
+                            let def = *def;
+                            self.destructor_call_on(&mut out, def, &pc.expr, moved);
+                        }
+                    }
+                    // the root of a storage member is checked below
+                    Member::Storage => {}
+                    Member::UncountedHolder if phase == Phase::Release => {}
+                    _ => {
+                        if let Some(g) = self.phase_glue(phase, *ty) {
+                            let _ = writeln!(out, "    {g}(&{}, {}, {site_arg});", pc.expr, pc.root);
+                        }
+                    }
+                }
+                // a destructor member destroys no storage: the storage of its remaining parts is checked by their
+                // own members
+                if phase == Phase::Check && pc.root != "NULL" && !matches!(member, Member::Destructor(_)) {
+                    let _ = writeln!(out, "    oofrt_check_unlinked({}, {site_arg});", pc.root);
+                }
+            }
+        }
+        out
+    }
+
     /// The C statement of a runtime operation.
     pub(super) fn rt_op(&mut self, f: &mut FnCx, op: &RtOp, origin: Origin) -> String {
         let site = self.site(op.id, f.module, origin.span.lo);
@@ -77,6 +147,52 @@ impl Cx<'_> {
                 }
             }
         }
+    }
+}
+
+/// How a member of a destruction group takes part in the protocol.
+enum Member {
+    /// a value: all its parts take part
+    Value,
+    /// a link holder whose link is not counted: it releases nothing
+    UncountedHolder,
+    /// an owner whose target has been (partially) moved out: only the target's storage takes part
+    Shell,
+    /// a local with a header that is not destroyed as a whole: only its frame storage takes part (the lifetime
+    /// check of its root)
+    Storage,
+    /// a partially moved struct: only its user destructor runs, told which fields are unavailable (the C condition
+    /// under which each field has been moved out, `None`: available)
+    Destructor(Vec<Option<String>>),
+}
+
+/// The C conditions under which the fields of a destructor member have been moved out (`None`: available).
+fn moved_conditions(f: &FnCx, fields: &[FieldAvailability]) -> Vec<Option<String>> {
+    fields
+        .iter()
+        .map(|a| match a {
+            FieldAvailability::Available => None,
+            FieldAvailability::MovedOut => Some("1".to_string()),
+            FieldAvailability::Flags(flags) => {
+                let set: Vec<String> = flags.iter().map(|l| local_expr(f, *l)).collect();
+                Some(format!("!({})", set.join(" && ")))
+            }
+        })
+        .collect()
+}
+
+/// The code of `phase` for a shell (the owner lvalue `owner`): the lifetime check of the target's storage, and
+/// freeing it; the remaining parts of the target are members of their own, so the other phases do nothing.
+fn shell_phase(out: &mut String, phase: Phase, owner: &str, site_arg: &str) {
+    match phase {
+        Phase::Check => {
+            let check = format!("oofrt_check_unlinked(oofrt_header_of((void *){owner}), {site_arg})");
+            let _ = writeln!(out, "    if ({owner}) {check};");
+        }
+        Phase::Free => {
+            let _ = writeln!(out, "    if ({owner}) {{ oofrt_free((void *){owner}); {owner} = NULL; }}");
+        }
+        Phase::Hooks | Phase::Release => {}
     }
 }
 

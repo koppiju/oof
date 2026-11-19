@@ -2,13 +2,45 @@
 //!
 //! - `oof_destroy_N(T *p, oofrt_header *root)` destroys a value completely (user destructors, then the owned
 //!   objects); used for unelaborated drops.
+//! - `oof_<phase>_N(T *p, oofrt_header *root, const oofrt_site *site)` performs one phase of the destruction-group
+//!   protocol (book: `hbc/destruction.md`, "The protocol") on a value: `hooks` (user destructors, parents before
+//!   children), `release` (link counts of the links stored in the group), `check` (lifetime check `L` of every heap
+//!   root in the group, with the site of the group's check) and `free`.
 
 use std::fmt::Write as _;
 
 use super::Cx;
+use super::glue::Part;
 use super::types::OptRepr;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// Phases of the destruction-group protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Phase {
+    /// user destructors, parents before children
+    Hooks,
+    /// release the counts of all links stored in the group
+    Release,
+    /// lifetime check of every heap root in the group
+    Check,
+    /// free all heap roots
+    Free,
+}
+
+impl Phase {
+    /// All phases, in protocol order.
+    pub(crate) const ALL: [Phase; 4] = [Phase::Hooks, Phase::Release, Phase::Check, Phase::Free];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Phase::Hooks => "hooks",
+            Phase::Release => "release",
+            Phase::Check => "check",
+            Phase::Free => "free",
+        }
+    }
+}
 
 impl<'a> Cx<'a> {
     /// Whether destroying a value of the type does anything (beyond releasing links).
@@ -163,6 +195,102 @@ impl<'a> Cx<'a> {
             let _ = writeln!(b, "        {g}(o, oofrt_header_of(o));");
         }
         let _ = writeln!(b, "        oofrt_free(o);\n        *p = NULL;\n    }}");
+    }
+
+    /// Whether `phase` does anything for a value of the type: running user destructors (`hooks`), releasing
+    /// stored links (`release`), checking or freeing owned heap roots (`check`, `free`).
+    pub(crate) fn phase_needed(&self, phase: Phase, ty: TyId) -> bool {
+        let typed = self.typed;
+        match phase {
+            Phase::Hooks => self.tcx().reaches(ty, true, &|k| match k {
+                TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => typed.destructor(*def).is_some(),
+                _ => false,
+            }),
+            Phase::Release => self.tcx().reaches(ty, true, &|k| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. })),
+            Phase::Check | Phase::Free => self.tcx().needs_check(ty),
+        }
+    }
+
+    /// Name of the glue `void oof_<phase>_N(T *p, oofrt_header *root, const oofrt_site *site)`, or `None`
+    /// if the phase does nothing for the type.
+    pub(crate) fn phase_glue(&mut self, phase: Phase, ty: TyId) -> Option<String> {
+        if self.is_zst(ty) || !self.phase_needed(phase, ty) {
+            return None;
+        }
+        if let Some(name) = self.phase_names.get(&(phase, ty)) {
+            return Some(name.clone());
+        }
+        let name = format!("oof_{}_{}", phase.name(), ty.0);
+        let cty = self.cty_ref(ty);
+        let _ = writeln!(self.glue_protos, "static void {name}({cty} *p, oofrt_header *root, const oofrt_site *site);");
+        self.phase_names.insert((phase, ty), name.clone());
+        self.phase_queue.push((phase, ty));
+        Some(name)
+    }
+
+    /// The call of the phase glue for one part of a value (nothing if the phase does nothing for it).
+    fn phase_part(&mut self, b: &mut String, phase: Phase, part: Part) {
+        if let Some(g) = self.phase_glue(phase, part.ty) {
+            let _ = writeln!(b, "{}{g}({}, {}, site);", part.indent, part.ptr, part.root);
+        }
+    }
+
+    /// Emits the body of the glue of `phase` for `ty`.
+    pub(crate) fn gen_phase_glue(&mut self, phase: Phase, ty: TyId) {
+        let name = self.phase_names[&(phase, ty)].clone();
+        let cty = self.cty(ty);
+        let mut b = String::new();
+        let kind = self.kind(ty).clone();
+        let owner_target = match &kind {
+            TyKind::Owner(t) => Some(*t),
+            TyKind::Optional(i) => match self.kind(*i) {
+                TyKind::Owner(t) => Some(*t),
+                _ => None,
+            },
+            _ => None,
+        };
+        let release_link = "    oofrt_release(*p);\n";
+        let release_slice = "    oofrt_release(oof_mklink((void *)p->ptr, p->root));\n";
+        if let Some(target) = owner_target {
+            let tcty = self.cty_ref(target);
+            let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {{");
+            let part = Part { ty: target, ptr: "o", root: "oofrt_header_of(o)", indent: "        " };
+            self.phase_part(&mut b, phase, part);
+            match phase {
+                Phase::Check => b.push_str("        oofrt_check_unlinked(oofrt_header_of(o), site);\n"),
+                Phase::Free => b.push_str("        oofrt_free(o);\n        *p = NULL;\n"),
+                _ => {}
+            }
+            b.push_str("    }\n");
+        } else {
+            match kind {
+                TyKind::Link { .. } if phase == Phase::Release => b.push_str(release_link),
+                TyKind::Slice { .. } if phase == Phase::Release => b.push_str(release_slice),
+                TyKind::Optional(inner) if phase == Phase::Release && self.opt_repr(inner) == OptRepr::Fat => {
+                    match self.kind(inner) {
+                        TyKind::Link { .. } => b.push_str(release_link),
+                        _ => b.push_str(release_slice),
+                    }
+                }
+                TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if phase == Phase::Hooks => {
+                    self.destructor_call(&mut b, def);
+                    self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
+                }
+                TyKind::Buffer(_) => {
+                    self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
+                    match phase {
+                        Phase::Check => b.push_str("    oofrt_check_unlinked(oof_hdr(p->data), site);\n"),
+                        Phase::Free => b.push_str("    oofrt_buffer_free(p);\n"),
+                        _ => {}
+                    }
+                }
+                _ => self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part)),
+            }
+        }
+        let _ = writeln!(
+            self.glue_bodies,
+            "static void {name}({cty} *p, oofrt_header *root, const oofrt_site *site) {{\n    (void)root; (void)site;\n{b}}}\n"
+        );
     }
 }
 

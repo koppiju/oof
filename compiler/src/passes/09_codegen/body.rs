@@ -7,7 +7,7 @@
 //!
 //! **Files** (sub-modules in `body/`, each an `impl Cx` block): `places` (places and storage roots), `operands`
 //! (operands, constants, optional values), `rvalues` (assignments), `arith` (checked arithmetic, casts),
-//! `runtime_ops` (runtime operations), `terminators` (control flow, calls), `intrinsics`
+//! `runtime_ops` (runtime operations, destruction groups), `terminators` (control flow, calls), `intrinsics`
 //! (printing, length).
 
 mod arith;
@@ -182,8 +182,9 @@ impl Cx<'_> {
                         let _ = writeln!(f.out, "    {} = {none};", pc.expr);
                     }
                 }
-                StatementKind::DestroyGroup { .. } => {
-                    let _ = writeln!(f.out, "    {};", not_supported_yet("destruction groups"));
+                StatementKind::DestroyGroup { places, partial, check } => {
+                    let code = self.destroy_group(f, places, partial, *check, origin);
+                    f.out.push_str(&code);
                 }
                 StatementKind::Drop(place) => {
                     let pc = self.place(f, place);

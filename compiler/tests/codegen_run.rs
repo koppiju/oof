@@ -10,7 +10,7 @@ use mini_oof::datastructures::ir::hir::Intrinsic;
 use mini_oof::datastructures::ir::mir::*;
 use mini_oof::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use mini_oof::passes::resolver::{ModuleData, Program};
-use mini_oof::datastructures::types::sigs::{FieldSig, StructSig, Typed};
+use mini_oof::datastructures::types::sigs::{Destructor, FieldSig, StructSig, Typed};
 use mini_oof::datastructures::types::ty::{TyId, TyKind, Types};
 use mini_oof::datastructures::ir::ast::{self, BinOp, NodeId};
 use mini_oof::datastructures::span::Span;
@@ -668,7 +668,7 @@ fn arrays_bounds_check_and_unit_functions() {
 }
 
 // ------------------------------------------------------------------------------------------------
-// GLOBALS, ENUMS, SLICES
+// GLOBALS, ENUMS, SLICES, DESTRUCTION GROUPS
 // ------------------------------------------------------------------------------------------------
 
 #[test]
@@ -788,6 +788,87 @@ fn slices_of_arrays_with_bounds() {
             assert!(!o.status.success());
             assert!(stderr(&o).contains("slice out of bounds"), "{}", stderr(&o));
             assert!(stderr(&o).contains("test.oof:2:15"), "{}", stderr(&o));
+        }
+    }
+}
+
+/// Two heap nodes linking each other (counted links stored in the nodes) form one destruction group:
+/// destroying the group runs the destructors, releases the inner links, passes the `L` check and frees
+/// everything. An extra external counted link into one node makes the `L` check fail with its site id.
+#[test]
+fn destroy_group_with_mutual_links() {
+    for external in [false, true] {
+        let mut w = World::new("");
+        let main = main_def(&mut w);
+        let dtor = w.def(DefKind::AssocFn, "drop", None);
+        let c = w.typed.common;
+        let node_def = w.def(DefKind::Struct, "Node", None);
+        let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
+        let link = w.typed.types.link(true, node);
+        let opt_link = w.typed.types.optional(link);
+        let own = w.typed.types.owner(node);
+        let f0 = w.def(DefKind::Field, "val", Some(node_def));
+        let f1 = w.def(DefKind::Field, "other", Some(node_def));
+        w.typed.structs.insert(
+            node_def,
+            StructSig {
+                fields: vec![
+                    FieldSig { def: f0, name: "val".into(), ty: c.i32, is_pub: true },
+                    FieldSig { def: f1, name: "other".into(), ty: opt_link, is_pub: true },
+                ],
+                is_copy: false,
+                destructor: Some(Destructor { def: dtor, explicit: false }),
+            },
+        );
+
+        // u0 drop(Self self) { println("drop %", self.val); }
+        let mut b = B::new(dtor, c.unit, &[node]);
+        let v = b.local(c.i32);
+        b.set(v, Rvalue::Use(Operand::Copy(Place::local(Local(1)).project(Projection::Field(0)))));
+        println(&mut b, c.unit, vec![str_("drop %"), copy(v)]);
+        b.ret();
+        w.add(b);
+
+        let mut b = B::new(main, c.u8, &[]);
+        let mk = |b: &mut B, val: i128| {
+            let t = b.local(node);
+            b.set(t, Rvalue::Aggregate(AggregateKind::Struct(node_def), vec![int(val, c.i32), Operand::Const(Const::None { ty: opt_link })]));
+            let o = b.local(own);
+            b.set(o, Rvalue::New(mv(t)));
+            o
+        };
+        let a = mk(&mut b, 1);
+        let n2 = mk(&mut b, 2);
+        let a_other = Place::local(a).project(Projection::Deref).project(Projection::Field(1));
+        let b_other = Place::local(n2).project(Projection::Deref).project(Projection::Field(1));
+        b.assign(a_other.clone(), Rvalue::Link { mutable: true, place: Place::local(n2).project(Projection::Deref) });
+        b.rt(main, RtKind::LinkCount, 0, RtOpKind::Retain { link: a_other });
+        b.assign(b_other.clone(), Rvalue::Link { mutable: true, place: Place::local(a).project(Projection::Deref) });
+        b.rt(main, RtKind::LinkCount, 1, RtOpKind::Retain { link: b_other });
+        if external {
+            let r = b.local(link);
+            b.set(r, Rvalue::Link { mutable: true, place: Place::local(n2).project(Projection::Deref) });
+            b.rt(main, RtKind::LinkCount, 2, RtOpKind::Retain { link: Place::local(r) });
+        }
+        b.stmt(StatementKind::DestroyGroup {
+            places: vec![Place::local(a), Place::local(n2)],
+            partial: vec![],
+            check: Some(InstrId { item: main, kind: RtKind::LifetimeCheck, ordinal: 7 }),
+        });
+        b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
+        b.ret();
+        w.add(b);
+        let c_src = w.c();
+        assert!(c_src.contains("oof_hooks_") && c_src.contains("oof_release_") && c_src.contains("oof_free_"), "{c_src}");
+        if external {
+            let Some(o) = run(&w, "group_fail") else { return };
+            assert!(!o.status.success());
+            assert_eq!(stdout(&o), "drop 1\ndrop 2\n");
+            assert!(stderr(&o).contains("runtime check L0008 in main failed"), "{}", stderr(&o));
+        } else {
+            let Some(o) = run_asan(&w, "group_ok") else { return };
+            assert_eq!(stdout(&o), "drop 1\ndrop 2\n");
+            assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
         }
     }
 }

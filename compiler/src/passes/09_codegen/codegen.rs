@@ -42,7 +42,7 @@
 //! - `body.rs`: C code of MIR bodies, with the sub-modules in `body/`: `places`, `operands`, `rvalues`,
 //!   `arith`, `runtime_ops`, `terminators` and `intrinsics`,
 //! - `types.rs`: C types and type definitions,
-//! - `destruction.rs`: destroy glue,
+//! - `destruction.rs`: destroy glue and the glue of the destruction-group phases,
 //! - `link_glue.rs`: retain glue for copies of values whose links depend on the variant held (enum payloads),
 //! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
 //! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
@@ -102,6 +102,8 @@ pub(crate) struct Cx<'a> {
     glue_bodies: String,
     glue_names: HashMap<TyId, String>,
     glue_queue: Vec<TyId>,
+    phase_names: HashMap<(destruction::Phase, TyId), String>,
+    phase_queue: Vec<(destruction::Phase, TyId)>,
     /// retain glue (`link_glue.rs`)
     retain_names: HashMap<TyId, String>,
     retain_queue: Vec<TyId>,
@@ -140,6 +142,8 @@ impl<'a> Cx<'a> {
             glue_bodies: String::new(),
             glue_names: HashMap::new(),
             glue_queue: Vec::new(),
+            phase_names: HashMap::new(),
+            phase_queue: Vec::new(),
             retain_names: HashMap::new(),
             retain_queue: Vec::new(),
             globals: String::new(),
@@ -252,6 +256,10 @@ impl<'a> Cx<'a> {
     /// Emits pending glue and type definitions until nothing is left.
     fn drain(&mut self) {
         loop {
+            if let Some((phase, ty)) = self.phase_queue.pop() {
+                self.gen_phase_glue(phase, ty);
+                continue;
+            }
             if let Some(ty) = self.retain_queue.pop() {
                 self.gen_retain_glue(ty);
                 continue;
