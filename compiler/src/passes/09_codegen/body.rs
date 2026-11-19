@@ -134,6 +134,8 @@ impl Cx<'_> {
                         | RtOpKind::CheckAccess { place, .. }
                         | RtOpKind::SetAvailable { place, .. }
                         | RtOpKind::CheckAvailable { place } => places.push(place),
+                        RtOpKind::SetParent { parent_place: Some(p), .. } => places.push(p),
+                        RtOpKind::CheckNotAncestor { destination, .. } => places.push(destination),
                         _ => {}
                     },
                     _ => {}

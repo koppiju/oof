@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use mini_oof::passes::codegen::{build_executable, build_executable_with, emit_c};
+use mini_oof::datastructures::instrumentation::OwnershipRepr;
 use mini_oof::datastructures::ir::hir::Intrinsic;
 use mini_oof::datastructures::ir::mir::*;
 use mini_oof::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
@@ -23,6 +24,7 @@ struct World {
     program: Program,
     typed: Typed,
     bodies: HashMap<DefId, Body>,
+    repr: OwnershipRepr,
 }
 
 impl World {
@@ -54,7 +56,7 @@ impl World {
             main: None,
             generic: Default::default(),
         };
-        World { program, typed, bodies: HashMap::new() }
+        World { program, typed, bodies: HashMap::new(), repr: OwnershipRepr::Parent }
     }
 
     fn def(&mut self, kind: DefKind, name: &str, parent: Option<DefId>) -> DefId {
@@ -89,7 +91,7 @@ impl World {
     }
 
     fn c(&self) -> String {
-        emit_c(&self.program, &self.typed, &self.bodies)
+        emit_c(&self.program, &self.typed, &self.bodies, self.repr)
     }
 }
 
@@ -885,10 +887,81 @@ fn constant_globals_are_c_constants() {
     let typed = check_program(&program, &mut diags);
     assert!(!diags.has_errors());
     let mir = mir_build::build(&program, &typed);
-    let c = emit_c(&program, &typed, &mir.bodies);
+    let c = emit_c(&program, &typed, &mir.bodies, OwnershipRepr::Parent);
     let n = typed.statics.keys().copied().find(|d| typed.static_consts.contains_key(d)).expect("folded global");
     let o = typed.statics.keys().copied().find(|d| *d != n).expect("other global");
     assert!(c.contains(&format!("static const int64_t oof_g_{} = ((int64_t)UINT64_C(3000));", n.0)), "{c}");
     assert!(!c.contains(&format!("oof_g_{} = oof_f_", n.0)), "{c}");
     assert!(c.contains(&format!("oof_g_{} = oof_f_", o.0)), "{c}");
+}
+
+/// The ownership check of an owner that is still attached to its tree (as `swap` and `replace` install them, without a
+/// temporary in between) sees the subtree below it, in both representations of the ownership forest: the label
+/// representation detaches the owner before comparing roots.
+#[test]
+fn ownership_check_of_attached_owner() {
+    for repr in [OwnershipRepr::Parent, OwnershipRepr::Label] {
+        for cycle in [false, true] {
+            let mut w = World::new("");
+            w.repr = repr;
+            let main = main_def(&mut w);
+            let c = w.typed.common;
+            // class Node(i32 val; ?*Node next;)
+            let node_def = w.def(DefKind::Struct, "Node", None);
+            let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
+            let own = w.typed.types.owner(node);
+            let opt_own = w.typed.types.optional(own);
+            let f0 = w.def(DefKind::Field, "val", Some(node_def));
+            let f1 = w.def(DefKind::Field, "next", Some(node_def));
+            w.typed.structs.insert(
+                node_def,
+                StructSig {
+                    fields: vec![
+                        FieldSig { def: f0, name: "val".into(), ty: c.i32, is_pub: true },
+                        FieldSig { def: f1, name: "next".into(), ty: opt_own, is_pub: true },
+                    ],
+                    is_copy: false,
+                    destructor: None,
+                },
+            );
+
+            // a = new Node(1, some(new Node(2, some(new Node(3, none))))), with the parent / root bookkeeping
+            let mut b = B::new(main, c.u8, &[]);
+            let mut next = Operand::Const(Const::None { ty: opt_own });
+            for (k, v) in [3, 2, 1].into_iter().enumerate() {
+                let tmp = b.local(node);
+                b.set(tmp, Rvalue::Aggregate(AggregateKind::Struct(node_def), vec![int(v, c.i32), next]));
+                let n = b.local(own);
+                b.set(n, Rvalue::New(mv(tmp)));
+                let target = Place::local(n).project(Projection::Deref);
+                let op = RtOpKind::SetParent { owner: target.clone(), parent_place: Some(target) };
+                b.rt(main, RtKind::ParentUpdate, k as u32, op);
+                let s = b.local(opt_own);
+                b.set(s, Rvalue::Some(mv(n)));
+                next = mv(s);
+            }
+            let Operand::Move(s) = next else { unreachable!() };
+            let a = b.local(own);
+            b.set(a, Rvalue::Use(Operand::Move(Place::local(s.local).project(Projection::Payload))));
+            // installing node 2 (still owned by node 1) into node 3 (its child) would create a cycle; into node 1 not
+            let second = Place::local(a).project(Projection::Deref).project(Projection::Field(1));
+            let second_node = second.project(Projection::Payload).project(Projection::Deref);
+            let third_node =
+                second_node.project(Projection::Field(1)).project(Projection::Payload).project(Projection::Deref);
+            let destination = if cycle { third_node } else { Place::local(a).project(Projection::Deref) };
+            b.rt(main, RtKind::OwnershipCheck, 0, RtOpKind::CheckNotAncestor { owner: second, destination });
+            println(&mut b, c.unit, vec![str_("ok")]);
+            b.stmt(StatementKind::Drop(Place::local(a)));
+            b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
+            b.ret();
+            w.add(b);
+
+            let Some(o) = run(&w, &format!("attached_owner_{repr:?}_{cycle}")) else { return };
+            if cycle {
+                assert!(stderr(&o).contains("runtime check O0001 in main failed"), "{repr:?}: {}", stderr(&o));
+            } else {
+                assert_eq!(stdout(&o), "ok\n", "{repr:?}: {}", stderr(&o));
+            }
+        }
+    }
 }

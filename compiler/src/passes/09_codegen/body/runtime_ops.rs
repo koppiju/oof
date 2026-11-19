@@ -10,6 +10,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::{Cx, not_supported_yet};
 use crate::passes::codegen::destruction::{Phase, avail_bit};
 use crate::passes::codegen::symbols::AVAIL_PARAM;
+use crate::passes::codegen::ownership::OwnerWalk;
 
 impl Cx<'_> {
     /// A destruction group (book: `hbc/destruction.md`, "The protocol"): each phase of the protocol on all members
@@ -119,8 +120,24 @@ impl Cx<'_> {
             RtOpKind::AcquireLocks { .. } | RtOpKind::CheckNoLocksHeld { .. } => {
                 format!("{};", not_supported_yet("locks"))
             }
-            RtOpKind::SetParent { .. } | RtOpKind::CheckNotAncestor { .. } => {
-                format!("{};", not_supported_yet("ownership checks and their bookkeeping"))
+            RtOpKind::SetParent { owner, parent_place } => {
+                let o = self.place(f, owner);
+                let parent = match parent_place {
+                    Some(p) => self.root_of(f, p),
+                    None => "NULL".to_string(),
+                };
+                let Some(ty) = self.place_ty(&o) else { return String::new() };
+                let walk = self.owner_walk(OwnerWalk::Reparent, ty, &format!("&{}", o.expr), &parent, "NULL");
+                match self.receiver_field_bit(f, owner) {
+                    Some(bit) => format!("if (({AVAIL_PARAM} >> {bit}) & 1) {{ {walk} }} /* {site} */"),
+                    None => format!("{walk} /* {site} */"),
+                }
+            }
+            RtOpKind::CheckNotAncestor { owner, destination } => {
+                let o = self.place(f, owner);
+                let dest = self.root_of(f, destination);
+                let Some(ty) = self.place_ty(&o) else { return String::new() };
+                self.owner_walk(OwnerWalk::NoAncestor, ty, &format!("&{}", o.expr), &dest, &format!("&{site}"))
             }
             RtOpKind::SetAvailable { place, available: true } => {
                 format!("oofrt_mark_available({}, {}); /* {site} */", self.root_of(f, place), field_bit(place))
@@ -146,6 +163,17 @@ impl Cx<'_> {
                     None => "/* emptiness check on a non-buffer */".to_string(),
                 }
             }
+        }
+    }
+
+    /// The availability bit of the receiver field `place` lies in, if `place` is a field (or a part of one) of the
+    /// receiver of an implicit destructor: the destroyed object may have been partially moved out, so bookkeeping on
+    /// the field applies only if the mask passed to the destructor ([`AVAIL_PARAM`]) marks it available.
+    fn receiver_field_bit(&self, f: &FnCx, place: &Place) -> Option<u32> {
+        self.typed.implicit_destructor_owner(f.body.owner)?;
+        match place.projection.first() {
+            Some(Projection::Field(i)) if f.body.args().next() == Some(place.local) => Some(avail_bit(*i)),
+            _ => None,
         }
     }
 }

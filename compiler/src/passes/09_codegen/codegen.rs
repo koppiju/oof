@@ -43,6 +43,7 @@
 //!   `arith`, `runtime_ops`, `terminators` and `intrinsics`,
 //! - `types.rs`: C types and type definitions,
 //! - `destruction.rs`: destroy glue and the glue of the destruction-group phases,
+//! - `ownership.rs`: ownership glue (`o`, `O`) for both representations of the ownership forest,
 //! - `link_glue.rs`: retain glue for copies of values whose links depend on the variant held (enum payloads),
 //! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
 //! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
@@ -53,12 +54,14 @@ mod c_compiler;
 mod destruction;
 mod glue;
 mod link_glue;
+mod ownership;
 mod symbols;
 mod types;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
+use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{self, InstrId};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
@@ -69,9 +72,9 @@ use crate::passes::resolver::Program;
 pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with};
 pub(crate) use self::symbols::c_str;
 
-/// Generates one C11 translation unit for the program.
-pub fn emit_c(program: &Program, typed: &Typed, bodies: &HashMap<DefId, mir::Body>) -> String {
-    let mut cx = Cx::new(program, typed, bodies);
+/// Generates one C11 translation unit for the program, with the ownership forest represented as `repr`.
+pub fn emit_c(program: &Program, typed: &Typed, bodies: &HashMap<DefId, mir::Body>, repr: OwnershipRepr) -> String {
+    let mut cx = Cx::new(program, typed, bodies, repr);
     cx.run()
 }
 
@@ -84,6 +87,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) program: &'a Program,
     pub(crate) typed: &'a Typed,
     pub(crate) bodies: &'a HashMap<DefId, mir::Body>,
+    /// runtime representation of the ownership forest (`ownership.rs`)
+    pub(crate) ownership_repr: OwnershipRepr,
 
     /// forward declarations of struct tags
     fwd: String,
@@ -104,6 +109,9 @@ pub(crate) struct Cx<'a> {
     glue_queue: Vec<TyId>,
     phase_names: HashMap<(destruction::Phase, TyId), String>,
     phase_queue: Vec<(destruction::Phase, TyId)>,
+    /// ownership glue (`ownership.rs`)
+    pub(crate) owner_walk_names: HashMap<(ownership::OwnerWalk, TyId), String>,
+    pub(crate) owner_walk_queue: Vec<(ownership::OwnerWalk, TyId)>,
     /// retain glue (`link_glue.rs`)
     retain_names: HashMap<TyId, String>,
     retain_queue: Vec<TyId>,
@@ -126,11 +134,17 @@ pub(crate) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    fn new(program: &'a Program, typed: &'a Typed, bodies: &'a HashMap<DefId, mir::Body>) -> Cx<'a> {
+    fn new(
+        program: &'a Program,
+        typed: &'a Typed,
+        bodies: &'a HashMap<DefId, mir::Body>,
+        ownership_repr: OwnershipRepr,
+    ) -> Cx<'a> {
         Cx {
             program,
             typed,
             bodies,
+            ownership_repr,
             fwd: String::new(),
             fwd_done: HashSet::new(),
             defs: String::new(),
@@ -144,6 +158,8 @@ impl<'a> Cx<'a> {
             glue_queue: Vec::new(),
             phase_names: HashMap::new(),
             phase_queue: Vec::new(),
+            owner_walk_names: HashMap::new(),
+            owner_walk_queue: Vec::new(),
             retain_names: HashMap::new(),
             retain_queue: Vec::new(),
             globals: String::new(),
@@ -258,6 +274,10 @@ impl<'a> Cx<'a> {
         loop {
             if let Some((phase, ty)) = self.phase_queue.pop() {
                 self.gen_phase_glue(phase, ty);
+                continue;
+            }
+            if let Some((walk, ty)) = self.owner_walk_queue.pop() {
+                self.gen_owner_walk_glue(walk, ty);
                 continue;
             }
             if let Some(ty) = self.retain_queue.pop() {

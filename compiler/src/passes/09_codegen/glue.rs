@@ -1,5 +1,5 @@
 //! The part of glue functions (per-type C functions taking the value as `T *p`) that visits the values stored
-//! inline in a value: shared by the destruction-phase glue and the retain glue.
+//! inline in a value: shared by the destruction-phase glue and the ownership glue.
 
 use std::fmt::Write as _;
 

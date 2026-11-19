@@ -1,0 +1,172 @@
+//! Ownership glue: per-type C functions that visit every owner stored in a value — inline, or in the elements of
+//! growable arrays stored inline — for the ownership checks (`O`) and their bookkeeping (`o`).
+//!
+//! All glue functions have the signature `oof_<walk>_N(T *p, oofrt_header *h, const oofrt_site *site)` (the glue of a
+//! growable array also updates or checks its element storage, see `Cx::visit_storage`):
+//!
+//! - `oof_reparent_N`: `o` — the value has been stored into the root `h` (NULL: a frame or a global);
+//! - `oof_noancestor_N`: `O` — the value is about to be stored into the root `h`; no object it owns may be `h` or an
+//!   ownership ancestor of `h`;
+//! - `oof_relabel_N` (label representation only): every object owned by the value, *transitively* (through owners),
+//!   gets the ownership root `h`.
+//!
+//! What each walk does per owned object depends on the runtime representation of the ownership forest
+//! ([`OwnershipRepr`], book: `hbc/ownership-forest.md`, "Representations"):
+//!
+//! | walk | `parent` | `label` |
+//! |---|---|---|
+//! | `o` | set the parent: O(1) | set the root; if it changed, relabel the subtree: O(subtree) |
+//! | `O` | walk the parents from `h`: O(depth of `h`) | detach the object (see below), compare `h`'s root with it: O(1) |
+//!
+//! The label check relies on the object being an ownership root when it is installed. MIR construction moves the
+//! value into a temporary first in most cases (whose `o` already made it a root), but `push`, `replace` and `swap`
+//! may install an owner straight out of a heap place; the check then *detaches* the object first, i.e. relabels it as
+//! the root it conceptually is after it has been moved out of its old place. The `o` that follows the store
+//! relabels it again.
+
+use std::fmt::Write;
+
+use super::Cx;
+use super::types::OptRepr;
+use crate::datastructures::instrumentation::OwnershipRepr;
+use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// What an ownership glue function does with each owned object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum OwnerWalk {
+    /// `o`: the owned objects are now owned by the root `h`
+    Reparent,
+    /// `O`: no owned object may be `h` or an ancestor of it
+    NoAncestor,
+    /// label representation: every transitively owned object gets the root `h`
+    Relabel,
+}
+
+impl OwnerWalk {
+    fn name(self) -> &'static str {
+        match self {
+            OwnerWalk::Reparent => "reparent",
+            OwnerWalk::NoAncestor => "noancestor",
+            OwnerWalk::Relabel => "relabel",
+        }
+    }
+}
+
+impl<'a> Cx<'a> {
+    /// C statement applying `walk` to the owners stored in the value `*ptr` of type `ty` (`h`: the parent /
+    /// destination / root header expression, `site`: the site expression).
+    pub(crate) fn owner_walk(&mut self, walk: OwnerWalk, ty: TyId, ptr: &str, h: &str, site: &str) -> String {
+        self.owner_walk_at(walk, ty, ptr, h, site, 0)
+    }
+
+    /// [`Self::owner_walk`] inside `depth` blocks of directly nested owners (`**T`), which declare `o0`, `o1`, ...
+    fn owner_walk_at(&mut self, walk: OwnerWalk, ty: TyId, ptr: &str, h: &str, site: &str, depth: usize) -> String {
+        if let Some(target) = self.owner_target(ty) {
+            let tcty = self.cty_ref(target);
+            let o = format!("o{depth}");
+            let stmt = self.visit_owned(walk, target, &o, h, site, depth);
+            return format!("{{ {tcty} *{o} = *({ptr}); if ({o}) {{ {stmt} }} }}");
+        }
+        match self.owner_walk_glue(walk, ty) {
+            Some(g) => format!("{g}({ptr}, {h}, {site});"),
+            None => String::new(),
+        }
+    }
+
+    /// C statements of `walk` for one owned object `o` (its payload pointer, not null) of type `target`.
+    fn visit_owned(&mut self, walk: OwnerWalk, target: TyId, o: &str, h: &str, site: &str, depth: usize) -> String {
+        // relabels every object owned (transitively) by `o` with `root`
+        let relabel_below =
+            |cx: &mut Self, root: &str| cx.owner_walk_at(OwnerWalk::Relabel, target, o, root, "NULL", depth + 1);
+        match (self.ownership_repr, walk) {
+            (OwnershipRepr::Parent, OwnerWalk::Reparent) => format!("oofrt_set_parent(oofrt_header_of({o}), {h});"),
+            (OwnershipRepr::Parent, OwnerWalk::NoAncestor) => {
+                format!("oofrt_check_not_ancestor(oofrt_header_of({o}), {h}, {site});")
+            }
+            (OwnershipRepr::Label, OwnerWalk::Reparent) => {
+                let r = format!("oof_r{depth}");
+                let relabel = relabel_below(self, &r);
+                format!("oofrt_header *{r} = oofrt_set_root(oofrt_header_of({o}), {h}); if ({r}) {{ {relabel} }}")
+            }
+            (OwnershipRepr::Label, OwnerWalk::NoAncestor) => {
+                let x = format!("oof_x{depth}");
+                let relabel = relabel_below(self, &x);
+                format!(
+                    "oofrt_header *{x} = oofrt_header_of({o}); if (oofrt_set_root({x}, NULL)) {{ {relabel} }} \
+                     oofrt_check_not_root({x}, {h}, {site});"
+                )
+            }
+            (_, OwnerWalk::Relabel) => {
+                let relabel = relabel_below(self, h);
+                format!("oofrt_header_of({o})->root = {h}; OOFRT_OWNERSHIP_STEP(); {relabel}")
+            }
+        }
+    }
+
+    /// The element storage `storage` (a header expression, not null) of a growable array stored in the value: the
+    /// storage is not a parent of any object, but records the root holding the handle so that an `O` check whose
+    /// destination lies in the storage continues there (runtime: `OOFRT_STORAGE_TAG`). An `O` on the value also
+    /// rejects the storage itself as destination (the array would be stored in its own elements).
+    fn visit_storage(&self, walk: OwnerWalk, storage: &str, h: &str, site: &str) -> String {
+        match (self.ownership_repr, walk) {
+            (OwnershipRepr::Parent, OwnerWalk::Reparent) => format!("oofrt_set_storage_parent({storage}, {h});"),
+            (OwnershipRepr::Parent, OwnerWalk::NoAncestor) => {
+                format!("oofrt_check_not_ancestor({storage}, {h}, {site});")
+            }
+            (OwnershipRepr::Label, OwnerWalk::Reparent) => format!("oofrt_set_storage_root({storage}, {h});"),
+            (OwnershipRepr::Label, OwnerWalk::NoAncestor) => format!(
+                "oofrt_set_storage_root({storage}, NULL); oofrt_check_not_root({storage}, {h}, {site});"
+            ),
+            (_, OwnerWalk::Relabel) => format!("{storage}->root = oofrt_tag_storage({h});"),
+        }
+    }
+
+    /// The pointee type if `ty` is an owner or an optional owner represented as a nullable pointer.
+    fn owner_target(&self, ty: TyId) -> Option<TyId> {
+        match self.kind(ty) {
+            TyKind::Owner(t) => Some(*t),
+            TyKind::Optional(i) if matches!(self.opt_repr(*i), OptRepr::Ptr) => match self.kind(*i) {
+                TyKind::Owner(t) => Some(*t),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Name of the ownership glue of `walk` for `ty`, or `None` if values of the type store no owners.
+    fn owner_walk_glue(&mut self, walk: OwnerWalk, ty: TyId) -> Option<String> {
+        if self.is_zst(ty) || !self.tcx().holds_owners(ty) {
+            return None;
+        }
+        if let Some(name) = self.owner_walk_names.get(&(walk, ty)) {
+            return Some(name.clone());
+        }
+        let name = format!("oof_{}_{}", walk.name(), ty.0);
+        let cty = self.cty_ref(ty);
+        let _ = writeln!(self.glue_protos, "static void {name}({cty} *p, oofrt_header *h, const oofrt_site *site);");
+        self.owner_walk_names.insert((walk, ty), name.clone());
+        self.owner_walk_queue.push((walk, ty));
+        Some(name)
+    }
+
+    /// Emits the body of the ownership glue of `walk` for `ty`.
+    pub(crate) fn gen_owner_walk_glue(&mut self, walk: OwnerWalk, ty: TyId) {
+        let name = self.owner_walk_names[&(walk, ty)].clone();
+        let cty = self.cty(ty);
+        let mut b = String::new();
+        if matches!(self.kind(ty), TyKind::Buffer(_)) {
+            let storage = self.visit_storage(walk, "oof_hdr(p->data)", "h", "site");
+            let _ = writeln!(b, "    if (p->data) {{ {storage} }}");
+        }
+        self.visit_parts(ty, &mut b, &mut |cx, b, part| {
+            let s = cx.owner_walk(walk, part.ty, part.ptr, "h", "site");
+            if !s.is_empty() {
+                let _ = writeln!(b, "{}{s}", part.indent);
+            }
+        });
+        let _ = writeln!(
+            self.glue_bodies,
+            "static void {name}({cty} *p, oofrt_header *h, const oofrt_site *site) {{\n    (void)h; (void)site;\n{b}}}\n"
+        );
+    }
+}
