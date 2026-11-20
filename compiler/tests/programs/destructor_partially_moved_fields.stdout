@@ -1,0 +1,21 @@
+-- built field by field, then partially moved
+took 10
+drop leaf 10
+drop pair 1 (b = 11)
+drop leaf 11
+-- completed on one path only
+end of maybe_completed
+drop pair 2 (b = 21)
+drop leaf 20
+drop leaf 21
+end of maybe_completed
+drop leaf 21
+-- in a loop
+loop took 30
+drop leaf 30
+drop pair 3 (b = 40)
+drop leaf 40
+loop took 31
+drop leaf 31
+drop pair 4 (b = 41)
+drop leaf 41

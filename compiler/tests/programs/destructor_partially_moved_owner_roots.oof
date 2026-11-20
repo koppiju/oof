@@ -1,0 +1,26 @@
+//@ run
+// Destructors of objects whose owner fields have been moved out (fuzzer findings 003, 020, 026): the receiver of a
+// user destructor is a copy of the destroyed object, and the ownership bookkeeping at the destructor's entry (`o`:
+// the owners in the receiver become ownership roots) visits only the fields the availability mask passed to the
+// destructor marks available. The moved-out fields still hold the owners of objects that have been moved on (and
+// may have been destroyed already); updating their parents (or relabelling them) would write to freed memory.
+use std.io
+
+class Leaf(i32 v, [i32] items)
+
+class S0(i32 v, *Leaf a, [*Leaf] b, *Leaf c)
+
+impl S0 {
+    u0 drop(Self self) { io::println("drop S0 % (c = %)", self.v, self.c.v) }
+}
+
+u0 consume([*Leaf] b) { io::println("consumed % leaves", b.len) }
+
+u8 main() {
+    mut x := S0(1, new Leaf(2, new [i32]), new [*Leaf], new Leaf(3, new [i32]))
+    x.b.push(new Leaf(4, new [i32]))
+    discard x.a
+    consume(x.b)
+    io::println("end of main")
+    0
+}

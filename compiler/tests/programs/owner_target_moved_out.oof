@@ -1,0 +1,67 @@
+//@ run
+// Consuming the target of an owner (moving its contents out) frees the allocation: the remaining initialized parts
+// are destroyed, then only the storage of the target (book: ownership/copy-move.md, "Transfers").
+use std.io
+
+class Leaf(
+    i32 id,
+)
+
+impl Leaf {
+    u0 drop(Self self) {
+        io::println("drop leaf %", self.id)
+    }
+}
+
+class Pair(
+    *Leaf a,
+    *Leaf b,
+)
+
+enum Shape {
+    Dot,
+    Two(*Leaf, *Leaf),
+}
+
+// partially moves the target out: `b` is destroyed with the shell at the end of the function
+*Leaf first(*Pair p) {
+    p.a
+}
+
+// moves a part out on one path only (drop flags of a parameter's paths start initialized)
+u0 maybe_take(*Pair p, bool take) {
+    if take {
+        x := p.b
+        io::println("took %", x.id)
+    }
+    io::println("end of maybe_take")
+}
+
+// consumes the target of an owner of an enum in a match
+i32 sum(*Shape s) {
+    match *s {
+        Shape::Two(x, y) => x.id + y.id,
+        Shape::Dot => 0,
+    }
+}
+
+u8 main() {
+    l := first(new Pair(new Leaf(1), new Leaf(2)))
+    io::println("first: %", l.id)
+    maybe_take(new Pair(new Leaf(3), new Leaf(4)), true)
+    maybe_take(new Pair(new Leaf(5), new Leaf(6)), false)
+    io::println("sum: %", sum(new Shape::Two(new Leaf(7), new Leaf(8))))
+    io::println("sum: %", sum(new Shape::Dot))
+
+    // overwriting an owner whose target was partially moved out
+    mut p := new Pair(new Leaf(9), new Leaf(10))
+    k := p.a
+    p = new Pair(new Leaf(11), new Leaf(12))
+    io::println("kept %", k.id)
+
+    // moving the whole target out of a local owner
+    q := new Pair(new Leaf(13), new Leaf(14))
+    Pair inner = *q
+    io::println("moved out %", inner.a.id)
+    0
+}

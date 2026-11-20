@@ -1,0 +1,28 @@
+//@ panic: runtime check L
+// A destructor run by destruction glue destroys the object a local link points into: the destructor's effects
+// count for the function whose scope exit runs it, so the link stays counted and the lifetime check fails.
+struct Node(i32 v)
+class Killer(i32 id)
+
+@tls
+static mut ?*Node SHARED = none
+
+impl Killer {
+    u0 drop(Self self) {
+        SHARED = none               // destroys the node `n` links into
+    }
+}
+
+i32 read() {
+    &Node n = &*SHARED!!
+    {
+        k := Killer(1)
+    }                               // runs `Killer::drop`
+    n.v
+}
+
+u8 main() {
+    SHARED = some(new Node(7))
+    discard read()
+    0
+}

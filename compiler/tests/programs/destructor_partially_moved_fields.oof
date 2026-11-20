@@ -1,0 +1,60 @@
+//@ run
+// A struct built field by field is constructed once its last field is assigned: moving a field out of it later
+// leaves a partially moved struct whose destructor still runs (book: hbc/destruction.md, "Partially moved
+// objects"). A struct whose fields were not all assigned is not constructed, and its destructor does not run.
+use std.io
+
+class Leaf(i32 id)
+
+impl Leaf {
+    u0 drop(Self self) { io::println("drop leaf %", self.id) }
+}
+
+class Pair(i32 id, *Leaf a, *Leaf b)
+
+impl Pair {
+    u0 drop(Self self) { io::println("drop pair % (b = %)", self.id, self.b.id) }
+}
+
+*Leaf leaf(i32 id) { new Leaf(id) }
+
+u0 built_then_moved() {
+    mut Pair p
+    p.id = 1
+    p.b = new Leaf(11)
+    p.a = leaf(10)          // the last field (assigned by a call) completes `p`
+    x := p.a
+    io::println("took %", x.id)
+}
+
+u0 maybe_completed(bool complete) {
+    mut Pair p
+    p.id = 2
+    p.b = new Leaf(21)
+    if complete { p.a = new Leaf(20) }
+    io::println("end of maybe_completed")
+}
+
+u0 completed_in_loop() {
+    mut i := 0
+    while i < 2 {
+        mut Pair p
+        p.id = 3 + i
+        p.a = new Leaf(30 + i)
+        p.b = new Leaf(40 + i)
+        x := p.a
+        io::println("loop took %", x.id)
+        i += 1
+    }
+}
+
+u8 main() {
+    io::println("-- built field by field, then partially moved")
+    built_then_moved()
+    io::println("-- completed on one path only")
+    maybe_completed(true)
+    maybe_completed(false)
+    io::println("-- in a loop")
+    completed_in_loop()
+    0
+}

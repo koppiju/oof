@@ -1,0 +1,12 @@
+//@ compile-fail: cannot bind a value of the move type `Res` through a link
+class Res(i32 id)
+enum Item { Single(Res), Boxed(*Res) }
+
+i32 f(&mut Item it) {
+    match *it {
+        Item::Boxed(b) => b.id,             // fine: `b` is a link to the owned object
+        Item::Single(r) => r.id,            // error: `r` would be moved out through the link
+    }
+}
+
+u8 main() { 0 }

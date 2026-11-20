@@ -1,0 +1,20 @@
+//@ panic: the field has been moved out
+//@ report: `self.a` may have been moved out of the destroyed object
+// The destructor of a partially moved object runs, and its access to the moved-out field is checked at run time
+// (`I`): the destructor is compiled once for all destructions, and values of `Guarded` are partially moved here.
+use std.io
+
+class Leaf(i32 id)
+
+class Guarded(i32 id, Leaf a)
+
+impl Guarded {
+    u0 drop(Self self) { io::println("drop guarded % (a = %)", self.id, self.a.id) }
+}
+
+u8 main() {
+    g := Guarded(1, Leaf(10))
+    x := g.a
+    io::println("took %", x.id)
+    0
+}

@@ -1,0 +1,17 @@
+//@ hbc: full
+//@ panic: runtime check L
+// Moving a field out of a local while a link to the local exists (D13): the link would see the moved-out field, so
+// the frame storage of the local is checked before the move. The optimized analysis rejects the program at compile
+// time (`partially_moved_local_linked_refuted.oof`).
+use std.io
+
+struct Leaf(i32 v)
+class S(i32 v, *Leaf f)
+
+u8 main() {
+    mut a := S(1, new Leaf(2))
+    &mut S r = &mut a
+    discard a.f
+    io::println("%", r.f.v)
+    0
+}

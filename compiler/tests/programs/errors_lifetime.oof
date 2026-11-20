@@ -1,0 +1,25 @@
+//@ panic: runtime check L0002 in attach failed
+//@ report: L0002  check        lifetime
+// Throwing destroys the locals like `return`, including their lifetime checks: here the object `n` is destroyed on
+// the error path while the caller's holder still links to it.
+use std.io
+
+errset E { FAIL }
+
+struct Node(i32 v)
+struct Holder(?&Node link)
+
+u0 attach(&mut Holder h, bool fail) !E {
+    n := new Node(7)
+    h.link = some(&*n)
+    if fail { oof::FAIL }
+    h.link = none
+}
+
+u8 main() {
+    mut h := Holder(none)
+    attach(&mut h, false)!!
+    io::println("first call returned")
+    attach(&mut h, true) catch { io::println("unreachable") }
+    0
+}

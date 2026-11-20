@@ -1,0 +1,14 @@
+//@ compile-fail: use of moved value `it`
+// Moving a payload field out of an enum consumes the enum as a whole.
+class Res(i32 id)
+enum Item { Pair(Res, Res), Nothing }
+
+u8 main() {
+    it := Item::Pair(Res(1), Res(2))
+    match it {
+        Item::Pair(a, _) => {},
+        Item::Nothing => {},
+    }
+    if Item::Pair(_, b) = it { }
+    0
+}

@@ -1,0 +1,52 @@
+-- local
+took 10
+drop leaf 10
+drop pair 1 (b = 11)
+drop leaf 11
+-- parameter
+drop pair 2 (b = 21)
+drop leaf 21
+first: 20
+-- drop flags
+took 30
+drop leaf 30
+end of maybe_take
+drop pair 3 (b = 31)
+drop leaf 31
+end of maybe_take
+drop pair 3 (b = 31)
+drop leaf 30
+drop leaf 31
+-- through an owner
+took 40
+drop leaf 40
+drop pair 4 (b = 41)
+drop leaf 41
+-- failure
+took 50
+drop leaf 50
+drop pair 5 (b = 51)
+drop leaf 51
+caught
+took 50
+no failure
+drop leaf 50
+drop pair 5 (b = 51)
+drop leaf 51
+-- overwrite
+drop pair 6 (b = 61)
+drop leaf 61
+kept 60
+drop leaf 60
+drop pair 8 (b = 81)
+drop leaf 80
+drop leaf 81
+-- through a link
+stole 90
+drop leaf 90
+drop holder 9
+-- destructor reading a field that stays
+drop guarded 7 (a = 70)
+drop leaf 70
+end of main
+drop leaf 20

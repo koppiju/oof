@@ -1,0 +1,32 @@
+//@ run
+use std.io
+
+class Leaf(
+    i32 id,
+)
+
+impl Leaf {
+    u0 drop(Self self) {
+        io::println("drop leaf %", self.id)
+    }
+}
+
+class Tree(
+    i32 id,
+    *Leaf left,
+    Leaf right,
+)
+
+impl Tree {
+    u0 drop(Self self) {
+        io::println("drop tree %", self.id)
+    }
+}
+
+u8 main() {
+    a := Leaf(1)
+    t := new Tree(2, new Leaf(3), Leaf(4))
+    b := Leaf(5)
+    io::println("end of main")
+    0
+}

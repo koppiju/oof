@@ -1,0 +1,22 @@
+drop leaf 2
+first: 1
+took 4
+drop leaf 4
+end of maybe_take
+drop leaf 3
+end of maybe_take
+drop leaf 5
+drop leaf 6
+drop leaf 8
+drop leaf 7
+sum: 15
+sum: 0
+drop leaf 10
+kept 9
+moved out 13
+drop leaf 13
+drop leaf 14
+drop leaf 9
+drop leaf 11
+drop leaf 12
+drop leaf 1

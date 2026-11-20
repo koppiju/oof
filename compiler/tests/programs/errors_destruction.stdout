@@ -1,0 +1,23 @@
+-- success
+check 21
+passed 21
+drop 21
+drop 23
+unreachable when failing
+drop 22
+drop 20
+drop 10
+result 3
+-- failure
+check 21
+passed 21
+drop 21
+drop 23
+drop 22
+drop 20
+drop 10
+result 0
+-- parameter
+check 30
+drop 30
+caught

@@ -1,0 +1,14 @@
+//@ compile-fail: always fails: moving out of `a.f`
+// optimized twin of partially_moved_local_linked.oof: the link `r` definitely reaches the moved-out field
+use std.io
+
+struct Leaf(i32 v)
+class S(i32 v, *Leaf f)
+
+u8 main() {
+    mut a := S(1, new Leaf(2))
+    &mut S r = &mut a
+    discard a.f
+    io::println("%", r.f.v)
+    0
+}

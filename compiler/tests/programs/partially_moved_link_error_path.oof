@@ -1,0 +1,27 @@
+//@ panic: runtime check L
+// The failure path of a function leaves the scope of a partially moved local while a stored link still points into
+// it: the lifetime check of its frame storage fails on that path. (The success path clears the link first.)
+use std.io
+
+errset E { BAD }
+
+struct Node(i32 v)
+class S(i32 a, *Node b)
+struct Holder(?&i32 r)
+
+u0 escape(&mut Holder h, bool fail) !E {
+    s := S(1, new Node(2))
+    h.r = some(&s.a)
+    x := s.b
+    io::println("moved %", x.v)
+    if fail { oof::BAD }
+    h.r = none
+}
+
+u8 main() {
+    mut h := new Holder(none)
+    escape(h, false)!!
+    io::println("success path ok")
+    escape(h, true) catch { io::println("caught") }
+    0
+}

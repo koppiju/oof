@@ -1,0 +1,8 @@
+local link 1 2
+cleared 4
+cleared 4
+caught
+took 6
+loop took 10
+loop took 12
+done

@@ -1,0 +1,17 @@
+//@ panic: runtime check L
+// Moving a field out of an object reached through two owners (fuzzer findings 017, 025) while a link into the
+// outer object exists: the link reaches the moved-out field through the inner owner, so the outer object is checked
+// before the move (D13).
+use std.io
+
+struct Leaf(i32 v)
+class Inner(i32 v, *Leaf leaf)
+class Outer(i32 v, *Inner inner)
+
+u8 main() {
+    o := new Outer(1, new Inner(2, new Leaf(3)))
+    &Outer r = &*o
+    leaf := o.inner.leaf
+    io::println("% %", leaf.v, r.inner.leaf.v)
+    0
+}

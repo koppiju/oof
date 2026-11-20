@@ -1,0 +1,22 @@
+//@ panic: runtime check I0002 in S0::refill failed: the field has been moved out
+// Overwriting the target of an owner field that has been moved out through a link (fuzzer finding 024): the
+// availability check (`I`) of the field runs before anything uses the old value — the ownership check (`O`) of the
+// stored value and the destruction of the old target.
+use std.io
+
+class S1(i32 v, ?*S1 next, [i32] items)
+class S0(i32 v, *S1 f)
+
+impl S0 {
+    u0 mut.refill(&mut S0 other) {
+        *S1 taken = other.f
+        *this.f = S1(1, none, new [i32])
+        io::println("% %", taken.v, this.f.v)
+    }
+}
+
+u8 main() {
+    mut o := new S0(1, new S1(1, some(new S1(2, none, new [i32])), new [i32]))
+    o.refill(o)
+    0
+}

@@ -1,0 +1,13 @@
+took 3
+drop leaf 3
+drop outer 1 (c = 5)
+drop inner 2 (b = 4)
+drop leaf 4
+drop leaf 5
+took 8 and reassigned
+drop leaf 8
+drop outer 6 (c = 10)
+drop inner 7 (b = 9)
+drop leaf 11
+drop leaf 9
+drop leaf 10

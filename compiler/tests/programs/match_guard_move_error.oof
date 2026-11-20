@@ -1,0 +1,19 @@
+//@ compile-fail: cannot move out of the binding `l` in a guard
+// During a guard, the bindings refer to the matched value in place: they cannot be moved.
+struct Leaf(
+    i32 id,
+)
+
+bool consume(*Leaf l) { l.id > 0 }
+
+i32 f(?*Leaf o) {
+    match o {
+        some(l) if consume(l) => 1,
+        _ => 0,
+    }
+}
+
+u8 main() {
+    discard f(some(new Leaf(1)))
+    0
+}

@@ -1,0 +1,23 @@
+//@ panic: runtime check L
+// A local carries a header because a link into it is stored in a heap object. A field of the local is moved out;
+// the remaining field needs no destruction, but the frame storage of the local still ends with its scope, so its
+// lifetime check `L` must fail: the stored link would dangle (book: hbc/destruction.md, "Partially moved objects").
+use std.io
+
+struct Node(i32 v)
+class S(i32 a, *Node b)
+struct Holder(?&i32 r)
+
+u0 escape(&mut Holder h) {
+    s := S(1, new Node(2))
+    h.r = some(&s.a)
+    x := s.b            // partially moves `s`
+    io::println("moved %", x.v)
+}
+
+u8 main() {
+    mut h := new Holder(none)
+    escape(h)
+    if some(r) = h.r { io::println("dangling %", *r) }
+    0
+}

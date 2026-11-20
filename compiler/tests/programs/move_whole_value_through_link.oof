@@ -1,0 +1,8 @@
+//@ compile-fail: cannot move the value of the move type `Node` out of `*r`: it is reached through a link
+// D14: a whole non-optional value cannot be moved out through a link, even a mutable one; use `replace`/`swap`.
+class Node(i32 value, ?*Node next)
+
+Node steal(&mut Node r) { Node n = *r
+    n }
+
+u8 main() { 0 }

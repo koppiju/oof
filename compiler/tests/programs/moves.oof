@@ -1,0 +1,47 @@
+//@ run
+// owners moved conditionally (drop flags), partial moves, ignored unpack fields, deferred init
+use std.io
+
+struct Point(i32 x, i32 y)
+class Pair(*Point a, *Point b, i32 n)
+
+u0 consume(*Point p) {
+    io::println("consumed % %", p.x, p.y)
+}
+
+*Point make(i32 v) { new Point(v, v) }
+
+u8 main() {
+    p := new Point(1, 2)
+    q := new Point(3, 4)
+    mut i := 0
+    while i < 3 {
+        if i == 1 {
+            consume(q)
+            break
+        }
+        i += 1
+    }
+    r := make(9)
+    if i > 5 {
+        consume(r)
+    }
+    mut ?*Point o = some(new Point(5, 6))
+    ?*Point o2 = o
+    if some(pp) = o2 {
+        io::println("o2 % %", pp.x, pp.y)
+    }
+    pair := Pair(new Point(7, 7), new Point(8, 8), 3)
+    consume(pair.a)
+    io::println("pair.b %", pair.b.x)
+    pair2 := Pair(make(1), make(2), 4)
+    a, _, n := pair2
+    io::println("a % n %", a.x, n)
+    mut *Point late
+    if n > 3 { late = make(10) } else { late = make(11) }
+    io::println("late %", late.x)
+    late = make(12)
+    discard make(13)
+    io::println("end %", p.x)
+    0
+}

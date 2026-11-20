@@ -1,0 +1,21 @@
+//@ run
+// An `@explicit` destructor is only called explicitly: every value is consumed by `T::drop(x)` (or another consuming
+// function); destroying the value explicitly destroys its fields after the destructor's body.
+use std.io
+
+class Inner(i32 v)
+impl Inner { u0 drop(Self self) { io::println("inner % destroyed", self.v) } }
+
+class Handle(i32 fd, *Inner inner)
+impl Handle {
+    @explicit
+    u0 drop(Self self) { io::println("closing %", self.fd) }
+}
+
+u8 main() {
+    h := Handle(3, new Inner(7))
+    io::println("working with %", h.fd)
+    Handle::drop(h)
+    io::println("done")
+    0
+}

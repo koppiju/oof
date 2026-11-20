@@ -1,0 +1,16 @@
+//@ panic: runtime check L
+// Moving the target out of an owner (fuzzer finding 016) while a link into it exists: the link would see the
+// moved-out object, and overwriting it through the link would destroy the moved fields a second time. The move is
+// preceded by a lifetime check of the target (D13, book: `ownership/copy-move.md`, "Moves out of linked places").
+use std.io
+
+class N(i32 v, ?*N next, [i32] items)
+
+u8 main() {
+    mut o := new N(1, some(new N(2, none, new [i32])), new [i32])
+    &mut N r = &mut *o
+    N moved = *o
+    *r = N(5, none, new [i32])
+    io::println("% %", moved.v, r.v)
+    0
+}

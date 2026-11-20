@@ -1,0 +1,105 @@
+//@ run
+// A struct whose field was moved out (and not reassigned) still runs its destructor when it is destroyed; the
+// moved-out field is skipped by the destruction of the remaining fields (book: hbc/destruction.md, "Partially moved
+// objects"). The destructors here access only fields that are available.
+use std.io
+
+errset E { BAD }
+
+class Leaf(i32 id)
+
+impl Leaf {
+    u0 drop(Self self) { io::println("drop leaf %", self.id) }
+}
+
+class Pair(i32 id, Leaf a, *Leaf b)
+
+impl Pair {
+    u0 drop(Self self) { io::println("drop pair % (b = %)", self.id, self.b.id) }
+}
+
+// a field moved out of a non-optional owner field through a link (D34): the destructor still runs
+class Holder(i32 id, *Leaf l)
+
+impl Holder {
+    u0 drop(Self self) { io::println("drop holder %", self.id) }
+}
+
+// reads its field `a` in the destructor: fine as long as `a` is still there when it is destroyed
+class Guarded(i32 id, Leaf a)
+
+impl Guarded {
+    u0 drop(Self self) { io::println("drop guarded % (a = %)", self.id, self.a.id) }
+}
+
+Leaf first(Pair p) {
+    p.a
+}
+
+*Leaf steal(&mut Holder h) { h.l }
+
+u0 maybe_take(bool take) {
+    p := Pair(3, Leaf(30), new Leaf(31))
+    if take {
+        x := p.a
+        io::println("took %", x.id)
+    }
+    io::println("end of maybe_take")
+}
+
+u0 fail_after_move(bool fail) !E {
+    p := Pair(5, Leaf(50), new Leaf(51))
+    x := p.a
+    io::println("took %", x.id)
+    if fail { oof::BAD }
+    io::println("no failure")
+}
+
+u0 guarded(bool take) {
+    g := Guarded(7, Leaf(70))
+    if take {
+        x := g.a
+        io::println("took %", x.id)
+    }
+}
+
+u8 main() {
+    io::println("-- local")
+    {
+        p := Pair(1, Leaf(10), new Leaf(11))
+        x := p.a
+        io::println("took %", x.id)
+    }
+    io::println("-- parameter")
+    l := first(Pair(2, Leaf(20), new Leaf(21)))
+    io::println("first: %", l.id)
+    io::println("-- drop flags")
+    maybe_take(true)
+    maybe_take(false)
+    io::println("-- through an owner")
+    {
+        q := new Pair(4, Leaf(40), new Leaf(41))
+        y := q.a
+        io::println("took %", y.id)
+    }
+    io::println("-- failure")
+    fail_after_move(true) catch { io::println("caught") }
+    fail_after_move(false)!!
+    io::println("-- overwrite")
+    {
+        mut r := Pair(6, Leaf(60), new Leaf(61))
+        z := r.a
+        r = Pair(8, Leaf(80), new Leaf(81))
+        io::println("kept %", z.id)
+    }
+    io::println("-- through a link")
+    {
+        mut h := new Holder(9, new Leaf(90))
+        s := steal(h)
+        io::println("stole %", s.id)
+    }
+    io::println("-- destructor reading a field that stays")
+    guarded(false)
+    io::println("end of main")
+    0
+}

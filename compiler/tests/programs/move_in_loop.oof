@@ -1,0 +1,10 @@
+//@ compile-fail: use of moved value `p`
+// moved in one iteration, used in the next
+struct Point(i32 x, i32 y)
+u0 consume(*Point p) { }
+u8 main(  ) {
+    p := new Point(1, 2)
+    mut i := 0
+    while i < 3 { if i == 2 { consume(p) } i += 1 }
+    0
+}

@@ -1,0 +1,51 @@
+//@ run
+// Destruction of enum values: only the payload of the variant held is destroyed; destructors of enums and of
+// payloads; moving payload fields out consumes the enum, the fields not moved out are destroyed right away.
+use std.io
+
+class Res(i32 id)
+impl Res { u0 drop(Self self) { io::println("drop res %", self.id) } }
+
+enum Slot {
+    Full(Res, Res),
+    Half(Res r, i32 n),
+    Empty,
+}
+impl Slot { u0 drop(Self self) { io::println("drop slot") } }
+
+enum Item {
+    Single(Res),
+    Pair(Res, Res),
+    Boxed(*Res),
+    Nothing,
+}
+
+i32 take_first(Item it) {
+    match it {
+        Item::Pair(a, _) => a.id,           // the second resource is destroyed when `a` is bound
+        Item::Single(r) => r.id,
+        Item::Boxed(b) => b.id,
+        Item::Nothing => 0,
+    }
+}
+
+u8 main() {
+    {
+        s := Slot::Full(Res(1), Res(2))
+        h := Slot::Half(r: Res(3), n: 7)
+        e := Slot::Empty
+        io::println("scope end")
+    }
+    io::println("---")
+    io::println("first %", take_first(Item::Pair(Res(10), Res(11))))
+    io::println("first %", take_first(Item::Boxed(new Res(12))))
+    io::println("first %", take_first(Item::Nothing))
+    io::println("---")
+    mut it := Item::Single(Res(20))
+    it = Item::Pair(Res(21), Res(22))       // destroys the old payload
+    if Item::Pair(x, y) = it {
+        io::println("pair % %", x.id, y.id)
+    }
+    io::println("end")
+    0
+}

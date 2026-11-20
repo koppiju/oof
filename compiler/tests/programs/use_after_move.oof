@@ -1,0 +1,9 @@
+//@ compile-fail: use of moved value `p`
+struct Point(i32 x, i32 y)
+u0 consume(*Point p) { }
+u8 main() {
+    p := new Point(1, 2)
+    consume(p)
+    consume(p)
+    0
+}

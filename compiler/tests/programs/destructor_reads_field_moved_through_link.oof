@@ -1,0 +1,21 @@
+//@ panic: the field has been moved out
+// A field moved out through a link (D34) is unavailable to the destructor too: the destruction tells the destructor
+// that the (null) owner field is gone, and the destructor's access to it fails its availability check (`I`).
+use std.io
+
+struct Leaf(i32 id)
+
+class Holder(i32 id, *Leaf l)
+
+impl Holder {
+    u0 drop(Self self) { io::println("drop holder % (l = %)", self.id, self.l.id) }
+}
+
+*Leaf steal(&mut Holder h) { h.l }
+
+u8 main() {
+    mut h := new Holder(1, new Leaf(10))
+    s := steal(h)
+    io::println("stole %", s.id)
+    0
+}

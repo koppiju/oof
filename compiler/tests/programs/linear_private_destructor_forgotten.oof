@@ -1,0 +1,9 @@
+//@ compile-fail: value of linear type `Ticket` must be consumed: call `Ticket::redeem` or `Ticket::refund`
+// A ticket that is not consumed on every path would be destroyed implicitly outside of its module.
+use src.modules.ticket::Ticket
+
+u8 main() {
+    t := Ticket::issue(1)
+    if false { Ticket::redeem(t) }
+    0
+}

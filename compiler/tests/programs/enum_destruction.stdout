@@ -1,0 +1,20 @@
+scope end
+drop slot
+drop slot
+drop res 3
+drop slot
+drop res 1
+drop res 2
+---
+drop res 11
+drop res 10
+first 10
+drop res 12
+first 12
+first 0
+---
+drop res 20
+pair 21 22
+drop res 22
+drop res 21
+end

@@ -1,0 +1,25 @@
+//@ panic: runtime check L
+// A partially moved local in a loop body: the iterations that clear the stored link pass, the first one that keeps
+// it fails the lifetime check of the local's frame storage.
+use std.io
+
+struct Node(i32 v)
+class S(i32 a, *Node b)
+struct Holder(?&i32 r)
+
+u8 main() {
+    mut h := new Holder(none)
+    mut i := 0
+    while i < 3 {
+        s := S(i, new Node(i))
+        h.r = some(&s.a)
+        if i % 2 == 0 {
+            x := s.b
+            io::println("moved %", x.v)
+        }
+        if i < 2 { h.r = none }
+        io::println("end of iteration %", i)
+        i += 1
+    }
+    0
+}

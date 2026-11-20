@@ -1,0 +1,26 @@
+//@ panic: runtime check L
+// Like `partially_moved_link_escapes.oof`, but the stored link points to the local as a whole, and the struct has a
+// user destructor: the destructor runs on the partially moved local, and its frame storage is still checked.
+use std.io
+
+struct Node(i32 v)
+class S(i32 a, *Node b)
+
+impl S {
+    u0 drop(Self self) { io::println("drop s %", self.a) }
+}
+
+struct Holder(?&S s)
+
+u0 escape(&mut Holder h) {
+    s := S(1, new Node(2))
+    h.s = some(&s)
+    x := s.b
+    io::println("moved %", x.v)
+}
+
+u8 main() {
+    mut h := new Holder(none)
+    escape(h)
+    0
+}

@@ -1,0 +1,15 @@
+//@ run
+// An optional place reached through a mutable link is taken: moving its value out leaves `none`
+// (docs/book/src/ownership/copy-move.md).
+use std.io
+class Node(i32 value, ?*Node next)
+
+?*Node take_next(&mut Node n) { n.next }
+
+u8 main() {
+    mut head := new Node(1, some(new Node(2, none)))
+    second := take_next(head)
+    io::println("% %", head.next == none, second != none)
+    if some(s) = second { io::println("%", s.value) }
+    0
+}

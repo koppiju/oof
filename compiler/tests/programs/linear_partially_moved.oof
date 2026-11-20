@@ -1,0 +1,17 @@
+//@ compile-fail: value of linear type `Ticket` must be consumed
+// Destroying a partially moved value runs its destructor (book: hbc/destruction.md, "Partially moved objects"), so a
+// partially moved value of a linear type must still be consumed.
+struct Leaf(i32 id)
+
+class Ticket(Leaf seat)
+
+impl Ticket {
+    @explicit
+    u0 drop(Self self) {}
+}
+
+u8 main() {
+    t := Ticket(Leaf(1))
+    s := t.seat
+    0
+}

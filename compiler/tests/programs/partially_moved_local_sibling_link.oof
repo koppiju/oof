@@ -1,0 +1,16 @@
+//@ run
+// Moving a field out of a local while a link to another field of it exists: the link cannot reach the moved-out
+// field, so the move needs no lifetime check (only links to overlapping places are considered, D13).
+use std.io
+
+struct Leaf(i32 v)
+class S(i32 v, *Leaf f)
+
+u8 main() {
+    mut a := S(1, new Leaf(2))
+    &mut i32 r = &mut a.v
+    leaf := a.f
+    *r = 3
+    io::println("% %", a.v, leaf.v)
+    0
+}

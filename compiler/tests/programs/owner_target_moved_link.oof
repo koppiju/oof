@@ -1,0 +1,25 @@
+//@ panic: runtime check L
+// Consuming the target of an owner frees its storage, so the lifetime check `L` still applies: here a link into
+// the target outlives it.
+struct Leaf(
+    i32 id,
+)
+
+class Pair(
+    *Leaf a,
+    i32 b,
+)
+
+struct Holder(
+    ?&i32 r,
+)
+
+u8 main() {
+    mut h := Holder(none)
+    {
+        p := new Pair(new Leaf(1), 2)
+        h.r = some(&p.b)
+        a := p.a        // moves out of `*p`: the storage of `*p` is freed at the end of the block
+    }
+    0
+}

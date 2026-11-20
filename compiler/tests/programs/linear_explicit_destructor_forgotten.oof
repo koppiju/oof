@@ -1,0 +1,12 @@
+//@ compile-fail: value of linear type `Handle` must be consumed: call `Handle::drop`
+// Values of a type with an `@explicit` destructor are never destroyed implicitly, also not in its own module.
+class Handle(i32 fd)
+impl Handle {
+    @explicit
+    u0 drop(Self self) { }
+}
+
+u8 main() {
+    h := Handle(3)
+    0
+}

@@ -1,0 +1,51 @@
+//@ run
+// Failing (`oof`, forwarding with `!`) destroys the live locals and parameters like `return`, and the temporaries
+// of the current expression, including operands that were already evaluated.
+use std.io
+
+errset E { BAD }
+
+class Noisy(i32 id)
+
+impl Noisy {
+    u0 drop(Self self) { io::println("drop %", self.id) }
+}
+
+u0 check(Noisy n, bool fail) !E {
+    io::println("check %", n.id)
+    if fail { oof::BAD }
+    io::println("passed %", n.id)
+}
+
+u32 add(Noisy a, u32 b) { b + 1 }
+
+u32 level2(bool fail) !E {
+    a := Noisy(20)
+    check(Noisy(21), false)!
+    b := new Noisy(22)
+    u32 r = add(Noisy(23), fail_with(fail)!)
+    io::println("unreachable when failing")
+    r
+}
+
+u32 fail_with(bool fail) !E {
+    if fail { oof::BAD }
+    1
+}
+
+u32 level1(bool fail) !E {
+    c := Noisy(10)
+    v := level2(fail)!
+    v + 1
+}
+
+u8 main() {
+    io::println("-- success")
+    io::println("result %", level1(false)!!)
+    io::println("-- failure")
+    u32 r = level1(true) catch { 0 }
+    io::println("result %", r)
+    io::println("-- parameter")
+    check(Noisy(30), true) catch { io::println("caught") }
+    0
+}

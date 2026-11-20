@@ -1,0 +1,74 @@
+//@ run
+// Bindings are established only after the guard has succeeded: a guarded arm that would move a payload moves
+// nothing if its guard fails, and the next arm sees the unchanged scrutinee (book: expr/match.md, "Guards").
+use std.io
+
+class Leaf(
+    i32 id,
+)
+
+impl Leaf {
+    u0 drop(Self self) {
+        io::println("drop leaf %", self.id)
+    }
+}
+
+enum Tree {
+    Leaf(*Leaf),
+    Pair(*Leaf, *Leaf),
+}
+
+// sum type: the first arm's guard reads the payloads in place; on failure the second arm moves them
+i32 weigh(Tree t) {
+    match t {
+        Tree::Pair(a, b) if a.id > b.id => {
+            io::println("heavy left")
+            a.id - b.id
+        },
+        Tree::Pair(a, b) => {
+            io::println("light left")
+            b.id - a.id
+        },
+        Tree::Leaf(l) if l.id == 0 => 0,
+        Tree::Leaf(l) => l.id,
+    }
+}
+
+// optional: a failing guard leaves the payload in place for the next arm
+i32 take(?*Leaf o) {
+    match o {
+        some(l) if l.id > 10 => {
+            io::println("big %", l.id)
+            l.id
+        },
+        some(l) => {
+            kept := l
+            io::println("small %", kept.id)
+            kept.id
+        },
+        none => -1,
+    }
+}
+
+// a guard that fails on the scrutinee held by an owner: nothing is consumed before the matching arm
+i32 through_owner(*Tree t) {
+    match *t {
+        Tree::Leaf(l) if l.id < 0 => 0,
+        Tree::Leaf(l) => l.id,
+        Tree::Pair(a, b) if false => a.id + b.id,
+        Tree::Pair(a, _) => a.id,
+    }
+}
+
+u8 main() {
+    io::println("%", weigh(Tree::Pair(new Leaf(5), new Leaf(2))))
+    io::println("%", weigh(Tree::Pair(new Leaf(1), new Leaf(4))))
+    io::println("%", weigh(Tree::Leaf(new Leaf(0))))
+    io::println("%", weigh(Tree::Leaf(new Leaf(7))))
+    io::println("%", take(some(new Leaf(20))))
+    io::println("%", take(some(new Leaf(3))))
+    io::println("%", take(none))
+    io::println("%", through_owner(new Tree::Leaf(new Leaf(8))))
+    io::println("%", through_owner(new Tree::Pair(new Leaf(9), new Leaf(10))))
+    0
+}

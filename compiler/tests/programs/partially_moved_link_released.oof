@@ -1,0 +1,63 @@
+//@ run
+// Partially moved locals with a header whose links are gone when their scope ends: the lifetime checks of their
+// frame storage pass — a local link in the same scope (released by the same destruction group), a stored link that
+// is cleared before the end of the scope, on every path (also when failing), and in loops.
+use std.io
+
+errset E { BAD }
+
+struct Node(i32 v)
+class S(i32 a, *Node b)
+struct Holder(?&i32 r)
+
+u0 local_link() {
+    s := S(1, new Node(2))
+    r := &s.a
+    x := s.b
+    io::println("local link % %", *r, x.v)
+}
+
+u0 cleared(&mut Holder h, bool fail) !E {
+    s := S(3, new Node(4))
+    h.r = some(&s.a)
+    x := s.b
+    io::println("cleared %", x.v)
+    h.r = none
+    if fail { oof::BAD }
+}
+
+u0 conditional(&mut Holder h, bool take) {
+    s := S(5, new Node(6))
+    h.r = some(&s.a)
+    if take {
+        x := s.b
+        io::println("took %", x.v)
+    }
+    h.r = none
+}
+
+u0 in_loop(&mut Holder h) {
+    mut i := 0
+    while i < 3 {
+        s := S(i, new Node(10 + i))
+        h.r = some(&s.a)
+        if i != 1 {
+            x := s.b
+            io::println("loop took %", x.v)
+        }
+        h.r = none
+        i += 1
+    }
+}
+
+u8 main() {
+    mut h := new Holder(none)
+    local_link()
+    cleared(h, false)!!
+    cleared(h, true) catch { io::println("caught") }
+    conditional(h, true)
+    conditional(h, false)
+    in_loop(h)
+    io::println("done")
+    0
+}

@@ -1,0 +1,24 @@
+//@ run
+// Moving a field out of a field: both partially moved structs run their destructors, the outer one first; a
+// field moved out and assigned again is available again.
+use std.io
+class Leaf(i32 id)
+impl Leaf { u0 drop(Self self) { io::println("drop leaf %", self.id) } }
+class Inner(i32 id, Leaf a, Leaf b)
+impl Inner { u0 drop(Self self) { io::println("drop inner % (b = %)", self.id, self.b.id) } }
+class Outer(i32 id, Inner i, *Leaf c)
+impl Outer { u0 drop(Self self) { io::println("drop outer % (c = %)", self.id, self.c.id) } }
+u8 main() {
+    {
+        o := Outer(1, Inner(2, Leaf(3), Leaf(4)), new Leaf(5))
+        x := o.i.a
+        io::println("took %", x.id)
+    }
+    {
+        mut o := new Outer(6, Inner(7, Leaf(8), Leaf(9)), new Leaf(10))
+        x := o.i.a
+        o.i.a = Leaf(11)
+        io::println("took % and reassigned", x.id)
+    }
+    0
+}
