@@ -1,0 +1,51 @@
+//@ run
+use std.io
+
+struct Point(i32 x, i32 y)
+class Node(i32 v, ?*Node next)
+
+&Point pick(&Point a, &Point b, bool first) { if first { a } else { b } }
+
+i32 search(&Node head, i32 want) {
+    mut ?&Node cur = some(head)
+    mut i := 0
+    while some(n) = cur {
+        tmp := new Point(i, i)
+        if n.v == want { return tmp.x }
+        cur = n.next
+        i += 1
+    }
+    -1
+}
+
+*Node build(i32 n) {
+    mut ?*Node head = none
+    for i in 0..n {
+        head = some(new Node(n - i, head))
+    }
+    head!!
+}
+
+u8 main() {
+    p := Point(1, 2)
+    q := Point(3, 4)
+    if pick(&p, &q, true).x > 0 {
+        io::println("first")
+    }
+    list := build(5)
+    io::println("found at %", search(&*list, 4))
+    io::println("missing %", search(&*list, 42))
+    mut total := 0
+    for i in 0..3 {
+        o := new Point(i, i)
+        if i == 1 { continue }
+        total += o.x
+    }
+    io::println("total %", total)
+    x := {
+        t := new Point(7, 8)
+        t.x + t.y
+    }
+    io::println("x %", x)
+    0
+}

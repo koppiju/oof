@@ -1,0 +1,19 @@
+//@ run
+use std.io
+
+struct Point(i32 x, i32 y)
+
+i32 manhattan(&Point p) {
+    (if p.x < 0 { -p.x } else { p.x }) + (if p.y < 0 { -p.y } else { p.y })
+}
+
+u8 main() {
+    p := Point(23, -54)
+    x, y := p
+    mut r := 0
+    if x > 0 {
+        r = 89
+    }
+    io::println("% % % %", x, y, r, manhattan(&p))
+    0
+}

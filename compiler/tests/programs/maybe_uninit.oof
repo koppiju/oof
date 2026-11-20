@@ -1,0 +1,7 @@
+//@ compile-fail: use of possibly uninitialized variable `x`
+u8 main() {
+    i32 x
+    if true { x = 1 }
+    y := x + 1
+    0
+}

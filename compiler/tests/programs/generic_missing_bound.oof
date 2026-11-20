@@ -1,0 +1,7 @@
+//@ compile-fail: operator `>` cannot be applied to values of type `T`
+// Generic code is checked at its definition: without the bound `T: Ord`, values of type `T` cannot be compared.
+T biggest[T](T a, T b) {
+    if a > b { a } else { b }
+}
+
+u8 main() { discard biggest(1, 2); 0 }

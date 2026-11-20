@@ -1,0 +1,42 @@
+//@ run
+use std.io
+
+enum Shape {
+    Circle(f64),
+    Rect(f64 w, f64 h),
+    Square(f64),
+    Empty,
+}
+
+f64 area(&Shape s) {
+    match *s {
+        Shape::Circle(r) => 3.0 * r * r,
+        Shape::Rect(w, h) => w * h,
+        Shape::Square(a) => a * a,
+        Shape::Empty => 0.0,
+    }
+}
+
+[]char name(Shape s) {
+    match s {
+        Shape::Circle(_) => "circle",
+        Shape::Rect(_, _) | Shape::Square(_) => "rectangle",
+        Shape::Empty => "nothing",
+    }
+}
+
+u8 main() {
+    a := Shape::Circle(2.0)
+    b := Shape::Rect(w: 2.0, h: 3.0)
+    c := Shape::Rect(4.0, 0.5)
+    d := Shape::Empty
+    e := b                              // copy type: all payloads are copy types
+    io::println("% % % % %", area(&a), area(&b), area(&c), area(&d), area(&e))
+    io::println("% % %", name(a), name(Shape::Square(1.0)), name(d))
+    if Shape::Rect(w, _) = c { io::println("width %", w) }
+    mut total := 0.0
+    shapes := [a, b, c, d]
+    for i in 0..4 { total += area(&shapes[i]) }
+    io::println("total %", total)
+    0
+}

@@ -1,0 +1,12 @@
+//@ compile-fail: unhandled errors of `MathErr` from call to `div`
+errset MathErr { DIV_ZERO }
+
+u32 div(u32 a, u32 b) !MathErr {
+    if b == 0 { oof::DIV_ZERO }
+    a / b
+}
+
+u8 main() {
+    u32 d = div(1, 0)
+    0
+}

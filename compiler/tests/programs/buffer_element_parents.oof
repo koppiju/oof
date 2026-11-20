@@ -1,0 +1,18 @@
+// regression: owners in a growable array used its element storage as ownership parent; growing the array freed
+// the storage and the ownership check walked freed memory (full instrumentation)
+struct Val(i64 v)
+class Item(*Val val)
+u0 put(&mut Item it, *Val v) { it.val = v }       // O check: walks the ownership parents of `it`
+u0 move_last_to_front(&mut [*Item] b) {
+    last := b.pop()!!
+    b[0] = last                                    // o: parent of the item := b's element storage
+}
+u8 main() {
+    mut b := new [*Item]
+    b.push(new Item(new Val(0)))
+    b.push(new Item(new Val(1)))
+    move_last_to_front(&mut b)
+    for i in 0..100 { b.push(new Item(new Val(i))) }   // storage relocated and freed; parent not updated
+    put(&mut *b[0], new Val(5))                    // O check walks into the freed storage's header
+    0
+}

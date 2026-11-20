@@ -1,0 +1,30 @@
+//@ run
+// A struct is a copy type: using a struct value copies it, also a generic one. A class is moved; `@impl(Clone)`
+// asks the compiler for a deep, field-wise `clone`.
+use std.io
+
+struct Point(i32 x, i32 y)
+struct Tagged[T](T value, u8 tag)
+
+@impl(Clone)
+class Polygon(Point origin, [Point] corners)
+
+i32 sum(Point p) { p.x + p.y }
+
+u8 main() {
+    p := Point(1, 2)
+    q := p
+    io::println("% %", sum(p), sum(q))
+    t := Tagged(p, 7)
+    u := t
+    io::println("% %", t.value.x, u.tag)
+    mut corners := new [Point]
+    corners.push(p)
+    a := Polygon(Point(0, 0), corners)
+    mut b := a.clone()
+    b.corners.push(Point(5, 6))
+    io::println("% %", a.corners.len, b.corners.len)
+    c := a
+    io::println("%", c.corners[0].y)
+    0
+}

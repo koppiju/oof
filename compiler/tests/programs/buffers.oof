@@ -1,0 +1,25 @@
+//@ run
+use std.io
+
+class Item(i32 v, ?*Item child)
+
+u8 main() {
+    mut b := new [i32]
+    for i in 0..10 { b.push(i * i) }
+    mut s := 0
+    for x in &b { s += *x }
+    io::println("len % sum % third %", b.len, s, b[3])
+    while some(v) = b.pop() {
+        if v < 50 { break }
+    }
+    io::println("len after pop %", b.len)
+    arr := [5, 6, 7, 8]
+    []i32 sl = arr[1..3]
+    for y in sl { io::println("y %", *y) }
+    mut items := new [*Item]
+    items.push(new Item(1, none))
+    items.push(new Item(2, some(new Item(3, none))))
+    io::println("items %", items.len)
+    for it in items { io::println("item %", it.v) }
+    0
+}

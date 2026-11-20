@@ -1,0 +1,14 @@
+//@ compile-fail: the impl of `Shape` for `Circle` is missing required functions
+trait Shape {
+    f64 .area()
+    f64 .perimeter()
+    bool .is_large() { this.area() > 100.0 }
+}
+
+struct Circle(f64 r)
+
+impl Shape for Circle {
+    f64 .area() { 3.14 * this.r * this.r }
+}
+
+u8 main() { 0 }

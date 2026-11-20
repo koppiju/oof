@@ -1,0 +1,15 @@
+//@ compile-fail: `name` is ambiguous: it is provided by several traits
+// Two traits in scope provide a method `name` for `Dog`: method syntax cannot choose; `Pet::name(&d)` can.
+trait Pet { u8 .name() }
+trait Robot { u8 .name() }
+
+struct Dog(u8 id)
+
+impl Pet for Dog { u8 .name() { this.id } }
+impl Robot for Dog { u8 .name() { this.id + 1 } }
+
+u8 main() {
+    d := Dog(1)
+    u8 a = Pet::name(&d)
+    d.name()
+}

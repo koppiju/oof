@@ -1,0 +1,25 @@
+//@ run
+use std.io
+
+u8 main() {
+    mut total := 0
+    for i in 0..10 {
+        if i % 2 == 0 { continue }
+        for j in 0..=i {
+            if j > 3 { break }       // the rest of the outer body is empty: same as continuing it
+            total += j
+        }
+    }
+    x := loop {
+        total += 1
+        if total > 20 { break total * 2 }
+    }
+    io::println("% %", total, x)
+    mut n := 0u32
+    while true {
+        n += 1
+        if n == 7 { break }
+    }
+    io::println("n=%", n)
+    0
+}

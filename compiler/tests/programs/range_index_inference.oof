@@ -1,0 +1,15 @@
+//@ run
+// Untyped range bounds take their type from the uses of the loop variable: as an index, `usize`
+// (docs/book/src/lexical/literals.md); unconstrained, `i32`.
+use std.io
+
+u8 main() {
+    arr := [1, 2, 3]
+    mut s := 0
+    for i in 0..3 { s += arr[i] }
+    for j in 1..=2 { s += arr[j] * 10 }
+    mut i32 t = 0
+    for k in -2..2 { t += k }
+    io::println("% %", s, t)
+    0
+}

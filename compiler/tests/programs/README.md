@@ -1,0 +1,22 @@
+# End-to-end test programs
+
+Each `.oof` file is compiled and run by `tests/programs.rs`. Directives in comments at the top of a file:
+
+| Directive | Meaning |
+|---|---|
+| `//@ run` | compile and run; stdout must equal the `.stdout` file next to the program, exit status 0 |
+| `//@ exit: N` | expected exit status (default 0) |
+| `//@ panic: TEXT` | the program must abort, and stderr must contain TEXT |
+| `//@ compile-fail: TEXT` | compilation must fail with a diagnostic containing TEXT |
+| `//@ report: TEXT` | the text instrumentation report (`--report`) must contain TEXT |
+| `//@ hbc: full` | compile with full instrumentation (no static elimination); used for programs whose violation the optimizing analysis would reject at compile time |
+
+Programs without `//@ hbc: full` are compiled twice — with optimized hybrid borrow checking (default) and with full
+instrumentation — and both executables must behave identically (stdout, exit status, panic text). Programs whose
+violation the optimized analysis refutes at compile time keep `//@ hbc: full` (so the runtime check is exercised) and
+have a `*_refuted.oof` twin with `//@ compile-fail`. The report of `dlist.oof` is snapshot-tested in `tests/report.rs`
+(`tests/snapshots/dlist.report`, regenerate with `UPDATE_SNAPSHOTS=1`).
+
+The concurrent programs (`concurrency_*.oof` with `//@ run`) are additionally built with ThreadSanitizer
+(`OOFC_CFLAGS=-fsanitize=thread`) in both modes and must run without race reports (test
+`concurrent_programs_are_race_free`, skipped if the C compiler cannot build with ThreadSanitizer).

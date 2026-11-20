@@ -1,0 +1,11 @@
+//@ run
+use std.io
+static i32 LIMIT = 10
+@tls
+static mut i32 COUNTER = 0
+u0 bump() { COUNTER += 1 }
+u8 main() {
+    for i in 0..LIMIT { bump() }
+    io::println("counter %", COUNTER)
+    0
+}

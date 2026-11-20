@@ -1,0 +1,52 @@
+//@ run
+// A trait with required and provided functions; one impl inherits the provided function, the other overrides it.
+// Provided functions call required ones through `this` and `Self::`; generic code uses the trait as a bound.
+use std.io
+
+trait Shape {
+    f64 .area()
+    Self unit()
+    bool .larger_than(&Self other) { this.area() > other.area() }
+    f64 .unit_ratio() { this.area() / Self::unit().area() }
+    u0 .describe() { io::println("a shape of area %", this.area()) }
+}
+
+struct Square(f64 side)
+struct Rect(f64 w, f64 h)
+
+impl Shape for Square {
+    f64 .area() { this.side * this.side }
+    Self unit() { Square(1.0) }
+}
+
+impl Shape for Rect {
+    f64 .area() { this.w * this.h }
+    Self unit() { Rect(1.0, 1.0) }
+    override u0 .describe() { io::println("a % by % rectangle", this.w, this.h) }
+}
+
+impl Square {
+    // inherent methods come first in method lookup
+    u0 .describe() { io::println("a square of side %", this.side) }
+}
+
+f64 total_area[S: Shape]([]S shapes) {
+    mut f64 sum = 0.0
+    for s in shapes { sum += s.area() }
+    sum
+}
+
+u0 show[S: Shape](&S s) { s.describe() }
+
+u8 main() {
+    s := Square(2.0)
+    r := Rect(1.0, 3.0)
+    io::println("% %", s.larger_than(&Square(1.5)), r.larger_than(&Rect(2.0, 2.0)))
+    io::println("% %", s.unit_ratio(), Rect::unit().area())
+    s.describe()
+    Shape::describe(&s)
+    show(&s)
+    show(&r)
+    io::println("%", total_area(&[Square(1.0), Square(3.0)]))
+    0
+}

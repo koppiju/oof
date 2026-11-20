@@ -1,0 +1,13 @@
+//@ compile-fail: `IoErr::NOT_FOUND` is not an error id of `ParseErr`, the error set of this function
+errset IoErr { NOT_FOUND }
+errset ParseErr { BAD }
+
+u32 parse(bool ok) !ParseErr {
+    if !ok { oof::IoErr::NOT_FOUND }
+    1
+}
+
+u8 main() {
+    discard parse(true)!!
+    0
+}

@@ -1,0 +1,46 @@
+//@ run
+// Generic classes and functions: `Pair[A, B]`, type argument inference (from arguments and from the expected type),
+// explicit type arguments, generic enums, and owners inside generic types.
+use std.io
+
+class Pair[A, B](A first, B second)
+
+impl[A, B] Pair[A, B] {
+    Pair[B, A] swapped(Self p) {
+        a, b := p
+        Pair(b, a)
+    }
+
+    &A .left() { &this.first }
+}
+
+enum Maybe[T] { Nothing, Just(T) }
+
+T or_else[T](Maybe[T] m, T fallback) {
+    match m {
+        Maybe::Just(v) => v,
+        Maybe::Nothing => fallback,
+    }
+}
+
+T first_of[A, T](Pair[A, T] p) {
+    _, t := p
+    t
+}
+
+u8 main() {
+    p := Pair(1, true)
+    q := Pair::swapped(p)
+    io::println("% %", q.first, q.second)
+    Pair[u8, *i32] r = Pair(7, new 40)
+    io::println("% %", *r.left(), *r.second)
+    io::println("%", first_of(Pair('x', 2.5)))
+    io::println("%", or_else(Maybe::Just(3), 4))
+    Maybe[i64] none_yet = Maybe::Nothing
+    io::println("%", or_else(none_yet, 5))
+    io::println("%", or_else::[u16](Maybe::Nothing, 6))
+    owned := Pair(new 1, new 2)
+    s := Pair::swapped(owned)
+    io::println("% %", *s.first, *s.second)
+    0
+}

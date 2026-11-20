@@ -1,0 +1,7 @@
+//@ run
+use std.io
+
+u8 main() {
+    io::println("hello, world")
+    0
+}

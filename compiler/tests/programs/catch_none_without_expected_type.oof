@@ -1,0 +1,27 @@
+//@ run
+// A `catch` block (or `else` branch) of type `?never` (`none`) joined with an optional call result without an
+// expected type (fuzzer findings 001, 002): the block's value is converted to the optional type of the call, whose
+// representation differs from that of `?never`.
+use std.io
+
+errset Err { BAD }
+
+struct S(i32 v)
+
+?*S make(bool fail) !Err {
+    if fail { oof::BAD }
+    some(new S(4))
+}
+
+?&mut i32 pick(bool fail, &mut i32 x) !Err {
+    if fail { oof::BAD }
+    some(x)
+}
+
+u8 main() {
+    mut i32 x = 1
+    discard (make(true) catch { io::println("caught"); none })
+    discard (pick(false, &mut x) catch { none })
+    io::println("% %", (make(false) catch { none })!!.v, (if x > 0 { make(false) catch { none } } else { none })!!.v)
+    0
+}

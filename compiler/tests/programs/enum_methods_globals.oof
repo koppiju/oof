@@ -1,0 +1,19 @@
+//@ run
+// Sum types with methods (`Self::V` paths), as struct fields, return values and constant global initializers.
+use std.io
+enum Shape { Circle(f64), Rect(f64 w, f64 h), Empty }
+impl Shape {
+    f64 .area() { match *this { Self::Circle(r) => 3.0 * r * r, Self::Rect(w, h) => w * h, Self::Empty => 0.0 } }
+    Shape unit() { Self::Rect(h: 1.0, w: 1.0) }
+}
+struct Holder(Shape s, i32 n)
+static Shape G = Shape::Circle(1.0)
+Shape pick(bool b) { if b { Shape::Circle(2.0) } else { Shape::Empty } }
+u8 main() {
+    h := Holder(Shape::unit(), 3)
+    io::println("% % % %", h.s.area(), pick(true).area(), pick(false).area(), G.area())
+    mut m := Shape::Empty
+    m = Shape::Rect(2.0, 5.0)
+    io::println("%", m.area())
+    0
+}

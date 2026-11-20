@@ -1,0 +1,26 @@
+//@ compile-fail: static mode forbids the runtime lifetime check L0001 in `build::context#1`
+// A lifted context block is static with its enclosing function; the unmarked callee `link` is not.
+class Node(i32 value, ?*Node next, ?&mut Node prev)
+
+u0 link(mut *Node a, mut *Node b) {
+    b.prev = some(&mut *a)
+    a.next = some(b)
+}
+
+@static
+i32 build() {
+    p := context {
+        link(new Node(1, none, none), new Node(2, none, none))
+        mut a := new Node(1, none, none)
+        mut b := new Node(2, none, none)
+        b.prev = some(&mut *a)
+        a.next = some(b)
+        a.value
+    }
+    Promise::join(p)
+}
+
+u8 main() {
+    discard build()
+    0
+}

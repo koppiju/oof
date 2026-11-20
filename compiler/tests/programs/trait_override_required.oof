@@ -1,0 +1,14 @@
+//@ compile-fail: `describe` redefines the provided function `Show::describe`
+trait Show {
+    u8 .id()
+    u8 .describe() { this.id() }
+}
+
+struct A(u8 v)
+
+impl Show for A {
+    u8 .id() { this.v }
+    u8 .describe() { 0 }
+}
+
+u8 main() { 0 }

@@ -1,0 +1,58 @@
+//@ run
+// Buffer literals `new [a, b]` and `new [e; n]`: copy elements, owners (moved into the element storage and destroyed
+// with the buffer), elements holding owners, links, and literals growing further by `push`.
+use std.io
+
+class Node(i32 v, ?*Node next)
+
+class Pair(i32 k, *Node n)
+
+i32 total([]i32 xs) {
+    mut s := 0
+    for x in xs { s += *x }
+    s
+}
+
+u8 main() {
+    mut nums := new [1, 2, 3]
+    nums.push(4)
+    io::println("nums len % sum % last %", nums.len, total(&nums), nums[3])
+
+    zeros := new [7; 5]
+    io::println("zeros len % sum %", zeros.len, total(&zeros))
+
+    none_ := new [0u8; 0]
+    io::println("empty repeat len %", none_.len)
+
+    n := new Node(10, none)
+    mut nodes := new [n, new Node(20, some(new Node(21, none))), new Node(30, none)]
+    nodes.push(new Node(40, none))
+    mut s := 0
+    for nd in &nodes {
+        s += nd.v
+        if some(c) = &nd.next { s += c.v }
+    }
+    io::println("nodes len % sum %", nodes.len, s)
+    while some(nd) = nodes.pop() {
+        io::println("popped %", nd.v)
+        if nd.v == 30 { break }
+    }
+
+    pairs := new [Pair(1, new Node(100, none)), Pair(2, new Node(200, none))]
+    io::println("pair % %", pairs[1].k, pairs[1].n.v)
+
+    a := 5
+    b := 6
+    links := new [&a, &b, &a]
+    mut ls := 0
+    for l in &links { ls += **l }
+    io::println("links sum %", ls)
+
+    reps := new [&b; 3]
+    io::println("repeated link % %", reps.len, *reps[2])
+
+    // a literal moved into a struct field and consumed by a `for` loop
+    for x in new [3, 2, 1] { io::print("%", x) }
+    io::println("")
+    0
+}

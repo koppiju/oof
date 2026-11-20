@@ -1,0 +1,25 @@
+//@ run
+// Owners installed through links into elements stored inline in a growable array: no false ownership-check failure,
+// and the installed objects' parents survive relocations of the element storage.
+use std.io
+
+struct Leaf(i32 v)
+class Elem(i32 v, ?*Leaf leaf)
+class Holder([Elem] items)
+
+u0 put(&mut Elem e, *Leaf l) { e.leaf = some(l) }
+
+u8 main() {
+    mut h := new Holder(new [Elem])
+    h.items.push(Elem(1, none))
+    put(&mut h.items[0], new Leaf(10))
+    for i in 0..50 { h.items.push(Elem(i, none)) }      // relocates the storage
+    put(&mut h.items[0], new Leaf(20))
+    put(&mut h.items[1], new Leaf(30))
+    mut sum := 0
+    for i in 0..h.items.len {
+        if some(l) = &h.items[i].leaf { sum += l.v }
+    }
+    io::println("%", sum)
+    0
+}

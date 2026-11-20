@@ -1,0 +1,17 @@
+//@ compile-fail: cannot forward errors of `IoErr`: `IoErr` is not a subset of `ParseErr`
+errset IoErr { NOT_FOUND }
+errset ParseErr { BAD }
+
+u32 read(bool ok) !IoErr {
+    if !ok { oof::NOT_FOUND }
+    1
+}
+
+u32 parse(bool ok) !ParseErr {
+    read(ok)!
+}
+
+u8 main() {
+    discard parse(true)!!
+    0
+}

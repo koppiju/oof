@@ -1,0 +1,20 @@
+//@ run
+// `e == none` / `e != none` tests any optional for emptiness (docs/book/src/expr/operators.md#comparison-operators),
+// also optional owners and links, without moving the optional.
+use std.io
+
+struct Node(i32 v)
+
+bool is_empty(&?*Node n) { *n == none }
+
+u8 main() {
+    mut ?*Node n = none
+    io::println("% %", n == none, n != none)
+    n = some(new Node(7))
+    io::println("% % %", n == none, none != n, is_empty(&n))
+    if some(x) = n { io::println("%", x.v) }      // still there: the comparison did not move it
+    i32 a = 1
+    ?&i32 l = some(&a)
+    io::println("%", l != none)
+    0
+}

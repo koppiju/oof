@@ -1,0 +1,7 @@
+//@ panic: runtime check B
+u8 main() {
+    a := [1, 2, 3]
+    mut i := 0usize
+    while i < 5 { x := a[i]; i += 1 }
+    0
+}

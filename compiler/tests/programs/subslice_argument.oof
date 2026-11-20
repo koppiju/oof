@@ -1,0 +1,17 @@
+// regression: a temporary sub-slice passed to a callee; the caller's retain was erased while the callee released
+// its parameter (spurious lifetime-check failure at the end of main in optimized mode)
+bool nonempty([]u8 s) { s.len > 0 }
+i64 count([]u8 text) {
+    mut i64 c = 0
+    for i in 0..text.len {
+        if nonempty(text[i..text.len]) { c += 1 }   // temporary sub-slice link passed to a callee
+    }
+    c
+}
+u8 main() {
+    mut t := new [u8]
+    t.push(1)
+    t.push(2)
+    discard count(&t)
+    0
+}

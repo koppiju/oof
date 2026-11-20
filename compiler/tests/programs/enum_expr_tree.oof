@@ -1,0 +1,68 @@
+//@ run
+// An expression tree as a sum type whose variants own their sub-expressions.
+use std.io
+
+enum Expr {
+    Num(i64),
+    Add(*Expr, *Expr),
+    Mul(*Expr, *Expr),
+    Neg(*Expr),
+}
+
+i64 eval(&Expr e) {
+    match *e {
+        Expr::Num(n) => n,
+        Expr::Add(a, b) => eval(a) + eval(b),       // a, b: links to the owned sub-expressions
+        Expr::Mul(a, b) => eval(a) * eval(b),
+        Expr::Neg(a) => -eval(a),
+    }
+}
+
+u0 show(&Expr e) {
+    match *e {
+        Expr::Num(n) => io::print("%", n),
+        Expr::Add(a, b) => { io::print("("); show(a); io::print(" + "); show(b); io::print(")") },
+        Expr::Mul(a, b) => { io::print("("); show(a); io::print(" * "); show(b); io::print(")") },
+        Expr::Neg(a) => { io::print("-"); show(a) },
+    }
+}
+
+*Expr num(i64 n) { new Expr::Num(n) }
+
+// constant folding: consumes the tree and builds a new one; nested patterns look through the owners
+*Expr fold(*Expr e) {
+    match *e {
+        Expr::Add(a, b) => add(fold(a), fold(b)),
+        Expr::Neg(a) => {
+            fa := fold(a)
+            if Expr::Num(x) = fa { return num(-x) }
+            new Expr::Neg(fa)
+        },
+        Expr::Mul(a, b) => new Expr::Mul(fold(a), fold(b)),
+        Expr::Num(n) => num(n),
+    }
+}
+
+*Expr add(*Expr a, *Expr b) {
+    match Expr::Add(a, b) {
+        Expr::Add(Expr::Num(x), Expr::Num(y)) => num(x + y),      // copies: the pair is destroyed afterwards
+        Expr::Add(Expr::Num(0), y) => y,
+        Expr::Add(x, y) => new Expr::Add(x, y),
+        _ => num(0),
+    }
+}
+
+u8 main() {
+    // (2 + 3) * -(4 + -1) + (0 + 7 * x)
+    x := new Expr::Num(6)
+    e := new Expr::Add(
+        new Expr::Mul(new Expr::Add(num(2), num(3)), new Expr::Neg(new Expr::Add(num(4), new Expr::Neg(num(1))))),
+        new Expr::Add(num(0), new Expr::Mul(num(7), x)),
+    )
+    show(&*e)
+    io::println(" = %", eval(&*e))
+    f := fold(e)
+    show(&*f)
+    io::println(" = %", eval(&*f))
+    0
+}

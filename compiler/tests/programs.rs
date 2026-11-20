@@ -1,0 +1,208 @@
+//! End-to-end tests: every `tests/programs/*.oof` is compiled with the new pipeline (`driver::compile_file`) and run
+//! according to the directives at the top of the file (see `tests/programs/README.md`).
+//!
+//! Differential testing of hybrid borrow checking: programs that are expected to run (or to panic) without
+//! `//@ hbc: full` are compiled both with optimized and with full instrumentation, and both executables must
+//! behave identically (stdout, exit status, panic text).
+//!
+//! Every program is tested with both runtime representations of the ownership forest (`--ownership-repr`): the
+//! test `programs` uses ownership parents, `programs_label_repr` root labels.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use mini_oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
+use mini_oof::driver::{compile, Options};
+use mini_oof::passes::report;
+
+#[derive(Debug, Default)]
+struct Directives {
+    run: bool,
+    exit: Option<i32>,
+    panic: Option<String>,
+    compile_fail: Option<String>,
+    /// substrings of the text report
+    report: Vec<String>,
+    /// compile with full instrumentation (`--hbc=full`)
+    hbc_full: bool,
+}
+
+fn directives(src: &str) -> Directives {
+    let mut d = Directives::default();
+    for line in src.lines() {
+        let Some(rest) = line.trim().strip_prefix("//@") else { continue };
+        let rest = rest.trim();
+        let (key, val) = match rest.split_once(':') {
+            Some((k, v)) => (k.trim(), v.trim().to_string()),
+            None => (rest, String::new()),
+        };
+        match key {
+            "run" => d.run = true,
+            "exit" => d.exit = Some(val.parse().expect("exit status")),
+            "panic" => d.panic = Some(val),
+            "compile-fail" => d.compile_fail = Some(val),
+            "report" => d.report.push(val),
+            "hbc" => d.hbc_full = val == "full",
+            other => panic!("unknown directive `{other}`"),
+        }
+    }
+    d
+}
+
+/// Compiles `path` with the given options into `exe` and runs it.
+fn build_and_run(path: &Path, exe: &Path, options: Options) -> Result<std::process::Output, String> {
+    compile(path, Some(exe), options).map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
+    Command::new(exe).output().map_err(|e| format!("cannot run {}: {e}", exe.display()))
+}
+
+fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
+    let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let d = directives(&src);
+    let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("programs-{repr:?}"));
+    std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    let exe = out_dir.join(&name);
+    let mode = if d.hbc_full { HbcMode::Full } else { HbcMode::Optimized };
+
+    let result = compile(path, Some(&exe), Options { hbc: mode, ownership_repr: repr, ..Options::default() });
+    if let Some(text) = &d.compile_fail {
+        return match result {
+            Ok(_) => Err(format!("expected a compile error containing `{text}`, but compilation succeeded")),
+            Err(errs) if errs.iter().any(|e| e.contains(text.as_str())) => Ok(()),
+            Err(errs) => Err(format!("expected a compile error containing `{text}`, got:\n{}", errs.join("\n"))),
+        };
+    }
+    let compiled = result.map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
+    let text = report::text::render(&compiled.report);
+    for r in &d.report {
+        if !text.contains(r.as_str()) {
+            return Err(format!("expected the report to contain `{r}`, report:\n{text}"));
+        }
+    }
+    let output = Command::new(&exe).output().map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    // differential: the fully instrumented program behaves identically
+    if !d.hbc_full {
+        let full_exe = out_dir.join(format!("{name}.full"));
+        let full = build_and_run(path, &full_exe, Options { hbc: HbcMode::Full, ownership_repr: repr, ..Options::default() })?;
+        if full.stdout != output.stdout || full.status.code() != output.status.code() {
+            return Err(format!(
+                "optimized and full instrumentation differ\n--- optimized ({:?})\n{stdout}{stderr}--- full ({:?})\n{}{}",
+                output.status.code(),
+                full.status.code(),
+                String::from_utf8_lossy(&full.stdout),
+                String::from_utf8_lossy(&full.stderr)
+            ));
+        }
+        if let Some(text) = &d.panic
+            && !String::from_utf8_lossy(&full.stderr).contains(text.as_str()) {
+                return Err(format!("with full instrumentation, expected a panic containing `{text}`"));
+            }
+    }
+
+    if let Some(text) = &d.panic {
+        if output.status.success() {
+            return Err(format!("expected a panic containing `{text}`, but the program exited successfully"));
+        }
+        if !stderr.contains(text.as_str()) {
+            return Err(format!("expected a panic containing `{text}`, stderr was:\n{stderr}"));
+        }
+        return Ok(());
+    }
+    let expected_exit = d.exit.unwrap_or(0);
+    let code = output.status.code();
+    if code != Some(expected_exit) {
+        return Err(format!("expected exit status {expected_exit}, got {code:?}; stderr:\n{stderr}"));
+    }
+    if d.run {
+        let expected = std::fs::read_to_string(path.with_extension("stdout")).unwrap_or_default();
+        if stdout != expected {
+            return Err(format!("stdout differs\n--- expected\n{expected}--- actual\n{stdout}"));
+        }
+    }
+    Ok(())
+}
+
+/// Runs every program (or those whose name contains `$OOF_PROGRAM`) with the given ownership representation.
+fn run_all(repr: OwnershipRepr) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .expect("tests/programs")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "oof"))
+        .collect();
+    files.sort();
+    let filter = std::env::var("OOF_PROGRAM").ok();
+    let mut failures = Vec::new();
+    let mut passed = 0;
+    for f in &files {
+        let name = f.file_stem().unwrap().to_string_lossy().into_owned();
+        if filter.as_ref().is_some_and(|flt| !name.contains(flt.as_str())) {
+            continue;
+        }
+        match run_program(f, repr) {
+            Ok(()) => passed += 1,
+            Err(e) => failures.push(format!("{name}: {e}")),
+        }
+    }
+    eprintln!("{passed} programs passed, {} failed ({repr:?} representation)", failures.len());
+    if !failures.is_empty() {
+        panic!("{} program(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
+    }
+}
+
+#[test]
+fn programs() {
+    run_all(OwnershipRepr::Parent);
+}
+
+#[test]
+fn programs_label_repr() {
+    run_all(OwnershipRepr::Label);
+}
+
+/// The concurrent programs (`concurrency_*` with `//@ run`) are free of data races: built with ThreadSanitizer
+/// (`OOFC_CFLAGS=-fsanitize=thread`) in both modes of hybrid borrow checking, they run without reports. Skipped if
+/// the C compiler cannot build with ThreadSanitizer.
+#[test]
+fn concurrent_programs_are_race_free() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
+    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("programs-tsan");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("concurrency_")))
+        .filter(|p| p.extension().is_some_and(|e| e == "oof"))
+        .filter(|p| directives(&std::fs::read_to_string(p).unwrap()).run)
+        .collect();
+    files.sort();
+    let mut failures = Vec::new();
+    for f in &files {
+        let name = f.file_stem().unwrap().to_string_lossy().into_owned();
+        for mode in ["optimized", "full"] {
+            let exe = out_dir.join(format!("{name}.{mode}"));
+            let built = Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+                .env("OOFC_CFLAGS", "-fsanitize=thread -g")
+                .arg("build")
+                .arg(f)
+                .arg("-o")
+                .arg(&exe)
+                .arg(format!("--hbc={mode}"))
+                .output()
+                .expect("run the compiler");
+            if !built.status.success() {
+                eprintln!("skipping: cannot build with ThreadSanitizer ({name})");
+                return;
+            }
+            let run = Command::new(&exe).output().expect("run the program");
+            let stderr = String::from_utf8_lossy(&run.stderr);
+            if !run.status.success() || stderr.contains("ThreadSanitizer") {
+                failures.push(format!("{name} ({mode}):\n{stderr}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "data races or failures:\n{}", failures.join("\n"));
+}

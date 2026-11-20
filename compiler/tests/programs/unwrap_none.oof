@@ -1,0 +1,6 @@
+//@ panic: unwrapped none
+u8 main() {
+    ?i32 o = none
+    x := o!!
+    0
+}

@@ -1,0 +1,11 @@
+//@ compile-fail: non-exhaustive match: `Expr::Add(_, _)` not covered
+enum Expr { Num(i64), Add(*Expr, *Expr), Neg(*Expr) }
+
+i64 eval(&Expr e) {
+    match *e {
+        Expr::Num(n) => n,
+        Expr::Neg(a) => -eval(a),
+    }
+}
+
+u8 main() { 0 }

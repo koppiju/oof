@@ -1,0 +1,14 @@
+//@ compile-fail: static mode forbids the runtime lifetime check L0002 in `link`: overwriting `a.next` destroys its old value
+// `@static` function (docs/book/src/hbc/static-mode.md): a residual lifetime check is a compile error.
+class Node(i32 value, ?*Node next, ?&mut Node prev)
+
+@static
+u0 link(mut *Node a, mut *Node b) {
+    b.prev = some(&mut *a)
+    a.next = some(b)
+}
+
+u8 main() {
+    link(new Node(1, none, none), new Node(2, none, none))
+    0
+}

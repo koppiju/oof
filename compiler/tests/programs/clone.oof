@@ -1,0 +1,51 @@
+//@ run
+// `Clone`: `@impl(Clone)` classes, owners, growable arrays, arrays and optional owners are cloned deeply; copy types by
+// copying; an explicit `impl Clone`; generic code with a `Clone` bound.
+use std.io
+
+@impl(Clone)
+class Tree(
+    i32 value,
+    ?*Tree left,
+    [i32] tags,
+)
+
+class Counter(i32 n)
+
+impl Clone for Counter {
+    Self .clone() { Counter(this.n + 100) }
+}
+
+T twice[T: Clone](&T x) {
+    a := x.clone()
+    discard a
+    x.clone()
+}
+
+u8 main() {
+    leaf := new Tree(2, none, new [i32])
+    mut tags := new [i32]
+    tags.push(1)
+    tags.push(2)
+    mut t := Tree(1, some(leaf), tags)
+    mut c := t.clone()
+    c.value = 10
+    c.tags.push(3)
+    if some(mut l) = c.left {
+        l.value = 20
+        c.left = some(l)
+    }
+    io::println("% % %", t.value, c.value, c.tags.len)
+    if some(l) = t.left { io::println("left %", l.value) }
+    if some(l) = c.left { io::println("left %", l.value) }
+    io::println("% %", t.tags.len, c.tags[2])
+
+    h := new 5
+    h2 := h.clone()
+    io::println("% %", *h, *h2)
+    arr := [new 1, new 2]
+    arr2 := arr.clone()
+    io::println("%", *arr2[1])
+    io::println("% %", twice(&Counter(1)).n, twice(&41))
+    0
+}

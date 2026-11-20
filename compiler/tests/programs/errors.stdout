@@ -1,0 +1,11 @@
+42
+7 -> 14
+ -> empty
+x1 -> bad digit
+500 -> too big
+or_zero: 0
+rethrown: 99
+none: true
+sum: 21
+pointers: 5 6
+store: 20 30

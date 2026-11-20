@@ -1,0 +1,16 @@
+// A linear type for `linear_*.oof`: the destructor of `Ticket` is private to this module, so outside of it a ticket
+// must be consumed by `Ticket::redeem` (or `Ticket::refund`).
+use std.io
+
+pub class Ticket(i32 id)
+
+impl Ticket {
+    u0 drop(Self self) { io::println("ticket % destroyed", self.id) }
+
+    pub Ticket issue(i32 id) { Ticket(id) }
+
+    // destroying a ticket implicitly is allowed in this module
+    pub u0 redeem(Ticket t) { io::println("redeemed %", t.id) }
+
+    pub i32 refund(Ticket t) { t.id }
+}

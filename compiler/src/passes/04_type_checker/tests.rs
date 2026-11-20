@@ -11,6 +11,7 @@ mod generics;
 mod items;
 mod literals_operators;
 mod memory;
+mod programs;
 mod traits;
 
 use super::check_program;

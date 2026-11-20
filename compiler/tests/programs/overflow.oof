@@ -1,0 +1,8 @@
+//@ panic: integer overflow
+u8 main() {
+    mut x := 250u8
+    for i in 0..10 {
+        x += 1
+    }
+    0
+}

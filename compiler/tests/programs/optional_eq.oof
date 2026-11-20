@@ -1,0 +1,24 @@
+//@ run
+// `==` / `!=` on optionals of copy types: equal iff both are `none`, or both are `some` with equal payloads
+// (docs/book/src/expr/operators.md#comparison-operators).
+use std.io
+
+enum Color { Red, Green }
+
+u8 main() {
+    ?i32 x = none
+    io::println("% %", x == some(3), x != some(3))
+    mut ?i32 y = some(3)
+    io::println("% % %", y == some(3), y != some(4), x == y)
+    y = none
+    io::println("% %", x == y, x != y)
+    ? ?i32 n = some(none)
+    ? ?i32 m = some(some(1))
+    ? ?i32 e = none
+    io::println("% % %", n == m, n == some(none), e != n)
+    ?Color c = some(Color::Green)
+    io::println("% %", c == some(Color::Green), c == some(Color::Red))
+    ?f64 f = some(1.5)
+    io::println("%", f == some(1.5))
+    0
+}

@@ -1,0 +1,93 @@
+//@ run
+// Error handling: throwing and catching (with and without binding the error), matching error ids, the value of
+// `catch` typed like `if`/`else`, forwarding through several levels, rethrowing, function pointers and methods.
+use std.io
+
+errset ParseErr { EMPTY, BAD_DIGIT }
+errset RangeErr { TOO_BIG }
+errset NumErr = ParseErr | RangeErr
+
+u32 parse([]char s) !ParseErr {
+    if s.len == 0 { oof::EMPTY }
+    mut u32 v = 0
+    for i in 0..s.len {
+        u8 c = s[i] as u8
+        if c < '0' as u8 || c > '9' as u8 { oof::ParseErr::BAD_DIGIT }
+        v = v * 10 + (c - '0' as u8) as u32
+    }
+    v
+}
+
+u32 bounded([]char s, u32 max) !NumErr {
+    u32 v = parse(s)!
+    if v > max { oof::TOO_BIG }
+    v
+}
+
+u32 doubled([]char s) !NumErr | RangeErr {
+    bounded(s, 100)! * 2
+}
+
+/// `EMPTY` counts as 0, every other error is rethrown
+u32 or_zero([]char s) !NumErr {
+    doubled(s) catch e {
+        match e {
+            ParseErr::EMPTY => 0,
+            _ => oof e,
+        }
+    }
+}
+
+[]char describe(NumErr e) {
+    match e {
+        ParseErr::EMPTY => "empty",
+        NumErr::BAD_DIGIT => "bad digit",
+        RangeErr::TOO_BIG => "too big",
+    }
+}
+
+u32 sum_valid([[]char; 4] xs) {
+    mut u32 total = 0
+    for i in 0..4 {
+        u32 v = parse(xs[i]) catch { continue }
+        total += v
+    }
+    total
+}
+
+struct Store([i32; 3] items)
+
+impl Store {
+    &i32 .get(usize i) !RangeErr {
+        if i >= 3 { oof::TOO_BIG }
+        &this.items[i]
+    }
+}
+
+u8 main() {
+    io::println("%", doubled("21")!!)
+    [[]char; 4] inputs = ["7", "", "x1", "500"]
+    for i in 0..4 {
+        u32 v = doubled(inputs[i]) catch e {
+            io::println("% -> %", inputs[i], describe(e))
+            continue
+        }
+        io::println("% -> %", inputs[i], v)
+    }
+    io::println("or_zero: %", or_zero("")!!)
+    u32 r = or_zero("12x") catch e { if e == ParseErr::BAD_DIGIT { 99 } else { 98 } }
+    io::println("rethrown: %", r)
+    ?u32 none_on_error = parse("?") catch { none }
+    io::println("none: %", none_on_error == none)
+    io::println("sum: %", sum_valid(["1", "a", "20", ""]))
+
+    fn u32 ([]char) !ParseErr p = parse
+    fn u32 ([]char) !all q = parse
+    io::println("pointers: % %", p("5")!!, q("6") catch { 0 })
+
+    s := Store([10, 20, 30])
+    &i32 x = s.get(1)!!
+    i32 y = *s.get(7) catch { &s.items[2] }
+    io::println("store: % %", *x, y)
+    0
+}

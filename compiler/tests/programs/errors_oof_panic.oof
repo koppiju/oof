@@ -1,0 +1,12 @@
+//@ panic: error IoErr::DENIED
+// `oof e!!` panics with the error held by `e`; it needs no error set clause.
+errset IoErr { NOT_FOUND, DENIED }
+
+u0 open(bool allowed) !IoErr {
+    if !allowed { oof::DENIED }
+}
+
+u8 main() {
+    open(false) catch e { oof e!! }
+    0
+}

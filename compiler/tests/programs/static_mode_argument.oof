@@ -1,0 +1,8 @@
+//@ compile-fail: the only argument of `@static` is `bounds`
+@static(bound)
+u32 at([]u32 values, usize i) { values[i] }
+
+u8 main() {
+    discard at(&[1u32, 2], 1)
+    0
+}

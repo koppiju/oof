@@ -1,0 +1,33 @@
+//@ run
+use std.io
+
+enum Color { Red, Green, Blue }
+
+[]char name(Color c) {
+    match c {
+        Color::Red => "red",
+        Color::Green => "green",
+        Color::Blue => "blue",
+    }
+}
+
+i32 classify(i32 n) {
+    match n {
+        0 => 0,
+        1..=9 => 1,
+        x if x < 0 => -1,
+        _ => 2,
+    }
+}
+
+u8 main() {
+    io::println("% % %", name(Color::Green), classify(5), classify(-3))
+    ?i32 o = some(4)
+    match o {
+        some(v) => io::println("some %", v),
+        none => io::println("none"),
+    }
+    b := true
+    match b { true => io::println("t"), false => io::println("f") }
+    0
+}

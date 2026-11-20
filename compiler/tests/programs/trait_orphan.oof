@@ -1,0 +1,9 @@
+//@ compile-fail: cannot implement the foreign trait `Ord` for the foreign type `Ticket`
+// The orphan rule: an impl must be in the module that declares the trait or the type.
+use src.modules.ticket::Ticket
+
+impl Ord for Ticket {
+    Ordering .cmp(&Ticket o) { Ordering::Equal }
+}
+
+u8 main() { 0 }
