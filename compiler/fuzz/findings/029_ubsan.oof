@@ -1,0 +1,21 @@
+// oof-fuzz finding: ubsan
+// generated from seed 9480 (minimized)
+// violation:
+//   full/parent: <work>/r-full-parent.c.d/r-full-parent.c:247:30: runtime error: member access within null pointer of type 'struct oof_S_6'
+// outcomes of the minimized program:
+//   full/parent: sanitizer: <work>/r-full-parent.c.d/r-full-parent.c:247:30: runtime error: member access within null pointer of type 'struct oof_S_6'
+//   full/label: sanitizer: <work>/r-full-label.c.d/r-full-label.c:247:30: runtime error: member access within null pointer of type 'struct oof_S_6'
+//   optimized/parent: sanitizer: <work>/r-optimized-parent.c.d/r-optimized-parent.c:245:30: runtime error: member access within null pointer of type 'struct oof_S_6'
+//   optimized/label: sanitizer: <work>/r-optimized-label.c.d/r-optimized-label.c:245:30: runtime error: member access within null pointer of type 'struct oof_S_6'
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+class S0(i32 v, *S1 f1, ?*S1 f2, ?&mut S1 f3, i32 f4)
+class S1(i32 v, [i32] f1, ?&mut i32 f2)
+u8 main() {
+    mut i32 cs = 0
+    mut S0 x9 = S0(1, new S1(1, new [i32], some(&mut cs)), none, none, cs)
+    mut &mut S0 x10 = &mut x9
+    discard x10.f1
+    mut S0 x15 = S0(1, new S1(1, new [i32], some(&mut x9.f1.v)), none, some(&mut *x9.f1), (1 + 1000 - ((x10.v + 1000 - (1) % 1000) % 1000) % 1000) % 1000)
+    0
+}

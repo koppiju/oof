@@ -1,0 +1,24 @@
+// oof-fuzz finding: invalid-c
+// generated from seed 100152 (minimized)
+// violation:
+//   full/parent: invalid C: <work>/r-full-parent.c.d/r-full-parent.c:317:10: error: incompatible types when assigning to type 'struct oof_S_8 *' from type 'struct oof_T_36'
+// outcomes of the minimized program:
+//   full/parent: invalid C: <work>/r-full-parent.c.d/r-full-parent.c:317:10: error: incompatible types when assigning to type 'struct oof_S_8 *' from type 'struct oof_T_36'
+//   full/label: invalid C: <work>/r-full-label.c.d/r-full-label.c:330:10: error: incompatible types when assigning to type 'struct oof_S_8 *' from type 'struct oof_T_36'
+//   optimized/parent: invalid C: <work>/r-optimized-parent.c.d/r-optimized-parent.c:256:10: error: incompatible types when assigning to type 'struct oof_S_8 *' from type 'struct oof_T_36'
+//   optimized/label: invalid C: <work>/r-optimized-label.c.d/r-optimized-label.c:256:10: error: incompatible types when assigning to type 'struct oof_S_8 *' from type 'struct oof_T_36'
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+errset Err { BAD, WORSE }
+class S0(i32 v, ?&mut S1 f1, ?*S0 f2, *S1 f3)
+class S1(i32 v, ?*S0 f1)
+?*S1 f3(i32 p1, i32 p2) !Err {
+    some(new S1(1, none))
+}
+u0 f7(&mut S1 p4, &mut S0 p5, ?*S1 p6) {
+    *S1 x28 = p5.f3
+    discard (f3(p5.f3.v, x28.v) catch { (f3(0, ((p5.v) % 1000 + (1) % 1000) % 1000) catch { (f3(p4.v, 1) catch { none }) }) })
+}
+u8 main() {
+    0
+}

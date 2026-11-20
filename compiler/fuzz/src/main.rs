@@ -1,15 +1,20 @@
-//! `oof-fuzz`: a soundness fuzzer for hybrid borrow checking.
+//! `oof-fuzz`: a soundness fuzzer for hybrid borrow checking. See `README.md`.
 
+mod campaign;
+mod findings;
 mod generator;
 mod oracle;
+mod reduce;
 mod rng;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
+use campaign::Campaign;
+use findings::Findings;
 use generator::Limits;
 use oracle::{CONFIGS, Runner, Verdict};
 
@@ -17,16 +22,34 @@ use oracle::{CONFIGS, Runner, Verdict};
 #[command(about = "Soundness fuzzer for hybrid borrow checking in the oof compiler")]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
+    /// seed of the first program (program i uses seed + i)
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// number of programs
+    #[arg(long, default_value_t = 100)]
+    count: u64,
+    /// parallel jobs
+    #[arg(long, default_value_t = 4)]
+    jobs: usize,
     /// maximum number of statements per program
-    #[arg(long, default_value_t = Limits::default().statements, global = true)]
+    #[arg(long, default_value_t = Limits::default().statements)]
     statements: usize,
+    /// reduce and save at most this many violations per signature (0: only report them)
+    #[arg(long, default_value_t = 2)]
+    max_per_signature: usize,
+    /// candidates tried per reduction
+    #[arg(long, default_value_t = 600, global = true)]
+    reduce_budget: usize,
     /// timeout of one run of a compiled program, in milliseconds
     #[arg(long, default_value_t = 10_000, global = true)]
     timeout_ms: u64,
     /// directory for temporary files (default: target/oof-fuzz)
     #[arg(long, global = true)]
     work_dir: Option<PathBuf>,
+    /// directory for saved findings (default: fuzz/findings)
+    #[arg(long, global = true)]
+    findings: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -35,6 +58,8 @@ enum Command {
     Gen { seed: u64 },
     /// compile and run a program in every configuration and print the oracle's verdict
     Check { file: PathBuf },
+    /// minimize a program while its violation persists and save it as a finding
+    Reduce { file: PathBuf },
     /// (internal) compile one program in one configuration
     #[command(hide = true)]
     CompileWorker { args: Vec<String> },
@@ -43,21 +68,36 @@ enum Command {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let limits = Limits { statements: cli.statements, ..Limits::default() };
-    let work_dir = cli.work_dir.clone().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/oof-fuzz"));
+    let work_dir = cli.work_dir.clone().unwrap_or_else(campaign::default_work_dir);
     std::fs::create_dir_all(&work_dir).expect("create work directory");
     // absolute, so that messages can be anonymized reliably (see `Runner`)
     let work_dir = work_dir.canonicalize().expect("canonical work directory");
     let runner = Runner {
-        work_dir,
+        work_dir: work_dir.clone(),
         compile_timeout: Duration::from_secs(60),
         run_timeout: Duration::from_millis(cli.timeout_ms),
     };
+    let campaign = Campaign {
+        seed: cli.seed,
+        count: cli.count,
+        jobs: cli.jobs.max(1),
+        runner: runner.clone(),
+        limits,
+        findings: Findings::new(cli.findings.clone().unwrap_or_else(campaign::default_findings_dir)),
+        max_per_signature: cli.max_per_signature,
+        reduce_budget: cli.reduce_budget,
+    };
     match cli.command {
-        Command::Gen { seed } => {
+        None => {
+            let stats = campaign.run();
+            stats.print();
+            ExitCode::SUCCESS
+        }
+        Some(Command::Gen { seed }) => {
             print!("{}", generator::generate(seed, limits));
             ExitCode::SUCCESS
         }
-        Command::Check { file } => {
+        Some(Command::Check { file }) => {
             let (outcomes, verdict) = oracle::check(&runner, &file, &CONFIGS, "check");
             for (c, o) in &outcomes {
                 println!("{c}: {}", o.summary());
@@ -65,6 +105,18 @@ fn main() -> ExitCode {
             println!("verdict: {verdict:?}");
             if matches!(verdict, Verdict::Violation(_)) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
         }
-        Command::CompileWorker { args } => ExitCode::from(oracle::compile_worker(&args) as u8),
+        Some(Command::Reduce { file }) => {
+            let (_, verdict) = oracle::check(&runner, &file, &CONFIGS, "check");
+            let Verdict::Violation(v) = verdict else {
+                println!("no violation: {verdict:?}");
+                return ExitCode::FAILURE;
+            };
+            let source = std::fs::read_to_string(&file).expect("read program");
+            let source: String = source.lines().filter(|l| !l.starts_with("//")).map(|l| format!("{l}\n")).collect();
+            let path = campaign.minimize_and_save(&runner, &source, &v, None);
+            println!("saved {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Some(Command::CompileWorker { args }) => ExitCode::from(oracle::compile_worker(&args) as u8),
     }
 }

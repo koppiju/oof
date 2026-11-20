@@ -1,0 +1,26 @@
+// oof-fuzz finding: asan-heap-use-after-free
+// generated from seed 300089 (minimized)
+// violation:
+//   full/parent: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free r-full-parent.c:227 in oof_f_13
+// outcomes of the minimized program:
+//   full/parent: sanitizer: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free r-full-parent.c:227 in oof_f_13
+//   full/label: sanitizer: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free r-full-label.c:227 in oof_f_13
+//   optimized/parent: sanitizer: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free r-optimized-parent.c:187 in oof_f_13
+//   optimized/label: sanitizer: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free r-optimized-label.c:187 in oof_f_13
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+class S0(i32 v, ?&S1 f1)
+class S1(i32 v, ?&mut S0 f1, *S2 f2, [&S2] f3)
+class S2(i32 v, ?&mut i32 f1, [&S2] f2, i32 f3)
+u8 main() {
+    mut i32 cs = 0
+    mut &mut i32 x5 = &mut cs
+    S1 x14 = S1(1, none, new S2(1, none, new [&S2], *x5), new [&S2])
+    lock x14 as v15 {
+        discard x14
+        if *x5 != ((v15.v) % 1000 * (v15.f2.f2.len as i32) % 1000) % 1000 {
+        } else {
+        }
+    }
+    0
+}

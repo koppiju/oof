@@ -1,0 +1,17 @@
+// oof-fuzz finding: spurious-refutation
+// generated from seed 200885 (minimized)
+// violation:
+//   optimized/parent rejects (<program>:5:5: error: lifetime check L0002 always fails: overwriting `x33` destroys its old value, but `x34` still links into it) but full/parent runs without failing: exit Some(0) (0 lines of output)
+// outcomes of the minimized program:
+//   full/parent: exit Some(0) (0 lines of output)
+//   full/label: exit Some(0) (0 lines of output)
+//   optimized/parent: rejected: <program>:5:5: error: lifetime check L0002 always fails: overwriting `x33` destroys its old value, but `x34` still links into it
+//   optimized/label: rejected: <program>:5:5: error: lifetime check L0002 always fails: overwriting `x33` destroys its old value, but `x34` still links into it
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+u8 main() {
+    mut [i32] x33 = new [i32]
+    []mut i32 x34 = x33[0..0]
+    x33 = new [i32]
+    0
+}

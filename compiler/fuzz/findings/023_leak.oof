@@ -1,0 +1,30 @@
+// oof-fuzz finding: leak
+// generated from seed 301683 (minimized)
+// violation:
+//   full/parent: LeakSanitizer: detected memory leaks; AddressSanitizer: 192 byte(s) leaked in 3 allocation(s).
+// outcomes of the minimized program:
+//   full/parent: sanitizer: LeakSanitizer: detected memory leaks; AddressSanitizer: 192 byte(s) leaked in 3 allocation(s).
+//   full/label: sanitizer: LeakSanitizer: detected memory leaks; AddressSanitizer: 192 byte(s) leaked in 3 allocation(s).
+//   optimized/parent: sanitizer: LeakSanitizer: detected memory leaks; AddressSanitizer: 192 byte(s) leaked in 3 allocation(s).
+//   optimized/label: sanitizer: LeakSanitizer: detected memory leaks; AddressSanitizer: 192 byte(s) leaked in 3 allocation(s).
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+errset Err { BAD, WORSE }
+class S0(i32 v, ?*S1 f1)
+class S1(i32 v, [*S0] f1, ?&mut S1 f2)
+?&mut S1 f3(i32 p1, *S0 p2) {
+    none
+}
+*S0 f8(i32 p7) !Err {
+    new S0(1, some(new S1(1, new [*S0], none)))
+}
+u8 main() {
+    mut i32 cs = 0
+    mut *S1 x35 = new S1(1, new [*S0], f3((cs + 1000 - (cs) % 1000) % 1000, (f8(cs) catch { new S0(1, none) })))
+    x35.f2 = some(&mut *x35)
+    S1 x36 = *x35
+    if some(x37) = x36.f2 {
+        x37.f1.push(new S0(1, some(new S1(1, new [*S0], none))))
+    }
+    0
+}

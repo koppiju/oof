@@ -1,0 +1,30 @@
+// oof-fuzz finding: missed-check (hand-written variant of finding 019, not minimized)
+// Here the full instrumentation is wrong: the whole-value assignment through `this` in `reset` does not mark the
+// moved-out field `a` available again, so its availability check fails; the optimized program behaves correctly.
+// outcomes:
+//   full/parent: panic: runtime check I0001 in S0::reset failed: the field has been moved out   at <program>:11:9 (1 lines of output)
+//   full/label: panic: runtime check I0001 in S0::reset failed: the field has been moved out   at <program>:11:9 (1 lines of output)
+//   optimized/parent: exit Some(0) (4 lines of output)
+//   optimized/label: exit Some(0) (4 lines of output)
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+class L(i32 v)
+class S0(i32 v, *L a, *L b)
+impl S0 {
+    u0 mut.take() {
+        discard this.a
+        io::println("took")
+    }
+    u0 mut.reset() {
+        *this = S0(2, new L(5), new L(6))
+        io::println("reset %", this.a.v)
+    }
+}
+u8 main() {
+    mut S0 x = S0(1, new L(3), new L(4))
+    x.take()
+    x.reset()
+    x.take()
+    io::println("end")
+    0
+}

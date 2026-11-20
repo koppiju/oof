@@ -1,0 +1,94 @@
+# oof-fuzz — a soundness fuzzer for hybrid borrow checking
+
+`oof-fuzz` generates random, type-correct oof programs that exercise owners, links, moves and runtime checks,
+compiles each of them in every compiler configuration with AddressSanitizer and UndefinedBehaviorSanitizer, runs
+them, and reports programs on which the compiler's guarantee breaks. Violating programs are minimized automatically
+and saved to `findings/`.
+
+## Usage
+
+Run from `compiler/` (the fuzzer is a member of the workspace; a release build is much faster):
+
+```sh
+cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
+```
+
+| Option | Meaning |
+|---|---|
+| `--seed S` | seed of the first program; program `i` of the campaign uses seed `S + i` (default 1) |
+| `--count N` | number of programs (default 100) |
+| `--jobs J` | parallel jobs (default 4); each job runs one program at a time (4 compilations + 4 runs) |
+| `--statements N` | approximate maximum number of statements per program (default 36) |
+| `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
+| `--reduce-budget N` | candidates tried per minimization (default 600) |
+| `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |
+| `--work-dir D` | temporary files (default `target/oof-fuzz`) |
+| `--findings D` | where findings are saved (default `fuzz/findings`) |
+
+Subcommands for working with single programs:
+
+```sh
+cargo run -p oof-fuzz --release -- gen 1234                  # print the program of seed 1234
+cargo run -p oof-fuzz --release -- check fuzz/findings/001_x.oof   # outcomes in all configurations + verdict
+cargo run -p oof-fuzz --release -- reduce some_program.oof   # minimize a violating program and save it
+```
+
+At the end of a campaign the fuzzer prints the number of programs, the acceptance rate (programs the compiler
+accepts with full instrumentation), how many failed a runtime check, the most frequent rejection reasons (to tune the
+generator), every violation signature with the seeds that showed it, and the saved findings.
+
+## Oracle
+
+Every program is compiled in four configurations — `--hbc=full` and `--hbc=optimized`, each with
+`--ownership-repr=parent` and `--ownership-repr=label` — with `OOFC_CFLAGS="-fsanitize=address,undefined ..."`,
+and run with `ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=1`. The compiler itself runs in a child
+process (the hidden `compile-worker` subcommand), so crashes and hangs are observed, not suffered.
+
+A program violates the guarantee if
+
+| Kind | Meaning |
+|---|---|
+| `compiler-crash`, `compiler-hang` | the compiler panics or does not terminate |
+| `invalid-c` | the generated C code does not compile |
+| `asan-*`, `leak`, `ubsan` | a sanitizer reports an unsafe access, a leak (programs exit normally only when everything was destroyed) or undefined behavior |
+| `missed-check` | the optimized program runs on where the fully instrumented one fails a check |
+| `mode-divergence` | full and optimized instrumentation differ in stdout, exit status or the failing check |
+| `repr-divergence` | the two ownership representations differ |
+| `spurious-refutation` | the optimized analysis rejects the program (`check ... always fails`), but the full instrumentation runs the refuted statement without failing (confirmed by re-running with a marker printed before it; a refuted check that may lie in a `catch` fallback, or after a possible early exit from its block, is not confirmed this way and not reported) |
+| `optimized-only-rejection`, `full-only-rejection` | the modes disagree on whether the program is valid for another reason |
+
+The optimized analysis may legitimately reject what the full instrumentation only detects at run time; that is not
+a violation.
+
+Violations are deduplicated by a *signature*: the kind, refined by the failing check (`L`, `R`, `O`, `I`, `A`, ...),
+the crashing compiler location, the C error, or the configuration of a sanitizer report.
+
+## Generator
+
+`src/generator/` builds programs by construction from a small typed grammar, so that nearly all of them type-check:
+
+- `items.rs`: two or three structs with `i32`, optional owner (`?*S`), owner (`*S`), inline struct, optional
+  link (`?&S`, `?&mut S`, `?&i32`) and buffer (`[i32]`, `[*S]`, `[&S]`) fields, destructors that print, an enum
+  `A(i32) | B(*S) | C`, an error set, and functions and methods with link, owner, optional, buffer-link and struct
+  parameters and returned links/owners (calls only go to earlier functions, so nothing recurses).
+- `stmt.rs`: declarations, overwrites (which destroy the old value), stores of links into heap objects, buffer
+  `push`/`pop`/growth loops/element accesses (guarded by `if b.len > K`), calls, `if`/`while`/`for`, blocks,
+  `if some(..) =` (by value or as a link), `lock` blocks, `match`, early `return`, `oof::E` failures,
+  `break`/`continue` and `discard`.
+- `expr.rs`: expressions of a required type: literals, reads of places, arithmetic kept below 1000 (no overflow),
+  constructors, links `&p`/`&mut p`/sub-slices, `!!`, and calls with `!`, `!!` or `catch`.
+- `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
+  in loops, merges after branches), and the places reachable from them, so that moved values are not used again.
+
+Dynamic violations — dangling links, relocation of linked buffers, ownership cycles, conflicts with held views,
+fields moved out through links — are *not* avoided: the runtime checks have to catch them, identically in all
+configurations. Programs are deterministic and print their values (and a checksum `cs`).
+
+## Reducer
+
+`src/reduce.rs` minimizes a violating program line by line (the generator prints one statement per line): it deletes
+blocks and lines, replaces blocks by their bodies (or by one branch of an `if`/`else`), and replaces conditions by
+`true`/`false` and literals by `0`/`1`, keeping every change for which a violation with the same signature persists
+in the configurations that showed it. The result is saved as `findings/NNN_<kind>.oof` with a header comment
+describing the violation and the outcomes in all configurations (source locations in the header refer to the program
+without the header).

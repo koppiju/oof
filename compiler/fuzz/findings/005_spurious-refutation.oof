@@ -1,0 +1,19 @@
+// oof-fuzz finding: spurious-refutation
+// generated from seed 102548 (minimized)
+// violation:
+//   optimized/parent rejects (<program>:7:5: error: lifetime check L0001 always fails: destroying `a temporary` at the end of the scope, but `x18` still links into it) but full/parent runs without failing: exit Some(0) (0 lines of output)
+// outcomes of the minimized program:
+//   full/parent: exit Some(0) (0 lines of output)
+//   full/label: exit Some(0) (0 lines of output)
+//   optimized/parent: rejected: <program>:7:5: error: lifetime check L0001 always fails: destroying `a temporary` at the end of the scope, but `x18` still links into it
+//   optimized/label: rejected: <program>:7:5: error: lifetime check L0001 always fails: destroying `a temporary` at the end of the scope, but `x18` still links into it
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+class S0(i32 v, ?&S0 f1, [i32] f2, ?&S2 f3)
+class S2(i32 v, ?&mut S0 f1, ?&S0 f2, ?*S2 f3, ?*S2 f4)
+u8 main() {
+    [i32] x15 = new [i32]
+    []i32 x18 = &x15
+    discard x15
+    0
+}

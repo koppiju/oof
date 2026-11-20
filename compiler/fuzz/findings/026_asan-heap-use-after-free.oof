@@ -1,0 +1,24 @@
+// oof-fuzz finding: asan-heap-use-after-free
+// generated from seed 302789 (minimized)
+// violation:
+//   full/parent: AddressSanitizer: heap-use-after-free; WRITE of size 8; AddressSanitizer: heap-use-after-free oofrt.h:170 in oofrt_set_storage_parent
+// outcomes of the minimized program:
+//   full/parent: sanitizer: AddressSanitizer: heap-use-after-free; WRITE of size 8; AddressSanitizer: heap-use-after-free oofrt.h:170 in oofrt_set_storage_parent
+//   full/label: sanitizer: AddressSanitizer: heap-use-after-free; WRITE of size 8; AddressSanitizer: heap-use-after-free oofrt.h:196 in oofrt_set_storage_root
+//   optimized/parent: exit Some(0) (1 lines of output)
+//   optimized/label: exit Some(0) (1 lines of output)
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+class S0(i32 v, i32 f1, *S2 f2)
+class S1(i32 v, ?&S1 f1, ?&mut S1 f2, [*S0] f3, ?&i32 f4)
+class S2(i32 v, ?&mut S0 f1, ?*S0 f2, ?&i32 f3, ?&S0 f4)
+impl S1 {
+    u0 drop(Self self) { io::println("drop S1 %", self.v) }
+}
+u8 main() {
+    mut i32 cs = 0
+    mut *S1 x32 = new S1(1, none, none, new [*S0], none)
+    x32.f3.push(new S0(1, cs, new S2(1, none, some(new S0(1, 1, new S2(1, none, none, none, none))), none, none)))
+    discard x32.f3
+    0
+}

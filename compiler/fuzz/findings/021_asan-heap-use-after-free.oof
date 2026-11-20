@@ -1,0 +1,34 @@
+// oof-fuzz finding: asan-heap-use-after-free
+// generated from seed 301157 (minimized)
+// violation:
+//   full/parent: AddressSanitizer: heap-use-after-free; WRITE of size 8; AddressSanitizer: heap-use-after-free oofrt.h:164 in oofrt_set_parent
+// outcomes of the minimized program:
+//   full/parent: sanitizer: AddressSanitizer: heap-use-after-free; WRITE of size 8; AddressSanitizer: heap-use-after-free oofrt.h:164 in oofrt_set_parent
+//   full/label: sanitizer: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free oofrt.h:182 in oofrt_root_of
+//   optimized/parent: exit Some(0) (2 lines of output)
+//   optimized/label: exit Some(0) (2 lines of output)
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+errset Err { BAD, WORSE }
+class S0(i32 v, *S1 f1)
+class S1(i32 v, i32 f1)
+class S2(i32 v, i32 f1, i32 f2, i32 f3)
+impl S0 {
+    u0 drop(Self self) { io::println("drop S0 %", self.v) }
+}
+u0 f2(?*S0 p1) !Err {
+    if some(x14) = &p1 {
+        mut *S0 x22 = new S0(1, new S1(1, x14.v))
+        discard x22.f1
+    }
+}
+i32 f3() !Err {
+    f2(some(new S0(1, new S1(1, 1))))!
+    1
+}
+u8 main() {
+    mut i32 cs = 0
+    mut &i32 x44 = &cs
+    mut *S2 x45 = new S2(1, cs, ((0) % 1000 * (cs) % 1000) % 1000, ((*x44) % 1000 * ((f3() catch { *x44 })) % 1000) % 1000)
+    0
+}

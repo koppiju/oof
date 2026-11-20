@@ -1,0 +1,25 @@
+// oof-fuzz finding: spurious-refutation
+// generated from seed 10213 (minimized)
+// violation:
+//   optimized/parent rejects (<program>:13:130: error: lifetime check L0006 always fails: moving out of `x22.f1` while links may reach it through `x22`, but `x23` still links into it) but full/parent runs without failing: exit Some(0) (0 lines of output)
+// outcomes of the minimized program:
+//   full/parent: exit Some(0) (0 lines of output)
+//   full/label: exit Some(0) (0 lines of output)
+//   optimized/parent: rejected: <program>:13:130: error: lifetime check L0006 always fails: moving out of `x22.f1` while links may reach it through `x22`, but `x23` still links into it
+//   optimized/label: rejected: <program>:13:130: error: lifetime check L0006 always fails: moving out of `x22.f1` while links may reach it through `x22`, but `x23` still links into it
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+errset Err { BAD, WORSE }
+class S0(i32 v, S1 f1, i32 f2)
+class S1(i32 v, [i32] f1, ?*S1 f2, i32 f3, [&S0] f4)
+*S0 f6(&mut S1 p4, i32 p5) !Err {
+    mut *S0 x13 = new S0(1, S1(1, new [i32], none, p5, new [&S0]), 1)
+    x13
+}
+u8 main() {
+    mut i32 cs = 0
+    mut S0 x22 = S0(1, S1(1, new [i32], some(new S1(1, new [i32], none, cs, new [&S0])), cs, new [&S0]), 1)
+    &mut i32 x23 = &mut x22.f1.v
+    *S0 x24 = (f6(&mut x22.f1, x22.f1.f4.len as i32) catch { (f6(&mut x22.f1, x22.f1.f3) catch { (f6(&mut x22.f1, 1) catch { new S0(1, x22.f1, x22.v) }) }) })
+    0
+}
