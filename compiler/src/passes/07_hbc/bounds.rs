@@ -18,7 +18,9 @@
 //! that may invalidate them: an assignment to a local kills all facts mentioning it; a length fact is killed by
 //! writes to its sequence's base, by moves out of it and — for growable arrays and sequences reached through a
 //! dereference — by every call (other than printing) and every write through a dereference. Growable-array
-//! locals whose address is taken never get length facts. The join is set intersection, so a fact holds at a
+//! locals whose address is taken never get length facts. A local whose address is taken may also change through
+//! the link (`bump(&mut i)`, `*r = 50`): every fact mentioning such a local is killed by the same calls and writes
+//! through a dereference, and when other threads may run (lock acquisition and release). The join is set intersection, so a fact holds at a
 //! program point only if it holds on every path to it, including loop back edges.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -69,6 +71,7 @@ fn place_mentions(p: &Place, l: Local) -> bool {
 pub(crate) struct Bounds<'r> {
     pub rel: &'r TypeRel<'r>,
     pub body: &'r Body,
+    /// locals whose address is taken: they may change through links
     addressed: HashSet<Local>,
 }
 
@@ -118,8 +121,17 @@ impl<'r> Bounds<'r> {
             s.retain(|f| !matches!(f, Fact::LenOf(_, q) if q.global == g));
         }
         if p.has_deref() {
-            s.retain(|f| !matches!(f, Fact::LenOf(_, q) if self.volatile(q)));
+            self.kill_aliased(s);
         }
+    }
+
+    /// Kills the facts that a write through a link may invalidate: lengths of sequences reached through
+    /// dereferences (or shared), and every fact about a local whose address is taken.
+    fn kill_aliased(&self, s: &mut State) {
+        s.retain(|f| {
+            !matches!(f, Fact::LenOf(_, q) if self.volatile(q))
+                && !self.addressed.iter().any(|&l| mentions_local(f, l))
+        });
     }
 
     fn statement(&self, s: &mut State, st: &StatementKind) {
@@ -178,10 +190,8 @@ impl<'r> Bounds<'r> {
                 }
             }
             // other threads may change shared-mutable storage while the thread does not hold its lock
-            StatementKind::ReleaseLocks { .. } => s.retain(|f| !matches!(f, Fact::LenOf(_, q) if self.volatile(q))),
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => {
-                s.retain(|f| !matches!(f, Fact::LenOf(_, q) if self.volatile(q)))
-            }
+            StatementKind::ReleaseLocks { .. } => self.kill_aliased(s),
+            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => self.kill_aliased(s),
             StatementKind::Rt(_) | StatementKind::Nop => {}
         }
     }
@@ -193,7 +203,7 @@ impl<'r> Bounds<'r> {
                 Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
             );
             if !printing {
-                s.retain(|f| !matches!(f, Fact::LenOf(_, q) if self.volatile(q)));
+                self.kill_aliased(s);
                 for a in args {
                     if let Operand::Copy(p) | Operand::Move(p) = a {
                         self.write(s, p);

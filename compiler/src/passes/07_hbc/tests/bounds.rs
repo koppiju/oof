@@ -34,3 +34,19 @@ fn bounds_loop_over_other_sequence_stays() {
     let o = run("i32 f([]i32 a, []i32 b) { mut s := 0\n for i in 0..a.len { s += b[i] }\n s }\nu8 main() { 0 }");
     assert!(!o.reasons("f", RtKind::BoundsCheck).is_empty());
 }
+
+/// A local whose address is taken may change through the link: a call or a write through a dereference ends what
+/// is known about it.
+#[test]
+fn bounds_index_changed_through_a_link_stays() {
+    let through_call = "u0 bump(&mut usize p) { *p = 100 }\n\
+                        u8 main() { a := [1, 2, 3]\n mut i := 0usize\n if i < a.len { bump(&mut i)\n x := a[i] }\n 0 }";
+    assert_eq!(run(through_call).reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+    let through_write = "u8 main() { a := [1, 2, 3]\n mut j := 0usize\n r := &mut j\n \
+                         if j < a.len { *r = 50\n x := a[j] }\n 0 }";
+    assert_eq!(run(through_write).reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+    // without a write through the link the check is still proven
+    let no_write = "u8 main() { a := [1, 2, 3]\n mut j := 0usize\n r := &mut j\n if j < a.len { x := a[j] }\n 0 }";
+    assert!(run(no_write).all_proven("main", RtKind::BoundsCheck));
+}
+
