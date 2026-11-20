@@ -131,28 +131,6 @@ extern_block    = "extern" string_literal "{" { extern_member } "}" ;
 extern_member   = { attribute } [ "pub" ] type identifier "(" [ params ] ")" terminator ;
 ```
 
-## Types
-
-See [Types](../types/index.md).
-
-```text
-type            = path [ type_args ]                       // named type, incl. primitive types
-                | "Self"
-                | "[" type ";" const_expr "]"              // array
-                | "?" type                                 // optional
-                | "[" type "]"                             // growable array
-                | "[" "]" [ "mut" ] type                   // slice
-                | "*" type                                 // owner
-                | "&" [ "mut" ] type                       // link
-                | "#" [ "mut" ] type                       // raw pointer
-                | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
-                                                           // function pointer
-                | "smu" type ;                             // shared-mutable storage (Concurrency)
-type_args       = "[" type { "," type } [ "," ] "]" ;
-primitive_type  = "u0" | "bool" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
-                | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" ;
-```
-
 ## Statements and blocks
 
 See [Blocks and declarations](../expr/blocks.md) and [Statements](../expr/index.md#statements).
@@ -262,4 +240,26 @@ alternative     = "_"
                 | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // variant; path has at least one "::"
                 | "(" pattern ")" ;
 literal_pat     = [ "-" ] int_literal | char_literal | "true" | "false" ;
+```
+
+## Types
+
+See [Types](../types/index.md).
+
+```text
+type            = path [ type_args ]                       // named type, incl. primitive types
+                | "Self"
+                | "[" type ";" const_expr "]"              // array
+                | "?" type                                 // optional
+                | "[" type "]"                             // growable array
+                | "[" "]" [ "mut" ] type                   // slice
+                | "*" type                                 // owner
+                | "&" [ "mut" ] type                       // link
+                | "#" [ "mut" ] type                       // raw pointer
+                | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
+                                                           // function pointer
+                | "smu" type ;                             // shared-mutable storage (Concurrency)
+type_args       = "[" type { "," type } [ "," ] "]" ;
+primitive_type  = "u0" | "bool" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
+                | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" ;
 ```
