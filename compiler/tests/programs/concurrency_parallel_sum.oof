@@ -1,0 +1,27 @@
+//@ run
+//@ report: view of `data` while the context runs
+// Parallel sum (docs/book/src/concurrency.md, "Context blocks"): two contexts read the same growable array (shared
+// views on `data`) while the main thread sums a third part; the promises are joined before `data` goes away.
+use std.io
+
+i64 sum_range(&[i64] v, usize lo, usize hi) {
+    mut s := 0i64
+    for i in lo..hi { s += v[i] }
+    s
+}
+
+u8 main() {
+    mut data := new [i64]
+    for i in 0..30000 { data.push(i as i64) }
+    n := data.len
+    left := context { sum_range(&data, 0, n / 3) }
+    middle := context {
+        mut s := 0i64
+        for i in n / 3..2 * n / 3 { s += data[i] }
+        s
+    }
+    i64 right = sum_range(&data, 2 * n / 3, n)
+    i64 total = Promise::join(left) + Promise::join(middle) + right
+    io::println("sum %", total)
+    0
+}

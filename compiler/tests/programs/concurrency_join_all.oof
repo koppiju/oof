@@ -1,0 +1,39 @@
+//@ run
+// Spawning N contexts into a growable array of promises and joining them all: an array of linear elements may be
+// destroyed once it is empty. Its emptiness check `E` is proven statically here (`pop` returned `none` right before
+// the end of its scope), and so is that of the array that is cancelled element by element with `match`.
+use std.io
+
+i64 work(i64 k) {
+    mut s := 0i64
+    for i in 0..1000 { s += (i as i64) * k }
+    s
+}
+
+u8 main() {
+    mut ps := new [Promise[i64]]
+    for i in 1..9 {
+        k := i as i64
+        ps.push(context { work(k) })
+    }
+    io::println("spawned %", ps.len)
+    mut total := 0i64
+    while some(p) = ps.pop() {
+        total += Promise::join(p)
+    }
+    io::println("total %", total)
+
+    mut idle := new [context { 1i64 }, context { 2i64 }]
+    mut cancelled := 0
+    loop {
+        match idle.pop() {
+            some(p) => {
+                Promise::cancel(p)
+                cancelled += 1
+            }
+            none => break,
+        }
+    }
+    io::println("cancelled %", cancelled)
+    0
+}

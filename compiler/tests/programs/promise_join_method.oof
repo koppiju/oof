@@ -1,0 +1,7 @@
+//@ compile-fail: use `Promise::join(p)`
+// Methods never consume their receiver (D46): a promise is joined with `Promise::join(p)`, not `p.join()`.
+u8 main() {
+    p := context { 1 }
+    i32 r = p.join()
+    0
+}

@@ -1,0 +1,11 @@
+//@ compile-fail: deadlock: waiting for a context while holding a lock on shared-mutable storage
+// D45: joining a promise while holding a lock could wait for a context that waits for the lock.
+u8 main() {
+    smu i64 total = 0
+    p := context { lock total as mut t { t += 1 } }
+    lock total as mut t {
+        t += 10
+        Promise::join(p)
+    }
+    0
+}

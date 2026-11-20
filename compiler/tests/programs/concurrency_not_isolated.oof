@@ -1,0 +1,23 @@
+//@ panic: runtime check T
+// A list is moved into a context while a link from outside (`first`) still points into one of its nodes: the list
+// is not isolated, and the isolation check `T` panics when the context starts.
+use std.io
+
+class Node(i32 value, ?*Node next)
+
+u8 main() {
+    mut head := new Node(1, some(new Node(2, none)))
+    &Node first = &*head
+    p := context {
+        list := head
+        mut s := 0
+        mut ?&Node cur = some(&*list)
+        while some(n) = cur {
+            s += n.value
+            cur = n.next
+        }
+        s
+    }
+    io::println("% %", first.value, Promise::join(p))
+    0
+}

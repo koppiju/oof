@@ -1,0 +1,22 @@
+//@ panic: runtime check A
+// The enclosing code writes, through a link created before the context started, a variable the context reads: the
+// access check in `bump` finds the context's shared view on `acc` and panics.
+use std.io
+
+struct Acc(i32 total)
+
+u0 bump(&mut Acc a) { a.total += 1 }
+
+u8 main() {
+    mut acc := Acc(5)
+    &mut Acc l = &mut acc
+    p := context {
+        mut s := 0
+        for i in 0..1000 { s += acc.total }
+        s
+    }
+    bump(l)
+    i32 r = Promise::join(p)
+    io::println("%", r)
+    0
+}

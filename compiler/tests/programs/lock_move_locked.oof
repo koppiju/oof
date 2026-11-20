@@ -1,0 +1,16 @@
+//@ compile-fail: cannot move out of `x` while `x` is locked
+// Moving a locked local inside its own lock block (fuzzer finding 018): the lock binding links to the local until the
+// end of the block.
+use std.io
+
+struct N(i32 v)
+class S(i32 v, *N n)
+
+u8 main() {
+    x := S(1, new N(2))
+    lock x as v {
+        discard x
+        io::println("%", v.n.v)
+    }
+    0
+}

@@ -1,0 +1,9 @@
+//@ compile-fail: value of linear type `Promise[i32]` must be consumed
+// Only a growable array of linear elements destroyed on its own gets an emptiness check; destroying a struct that
+// holds one destroys a linear value implicitly.
+class Pool([Promise[i32]] ps)
+
+u8 main() {
+    pool := Pool(new [Promise[i32]])
+    0
+}

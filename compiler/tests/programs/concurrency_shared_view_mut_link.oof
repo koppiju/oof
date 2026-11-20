@@ -1,0 +1,26 @@
+//@ compile-fail: `l` cannot be read here: a running context uses it until its promise is joined
+// A shared view does not protect the targets of mutable links stored in the value: the enclosing code could read
+// `l.tail` and write the tail node through it while the context reads the list. A context that reads a value
+// storing mutable links therefore holds an exclusive view on it, and the enclosing code cannot even read it.
+class Node(
+    i32 value,
+    ?*Node next,
+)
+
+class List(
+    ?*Node head,
+    ?&mut Node tail,
+)
+
+i32 first(&List l) {
+    if some(h) = &l.head { h.value } else { 0 }
+}
+
+u8 main() {
+    mut l := List(some(new Node(1, none)), none)
+    if some(h) = &mut l.head { l.tail = some(&mut *h) }
+    p := context { first(&l) }
+    if some(t) = l.tail { t.value = 2 }
+    discard Promise::join(p)
+    0
+}

@@ -1,0 +1,7 @@
+//@ compile-fail: `ps` holds linear elements and is destroyed while it still holds an element
+// The emptiness check of `concurrency_unjoined_buffer.oof` fails whenever it is executed: a compile error.
+u8 main() {
+    mut ps := new [Promise[i32]]
+    ps.push(context { 1 })
+    0
+}

@@ -1,0 +1,10 @@
+//@ compile-fail: deadlock: acquiring a lock while holding a lock on shared-mutable storage
+// D45: a thread never waits while it holds a lock; two locks are taken together by one `lock` block instead.
+u8 main() {
+    smu i64 a = 1
+    smu i64 b = 2
+    lock a as mut x {
+        lock b as mut y { y += x }
+    }
+    0
+}

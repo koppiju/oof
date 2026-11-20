@@ -1,0 +1,20 @@
+//@ run
+// A context reads `config` (a shared view) while the enclosing code reads it too; copies (`factor`) are taken by
+// value, and the context's result is moved out at the join.
+use std.io
+
+struct Config(i32 base, i32 step)
+
+u8 main() {
+    config := Config(10, 3)
+    factor := 2
+    p := context {
+        mut acc := new [i32]
+        for i in 0..4 { acc.push((config.base + i * config.step) * factor) }
+        acc
+    }
+    i32 also = config.base + config.step
+    [i32] values = Promise::join(p)
+    io::println("% % % % %", values[0], values[1], values[2], values[3], also)
+    0
+}

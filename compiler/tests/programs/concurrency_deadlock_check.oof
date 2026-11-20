@@ -1,0 +1,16 @@
+//@ panic: runtime check D
+// D45 through a function pointer: the callee of `apply` is not known statically, so the wait inside `add_one` gets
+// a runtime check `D`, which panics instead of deadlocking.
+static smu i64 total = 0
+
+u0 add_one() { lock total as mut t { t += 1 } }
+
+u0 apply(fn u0 () f) { f() }
+
+u8 main() {
+    smu i64 other = 0
+    lock other as mut o {
+        apply(add_one)
+    }
+    0
+}

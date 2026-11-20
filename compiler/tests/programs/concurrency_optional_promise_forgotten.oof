@@ -1,0 +1,11 @@
+//@ compile-fail: value of linear type `Promise[i64]` must be consumed
+// An optional promise consumed on some paths only may still hold a promise at the end of its scope.
+?Promise[i64] start() { some(context { 42i64 }) }
+
+u8 main() {
+    o := start()
+    if false {
+        if some(p) = o { Promise::cancel(p) }
+    }
+    0
+}

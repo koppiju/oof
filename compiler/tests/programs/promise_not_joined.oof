@@ -1,0 +1,6 @@
+//@ compile-fail: value of linear type `Promise[i32]` must be consumed: call `Promise::join` or `Promise::cancel`
+// D46: promises are linear; forgetting to join one is a compile error.
+u8 main() {
+    p := context { 1 + 2 }
+    0
+}

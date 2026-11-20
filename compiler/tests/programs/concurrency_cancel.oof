@@ -1,0 +1,26 @@
+//@ run
+// Cooperative cancellation: the context checks `context::cancelled()` and stops; `Promise::cancel` waits for it and
+// discards its value. The shared-mutable flag tells the main thread that the context is running.
+use std.io
+
+static smu bool started = false
+
+u8 main() {
+    p := context {
+        mut i64 rounds = 0
+        lock started as mut s { s = true }
+        while !context::cancelled() {
+            rounds += 1
+        }
+        rounds
+    }
+    mut waiting := true
+    while waiting {
+        lock started as s { waiting = !s }
+    }
+    Promise::cancel(p)
+    io::println("cancelled")
+    q := context { context::cancelled() }
+    io::println("not cancelled: %", !Promise::join(q))
+    0
+}

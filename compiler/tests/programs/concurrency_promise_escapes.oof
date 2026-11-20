@@ -1,0 +1,14 @@
+//@ compile-fail: the promise `p` may outlive `inner`, which its context uses by link
+// Structured contexts: a context that uses `inner` by link must be joined while `inner` lives.
+struct Box(i32 v)
+
+u8 main() {
+    mut Promise[i32] p = context { 0 }
+    i32 first = Promise::join(p)
+    {
+        inner := Box(5)
+        p = context { inner.v }
+    }
+    i32 r = Promise::join(p)
+    0
+}

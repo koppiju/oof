@@ -1,0 +1,18 @@
+//@ compile-fail: the promise of a context that uses a copy of the link `l` must be stored in a local variable or joined right away
+// A context that copies a link to shared-mutable storage is structured: the link may point to a local variable
+// (here `c`), so the promise cannot leave the scope of the link.
+i64 spin(&smu i64 l) {
+    lock *l as mut v { v += 1 }
+    1
+}
+
+Promise[i64] start() {
+    smu i64 c = 0
+    &smu i64 l = &c
+    context { spin(l) }
+}
+
+u8 main() {
+    discard Promise::join(start())
+    0
+}

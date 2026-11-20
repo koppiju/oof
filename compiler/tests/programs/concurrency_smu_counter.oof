@@ -1,0 +1,27 @@
+//@ run
+// Shared-mutable counters incremented by several contexts in `lock` blocks: a local `smu` variable (the contexts
+// use it by link, `&smu i64`) and a `smu` global; the totals are deterministic.
+use std.io
+
+static smu i64 hits = 0
+
+u0 count(&smu i64 c, i64 n) {
+    for i in 0..n {
+        lock *c as mut v { v += 1 }
+        lock hits as mut h { h += 1 }
+    }
+}
+
+u8 main() {
+    smu i64 counter = 0
+    a := context { count(&counter, 1000) }
+    b := context { count(&counter, 1000) }
+    c := context { for i in 0..1000 { lock counter as mut v { v += 1 } } }
+    d := context { count(&counter, 1000) }
+    Promise::join(a)
+    Promise::join(b)
+    Promise::join(c)
+    Promise::join(d)
+    lock counter as v, hits as h { io::println("counter % hits %", v, h) }
+    0
+}
