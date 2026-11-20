@@ -9,7 +9,8 @@
 //! - `b` has not been reassigned (it still denotes the same container `C`), and it is not *addressed* (no link to `b`
 //!   itself exists through which it could be reassigned; checked by the rule, see `Ownership::classify`);
 //! - no value holding owners has been stored into a place outside a local's own storage (no install into any heap
-//!   object or through any link), and no function has been called (except the printing intrinsics and `len`).
+//!   object or through any link), and no function has been called (except the printing intrinsics and `len`),
+//!   explicitly or as the user destructor of a destroyed value.
 //!
 //! *Soundness.* When `x`'s object `X` was moved out of `p`, `C` held the owner of `X`, so by the forest invariant `C`
 //! is not in the subtree of `X`. Afterwards, edges of the ownership forest are only removed (moves out of heap objects,
@@ -21,6 +22,7 @@
 use std::collections::BTreeMap;
 
 use super::super::dataflow::{forward, same_on_all_edges};
+use super::super::summaries::runs_destructors;
 use super::super::types::{Crossing, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
@@ -109,6 +111,12 @@ impl OriginFlow<'_> {
                 }
             }
             StatementKind::StorageDead(l) => Self::forget_local(s, *l),
+            // a user destructor is an implicit call: it may install owners
+            StatementKind::Drop(_) | StatementKind::DestroyGroup { .. }
+                if runs_destructors(self.rel, self.body, st) =>
+            {
+                s.clear();
+            }
             StatementKind::Drop(p) => {
                 if let Some(l) = p.whole_local() {
                     Self::forget_local(s, l);

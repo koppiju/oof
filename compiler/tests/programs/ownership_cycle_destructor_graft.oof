@@ -1,0 +1,22 @@
+//@ panic: runtime check O
+// `x` is moved out of `b.next` and put back, but in between the destructor of `g` (an implicit call) moves `b`'s
+// object under `x`'s object: putting `x` back would make the two objects own each other.
+use std.io
+
+class Node(i32 v, ?*Node next)
+class Grafter(&mut Node into, &mut Node from)
+
+impl Grafter {
+    u0 drop(Self self) { self.into.next = self.from.next }
+}
+
+u8 main() {
+    mut h := new Node(0, some(new Node(1, some(new Node(2, none)))))
+    &mut Node b = &mut *h.next!!
+    &mut Node xl = &mut *b.next!!
+    mut x := b.next
+    { g := Grafter(xl, &mut *h) }
+    b.next = x
+    io::println("unreachable")
+    0
+}

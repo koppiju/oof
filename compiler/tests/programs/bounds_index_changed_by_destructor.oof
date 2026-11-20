@@ -1,0 +1,21 @@
+//@ panic: runtime check B
+// A destructor is an implicit call: destroying `b` writes 100 into `i` through the link stored in it, so what was
+// known about `i` before (`i < a.len`) no longer holds at the access.
+use std.io
+
+class Bumper(&mut usize p)
+
+impl Bumper {
+    u0 drop(Self self) { *self.p = 100 }
+}
+
+u8 main() {
+    a := [1, 2, 3]
+    mut i := 0usize
+    if i < a.len {
+        { b := Bumper(&mut i) }
+        x := a[i]
+        io::println("read %", x)
+    }
+    0
+}

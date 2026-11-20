@@ -75,6 +75,14 @@ pub(crate) fn destroyed_places(st: &StatementKind) -> Option<(&[Place], bool)> {
     }
 }
 
+/// Whether the statement may run user code: a destruction of a value whose type (or the type of an object it owns)
+/// has a user destructor. Such a destructor is an implicit call: it may write through the links stored in the
+/// destroyed value, to globals, and install owners, like an explicit call.
+pub(crate) fn runs_destructors(rel: &TypeRel, body: &Body, st: &StatementKind) -> bool {
+    let Some((places, _)) = destroyed_places(st) else { return false };
+    places.iter().any(|p| rel.place_ty(&body.locals, p).is_none_or(|t| !rel.destructors(t).is_empty()))
+}
+
 /// The functions a body may call: explicit calls (`None` for calls through function pointers) and the user
 /// destructors run by the destruction of values (destruction groups and drops).
 pub(crate) fn callees(rel: &TypeRel, body: &Body) -> Vec<Option<DefId>> {

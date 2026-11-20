@@ -50,3 +50,13 @@ fn bounds_index_changed_through_a_link_stays() {
     assert!(run(no_write).all_proven("main", RtKind::BoundsCheck));
 }
 
+
+/// User destructors are implicit calls: destroying a value whose destructor may write through a stored link ends
+/// what is known about the locals whose address is taken.
+#[test]
+fn bounds_index_changed_by_a_destructor_stays() {
+    let src = "class Bumper(&mut usize p)\nimpl Bumper { u0 drop(Self self) { *self.p = 100 } }\n\
+               u8 main() { a := [1, 2, 3]\n mut i := 0usize\n \
+               if i < a.len { { b := Bumper(&mut i) }\n x := a[i] }\n 0 }";
+    assert_eq!(run(src).reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
