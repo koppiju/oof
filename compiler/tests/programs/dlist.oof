@@ -1,0 +1,58 @@
+//@ run
+//@ report: stored link
+use std.io
+
+class Node(
+    i32 value,
+    ?*Node next,
+    ?&mut Node prev,
+)
+
+class List(
+    ?*Node head,
+    ?&mut Node tail,
+    usize len,
+)
+
+impl List {
+    List empty() { List(none, none, 0) }
+
+    u0 mut.push_back(i32 value) {
+        mut node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail {
+            t.next = some(node)
+        } else {
+            this.head = some(node)
+        }
+        this.tail = some(new_tail)
+        this.len += 1
+    }
+
+    i64 .sum() {
+        mut i64 s = 0
+        mut ?&Node cur = this.head
+        while some(n) = cur {
+            s += n.value
+            cur = n.next
+        }
+        s
+    }
+
+    i64 .sum_backwards() {
+        mut i64 s = 0
+        mut ?&Node cur = this.tail
+        while some(n) = cur {
+            s += n.value
+            cur = n.prev
+        }
+        s
+    }
+}
+
+u8 main() {
+    mut l := List::empty()
+    for i in 1..=10 { l.push_back(i) }
+    io::println("% % %", l.len, l.sum(), l.sum_backwards())
+    0
+}   // l is destroyed as a group: the prev links inside the list do not prevent it

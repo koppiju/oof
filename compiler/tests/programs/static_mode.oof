@@ -1,0 +1,46 @@
+//@ run
+// Static mode (docs/book/src/hbc/static-mode.md): `@static` code compiles because the analysis proves all of its
+// memory safety; bounds checks are allowed unless `@static(bounds)` is given.
+use std.io
+
+struct Counter(u64 total)
+
+@static
+impl Counter {
+    u0 mut.add([]u32 values) {
+        for v in values { this.total += *v as u64 }
+    }
+}
+
+// a dynamic index keeps a bounds check, which plain `@static` allows
+@static
+u32 at([]u32 values, usize i) { values[i] }
+
+// the instance `largest[u32]` is static like its generic function
+@static
+&T largest[T: Ord]([]T xs) {
+    mut &T best = &xs[0]
+    for x in xs {
+        if *x > *best { best = x }
+    }
+    best
+}
+
+// the lifted context block belongs to `sum_parallel` and is static as well
+@static
+u64 sum_parallel(u64 n) {
+    p := context {
+        mut s := 0u64
+        for i in 0..n { s += i }
+        s
+    }
+    Promise::join(p)
+}
+
+u8 main() {
+    values := [3u32, 9, 4]
+    mut c := Counter(0)
+    c.add(&values)
+    io::println("% % % %", c.total, at(&values, 1), *largest(&values), sum_parallel(10))
+    0
+}
