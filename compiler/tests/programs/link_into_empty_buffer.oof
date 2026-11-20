@@ -1,0 +1,18 @@
+//@ run
+// regression (fuzzer findings 005, 011, 014): a growable array has no element storage before its first `push`, so
+// links into it carry no count. Destroying or overwriting the array while they exist passes its check at run time;
+// the optimized analysis must not refute it ("always fails").
+use std.io
+u8 main() {
+    mut [i32] a = new [i32]
+    []i32 whole = &a
+    discard a
+    mut [i32] b = new [i32]
+    []mut i32 nothing = b[0..0]
+    b = new [i32]
+    mut [i32] c = new [i32]
+    mut []mut i32 all = &mut c
+    c = new [i32]
+    io::println("done")
+    0
+}

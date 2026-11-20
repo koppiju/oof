@@ -1,0 +1,19 @@
+//@ run
+use std.io
+struct Point(i32 x, i32 y)
+struct View(&Point p, i32 k)
+&Point pick(&Point a, &Point b, bool first) { if first { a } else { b } }
+u8 main() {
+    p := Point(1, 2)
+    q := Point(3, 4)
+    &Point r = pick(&p, &q, false)
+    v := View(r, 5)
+    w := v
+    io::println("% % %", r.x, v.p.y, w.p.x)
+    mut arr := [1, 2, 3, 4]
+    []mut i32 s = arr[1..=2]
+    s[0] = 20
+    for e in &mut arr { *e += 1 }
+    io::println("% % % %", arr[0], arr[1], arr[2], arr[3])
+    0
+}

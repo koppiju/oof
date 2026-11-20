@@ -1,0 +1,36 @@
+//@ run
+// An optional owner that is `none` when a mutable link to it (or to a struct containing it) is created can be filled
+// through the link, e.g. by a callee storing into a `&mut ?*T` parameter: drop elaboration must not treat it as
+// definitely `none` afterwards (benchmark findings 03/07: the stored node leaked).
+use std.io
+
+class Node(
+    i32 value,
+    ?*Node next,
+)
+
+impl Node {
+    u0 drop(Self self) { io::println("drop node %", self.value) }
+}
+
+class Holder(i32 id, ?*Node head)
+
+u0 push_front(&mut ?*Node head, i32 value) {
+    mut node := new Node(value, none)
+    *head = some(node)
+}
+
+u0 fill(&mut Holder h, i32 value) { push_front(&mut h.head, value) }
+
+u8 main() {
+    mut ?*Node a = none
+    push_front(&mut a, 1)
+
+    mut Holder h = Holder(7, none)
+    fill(&mut h, 2)
+
+    mut ?*Node b = none
+    if some(_) = b {} else { push_front(&mut b, 3) }
+    io::println("end of main")
+    0
+}

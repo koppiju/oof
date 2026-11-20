@@ -1,0 +1,12 @@
+//@ panic: runtime check L
+// A slice into a local array is stored into a heap object that outlives the array.
+struct Holder(?[]i32 items)
+
+u8 main() {
+    mut h := new Holder(none)
+    {
+        arr := [1, 2, 3, 4]
+        h.items = some(arr[1..3])
+    }   // destroys `arr` while `h.items` still links into it
+    0
+}

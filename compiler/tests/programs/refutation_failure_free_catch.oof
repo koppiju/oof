@@ -1,0 +1,21 @@
+//@ run
+// A check that would fail whenever it is executed, in the `catch` fallback of a call to a function that cannot fail
+// (declared fallible, but without a reachable failure): the fallback is never executed, so the check is not refuted
+// (fuzzer finding of 2026-11-13; book: hbc/report.md, "Refuted checks"). Its twin
+// `refutation_failing_catch_refuted.oof` calls a function that can fail.
+use std.io
+errset Err { BAD }
+class Inner(i32 v, [i32] items)
+class Outer(i32 v, Inner inner)
+
+i32 measure(&mut Inner p) !Err { p.v + 1 }
+
+u8 main() {
+    mut Outer x = Outer(1, Inner(2, new [i32]))
+    &mut i32 r = &mut x.inner.v
+    n := measure(&mut x.inner) catch { consume(x.inner) }
+    io::println("% %", n, *r)
+    0
+}
+
+i32 consume(Inner i) { i.v }

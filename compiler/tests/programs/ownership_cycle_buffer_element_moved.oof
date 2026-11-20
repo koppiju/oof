@@ -1,0 +1,14 @@
+//@ panic: runtime check O
+// Like `ownership_cycle_buffer_element.oof`, but the array is filled before its handle is moved into the object: moving
+// the handle must update the holder recorded by the element storage.
+class Elem(i32 v, ?*Outer child)
+class Outer([Elem] items)
+
+u8 main() {
+    mut items := new [Elem]
+    items.push(Elem(1, none))
+    mut o := new Outer(items)
+    &mut Elem r = &mut o.items[0]
+    r.child = some(o)                   // o would own itself through its element storage
+    0
+}

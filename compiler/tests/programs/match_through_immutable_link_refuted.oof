@@ -1,0 +1,7 @@
+//@ compile-fail: cannot move the value of the move type `*Node` out of this place: it is reached through the immutable link `&?*Node`
+// An optional place reached through an immutable link cannot be matched by transfer (D12); match the link instead.
+class Node(i32 value, ?*Node next)
+
+i32 f(&?*Node r) { if some(n) = *r { n.value } else { 0 } }
+
+u8 main() { 0 }

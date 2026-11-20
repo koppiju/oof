@@ -1,0 +1,16 @@
+//@ panic: runtime check O
+// Owners in enum payloads take part in the ownership forest: `a` owns `b` through a payload, so installing `a`
+// into `b` (through a link) would create a cycle.
+enum Kid { Node(*Tree), Empty }
+class Tree(i32 v, Kid kid)
+
+u0 put(&mut Tree t, *Tree k) { t.kid = Kid::Node(k) }
+
+u8 main() {
+    mut a := new Tree(1, Kid::Empty)
+    mut b := new Tree(2, Kid::Empty)
+    &mut Tree inner = &mut *b
+    put(&mut *a, b)                     // a owns b
+    put(inner, a)                       // b would own a
+    0
+}

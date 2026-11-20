@@ -1,0 +1,23 @@
+//@ hbc: full
+//@ panic: runtime check O
+// After `a` has been appended to `b`, the node `inner` lies in `b`'s tree; appending `b` behind it would make `b` own
+// itself. In the root label representation, the append of `a` must have relabelled `a`'s subtree for the check to see
+// this.
+class Node(i32 v, ?*Node next)
+
+u0 append(&mut Node n, *Node tail) {
+    if some(nx) = &mut n.next {
+        append(nx, tail)
+    } else {
+        n.next = some(tail)
+    }
+}
+
+u8 main() {
+    mut a := new Node(1, some(new Node(2, none)))
+    &mut Node inner = &mut *a
+    mut b := new Node(3, some(new Node(4, none)))
+    append(&mut *b, a)                  // b: 3 -> 4 -> 1 -> 2
+    append(inner, b)                    // 2.next = b: a cycle
+    0
+}

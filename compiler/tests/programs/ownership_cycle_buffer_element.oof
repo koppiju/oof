@@ -1,0 +1,12 @@
+//@ panic: runtime check O
+// An object is installed through a link into a struct stored inline in a growable array that the object itself holds.
+class Elem(i32 v, ?*Holder child)
+class Holder([Elem] items)
+
+u8 main() {
+    mut x := new Holder(new [Elem])
+    x.items.push(Elem(1, none))
+    &mut Elem r = &mut x.items[0]
+    r.child = some(x)                   // x would own itself through its element storage
+    0
+}

@@ -1,0 +1,10 @@
+//@ compile-fail: always fails: destroying the value moved out of `b`
+// regression (fuzzer finding 005): the element link proves that the array has storage, so discarding the array
+// definitely fails its check; the error names the variable, not the temporary the value is moved into
+u8 main() {
+    mut b := new [i32]
+    b.push(1)
+    &i32 r = &b[0]
+    discard b
+    0
+}

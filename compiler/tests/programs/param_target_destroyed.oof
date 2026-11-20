@@ -1,0 +1,17 @@
+//@ panic: runtime check L
+// The callee destroys the target of its link parameter `y` through its other parameter `x` (analysis notes §4.2):
+// the callee counts `y`, so overwriting `x.next` fails its lifetime check instead of leaving `y` dangling.
+use std.io
+
+class Node(i32 value, ?*Node next)
+
+u0 f(&mut Node x, &Node y) {
+    x.next = none
+    io::println("%", y.value)
+}
+
+u8 main() {
+    mut a := new Node(1, some(new Node(2, none)))
+    f(&mut *a, &*a.next!!)
+    0
+}

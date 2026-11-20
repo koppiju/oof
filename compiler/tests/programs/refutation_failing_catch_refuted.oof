@@ -1,0 +1,22 @@
+//@ compile-fail: always fails
+// Twin of `refutation_failure_free_catch.oof`: the called function can fail, so the `catch` fallback may run, and
+// the move out of `x.inner` while `r` links into it fails whenever it does.
+use std.io
+errset Err { BAD }
+class Inner(i32 v, [i32] items)
+class Outer(i32 v, Inner inner)
+
+i32 measure(&mut Inner p) !Err {
+    if p.v > 5 { return oof::BAD }
+    p.v + 1
+}
+
+u8 main() {
+    mut Outer x = Outer(1, Inner(2, new [i32]))
+    &mut i32 r = &mut x.inner.v
+    n := measure(&mut x.inner) catch { consume(x.inner) }
+    io::println("% %", n, *r)
+    0
+}
+
+i32 consume(Inner i) { i.v }

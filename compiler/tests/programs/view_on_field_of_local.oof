@@ -1,0 +1,17 @@
+//@ panic: runtime check A0001 in touch failed
+// regression (fuzzer finding 006): `touch` locks the value its link points to and then reads it through the link
+// instead of the view. The link points into a field of the local `o` in `main`, so `o` needs its header, although
+// `main` itself performs no runtime operation on it: the held view of the callee is registered there.
+use std.io
+class Inner(i32 v, [i32] items)
+class Outer(i32 id, Inner inner)
+u0 touch(&mut Inner p) {
+    lock *p as mut v {
+        io::println("%", p.v)
+    }
+}
+u8 main() {
+    mut o := Outer(1, Inner(2, new [i32]))
+    touch(&mut o.inner)
+    0
+}

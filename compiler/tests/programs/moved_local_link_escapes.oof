@@ -1,0 +1,21 @@
+//@ panic: runtime check L
+// A linked local moved out as a whole (here: returned) still ends its frame storage with its scope: the link stored
+// in a heap object would dangle, so the lifetime check `L` of the storage fails.
+use std.io
+
+struct Node(i32 v)
+class S(i32 a, *Node b)
+struct Holder(?&i32 r)
+
+S escape(&mut Holder h) {
+    s := S(1, new Node(2))
+    h.r = some(&s.a)
+    s
+}
+
+u8 main() {
+    mut h := new Holder(none)
+    t := escape(h)
+    if some(r) = h.r { io::println("dangling %", *r) }
+    0
+}

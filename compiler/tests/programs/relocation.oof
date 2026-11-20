@@ -1,0 +1,10 @@
+//@ hbc: full
+//@ panic: runtime check R
+// a push relocates the buffer while a link into it exists
+u8 main() {
+    mut b := new [i32]
+    b.push(1)
+    &i32 r = &b[0]
+    for i in 0..100 { b.push(i) }
+    0
+}

@@ -1,0 +1,19 @@
+//@ hbc: full
+//@ panic: runtime check O
+class Node(
+    i32 value,
+    ?*Node next,
+)
+
+u0 link(&mut Node from, *Node to) {
+    from.next = some(to)
+}
+
+u8 main() {
+    mut a := new Node(1, none)
+    &mut Node inner = &mut *a
+    mut b := new Node(2, none)
+    b.next = some(a)                // b owns a
+    link(inner, b)                  // a would own b: cycle
+    0
+}

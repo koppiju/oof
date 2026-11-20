@@ -1,0 +1,13 @@
+//@ hbc: full
+//@ panic: runtime check R0002
+// regression: a slice into a growable array is live while the array grows (the optimized analysis used to erase
+// the relocation check; it now refutes it, see slice_into_growing_buffer_refuted.oof)
+use std.io
+u8 main() {
+    mut text := new [u8]
+    for i in 0..4 { text.push(65u8) }
+    []u8 head = text[0..2]                  // slice link into the buffer's storage
+    for i in 0..100 { text.push(66u8) }       // must fail check R (relocation while linked)
+    io::println("%", head[0])                 // reads freed storage
+    0
+}
