@@ -4,13 +4,15 @@
 //! and inline fields), an enum, an error set, functions and methods; [`stmt`] and [`expr`] fill the bodies with
 //! statements and expressions of the required types, consulting [`scope::Scope`] for the places in scope and their
 //! static move state, so that the compiler's static rules (use after move, moves through immutable links, ...) are
-//! respected. Dynamic violations (dangling links, relocation while linked, ownership cycles, ...) are *not* avoided:
-//! they are what the runtime checks have to catch.
+//! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors.
+//! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
+//! *not* avoided: they are what the runtime checks have to catch.
 //!
 //! Every statement is printed on a line of its own and every block closes on a line of its own, which the
 //! line-based [`crate::reduce`] relies on.
 
 mod expr;
+mod indexing;
 mod items;
 mod scope;
 mod stmt;

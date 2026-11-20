@@ -29,6 +29,7 @@ enum Kind {
     Fail,
     Break,
     Discard,
+    IndexedRead,
 }
 
 impl Gen {
@@ -46,7 +47,7 @@ impl Gen {
         use Kind::*;
         let nest = self.cur.blocks < self.limits.block_depth;
         let in_loop = self.cur.loops > 0;
-        let table: [(Kind, usize); 21] = [
+        let table: [(Kind, usize); 22] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -68,6 +69,7 @@ impl Gen {
             (Fail, if self.cur.fallible { 3 } else { 0 }),
             (Break, if in_loop { 2 } else { 0 }),
             (Discard, 4),
+            (IndexedRead, if nest { 5 } else { 0 }),
         ];
         let mut weights: Vec<usize> = table.iter().map(|t| t.1).collect();
         while let Some(i) = self.rng.weighted(&weights) {
@@ -95,6 +97,7 @@ impl Gen {
                 Fail => self.fail(),
                 Break => self.break_stmt(),
                 Discard => self.discard(),
+                IndexedRead => self.indexed_read(),
             };
             if ok {
                 self.emitted += 1;
@@ -283,7 +286,7 @@ impl Gen {
     }
 
     /// A block that may or may not run: the moves in it count as possible moves afterwards.
-    fn conditional(&mut self, header: &str, body: impl FnOnce(&mut Gen)) {
+    pub(super) fn conditional(&mut self, header: &str, body: impl FnOnce(&mut Gen)) {
         let before = self.scope.snapshot();
         let after = self.block(header, "", body);
         self.scope.restore(&before);
