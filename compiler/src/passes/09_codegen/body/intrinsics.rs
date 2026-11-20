@@ -11,7 +11,7 @@ use crate::passes::codegen::{Cx, c_str};
 
 impl Cx<'_> {
     /// The C statement of an intrinsic call storing its result into `d` (`isite`: the site of the relocation check
-    /// of `push`, if it was not proven).
+    /// of `push` or `pop`, if it was not proven).
     pub(super) fn intrinsic(&mut self, f: &mut FnCx, i: Intrinsic, isite: Option<InstrId>, args: &[Operand], d: &PlaceC, origin: Origin) -> String {
         let dty = self.place_ty(d);
         let dest_zst = dty.map(|t| self.is_zst(t)).unwrap_or(true);
@@ -51,8 +51,16 @@ impl Cx<'_> {
                 let Some(p) = args.first().and_then(Operand::place) else { return String::new() };
                 let pc = self.place(f, p);
                 let Some((buf, elem)) = self.buffer_lvalue(f, pc) else { return "/* pop on a non-buffer */".into() };
+                // the relocation check: no link may point into the element storage (`isite` is `None` if proven)
+                let check = match isite {
+                    Some(id) => {
+                        let site = self.site(id, f.module, origin.span.lo);
+                        format!("oofrt_check_unlinked{}(oof_hdr(({buf}).data), &{site}); ", self.atomic_suffix(elem))
+                    }
+                    None => String::new(),
+                };
                 let Some(dty) = dty.filter(|_| !dest_zst) else {
-                    return format!("if (({buf}).len) ({buf}).len--;");
+                    return format!("if (({buf}).len) {{ {check}({buf}).len--; }}");
                 };
                 let none = self.none_expr(dty);
                 let val = if self.is_zst(elem) {
@@ -63,7 +71,7 @@ impl Cx<'_> {
                 };
                 let some = self.some_expr(dty, &val);
                 let dec = if self.is_zst(elem) { format!("({buf}).len--; ") } else { String::new() };
-                format!("if (({buf}).len == 0) {} = {none}; else {{ {dec}{} = {some}; }}", d.expr, d.expr)
+                format!("if (({buf}).len == 0) {} = {none}; else {{ {check}{dec}{} = {some}; }}", d.expr, d.expr)
             }
             Intrinsic::Replace => {
                 let (Some(l), Some(v)) = (args.first(), args.get(1)) else { return "/* malformed replace */".into() };

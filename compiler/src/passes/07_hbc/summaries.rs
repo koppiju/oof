@@ -111,8 +111,9 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
                 out.extend(&destruction_roots(rel, body, places, checked, &|_| false));
             }
         }
-        if let TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, .. }, args, .. } =
-            &bb.terminator.kind
+        if let TerminatorKind::Call {
+            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. }, args, ..
+        } = &bb.terminator.kind
         {
             out.extend(&buffer_roots(rel, body, args.first().and_then(Operand::place)));
         }

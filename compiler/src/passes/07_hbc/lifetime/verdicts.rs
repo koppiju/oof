@@ -22,8 +22,8 @@ use crate::utils::items::def_module;
 enum CheckSite<'b> {
     /// the lifetime check of a destruction group, or of one place (`CheckUnlinked`)
     Lifetime(&'b [Place]),
-    /// the relocation check of a growable array (`CheckBufferUnlinked`, or the check of `push`; `None`: the buffer
-    /// is not known)
+    /// the relocation check of a growable array (`CheckBufferUnlinked`, or the check of `push` or `pop`; `None`: the
+    /// buffer is not known)
     Relocation(Option<&'b Place>),
 }
 
@@ -44,8 +44,9 @@ fn check_sites(body: &Body) -> Vec<(InstrId, CheckSite<'_>)> {
                 _ => {}
             }
         }
-        if let TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, site: Some(id) }, args, .. } =
-            &bb.terminator.kind
+        if let TerminatorKind::Call {
+            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(id) }, args, ..
+        } = &bb.terminator.kind
         {
             out.push((*id, CheckSite::Relocation(args.first().and_then(Operand::place))));
         }

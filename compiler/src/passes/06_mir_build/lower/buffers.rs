@@ -19,6 +19,15 @@ impl Builder<'_, '_> {
         self.emit_push(dest, buf, v, Some(site));
     }
 
+    /// `dest = pop(buf)`. Removing an element de-initializes its storage, so `pop` has the relocation check of `push`
+    /// (book: `hbc/address-stability.md`): no link or slice may point into the element storage of a non-empty array.
+    pub(super) fn pop_from(&mut self, dest: &Place, buf: Place) {
+        let desc = format!("relocation check: `pop` from `{}` removes an element of its buffer", self.desc(&buf));
+        let site = self.site(RtKind::RelocationCheck, desc);
+        let callee = Callee::Intrinsic { kind: Intrinsic::Pop, site: Some(site) };
+        self.emit_call(dest, callee, vec![Operand::Copy(buf)]);
+    }
+
     /// `push(buf, v)` with the relocation check `site` (`None`: the buffer is known to be unlinked).
     fn emit_push(&mut self, dest: &Place, buf: Place, v: Operand, site: Option<InstrId>) {
         if let Some(vp) = v.place() {

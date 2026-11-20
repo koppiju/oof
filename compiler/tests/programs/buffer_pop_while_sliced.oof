@@ -1,0 +1,16 @@
+//@ panic: runtime check R
+// `pop` removes (and here destroys) the last element while the slice `s` still covers it: like growing the array,
+// removing elements is subject to the relocation check (book: hbc/address-stability.md).
+use std.io
+
+class Node(i32 v)
+
+u8 main() {
+    mut b := new [*Node]
+    b.push(new Node(1))
+    b.push(new Node(2))
+    []*Node s = b[..]
+    discard b.pop()
+    io::println("%", s[1].v)
+    0
+}

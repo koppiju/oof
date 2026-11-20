@@ -206,7 +206,7 @@ fn exposure(rel: &TypeRel, flow: &LinkFlow, summaries: &Summaries, links: &Local
                 Callee::Indirect(_)
                 | Callee::Spawn(_)
                 | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => TySet::all(),
-                Callee::Intrinsic { kind: Intrinsic::Push, .. } => {
+                Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => {
                     buffer_roots(rel, body, args.first().and_then(Operand::place))
                 }
                 Callee::Intrinsic { .. } => TySet::default(),

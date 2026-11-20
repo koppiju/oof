@@ -82,7 +82,7 @@ impl Builder<'_, '_> {
             }
             Intrinsic::Pop => {
                 let buf = self.link_target_place(args[0]);
-                self.emit_call(dest, callee(None), vec![Operand::Copy(buf)]);
+                self.pop_from(dest, buf);
             }
             Intrinsic::Replace | Intrinsic::Swap => {
                 // the links are read (like the arguments of `print`), not moved into the intrinsic: their
