@@ -1,0 +1,258 @@
+//! Items: class and enum declarations, function and method signatures, bodies, and the assembled program.
+
+use super::FnCtx;
+use super::Gen;
+use super::types::{EnumDef, FnSig, Receiver, StructDef, Ty, enum_name, struct_name};
+
+impl Gen {
+    /// The whole program as source text.
+    pub(super) fn program(mut self) -> String {
+        self.declare_structs();
+        if self.rng.chance(50) {
+            let owned = self.rng.below(self.structs.len());
+            let has_drop = self.rng.chance(30);
+            self.enums.push(EnumDef { owned, has_drop });
+        }
+        self.declare_fns();
+
+        let mut bodies = Vec::new();
+        for f in 0..self.fns.len() {
+            let indent = if self.fns[f].receiver.is_some() { 1 } else { 0 };
+            bodies.push(self.body(f, indent));
+        }
+        let main = self.main_body();
+
+        let mut out = vec!["use std.io".to_string(), "errset Err { BAD, WORSE }".to_string()];
+        for (i, s) in self.structs.iter().enumerate() {
+            let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
+            out.push(format!("class {}({})", struct_name(i), fields.join(", ")));
+        }
+        for (i, e) in self.enums.iter().enumerate() {
+            out.push(format!("enum {} {{ A(i32), B(*{}), C }}", enum_name(i), struct_name(e.owned)));
+        }
+        for (i, s) in self.structs.iter().enumerate() {
+            let methods: Vec<usize> =
+                (0..self.fns.len()).filter(|&f| self.fns[f].receiver.is_some_and(|r| r.of_struct == i)).collect();
+            if !s.has_drop && methods.is_empty() {
+                continue;
+            }
+            let name = struct_name(i);
+            out.push(format!("impl {name} {{"));
+            if s.has_drop {
+                out.push(format!("    u0 drop(Self self) {{ io::println(\"drop {name} %\", self.v) }}"));
+            }
+            for f in methods {
+                out.append(&mut bodies[f]);
+            }
+            out.push("}".to_string());
+        }
+        for (i, e) in self.enums.iter().enumerate() {
+            if e.has_drop {
+                let name = enum_name(i);
+                out.push(format!("impl {name} {{ u0 drop(Self self) {{ io::println(\"drop {name}\") }} }}"));
+            }
+        }
+        for (f, body) in bodies.iter_mut().enumerate() {
+            if self.fns[f].receiver.is_none() {
+                out.append(body);
+            }
+        }
+        out.extend(main);
+        out.push(String::new());
+        out.join("\n")
+    }
+
+    /// Two or three structs. Field 0 is `i32 v`; owner and inline fields only refer to later structs (so every
+    /// struct can be constructed), optional owners and links refer to any struct (cycles of links and of optional
+    /// owners are possible).
+    fn declare_structs(&mut self) {
+        let n = self.rng.range(2, 3);
+        for i in 0..n {
+            let mut fields = vec![("v".to_string(), Ty::Int)];
+            let count = self.rng.range(1, 4);
+            for k in 1..=count {
+                let any = Ty::Struct(self.rng.below(n));
+                let later = (i + 1 < n).then(|| Ty::Struct(self.rng.range(i + 1, n - 1)));
+                let m = self.rng.chance(50);
+                let mut choices = vec![
+                    (Ty::Int, 12),
+                    (Ty::opt(Ty::owner(any.clone())), 20),
+                    (Ty::opt(Ty::link(m, any.clone())), 20),
+                    (Ty::buf(Ty::Int), 8),
+                    (Ty::buf(Ty::owner(any.clone())), 8),
+                    (Ty::buf(Ty::link(false, any.clone())), 5),
+                    (Ty::opt(Ty::link(m, Ty::Int)), 6),
+                ];
+                if let Some(later) = later {
+                    choices.push((Ty::owner(later.clone()), 10));
+                    choices.push((later, 6));
+                }
+                let weights: Vec<usize> = choices.iter().map(|c| c.1).collect();
+                let i = self.rng.weighted(&weights).expect("non-empty");
+                fields.push((format!("f{k}"), choices[i].0.clone()));
+            }
+            let has_drop = self.rng.chance(40);
+            self.structs.push(StructDef { fields, has_drop });
+        }
+    }
+
+    fn declare_fns(&mut self) {
+        let n = self.rng.range(1, 5);
+        for _ in 0..n {
+            let receiver = self
+                .rng
+                .chance(25)
+                .then(|| Receiver { of_struct: self.rng.below(self.structs.len()), mutable: self.rng.chance(60) });
+            let params = (0..self.rng.range(0, 3)).map(|_| self.param()).collect();
+            let ret = self.ret_type();
+            let fallible = self.rng.chance(25);
+            let name = if receiver.is_some() { self.fresh("m") } else { self.fresh("f") };
+            self.fns.push(FnSig { name, params, ret, fallible, receiver });
+        }
+    }
+
+    fn some_struct(&mut self) -> Ty {
+        Ty::Struct(self.rng.below(self.structs.len()))
+    }
+
+    fn param(&mut self) -> (String, Ty, bool) {
+        let s = self.some_struct();
+        let m = self.rng.chance(50);
+        let elem = self.rng.pick(&[Ty::Int, Ty::owner(s.clone()), Ty::link(false, s.clone())]).clone();
+        let choices = [
+            (Ty::Int, 12),
+            (Ty::link(m, s.clone()), 30),
+            (Ty::owner(s.clone()), 15),
+            (Ty::opt(Ty::owner(s.clone())), 7),
+            (Ty::link(true, Ty::opt(Ty::owner(s.clone()))), 8),
+            (Ty::link(m, Ty::buf(elem)), 10),
+            (Ty::opt(Ty::link(m, s.clone())), 8),
+            (Ty::link(m, Ty::Int), 6),
+            (s, 4),
+        ];
+        let weights: Vec<usize> = choices.iter().map(|c| c.1).collect();
+        let ty = choices[self.rng.weighted(&weights).expect("non-empty")].0.clone();
+        let mutable = !ty.is_copy() && self.rng.chance(50);
+        (self.fresh("p"), ty, mutable)
+    }
+
+    fn ret_type(&mut self) -> Option<Ty> {
+        let s = self.some_struct();
+        let m = self.rng.chance(50);
+        let choices = [
+            (None, 25),
+            (Some(Ty::Int), 25),
+            (Some(Ty::link(m, s.clone())), 15),
+            (Some(Ty::opt(Ty::link(m, s.clone()))), 5),
+            (Some(Ty::owner(s.clone())), 12),
+            (Some(Ty::opt(Ty::owner(s.clone()))), 8),
+            (Some(s), 3),
+            (Some(Ty::link(m, Ty::Int)), 4),
+        ];
+        let weights: Vec<usize> = choices.iter().map(|c| c.1).collect();
+        choices[self.rng.weighted(&weights).expect("non-empty")].0.clone()
+    }
+
+    /// The lines of the definition of `fns[f]`, indented by `indent` levels.
+    fn body(&mut self, f: usize, indent: usize) -> Vec<String> {
+        let sig = self.fns[f].clone();
+        self.begin_fn(FnCtx { callable: f, ret: sig.ret.clone(), fallible: sig.fallible, ..FnCtx::default() }, indent);
+        if let Some(r) = sig.receiver {
+            self.scope.declare("this".to_string(), Ty::link(r.mutable, Ty::Struct(r.of_struct)), false);
+        }
+        for (name, ty, mutable) in &sig.params {
+            self.scope.declare(name.clone(), ty.clone(), *mutable);
+        }
+        let params = self.scope.vars.len();
+        let n = self.rng.range(2, 6);
+        self.stmts(n);
+        if let Some(ret) = &sig.ret {
+            let value = self.return_value(ret, params);
+            // a line starting with `(` would continue the previous line as a call
+            if value.starts_with('(') {
+                self.line(format!("return {value}"));
+            } else {
+                self.line(value);
+            }
+        }
+        self.end_fn(&sig.header())
+    }
+
+    /// The value returned at the end of a function body. Returned links usually point into the parameters: a link
+    /// into a local of the function always dangles, which ends most runs right there.
+    fn return_value(&mut self, ret: &Ty, params: usize) -> String {
+        let returns_link = matches!(ret, Ty::Link(..)) || matches!(ret, Ty::Opt(t) if matches!(**t, Ty::Link(..)));
+        if returns_link && self.rng.chance(85) {
+            let locals = self.scope.vars.split_off(params);
+            let value = self.expr(ret, 0);
+            self.scope.vars.extend(locals);
+            if let Some(v) = value {
+                return v;
+            }
+        }
+        self.ensure_expr(ret)
+    }
+
+    fn main_body(&mut self) -> Vec<String> {
+        let callable = self.fns.len();
+        self.begin_fn(FnCtx { callable, is_main: true, ..FnCtx::default() }, 0);
+        self.line("mut i32 cs = 0");
+        self.scope.declare("cs".to_string(), Ty::Int, true);
+        let n = self.limits.statements.saturating_sub(self.emitted).max(6);
+        self.limits.statements = self.emitted + n;
+        self.stmts(n);
+        self.line("io::println(\"cs %\", cs)");
+        self.line("0");
+        self.end_fn("u8 main()")
+    }
+
+    fn begin_fn(&mut self, ctx: FnCtx, indent: usize) {
+        self.cur = ctx;
+        self.scope = Default::default();
+        self.scope.push_scope();
+        self.out.clear();
+        self.indent = indent + 1;
+    }
+
+    fn end_fn(&mut self, header: &str) -> Vec<String> {
+        let pad = "    ".repeat(self.indent - 1);
+        let mut lines = vec![format!("{pad}{header} {{")];
+        lines.append(&mut self.out);
+        lines.push(format!("{pad}}}"));
+        lines
+    }
+
+    /// An expression of type `ty` that always succeeds: if the scope has nothing suitable, a fresh local is
+    /// declared to link to (whose frame may then end while the link lives on — a dynamic violation).
+    fn ensure_expr(&mut self, ty: &Ty) -> String {
+        if let Some(v) = self.expr(ty, 0) {
+            return v;
+        }
+        match ty {
+            Ty::Opt(_) => "none".to_string(),
+            Ty::Link(m, target) => {
+                let name = self.fresh("x");
+                let value = self.ensure_expr(target);
+                self.line(format!("mut {target} {name} = {value}"));
+                self.scope.declare(name.clone(), (**target).clone(), true);
+                format!("{}{name}", if *m { "&mut " } else { "&" })
+            }
+            Ty::Int => "0".to_string(),
+            _ => self.construct_any(ty),
+        }
+    }
+
+    fn construct_any(&mut self, ty: &Ty) -> String {
+        match ty {
+            Ty::Owner(t) => format!("new {}", self.construct_any(t)),
+            Ty::Buf(t) => format!("new [{t}]"),
+            Ty::Struct(s) => {
+                let fields: Vec<Ty> = self.structs[*s].fields.iter().map(|f| f.1.clone()).collect();
+                let args: Vec<String> = fields.iter().map(|t| self.ensure_expr(t)).collect();
+                format!("{}({})", struct_name(*s), args.join(", "))
+            }
+            Ty::Enum(e) => format!("{}::C", enum_name(*e)),
+            _ => self.ensure_expr(ty),
+        }
+    }
+}

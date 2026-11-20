@@ -1,0 +1,181 @@
+//! Generator of random, type-correct oof programs that stress hybrid borrow checking.
+//!
+//! Programs are built by construction from a small typed grammar: [`items`] declares structs (owner, link, buffer
+//! and inline fields), an enum, an error set, functions and methods; [`stmt`] and [`expr`] fill the bodies with
+//! statements and expressions of the required types, consulting [`scope::Scope`] for the places in scope and their
+//! static move state, so that the compiler's static rules (use after move, moves through immutable links, ...) are
+//! respected. Dynamic violations (dangling links, relocation while linked, ownership cycles, ...) are *not* avoided:
+//! they are what the runtime checks have to catch.
+//!
+//! Every statement is printed on a line of its own and every block closes on a line of its own, which the
+//! line-based [`crate::reduce`] relies on.
+
+mod expr;
+mod items;
+mod scope;
+mod stmt;
+pub mod types;
+
+use crate::rng::Rng;
+use scope::Scope;
+use types::{EnumDef, FnSig, StructDef, Ty};
+
+/// Size knobs of the generated programs.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// maximum number of statements per program (approximate)
+    pub statements: usize,
+    /// maximum nesting depth of blocks
+    pub block_depth: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits { statements: 36, block_depth: 3 }
+    }
+}
+
+/// Generates the program for `seed`.
+pub fn generate(seed: u64, limits: Limits) -> String {
+    Gen::new(seed, limits).program()
+}
+
+/// The function whose body is being generated.
+#[derive(Debug, Clone, Default)]
+struct FnCtx {
+    /// functions `fns[..callable]` may be called (no recursion)
+    callable: usize,
+    ret: Option<Ty>,
+    fallible: bool,
+    is_main: bool,
+    /// nesting of loops in this function (for `break`/`continue`)
+    loops: usize,
+    /// nesting of blocks in this function
+    blocks: usize,
+}
+
+struct Gen {
+    rng: Rng,
+    limits: Limits,
+    structs: Vec<StructDef>,
+    enums: Vec<EnumDef>,
+    fns: Vec<FnSig>,
+    scope: Scope,
+    cur: FnCtx,
+    /// lines of the body being generated
+    out: Vec<String>,
+    indent: usize,
+    /// counter for fresh names and print tags
+    fresh: usize,
+    /// statements emitted so far
+    emitted: usize,
+}
+
+impl Gen {
+    fn new(seed: u64, limits: Limits) -> Gen {
+        Gen {
+            rng: Rng::new(seed),
+            limits,
+            structs: Vec::new(),
+            enums: Vec::new(),
+            fns: Vec::new(),
+            scope: Scope::default(),
+            cur: FnCtx::default(),
+            out: Vec::new(),
+            indent: 0,
+            fresh: 0,
+            emitted: 0,
+        }
+    }
+
+    fn fresh(&mut self, prefix: &str) -> String {
+        self.fresh += 1;
+        format!("{prefix}{}", self.fresh)
+    }
+
+    fn line(&mut self, text: impl AsRef<str>) {
+        self.out.push(format!("{}{}", "    ".repeat(self.indent), text.as_ref()));
+    }
+
+    /// Enters a nested block (one level deeper, new scope) without emitting anything.
+    fn enter(&mut self) {
+        self.indent += 1;
+        self.cur.blocks += 1;
+        self.scope.push_scope();
+    }
+
+    /// Leaves the block entered last; returns the move state at its end (before its scope is popped).
+    fn leave(&mut self) -> scope::MoveSnapshot {
+        let end = self.scope.snapshot();
+        self.scope.pop_scope();
+        self.cur.blocks -= 1;
+        self.indent -= 1;
+        end
+    }
+
+    /// Emits `header {`, runs `body` in a nested block, and closes it with `}footer`. Returns the move state at the
+    /// end of the block.
+    fn block(&mut self, header: &str, footer: &str, body: impl FnOnce(&mut Gen)) -> scope::MoveSnapshot {
+        self.line(if header.is_empty() { "{".to_string() } else { format!("{header} {{") });
+        self.enter();
+        body(self);
+        let end = self.leave();
+        self.line(format!("}}{footer}"));
+        end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mini_oof::datastructures::instrumentation::HbcMode;
+    use mini_oof::driver::{Options, compile};
+
+    #[test]
+    fn generation_is_deterministic() {
+        assert_eq!(generate(7, Limits::default()), generate(7, Limits::default()));
+        assert_ne!(generate(7, Limits::default()), generate(8, Limits::default()));
+    }
+
+    #[test]
+    fn blocks_are_balanced_line_by_line() {
+        for seed in 0..50 {
+            let program = generate(seed, Limits::default());
+            let mut depth = 0i32;
+            for line in program.lines() {
+                if line.trim_start().starts_with('}') {
+                    depth -= 1;
+                }
+                if line.trim_end().ends_with('{') {
+                    depth += 1;
+                }
+                assert!(depth >= 0, "seed {seed}: unbalanced at `{line}`");
+            }
+            assert_eq!(depth, 0, "seed {seed}");
+        }
+    }
+
+    /// The generator aims at type-correct programs: nearly all must pass the front end and the analysis.
+    #[test]
+    fn programs_type_check() {
+        let dir = std::env::temp_dir().join(format!("oof-fuzz-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("program.oof");
+        let total = 40;
+        let mut rejected = Vec::new();
+        for seed in 0..total {
+            std::fs::write(&file, generate(seed, Limits::default())).unwrap();
+            // full instrumentation: the optimized analysis may legitimately refute a check
+            if let Err(errs) = compile(&file, None, Options { hbc: HbcMode::Full, ..Options::default() }) {
+                rejected.push(format!("seed {seed}: {}", errs[0]));
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            rejected.len() * 10 <= total as usize,
+            "{} of {total} rejected:\n{}",
+            rejected.len(),
+            rejected.join("\n")
+        );
+    }
+}
