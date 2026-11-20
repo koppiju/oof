@@ -1,0 +1,18 @@
+//@ panic: runtime check O
+// `x` is freshly allocated, but `graft` (given a mutable link into it) moves the child of `s` under it; `w` still
+// links to that child, so installing `x` there would make the two objects own each other.
+use std.io
+
+class Node(i32 v, ?*Node next)
+
+u0 graft(&mut Node r, &mut Node src) { r.next = src.next }
+
+u8 main() {
+    mut s := new Node(1, some(new Node(2, none)))
+    &mut Node w = &mut *s.next!!
+    mut x := new Node(3, none)
+    graft(&mut *x, &mut *s)
+    w.next = some(x)
+    io::println("unreachable")
+    0
+}

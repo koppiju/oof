@@ -46,7 +46,7 @@ use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use origins::{OriginFlow, Origins, container_base};
 
 /// Fresh locals with the holders of links into their subtrees.
@@ -265,6 +265,11 @@ impl<'r> Ownership<'r> {
         let mut derived = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let Some(f) = self.held_by(s, a) else { continue };
+            // the callee may install owners not known to be fresh into the subtree through a mutable link
+            if self.may_install_through(a) {
+                Self::kill(s, Some(f));
+                continue;
+            }
             let retained = match callee {
                 Callee::Fn(def) => self.summaries.retains(*def, i) != Some(false),
                 Callee::Intrinsic { kind, .. } => !matches!(
@@ -303,6 +308,23 @@ impl<'r> Ownership<'r> {
                     _ => Self::kill(s, Some(f)),
                 }
             }
+        }
+    }
+
+    /// Whether a callee receiving the operand (a holder of a link into a fresh subtree) may store owners into
+    /// that subtree: the link is mutable and its target may contain owners.
+    fn may_install_through(&self, op: &Operand) -> bool {
+        let (Operand::Copy(p) | Operand::Move(p)) = op else { return false };
+        let Some(mut t) = self.ty(p) else { return true };
+        if let TyKind::Optional(inner) = self.rel.kind(t) {
+            t = *inner;
+        }
+        match self.rel.kind(t) {
+            TyKind::Link { mutable: true, target: x } | TyKind::Slice { mutable: true, elem: x } => {
+                self.rel.has_owners(*x)
+            }
+            TyKind::Link { mutable: false, .. } | TyKind::Slice { mutable: false, .. } => false,
+            _ => true,
         }
     }
 

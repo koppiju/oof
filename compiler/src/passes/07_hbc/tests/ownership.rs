@@ -126,3 +126,22 @@ fn ownership_of_owners_in_enum_payloads() {
     let o = run(&format!("{src}u0 put(&mut Tree t, *Leaf l) {{ t.leaves = Leaves::One(l) }}\nu8 main() {{ 0 }}"));
     assert!(o.all_proven("put", RtKind::OwnershipCheck), "leaves cannot own a tree");
 }
+
+/// A callee receiving a mutable link into a fresh subtree may install owners that are not fresh into it (here the
+/// child of `s`, to which `w` links): the object is not fresh any more.
+#[test]
+fn ownership_fresh_subtree_changed_by_callee() {
+    let o = run(&format!(
+        "{NODE}u0 graft(&mut Node r, &mut Node src) {{ r.next = src.next }}\n\
+         u8 main() {{ mut s := new Node(1, some(new Node(2, none)))\n &mut Node w = &mut *s.next!!\n \
+         mut x := new Node(3, none)\n graft(&mut *x, &mut *s)\n w.next = some(x)\n 0 }}"
+    ));
+    assert!(!o.reasons("main", RtKind::OwnershipCheck).is_empty());
+    // a callee that only reads through the link keeps the object fresh
+    let o = run(&format!(
+        "{NODE}i32 peek(&Node r) {{ r.v }}\n\
+         u8 main() {{ mut s := new Node(1, some(new Node(2, none)))\n &mut Node w = &mut *s.next!!\n \
+         mut x := new Node(3, none)\n discard peek(&*x)\n w.next = some(x)\n 0 }}"
+    ));
+    assert!(o.all_proven("main", RtKind::OwnershipCheck));
+}
