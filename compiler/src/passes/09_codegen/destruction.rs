@@ -249,37 +249,44 @@ impl<'a> Cx<'a> {
             },
             _ => None,
         };
-        let release_link = "    oofrt_release(*p);\n";
-        let release_slice = "    oofrt_release(oof_mklink((void *)p->ptr, p->root));\n";
+        let sfx = self.atomic_suffix(self.link_target(ty));
+        let release_link = format!("    oofrt_release{sfx}(*p);\n");
+        let release_slice = format!("    oofrt_release{sfx}(oof_mklink((void *)p->ptr, p->root));\n");
         if let Some(target) = owner_target {
             let tcty = self.cty_ref(target);
             let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {{");
             let part = Part { ty: target, ptr: "o", root: "oofrt_header_of(o)", indent: "        " };
             self.phase_part(&mut b, phase, part);
             match phase {
-                Phase::Check => b.push_str("        oofrt_check_unlinked(oofrt_header_of(o), site);\n"),
+                Phase::Check => {
+                    let sfx = self.atomic_suffix(target);
+                    let _ = writeln!(b, "        oofrt_check_unlinked{sfx}(oofrt_header_of(o), site);");
+                }
                 Phase::Free => b.push_str("        oofrt_free(o);\n        *p = NULL;\n"),
                 _ => {}
             }
             b.push_str("    }\n");
         } else {
             match kind {
-                TyKind::Link { .. } if phase == Phase::Release => b.push_str(release_link),
-                TyKind::Slice { .. } if phase == Phase::Release => b.push_str(release_slice),
+                TyKind::Link { .. } if phase == Phase::Release => b.push_str(&release_link),
+                TyKind::Slice { .. } if phase == Phase::Release => b.push_str(&release_slice),
                 TyKind::Optional(inner) if phase == Phase::Release && self.opt_repr(inner) == OptRepr::Fat => {
                     match self.kind(inner) {
-                        TyKind::Link { .. } => b.push_str(release_link),
-                        _ => b.push_str(release_slice),
+                        TyKind::Link { .. } => b.push_str(&release_link),
+                        _ => b.push_str(&release_slice),
                     }
                 }
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if phase == Phase::Hooks => {
                     self.destructor_call(&mut b, def);
                     self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
                 }
-                TyKind::Buffer(_) => {
+                TyKind::Buffer(elem) => {
                     self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
                     match phase {
-                        Phase::Check => b.push_str("    oofrt_check_unlinked(oof_hdr(p->data), site);\n"),
+                        Phase::Check => {
+                            let sfx = self.atomic_suffix(elem);
+                            let _ = writeln!(b, "    oofrt_check_unlinked{sfx}(oof_hdr(p->data), site);");
+                        }
                         Phase::Free => b.push_str("    oofrt_buffer_free(p);\n"),
                         _ => {}
                     }

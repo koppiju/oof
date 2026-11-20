@@ -24,6 +24,7 @@
 //! | `&T` | `oofrt_link { ptr, root }` |
 //! | `[]T` | `struct oof_slice_<elem> { T* ptr; oofrt_header* root; uint64_t len; }` |
 //! | `[T]` | `oofrt_buffer` |
+//! | `Promise[T]` | `oofrt_task *` (the context's thread; its value is stored in the context's environment) |
 //! | `smu T` (target of `&smu T`, `*smu T`) | like `T` (the lock is in the header of the root) |
 //! | `#T` | `T*` |
 //! | function types | `typedef R (*oof_T_<ty>)(..)` |
@@ -45,12 +46,14 @@
 //! - `destruction.rs`: destroy glue and the glue of the destruction-group phases,
 //! - `ownership.rs`: ownership glue (`o`, `O`) for both representations of the ownership forest,
 //! - `link_glue.rs`: retain glue for copies of values whose links depend on the variant held (enum payloads),
+//! - `concurrency.rs`: atomic bookkeeping (shared types), context environments, isolation glue,
 //! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
 //! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
 //! - `c_compiler.rs`: compiling the C code and the runtime into an executable.
 
 mod body;
 mod c_compiler;
+mod concurrency;
 mod destruction;
 mod glue;
 mod link_glue;
@@ -115,6 +118,13 @@ pub(crate) struct Cx<'a> {
     /// retain glue (`link_glue.rs`)
     retain_names: HashMap<TyId, String>,
     retain_queue: Vec<TyId>,
+    /// isolation glue (`concurrency.rs`)
+    iso_names: HashMap<TyId, String>,
+    iso_queue: Vec<TyId>,
+    /// the lifted functions whose context environment has been emitted (`concurrency.rs`)
+    ctx_done: HashSet<DefId>,
+    /// the types whose roots need atomic bookkeeping (`concurrency.rs`)
+    shared: HashSet<TyId>,
 
     /// global variables
     globals: String,
@@ -162,6 +172,10 @@ impl<'a> Cx<'a> {
             owner_walk_queue: Vec::new(),
             retain_names: HashMap::new(),
             retain_queue: Vec::new(),
+            iso_names: HashMap::new(),
+            iso_queue: Vec::new(),
+            ctx_done: HashSet::new(),
+            shared: HashSet::new(),
             globals: String::new(),
             fn_protos: String::new(),
             protos_done: HashSet::new(),
@@ -180,6 +194,7 @@ impl<'a> Cx<'a> {
 
     /// Generates the translation unit.
     fn run(&mut self) -> String {
+        self.shared = concurrency::shared_types(self);
         let mut owners: Vec<DefId> = self.bodies.keys().copied().collect();
         owners.sort();
         // constant globals need no initializer function
@@ -213,16 +228,27 @@ impl<'a> Cx<'a> {
                 let _ = writeln!(self.globals, "static const {cty} oof_g_{} = {c};", def.0);
                 continue;
             }
+            let smu = self.typed.smu_statics.contains(&def);
             if !self.is_zst(ty) {
                 let cty = self.cty(ty);
-                let _ = writeln!(self.globals, "static {cty} oof_g_{};", def.0);
+                if smu {
+                    // shared-mutable storage is a root of its own: its header holds the lock
+                    let _ = writeln!(
+                        self.globals,
+                        "static struct {{ oofrt_header h; {cty} v; }} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};",
+                        def.0
+                    );
+                } else {
+                    let _ = writeln!(self.globals, "static {cty} oof_g_{};", def.0);
+                }
             }
             if self.bodies.contains_key(&def) {
                 let f = self.fn_name(def);
                 if self.is_zst(ty) {
                     let _ = writeln!(init, "    {f}();");
                 } else {
-                    let _ = writeln!(init, "    oof_g_{} = {f}();", def.0);
+                    let field = if smu { ".v" } else { "" };
+                    let _ = writeln!(init, "    oof_g_{}{field} = {f}();", def.0);
                 }
             }
         }
@@ -284,6 +310,10 @@ impl<'a> Cx<'a> {
                 self.gen_retain_glue(ty);
                 continue;
             }
+            if let Some(ty) = self.iso_queue.pop() {
+                self.gen_isolation_glue(ty);
+                continue;
+            }
             if let Some(ty) = self.glue_queue.pop() {
                 self.gen_glue(ty);
                 continue;
@@ -299,12 +329,6 @@ impl<'a> Cx<'a> {
             break;
         }
     }
-}
-
-/// C code standing for a construct the code generator does not support yet: an undeclared identifier (like the
-/// unsupported places in `body/places.rs`), so that compiling the generated code fails and names the construct.
-pub(crate) fn not_supported_yet(what: &str) -> String {
-    format!("oof_unsupported /* {what}: not supported yet */")
 }
 
 /// Helpers used by the generated code: null-safe header access, link construction and saturating float to

@@ -16,6 +16,12 @@ impl Cx<'_> {
     /// (see [`Cx::find_headered`]).
     pub(super) fn walk_place(&mut self, f: &FnCx, place: &Place, root_override: Option<&str>) -> PlaceC {
         let base = match place.global {
+            // shared-mutable globals carry a header (with their lock), other globals none
+            Some(g) if self.typed.smu_statics.contains(&g) => PlaceC {
+                expr: format!("oof_g_{}.v", g.0),
+                ty: PlaceTy::Ty(self.global(g)),
+                root: format!("(&oof_g_{}.h)", g.0),
+            },
             Some(g) => PlaceC { expr: format!("oof_g_{}", g.0), ty: PlaceTy::Ty(self.global(g)), root: "NULL".into() },
             None => {
                 let local = place.local;

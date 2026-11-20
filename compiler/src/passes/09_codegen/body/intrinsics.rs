@@ -1,4 +1,5 @@
-//! Intrinsics: printing, length, growable-array operations, `replace` and `swap`.
+//! Intrinsics: printing, length, growable-array operations, `replace`, `swap`, and the promise operations (see
+//! `concurrency.rs`).
 
 use std::fmt::Write as _;
 
@@ -6,7 +7,7 @@ use super::{FnCx, PlaceC};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Const, InstrId, Operand, Origin};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{Cx, c_str, not_supported_yet};
+use crate::passes::codegen::{Cx, c_str};
 
 impl Cx<'_> {
     /// The C statement of an intrinsic call storing its result into `d` (`isite`: the site of the relocation check
@@ -79,9 +80,8 @@ impl Cx<'_> {
                 let store = if dest_zst { String::new() } else { format!("{} = *p; ", d.expr) };
                 format!("{{ {tcty} v = {vv}; {tcty} *p = ({tcty} *)({lv}).ptr; {store}*p = v; }}")
             }
-            Intrinsic::Join | Intrinsic::Cancel | Intrinsic::Cancelled => {
-                format!("{};", not_supported_yet("promise operations"))
-            }
+            Intrinsic::Join | Intrinsic::Cancel => self.join(f, i, args, d),
+            Intrinsic::Cancelled => format!("{} = oofrt_cancelled();", d.expr),
             Intrinsic::Swap => {
                 let (Some(a), Some(b)) = (args.first(), args.get(1)) else { return "/* malformed swap */".into() };
                 let aty = self.operand_ty(f, a);

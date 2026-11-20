@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use super::{FnCx, local_expr};
 use crate::datastructures::ir::mir::{BasicBlock, Callee, Operand, Origin, Place, RETURN_PLACE, TerminatorKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{Cx, c_str, not_supported_yet};
+use crate::passes::codegen::{Cx, c_str};
 
 impl Cx<'_> {
     /// The C statement of a block's terminator.
@@ -71,7 +71,7 @@ impl Cx<'_> {
         let dest_zst = dty.map(|t| self.is_zst(t)).unwrap_or(true);
         let callee_expr = match callee {
             Callee::Intrinsic { kind, site } => return self.intrinsic(f, *kind, *site, args, &d, origin),
-            Callee::Spawn(_) => return format!("{};", not_supported_yet("starting contexts")),
+            Callee::Spawn(s) => return self.spawn(f, s, args, &d, origin),
             Callee::Fn(def) => self.fn_name(*def),
             Callee::Indirect(op) => {
                 let v = self.operand(f, op, None);

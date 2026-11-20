@@ -2,12 +2,12 @@
 
 use std::fmt::Write as _;
 
-use super::{FnCx, PlaceC, local_expr, uncounted_holder};
+use super::{FnCx, PlaceC, PlaceTy, local_expr, uncounted_holder};
 use crate::datastructures::ir::mir::{
     FieldAvailability, InstrId, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{Cx, not_supported_yet};
+use crate::passes::codegen::Cx;
 use crate::passes::codegen::destruction::{Phase, avail_bit};
 use crate::passes::codegen::symbols::AVAIL_PARAM;
 use crate::passes::codegen::ownership::OwnerWalk;
@@ -50,7 +50,14 @@ impl Cx<'_> {
             }
             for (pc, ty, member) in &pcs {
                 match member {
-                    Member::Shell => shell_phase(&mut out, phase, &pc.expr, &site_arg),
+                    Member::Shell => {
+                        let target = match self.kind(*ty) {
+                            TyKind::Owner(t) => *t,
+                            _ => *ty,
+                        };
+                        let sfx = self.atomic_suffix(target);
+                        shell_phase(&mut out, phase, &pc.expr, &site_arg, sfx)
+                    }
                     Member::Destructor(moved) => {
                         if phase == Phase::Hooks
                             && let TyKind::Struct { def, .. } = self.kind(*ty)
@@ -71,7 +78,8 @@ impl Cx<'_> {
                 // a destructor member destroys no storage: the storage of its remaining parts is checked by their
                 // own members
                 if phase == Phase::Check && pc.root != "NULL" && !matches!(member, Member::Destructor(_)) {
-                    let _ = writeln!(out, "    oofrt_check_unlinked({}, {site_arg});", pc.root);
+                    let sfx = self.atomic_suffix(*ty);
+                    let _ = writeln!(out, "    oofrt_check_unlinked{sfx}({}, {site_arg});", pc.root);
                 }
             }
         }
@@ -92,35 +100,42 @@ impl Cx<'_> {
                 let pc = self.place(f, link);
                 let Some(ty) = self.place_ty(&pc) else { return String::new() };
                 let l = self.as_link(ty, &pc.expr);
-                format!("oofrt_release({l}); /* {site} */")
+                let sfx = self.atomic_suffix(self.link_target(ty));
+                format!("oofrt_release{sfx}({l}); /* {site} */")
             }
             RtOpKind::CheckUnlinked { place } => {
-                let root = self.root_of(f, place);
-                format!("oofrt_check_unlinked({root}, &{site});")
+                let (root, atomic) = self.root_and_atomic(f, place);
+                let sfx = if atomic { "_atomic" } else { "" };
+                format!("oofrt_check_unlinked{sfx}({root}, &{site});")
             }
             RtOpKind::CheckBufferUnlinked { buffer } => {
                 f.last_r_site = Some(site.clone());
                 let pc = self.place(f, buffer);
                 match self.buffer_lvalue(f, pc) {
-                    Some((b, _)) => format!("oofrt_check_unlinked(oof_hdr(({b}).data), &{site});"),
+                    Some((b, elem)) => {
+                        let sfx = self.atomic_suffix(elem);
+                        format!("oofrt_check_unlinked{sfx}(oof_hdr(({b}).data), &{site});")
+                    }
                     None => "/* relocation check on a non-buffer */".to_string(),
                 }
             }
             RtOpKind::EnterView { place, mutable } => {
-                let root = self.root_of(f, place);
-                format!("oofrt_enter_view({root}, {mutable}, false, &{site});")
+                let (root, atomic) = self.root_and_atomic(f, place);
+                format!("oofrt_enter_view({root}, {mutable}, {atomic}, &{site});")
             }
             RtOpKind::ExitView { place, mutable } => {
-                let root = self.root_of(f, place);
-                format!("oofrt_exit_view({root}, {mutable}, false); /* {site} */")
+                let (root, atomic) = self.root_and_atomic(f, place);
+                format!("oofrt_exit_view({root}, {mutable}, {atomic}); /* {site} */")
             }
             RtOpKind::CheckAccess { place, write } => {
-                let root = self.root_of(f, place);
-                format!("oofrt_check_access({root}, {write}, false, &{site});")
+                let (root, atomic) = self.root_and_atomic(f, place);
+                format!("oofrt_check_access({root}, {write}, {atomic}, &{site});")
             }
-            RtOpKind::AcquireLocks { .. } | RtOpKind::CheckNoLocksHeld { .. } => {
-                format!("{};", not_supported_yet("locks"))
+            RtOpKind::AcquireLocks { targets } => {
+                let args = self.lock_args(f, targets);
+                format!("oofrt_lock({args}, &{site});")
             }
+            RtOpKind::CheckNoLocksHeld { .. } => format!("oofrt_check_no_locks(&{site});"),
             RtOpKind::SetParent { owner, parent_place } => {
                 let o = self.place(f, owner);
                 let parent = match parent_place {
@@ -165,6 +180,23 @@ impl Cx<'_> {
                 }
             }
         }
+    }
+
+    /// The header of the root containing `place` and whether its bookkeeping is atomic (the place's type is shared,
+    /// see `concurrency.rs`).
+    fn root_and_atomic(&mut self, f: &FnCx, place: &Place) -> (String, bool) {
+        let pc = self.place(f, place);
+        let atomic = match &pc.ty {
+            PlaceTy::Ty(t) => self.atomic(*t),
+            PlaceTy::SliceTarget { elem, .. } | PlaceTy::BufferTarget { elem, .. } => self.atomic(*elem),
+            // the variant of an enum: decided by the enum
+            PlaceTy::Variant { .. } => {
+                let mut whole = place.clone();
+                whole.projection.pop();
+                return (pc.root, self.root_and_atomic(f, &whole).1);
+            }
+        };
+        (pc.root, atomic)
     }
 
     /// The availability bit of the receiver field `place` lies in, if `place` is a field (or a part of one) of the
@@ -212,10 +244,10 @@ fn moved_conditions(f: &FnCx, fields: &[FieldAvailability]) -> Vec<Option<String
 
 /// The code of `phase` for a shell (the owner lvalue `owner`): the lifetime check of the target's storage, and
 /// freeing it; the remaining parts of the target are members of their own, so the other phases do nothing.
-fn shell_phase(out: &mut String, phase: Phase, owner: &str, site_arg: &str) {
+fn shell_phase(out: &mut String, phase: Phase, owner: &str, site_arg: &str, atomic_suffix: &str) {
     match phase {
         Phase::Check => {
-            let check = format!("oofrt_check_unlinked(oofrt_header_of((void *){owner}), {site_arg})");
+            let check = format!("oofrt_check_unlinked{atomic_suffix}(oofrt_header_of((void *){owner}), {site_arg})");
             let _ = writeln!(out, "    if ({owner}) {check};");
         }
         Phase::Free => {

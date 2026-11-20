@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use super::{Cx, not_supported_yet};
+use super::Cx;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 
@@ -179,7 +179,8 @@ impl<'a> Cx<'a> {
                 });
                 format!("struct {tag}")
             }
-            TyKind::Promise(_) => not_supported_yet("promises"),
+            // a promise is the handle of the task running its context (runtime: `oofrt_task`)
+            TyKind::Promise(_) => "oofrt_task *".to_string(),
             // shared-mutable storage is laid out like its contents (its lock lives in the root's header)
             TyKind::Smu(inner) => {
                 let inner = *inner;

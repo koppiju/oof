@@ -8,9 +8,10 @@
 //! **Files** (sub-modules in `body/`, each an `impl Cx` block): `places` (places and storage roots), `operands`
 //! (operands, constants, optional values), `rvalues` (assignments), `arith` (checked arithmetic, casts),
 //! `runtime_ops` (runtime operations, destruction groups), `terminators` (control flow, calls), `intrinsics`
-//! (printing, growable arrays, ...).
+//! (printing, growable arrays, ...), `concurrency` (context starts, joins, locks).
 
 mod arith;
+mod concurrency;
 mod intrinsics;
 mod operands;
 mod places;
@@ -21,7 +22,7 @@ mod terminators;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use super::{Cx, c_str, not_supported_yet};
+use super::{Cx, c_str};
 use crate::datastructures::ir::mir::{BasicBlock, Body, Local, Origin, Place, RETURN_PLACE, RtOpKind, StatementKind};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -88,10 +89,8 @@ impl Cx<'_> {
             let cty = self.cty(decl.ty);
             let comment = decl.name.as_ref().map(|n| format!(" /* {n} */")).unwrap_or_default();
             if f.headered.contains(&Local(i as u32)) {
-                let _ = writeln!(
-                    out,
-                    "    struct {{ oofrt_header h; {cty} v; }} _{i}_r = {{OOFRT_FRAME_HEADER}};{comment}"
-                );
+                let init = frame_header(decl);
+                let _ = writeln!(out, "    struct {{ oofrt_header h; {cty} v; }} _{i}_r = {{{init}}};{comment}");
             } else {
                 let _ = writeln!(out, "    {cty} _{i};{comment}");
             }
@@ -138,6 +137,7 @@ impl Cx<'_> {
                         | RtOpKind::SetAvailable { place, .. }
                         | RtOpKind::CheckAvailable { place } => places.push(place),
                         RtOpKind::SetParent { parent_place: Some(p), .. } => places.push(p),
+                        RtOpKind::AcquireLocks { targets } => places.extend(targets.iter().map(|(p, _)| p)),
                         RtOpKind::CheckNotAncestor { destination, .. } => places.push(destination),
                         _ => {}
                     },
@@ -173,11 +173,13 @@ impl Cx<'_> {
                 }
                 StatementKind::StorageLive(l) => {
                     if f.headered.contains(l) {
-                        let _ = writeln!(f.out, "    _{}_r.h = OOFRT_FRAME_HEADER;", l.0);
+                        let init = frame_header(f.body.local(*l));
+                        let _ = writeln!(f.out, "    _{}_r.h = {init};", l.0);
                     }
                 }
-                StatementKind::ReleaseLocks { .. } => {
-                    let _ = writeln!(f.out, "    {};", not_supported_yet("locks"));
+                StatementKind::ReleaseLocks { targets } => {
+                    let args = self.lock_args(f, targets);
+                    let _ = writeln!(f.out, "    oofrt_unlock({args});");
                 }
                 StatementKind::StorageDead(_) | StatementKind::Nop => {}
                 StatementKind::SetNone(place) => {
@@ -209,6 +211,11 @@ impl Cx<'_> {
         }
         self.terminator(f, block);
     }
+}
+
+/// The initial header of a local stored with a header: unlocked for a shared-mutable variable.
+fn frame_header(decl: &crate::datastructures::ir::mir::LocalDecl) -> &'static str {
+    if decl.smu { "OOFRT_SMU_FRAME_HEADER" } else { "OOFRT_FRAME_HEADER" }
 }
 
 /// Whether `place` is a whole link holder whose link is not counted (destroying it releases nothing).
