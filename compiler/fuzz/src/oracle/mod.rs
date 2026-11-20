@@ -1,0 +1,351 @@
+//! The oracle: compiles a program in every configuration (hybrid borrow checking `full`/`optimized` × ownership
+//! representation `parent`/`label`) with sanitizers, runs the executables and decides whether the compiler's
+//! guarantee is violated.
+//!
+//! The guarantee checked: a program that compiles never performs an unsafe memory access or leaks (sanitizers stay
+//! silent); all configurations behave identically (stdout, exit status, failing check), except that the optimized
+//! analysis may reject at compile time (`... always fails`) a program on which the full instrumentation panics; and
+//! the compiler never crashes, hangs or emits invalid C.
+
+mod run;
+
+pub use run::{Runner, compile_worker};
+
+use std::fmt;
+use std::path::Path;
+
+use mini_oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
+
+/// A compiler configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Config {
+    pub hbc: HbcMode,
+    pub repr: OwnershipRepr,
+}
+
+/// Every configuration, the full instrumentation first.
+pub const CONFIGS: [Config; 4] = [
+    Config { hbc: HbcMode::Full, repr: OwnershipRepr::Parent },
+    Config { hbc: HbcMode::Full, repr: OwnershipRepr::Label },
+    Config { hbc: HbcMode::Optimized, repr: OwnershipRepr::Parent },
+    Config { hbc: HbcMode::Optimized, repr: OwnershipRepr::Label },
+];
+
+impl fmt::Display for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hbc = if self.hbc == HbcMode::Full { "full" } else { "optimized" };
+        let repr = if self.repr == OwnershipRepr::Parent { "parent" } else { "label" };
+        write!(f, "{hbc}/{repr}")
+    }
+}
+
+/// The observable behavior of an executable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Run {
+    pub status: Option<i32>,
+    pub stdout: String,
+    /// the `panic: ...` message and its location line
+    pub panic: Option<String>,
+    /// the first line of a sanitizer report
+    pub sanitizer: Option<String>,
+    pub timed_out: bool,
+}
+
+impl Run {
+    fn classify(status: std::process::ExitStatus, stdout: String, stderr: &str) -> Run {
+        let mut lines = stderr.lines();
+        let panic = lines.by_ref().find(|l| l.starts_with("panic: ")).map(|msg| match lines.next() {
+            Some(at) if at.trim_start().starts_with("at ") => format!("{msg}\n{at}"),
+            _ => msg.to_string(),
+        });
+        Run { status: status.code(), stdout, panic, sanitizer: sanitizer_report(stderr), timed_out: false }
+    }
+
+    /// The behavior that must agree across configurations.
+    fn observable(&self) -> (Option<i32>, &str, Option<&str>, bool) {
+        (self.status, &self.stdout, self.panic.as_deref(), self.timed_out)
+    }
+
+    fn summary(&self) -> String {
+        if self.timed_out {
+            return "timed out".to_string();
+        }
+        if let Some(s) = &self.sanitizer {
+            return format!("sanitizer: {s}");
+        }
+        let mut s = match &self.panic {
+            Some(p) => p.replace('\n', " "),
+            None => format!("exit {:?}", self.status),
+        };
+        let lines = self.stdout.lines().count();
+        s.push_str(&format!(" ({lines} lines of output)"));
+        s
+    }
+}
+
+/// The result of compiling and running in one configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// the compiler panicked (message)
+    CompilerCrash(String),
+    CompilerTimeout,
+    /// the program was rejected with diagnostics
+    Rejected(String),
+    /// the generated C code did not compile
+    CcFailed(String),
+    Ran(Run),
+}
+
+impl Outcome {
+    pub fn summary(&self) -> String {
+        match self {
+            Outcome::CompilerCrash(m) => format!("compiler panic: {m}"),
+            Outcome::CompilerTimeout => "compiler timed out".to_string(),
+            Outcome::Rejected(d) => format!("rejected: {}", first_line(d)),
+            Outcome::CcFailed(e) => {
+                format!("invalid C: {}", e.lines().find(|l| l.contains("error:")).unwrap_or_else(|| first_line(e)))
+            }
+            Outcome::Ran(r) => r.summary(),
+        }
+    }
+
+    /// The optimized analysis rejected the program because a check always fails.
+    pub fn is_refutation(&self) -> bool {
+        matches!(self, Outcome::Rejected(d) if d.contains("always fails"))
+    }
+}
+
+fn first_line(s: &str) -> &str {
+    s.lines().next().unwrap_or("")
+}
+
+/// A violation of the compiler's guarantee.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Violation {
+    /// short slug used in file names and for deduplication
+    pub kind: String,
+    /// human-readable description
+    pub detail: String,
+    /// the configurations needed to observe it again (for the reducer)
+    pub configs: Vec<Config>,
+}
+
+/// The oracle's verdict on one program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// the full instrumentation rejects the program: the generator produced an invalid program
+    Rejected(String),
+    /// no violation; whether the program panicked (a runtime check failed)
+    Pass {
+        panicked: bool,
+    },
+    Violation(Violation),
+}
+
+/// Compiles and runs `source` in `configs` and judges the outcomes.
+///
+/// A refutation (`check ... always fails`) of the optimized analysis on a program that runs without failing in
+/// full instrumentation is only a violation if the refuted statement is reached: this is confirmed by running a copy
+/// of the program with a marker printed right before that statement.
+pub fn check(runner: &Runner, source: &Path, configs: &[Config], tag: &str) -> (Vec<(Config, Outcome)>, Verdict) {
+    let outcomes: Vec<(Config, Outcome)> = configs.iter().map(|&c| (c, runner.outcome(source, c, tag))).collect();
+    let mut verdict = judge(&outcomes);
+    if let Verdict::Violation(v) = &verdict
+        && v.kind == "spurious-refutation"
+        && !refuted_statement_reached(runner, source, v, tag)
+    {
+        verdict = Verdict::Pass { panicked: false };
+    }
+    (outcomes, verdict)
+}
+
+const REACHED_MARKER: &str = "@@oof-fuzz-reached@@";
+
+/// Runs the program (in the full configuration of `v`) with a marker printed before the line of the refuted check,
+/// or at the start of the block that line opens, and reports whether the marker was printed without a subsequent
+/// panic. The refuted statement counts as not reached if the code after the marker may exit the block early.
+fn refuted_statement_reached(runner: &Runner, source: &Path, v: &Violation, tag: &str) -> bool {
+    let mut location = v.detail.split("<program>:").nth(1).unwrap_or("").split(':');
+    let Some(line) = location.next().and_then(|l| l.parse::<usize>().ok()) else { return true };
+    let column = location.next().and_then(|c| c.parse::<usize>().ok());
+    let Ok(text) = std::fs::read_to_string(source) else { return true };
+    let mut lines: Vec<&str> = text.lines().collect();
+    if line == 0 || line > lines.len() {
+        return true;
+    }
+    if exits_early(&lines, line - 1) || column.is_some_and(|c| in_catch_fallback(lines[line - 1], c)) {
+        return false;
+    }
+    let target = lines[line - 1];
+    let indent = &target[..target.len() - target.trim_start().len()];
+    // the location of a check in a block (e.g. the destruction of a place bound by `if some(..) = ..`) may be the
+    // block's header: then the marker goes into the block
+    let (at, indent) =
+        if target.trim_end().ends_with('{') { (line, format!("{indent}    ")) } else { (line - 1, indent.to_string()) };
+    let marker = format!("{indent}io::println(\"{REACHED_MARKER}\")");
+    lines.insert(at, &marker);
+    let probe = runner.work_dir.join(format!("{tag}-probe.oof"));
+    if std::fs::write(&probe, lines.join("\n") + "\n").is_err() {
+        return true;
+    }
+    let full = v.configs.iter().copied().find(|c| c.hbc == HbcMode::Full).unwrap_or(CONFIGS[0]);
+    match runner.outcome(&probe, full, tag) {
+        Outcome::Ran(r) => r.stdout.contains(REACHED_MARKER) && r.panic.is_none() && !r.timed_out,
+        // the probe does not compile (e.g. the line continues an expression): keep the violation
+        _ => true,
+    }
+}
+
+fn violation(kind: &str, detail: String, configs: &[Config]) -> Verdict {
+    Verdict::Violation(Violation { kind: kind.to_string(), detail, configs: configs.to_vec() })
+}
+
+/// Judges the outcomes of the configurations present in `outcomes`.
+pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
+    for (c, o) in outcomes {
+        match o {
+            Outcome::CompilerCrash(m) => return violation("compiler-crash", format!("{c}: {m}"), &[*c]),
+            Outcome::CompilerTimeout => return violation("compiler-hang", format!("{c}: compiler timed out"), &[*c]),
+            Outcome::CcFailed(_) => return violation("invalid-c", format!("{c}: {}", o.summary()), &[*c]),
+            Outcome::Ran(Run { sanitizer: Some(s), .. }) => {
+                return violation(&sanitizer_kind(s), format!("{c}: {s}"), &[*c]);
+            }
+            _ => {}
+        }
+    }
+    let get = |hbc, repr| outcomes.iter().find(|(c, _)| *c == Config { hbc, repr }).map(|(_, o)| o);
+    let mut panicked = false;
+    let mut rejected = None;
+    for repr in [OwnershipRepr::Parent, OwnershipRepr::Label] {
+        let full = Config { hbc: HbcMode::Full, repr };
+        let opt = Config { hbc: HbcMode::Optimized, repr };
+        match (get(HbcMode::Full, repr), get(HbcMode::Optimized, repr)) {
+            (Some(Outcome::Rejected(d)), Some(o @ Outcome::Ran(_))) => {
+                let detail = format!("{full} rejects ({}) but {opt} compiles: {}", first_line(d), o.summary());
+                return violation("full-only-rejection", detail, &[full, opt]);
+            }
+            (Some(Outcome::Rejected(d)), _) => rejected = Some(d.clone()),
+            (Some(Outcome::Ran(f)), o) => {
+                panicked |= f.panic.is_some();
+                if let Some(v) = o.and_then(|o| compare_modes((full, f), (opt, o))) {
+                    return v;
+                }
+            }
+            _ => {}
+        }
+    }
+    for hbc in [HbcMode::Full, HbcMode::Optimized] {
+        let parent = Config { hbc, repr: OwnershipRepr::Parent };
+        let label = Config { hbc, repr: OwnershipRepr::Label };
+        if let (Some(Outcome::Ran(p)), Some(Outcome::Ran(l))) = (get(hbc, parent.repr), get(hbc, label.repr))
+            && p.observable() != l.observable()
+        {
+            let detail =
+                format!("{parent}: {}\n{label}: {}{}", p.summary(), l.summary(), stdout_diff(&p.stdout, &l.stdout));
+            return violation("repr-divergence", detail, &[parent, label]);
+        }
+    }
+    match rejected {
+        Some(d) => Verdict::Rejected(d),
+        None => Verdict::Pass { panicked },
+    }
+}
+
+/// Compares the optimized outcome with the run of the full instrumentation (same ownership representation).
+fn compare_modes((full, f): (Config, &Run), (opt, o): (Config, &Outcome)) -> Option<Verdict> {
+    let pair = [full, opt];
+    match o {
+        Outcome::Rejected(d) if o.is_refutation() => (f.panic.is_none() && !f.timed_out).then(|| {
+            let detail = format!("{opt} rejects ({}) but {full} runs without failing: {}", first_line(d), f.summary());
+            violation("spurious-refutation", detail, &pair)
+        }),
+        Outcome::Rejected(d) => {
+            let detail = format!("{opt} rejects ({}) but {full} compiles", first_line(d));
+            Some(violation("optimized-only-rejection", detail, &pair))
+        }
+        Outcome::Ran(r) if r.observable() != f.observable() => {
+            let kind = if f.panic.is_some() && r.panic.is_none() { "missed-check" } else { "mode-divergence" };
+            let detail =
+                format!("{full}: {}\n{opt}: {}{}", f.summary(), r.summary(), stdout_diff(&f.stdout, &r.stdout));
+            Some(violation(kind, detail, &pair))
+        }
+        _ => None,
+    }
+}
+
+/// `asan-heap-use-after-free`, `leak`, `ubsan`, ...
+fn sanitizer_kind(line: &str) -> String {
+    if line.contains("LeakSanitizer") {
+        return "leak".to_string();
+    }
+    if line.contains("runtime error:") {
+        return "ubsan".to_string();
+    }
+    let kind = line.split("AddressSanitizer:").nth(1).unwrap_or("").split_whitespace().next().unwrap_or("unknown");
+    let kind: String = kind.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    format!("asan-{kind}")
+}
+
+/// Whether the (1-based) `column` of `line` may lie in the fallback of a `catch` (it follows the start of one): the
+/// marker printed before the line does not show that the fallback runs. (The fallback may end before `column`; the
+/// approximation errs on the side of not reporting.)
+fn in_catch_fallback(line: &str, column: usize) -> bool {
+    line.match_indices("catch {").any(|(i, _)| i < column.saturating_sub(1))
+}
+
+/// Some line from `start` to the end of the block containing it may leave the block early (`return`, `break`,
+/// `continue`, a failure): then a refuted check after the marker need not be reached.
+fn exits_early(lines: &[&str], start: usize) -> bool {
+    let mut depth = 0usize;
+    for l in &lines[start..] {
+        let t = l.trim();
+        if t.starts_with('}') {
+            if depth == 0 {
+                return false;
+            }
+            depth -= 1;
+        }
+        if t.ends_with('{') {
+            depth += 1;
+        }
+        if ["return", "break", "continue", "oof::", "!!", ")!"].iter().any(|k| t.contains(k)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The essence of a sanitizer report in `stderr`: the error line (without process id and addresses), the access
+/// line and the `SUMMARY` line.
+fn sanitizer_report(stderr: &str) -> Option<String> {
+    let lines: Vec<&str> = stderr.lines().collect();
+    let start = lines.iter().position(|l| {
+        l.contains("ERROR: AddressSanitizer") || l.contains("ERROR: LeakSanitizer") || l.contains("runtime error:")
+    })?;
+    let error = lines[start].trim();
+    let error = error.split_once("ERROR: ").map_or(error, |(_, e)| e);
+    let error = error.split(" on address ").next().unwrap_or(error);
+    let mut parts = vec![error.trim().to_string()];
+    if let Some(access) = lines.get(start + 1).filter(|l| l.contains(" of size ")) {
+        parts.push(access.split(" at 0x").next().unwrap_or(access).trim().to_string());
+    }
+    if let Some(summary) = lines.iter().find(|l| l.starts_with("SUMMARY: ")) {
+        let summary = summary.trim_start_matches("SUMMARY: ");
+        // keep the C location: the file name only
+        parts.push(summary.split(' ').map(|w| w.rsplit('/').next().unwrap_or(w)).collect::<Vec<_>>().join(" "));
+    }
+    Some(parts.join("; "))
+}
+
+/// The first differing line of two outputs (empty if they are equal).
+fn stdout_diff(a: &str, b: &str) -> String {
+    let (mut la, mut lb) = (a.lines(), b.lines());
+    for n in 1.. {
+        match (la.next(), lb.next()) {
+            (None, None) => return String::new(),
+            (x, y) if x == y => {}
+            (x, y) => return format!("\nfirst difference in line {n} of stdout: {x:?} vs {y:?}"),
+        }
+    }
+    unreachable!()
+}
