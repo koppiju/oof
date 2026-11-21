@@ -135,8 +135,8 @@ An *expression statement* evaluates its expression. Its value
 
 - is the value of the enclosing block if it is the block's last statement and not terminated by `;`;
 - is discarded if the statement is terminated by `;`. Discarding a value whose type is not `u0` is a compile error
-  (diverging expressions are fine), unless the expression is a call to a function marked `@discardable`. To evaluate
-  an expression and destroy its value explicitly, write `discard e`;
+  (diverging expressions are fine), unless the expression is a call to a function marked `@implicit_discardable`.
+  To evaluate an expression and destroy its value explicitly, write `discard e`;
 - otherwise (a statement in the middle of a block without `;`) must be of type `u0` or diverging; any other value
   is an *unused value* and a compile error.
 

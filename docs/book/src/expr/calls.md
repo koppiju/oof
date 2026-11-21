@@ -69,8 +69,8 @@ See [Unsafe code and FFI](../unsafe.md).
 ### Unused results
 
 A call whose result type is not `u0` cannot be used as an expression statement unless the callee is
-`@discardable`; use `discard f()` (see [Statements](index.md#statements)). Calls of functions that produce errors
-must be handled with `!`, `!!` or `catch` (see [Error handling](../errors.md)).
+`@implicit_discardable`; use `discard f()` (see [Statements](index.md#statements)). Calls of functions that produce
+errors must be handled with `!`, `!!` or `catch` (see [Error handling](../errors.md)).
 
 ## Method calls
 

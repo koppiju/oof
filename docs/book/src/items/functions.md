@@ -146,23 +146,25 @@ is the last statement of its block), unless one of the following applies:
 
 - the call is prefixed with `discard` (`discard f(x)`), which evaluates the call and destroys the result
   immediately, or
-- the function is marked `@discardable`; then `f(x);` destroys the result at the end of the statement.
+- the function is marked `@implicit_discardable`; then `f(x);` destroys the result at the end of the statement.
 
 The same rule applies to every expression statement whose type is not `u0`, for example `a + b;`. `discard` does
 not handle errors. A call to a fallible function must still be handled: `discard f()!`.
 
 ```oof
-@discardable
+@implicit_discardable
 usize push_back(&mut [u32] v, u32 x) { v.push(x); v.len }
 
 u0 example(&mut [u32] v) {
-    push_back(v, 1);       // ok: @discardable (the `;` discards the result)
+    push_back(v, 1);       // ok: @implicit_discardable (the `;` discards the result)
     add(1, 2);             // error: unused result of type `u32`; use `discard`
     discard add(1, 2)      // ok
 }
 ```
 
-`@discardable` is not allowed on functions returning `u0`.
+`@implicit_discardable` is not allowed on functions returning `u0`. The name says what the attribute changes:
+every result can be discarded explicitly with `discard`; the attribute only lets `;` discard it implicitly.
+(Before 0.0.2 the attribute was called `@discardable`.)
 
 ## Unsafe functions
 

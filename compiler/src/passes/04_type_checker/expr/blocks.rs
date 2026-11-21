@@ -155,7 +155,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// Values must be used: only the last expression of a block is its value, and the result of a statement
-    /// `e;` must be `u0`, unless `e` calls a `@discardable` function (or `pop`). `discard e` drops a value.
+    /// `e;` must be `u0`, unless `e` calls a `@implicit_discardable` function (or `pop`). `discard e` drops a value.
     fn check_unused_value(&mut self, id: ExprId, t: TyId, span: Span, semi: bool) {
         if self.is_unit_like(t) {
             return;
@@ -167,7 +167,7 @@ impl<'p> Checker<'p> {
                 format!("unused value of type `{}`", ts),
                 "only the last expression of a block is its value; use `discard e` to evaluate and drop a value",
             );
-        } else if !self.is_discardable_call(id) {
+        } else if !self.is_implicitly_discardable_call(id) {
             let what = if self.is_call(id) { "result" } else { "value" };
             self.error_note(
                 span,
@@ -194,9 +194,9 @@ impl<'p> Checker<'p> {
             || matches!(self.ex(id).kind, ExprKind::CallIndirect { .. } | ExprKind::Intrinsic { .. })
     }
 
-    fn is_discardable_call(&self, id: ExprId) -> bool {
+    fn is_implicitly_discardable_call(&self, id: ExprId) -> bool {
         match self.call_callee(id) {
-            Some(d) => self.fn_items.get(&d).is_some_and(|i| Self::has_attr(&i.item.attrs, "discardable")),
+            Some(d) => self.fn_items.get(&d).is_some_and(|i| Self::has_attr(&i.item.attrs, "implicit_discardable")),
             None => matches!(self.ex(id).kind, ExprKind::Intrinsic { kind: Intrinsic::Pop, .. }),
         }
     }

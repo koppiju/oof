@@ -889,9 +889,9 @@ fn functions() {
 
 #[test]
 fn structs_and_fields() {
-    let item = only_item("@discardable pub struct Rgb(pub u8 r, pub u8 g, u8 b,)");
+    let item = only_item("@implicit_discardable pub struct Rgb(pub u8 r, pub u8 g, u8 b,)");
     assert!(item.is_pub);
-    assert_eq!(item.attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(), vec!["discardable"]);
+    assert_eq!(item.attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(), vec!["implicit_discardable"]);
     let ItemKind::Struct(s) = item.kind else { panic!() };
     assert_eq!(s.kind, StructKind::Struct);
     assert_eq!(s.name.name, "Rgb");
@@ -909,8 +909,8 @@ fn structs_and_fields() {
     let tys: Vec<_> = s.fields.iter().map(|f| ty_str(&f.ty)).collect();
     assert_eq!(tys, vec!["smu i32", "smu &Node"]);
 
-    let errs = module_errors("struct S(@discardable u32 x)");
-    assert_eq!(errs, vec![("attributes are not allowed on fields".into(), "@discardable".into())]);
+    let errs = module_errors("struct S(@implicit_discardable u32 x)");
+    assert_eq!(errs, vec![("attributes are not allowed on fields".into(), "@implicit_discardable".into())]);
 }
 
 #[test]

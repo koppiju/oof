@@ -50,7 +50,7 @@ is gone), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]`
 - error sets, `!ErrSet` in signatures, `oof::E`, postfix `!` and `!!`, `catch` ([Error handling](../errors.md))
 - traits, `impl` blocks, methods (`.m`, `mut.m`), associated functions, `this`, `Self`
 - generics `Name[T]` with trait bounds
-- `extend`, attributes (`@impl`, `@tls`, `@explicit`, `@implicit`, `@discardable`, ...)
+- `extend`, attributes (`@impl`, `@tls`, `@explicit`, `@implicit`, `@implicit_discardable`, ...)
 - `loop`, `for`, `break`/`continue` (without labels), `return` as an expression
 - `x := e` shorthand declarations and `x, y := s` unpacking (instead of the `var` and `unpack` keywords), `discard`, `typeof`, `sizeof`
 - optional semicolons: a line break ends a statement ([Statement termination](../expr/blocks.md#statement-termination))

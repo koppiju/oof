@@ -67,7 +67,7 @@ impl Counter {
     pub u0 mut.add(u32 d) { this.n += d; }
     pub override u0 mut.init(u32 n) { this.n = n; }
     u0 drop(Self self) {}
-    @discardable
+    @implicit_discardable
     pub unsafe usize mut.raw_len() { 0 }
 }
 

@@ -88,7 +88,7 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 | Attribute | Applies to | Meaning | Described in |
 |---|---|---|---|
 | `@impl(Trait, ...)` | struct, class | the compiler implements the traits (currently `Clone`) | [Traits](traits.md#compiler-implemented-traits) |
-| `@discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
+| `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
 | `@implicit` | `init` constructor (planned), `extend` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`extend`](extend.md) |
 | `@explicit` | `drop`, `extend` entry | explicit destruction / explicit conversions | [Object lifecycle](../ownership/lifecycle.md), [`extend`](extend.md) |
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
@@ -99,7 +99,7 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 @impl(Clone)
 pub class Image(pub u32 width, pub u32 height, [u8] pixels)
 
-@discardable
+@implicit_discardable
 pub u32 resize(&mut Image img, u32 width) { img.width = width; width }
 ```
 

@@ -15,7 +15,7 @@ fn unused_values() {
     err("u32 compute() { 1 }\nu8 main() { compute(); 0 }", "unused result of type `u32`");
     err("u32 compute() { 1 }\nu8 main() {\n compute()\n 0\n}", "unused value of type `u32`");
     ok("u32 compute() { 1 }\nu8 main() { discard compute(); 0 }");
-    ok("@discardable\nu32 compute() { 1 }\nu8 main() { compute(); 0 }");
+    ok("@implicit_discardable\nu32 compute() { 1 }\nu8 main() { compute(); 0 }");
 }
 
 #[test]
