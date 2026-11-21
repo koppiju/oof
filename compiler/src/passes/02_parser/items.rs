@@ -106,7 +106,13 @@ impl Parser {
             TokenKind::Keyword(Keyword::Class) => ItemKind::Struct(self.struct_item(StructKind::Class)?),
             TokenKind::Keyword(Keyword::Enum) => ItemKind::Enum(self.enum_item()?),
             TokenKind::Keyword(Keyword::Errset) => ItemKind::Errset(self.errset_item()?),
-            TokenKind::Keyword(Keyword::Static) => ItemKind::Static(self.static_item()?),
+            TokenKind::Keyword(Keyword::Static) => {
+                let span = self.span();
+                self.bump();
+                self.error("global variables are declared without `static`: write `u32 MAX = 10`", span);
+                ItemKind::Static(self.global_item()?)
+            }
+            _ if self.at_kw(Keyword::Mut) || self.at_smu_qualifier() => ItemKind::Static(self.global_item()?),
             TokenKind::Keyword(Keyword::Trait) => ItemKind::Trait(self.trait_item()?),
             TokenKind::Keyword(kw @ (Keyword::Impl | Keyword::Extern)) => {
                 let kw = *kw;
@@ -115,7 +121,7 @@ impl Parser {
                 }
                 if kw == Keyword::Impl { ItemKind::Impl(self.impl_item()?) } else { ItemKind::Extern(self.extern_item()?) }
             }
-            _ => ItemKind::Fn(self.fn_item()?),
+            _ => self.fn_or_global_item()?,
         };
         Ok(Item { id: DUMMY_ID, attrs, is_pub, kind, span: self.span_from(lo) })
     }
@@ -157,6 +163,11 @@ impl Parser {
         let is_override = self.eat_kw(Keyword::Override);
         let is_unsafe = self.eat_kw(Keyword::Unsafe);
         let ret = self.ty()?;
+        self.fn_item_after_ret(lo, is_override, is_unsafe, ret)
+    }
+
+    /// The part of a function after its return type.
+    fn fn_item_after_ret(&mut self, lo: usize, is_override: bool, is_unsafe: bool, ret: Type) -> PResult<FnItem> {
         let receiver = if self.eat_kw(Keyword::Mut) {
             self.expect(Punct::Dot)?;
             Some(Receiver { mutable: true })
@@ -366,10 +377,9 @@ impl Parser {
         Ok(ErrsetItem { name, body })
     }
 
-    /// `static [mut] T name = value;`
-    fn static_item(&mut self) -> PResult<StaticItem> {
-        self.expect_kw(Keyword::Static)?;
-        // `static smu T x`: `smu` before a type is the modifier of the global, not a type qualifier
+    /// `[mut | smu] T name = value`: a global variable (D75).
+    fn global_item(&mut self) -> PResult<StaticItem> {
+        // `smu T x`: `smu` before a type is the modifier of the global, not a type qualifier
         let modifier = if self.eat_kw(Keyword::Mut) {
             DeclModifier::Mut
         } else if self.at_smu_qualifier() {
@@ -379,11 +389,29 @@ impl Parser {
             DeclModifier::None
         };
         let ty = self.ty()?;
+        self.global_item_rest(modifier, ty)
+    }
+
+    /// The part of a global variable after its type: `name = value`.
+    fn global_item_rest(&mut self, modifier: DeclModifier, ty: Type) -> PResult<StaticItem> {
         let name = self.expect_ident()?;
         self.expect(Punct::Eq)?;
         let value = self.expr()?;
         self.end_stmt()?;
         Ok(StaticItem { modifier, ty, name, value })
+    }
+
+    /// An item starting with a type: a function `T name(..)` or a global variable `T name = value`. The two differ
+    /// in the token after the name.
+    fn fn_or_global_item(&mut self) -> PResult<ItemKind> {
+        let lo = self.span().lo;
+        let is_override = self.eat_kw(Keyword::Override);
+        let is_unsafe = self.eat_kw(Keyword::Unsafe);
+        let ret = self.ty()?;
+        if !is_override && !is_unsafe && matches!(self.peek(), TokenKind::Ident(_)) && matches!(self.peek_at(1), TokenKind::Punct(Punct::Eq)) {
+            return Ok(ItemKind::Static(self.global_item_rest(DeclModifier::None, ret)?));
+        }
+        Ok(ItemKind::Fn(self.fn_item_after_ret(lo, is_override, is_unsafe, ret)?))
     }
 
     /// `trait Tr [generics] { members }`

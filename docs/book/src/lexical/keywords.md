@@ -21,6 +21,9 @@ oof       override  pub       return    Self      sizeof    some      static
 struct    this      trait     true      typeof    unsafe    use       while
 ```
 
+`static` has no meaning since 0.0.2 (it introduced global variables in 0.0.1) and stays reserved so that old code
+gets a clear error.
+
 `smu`, `empty` and `all` are *contextual* keywords. `empty` and `all` denote the builtin error sets where an
 error set is expected and are ordinary identifiers elsewhere (`List::empty()`). `smu` is a modifier in declarations
 (`smu x := 0`) and a qualifier in types (`&smu T`, `*smu T`, see [Concurrency](../concurrency.md)), and an ordinary

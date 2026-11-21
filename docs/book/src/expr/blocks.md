@@ -81,7 +81,7 @@ u32 square(u32 x) { x * x }
 ```
 
 Items at module level that end with a terminator (`use`, `extend`, `static`, error set unions, functions without a
-body) may also end with a line break instead of `;` (`use std.io`, `static i32 LIMIT = 10`).
+body) may also end with a line break instead of `;` (`use std.io`, `i32 LIMIT = 10`).
 
 A function whose return type is not `u0` must return a value on every path: its body must have a value of the
 return type or be diverging.

@@ -63,7 +63,7 @@ See [Modules and items](../items/index.md) and its sections.
 module          = { inner_attribute } { item } ;
 item            = { attribute } [ "pub" ] item_kind ;
 item_kind       = use_decl | extend_decl | struct_decl | class_decl | enum_decl | errset_decl
-                | function_decl | static_decl | trait_decl | impl_decl | extern_block ;
+                | function_decl | global_decl | trait_decl | impl_decl | extern_block ;
 
 attribute       = "@" attr_name [ attr_args ] ;
 inner_attribute = "@" "!" attr_name [ attr_args ] ;
@@ -111,7 +111,7 @@ generic_params  = "[" generic_param { "," generic_param } [ "," ] "]" ;
 generic_param   = identifier [ ":" path { "+" path } ] ;
 
 // globals                                                    (Global variables)
-static_decl     = "static" [ "mut" | "smu" ] type identifier "=" const_expr terminator ;
+global_decl     = [ "mut" | "smu" ] type identifier "=" const_expr terminator ;   // since 0.0.2
 const_expr      = expression ;                                        // restricted, see Constant expressions
 
 // traits and impls                                           (Traits and implementations)

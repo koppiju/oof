@@ -7,7 +7,7 @@ impl Shape {
     Shape unit() { Self::Rect(h: 1.0, w: 1.0) }
 }
 struct Holder(Shape s, i32 n)
-static Shape G = Shape::Circle(1.0)
+Shape G = Shape::Circle(1.0)
 Shape pick(bool b) { if b { Shape::Circle(2.0) } else { Shape::Empty } }
 u8 main() {
     h := Holder(Shape::unit(), 3)

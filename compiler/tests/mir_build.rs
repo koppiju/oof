@@ -404,7 +404,7 @@ fn moving_out_by_indexing_or_of_a_global_is_an_error() {
     assert!(e.contains("cannot move the value of the move type `*Node` out of `a[1]` by indexing"), "{e}");
     let ok = build(&format!("{NODE}u8 main() {{ mut [?*Node; 1] a = [some(new Node(1, none))]\n n := a[0]\n 0 }}"));
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
-    let e = single_error(&format!("{NODE}static ?*Node G = none\nu8 main() {{ n := G\n 0 }}"));
+    let e = single_error(&format!("{NODE}?*Node G = none\nu8 main() {{ n := G\n 0 }}"));
     assert!(e.contains("out of `G`: `G` is a global variable"), "{e}");
 }
 

@@ -89,10 +89,10 @@ fn smu_types() {
     ok_main("smu i64 counter = 0\nlock counter as c { }\nlock counter as d { }");
 }
 
-/// `static smu T x`: shared-mutable globals.
+/// `smu T x`: shared-mutable globals.
 #[test]
 fn smu_globals() {
-    let t = ok("static smu i64 total = 0\nu8 main() { lock total as mut t { t += 1 }\n 0 }");
+    let t = ok("smu i64 total = 0\nu8 main() { lock total as mut t { t += 1 }\n 0 }");
     assert_eq!(t.smu_statics.len(), 1);
-    err("static smu i64 total = 0\nu8 main() { i64 x = total\n 0 }", "can only be accessed in a `lock` block");
+    err("smu i64 total = 0\nu8 main() { i64 x = total\n 0 }", "can only be accessed in a `lock` block");
 }

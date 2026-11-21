@@ -240,7 +240,7 @@ from the code that started its context towards that code's own callers and conte
 
 ```oof
 smu [Promise[i64]] waiting = new [Promise[i64]]   // error: shared-mutable storage cannot hold promises
-@tls static mut ?Promise[i64] pending = none        // error: a global variable cannot hold promises
+@tls mut ?Promise[i64] pending = none        // error: a global variable cannot hold promises
 ```
 
 Because promises stay on the spawn tree, joins form a tree. A thread that holds locks never waits, so it always runs
@@ -260,7 +260,7 @@ point of the mistake, instead of a hang. Acquiring a lock that the same thread a
 check.
 
 ```oof
-static smu i64 total = 0
+smu i64 total = 0
 u0 add_one() { lock total as mut t { t += 1 } }
 u0 apply(fn u0 () f) { f() }
 

@@ -10,7 +10,7 @@ fn errors(o: &Out) -> Vec<String> {
 
 #[test]
 fn deadlock_checks_outside_of_locks_are_proven() {
-    let o = run("static smu i64 c = 0\nu0 add() { lock c as mut v { v += 1 } }\n\
+    let o = run("smu i64 c = 0\nu0 add() { lock c as mut v { v += 1 } }\n\
                  u8 main() { p := context { 1 }\n i32 r = Promise::join(p)\n smu i64 d = 0\n lock d as mut v { v = 2 }\n 0 }");
     assert!(o.all_proven("main", RtKind::DeadlockCheck));
     assert!(o.verdicts("main", RtKind::LockAcquire).iter().all(|v| matches!(v, Verdict::Residual(_))));
@@ -29,17 +29,17 @@ fn waits_while_holding_a_lock_are_refuted() {
 #[test]
 fn calls_under_locks_make_callee_waits_residual_or_errors() {
     // a function pointer may be called under a lock: the waits of functions whose address is taken stay checked
-    let src = "static smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\nu0 apply(fn u0 () f) { f() }\n\
+    let src = "smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\nu0 apply(fn u0 () f) { f() }\n\
                u8 main() { smu i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }";
     let o = run(src);
     assert!(o.reasons("add", RtKind::DeadlockCheck).contains(&ReasonKind::Parameter));
     assert!(errors(&o).is_empty(), "{:?}", errors(&o));
     // a direct call of a function that always waits is an error
-    let o = run("static smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
+    let o = run("smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
                  u8 main() { smu i64 o = 0\n lock o as mut v { add() }\n 0 }");
     assert!(errors(&o).iter().any(|e| e.contains("`add` waits (locks or joins) on every path")));
     // a function that waits on some paths only: its check stays
-    let o = run("static smu i64 t = 0\nu0 maybe(bool b) { if b { lock t as mut v { v += 1 } } }\n\
+    let o = run("smu i64 t = 0\nu0 maybe(bool b) { if b { lock t as mut v { v += 1 } } }\n\
                  u8 main() { smu i64 o = 0\n lock o as mut v { maybe(false) }\n 0 }");
     assert!(errors(&o).is_empty(), "{:?}", errors(&o));
     assert!(!o.reasons("maybe", RtKind::DeadlockCheck).is_empty());

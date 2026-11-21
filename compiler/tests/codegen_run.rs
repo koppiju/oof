@@ -952,7 +952,7 @@ fn push_relocation_check_uses_call_site() {
 fn constant_globals_are_c_constants() {
     use mini_oof::passes::{mir_build, resolver::load_source, type_checker::check_program};
     use mini_oof::utils::diag::Diags;
-    let src = "static i64 N = 1000 * 3\nstatic ?i32 O = some(1)\nu8 main() { i64 n = N\n 0 }\n";
+    let src = "i64 N = 1000 * 3\n?i32 O = some(1)\nu8 main() { i64 n = N\n 0 }\n";
     let mut diags = Diags::default();
     let program = load_source(src, &mut diags);
     let typed = check_program(&program, &mut diags);
@@ -961,7 +961,7 @@ fn constant_globals_are_c_constants() {
     let c = emit_c(&program, &typed, &mir.bodies, OwnershipRepr::Parent);
     let n = typed.statics.keys().copied().find(|d| typed.static_consts.contains_key(d)).expect("folded global");
     let o = typed.statics.keys().copied().find(|d| *d != n).expect("other global");
-    assert!(c.contains(&format!("static const int64_t oof_g_{} = ((int64_t)UINT64_C(3000));", n.0)), "{c}");
+    assert!(c.contains(&format!("const int64_t oof_g_{} = ((int64_t)UINT64_C(3000));", n.0)), "{c}");
     assert!(!c.contains(&format!("oof_g_{} = oof_f_", n.0)), "{c}");
     assert!(c.contains(&format!("oof_g_{} = oof_f_", o.0)), "{c}");
 }

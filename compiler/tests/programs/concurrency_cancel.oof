@@ -3,7 +3,7 @@
 // discards its value. The shared-mutable flag tells the main thread that the context is running.
 use std.io
 
-static smu bool started = false
+smu bool started = false
 
 u8 main() {
     p := context {

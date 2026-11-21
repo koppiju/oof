@@ -61,7 +61,7 @@ fn brackets_after_a_name_depend_on_what_it_denotes() {
     let t = ok("T id[T](T x) { x }\nu8 main() { id := [1u8, 2]; i := 1usize; a := id[i]; 0 }");
     assert_eq!(local_ty(&t, "a"), "u8");
     // a global array is indexed
-    ok("static [u8; 2] TABLE = [1, 2]\nu8 main() { a := TABLE[1]; 0 }");
+    ok("[u8; 2] TABLE = [1, 2]\nu8 main() { a := TABLE[1]; 0 }");
     // a generic struct and a payload-free variant of a generic enum take type arguments
     let generic = "struct P[T](T v)\nenum M[T] { Just(T), Nothing }\n";
     ok(&format!("{generic}u8 main() {{ p := P[u16](1); u16 v = p.v; m := M::Nothing[u32]; 0 }}"));

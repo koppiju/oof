@@ -104,23 +104,23 @@ fn printing() {
 #[test]
 fn statics() {
     ok(
-        "static u32 MAX = 1_000\nstatic [u8; 4] MAGIC = [0x7f, 'E' as u8, 'L' as u8, 'F' as u8]\nstatic []char G = \"hello\"\nstatic u32 A = B + 1\nstatic u32 B = 2\n@tls\nstatic mut u64 count = 0\nu8 main() { count += 1; u32 m = MAX; [u8; MAX2] z = [0; 3]; 0 }\nstatic usize MAX2 = 3\n",
+        "u32 MAX = 1_000\n[u8; 4] MAGIC = [0x7f, 'E' as u8, 'L' as u8, 'F' as u8]\n[]char G = \"hello\"\nu32 A = B + 1\nu32 B = 2\n@tls\nmut u64 count = 0\nu8 main() { count += 1; u32 m = MAX; [u8; MAX2] z = [0; 3]; 0 }\nusize MAX2 = 3\n",
     );
-    err("static mut u32 counter = 0\nu8 main() { 0 }", "must be `@tls` or `smu`");
-    err("static u32 C = D\nstatic u32 D = C\nu8 main() { 0 }", "cyclic initialization");
+    err("mut u32 counter = 0\nu8 main() { 0 }", "must be `@tls` or `smu`");
+    err("u32 C = D\nu32 D = C\nu8 main() { 0 }", "cyclic initialization");
     err(
-        "u32 compute() { 1 }\nstatic u32 E = compute()\nu8 main() { 0 }",
+        "u32 compute() { 1 }\nu32 E = compute()\nu8 main() { 0 }",
         "function calls are not constant expressions",
     );
-    err("static u32 X = 1\nu8 main() { X = 2; 0 }", "is not mutable");
+    err("u32 X = 1\nu8 main() { X = 2; 0 }", "is not mutable");
 }
 
 /// Immutable integer and `char` globals with constant initializers are folded (`Typed::static_consts`); mutable
 /// globals, other types and values that overflow their type are initialized at run time.
 #[test]
 fn constant_statics_are_folded() {
-    let t = ok("static i64 A = B * 2 + 1\nstatic i64 B = 20\nstatic char C = 'a'\nstatic u8 D = 300 as u8\n\
-                static i32 OVER = 2147483647 + 1\nstatic ?i32 O = some(1)\n@tls\nstatic mut i32 M = 1\nu8 main() { 0 }");
+    let t = ok("i64 A = B * 2 + 1\ni64 B = 20\nchar C = 'a'\nu8 D = 300 as u8\n\
+                i32 OVER = 2147483647 + 1\n?i32 O = some(1)\n@tls\nmut i32 M = 1\nu8 main() { 0 }");
     // A, B, C, D; not OVER, O, M
     let mut values: Vec<i128> = t.static_consts.values().copied().collect();
     values.sort();

@@ -1,6 +1,6 @@
 //@ compile-fail: a global variable of type `?Promise[i64]` cannot hold promises
 // A promise in a global variable could be joined by any function, so joins would no longer follow the spawn tree.
-@tls static mut ?Promise[i64] pending = none
+@tls mut ?Promise[i64] pending = none
 
 u8 main() {
     0

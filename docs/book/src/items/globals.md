@@ -1,33 +1,36 @@
 # Global variables
 
 ```text
-static_decl = "static" [ "mut" | "smu" ] type identifier "=" const_expr terminator ;
+global_decl = [ "mut" | "smu" ] type identifier "=" const_expr terminator ;
 ```
 
-A global variable is declared at module level with the keyword `static`. It exists for the whole execution of the
-program (or, with `@tls`, of each thread):
+A global variable is declared at module level like a local variable with an explicit type, without a keyword
+(*since 0.0.2*; 0.0.1 wrote `static` in front). It exists for the whole execution of the program (or, with `@tls`,
+of each thread):
 
 ```oof
-static u32 MAX_USERS = 1_000
-pub static f64 TAU = 6.283185307179586
-static [u8; 4] MAGIC = [0x7f, 'E' as u8, 'L' as u8, 'F' as u8]
-static []char GREETING = "hello"
+u32 MAX_USERS = 1_000
+pub f64 TAU = 6.283185307179586
+[u8; 4] MAGIC = [0x7f, 'E' as u8, 'L' as u8, 'F' as u8]
+[]char GREETING = "hello"
 
 @tls
-static mut u64 request_count = 0
+mut u64 request_count = 0
 ```
 
 ## Rules
 
-1. The keyword `static` is required. A declaration without it at module level is a syntax error.
+1. A module-level item that starts with a type is a global variable if the name is followed by `=`, and a function
+   if it is followed by `(` or by type parameters `[`. `static` is a reserved word; writing it in front of a global
+   variable is an error that suggests removing it.
 2. The type must be written explicitly. The shorthand `name := e` is not allowed. The type must not be `u0`.
 3. Every global variable has an initializer, which must be a [constant expression](#constant-expressions).
 4. A global variable is immutable unless declared `mut` or `smu`. **Every mutable global variable must be either
    `@tls` (thread-local) or `smu`** (shared-mutable, accessed in `lock` blocks; see [Concurrency](../concurrency.md)):
 
    ```oof
-   static mut u32 counter = 0         // error: a mutable global variable must be `@tls` or `smu`
-   static smu u32 hits = 0            // ok: lock hits as mut h { h += 1 }
+   mut u32 counter = 0         // error: a mutable global variable must be `@tls` or `smu`
+   smu u32 hits = 0            // ok: lock hits as mut h { h += 1 }
    ```
 5. A global variable is never moved-out or uninitialized. Moving out of a global is a compile error. A global of an
    optional type can be emptied by assigning `none` or with `replace`.
@@ -51,7 +54,7 @@ that thread.
 
 ```oof
 @tls
-static mut ?*Cache cache = none
+mut ?*Cache cache = none
 
 u0 reset_cache() {
     cache = some(new Cache())      // the previous cache, if any, is destroyed
@@ -86,11 +89,11 @@ evaluation is a compile error.
 The initializers of global variables can refer to each other in any order, but not cyclically:
 
 ```oof
-static u32 A = B + 1
-static u32 B = 2           // ok, A = 3
-static u32 C = D
-static u32 D = C           // error: cyclic initialization of `C` and `D`
-static u32 E = compute()   // error: function calls are not constant expressions
+u32 A = B + 1
+u32 B = 2           // ok, A = 3
+u32 C = D
+u32 D = C           // error: cyclic initialization of `C` and `D`
+u32 E = compute()   // error: function calls are not constant expressions
 ```
 
 *Note:* a future version will allow non-constant initializers, evaluated before `main`.

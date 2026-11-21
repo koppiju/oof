@@ -951,23 +951,30 @@ fn errsets() {
 }
 
 #[test]
-fn statics() {
-    let item = only_item("@tls static mut ?*Cache cache = none;");
+/// Global variables are written `[mut | smu] T name = value`, without a keyword (D75).
+fn globals() {
+    let item = only_item("@tls mut ?*Cache cache = none;");
     assert_eq!(item.attrs[0].name.name, "tls");
     let ItemKind::Static(s) = item.kind else { panic!() };
     assert_eq!(s.modifier, DeclModifier::Mut);
     assert_eq!(ty_str(&s.ty), "?*Cache");
     assert_eq!(s.name.name, "cache");
     assert_eq!(sx(&s.value), "none");
-    let ItemKind::Static(s) = only_item("static [u8; 2] M = [0x7f, 'E' as u8];").kind else { panic!() };
+    let ItemKind::Static(s) = only_item("[u8; 2] M = [0x7f, 'E' as u8];").kind else { panic!() };
     assert_eq!(s.modifier, DeclModifier::None);
     assert_eq!(sx(&s.value), "[127, (as 'E' u8)]");
-    let ItemKind::Static(s) = only_item("static smu i32 hits = 0").kind else { panic!() };
+    let ItemKind::Static(s) = only_item("smu i32 hits = 0").kind else { panic!() };
     assert_eq!(s.modifier, DeclModifier::Smu);
     assert_eq!(ty_str(&s.ty), "i32");
-    let ItemKind::Static(s) = only_item("static &smu Node n = x").kind else { panic!() };
+    let ItemKind::Static(s) = only_item("&smu Node n = x").kind else { panic!() };
     assert_eq!((s.modifier, ty_str(&s.ty)), (DeclModifier::None, "&smu Node".to_string()));
-
+    // the token after the name tells a global from a function
+    let module = m("pub u32 MAX = 10\nu32 max() { MAX }\nT id[T](T x) { x }\nfn i32 (i32) F = g");
+    let kinds: Vec<_> = module.items.iter().map(|i| matches!(i.kind, ItemKind::Static(_))).collect();
+    assert_eq!(kinds, vec![true, false, false, true]);
+    assert!(module.items[0].is_pub);
+    let errs = module_errors("static u32 MAX = 10");
+    assert_eq!(errs, vec![("global variables are declared without `static`: write `u32 MAX = 10`".into(), "static".into())]);
 }
 
 #[test]
@@ -1092,7 +1099,7 @@ fn attributes() {
 #[test]
 fn item_errors_and_recovery() {
     // errors in several items: each is reported and the remaining items are parsed
-    let src = "u32 f(u32 a { a }\nstruct S(u32)\nstatic u32 X = ;\nu32 g() { 1 }\nenum E { A }";
+    let src = "u32 f(u32 a { a }\nstruct S(u32)\nu32 X = ;\nu32 g() { 1 }\nenum E { A }";
     let (module, errors) = parse_module(src);
     let msgs: Vec<_> = errors.iter().map(|e| (e.msg.as_str(), &src[e.span.lo..e.span.hi])).collect();
     assert_eq!(
@@ -1396,8 +1403,8 @@ use std.io
 use std.io::{ println as say }
 extend u64 as Meters
 errset App = IoErr | ParseErr
-static i32 X = 3
-static u32 Y = X
+i32 X = 3
+u32 Y = X
   + 1
 trait T {
     u0 .f()

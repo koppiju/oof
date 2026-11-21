@@ -3,7 +3,7 @@
 // use it by link, `&smu i64`) and a `smu` global; the totals are deterministic.
 use std.io
 
-static smu i64 hits = 0
+smu i64 hits = 0
 
 u0 count(&smu i64 c, i64 n) {
     for i in 0..n {
