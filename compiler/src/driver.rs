@@ -95,7 +95,7 @@ pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Comp
     if !mono_diags.is_empty() {
         return Err(render_all(&program, &mono_diags));
     }
-    let lift_diags = mir_build::lift_contexts(&mut program, &mut typed);
+    let lift_diags = mir_build::lift(&mut program, &mut typed);
     if lift_diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(render_all(&program, &lift_diags));
     }

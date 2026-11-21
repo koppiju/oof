@@ -20,7 +20,11 @@ impl Builder<'_, '_> {
             ExprKind::Unsafe(x) => self.expr_into(dest, *x),
             ExprKind::Context(_) => self.error(
                 "internal error: a `context` block was not lifted before MIR construction".into(),
-                "run `mir_build::lift_contexts` first",
+                "run `mir_build::lift` first",
+            ),
+            ExprKind::Lambda { .. } => self.error(
+                "internal error: a lambda was not lifted before MIR construction".into(),
+                "run `mir_build::lift` first",
             ),
             ExprKind::Spawn { func, captures } => self.spawn_into(dest, *func, captures),
             ExprKind::If { cond, then, else_ } => self.if_into(dest, cond, *then, *else_),

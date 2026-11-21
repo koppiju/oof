@@ -37,7 +37,7 @@ fn run(src: &str) -> Out {
     let mut typed = check_program(&program, &mut diags);
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "front end errors: {errors:#?}");
-    let lift_errors = mir_build::lift_contexts(&mut program, &mut typed);
+    let lift_errors = mir_build::lift(&mut program, &mut typed);
     assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
     let mut mir = mir_build::build(&program, &typed);
     assert!(mir.diags.is_empty(), "MIR errors: {:#?}", mir.diags);

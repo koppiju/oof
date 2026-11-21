@@ -1,0 +1,59 @@
+//! Lambda lifting (phase 0 of MIR construction, HIR → HIR, before context lifting): every lambda
+//! (`docs/book/src/expr/lambdas.md`) becomes a function of its own, and the lambda expression becomes the constant
+//! function pointer [`ExprKind::FnRef`] to it. A lambda captures nothing (the type checker rejects uses of the
+//! enclosing code's locals), so the lifted function is just the lambda's body with its parameters.
+//!
+//! The lifted functions are named `<function>::lambda#<n>` (in the report and in runtime failures).
+//!
+//! **Order:** outermost lambdas first; a nested lambda is lifted out of the function its enclosing lambda became.
+//! Runs after monomorphization (bodies are concrete).
+
+use std::collections::VecDeque;
+
+use crate::datastructures::ir::hir::{ExprId, ExprKind};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::{ParamSig, Typed};
+use crate::datastructures::types::ty::TyKind;
+use crate::passes::resolver::Program;
+
+/// Lifts every lambda of the program into a function of its own (see the module documentation).
+pub(super) fn lift(program: &mut Program, typed: &mut Typed) {
+    let mut defs: Vec<DefId> = typed.bodies.keys().copied().collect();
+    defs.sort();
+    let mut queue: VecDeque<DefId> = defs.into();
+    while let Some(def) = queue.pop_front() {
+        let mut count = 0;
+        while let Some(lambda) = typed.bodies[&def].find_outermost(|k| matches!(k, ExprKind::Lambda { .. })) {
+            count += 1;
+            queue.push_back(lift_one(program, typed, def, lambda, count));
+        }
+    }
+}
+
+/// Lifts the lambda `lambda` (the `n`-th of its body) out of the body of `def`; returns the lifted function.
+fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId, n: usize) -> DefId {
+    let body = &typed.bodies[&def];
+    let expr = body.expr(lambda);
+    let ExprKind::Lambda { params, body: value } = &expr.kind else { unreachable!("not a lambda") };
+    let TyKind::Fn(fn_ty) = typed.types.kind(expr.ty) else { unreachable!("a lambda has a function type") };
+    let ret = fn_ty.ret;
+    let mut lifted_body = body.extract(*value);
+    lifted_body.params = params.clone();
+    let param_sigs: Vec<ParamSig> = params
+        .iter()
+        .map(|l| {
+            let decl = &lifted_body.locals[l.0 as usize];
+            ParamSig { name: decl.name.clone(), ty: decl.ty, mutable: decl.mutable }
+        })
+        .collect();
+    let span = expr.span;
+    let lifted = super::add_lifted_fn(program, typed, def, format!("lambda#{n}"), span, param_sigs, ret);
+    lifted_body.owner = lifted;
+    typed.bodies.insert(lifted, lifted_body);
+
+    // the enclosing body refers to the lifted function instead
+    let body = typed.bodies.get_mut(&def).expect("body");
+    body.exprs[lambda.0 as usize].kind = ExprKind::FnRef { def: lifted, ty_args: vec![] };
+    *body = body.extract(body.value);
+    lifted
+}

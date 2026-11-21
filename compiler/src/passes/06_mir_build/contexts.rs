@@ -23,8 +23,8 @@ mod structured;
 use std::collections::VecDeque;
 
 use crate::datastructures::ir::hir::{self, Capture, CaptureMode, ExprId, ExprKind, LocalKind};
-use crate::datastructures::types::def::{Def, DefId};
-use crate::datastructures::types::sigs::{FnSig, ParamSig, Typed};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::{ParamSig, Typed};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
@@ -34,14 +34,14 @@ use crate::utils::items::def_module;
 /// Lifts every `context` block of the program into a function of its own (see the module documentation). Returns
 /// the errors (uses a context cannot make, promises that may outlive the locals their context links to, links in
 /// shared-mutable storage).
-pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
+pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     let mut diags = structured::smu_storage_rule(&TyCx { program, typed });
     let mut defs: Vec<DefId> = typed.bodies.keys().copied().collect();
     defs.sort();
     let mut queue: VecDeque<DefId> = defs.into();
     while let Some(def) = queue.pop_front() {
         let mut count = 0;
-        while let Some(ctx) = outermost_context(&typed.bodies[&def]) {
+        while let Some(ctx) = typed.bodies[&def].find_outermost(is_context) {
             count += 1;
             match lift_one(program, typed, def, ctx, count) {
                 Ok(lifted) => queue.push_back(lifted),
@@ -56,7 +56,7 @@ pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
         diags.extend(structured::check(&TyCx { program, typed }, &typed.bodies[&def]));
     }
     for (def, (_, body)) in &typed.statics {
-        if let Some(c) = outermost_context(body) {
+        if let Some(c) = body.find_outermost(is_context) {
             let span = body.expr(c).span;
             diags.push(Diag::error(def_module(program, *def), span, "a `context` block cannot run in the initializer \
                                                                         of a global variable"));
@@ -65,19 +65,8 @@ pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     diags
 }
 
-/// The first `context` block of the body that is not nested in another one.
-fn outermost_context(body: &hir::Body) -> Option<ExprId> {
-    let mut stack = vec![body.value];
-    while let Some(e) = stack.pop() {
-        let kind = &body.expr(e).kind;
-        if let ExprKind::Context(_) = kind {
-            return Some(e);
-        }
-        let (mut es, _) = kind.children();
-        es.reverse();
-        stack.extend(es);
-    }
-    None
+fn is_context(kind: &ExprKind) -> bool {
+    matches!(kind, ExprKind::Context(_))
 }
 
 /// Lifts the context block `ctx` (the `n`-th of its body) out of the body of `def`; returns the lifted function.
@@ -88,39 +77,15 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
     let captured = captures::classify(&TyCx { program, typed }, &body, inner)
         .map_err(|b| Diag::error(module, b.span, b.msg).note(b.note))?;
 
-    let parent = program.def(def).clone();
-    let lifted = program.defs.add(Def {
-        kind: parent.kind,
-        name: format!("context#{n}"),
-        module: parent.module,
-        parent: Some(def),
-        is_pub: false,
-        span: body.expr(ctx).span,
-    });
-
     // the lifted body: the block, with the captured locals as parameters
     let mut lifted_body = body.extract(inner);
-    lifted_body.owner = lifted;
     lifted_body.params = captured.iter().map(|c| c.local).collect();
     let params: Vec<ParamSig> = captured.iter().map(|c| make_parameter(&mut lifted_body, c, typed)).collect();
     let ret = lifted_body.expr(lifted_body.value).ty;
     let ret = if ret == typed.common.never { typed.common.unit } else { ret };
-    // a lifted context is part of its enclosing function, so it inherits its static mode
-    let static_mode = typed.fns.get(&def).map(|s| s.static_mode).unwrap_or_default();
-    typed.fns.insert(
-        lifted,
-        FnSig {
-            params,
-            ret,
-            receiver: None,
-            self_ty: None,
-            errset: None,
-            result: ret,
-            is_unsafe: false,
-            is_extern: false,
-            static_mode,
-        },
-    );
+    let span = body.expr(ctx).span;
+    let lifted = super::add_lifted_fn(program, typed, def, format!("context#{n}"), span, params, ret);
+    lifted_body.owner = lifted;
     typed.contexts.insert(lifted, captured.iter().map(|c| c.mode).collect());
     typed.bodies.insert(lifted, lifted_body);
 

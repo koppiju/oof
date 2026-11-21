@@ -1,0 +1,53 @@
+//@ run
+// Arrow lambdas as values: in struct fields, as values of match arms, in methods and generic functions (one lifted
+// function per instantiation), nested lambdas and callbacks without parameters.
+use std.io
+
+struct Op(char symbol, fn i32 (i32, i32) apply)
+
+struct Counter(u32 n)
+
+impl Counter {
+    u32 .scaled(u32 k) {
+        scale := (u32 v, u32 by) => v * by
+        scale(this.n, k)
+    }
+}
+
+fn i32 (i32, i32) op_for(char c) {
+    match c {
+        '+' => (a, b) => a + b,
+        '-' => (a, b) => a - b,
+        _ => (a, b) => a * b,
+    }
+}
+
+T via_lambda[T](T x) {
+    id := (T v) => v
+    id(x)
+}
+
+u0 repeat(u32 n, fn u0 () f) {
+    for i in 0..n {
+        f()
+    }
+}
+
+u8 main() {
+    ops := [Op('+', (a, b) => a + b), Op('*', (a, b) => a * b)]
+    for op in &ops {
+        f := op.apply
+        io::println("% %", op.symbol, f(6, 7))
+    }
+    minus := op_for('-')
+    times := op_for('x')
+    io::println("% %", minus(10, 4), times(3, 5))
+
+    io::println("%", Counter(7).scaled(6))
+    io::println("% %", via_lambda(5), via_lambda(true))
+
+    make := (i32 x) => (i32 y) => y + 1
+    io::println("%", make(0)(41))
+    repeat(2, () => io::println("tick"))
+    0
+}

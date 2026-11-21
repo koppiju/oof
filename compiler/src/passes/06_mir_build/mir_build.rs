@@ -9,8 +9,9 @@
 //! `hbc/runtime-checks.md`) is present; pass 7 (`hbc`) later erases what it proves unnecessary.
 //!
 //! **Phases** (see [`build`] and `.agent/notes/mir-lowering.md`):
-//! 0. context lifting ([`lift_contexts`], run by the driver before [`build`], HIR → HIR): every `context` block
-//!    becomes a function of its own, started by [`hir::ExprKind::Spawn`];
+//! 0. lifting ([`lift`], run by the driver before [`build`], HIR → HIR): every lambda becomes a function of its
+//!    own, referred to by [`hir::ExprKind::FnRef`] ([`lambdas`]), then every `context` block becomes a function of its
+//!    own, started by [`hir::ExprKind::Spawn`] ([`contexts`]);
 //! 1. lowering of all bodies ([`lower`]): HIR → control-flow graph. Scope exits are emitted as unelaborated
 //!    `DestroyGroup { check: None }` statements listing every local of the exited scopes (reverse declaration
 //!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
@@ -33,6 +34,7 @@
 //! remains; instrumentation ordinals are dense per item and kind.
 //!
 //! **Files:**
+//! - `lambdas.rs`: lambda lifting,
 //! - `contexts.rs`: context lifting, with the sub-modules in `contexts/`: `captures` (how a context uses the locals
 //!   of the enclosing body) and `structured` (structured contexts, links in shared-mutable storage),
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
@@ -49,6 +51,7 @@
 mod cfg;
 mod contexts;
 mod elaborate;
+mod lambdas;
 mod lower;
 pub mod pretty;
 mod sites;
@@ -58,13 +61,13 @@ use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::ir::hir;
 use crate::datastructures::ir::mir;
-use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{Def, DefId};
+use crate::datastructures::types::sigs::{FnSig, ParamSig, Typed};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
-pub use self::contexts::lift as lift_contexts;
 pub use crate::datastructures::instrumentation::InstrInfo;
 pub(crate) use self::cfg::{reachable, successors};
 pub(crate) use self::sites::Sites;
@@ -78,6 +81,43 @@ pub struct MirOutput {
     pub instrs: Vec<InstrInfo>,
     /// errors of the definite-initialization analysis
     pub diags: Vec<Diag>,
+}
+
+/// Phase 0 (HIR → HIR, before [`build`]): lifts every lambda, then every `context` block, into a function of its
+/// own. Returns the errors of context lifting (see [`contexts::lift`]).
+pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
+    lambdas::lift(program, typed);
+    contexts::lift(program, typed)
+}
+
+/// Adds the signature of the function `name` lifted out of the function `def` (named `<def>::<name>`) and returns
+/// it. The lifted function is part of `def`, so it inherits its static mode; it is not a method, cannot fail and is
+/// not `unsafe`.
+fn add_lifted_fn(
+    program: &mut Program,
+    typed: &mut Typed,
+    def: DefId,
+    name: String,
+    span: Span,
+    params: Vec<ParamSig>,
+    ret: TyId,
+) -> DefId {
+    let (kind, module) = (program.def(def).kind, program.def(def).module);
+    let lifted = program.defs.add(Def { kind, name, module, parent: Some(def), is_pub: false, span });
+    let static_mode = typed.fns.get(&def).map(|s| s.static_mode).unwrap_or_default();
+    let sig = FnSig {
+        params,
+        ret,
+        receiver: None,
+        self_ty: None,
+        errset: None,
+        result: ret,
+        is_unsafe: false,
+        is_extern: false,
+        static_mode,
+    };
+    typed.fns.insert(lifted, sig);
+    lifted
 }
 
 /// Lowers every function body and every global initializer of the program to MIR.

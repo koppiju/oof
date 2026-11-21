@@ -23,7 +23,7 @@ fn build(src: &str) -> Built {
     let mut typed = check_program(&program, &mut diags);
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "front end errors: {errors:#?}");
-    let lift_errors = mir_build::lift_contexts(&mut program, &mut typed);
+    let lift_errors = mir_build::lift(&mut program, &mut typed);
     assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
     let mir = mir_build::build(&program, &typed);
     Built { program, typed, mir }
@@ -795,7 +795,7 @@ fn context_lifting_rejects_unstructured_uses() {
         let mut program = load_source(src, &mut diags);
         let mut typed = check_program(&program, &mut diags);
         assert!(!diags.has_errors(), "{:?}", diags.list);
-        mir_build::lift_contexts(&mut program, &mut typed).into_iter().map(|d| d.msg).collect::<Vec<_>>()
+        mir_build::lift(&mut program, &mut typed).into_iter().map(|d| d.msg).collect::<Vec<_>>()
     };
     let errs = lift("struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { b.v } }\nu8 main() { i32 r = Promise::join(f())\n 0 }");
     assert!(errs.iter().any(|e| e.contains("must be stored in a local variable or joined right away")), "{errs:?}");
