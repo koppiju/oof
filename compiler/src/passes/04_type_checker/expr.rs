@@ -282,6 +282,7 @@ impl<'p> Checker<'p> {
         match self.lookup_path(path) {
             None => self.invalid_expr(span, origin, format!("cannot find value `{}` in this scope", name)),
             Some(Binding::Module(_)) => self.invalid_expr(span, origin, format!("`{}` is a module, not a value", name)),
+            Some(Binding::Fns(fs)) if self.reject_ctor_path(path, &fs, span) => self.error_expr(span, origin),
             Some(Binding::Fns(fs)) => self.fn_ref(&name, &fs, &explicit, ex, span, origin),
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Static => {

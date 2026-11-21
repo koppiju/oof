@@ -112,6 +112,11 @@ fn match_args(params: &[(String, TyId)], args: &[ast::Arg]) -> Result<Vec<usize>
     Ok(map)
 }
 
+/// Whether candidate `c` takes the arguments `args` by number and names (whatever their types).
+pub(super) fn accepts_args(c: &Cand, args: &[ast::Arg]) -> bool {
+    match_args(&c.params, args).is_ok()
+}
+
 /// Whether the conversion ranks `a` are better than `b`: nowhere worse and somewhere better.
 fn better(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).all(|(x, y)| x <= y) && a.iter().zip(b).any(|(x, y)| x < y)

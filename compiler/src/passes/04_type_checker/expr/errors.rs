@@ -60,7 +60,10 @@ impl<'p> Checker<'p> {
     /// "call to `f`" or "call through a function pointer", for diagnostics.
     fn callee_desc(&self, call: ExprId) -> String {
         match hir::called_fn(&self.b.exprs, call) {
-            Some(f) => format!("call to `{}`", self.program.def(f).name),
+            Some(f) => match self.ctor_desc(f) {
+                Some(ctor) => format!("call to {}", ctor),
+                None => format!("call to `{}`", self.program.def(f).name),
+            },
             None => "call through a function pointer".into(),
         }
     }

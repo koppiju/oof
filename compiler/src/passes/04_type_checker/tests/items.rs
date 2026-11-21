@@ -19,6 +19,52 @@ fn constructors() {
     ok("struct Marker()\nu8 main() { m := Marker(); 0 }");
 }
 
+/// User-defined constructors `Self init(..)` (D71, `docs/book/src/items/structs.md#constructors`).
+const CTORS: &str = "struct Point(i32 x, i32 y)\nimpl Point {\n Self init(i32 v) { Self(v, v) }\n \
+                     Point init(bool b) { Point(0, 0) }\n}\n";
+
+#[test]
+fn user_defined_constructors_overload_the_field_wise_one() {
+    let t = ok(&format!("{}u8 main() {{ a := Point(1); b := Point(true); c := Point(1, 2); d := new Point(3); 0 }}", CTORS));
+    let b = main_body(&t);
+    assert_eq!(b.exprs.iter().filter(|e| matches!(e.kind, ExprKind::Call { .. })).count(), 3);
+    ok("class B[T](T v)\nimpl[T] B[T] { Self init(T a, T b) { Self(a) } }\nu8 main() { b := B(1u8, 2u8); 0 }");
+    // `Self(..)` is always the field-wise constructor, `Q(..)` chooses among all constructors
+    let q = "struct Q(u32 v)\nimpl Q { Self init(u8 s) { Self(1) } }\n";
+    err(&format!("{}u8 main() {{ q := Q(1); 0 }}", q), "ambiguous call to `Q`");
+    ok(&format!("{}u8 main() {{ q := Q(s: 1); r := Q(v: 1); 0 }}", q));
+}
+
+#[test]
+fn malformed_constructors_are_reported() {
+    err("struct P(i32 x)\nimpl P { Self init(i32 a) { Self(a) } }\nu8 main() { 0 }", "are the field types");
+    err("struct P(i32 x)\nimpl P { u0 mut.init(u8 a) {} }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
+    err("struct P(i32 x)\nimpl P { i32 init(u8 a) { 1 } }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
+    err("enum E { A }\nimpl E { Self init(u8 a) { E::A } }\nu8 main() { 0 }", "only structs and classes");
+    err(
+        "struct P(i32 x)\nimpl P { override Self init(i32 a) { Self(a) } }\nu8 main() { 0 }",
+        "`override` is only allowed in trait impls",
+    );
+    err(
+        "struct P(i32 x)\nimpl P { @implicit\n Self init(u8 a) { Self(1) } }\nu8 main() { 0 }",
+        "`@implicit` constructors are not supported yet",
+    );
+}
+
+#[test]
+fn constructors_are_only_called_through_their_type() {
+    err(&format!("{}u8 main() {{ p := Point::init(1); 0 }}", CTORS), "the constructor `Point::init` cannot be named");
+    err(&format!("{}u8 main() {{ f := Point::init; 0 }}", CTORS), "cannot be named");
+    err(&format!("{}u8 main() {{ p := Point(1); q := p.init(2); 0 }}", CTORS), "call it as `Point(..)`");
+}
+
+#[test]
+fn fallible_constructors_must_be_handled() {
+    let src = "errset E { BAD }\nstruct P(i32 x)\nimpl P { Self init(u8 a) !E { Self(1) } }\n";
+    ok(&format!("{}u8 main() {{ p := P(1u8)!!; q := new P(2u8) catch {{ P(0) }}; 0 }}", src));
+    err(&format!("{}u8 main() {{ p := P(1u8); 0 }}", src), "unhandled errors of `E` from call to the constructor `P(..)`");
+}
+
 #[test]
 fn named_args_reordered_keep_source_order() {
     let t = ok(&format!("{}u8 main() {{ b := Point(y: 2, x: 1); 0 }}", POINT));

@@ -165,11 +165,15 @@ impl<'p> Checker<'p> {
             let fsig = self.fn_sig(def);
             self.add_overload(&mut sets, def, &fsig);
             self.fns.insert(def, fsig);
+            if self.is_ctor(def) {
+                self.check_ctor_sig(def);
+            }
         }
         self.check_method_name_clashes(&sets);
     }
 
-    /// Lowers and checks the signature of function `def`. Also registers destructors (`u0 drop(Self self)`).
+    /// Lowers and checks the signature of function `def`. Also registers destructors (`u0 drop(Self self)`);
+    /// constructors (`Self init(..)`) are checked by the caller.
     /// Functions in `extern` blocks and destructors cannot have an error set clause (`docs/book/src/errors.md`).
     fn fn_sig(&mut self, def: DefId) -> FnSig {
         let info = &self.fn_items[&def];
@@ -198,18 +202,15 @@ impl<'p> Checker<'p> {
             self.error(sig.span, format!("function `{}` has no body", sig.name.name));
         }
         if sig.is_override && !in_trait_impl {
-            if in_trait {
-                self.error(sig.span, "`override` is only allowed in impls");
-            } else {
-                self.unsupported(sig.span, "`override` of the field-wise constructor is");
-            }
+            self.error_note(
+                sig.span,
+                "`override` is only allowed in trait impls",
+                "it redefines a provided function of the trait; the field-wise constructor cannot be replaced",
+            );
         }
         let receiver = sig.receiver.map(|r| r.mutable);
         if self_ty.is_none() && receiver.is_some() {
             self.error(sig.name.span, "methods can only be declared in an `impl` block");
-        }
-        if self_def.is_some() && sig.name.name == "init" {
-            self.unsupported(sig.name.span, "user-defined constructors (`init`) are");
         }
         let explicit = Self::has_attr(&item.attrs, "explicit");
         match (self_def, self_ty, sig.name.name.as_str()) {

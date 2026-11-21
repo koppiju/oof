@@ -22,6 +22,7 @@
 //! - `items.rs`: item collection, checking the bodies of all items, `main`,
 //! - `signatures.rs`: signatures of structs, enums, functions and globals; enum and struct rules,
 //! - `structs.rs`: structs versus classes: copy fields, implicit `Copy` bounds, `@impl(...)` requests,
+//! - `ctors.rs`: user-defined constructors (`Self init(..)`): their signatures and how they are found,
 //! - `errsets.rs`: error sets, error set types and clauses, error ids,
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
 //! - `types.rs`: lowering of AST types, type display, type predicates (copy, numeric, ...),
@@ -44,6 +45,7 @@
 mod body;
 mod coerce;
 mod consts;
+mod ctors;
 mod errsets;
 mod expr;
 mod generics;

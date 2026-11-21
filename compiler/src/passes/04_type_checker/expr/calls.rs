@@ -7,8 +7,11 @@
 //! covers the type's parameters first). A call of a trait function (`Tr::f(..)`, `T::f(..)` for a type parameter
 //! `T`, `Self::f(..)`, `S::f(..)` for a type `S` implementing the trait) is a call of the trait member with the
 //! `Self` type as its type argument; monomorphization selects the implementing function.
+//!
+//! A constructor call `T(..)` chooses among the user-defined constructors `Self init(..)` of `T` (`ctors.rs`) and
+//! its field-wise constructor; `Self(..)` in an impl of `T` is always the field-wise constructor (D71).
 
-use super::overloads::{Cand, ResolvedCall, arg_count_msg};
+use super::overloads::{Cand, ResolvedCall, accepts_args, arg_count_msg};
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
@@ -110,8 +113,14 @@ impl<'p> Checker<'p> {
         {
             return Some(self.call_context_fn(f, args, span, origin));
         }
+        if let Some(call) = self.check_self_ctor_call(path, explicit.as_deref(), args, ex, span, origin) {
+            return Some(call);
+        }
         let name = path_str(path);
         let call = match self.lookup_path(path) {
+            Some(Binding::Fns(fs)) if self.reject_ctor_path(path, &fs, callee.span) => {
+                self.reject_call(args, span, origin)
+            }
             Some(Binding::Fns(fs)) => {
                 // `Self::f` in a generic impl: the impl's type arguments are those of `Self`
                 let known = match (explicit, path.segments[0].name.as_str(), self.self_ty) {
@@ -426,15 +435,42 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// `Self(..)` in an impl of a struct or class: a call of the field-wise constructor (never of an `init`, so that
+    /// a constructor builds its value without recursion or ambiguity; D71), with the type arguments of `Self` unless
+    /// given explicitly. `None` if `path` is not `Self`.
+    // the parameters describe the call
+    #[allow(clippy::too_many_arguments)]
+    fn check_self_ctor_call(
+        &mut self,
+        path: &ast::Path,
+        explicit: Option<&[TyId]>,
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> Option<ExprId> {
+        let ([segment], Some(def), Some(self_ty)) = (path.segments.as_slice(), self.self_def, self.self_ty) else {
+            return None;
+        };
+        if segment.name != "Self" || !self.structs.contains_key(&def) {
+            return None;
+        }
+        let known = explicit.map_or_else(|| self.type_args_of(self_ty), <[TyId]>::to_vec);
+        self.check_explicit_count(def, known.len(), span);
+        let cands = [self.field_wise_cand(def, &known, ex)];
+        Some(self.resolve_ctor_call(def, &cands, args, span, origin))
+    }
+
     /// True if the field-wise constructor of the struct `def` may be called outside its module: the struct and all
     /// its fields are `pub`.
     fn ctor_is_public(&self, def: DefId) -> bool {
         self.struct_items.get(&def).is_some_and(|(_, item, s)| item.is_pub && s.fields.iter().all(|f| f.is_pub))
     }
 
-    /// The field-wise constructor `S(a, b)` / `S(x: a, y: b)` of a struct, usable outside the struct's module only if
-    /// the struct and all its fields are `pub` (D71, `docs/book/src/items/visibility.md`). The type arguments of a generic struct
-    /// are `known` (explicit) or inferred.
+    /// A constructor call `T(..)` of the struct or class `def` (D71, `docs/book/src/items/structs.md#constructors`):
+    /// overload resolution among the accessible user-defined constructors `Self init(..)` and the field-wise
+    /// constructor `T(a, b)` / `T(x: a, y: b)` where it is accessible. The type arguments of a generic type are
+    /// `known` (explicit, or those of `Self`) or inferred.
     fn call_ctor(
         &mut self,
         def: DefId,
@@ -444,25 +480,102 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let name = self.program.def(def).name.clone();
-        let def_module = self.program.def(def).module;
-        if def_module != self.module && !self.ctor_is_public(def) {
-            self.error_note(
-                span,
-                format!("the field-wise constructor of `{}` is private to its module", name),
-                "it is public only if the type and all its fields are `pub`",
-            );
-        }
         self.check_explicit_count(def, known.len(), span);
+        let cands = self.ctor_cands(def, &known, ex, args, span);
+        self.resolve_ctor_call(def, &cands, args, span, origin)
+    }
+
+    /// Resolves a constructor call of `def` among `cands` and builds the call of the chosen `init`, or the value of
+    /// the field-wise constructor.
+    fn resolve_ctor_call(
+        &mut self,
+        def: DefId,
+        cands: &[Cand],
+        args: &[ast::Arg],
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let name = self.program.def(def).name.clone();
+        let Some(resolved) = self.resolve_overload(&name, cands, args, span) else {
+            return self.error_expr(span, origin);
+        };
+        let chosen = cands[resolved.cand].def;
+        if chosen == def {
+            return self.finish_field_wise_ctor(def, resolved, span, origin);
+        }
+        self.check_unsafe_call(chosen, &name, span);
+        self.finish_call(chosen, resolved, vec![], span, origin)
+    }
+
+    /// The candidates of a constructor call of `def` with `args`: the user-defined constructors visible here, and the
+    /// field-wise constructor if it is accessible here (in the type's module, or if the type and all its fields are
+    /// `pub`; D71, `docs/book/src/items/visibility.md#construction`). If no accessible constructor takes the arguments
+    /// (by number and names) but an inaccessible one does, or no constructor is accessible at all, that is reported
+    /// and the inaccessible ones are candidates too (to continue checking the call).
+    fn ctor_cands(&mut self, def: DefId, known: &[TyId], ex: Expect, args: &[ast::Arg], span: Span) -> Vec<Cand> {
+        let mut accessible = Vec::new();
+        let mut hidden = Vec::new();
+        for f in self.ctors_of(def) {
+            let d = self.program.def(f);
+            let cands = if d.is_pub || d.module == self.module { &mut accessible } else { &mut hidden };
+            cands.push(self.cand_of(f, false, known, ex));
+        }
+        let field_wise = self.field_wise_cand(def, known, ex);
+        if self.program.def(def).module == self.module || self.ctor_is_public(def) {
+            accessible.push(field_wise);
+        } else {
+            hidden.push(field_wise);
+        }
+        if accessible.iter().any(|c| accepts_args(c, args)) {
+            return accessible;
+        }
+        let taking: Vec<Cand> = hidden.iter().filter(|c| accepts_args(c, args)).cloned().collect();
+        if !taking.is_empty() {
+            self.report_private_ctors(def, Some(&taking), span);
+            accessible.extend(taking);
+        } else if accessible.is_empty() {
+            self.report_private_ctors(def, None, span);
+            accessible = hidden;
+        }
+        accessible
+    }
+
+    /// Reports that the constructors of `def` that take the arguments of a call (`taking`; `None`: all) are not
+    /// accessible here.
+    fn report_private_ctors(&mut self, def: DefId, taking: Option<&[Cand]>, span: Span) {
+        let name = self.program.def(def).name.clone();
+        let rule = "the field-wise constructor is public only if the type and all its fields are `pub`; a type with \
+                    private fields is built through its public constructors `pub Self init(..)`";
+        let msg = match taking {
+            Some([only]) if only.def == def => {
+                format!("the field-wise constructor of `{}` is private to its module", name)
+            }
+            Some(_) => format!("the constructors of `{}` that take these arguments are private to its module", name),
+            None => format!("the constructors of `{}` are private to its module", name),
+        };
+        self.error_note(span, msg, rule);
+    }
+
+    /// The candidate for the field-wise constructor of `def`: one parameter per field.
+    fn field_wise_cand(&mut self, def: DefId, known: &[TyId], ex: Expect) -> Cand {
         let fields = self.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
         let g = self.generics_of(def);
         let identity = self.identity_args(&g);
         let generic_ty = self.types.intern(TyKind::Struct { def, args: identity });
-        let generic = self.cand_generics(def, &known, generic_ty, ex);
-        let cand = Cand { def, params: fields.iter().map(|f| (f.name.clone(), f.ty)).collect(), generic };
-        let Some(resolved) = self.resolve_overload(&name, &[cand], args, span) else {
-            return self.error_expr(span, origin);
-        };
+        let generic = self.cand_generics(def, known, generic_ty, ex);
+        Cand { def, params: fields.iter().map(|f| (f.name.clone(), f.ty)).collect(), generic }
+    }
+
+    /// The value built by the field-wise constructor of `def` for a resolved call; the type arguments must satisfy
+    /// the bounds of the type.
+    fn finish_field_wise_ctor(
+        &mut self,
+        def: DefId,
+        resolved: ResolvedCall,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let g = self.generics_of(def);
         self.require_bounds(def, &g, &resolved.ty_args, span);
         let ty = self.types.intern(TyKind::Struct { def, args: resolved.ty_args });
         let init = self.add_expr(ExprKind::StructInit { def, fields: resolved.args }, ty, span, origin);

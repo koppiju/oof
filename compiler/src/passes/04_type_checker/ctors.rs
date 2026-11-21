@@ -1,0 +1,124 @@
+//! User-defined constructors (D71, `docs/book/src/items/structs.md#constructors`): associated functions
+//! `Self init(params) [!E]` in an inherent impl of a struct or class. They are called as `T(args)` (and
+//! `new T(args)`) together with the field-wise constructor, by the usual overload resolution (`expr/calls.rs`);
+//! `init` is never called by name.
+
+use super::Checker;
+use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::FnSig;
+use crate::datastructures::types::ty::TyId;
+
+/// A malformed constructor declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CtorProblem {
+    /// declared in an impl of an enum
+    NotAStruct,
+    /// a method, or not returning `Self`
+    Malformed,
+    /// the parameter types are the field types
+    FieldTys,
+}
+
+/// The name of user-defined constructors.
+pub(super) const CTOR_NAME: &str = "init";
+
+impl<'p> Checker<'p> {
+    /// Whether the function `def` is a user-defined constructor: an associated function named `init` of an inherent
+    /// impl (trait members named `init` are ordinary functions).
+    pub(super) fn is_ctor(&self, def: DefId) -> bool {
+        self.fn_items.get(&def).is_some_and(|info| {
+            info.self_def.is_some()
+                && info.trait_decl.is_none()
+                && info.trait_impl.is_none()
+                && info.f.sig.name.name == CTOR_NAME
+        })
+    }
+
+    /// The well-formed user-defined constructors of the struct or class `def` (malformed ones are reported by
+    /// [`Self::check_ctor_sig`] and not called).
+    pub(super) fn ctors_of(&mut self, def: DefId) -> Vec<DefId> {
+        let fns = self.program.assoc_fns(def, CTOR_NAME);
+        fns.into_iter()
+            .filter(|f| self.is_ctor(*f) && self.fns.contains_key(f) && self.ctor_problem(*f).is_none())
+            .collect()
+    }
+
+    /// What is wrong with the signature of the constructor `def` (registered in `fns`); `None` if it is
+    /// well-formed.
+    fn ctor_problem(&mut self, def: DefId) -> Option<CtorProblem> {
+        let sig = self.fns[&def].clone();
+        let self_def = self.fn_items[&def].self_def.expect("inherent impl");
+        let Some(fields) = self.structs.get(&self_def).map(|s| s.fields.iter().map(|f| f.ty).collect::<Vec<_>>())
+        else {
+            return Some(CtorProblem::NotAStruct);
+        };
+        let self_ty = sig.self_ty.expect("inherent impl");
+        if sig.receiver.is_some() || sig.ret != self_ty {
+            Some(CtorProblem::Malformed)
+        } else if self.has_field_tys(self_ty, &fields, &sig) {
+            Some(CtorProblem::FieldTys)
+        } else {
+            None
+        }
+    }
+
+    /// Checks the signature of the constructor `def` (registered in `fns`): declared for a struct or class, as an
+    /// associated function returning `Self`, with parameter types that differ from the field types, and without
+    /// `@implicit` (implicit conversions by constructors are not supported yet).
+    pub(super) fn check_ctor_sig(&mut self, def: DefId) {
+        let info = &self.fn_items[&def];
+        let (item, sig) = (info.item, &info.f.sig);
+        match self.ctor_problem(def) {
+            Some(CtorProblem::NotAStruct) => {
+                self.error(sig.name.span, "only structs and classes can declare a constructor `init`")
+            }
+            Some(CtorProblem::Malformed) => self.error_note(
+                sig.span,
+                "a constructor must be declared as `Self init(..)`",
+                "a constructor is an associated function that returns the new value; build it with the field-wise \
+                 constructor `Self(..)`",
+            ),
+            Some(CtorProblem::FieldTys) => self.error_note(
+                sig.span,
+                "the parameter types of this constructor are the field types",
+                "it would be ambiguous with the field-wise constructor; give it different parameter types, or use \
+                 the field-wise constructor",
+            ),
+            None => {}
+        }
+        if let Some(a) = item.attrs.iter().find(|a| a.name.name == "implicit") {
+            self.unsupported(a.span, "`@implicit` constructors are");
+        }
+    }
+
+    /// Whether the parameter types of `sig` are the field types `fields` (of `self_ty`'s struct, in terms of its
+    /// type parameters), in order.
+    fn has_field_tys(&mut self, self_ty: TyId, fields: &[TyId], sig: &FnSig) -> bool {
+        let args = self.type_args_of(self_ty);
+        let fields = fields.iter().map(|t| self.types.subst(*t, &args));
+        sig.params.len() == fields.len() && sig.params.iter().zip(fields).all(|(p, f)| p.ty == f)
+    }
+
+    /// "the constructor `T(..)`" if `def` is a user-defined constructor of `T`, for diagnostics.
+    pub(super) fn ctor_desc(&self, def: DefId) -> Option<String> {
+        let self_def = self.fn_items.get(&def)?.self_def?;
+        self.is_ctor(def).then(|| format!("the constructor `{}(..)`", self.program.def(self_def).name))
+    }
+
+    /// Reports a path `T::init` naming the constructors `fs`: they are only called as `T(..)`. Returns whether it
+    /// was reported.
+    pub(super) fn reject_ctor_path(&mut self, path: &ast::Path, fs: &[DefId], span: Span) -> bool {
+        if !fs.iter().any(|f| self.is_ctor(*f)) {
+            return false;
+        }
+        let ty = &path.segments[path.segments.len() - 2].name;
+        self.error_note(
+            span,
+            format!("the constructor `{}::{}` cannot be named", ty, CTOR_NAME),
+            format!("a constructor is called through its type: `{}(..)`", ty),
+        );
+        true
+    }
+}

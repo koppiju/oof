@@ -13,6 +13,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
+use crate::passes::type_checker::ctors::CTOR_NAME;
 
 /// The receiver of a method call after dereferencing: a place.
 struct Receiver {
@@ -85,12 +86,7 @@ impl<'p> Checker<'p> {
                     return self.reject_call(args, span, origin);
                 }
                 MethodLookup::AssocOnly => {
-                    let type_name = self.ty_str(ty);
-                    self.error_note(
-                        name.span,
-                        format!("`{}` is an associated function of `{}`, not a method", name.name, type_name),
-                        format!("call it as `{}::{}(..)`", type_name, name.name),
-                    );
+                    self.report_assoc_fn_as_method(ty, name);
                     return self.reject_call(args, span, origin);
                 }
                 MethodLookup::None => {}
@@ -109,6 +105,22 @@ impl<'p> Checker<'p> {
                 }
             }
         }
+    }
+
+    /// Reports the call of the associated function `name` of `ty` as a method; a constructor (`init`) is called as
+    /// `T(..)`, other associated functions as `T::f(..)`.
+    fn report_assoc_fn_as_method(&mut self, ty: TyId, name: &ast::Ident) {
+        let type_name = self.ty_str(ty);
+        let call = if name.name == CTOR_NAME {
+            format!("{}(..)", type_name)
+        } else {
+            format!("{}::{}(..)", type_name, name.name)
+        };
+        self.error_note(
+            name.span,
+            format!("`{}` is an associated function of `{}`, not a method", name.name, type_name),
+            format!("call it as `{}`", call),
+        );
     }
 
     /// A method of the inherent impls of the receiver's struct or enum. The type arguments of a generic type are
