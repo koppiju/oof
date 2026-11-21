@@ -183,9 +183,11 @@ impl<'r> Bounds<'r> {
                 s.extend(generated);
             }
             StatementKind::SetNone(p) => self.write(s, p),
-            StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => {
-                Self::kill_local(s, *l);
-            }
+            // a dead local keeps the value it had (facts about it stay true); it gets a new value only after
+            // `StorageLive`, so the facts end there. Keeping them matters for temporaries such as the length read by a
+            // loop condition (`while i < this.v.len { this.v[i] }`), which die before the branch.
+            StatementKind::StorageLive(l) => Self::kill_local(s, *l),
+            StatementKind::StorageDead(_) => {}
             StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
                 // user destructors are implicit calls
                 if runs_destructors(self.rel, self.body, st) {
