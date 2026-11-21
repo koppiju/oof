@@ -185,7 +185,7 @@ primary_expr    = literal
                 | "none" | "some" "(" expression ")"
                 | path_expr
                 | "this"
-                | "(" expression ")"
+                | "(" expression ")"                  // a lambda if the matching ")" is followed by "=>"
                 | list_literal
                 | "typeof" "(" expression ")" | "sizeof" "(" type ")"
                 | lambda
@@ -196,7 +196,8 @@ path_expr       = path ;
 bracket_arg     = expression | type ;                 // decided by what the name before the brackets denotes
 list_literal    = "[" [ expression { "," expression } [ "," ] ] "]"
                 | "[" expression ";" const_expr "]" ;
-lambda          = "fn" [ type ] [ "(" [ params ] ")" ] block ;
+lambda          = "(" [ lambda_param { "," lambda_param } [ "," ] ] ")" "=>" expression ;  // since 0.0.2
+lambda_param    = [ "mut" ] [ type ] identifier ;
 oof_expr        = "oof" "::" path [ "!!" ]
                 | "oof" expression [ "!!" ] ;
 jump_expr       = "return" [ expression ]
