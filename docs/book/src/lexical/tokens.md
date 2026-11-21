@@ -18,7 +18,7 @@ end of input.
 +   -   *   /   %   &   |   ^   ~   !   =   <   >   .   ,   ;   :   @   #   ?
 (   )   [   ]   {   }
 ==  !=  <=  >=  &&  ||  <<  >>  +=  -=  *=  /=  %=  &=  |=  ^=  <<= >>=
-::  :=  ..  ..= =>  !!  ??
+::  :=  ..  ..= =>  !!  ??  ?!
 ```
 
 Because of the longest-match rule, `a!!b` is lexed as `a`, `!!`, `b`. Where a sequence of two `>` must close two

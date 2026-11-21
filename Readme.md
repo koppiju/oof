@@ -19,7 +19,7 @@ class Node(
 u8 main() {
     mut head := new Node(1, none, none)
     head.next = some(new Node(2, none, some(&mut *head)))
-    io::println("%", head.next!!.value)
+    io::println("%", head.next?!.value)
     0
 }   // both nodes are destroyed together; the back link does not get in the way
 ```

@@ -11,7 +11,7 @@ A program that definitely violates the rule is rejected:
 
 ```oof
 mut ?*Point p = some(new Point(1, 2))
-&Point r = &*p!!
+&Point r = &*p?!
 p = none                // error: the point is destroyed while 'r' still links to it
 io::println("%", r.x)
 ```
@@ -69,7 +69,7 @@ u0 f(&mut Node x, &Node y) {
     io::println("%", y.value)
 }
 ...
-f(&mut *a, &*a.next!!)
+f(&mut *a, &*a.next?!)
 ```
 
 `f` destroys `Node`s while `y` exists, so `y` is counted on entry to `f` and the overwrite of `x.next` checks the

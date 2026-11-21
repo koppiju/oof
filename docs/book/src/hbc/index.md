@@ -9,7 +9,7 @@ borrow checking*, combines a static analysis with runtime checks:
   [instrumentation report](report.md).
 
 A program whose report is empty is memory safe by static proof alone and pays nothing at run time for its safety
-(except for checks the programmer wrote, like `!!`). Code can require this with [static mode](static-mode.md).
+(except for checks the programmer wrote, like `!!` and `?!`). Code can require this with [static mode](static-mode.md).
 
 This chapter defines the rules. Its sections:
 

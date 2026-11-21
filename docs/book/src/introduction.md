@@ -40,7 +40,7 @@ u8 main() {
 
     // the links form a cycle, the ownership edges do not:
     // head --owns--> second --links--> head
-    io::println("%", head.next!!.value)
+    io::println("%", head.next?!.value)
     0
 }   // head and its successor are destroyed together, the internal link is released automatically
 ```

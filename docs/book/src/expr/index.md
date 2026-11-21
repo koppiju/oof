@@ -49,7 +49,7 @@ A place expression denotes a storage location. The place expressions are:
 - `*e` (dereference), where `e` is an owner, a link or a raw pointer,
 - `e.f` (field access), where `e` is a place, or `e` is an owner or a link (the field is then a place in the target),
 - `e[i]` (indexing) of an array, slice or growable array,
-- `e!!` where `e` is a place of optional type (the payload; see [Optionals](../types/optionals.md)),
+- `e?!` where `e` is a place of optional type (the payload; see [Optionals](../types/optionals.md)),
 - a place expression in parentheses.
 
 All other expressions are value expressions.
@@ -60,7 +60,7 @@ A place expression may be used in a *place context* or in a *value context*. The
 - the operand of `&` and `&mut`,
 - the receiver of a method call (it is linked to automatically, see [Calls](calls.md)),
 - the scrutinee of `match` and of a pattern condition `if p = e` / `while p = e`,
-- the operand of `.`, `[ ]` and `!!` when these themselves are used as places.
+- the operand of `.`, `[ ]` and `?!` when these themselves are used as places.
 
 In a value context, a place expression *transfers* the value out of the place: the value is copied if its type is a
 copy type and moved otherwise (see [Copy, move and clone](../ownership/copy-move.md)).

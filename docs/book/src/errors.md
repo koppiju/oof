@@ -190,8 +190,9 @@ u8 main() {
 }
 ```
 
-The same operator unwraps [optionals](types/optionals.md#inspecting-optionals). If a function returns `?T` and can
-fail, `f()!!` handles the error and yields `?T`, and `f()!!!!` also unwraps the optional.
+`!!` applies only to calls of fallible functions. [Optionals](types/optionals.md#inspecting-optionals) are unwrapped
+with `?!` (*since 0.0.2*): if a function returns `?T` and can fail, `f()!!` handles the error and yields `?T`, and
+`f()!!?!` also unwraps the optional.
 
 ## Panics
 
@@ -211,7 +212,7 @@ Panics are caused by:
 |---|---|
 | `oof::E!!` / `oof e!!` | `error Set::E` |
 | `call!!` on a failed call | `unhandled error Set::E from call to f` (`f` is `a function pointer` for calls through function pointers) |
-| `opt!!` on `none` | `unwrapped none` |
+| `opt?!` on `none` | `unwrapped none` |
 | integer overflow, division by zero | `arithmetic overflow`, `division by zero` (see [Primitive types](types/primitive.md#integer-arithmetic)) |
 | array or slice index out of range | `index i out of range for length n` |
 | failed runtime memory-safety check | the kind of check (see [Runtime checks](hbc/runtime-checks.md)) |

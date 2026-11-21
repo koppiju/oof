@@ -41,7 +41,7 @@ is gone), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]`
 | Global variables | always immutable | may be mutable (`@tls` or `smu`, see [Global variables](../items/globals.md)) |
 | Function overloading | not allowed | allowed for different parameter lists ([Calls](../expr/calls.md#overload-resolution)) |
 | Integer overflow | unspecified | checked, panics ([Primitive types](../types/primitive.md)) |
-| `?T` | type only, no way to construct or inspect it | `none`, `some(e)`, `if some(x) = e`, `??`, `!!`, `match` ([Optionals](../types/optionals.md)) |
+| `?T` | type only, no way to construct or inspect it | `none`, `some(e)`, `if some(x) = e`, `??`, `?!`, `match` ([Optionals](../types/optionals.md)) |
 
 ## Constructs new in oof
 

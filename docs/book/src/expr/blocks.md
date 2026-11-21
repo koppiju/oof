@@ -36,7 +36,7 @@ Semicolons are optional. A line break ends a statement if
 
 Consequently a line break does *not* end a statement when the next line starts with a token that can only continue
 an expression: `.` (method chains), the binary-only operators (`+`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`,
-`&&`, `||`, `??`, `|`, `^`, `<<`, `>>`), assignment operators, `as`, `catch`, `!!`, `else`. The tokens `-`, `*`,
+`&&`, `||`, `??`, `|`, `^`, `<<`, `>>`), assignment operators, `as`, `catch`, `!!`, `?!`, `else`. The tokens `-`, `*`,
 `&`, `..`, `..=`, `(`, `[` and `!` can also begin an expression, so a line starting with one of them begins a new
 statement. Inside parentheses and brackets line breaks are insignificant; inside the braces of a block they are
 significant.

@@ -18,14 +18,15 @@ if some(x) = b {             // binds x if b is some(..)
 }
 
 u32 v = b ?? 0               // b if b is some, otherwise the right operand
-u32 w = b!!                  // b's payload; panics if b is none
+u32 w = b?!                  // b's payload; panics if b is none
 ```
 
 The binding form `some(x) = e` may appear as the condition of `if` and `while` and as a pattern in `match`
 (see [Pattern matching](../expr/match.md)). The binding `x` is a copy of the payload for copy types; for move types,
 binding moves the payload out of `e` and leaves `e` as `none` (see below).
 
-`e!!` unwraps the optional and panics with a message naming the source location if it is `none`.
+`e?!` unwraps the optional and panics with a message naming the source location if it is `none` (*since 0.0.2*;
+0.0.1 wrote `e!!`, which now only [aborts on errors](../errors.md#aborting-on-errors)).
 `a ?? b` evaluates `b` only if `a` is `none`.
 
 ## Moving out of optionals
@@ -46,6 +47,6 @@ null pointer. They are the building blocks of linked data structures.
 
 ## Restrictions
 
-A [link](indirection.md) must not point into the payload of an optional stored inline (for example `&x!!` where `x`
+A [link](indirection.md) must not point into the payload of an optional stored inline (for example `&x?!` where `x`
 has type `?Point`), because assigning `none` to the optional would invalidate it. Links to the optional itself
-(`&x`, type `&?Point`) and links to the target of an optional owner (`&*p!!` where `p` has type `?*Point`) are allowed.
+(`&x`, type `&?Point`) and links to the target of an optional owner (`&*p?!` where `p` has type `?*Point`) are allowed.

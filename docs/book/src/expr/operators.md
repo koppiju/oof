@@ -7,7 +7,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | Level | Operators | Kind | Associativity |
 |---|---|---|---|
 | 1 | `::` | path separator | — |
-| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e!`  `e!!`  `e catch { }` | postfix | left to right |
+| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
 | 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `unsafe`  `discard` | prefix | right to left |
 | 4 | `as` | conversion | left to right |
 | 5 | `*`  `/`  `%` | multiplicative | left to right |
@@ -48,7 +48,7 @@ prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "unsafe" | "dis
              | "new" "[" type "]"                         // empty growable array, see below
              | postfix ;
 postfix      = primary_expr { call_args | "[" expression "]" | "." identifier [ "::" type_args ] [ call_args ]
-                            | "!" | "!!" | "catch" [ identifier ] block } ;
+                            | "!" | "!!" | "?!" | "catch" [ identifier ] block } ;
 call_args    = "(" [ argument { "," argument } [ "," ] ] ")" ;
 argument     = [ identifier ":" ] expression ;
 assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
@@ -94,12 +94,11 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
   any number of times). Raw pointers are *not* dereferenced automatically. The field must be visible. The
   pseudo-field `len` of arrays, slices and growable arrays yields the number of elements (`usize`) and is not a place.
 - **Error forward** `e!` and **error catch** `e catch { }`: see [Error handling](../errors.md).
-- **Unwrap** `e!!`:
-  - if `e` has an optional type `?T`, `e!!` is its payload of type `T`; if `e` is `none`, the program panics.
-    If `e` is a place, `e!!` is a place (the payload). Transferring out of it moves the payload and leaves `e` as
-    `none` (for move types).
-  - if `e` is an expression that can produce an error, `e!!` panics if it produces one
-    (see [Error handling](../errors.md)). If the result is again optional, a second `!!` unwraps it: `f()!!!!`.
+- **Unwrap** `e?!` (*since 0.0.2*; 0.0.1 wrote `e!!`): `e` has an optional type `?T`; `e?!` is its payload of type
+  `T`, and the program panics if `e` is `none`. If `e` is a place, `e?!` is a place (the payload). Transferring out
+  of it moves the payload and leaves `e` as `none` (for move types).
+- **Abort on error** `call!!`: panics if the fallible call fails (see [Error handling](../errors.md)). `!!` applies
+  to calls of fallible functions only; if the call's value is optional, `f()!!?!` also unwraps it.
 
 ## Prefix operators
 
