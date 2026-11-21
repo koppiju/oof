@@ -1,0 +1,8 @@
+//@ compile-fail: the field-wise constructor of `Account` is private to its module
+// A public `init` does not make the field-wise constructor of a type with private fields accessible.
+use src.modules.bank::Account
+
+u8 main() {
+    a := Account(350)
+    0
+}

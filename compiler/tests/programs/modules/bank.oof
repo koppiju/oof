@@ -1,0 +1,28 @@
+// Types for `constructor_init*.oof`: types with private fields that other modules build through their constructors
+// `Self init(..)` (docs/book/src/items/structs.md#constructors).
+pub errset AmountErr { NEGATIVE_CENTS, TOO_MANY_CENTS }
+
+// built outside this module only through `init`, which validates the amount
+pub class Account(i64 cents)
+
+impl Account {
+    pub Self init(i64 euros, i64 cents) !AmountErr {
+        if cents < 0 { oof::NEGATIVE_CENTS }
+        if cents >= 100 { oof::TOO_MANY_CENTS }
+        Self(euros * 100 + cents)
+    }
+
+    pub i64 .total() { this.cents }
+}
+
+// its constructors are private: it can only be obtained from `PinCode::random`
+pub struct PinCode(u32 digits)
+
+impl PinCode {
+    Self init(u8 seed) { Self(u32(seed) * 37 % 10000) }
+
+    // a named argument selects among the constructors: `PinCode(42)` would be ambiguous
+    pub PinCode random() { PinCode(seed: 42) }
+
+    pub u32 .digits() { this.digits }
+}

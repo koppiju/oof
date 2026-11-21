@@ -1,0 +1,55 @@
+//@ run
+// User-defined constructors `Self init(..)`: overloaded with each other and with the field-wise constructor, used by
+// `new`, fallible, and building values of other modules whose fields are private.
+use std.io
+use src.modules.bank::{ Account, AmountErr, PinCode }
+
+struct Point(i32 x, i32 y)
+
+impl Point {
+    // a point on the diagonal
+    Self init(i32 v) { Self(v, v) }
+
+    // the unit point or the origin
+    Self init(bool unit) { if unit { Point(1, 1) } else { Point(0, 0) } }
+}
+
+class Node(i32 value, ?*Node next)
+
+impl Node {
+    // a node without successor
+    Self init(i32 value) { Self(value, none) }
+
+    i32 .sum() {
+        match &this.next {
+            some(n) => this.value + n.sum(),
+            none => this.value,
+        }
+    }
+}
+
+u0 print_point(Point p) { io::println("(%, %)", p.x, p.y) }
+
+i64 balance(i64 euros, i64 cents) !AmountErr {
+    a := Account(euros, cents)!
+    a.total()
+}
+
+u8 main() {
+    print_point(Point(3))
+    print_point(Point(true))
+    print_point(Point(4, 5))
+    print_point(Point(y: 7, x: 6))
+
+    tail := new Node(2)
+    head := new Node(1, some(tail))
+    io::println("sum %", head.sum())
+
+    io::println("balance %", balance(12, 34)!!)
+    io::println("balance %", balance(1, 100) catch { -1 })
+    shared := new Account(3, 5)!!
+    io::println("allocated %", shared.total())
+
+    io::println("pin %", PinCode::random().digits())
+    0
+}

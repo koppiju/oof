@@ -1,0 +1,8 @@
+//@ compile-fail: the constructors of `PinCode` that take these arguments are private to its module
+// Neither the private constructor `init` nor the field-wise constructor (private field) is accessible here.
+use src.modules.bank::PinCode
+
+u8 main() {
+    p := PinCode(7u8)
+    0
+}
