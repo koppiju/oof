@@ -12,8 +12,8 @@ impl Grafter {
 
 u8 main() {
     mut h := new Node(0, some(new Node(1, some(new Node(2, none)))))
-    &mut Node b = &mut *h.next!!
-    &mut Node xl = &mut *b.next!!
+    &mut Node b = &mut *h.next?!
+    &mut Node xl = &mut *b.next?!
     mut x := b.next
     { g := Grafter(xl, &mut *h) }
     b.next = x

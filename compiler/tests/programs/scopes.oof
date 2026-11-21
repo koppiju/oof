@@ -23,7 +23,7 @@ i32 search(&Node head, i32 want) {
     for i in 0..n {
         head = some(new Node(n - i, head))
     }
-    head!!
+    head?!
 }
 
 u8 main() {

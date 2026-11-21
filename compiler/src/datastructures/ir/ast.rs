@@ -478,8 +478,10 @@ pub enum ExprKind {
     MethodCall { receiver: Box<Expr>, name: Ident, type_args: Vec<Type>, args: Vec<Arg> },
     Field { base: Box<Expr>, name: Ident },
     Index { base: Box<Expr>, index: Box<Expr> },
-    /// `e!!` — unwrap an optional or abort on error
+    /// `e?!` — unwrap an optional, panicking on `none` (D76)
     Unwrap(Box<Expr>),
+    /// `call!!` — panic if the call fails
+    Abort(Box<Expr>),
     /// `e!` — forward an error
     Forward(Box<Expr>),
     /// `e catch [name] { .. }`

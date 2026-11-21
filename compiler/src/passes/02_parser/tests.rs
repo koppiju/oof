@@ -171,6 +171,7 @@ fn sx(e: &Expr) -> String {
         ExprKind::Field { base, name } => format!("(. {} {})", sx(base), name.name),
         ExprKind::Index { base, index } => format!("(idx {} {})", sx(base), sx(index)),
         ExprKind::Unwrap(e) => format!("(unwrap {})", sx(e)),
+        ExprKind::Abort(e) => format!("(abort {})", sx(e)),
         ExprKind::Forward(e) => format!("(fwd {})", sx(e)),
         ExprKind::Catch { expr, binding, handler } => format!(
             "(catch {}{} {})",
@@ -406,7 +407,8 @@ fn postfix_binds_tighter_than_prefix() {
     assert_eq!(e("&a.b[i]"), "(& (idx (. a b) i))");
     assert_eq!(e("*p.x"), "(deref (. p x))");
     assert_eq!(e("new Point(1, 2).x"), "(new (. (call Point 1 2) x))");
-    assert_eq!(e("!a!!"), "(not (unwrap a))");
+    assert_eq!(e("!a?!"), "(not (unwrap a))");
+    assert_eq!(e("!f()!!"), "(not (abort (call f)))");
     assert_eq!(e("-f()!"), "(neg (fwd (call f)))");
 }
 
@@ -431,14 +433,15 @@ fn postfix_operators() {
     assert_eq!(e("x.conv[u32](1)"), "(mcall x conv::[u32] 1)");
     assert_eq!(e("a[i][j]"), "(idx (idx a i) j)");
     assert_eq!(e("f()!"), "(fwd (call f))");
-    assert_eq!(e("f()!!"), "(unwrap (call f))");
-    assert_eq!(e("f()!!!!"), "(unwrap (unwrap (call f)))");
+    assert_eq!(e("f()!!"), "(abort (call f))");
+    assert_eq!(e("f()!!?!"), "(unwrap (abort (call f)))");
+    assert_eq!(e("a?!.b?!"), "(unwrap (. (unwrap a) b))");
     assert_eq!(e("f()! == x"), "(== (fwd (call f)) x)");
     assert_eq!(e("f()!=x"), "(!= (call f) x)");
     assert_eq!(e("f() catch { 0 }"), "(catch (call f) {tail 0})");
     assert_eq!(e("f() catch e { oof e; }"), "(catch (call f) e {(oof e)})");
     assert_eq!(e("a + f() catch { 0 }"), "(+ a (catch (call f) {tail 0}))");
-    assert_eq!(e("(*slot)!!"), "(unwrap (paren (deref slot)))");
+    assert_eq!(e("(*slot)?!"), "(unwrap (paren (deref slot)))");
 }
 
 #[test]
@@ -537,8 +540,9 @@ fn oof_expressions() {
     assert_eq!(e("oof e"), "(oof e)");
     assert_eq!(e("oof e!!"), "(oof!! e)");
     assert_eq!(e("oof a + b!!"), "(oof!! (+ a b))");
-    assert_eq!(e("oof x!!!!"), "(oof!! (unwrap x))");
-    assert_eq!(e("oof f()!!.x"), "(oof (. (unwrap (call f)) x))");
+    assert_eq!(e("oof f()!!!!"), "(oof!! (abort (call f)))");
+    assert_eq!(e("oof x?!!!"), "(oof!! (unwrap x))");
+    assert_eq!(e("oof f()!!.x"), "(oof (. (abort (call f)) x))");
     assert_eq!(e("opt ?? oof::MISSING"), "(?? opt (oof ::MISSING))");
     let (expr, _) = parse_expr("oof a + b!!");
     let expr = expr.unwrap();
@@ -1221,7 +1225,7 @@ fn dlist_structure() {
 
 const SOUP: &[&str] = &[
     "u32", "x", "Foo", "_", "smu", "(", ")", "[", "]", "{", "}", ";", ",", ".", "..", "..=", "::", ":", ":=", "=",
-    "==", "<", ">", "+", "-", "*", "&", "&&", "|", "||", "!", "!!", "?", "??", "#", "@", "@!", "=>", "'l", "1",
+    "==", "<", ">", "+", "-", "*", "&", "&&", "|", "||", "!", "!!", "?", "??", "?!", "#", "@", "@!", "=>", "'l", "1",
     "2.5", "'c'", "\"s\"", "if", "else", "while", "loop", "for", "in", "match", "with", "unsafe", "fn", "new",
     "return", "break", "continue", "oof", "catch", "as", "mut", "var", "unpack", "struct", "class", "enum", "errset",
     "lock", "context", "\n", "\n", "\n", "// c\n",
@@ -1352,7 +1356,8 @@ fn line_breaks_end_statements_only_where_the_next_line_can_start_one() {
     assert_eq!(body("x := a\n + b\n == c"), "{(local None := x (== (+ a b) c))}");
     assert_eq!(body("a\n = 3"), "{tail (= a 3)}");
     assert_eq!(body("x := a +\n -b"), "{(local None := x (+ a (neg b)))}");
-    assert_eq!(body("x := f()\n!!"), "{(local None := x (unwrap (call f)))}");
+    assert_eq!(body("x := f()\n!!"), "{(local None := x (abort (call f)))}");
+    assert_eq!(body("x := o\n?!"), "{(local None := x (unwrap o))}");
     assert_eq!(body("x := f()\n catch { 0 }"), "{(local None := x (catch (call f) {tail 0}))}");
     assert_eq!(body("x := y\n as u8"), "{(local None := x (as y u8))}");
     // `else` on the next line joins the `if`

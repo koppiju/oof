@@ -354,6 +354,10 @@ impl Parser {
                 }
                 TokenKind::Punct(Punct::BangBang) => {
                     self.bump();
+                    ExprKind::Abort(Box::new(e))
+                }
+                TokenKind::Punct(Punct::QuestionBang) => {
+                    self.bump();
                     ExprKind::Unwrap(Box::new(e))
                 }
                 TokenKind::Keyword(Keyword::Catch) => {
@@ -375,8 +379,9 @@ impl Parser {
     fn at_postfix_op(&self) -> bool {
         matches!(
             self.peek(),
-            TokenKind::Punct(Punct::LParen | Punct::LBracket | Punct::Dot | Punct::Bang | Punct::BangBang)
-                | TokenKind::Keyword(Keyword::Catch)
+            TokenKind::Punct(
+                Punct::LParen | Punct::LBracket | Punct::Dot | Punct::Bang | Punct::BangBang | Punct::QuestionBang
+            ) | TokenKind::Keyword(Keyword::Catch)
         )
     }
 
@@ -819,7 +824,7 @@ fn peel_trailing_unwrap(e: Expr, end: usize) -> (Expr, bool) {
         (Box::new(operand), hi, found)
     };
     let (kind, hi, found) = match kind {
-        ExprKind::Unwrap(inner) => return (*inner, true),
+        ExprKind::Abort(inner) => return (*inner, true),
         ExprKind::Binary { op, lhs, rhs } => {
             let (rhs, hi, found) = peel(rhs);
             (ExprKind::Binary { op, lhs, rhs }, hi, found)

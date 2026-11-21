@@ -14,7 +14,7 @@ impl Killer {
 }
 
 i32 read() {
-    &Node n = &*SHARED!!
+    &Node n = &*SHARED?!
     {
         k := Killer(1)
     }                               // runs `Killer::drop`

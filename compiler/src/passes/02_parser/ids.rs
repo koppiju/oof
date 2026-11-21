@@ -199,6 +199,7 @@ impl Renumber {
             | ExprKind::New(e)
             | ExprKind::Discard(e)
             | ExprKind::Unwrap(e)
+            | ExprKind::Abort(e)
             | ExprKind::Forward(e)
             | ExprKind::Typeof(e) => self.expr(e),
             ExprKind::List(elems) => {

@@ -10,7 +10,7 @@ class Bag(i32 v, [*Bag] kids)
 *Node rotate(*Node root) {
     mut r := root
     ?*Node l = r.left                      // moving out of an optional field leaves `none`
-    mut child := l!!
+    mut child := l?!
     child.right = some(r)
     child
 }
@@ -33,14 +33,14 @@ u8 main() {
     // installed below it
     mut p := new Node(3, some(leaf(4)), none)
     mut nodes := new [*Node]
-    nodes.push(p.left!!)
+    nodes.push(p.left?!)
     nodes[0].right = some(p)
     io::println("node % sum %", nodes[0].v, sum(&*nodes[0]))
 
     // an element of a bag moved out with `pop`, then the bag is pushed into its former element
     mut a := new Bag(1, new [*Bag])
     a.kids.push(new Bag(2, new [*Bag]))
-    mut b := a.kids.pop()!!
+    mut b := a.kids.pop()?!
     b.kids.push(a)
     io::println("bag % holds %", b.v, b.kids.len)
 
@@ -48,7 +48,7 @@ u8 main() {
     mut items := new [*Bag]
     for i in 0..10 { items.push(new Bag(i, new [*Bag])) }
     mut holder := new Bag(100, items)
-    mut first := holder.kids.pop()!!
+    mut first := holder.kids.pop()?!
     first.kids.push(holder)
     io::println("first % holds %", first.v, first.kids.len)
     0

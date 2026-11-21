@@ -78,11 +78,13 @@ impl<'p> Checker<'p> {
             TyKind::Error => None,
             _ => {
                 let ts = self.ty_str(ty);
+                // `opt!!` was the unwrap of optionals before 0.0.2
+                let hint = if matches!(self.kind_of(ty), TyKind::Optional(_)) { "; unwrap an optional with `?!`" } else { "" };
                 self.error(
                     e.span,
                     format!(
-                        "{} can only be applied to a call of a fallible function, found a value of type `{}`",
-                        what, ts
+                        "{} can only be applied to a call of a fallible function, found a value of type `{}`{}",
+                        what, ts, hint
                     ),
                 );
                 None
@@ -173,17 +175,11 @@ impl<'p> Checker<'p> {
         self.handled(fc, Handler::Forward, span, origin)
     }
 
-    /// `e!!` where `e` is a call: panics if a fallible call fails (`docs/book/src/errors.md#aborting-on-errors`); a call
-    /// of an infallible function is unwrapped as an optional. `None` if `e` is no call.
-    pub(super) fn check_abort_on_error(&mut self, e: &ast::Expr, span: Span, origin: ast::NodeId) -> Option<ExprId> {
-        let call = self.check_call_expr(e, Expect::None)?;
-        let ty = self.ety_default(call);
-        Some(match self.kind_of(ty) {
-            TyKind::Fallible { value, errset } => {
-                self.handled(FallibleCall { call, value, errset }, Handler::Abort, span, origin)
-            }
-            _ => self.unwrap_value(call, span, origin),
-        })
+    /// `call!!`: panics if the fallible call fails (`docs/book/src/errors.md#aborting-on-errors`). Optionals are
+    /// unwrapped with `?!` instead (D76).
+    pub(super) fn check_abort(&mut self, e: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
+        let Some(fc) = self.check_fallible_call(e, "`!!`") else { return self.error_expr(span, origin) };
+        self.handled(fc, Handler::Abort, span, origin)
     }
 
     /// A handled call whose value on success is the call's value.

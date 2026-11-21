@@ -90,7 +90,7 @@ fn stored_links_keep_heap_checks() {
 
 #[test]
 fn definite_violation_is_refuted() {
-    let o = run("struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p!!\n p = none\n 0 }");
+    let o = run("struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n 0 }");
     assert_eq!(o.hbc.diags.len(), 1);
     assert!(o.hbc.diags[0].msg.contains("always fails"), "{}", o.hbc.diags[0].msg);
 }
@@ -98,7 +98,7 @@ fn definite_violation_is_refuted() {
 #[test]
 fn conditional_violation_is_not_refuted() {
     let o = run("struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n mut ?&P r = none\n \
-         if true { r = some(&*p!!) }\n p = none\n 0 }");
+         if true { r = some(&*p?!) }\n p = none\n 0 }");
     assert!(o.hbc.diags.is_empty());
 }
 

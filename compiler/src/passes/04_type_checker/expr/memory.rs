@@ -278,15 +278,13 @@ impl<'p> Checker<'p> {
 
     /// `e!!`: panics if the fallible call `e` fails (see `errors.rs`), otherwise the payload of an optional (checked
     /// at run time).
+    /// `e?!`: the payload of the optional `e`; panics if it is `none`.
     pub(super) fn check_unwrap(&mut self, inner: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
-        if let Some(handled) = self.check_abort_on_error(inner, span, origin) {
-            return handled;
-        }
         let v = self.check_expr(inner, Expect::None);
         self.unwrap_value(v, span, origin)
     }
 
-    /// `v!!` of the checked optional value `v`.
+    /// `v?!` of the checked optional value `v`.
     pub(super) fn unwrap_value(&mut self, v: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
         let t = self.ety(v);
         match self.kind_of(t) {
@@ -294,7 +292,7 @@ impl<'p> Checker<'p> {
             TyKind::Error => self.error_expr(span, origin),
             _ => {
                 let ts = self.ty_str(t);
-                self.invalid_expr(span, origin, format!("`!!` can only be applied to an optional, found `{}`", ts))
+                self.invalid_expr(span, origin, format!("`?!` can only be applied to an optional, found `{}`", ts))
             }
         }
     }

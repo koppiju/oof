@@ -18,7 +18,7 @@ fn links_into_types_destroyed_during_their_life_stay_counted() {
     // the callee-side rule: `f` destroys a `Node` while `y` is live, so `y` and the callers' arguments stay counted
     let o = run(&format!(
         "{NODE}u0 f(&mut Node x, &Node y) {{ x.next = none\n i32 k = y.v }}\n\
-         u8 main() {{ mut a := new Node(1, some(new Node(2, none)))\n f(&mut *a, &*a.next!!)\n 0 }}"
+         u8 main() {{ mut a := new Node(1, some(new Node(2, none)))\n f(&mut *a, &*a.next?!)\n 0 }}"
     ));
     let f = &o.mir.bodies[&o.def("f")];
     assert!(!f.uncounted_links.contains(&crate::datastructures::ir::mir::Local(2)));

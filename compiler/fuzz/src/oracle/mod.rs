@@ -308,7 +308,7 @@ fn exits_early(lines: &[&str], start: usize) -> bool {
         if t.ends_with('{') {
             depth += 1;
         }
-        if ["return", "break", "continue", "oof::", "!!", ")!"].iter().any(|k| t.contains(k)) {
+        if ["return", "break", "continue", "oof::", "!!", "?!", ")!"].iter().any(|k| t.contains(k)) {
             return true;
         }
     }

@@ -22,6 +22,6 @@ u8 main() {
     mut i32 x = 1
     discard (make(true) catch { io::println("caught"); none })
     discard (pick(false, &mut x) catch { none })
-    io::println("% %", (make(false) catch { none })!!.v, (if x > 0 { make(false) catch { none } } else { none })!!.v)
+    io::println("% %", (make(false) catch { none })?!.v, (if x > 0 { make(false) catch { none } } else { none })?!.v)
     0
 }

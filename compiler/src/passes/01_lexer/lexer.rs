@@ -148,6 +148,7 @@ pub enum Punct {
     FatArrow,   // =>
     BangBang,   // !!
     QuestionQuestion, // ??
+    QuestionBang, // ?! (unwrap an optional)
     // one character
     Plus,
     Minus,
@@ -204,6 +205,7 @@ const PUNCTUATION: &[(&str, Punct)] = &[
     ("=>", Punct::FatArrow),
     ("!!", Punct::BangBang),
     ("??", Punct::QuestionQuestion),
+    ("?!", Punct::QuestionBang),
     ("+", Punct::Plus),
     ("-", Punct::Minus),
     ("*", Punct::Star),
@@ -696,13 +698,14 @@ mod tests {
     #[test]
     fn longest_match_punctuation() {
         assert_eq!(
-            kinds("a!!b ?? c <<= ..= .. :: =>"),
+            kinds("a!!b ?? c?! <<= ..= .. :: =>"),
             vec![
                 TokenKind::Ident("a".into()),
                 TokenKind::Punct(Punct::BangBang),
                 TokenKind::Ident("b".into()),
                 TokenKind::Punct(Punct::QuestionQuestion),
                 TokenKind::Ident("c".into()),
+                TokenKind::Punct(Punct::QuestionBang),
                 TokenKind::Punct(Punct::ShlEq),
                 TokenKind::Punct(Punct::DotDotEq),
                 TokenKind::Punct(Punct::DotDot),

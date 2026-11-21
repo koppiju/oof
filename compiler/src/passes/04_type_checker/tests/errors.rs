@@ -153,11 +153,12 @@ fn handlers_apply_to_calls_of_fallible_functions_only() {
         "`catch` can only be applied to a call of a fallible function",
     );
     err(&with_sets("u32 g() { 1 }\nu32 f() !MathErr { g()! }\nu8 main() { 0 }"), "`!` can only be applied to a call");
-    // `!!` on a call of an infallible function unwraps its optional result
-    let t = ok(&with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()!!\n 0 }"));
+    // `!!` handles errors only; the optional result of an infallible call is unwrapped with `?!` (D76)
+    err(&with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()!!\n 0 }"), "unwrap an optional with `?!`");
+    let t = ok(&with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()?!\n 0 }"));
     assert!(handlers(&t).is_empty());
-    // `f()!!!!`: the first `!!` handles the error, the second unwraps the optional
-    let t = ok(&with_sets("?u32 g() !IoErr { none }\nu8 main() { u32 x = g()!!!!\n 0 }"));
+    // `f()!!?!`: `!!` handles the error, `?!` unwraps the optional
+    let t = ok(&with_sets("?u32 g() !IoErr { none }\nu8 main() { u32 x = g()!!?!\n 0 }"));
     assert_eq!(handlers(&t), vec![Handler::Abort]);
     assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Unwrap(_))));
 }

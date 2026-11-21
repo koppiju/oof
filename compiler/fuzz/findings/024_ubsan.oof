@@ -16,7 +16,7 @@ impl S0 {
     ?&S1 mut.m4(i32 p1, i32 p2, &mut S0 p3) {
         mut E0 x5 = E0::B(p3.f1)
         *p3.f1 = S1(1, none, new [i32])
-        some(&*this.f1.f1!!)
+        some(&*this.f1.f1?!)
     }
 }
 u8 main() {

@@ -76,7 +76,7 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   `if some(..) =` (by value or as a link), `lock` blocks, `match`, early `return`, `oof::E` failures,
   `break`/`continue` and `discard`.
 - `expr.rs`: expressions of a required type: literals, reads of places, arithmetic kept below 1000 (no overflow),
-  constructors, links `&p`/`&mut p`/sub-slices, `!!`, and calls with `!`, `!!` or `catch`.
+  constructors, links `&p`/`&mut p`/sub-slices, `?!`, and calls with `!`, `!!` or `catch`.
 - `indexing.rs`: reads with a variable `usize` index compared with the length of an integer array (a fixed-size
   array literal or an array or slice in scope) and then changed directly, through a link to it, by a function given
   a link to it (`fz_bump`) or by the destructor of a value storing such a link (`FzBump`), before the access: facts

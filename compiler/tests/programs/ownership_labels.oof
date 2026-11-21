@@ -14,7 +14,7 @@ class Holder([?*Node] items)
         head = some(new Node(i, head))
         i -= 1
     }
-    head!!
+    head?!
 }
 
 // installs `tail` behind the last node of the list starting at `n` (ownership check: `tail` must not own `n`)
@@ -41,7 +41,7 @@ i64 digits(&Node n) {
 *Node rotate(*Node l) {
     mut h := l
     ?*Node rest = h.next
-    mut r := rest!!
+    mut r := rest?!
     append(&mut *r, h)
     r
 }
@@ -53,7 +53,7 @@ u8 main() {
     if some(second) = &mut a.next {
         rest = second.next
     }
-    mut r := rest!!
+    mut r := rest?!
     append(&mut *r, a)
     io::println("cut and append: %", digits(&*r))
 

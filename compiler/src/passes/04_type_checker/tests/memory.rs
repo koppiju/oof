@@ -9,12 +9,14 @@ use super::*;
 #[test]
 fn optionals() {
     let t = ok_main(
-        "?u32 a = none\n?u32 b = some(5)\n?u32 c = 5\nu32 v = b ?? 0\nu32 w = b!!\n?u32 x = a ?? b ?? none\nbool e = a == none\nbool f = a == some(3)",
+        "?u32 a = none\n?u32 b = some(5)\n?u32 c = 5\nu32 v = b ?? 0\nu32 w = b?!\n?u32 x = a ?? b ?? none\nbool e = a == none\nbool f = a == some(3)",
     );
     assert!(has_coercion(&t, Coercion::WrapSome));
     assert_eq!(local_ty(&t, "x"), "?u32");
     err_main("u32 a = 1\nb := a ?? 2", "the left operand of `??` must be an optional");
-    err_main("u32 a = 1\nb := a!!", "`!!` can only be applied to an optional");
+    err_main("u32 a = 1\nb := a?!", "`?!` can only be applied to an optional");
+    // `!!` handles errors of calls only (D76)
+    err_main("?u32 a = none\nb := a!!", "found a value of type `?u32`; unwrap an optional with `?!`");
     ok("u32 f(?u32 o) { u32 n = o ?? return 0; n }\nu8 main() { 0 }");
 }
 
@@ -28,14 +30,14 @@ fn optional_pattern_conditions() {
 #[test]
 fn optional_link_restriction() {
     err(
-        &format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x!!; 0 }}", POINT),
+        &format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x?!; 0 }}", POINT),
         "inline payload of an optional",
     );
-    ok(&format!("{}u8 main() {{ ?*Point x = some(new Point(1, 2)); r := &*x!!; 0 }}", POINT));
+    ok(&format!("{}u8 main() {{ ?*Point x = some(new Point(1, 2)); r := &*x?!; 0 }}", POINT));
     // D33 also covers fields, array elements and slices inside the payload, but not other storage it refers to
-    err_main("?[i32; 3] a = some([1, 2, 3])\n[]i32 s = a!![0..2]", "inline payload of an optional");
-    err(&format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x!!.y; 0 }}", POINT), "inline payload");
-    ok_main("mut b := new [1, 2]\n?[]i32 o = some(b[0..2])\n&i32 e = &o!![0]");
+    err_main("?[i32; 3] a = some([1, 2, 3])\n[]i32 s = a?![0..2]", "inline payload of an optional");
+    err(&format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x?!.y; 0 }}", POINT), "inline payload");
+    ok_main("mut b := new [1, 2]\n?[]i32 o = some(b[0..2])\n&i32 e = &o?![0]");
 }
 
 // ------------------------------------------------------------------------------------------------

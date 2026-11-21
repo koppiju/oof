@@ -446,6 +446,7 @@ pub(super) fn punct_str(p: Punct) -> &'static str {
         DotDot => "..",
         FatArrow => "=>",
         BangBang => "!!",
+        QuestionBang => "?!",
         QuestionQuestion => "??",
         Plus => "+",
         Minus => "-",

@@ -27,7 +27,7 @@ enum Strategy {
     Construct,
     /// `&place` / `&mut place`
     Borrow,
-    /// `place!!` (panics on `none`)
+    /// `place?!` (panics on `none`)
     Unwrap,
     Call,
 }
@@ -215,7 +215,7 @@ impl Gen {
         Some(format!("{amp}{}", p.text))
     }
 
-    /// `place!!` for an optional place: the value of a link optional, the owner of an owner optional (taken), or a
+    /// `place?!` for an optional place: the value of a link optional, the owner of an owner optional (taken), or a
     /// link to the target of an owner optional.
     fn unwrap(&mut self, ty: &Ty) -> Option<String> {
         match ty {
@@ -227,15 +227,15 @@ impl Gen {
                     self.pick_place(|s, p| s.readable(p) && (p.ty == link || (p.ty == owner && (p.mutable || !m))))?;
                 let opt = operand(&p.text);
                 if p.ty == link {
-                    Some(format!("{opt}!!"))
+                    Some(format!("{opt}?!"))
                 } else {
-                    Some(format!("{}*{opt}!!", if m { "&mut " } else { "&" }))
+                    Some(format!("{}*{opt}?!", if m { "&mut " } else { "&" }))
                 }
             }
             Ty::Owner(_) => {
                 let want = Ty::opt(ty.clone());
                 let p = self.pick_place(|s, p| p.ty == want && s.movable(p))?;
-                Some(format!("{}!!", operand(&p.text)))
+                Some(format!("{}?!", operand(&p.text)))
             }
             _ => None,
         }
@@ -317,7 +317,7 @@ pub(super) fn link_compatible(have: &Ty, want: &Ty) -> bool {
     }
 }
 
-/// A place as the operand of a postfix operator: `*p!!` would apply `!!` to `p`.
+/// A place as the operand of a postfix operator: `*p?!` would apply `?!` to `p`.
 fn operand(place: &str) -> String {
     if place.starts_with('*') { format!("({place})") } else { place.to_string() }
 }
