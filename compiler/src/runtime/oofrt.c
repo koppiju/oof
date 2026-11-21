@@ -472,15 +472,26 @@ void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_a
         return;
     }
     uint64_t cap = buf->cap ? buf->cap * 2 : 4;
-    void *data = oofrt_alloc(cap * elem_size, elem_align);
-    oofrt_header_of(data)->parent = storage_owner;
+    void *data;
     if (buf->data) {
         if (site) { /* NULL: the relocation check was proven statically */
             oofrt_check_unlinked_atomic(oofrt_header_of(buf->data), site);
         }
-        memcpy(data, buf->data, buf->len * elem_size);
-        oofrt_free(buf->data);
+        /* no link reaches the storage, so it may move; realloc grows in place or remaps large blocks instead of
+           copying, and keeps the header. Elements beyond `len` stay uninitialized, as after a push they are written
+           before being read. */
+        if (elem_align > 16) {
+            oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
+        }
+        oofrt_header *h = realloc(oofrt_header_of(buf->data), sizeof(oofrt_header) + cap * elem_size);
+        if (!h) {
+            oofrt_panic("out of memory", "<runtime>", 0, 0);
+        }
+        data = oofrt_payload_of(h);
+    } else {
+        data = oofrt_alloc(cap * elem_size, elem_align);
     }
+    oofrt_header_of(data)->parent = storage_owner;
     buf->data = data;
     buf->cap = cap;
 }
