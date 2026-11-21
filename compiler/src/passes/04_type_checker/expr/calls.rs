@@ -426,8 +426,14 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The field-wise constructor `S(a, b)` / `S(x: a, y: b)` of a struct, private to the struct's module
-    /// unless the struct is `@pub_init` (`docs/book/src/items/structs.md`). The type arguments of a generic struct
+    /// True if the field-wise constructor of the struct `def` may be called outside its module: the struct and all
+    /// its fields are `pub`.
+    fn ctor_is_public(&self, def: DefId) -> bool {
+        self.struct_items.get(&def).is_some_and(|(_, item, s)| item.is_pub && s.fields.iter().all(|f| f.is_pub))
+    }
+
+    /// The field-wise constructor `S(a, b)` / `S(x: a, y: b)` of a struct, usable outside the struct's module only if
+    /// the struct and all its fields are `pub` (D71, `docs/book/src/items/visibility.md`). The type arguments of a generic struct
     /// are `known` (explicit) or inferred.
     fn call_ctor(
         &mut self,
@@ -440,16 +446,12 @@ impl<'p> Checker<'p> {
     ) -> ExprId {
         let name = self.program.def(def).name.clone();
         let def_module = self.program.def(def).module;
-        if def_module != self.module {
-            let pub_init =
-                self.struct_items.get(&def).is_some_and(|(_, item, _)| Self::has_attr(&item.attrs, "pub_init"));
-            if !pub_init {
-                self.error_note(
-                    span,
-                    format!("the field-wise constructor of `{}` is private to its module", name),
-                    "mark the struct `@pub_init` to make it public",
-                );
-            }
+        if def_module != self.module && !self.ctor_is_public(def) {
+            self.error_note(
+                span,
+                format!("the field-wise constructor of `{}` is private to its module", name),
+                "it is public only if the type and all its fields are `pub`",
+            );
         }
         self.check_explicit_count(def, known.len(), span);
         let fields = self.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();

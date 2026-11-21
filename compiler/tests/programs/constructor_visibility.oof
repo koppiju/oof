@@ -1,0 +1,11 @@
+//@ run
+// The field-wise constructor of a type with only public fields can be called in other modules.
+use std.io
+use src.modules.money::{ Rgb, Cents }
+
+u8 main() {
+    c := Rgb(255, 128, 0)
+    io::println("% % %", c.r, c.g, c.b)
+    io::println("%", Cents::of(3, 50).total())
+    0
+}

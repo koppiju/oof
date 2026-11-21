@@ -46,6 +46,14 @@ impl<'p> Checker<'p> {
             ast::ItemKind::Struct(s) => {
                 if let Some(d) = self.def_of(module, item.id) {
                     self.declare_generics(d, &Generics::default(), &s.generics);
+                    if let Some(a) = item.attrs.iter().find(|a| a.name.name == "pub_init") {
+                        self.error_note(
+                            a.name.span,
+                            "`@pub_init` no longer exists",
+                            "the field-wise constructor is public if the type and all its fields are `pub`; \
+                             otherwise declare a constructor `pub Self init(..)`",
+                        );
+                    }
                     self.struct_items.insert(d, (module, item, s));
                 }
             }

@@ -1,0 +1,8 @@
+//@ compile-fail: the field-wise constructor of `Cents` is private to its module
+// A type with a private field cannot be built with its field-wise constructor outside its module.
+use src.modules.money::Cents
+
+u8 main() {
+    c := Cents(350)
+    0
+}
