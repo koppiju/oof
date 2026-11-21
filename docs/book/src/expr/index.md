@@ -27,7 +27,7 @@ block_like     = block                                 // Blocks and declaration
 jump_expr      = "return" [ expression ]
                | "break" [ label ] [ expression ]
                | "continue" [ label ] ;
-path_expr      = path [ "::" type_args ] ;             // explicit type arguments: max::[u32]
+path_expr      = path ;                                // type arguments are a postfix: max[u32]
 list_literal   = "[" [ expression { "," expression } [ "," ] ] "]"
                | "[" expression ";" const_expr "]" ;
 ```

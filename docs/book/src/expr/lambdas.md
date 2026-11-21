@@ -73,7 +73,7 @@ lambda. Function pointers are copy types; they cannot be null — use `?fn R (�
 Two function pointer types are equal if their parameter types, return types and their `unsafe` marking are equal.
 A pointer of type `fn R (…)` converts implicitly to `unsafe fn R (…)`, not vice versa. Lambdas cannot be declared
 `unsafe` and cannot be generic. Generic functions can be used as function pointers only when instantiated:
-`max::[u32]`.
+`max[u32]`.
 
 Calling a function pointer is a call to an unknown callee for hybrid borrow checking; see
 [Function types](../types/functions.md) and [The instrumentation report](../hbc/report.md).

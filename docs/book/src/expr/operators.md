@@ -56,8 +56,9 @@ assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<
 
 The prefix operand of `unsafe` is never a block: `unsafe {` starts an [unsafe block](../unsafe.md#unsafe-contexts).
 The tokens `&&` and `!!` in prefix position stand for two operators: `&&e` is `&(&e)`, `&&mut e` is `&(&mut e)`
-and `!!e` is `!(!e)`. A method name may be followed by explicit type arguments (`v.map::[u32](f)`); then the call
-arguments are required.
+and `!!e` is `!(!e)`. A method name may be followed by explicit type arguments (`v.map[u32](f)`); brackets after a
+method name that are not followed by call arguments index the field of that name instead (see
+[Type arguments](../types/generics.md#type-arguments)).
 
 Assignment is non-associative: `a = b = c` is a syntax error (assignments have type `u0`, so chaining them would
 never be useful).

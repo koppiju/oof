@@ -172,8 +172,8 @@ prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "unsafe" | "
                 | "new" "[" type "]"                                  // empty growable array
                 | postfix ;
 postfix         = primary_expr { call_args
-                               | "[" expression "]"
-                               | "." identifier [ "::" type_args ] [ call_args ]
+                               | "[" bracket_arg { "," bracket_arg } [ "," ] "]"   // index or type arguments
+                               | "." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]
                                | "!"                                  // forward error
                                | "!!"                                 // unwrap or panic
                                | "catch" [ identifier ] block } ;
@@ -191,7 +191,8 @@ primary_expr    = literal
                 | oof_expr
                 | block_like
                 | jump_expr ;
-path_expr       = path [ "::" type_args ] ;
+path_expr       = path ;
+bracket_arg     = expression | type ;                 // decided by what the name before the brackets denotes
 list_literal    = "[" [ expression { "," expression } [ "," ] ] "]"
                 | "[" expression ";" const_expr "]" ;
 lambda          = "fn" [ type ] [ "(" [ params ] ")" ] block ;

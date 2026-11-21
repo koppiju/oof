@@ -9,7 +9,8 @@ generic_param  = identifier [ ":" path { "+" path } ] ;     // type parameter wi
 ```
 
 In an `impl`, the generic parameters follow the keyword: `impl[T] Pair[T, T] { ... }`. Type arguments are written
-in square brackets after a type name (`Pair[u32, bool]`) and after `::` in expressions (`max::[u32]`).
+in square brackets after the name of a type, function or variant, in types and in expressions alike
+(`Pair[u32, bool]`, `max[u32]`; since 0.0.2, 0.0.1 wrote `max::[u32]`).
 
 ```oof
 struct Pair[A, B](A first, B second)
@@ -20,7 +21,7 @@ T max[T: Ord](T a, T b) {
 
 Pair[u32, bool] p = Pair(1, true)
 u32 m = max(3, 7)                // type arguments are inferred
-u32 n = max::[u32](3, 7)         // or given explicitly
+u32 n = max[u32](3, 7)           // or given explicitly
 ```
 
 ## Type parameters
@@ -52,8 +53,8 @@ Every type argument must satisfy the bounds of its parameter.
 At a call of a generic function, constructor or associated function, the type arguments are given explicitly or
 inferred:
 
-- **Explicit:** `f::[A, B](..)`, `Pair::[u8, bool](..)`. For an associated function of a generic type,
-  `Stack::new::[i32]()`, the list covers the type's parameters first, then the function's own.
+- **Explicit:** `f[A, B](..)`, `Pair[u8, bool](..)`, `Maybe::Nothing[u32]`. For an associated function of a
+  generic type, `Stack::new[i32]()`, the list covers the type's parameters first, then the function's own.
 - **Inferred:** the parameter types of the callee are matched against the types of the arguments, from left to
   right. An argument whose parameter type is completely known when it is reached is converted to it (so that an
   untyped literal takes that type); the others determine the type arguments they mention. Type arguments that the
@@ -62,6 +63,14 @@ inferred:
   A type argument that remains open is an error.
 - **Methods** of a generic type take the type arguments of the receiver's type; `Self::f(..)` inside a generic impl
   those of `Self`.
+
+**Type arguments or index.** `name[x]` is written like an index. Which one it is depends on what `name` denotes:
+if it names a local or global variable, the brackets are an index; if it names a function, a type or a variant,
+they are type arguments, and `x` must be a type. A local variable shadows a function of the same name, so in
+`id := [1, 2]; id[0]` the brackets index the array. Brackets with several arguments, or with an argument that can
+only be a type (`f[?u32]`, `f[[]u8]`), are always type arguments. After a method name, brackets followed by call
+arguments are type arguments (`v.map[u32](f)`); otherwise they index a field (`x.items[i]`). An element of a field
+that holds functions is called with parentheses: `(x.handlers[i])(e)`.
 
 The bounds of the callee's type parameters are checked for the type arguments at every call. Inside generic code, a
 type argument that is itself a type parameter satisfies a bound only if it carries that bound.

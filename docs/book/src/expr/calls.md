@@ -14,7 +14,7 @@ The callee is one of:
 - a path naming a struct type: a call of one of its constructors (see [Object lifecycle](../ownership/lifecycle.md)),
 - any expression of a function pointer type `fn R (A1, …, An)` (see [Function types](../types/functions.md)).
 
-A generic function may be given explicit type arguments: `max::[u32](3, 7)`; otherwise they are inferred (see
+A generic function may be given explicit type arguments: `max[u32](3, 7)`; otherwise they are inferred (see
 [Type arguments](../types/generics.md#type-arguments)).
 
 ### Arguments
@@ -73,7 +73,7 @@ must be handled with `!`, `!!` or `catch` (see [Error handling](../errors.md)).
 ## Method calls
 
 ```text
-method_call = postfix "." identifier [ "::" type_args ] call_args ;
+method_call = postfix "." identifier [ type_args ] call_args ;
 ```
 
 `e.m(args)` calls the method `m` with *receiver* `e`.
