@@ -3,7 +3,7 @@
 //! type `Fallible` and must be handled (`errors.rs`).
 //!
 //! A call of a generic function or constructor infers its type arguments (`generics.rs`) unless they are given
-//! explicitly (`f::[T](..)`, `Pair::[A, B](..)`; for an associated function of a generic type, the explicit list
+//! explicitly (`f[T](..)`, `Pair[A, B](..)`; for an associated function of a generic type, the explicit list
 //! covers the type's parameters first). A call of a trait function (`Tr::f(..)`, `T::f(..)` for a type parameter
 //! `T`, `Self::f(..)`, `S::f(..)` for a type `S` implementing the trait) is a call of the trait member with the
 //! `Self` type as its type argument; monomorphization selects the implementing function.
@@ -28,17 +28,56 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        if let ast::ExprKind::Path { path, type_args } = &unparen(callee).kind {
-            let is_local = path.segments.len() == 1 && self.b.lookup(&path.segments[0].name).is_some();
-            if !is_local {
-                let explicit: Option<Vec<TyId>> =
-                    (!type_args.is_empty()).then(|| type_args.iter().map(|t| self.lower_ty(t)).collect());
-                if let Some(call) = self.check_named_call(callee, path, explicit, args, ex, span, origin) {
-                    return call;
-                }
+        let named = match &unparen(callee).kind {
+            ast::ExprKind::Path { path, type_args } if !self.is_local_path(path) => Some((path.clone(), type_args.clone())),
+            ast::ExprKind::Index { base, index } => self.bracket_type_args(base, index),
+            _ => None,
+        };
+        if let Some((path, type_args)) = named {
+            let explicit: Option<Vec<TyId>> =
+                (!type_args.is_empty()).then(|| type_args.iter().map(|t| self.lower_ty(t)).collect());
+            if let Some(call) = self.check_named_call(callee, &path, explicit, args, ex, span, origin) {
+                return call;
             }
         }
         self.check_indirect_call(callee, args, span, origin)
+    }
+
+    /// True if `path` is the name of a local variable.
+    fn is_local_path(&self, path: &ast::Path) -> bool {
+        path.segments.len() == 1 && self.b.lookup(&path.segments[0].name).is_some()
+    }
+
+    /// `base[index]` where `base` names a function, a type or a variant rather than a value: the brackets are its
+    /// type arguments (`max[u32]`, `Pair[u8]`; D70, `docs/book/src/types/generics.md`). Returns the path and the type
+    /// arguments, or `None` for an index (of a local or global variable). An argument that is not a type is reported,
+    /// and the type arguments are then left to inference.
+    pub(super) fn bracket_type_args(
+        &mut self,
+        base: &ast::Expr,
+        index: &ast::Expr,
+    ) -> Option<(ast::Path, Vec<ast::Type>)> {
+        let ast::ExprKind::Path { path, type_args } = &unparen(base).kind else { return None };
+        if !type_args.is_empty() || self.is_local_path(path) {
+            return None;
+        }
+        let names_value = match self.lookup_path(path)? {
+            Binding::Def(d) => self.program.def(d).kind == DefKind::Static,
+            Binding::Fns(_) => false,
+            Binding::Module(_) => true,
+        };
+        if names_value {
+            return None;
+        }
+        let type_args = match index.as_type() {
+            Some(t) => vec![t],
+            None => {
+                let name = path_str(path);
+                self.error(index.span, format!("expected a type: the brackets after `{name}` hold its type arguments"));
+                vec![]
+            }
+        };
+        Some((path.clone(), type_args))
     }
 
     /// A call of a named function, constructor, trait function or primitive conversion (`u32(x)`); `None` if the

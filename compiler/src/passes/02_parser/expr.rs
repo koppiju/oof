@@ -317,30 +317,35 @@ impl Parser {
                     ExprKind::Call { callee: Box::new(e), args }
                 }
                 TokenKind::Punct(Punct::LBracket) => {
-                    self.bump();
-                    let index = self.delimited(false, |p| {
-                        let index = p.expr()?;
-                        p.expect(Punct::RBracket)?;
-                        Ok(index)
-                    })?;
-                    ExprKind::Index { base: Box::new(e), index: Box::new(index) }
+                    let args = self.bracket_args()?;
+                    self.apply_bracket(e, args)
                 }
                 TokenKind::Punct(Punct::Dot) => {
                     self.bump();
                     let name = self.expect_ident()?;
-                    let type_args = if self.at(Punct::ColonColon) && self.nth_is(1, Punct::LBracket) {
-                        self.bump();
-                        self.type_list(Punct::LBracket, Punct::RBracket)?
+                    self.reject_turbofish();
+                    // `x.m[T](..)` calls a method with type arguments, `x.f[i]` indexes a field
+                    let brackets = if self.at(Punct::LBracket) && !self.at_line_break() {
+                        Some(self.bracket_args()?)
                     } else {
-                        vec![]
+                        None
                     };
                     if self.at(Punct::LParen) {
+                        let type_args = match brackets {
+                            Some(args) => self.type_args_of(args),
+                            None => vec![],
+                        };
                         let args = self.call_args()?;
                         ExprKind::MethodCall { receiver: Box::new(e), name, type_args, args }
-                    } else if !type_args.is_empty() {
-                        return Err(self.unexpected("`(` after the type arguments of a method"));
                     } else {
-                        ExprKind::Field { base: Box::new(e), name }
+                        let field = mk(ExprKind::Field { base: Box::new(e), name }, self.span_from(lo));
+                        match brackets {
+                            Some(args) => self.apply_bracket(field, args),
+                            None => {
+                                e = field;
+                                continue;
+                            }
+                        }
                     }
                 }
                 TokenKind::Punct(Punct::Bang) => {
@@ -405,19 +410,90 @@ impl Parser {
     // Primary expressions
     // --------------------------------------------------------------------------------------------
 
-    /// A path expression with optional type arguments (`a::b`, `f::[T]`), starting at `lo`.
+    /// A path expression with optional type arguments (`a::b`; type arguments in brackets are added by the postfix operators, see `apply_bracket`), starting at `lo`.
     fn path_expr(&mut self, lo: usize) -> PResult<Expr> {
         let path = self.path()?;
-        let type_args = if self.at(Punct::ColonColon) && self.nth_is(1, Punct::LBracket) {
-            self.bump();
-            self.type_list(Punct::LBracket, Punct::RBracket)?
-        } else {
-            vec![]
-        };
+        self.reject_turbofish();
         if self.at(Punct::ColonColon) {
-            return Err(self.unexpected("identifier or `[` after `::`"));
+            return Err(self.unexpected("identifier after `::`"));
         }
-        Ok(mk(ExprKind::Path { path, type_args }, self.span_from(lo)))
+        Ok(mk(ExprKind::Path { path, type_args: vec![] }, self.span_from(lo)))
+    }
+
+    /// `::[T]` is not the syntax of type arguments (D70): they follow the name directly, `max[u32](..)`. The `::`
+    /// is reported and skipped, so that the brackets are parsed as usual.
+    fn reject_turbofish(&mut self) {
+        if self.at(Punct::ColonColon) && self.nth_is(1, Punct::LBracket) {
+            let span = self.bump();
+            self.error("type arguments follow the name directly: write `f[T]`, not `f::[T]`", span);
+        }
+    }
+
+    /// `[ a {, a} [,] ]` after an expression: type arguments or an index. An argument that can only be a type
+    /// (`[]T`, `?T`, `#T`, `fn ..`, `smu T`) is parsed as a type, everything else as an expression, which
+    /// [`Expr::as_type`] reads as a type if the brackets turn out to be type arguments.
+    fn bracket_args(&mut self) -> PResult<Vec<BracketArg>> {
+        self.delimited(false, |p| {
+            p.expect(Punct::LBracket)?;
+            let mut args = Vec::new();
+            while !p.at(Punct::RBracket) {
+                args.push(if p.at_type_only_start() { BracketArg::Type(p.ty()?) } else { BracketArg::Expr(p.expr()?) });
+                if !p.eat(Punct::Comma) {
+                    break;
+                }
+            }
+            p.expect(Punct::RBracket)?;
+            Ok(args)
+        })
+    }
+
+    /// True if the current token starts a type that is not also an expression.
+    fn at_type_only_start(&self) -> bool {
+        match self.peek() {
+            TokenKind::Punct(Punct::Question | Punct::Hash) => true,
+            TokenKind::Punct(Punct::LBracket) => self.nth_is(1, Punct::RBracket),
+            TokenKind::Keyword(Keyword::Fn) => true,
+            TokenKind::Keyword(Keyword::Unsafe) => self.nth_is_kw(1, Keyword::Fn),
+            _ => self.at_smu_qualifier(),
+        }
+    }
+
+    /// Brackets after `base`. A single expression is an index, which the type checker may still read as a type
+    /// argument (`max[u32]`: that depends on what `max` denotes). Several arguments or a type are type arguments
+    /// of a path (`Pair[u8, bool]`, `f[?u32]`).
+    fn apply_bracket(&mut self, base: Expr, mut args: Vec<BracketArg>) -> ExprKind {
+        if let [BracketArg::Expr(_)] = args.as_slice()
+            && let Some(BracketArg::Expr(index)) = args.pop()
+        {
+            return ExprKind::Index { base: Box::new(base), index: Box::new(index) };
+        }
+        let type_args = self.type_args_of(args);
+        match base.kind {
+            ExprKind::Path { path, type_args: none } if none.is_empty() => ExprKind::Path { path, type_args },
+            kind => {
+                self.error("type arguments must follow the name of a generic function or type", base.span);
+                kind
+            }
+        }
+    }
+
+    /// The bracket arguments as types. The first expression that cannot be a type is reported (an index is a
+    /// single expression, so several arguments must be type arguments).
+    fn type_args_of(&mut self, args: Vec<BracketArg>) -> Vec<Type> {
+        let mut types = Vec::with_capacity(args.len());
+        for arg in args {
+            match arg {
+                BracketArg::Type(t) => types.push(t),
+                BracketArg::Expr(e) => match e.as_type() {
+                    Some(t) => types.push(t),
+                    None => {
+                        self.error("expected a type argument (an index is a single expression)", e.span);
+                        break;
+                    }
+                },
+            }
+        }
+        types
     }
 
     fn primary(&mut self) -> PResult<Expr> {
@@ -779,4 +855,11 @@ fn peel_trailing_unwrap(e: Expr, end: usize) -> (Expr, bool) {
         kind => (kind, span.hi, false),
     };
     (Expr { id, kind, span: Span::new(span.lo, hi) }, found)
+}
+
+/// An argument in brackets after an expression, before it is known whether the brackets are an index or type
+/// arguments.
+enum BracketArg {
+    Type(Type),
+    Expr(Expr),
 }

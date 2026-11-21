@@ -45,13 +45,35 @@ fn type_arguments_are_inferred_from_arguments_and_expected_type() {
 
 #[test]
 fn explicit_type_arguments() {
-    let src = "T id[T](T x) { x }\nu8 main() { a := id::[u8](3); 0 }";
+    let src = "T id[T](T x) { x }\nu8 main() { a := id[u8](3); 0 }";
     let t = ok(src);
     assert_eq!(local_ty(&t, "a"), "u8");
-    err("T id[T](T x) { x }\nu8 main() { a := id::[u8, bool](3); 0 }", "`id` takes 1 type argument but 2 given");
-    err("T id[T](T x) { x }\nu8 main() { a := id::[u8](true); 0 }", "mismatched types");
+    err("T id[T](T x) { x }\nu8 main() { a := id[u8, bool](3); 0 }", "`id` takes 1 type argument but 2 given");
+    err("T id[T](T x) { x }\nu8 main() { a := id[u8](true); 0 }", "mismatched types");
     // a generic function as a value
-    ok("T id[T](T x) { x }\nu8 main() { fn i32 (i32) f = id; g := id::[u8]; 0 }");
+    ok("T id[T](T x) { x }\nu8 main() { fn i32 (i32) f = id; g := id[u8]; 0 }");
+}
+
+/// `name[x]` is an index if `name` is a variable and type arguments if it names a function, type or variant (D70).
+#[test]
+fn brackets_after_a_name_depend_on_what_it_denotes() {
+    // a local shadowing the generic function `id` is indexed
+    let t = ok("T id[T](T x) { x }\nu8 main() { id := [1u8, 2]; i := 1usize; a := id[i]; 0 }");
+    assert_eq!(local_ty(&t, "a"), "u8");
+    // a global array is indexed
+    ok("static [u8; 2] TABLE = [1, 2]\nu8 main() { a := TABLE[1]; 0 }");
+    // a generic struct and a payload-free variant of a generic enum take type arguments
+    let generic = "struct P[T](T v)\nenum M[T] { Just(T), Nothing }\n";
+    ok(&format!("{generic}u8 main() {{ p := P[u16](1); u16 v = p.v; m := M::Nothing[u32]; 0 }}"));
+    err(&format!("{generic}u8 main() {{ p := P[u16](1); u8 v = p.v; 0 }}"), "mismatched types");
+    // brackets after a function name must hold a type
+    err("T id[T](T x) { x }\nu8 main() { a := id[1](3); 0 }", "expected a type: the brackets after `id` hold its type arguments");
+}
+
+#[test]
+fn explicit_type_arguments_of_methods() {
+    let t = ok("struct S(u8 x)\nimpl S { T .pick[T](T v) { v } }\nu8 main() { s := S(1); a := s.pick[u16](2); 0 }");
+    assert_eq!(local_ty(&t, "a"), "u16");
 }
 
 #[test]

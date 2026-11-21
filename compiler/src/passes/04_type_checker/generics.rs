@@ -10,7 +10,7 @@
 //! arguments, left to right; arguments whose parameter type is fully known by then are checked against it (so that
 //! literals take the parameter type), the others are checked without expectation and matched. Type arguments that
 //! the arguments do not determine are taken from the expected type of the call. A type argument that remains unknown
-//! is an error: it must be given explicitly (`f::[T](..)`).
+//! is an error: it must be given explicitly (`f[T](..)`).
 
 use super::Checker;
 use crate::datastructures::ir::ast;
@@ -232,7 +232,7 @@ impl<'p> Checker<'p> {
                 span,
                 format!("cannot infer the type argument{} `{}` of `{}`", if unknown.len() == 1 { "" } else { "s" },
                     unknown.join("`, `"), name),
-                format!("give the type arguments explicitly: `{}::[{}]`", name, all.join(", ")),
+                format!("give the type arguments explicitly: `{}[{}]`", name, all.join(", ")),
             );
         }
         let error = self.common.error;

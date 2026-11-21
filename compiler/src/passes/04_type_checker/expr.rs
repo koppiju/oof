@@ -325,7 +325,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The type arguments of the generic enum `def` for a payload-free variant: explicit (`E::V::[T]`) or those
+    /// The type arguments of the generic enum `def` for a payload-free variant: explicit (`E::V[T]`) or those
     /// of the expected type.
     fn payload_free_variant_args(&mut self, def: DefId, explicit: Vec<TyId>, ex: Expect, span: Span) -> Vec<TyId> {
         let g = self.generics_of(def);
@@ -424,7 +424,7 @@ impl<'p> Checker<'p> {
                 span,
                 origin,
                 format!("cannot infer the type arguments of the generic function `{}`", name),
-                format!("give them explicitly: `{}::[..]`", name),
+                format!("give them explicitly: `{}[..]`", name),
             ),
             None if fn_tys.is_empty() => self.unsupported_expr(span, origin, "methods as values are"),
             None => self.invalid_expr_note(

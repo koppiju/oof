@@ -28,7 +28,7 @@ fn body_names(program: &Program, typed: &crate::datastructures::types::sigs::Typ
 fn one_instance_per_type_argument_list() {
     let (p, t) = mono(
         "T id[T](T x) { x }\n\
-         u8 main() { a := id(1); b := id(true); c := id(2); d := id::[u8](3); 0 }",
+         u8 main() { a := id(1); b := id(true); c := id(2); d := id[u8](3); 0 }",
     );
     let names = body_names(&p, &t);
     assert_eq!(names, vec!["id[bool]", "id[i32]", "id[u8]", "main"]);

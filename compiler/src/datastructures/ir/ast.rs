@@ -352,6 +352,41 @@ pub struct Expr {
     pub span: Span,
 }
 
+impl Expr {
+    /// The type this expression spells if it is read as a type argument (`f[u32]`, `a[i]`: the brackets after a
+    /// name are type arguments or an index, decided by what the name denotes). `None` if it cannot be a type.
+    /// Paths are types, `*e` an owner, `&e` / `&mut e` a link, `[e]` a growable array, `[e; n]` an array, and
+    /// `P[e]` / `P[e, f]` a generic type.
+    pub fn as_type(&self) -> Option<Type> {
+        let kind = match &self.kind {
+            ExprKind::Path { path, type_args } => TypeKind::Path { path: path.clone(), args: type_args.clone() },
+            ExprKind::Index { base, index } => match &base.kind {
+                ExprKind::Path { path, type_args } if type_args.is_empty() => {
+                    TypeKind::Path { path: path.clone(), args: vec![index.as_type()?] }
+                }
+                _ => return None,
+            },
+            ExprKind::Unary { op: UnOp::Deref, operand } => TypeKind::Owner(Box::new(operand.as_type()?)),
+            ExprKind::Link { mutable, operand } => {
+                TypeKind::Link { mutable: *mutable, target: Box::new(operand.as_type()?) }
+            }
+            ExprKind::List(elems) if elems.len() == 1 => TypeKind::Buffer(Box::new(elems[0].as_type()?)),
+            ExprKind::Repeat { elem, count } => {
+                TypeKind::Array { elem: Box::new(elem.as_type()?), len: count.clone() }
+            }
+            _ => return None,
+        };
+        let kind = match kind {
+            // `Self` is a keyword type
+            TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 && path.segments[0].name == "Self" => {
+                TypeKind::SelfType
+            }
+            kind => kind,
+        };
+        Some(Type { kind, span: self.span })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lit {
     Int { value: u64, suffix: Option<crate::passes::lexer::IntSuffix> },
@@ -406,7 +441,7 @@ pub struct Arg {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Lit(Lit),
-    /// a (possibly qualified) name, with optional explicit type arguments `f::[u32]`
+    /// a (possibly qualified) name, with optional explicit type arguments `Pair[u8, bool]` (a single one, `f[u32]`, is parsed as an index; see `Expr::as_type`)
     Path { path: Path, type_args: Vec<Type> },
     This,
     /// `none`

@@ -428,7 +428,7 @@ fn postfix_operators() {
     assert_eq!(e("draw(p, color: Color::Red)"), "(call draw p color:Color::Red)");
     assert_eq!(e("a.b.c"), "(. (. a b) c)");
     assert_eq!(e("a.m(1).n()"), "(mcall (mcall a m 1) n)");
-    assert_eq!(e("x.conv::[u32](1)"), "(mcall x conv::[u32] 1)");
+    assert_eq!(e("x.conv[u32](1)"), "(mcall x conv::[u32] 1)");
     assert_eq!(e("a[i][j]"), "(idx (idx a i) j)");
     assert_eq!(e("f()!"), "(fwd (call f))");
     assert_eq!(e("f()!!"), "(unwrap (call f))");
@@ -446,10 +446,36 @@ fn paths_and_generic_arguments() {
     assert_eq!(e("io::println"), "io::println");
     assert_eq!(e("Color::Red"), "Color::Red");
     assert_eq!(e("Self::zero()"), "(call Self::zero)");
-    assert_eq!(e("max::[u32](3, 7)"), "(call max::[u32] 3 7)");
-    assert_eq!(e("max::[u32]"), "max::[u32]");
-    assert_eq!(e("Pair::[u32, bool](1, true)"), "(call Pair::[u32, bool] 1 true)");
+    // a single bracket argument is an index until the type checker knows what the name denotes (D70)
+    assert_eq!(e("max[u32](3, 7)"), "(call (idx max u32) 3 7)");
+    assert_eq!(e("max[u32]"), "(idx max u32)");
+    assert_eq!(e("Pair[u32, bool](1, true)"), "(call Pair::[u32, bool] 1 true)");
+    assert_eq!(e("f[?u32](none)"), "(call f::[?u32] none)");
+    assert_eq!(e("f[[]u8]"), "f::[[]u8]");
     assert_eq!(expr_errors("a::").len(), 1);
+}
+
+#[test]
+fn bracket_arguments_of_fields_and_methods() {
+    // `x.f[i]` indexes a field, `x.m[T](..)` passes type arguments to a method
+    assert_eq!(e("x.f[i]"), "(idx (. x f) i)");
+    assert_eq!(e("x.m[u32](1)"), "(mcall x m::[u32] 1)");
+    assert_eq!(e("x.m[*Node, &mut T]()"), "(mcall x m::[*Node, &mut T])");
+    assert_eq!(e("(x.f[i])(1)"), "(call (paren (idx (. x f) i)) 1)");
+}
+
+#[test]
+fn bracket_arguments_that_are_not_types() {
+    assert_eq!(expr_errors("x.m[1 + 2](3)").len(), 1);
+    assert_eq!(expr_errors("a[1, 2]").len(), 1);
+    assert_eq!(expr_errors("f()[u8, bool]").len(), 1);
+}
+
+#[test]
+fn turbofish_is_rejected() {
+    let errors = expr_errors("max::[u32](3, 7)");
+    assert_eq!(errors.len(), 1);
+    assert!(format!("{errors:?}").contains("write `f[T]`"), "{errors:?}");
 }
 
 #[test]

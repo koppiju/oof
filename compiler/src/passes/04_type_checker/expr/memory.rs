@@ -363,6 +363,10 @@ impl<'p> Checker<'p> {
             let mutable = matches!(ex.ty().map(|t| self.kind_of(t)), Some(TyKind::Slice { mutable: true, .. }));
             return self.check_slice(mutable, base, lo.as_deref(), hi.as_deref(), *inclusive, span, origin);
         }
+        // `max[u32]`: an instance of a generic function, not an index
+        if let Some((path, type_args)) = self.bracket_type_args(base, index) {
+            return self.check_path_expr(&path, &type_args, ex, span, origin);
+        }
         let b = self.check_expr(base, Expect::None);
         let b = self.autoderef(b, is_sequence);
         let usize = self.common.usize;

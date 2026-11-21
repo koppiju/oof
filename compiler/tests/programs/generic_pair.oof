@@ -38,7 +38,7 @@ u8 main() {
     io::println("%", or_else(Maybe::Just(3), 4))
     Maybe[i64] none_yet = Maybe::Nothing
     io::println("%", or_else(none_yet, 5))
-    io::println("%", or_else::[u16](Maybe::Nothing, 6))
+    io::println("%", or_else[u16](Maybe::Nothing, 6))
     owned := Pair(new 1, new 2)
     s := Pair::swapped(owned)
     io::println("% %", *s.first, *s.second)

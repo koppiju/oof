@@ -175,7 +175,7 @@ u0 statements(mut u32 n, &mut [u32] v) {
     u32 r2 = div(x, y)!!;
     Point pt = Point(y: 2, x: 1);
     draw(pt, color: Color::Red, width: 3);
-    u32 m2 = max::[u32](3, 7);
+    u32 m2 = max[u32](3, 7);
     usize sz = sizeof(u64);
     []char t = typeof(1u8 + 2);
     c.n += bump(&mut c);
