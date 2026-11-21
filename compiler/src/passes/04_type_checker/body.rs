@@ -36,6 +36,17 @@ impl LoopCx {
     }
 }
 
+/// The innermost lambda around the code being checked (`expr/lambdas.rs`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LambdaCx {
+    /// the first local of the lambda: the locals before it belong to the enclosing code, which a lambda cannot
+    /// capture
+    pub first_local: usize,
+    /// the return type: the one of the expected function type, or else the type of the first `return` operand
+    /// (`None`: not known yet)
+    pub ret: Option<TyId>,
+}
+
 /// The state of the body (function or global initializer) being checked.
 #[derive(Debug, Default)]
 pub(super) struct BodyCx {
@@ -56,6 +67,8 @@ pub(super) struct BodyCx {
     pub context_depth: u32,
     /// set while checking the place of a `lock` target: `smu` variables may be named
     pub allow_smu: bool,
+    /// the innermost enclosing lambda
+    pub lambda: Option<LambdaCx>,
 }
 
 impl BodyCx {
@@ -116,6 +129,11 @@ impl BodyCx {
     /// The innermost local named `name` in scope.
     pub(super) fn lookup(&self, name: &str) -> Option<LocalId> {
         self.scopes.iter().rev().find_map(|s| s.get(name).copied())
+    }
+
+    /// Whether `l` is a local of the code around the innermost enclosing lambda, which the lambda cannot use.
+    pub(super) fn is_capture(&self, l: LocalId) -> bool {
+        self.lambda.is_some_and(|cx| (l.0 as usize) < cx.first_local)
     }
 }
 
@@ -183,7 +201,7 @@ impl<'p> Checker<'p> {
         self.error_expr(span, origin)
     }
 
-    /// Reports `what` (e.g. "lambdas are") as not supported yet and returns an error expression.
+    /// Reports `what` (e.g. "methods as values are") as not supported yet and returns an error expression.
     pub(super) fn unsupported_expr(&mut self, span: Span, origin: NodeId, what: &str) -> ExprId {
         self.unsupported(span, what);
         self.error_expr(span, origin)

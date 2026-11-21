@@ -34,13 +34,12 @@
 //! - `body.rs`: per-body state (locals, scopes, loops), HIR node construction, finalization into `hir::Body`,
 //! - `expr.rs`: the expression dispatcher, literals, names and array literals, with the sub-modules in `expr/`:
 //!   `blocks`, `operators`, `memory`, `control_flow`, `patterns` (with `exhaustiveness`), `calls`, `methods`,
-//!   `overloads`, `errors` (error handling) and `concurrency`.
+//!   `overloads`, `errors` (error handling), `concurrency` and `lambdas`.
 //!
 //! Generic items are checked once, with their type parameters as opaque types (`generics.rs`); traits and their
 //! impls are checked in `traits.rs`. Monomorphization (pass 5) instantiates them.
 //!
-//! Features outside of the current scope (lambdas, `extend`, ...) are rejected with a "not supported yet"
-//! diagnostic.
+//! Features outside of the current scope (`extend`, ...) are rejected with a "not supported yet" diagnostic.
 
 mod body;
 mod coerce;

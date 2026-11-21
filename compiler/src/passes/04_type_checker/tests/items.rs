@@ -154,12 +154,3 @@ fn destructors_are_called_explicitly_only_if_explicit() {
         "`@explicit` can only be used on destructors",
     );
 }
-
-// ------------------------------------------------------------------------------------------------
-// unsupported features
-// ------------------------------------------------------------------------------------------------
-
-#[test]
-fn unsupported_features_are_reported() {
-    err_main("f := fn u32 { 11 }", "lambdas are not supported yet");
-}

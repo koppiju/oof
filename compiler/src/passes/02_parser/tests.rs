@@ -224,15 +224,17 @@ fn sx(e: &Expr) -> String {
             };
             format!("(oof{} {})", if *abort { "!!" } else { "" }, target)
         }
-        ExprKind::Lambda { ret, params, body } => format!(
-            "(fn {} ({}) {})",
-            ret.as_ref().map(ty_str).unwrap_or_else(|| "_".into()),
+        ExprKind::Lambda { params, body } => format!(
+            "(lambda ({}) {})",
             params
                 .iter()
-                .map(|p| format!("{}{} {}", if p.is_mut { "mut " } else { "" }, ty_str(&p.ty), p.name.name))
+                .map(|p| {
+                    let ty = p.ty.as_ref().map(ty_str).unwrap_or_else(|| "_".into());
+                    format!("{}{} {}", if p.is_mut { "mut " } else { "" }, ty, p.name.name)
+                })
                 .collect::<Vec<_>>()
                 .join(", "),
-            block_sx(body)
+            sx(body)
         ),
         ExprKind::Typeof(e) => format!("(typeof {})", sx(e)),
         ExprKind::Sizeof(t) => format!("(sizeof {})", ty_str(t)),
@@ -564,11 +566,40 @@ fn jump_expressions() {
 
 #[test]
 fn lambdas() {
-    assert_eq!(e("fn { }"), "(fn _ () {})");
-    assert_eq!(e("fn u32 { 11 }"), "(fn u32 () {tail 11})");
-    assert_eq!(e("fn u32 (u32 a, mut u32 b) { a + b }"), "(fn u32 (u32 a, mut u32 b) {tail (+ a b)})");
-    assert_eq!(e("fn (&Item a) { }"), "(fn _ (&Item a) {})");
-    assert_eq!(e("fn bool () { true }"), "(fn bool () {tail true})");
+    assert_eq!(e("() => 11"), "(lambda () 11)");
+    assert_eq!(e("(a) => a"), "(lambda (_ a) a)");
+    assert_eq!(e("(a, b) => a < b"), "(lambda (_ a, _ b) (< a b))");
+    assert_eq!(e("(u32 a, mut u32 b,) => a + b"), "(lambda (u32 a, mut u32 b) (+ a b))");
+    assert_eq!(e("(mut a, &Item b) => a"), "(lambda (mut _ a, &Item b) a)");
+    assert_eq!(e("(fn u32 (u32) f, ?u8 x) => f"), "(lambda (fn u32 (u32) f, ?u8 x) f)");
+    assert_eq!(e("() => { log(1); 2 }"), "(lambda () {(call log 1); tail 2})");
+    assert_eq!(e("(x) => (y) => x"), "(lambda (_ x) (lambda (_ y) x))");
+    // the body extends as far to the right as an expression does
+    assert_eq!(e("(a) => a = b + 1"), "(lambda (_ a) (= a (+ b 1)))");
+    assert_eq!(e("f((a) => a + 1, 2)"), "(call f (lambda (_ a) (+ a 1)) 2)");
+    assert_eq!(e("g(&mut v, (a, b) => a.k < b.k)"), "(call g (&mut v) (lambda (_ a, _ b) (< (. a k) (. b k))))");
+    // without `=>` after the matching `)`, parentheses are a parenthesised expression
+    assert_eq!(e("(a) + 1"), "(+ (paren a) 1)");
+    assert_eq!(e("((a) => a)(1)"), "(call (paren (lambda (_ a) a)) 1)");
+    assert_eq!(e("f((a), (b))"), "(call f (paren a) (paren b))");
+    assert_eq!(e("(f(a, (b)))"), "(paren (call f a (paren b)))");
+}
+
+#[test]
+fn lambdas_in_match_arms() {
+    assert_eq!(e("match k { p => (x) => x + 1, _ => g }"), "(match k (p => (lambda (_ x) (+ x 1))) (_ => g))");
+    // the `=>` after a guard ends the guard; inside brackets, `(..) =>` is a lambda again
+    assert_eq!(e("match k { p if (a || b) => 1 }"), "(match k (p if (paren (|| a b)) => 1))");
+    assert_eq!(e("match k { p if a && (b) => 1 }"), "(match k (p if (&& a (paren b)) => 1))");
+    assert_eq!(e("match k { p if f((a) => a) => 1 }"), "(match k (p if (call f (lambda (_ a) a)) => 1))");
+}
+
+#[test]
+fn old_fn_lambdas_are_rejected() {
+    let hint = "expected expression, found `fn`; lambdas are written `(params) => body`";
+    assert_eq!(expr_errors("fn u32 (u32 a) { a }"), [(hint.to_string(), "fn".to_string())]);
+    assert_eq!(expr_errors("fn { }")[0].0, hint);
+    assert_eq!(module_errors("u0 f() { g(fn { }) }")[0].0, hint);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -753,7 +784,7 @@ fn typed_declarations() {
     assert_eq!(body("#u8 p = s as #u8;"), "{(local None #u8 p (as s #u8))}");
     assert_eq!(body("Pair[u32, bool] p = Pair(1, true);"), "{(local None Pair[u32, bool] p (call Pair 1 true))}");
     assert_eq!(body("geo::Point p;"), "{(local None geo::Point p _)}");
-    assert_eq!(body("fn u0 () hello = fn { };"), "{(local None fn u0 () hello (fn _ () {}))}");
+    assert_eq!(body("fn u0 () hello = () => {};"), "{(local None fn u0 () hello (lambda () {}))}");
     assert_eq!(body("unsafe fn () cb = f;"), "{(local None unsafe fn u0 () cb f)}");
     assert_eq!(body("mut &mut ?*Tree slot = root;"), "{(local Mut &mut ?*Tree slot root)}");
 }
@@ -1298,6 +1329,7 @@ fn deeply_nested_input_is_rejected_without_overflow() {
         "{".repeat(n),
         format!("match x {{ {} => 1 }}", "some(".repeat(n)),
         format!("fn {}", "fn ".repeat(n)),
+        "() => ".repeat(n) + "x",
         "new ".repeat(n) + "x",
     ];
     for src in &cases {
@@ -1367,7 +1399,7 @@ fn line_breaks_end_statements_only_where_the_next_line_can_start_one() {
     assert_eq!(body("x := [a\n-b]"), "{(local None := x [(- a b)])}");
     assert_eq!(body("x := (a\n*b)"), "{(local None := x (paren (* a b)))}");
     // but blocks inside brackets make them significant again
-    assert_eq!(body("f(fn { a\n-b })"), "{tail (call f (fn _ () {a nosemi; tail (neg b)}))}");
+    assert_eq!(body("f(() => { a\n-b })"), "{tail (call f (lambda () {a nosemi; tail (neg b)}))}");
     // jump operands must start on the same line
     assert_eq!(body("if c { return\n}"), "{tail (if c {tail (return _)} _)}");
     assert_eq!(body("loop { break\nf() }"), "{tail (loop {(break _) nosemi; tail (call f)})}");

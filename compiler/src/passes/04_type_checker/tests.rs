@@ -9,6 +9,7 @@ mod enums;
 mod errors;
 mod generics;
 mod items;
+mod lambdas;
 mod literals_operators;
 mod memory;
 mod programs;
@@ -95,6 +96,7 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Int(it) => it.name().to_string(),
         TyKind::Float(FloatTy::F32) => "f32".into(),
         TyKind::Float(FloatTy::F64) => "f64".into(),
+        TyKind::Unit => "u0".into(),
         TyKind::Bool => "bool".into(),
         TyKind::Char => "char".into(),
         TyKind::Optional(i) => format!("?{}", ty_name(t, *i)),
@@ -107,6 +109,10 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Smu(i) => format!("smu {}", ty_name(t, *i)),
         TyKind::Struct { .. } => "struct".into(),
         TyKind::Enum { .. } => "enum".into(),
+        TyKind::Fn(f) => {
+            let params: Vec<String> = f.params.iter().map(|p| ty_name(t, *p)).collect();
+            format!("fn {} ({})", ty_name(t, f.ret), params.join(", "))
+        }
         k => format!("{:?}", k),
     }
 }

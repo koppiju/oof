@@ -136,9 +136,10 @@ u0 statements(mut u32 n, &mut [u32] v) {
     [u32; 3] a = [1, 2, 3];
     [u8; 64] buf = [0; 64];
     []u32 mid = a[1..4];
-    fn u0 () hello = fn { io::println("hello"); };
-    fn u32 () eleven = fn u32 { 11 };
-    fn u32 (u32, u32) add = fn u32 (u32 a, u32 b) { a + b };
+    fn u0 () hello = () => io::println("hello");
+    fn u32 () eleven = () => 11;
+    fn u32 (u32, u32) add = (a, b) => a + b;
+    mul := (u32 a, mut u32 b) => { b *= a; b };
     a2, _, c2 := Vec3(1, 2, 3);
     .., mut last := Vec3(4, 5, 6);
     mut f1, smu f2, .. := v3;
@@ -196,7 +197,7 @@ u0 statements(mut u32 n, &mut [u32] v) {
     {
         u32 inner = y + 1;
     }
-    sort(&mut items, fn bool (&Item a, &Item b) { a.key < b.key });
+    sort(&mut items, (a, b) => a.key < b.key);
     []u8 bytes = v[..];
     discard v[2..];
 }

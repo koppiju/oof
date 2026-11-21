@@ -1,0 +1,173 @@
+//! Lambdas `(params) => body` (`docs/book/src/expr/lambdas.md`).
+//!
+//! A lambda is checked as part of the enclosing body: its parameters and locals are locals of that body, and
+//! `mir_build::lambdas` lifts it into a function of its own before MIR construction. A lambda captures nothing:
+//! the locals of the enclosing code (including `this`) are out of reach, and so are its loops, its error set and its
+//! `unsafe` context. Parameter types and the return type come from the expected function type `fn R (A1, ..)` if
+//! there is one; otherwise the parameters need types and the return type is inferred from the body and the `return`
+//! operands.
+
+use super::Expect;
+use crate::datastructures::ir::ast;
+use crate::datastructures::ir::hir::{ExprId, ExprKind, LocalId, LocalKind};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+use crate::passes::type_checker::Checker;
+use crate::passes::type_checker::body::{LambdaCx, LoopCx};
+use crate::passes::type_checker::plural;
+
+/// The state of the enclosing code that a lambda hides while it is checked (see [`Checker::enter_lambda`]).
+struct Enclosing {
+    lambda: Option<LambdaCx>,
+    loops: Vec<LoopCx>,
+    errset: Option<TyId>,
+    unsafe_depth: u32,
+    context_depth: u32,
+}
+
+impl<'p> Checker<'p> {
+    /// `(params) => body`: the expression has the function pointer type `fn R (A1, .., An)`.
+    pub(super) fn check_lambda(
+        &mut self,
+        params: &[ast::LambdaParam],
+        body: &ast::Expr,
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let expected = self.expected_fn_ty(ex);
+        let param_tys = expected.as_ref().map(|f| self.expected_param_tys(f, params.len(), span));
+        let enclosing = self.enter_lambda(expected.map(|f| f.ret));
+        self.b.push_scope();
+        let locals: Vec<LocalId> = params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| self.declare_lambda_param(p, param_tys.as_ref().map(|ts| ts[i])))
+            .collect();
+        let value = self.check_lambda_body(body);
+        self.b.pop_scope();
+        let ret = self.leave_lambda(enclosing, value);
+        let params_tys = locals.iter().map(|l| self.b.local(*l).ty).collect();
+        let ty = self.types.intern(TyKind::Fn(FnTy { is_unsafe: false, params: params_tys, ret, errset: None }));
+        self.add_expr(ExprKind::Lambda { params: locals, body: value }, ty, span, origin)
+    }
+
+    /// The function type the context expects of a lambda: `fn R (..)` or `?fn R (..)`.
+    fn expected_fn_ty(&mut self, ex: Expect) -> Option<FnTy> {
+        let kind = self.kind_of(ex.ty()?);
+        match kind {
+            TyKind::Fn(f) => Some(f),
+            TyKind::Optional(t) => match self.kind_of(t) {
+                TyKind::Fn(f) => Some(f),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The parameter types of the expected function type `f` for a lambda with `n` parameters; error types if the
+    /// numbers differ (which is reported).
+    fn expected_param_tys(&mut self, f: &FnTy, n: usize, span: Span) -> Vec<TyId> {
+        if f.params.len() == n {
+            return f.params.clone();
+        }
+        let fn_ty = self.types.intern(TyKind::Fn(f.clone()));
+        let expected = self.ty_str(fn_ty);
+        self.error(
+            span,
+            format!(
+                "this lambda takes {}, but the expected function type `{}` takes {}",
+                plural(n, "parameter"),
+                expected,
+                plural(f.params.len(), "parameter")
+            ),
+        );
+        vec![self.common.error; n]
+    }
+
+    /// Declares the lambda parameter `p` (of type `expected` from the expected function type, unless it has a type).
+    fn declare_lambda_param(&mut self, p: &ast::LambdaParam, expected: Option<TyId>) -> LocalId {
+        let ty = match (&p.ty, expected) {
+            (Some(t), _) => self.lower_ty(t),
+            (None, Some(t)) => t,
+            (None, None) => {
+                self.error(
+                    p.name.span,
+                    format!(
+                        "cannot infer the type of lambda parameter `{}`; add a type or use the lambda where a \
+                         function type is expected",
+                        p.name.name
+                    ),
+                );
+                self.common.error
+            }
+        };
+        let l = self.b.add_local(&p.name.name, ty, p.is_mut, LocalKind::Param, p.name.span);
+        self.declare_local(&p.name.name, l, p.name.span);
+        l
+    }
+
+    /// Starts checking a lambda returning `ret` (`None`: inferred): hides the loops, the error set, the `unsafe`
+    /// context and the `context` blocks of the enclosing code and returns them.
+    fn enter_lambda(&mut self, ret: Option<TyId>) -> Enclosing {
+        let cx = LambdaCx { first_local: self.b.locals.len(), ret };
+        Enclosing {
+            lambda: self.b.lambda.replace(cx),
+            loops: std::mem::take(&mut self.b.loops),
+            errset: self.b.errset.take(),
+            unsafe_depth: std::mem::replace(&mut self.b.unsafe_depth, 0),
+            context_depth: std::mem::replace(&mut self.b.context_depth, 0),
+        }
+    }
+
+    /// The body of the lambda being checked, converted to its return type if that is known by then (expected, or
+    /// from a `return` in the body).
+    fn check_lambda_body(&mut self, body: &ast::Expr) -> ExprId {
+        let cx = self.b.lambda.expect("inside a lambda");
+        if let Some(ret) = cx.ret {
+            return self.check_coerce(body, ret);
+        }
+        let value = self.check_expr(body, Expect::None);
+        match self.b.lambda.and_then(|cx| cx.ret) {
+            Some(ret) => self.coerce(value, ret),
+            None => value,
+        }
+    }
+
+    /// Ends checking a lambda whose body is `value`: restores the state of the enclosing code and returns the
+    /// lambda's return type (a body that never completes and has no `return` with a value returns `u0`).
+    fn leave_lambda(&mut self, enclosing: Enclosing, value: ExprId) -> TyId {
+        let cx = std::mem::replace(&mut self.b.lambda, enclosing.lambda).expect("inside a lambda");
+        self.b.loops = enclosing.loops;
+        self.b.errset = enclosing.errset;
+        self.b.unsafe_depth = enclosing.unsafe_depth;
+        self.b.context_depth = enclosing.context_depth;
+        if let Some(ret) = cx.ret {
+            return ret;
+        }
+        let ty = self.resolve(self.ety(value));
+        if ty == self.common.never { self.common.unit } else { ty }
+    }
+
+    /// The operand of a `return` in a lambda whose return type is not known yet: its type becomes the return type.
+    pub(super) fn infer_lambda_return(&mut self, value: &ast::Expr) -> ExprId {
+        let v = self.check_expr(value, Expect::None);
+        let ty = self.resolve(self.ety(v));
+        if ty != self.common.never
+            && let Some(cx) = &mut self.b.lambda
+        {
+            cx.ret = Some(ty);
+        }
+        v
+    }
+
+    /// Reports the use of `name`, a local of the code around a lambda, inside the lambda.
+    pub(super) fn capture_error(&mut self, name: &str, span: Span, origin: ast::NodeId) -> ExprId {
+        self.invalid_expr_note(
+            span,
+            origin,
+            format!("a lambda cannot capture `{}` from the enclosing code", name),
+            "lambdas capture nothing: pass the value as a parameter",
+        )
+    }
+}

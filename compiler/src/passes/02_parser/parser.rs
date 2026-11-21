@@ -141,6 +141,9 @@ pub(super) struct Parser {
     depth: u32,
     /// whether line breaks end statements here (false inside `( )` and `[ ]`)
     newlines: bool,
+    /// whether a `=>` here ends the guard of a match arm, so that `(..) =>` does not start a lambda (only at the top
+    /// level of a guard, not inside brackets or blocks)
+    pub(super) in_guard: bool,
 }
 
 impl Parser {
@@ -156,6 +159,7 @@ impl Parser {
             errors: lex_errors.into_iter().map(|e| ParseError { msg: e.msg, span: e.loc }).collect(),
             depth: 0,
             newlines: true,
+            in_guard: false,
         }
     }
 
@@ -264,12 +268,14 @@ impl Parser {
         self.newlines && self.token(0).newline_before
     }
 
-    /// Runs `f` with line breaks significant (`true`, in blocks) or insignificant (`false`, inside brackets).
+    /// Runs `f` with line breaks significant (`true`, in blocks) or insignificant (`false`, inside brackets). Inside
+    /// the delimiters, `=>` never ends a match guard.
     pub(super) fn delimited<T>(&mut self, significant: bool, f: impl FnOnce(&mut Parser) -> T) -> T {
-        let saved = self.newlines;
+        let saved = (self.newlines, self.in_guard);
         self.newlines = significant;
+        self.in_guard = false;
         let result = f(self);
-        self.newlines = saved;
+        (self.newlines, self.in_guard) = saved;
         result
     }
 

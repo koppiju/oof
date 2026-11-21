@@ -289,12 +289,14 @@ impl Renumber {
                     self.expr(e);
                 }
             }
-            ExprKind::Lambda { ret, params, body } => {
-                if let Some(ret) = ret {
-                    self.ty(ret);
+            ExprKind::Lambda { params, body } => {
+                for p in params {
+                    p.id = self.id();
+                    if let Some(ty) = &mut p.ty {
+                        self.ty(ty);
+                    }
                 }
-                self.params(params);
-                self.block(body);
+                self.expr(body);
             }
         }
     }

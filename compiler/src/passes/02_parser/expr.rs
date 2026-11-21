@@ -530,6 +530,7 @@ impl Parser {
                 let inner = self.paren_expr()?;
                 Ok(mk(ExprKind::Some(Box::new(inner)), self.span_from(lo)))
             }
+            TokenKind::Punct(Punct::LParen) if self.at_lambda() => self.lambda(),
             TokenKind::Punct(Punct::LParen) => {
                 let inner = self.paren_expr()?;
                 Ok(mk(ExprKind::Paren(Box::new(inner)), self.span_from(lo)))
@@ -550,7 +551,7 @@ impl Parser {
                 })?;
                 Ok(mk(ExprKind::Sizeof(ty), self.span_from(lo)))
             }
-            TokenKind::Keyword(Keyword::Fn) => self.lambda(),
+            TokenKind::Keyword(Keyword::Fn) => Err(self.reject_fn_lambda()),
             TokenKind::Keyword(Keyword::Return) => {
                 self.bump();
                 let value = if self.at_operand_start() { Some(Box::new(self.expr()?)) } else { None };
@@ -609,13 +610,69 @@ impl Parser {
         Ok(mk(ExprKind::List(elems), self.span_from(lo)))
     }
 
-    /// `fn [R] [( params )] { body }`
+    /// True if the `(` at the current token starts a lambda: the matching `)` is followed by `=>` that does not end a
+    /// match guard. Only the parentheses are counted; anything else between them is skipped.
+    fn at_lambda(&self) -> bool {
+        // a parameter never starts with `(` (checking that first keeps nested parentheses linear)
+        if self.in_guard || self.nth_is(1, Punct::LParen) {
+            return false;
+        }
+        let mut depth = 0usize;
+        for offset in 0.. {
+            match self.peek_at(offset) {
+                TokenKind::Punct(Punct::LParen) => depth += 1,
+                TokenKind::Punct(Punct::RParen) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self.nth_is(offset + 1, Punct::FatArrow);
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+        }
+        unreachable!("the token stream ends with `Eof`")
+    }
+
+    /// `( [ lambda_param {, lambda_param} [,] ] ) => expression`. The body extends as far to the right as an
+    /// expression does.
     fn lambda(&mut self) -> PResult<Expr> {
-        let lo = self.expect_kw(Keyword::Fn)?.lo;
-        let ret = if self.at(Punct::LParen) || self.at(Punct::LBrace) { None } else { Some(self.ty()?) };
-        let params = if self.at(Punct::LParen) { self.params()? } else { vec![] };
-        let body = self.block()?;
-        Ok(mk(ExprKind::Lambda { ret, params, body }, self.span_from(lo)))
+        let lo = self.span().lo;
+        let params = self.delimited(false, |p| p.lambda_params())?;
+        self.expect(Punct::FatArrow)?;
+        let body = self.expr()?;
+        Ok(mk(ExprKind::Lambda { params, body: Box::new(body) }, self.span_from(lo)))
+    }
+
+    fn lambda_params(&mut self) -> PResult<Vec<LambdaParam>> {
+        self.expect(Punct::LParen)?;
+        let mut params = Vec::new();
+        while !self.at(Punct::RParen) {
+            params.push(self.lambda_param()?);
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RParen)?;
+        Ok(params)
+    }
+
+    /// `[mut] [T] name`: a name directly followed by `,` or `)` is a parameter without type.
+    fn lambda_param(&mut self) -> PResult<LambdaParam> {
+        let lo = self.span().lo;
+        let is_mut = self.eat_kw(Keyword::Mut);
+        let untyped = self.at_ident() && (self.nth_is(1, Punct::Comma) || self.nth_is(1, Punct::RParen));
+        let ty = if untyped { None } else { Some(self.ty()?) };
+        let name = self.expect_ident()?;
+        Ok(LambdaParam { id: DUMMY_ID, is_mut, ty, name, span: self.span_from(lo) })
+    }
+
+    /// `fn` starts a type, never an expression: the lambda form `fn R (params) { .. }` of 0.0.1 was replaced by
+    /// `(params) => body`.
+    fn reject_fn_lambda(&mut self) -> Fatal {
+        let span = self.span();
+        self.error("expected expression, found `fn`; lambdas are written `(params) => body`", span);
+        Fatal
     }
 
     /// `oof::E [!!]` or `oof e [!!]`. The operand of `oof e` extends as far to the right as possible; a `!!` directly
@@ -767,7 +824,7 @@ impl Parser {
     fn match_arm(&mut self) -> PResult<MatchArm> {
         let lo = self.span().lo;
         let pat = self.pattern()?;
-        let guard = if self.eat_kw(Keyword::If) { Some(self.expr()?) } else { None };
+        let guard = if self.eat_kw(Keyword::If) { Some(self.guard()?) } else { None };
         self.expect(Punct::FatArrow)?;
         let body = if self.at_block_like_start() {
             let body = self.block_like()?;
@@ -781,6 +838,14 @@ impl Parser {
             body
         };
         Ok(MatchArm { id: DUMMY_ID, pat, guard, body, span: self.span_from(lo) })
+    }
+
+    /// The guard of a match arm: the `=>` after it ends the guard, so `p if (a || b) => ..` is not a lambda.
+    fn guard(&mut self) -> PResult<Expr> {
+        self.in_guard = true;
+        let guard = self.expr();
+        self.in_guard = false;
+        guard
     }
 
     /// `lock place as [mut] name {, place as [mut] name} { }`

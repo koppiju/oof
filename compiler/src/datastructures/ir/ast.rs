@@ -218,6 +218,16 @@ pub struct Param {
     pub span: Span,
 }
 
+/// A parameter of a lambda: `[mut] [T] name`. Without a type, it is taken from the expected function type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LambdaParam {
+    pub id: NodeId,
+    pub is_mut: bool,
+    pub ty: Option<Type>,
+    pub name: Ident,
+    pub span: Span,
+}
+
 /// `static [mut|smu] T name = value;`
 #[derive(Debug, Clone, PartialEq)]
 pub struct StaticItem {
@@ -503,8 +513,8 @@ pub enum ExprKind {
     /// `oof::E;`, `oof::E!!;`, `oof e;`
     Oof { error: OofTarget, abort: bool },
 
-    /// `fn R (T a, U b) { .. }`
-    Lambda { ret: Option<Type>, params: Vec<Param>, body: Block },
+    /// `(T a, b) => body` (`docs/book/src/expr/lambdas.md`)
+    Lambda { params: Vec<LambdaParam>, body: Box<Expr> },
     Typeof(Box<Expr>),
     Sizeof(Type),
 }

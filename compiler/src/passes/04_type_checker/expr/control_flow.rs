@@ -392,14 +392,24 @@ impl<'p> Checker<'p> {
         if self.b.context_depth > 0 {
             self.error(span, "`return` cannot be used in a `context` block");
         }
-        let ret = self.b.ret.unwrap_or(self.common.unit);
-        let v = match value {
-            Some(v) => Some(self.check_coerce(v, ret)),
-            None => {
+        // in a lambda, the return type may still be unknown: then the operand decides it
+        let ret = match self.b.lambda {
+            Some(cx) => cx.ret,
+            None => Some(self.b.ret.unwrap_or(self.common.unit)),
+        };
+        let v = match (value, ret) {
+            (Some(v), Some(ret)) => Some(self.check_coerce(v, ret)),
+            (Some(v), None) => Some(self.infer_lambda_return(v)),
+            (None, Some(ret)) => {
                 if ret != self.common.unit && self.kind_of(ret) != TyKind::Error {
                     let ts = self.ty_str(ret);
                     self.error(span, format!("`return` without a value in a function returning `{}`", ts));
                 }
+                None
+            }
+            (None, None) => {
+                let unit = self.common.unit;
+                self.b.lambda.as_mut().expect("inside a lambda").ret = Some(unit);
                 None
             }
         };

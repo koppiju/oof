@@ -83,6 +83,21 @@ impl Body {
             value,
         }
     }
+
+    /// The first expression (in source order) of kind `is_kind` that is not nested in another such expression.
+    pub fn find_outermost(&self, is_kind: impl Fn(&ExprKind) -> bool) -> Option<ExprId> {
+        let mut stack = vec![self.value];
+        while let Some(e) = stack.pop() {
+            let kind = &self.expr(e).kind;
+            if is_kind(kind) {
+                return Some(e);
+            }
+            let (mut es, _) = kind.children();
+            es.reverse();
+            stack.extend(es);
+        }
+        None
+    }
 }
 
 /// The state of [`Body::extract`]: the copies made so far and the new ids of the copied originals.
@@ -267,6 +282,10 @@ pub enum ExprKind {
     /// a `context` block after context lifting: starts the lifted function `func` on a thread of its own, passing
     /// the captured locals of the enclosing body as its arguments (in order); type `Promise[T]`
     Spawn { func: DefId, captures: Vec<Capture> },
+    /// `(params) => body`: a function without captures (`docs/book/src/expr/lambdas.md`) whose parameters are locals
+    /// of the enclosing body; the expression has a function pointer type. Replaced by [`ExprKind::FnRef`] to a function
+    /// of its own before MIR construction (`mir_build::lambdas`).
+    Lambda { params: Vec<LocalId>, body: ExprId },
     /// `sizeof(T)`, of type `usize`
     SizeOf(TyId),
 
@@ -327,6 +346,7 @@ impl ExprKind {
             | ExprKind::Field { base: x, .. }
             | ExprKind::Unwrap(x)
             | ExprKind::Loop { body: x, .. }
+            | ExprKind::Lambda { body: x, .. }
             | ExprKind::Context(x)
             | ExprKind::Throw(x)
             | ExprKind::PanicWithError(x) => e(x),
@@ -404,12 +424,14 @@ impl ExprKind {
         (es, ps)
     }
 
-    /// The locals the expression declares (for its sub-expressions): the bindings of `for`, `with`, `lock`, `catch`
-    /// and the variables declared by the statements of a block (pattern bindings: [`PatKind::bound_local`]).
+    /// The locals the expression declares (for its sub-expressions): the bindings of `for`, `with`, `lock`, `catch`,
+    /// the parameters of a lambda and the variables declared by the statements of a block (pattern bindings:
+    /// [`PatKind::bound_local`]).
     pub fn declared_locals(&self) -> Vec<LocalId> {
         match self {
             ExprKind::For { binding, .. } | ExprKind::With { binding, .. } => vec![*binding],
             ExprKind::Lock { targets, .. } => targets.iter().map(|t| t.binding).collect(),
+            ExprKind::Lambda { params, .. } => params.clone(),
             ExprKind::Handle { handler: Handler::Catch { binding: Some(b), .. }, .. } => vec![*b],
             ExprKind::Block(b) => b
                 .stmts

@@ -107,6 +107,7 @@ impl<'p> Checker<'p> {
         }
         let own = self.b.errset;
         match own {
+            None if self.b.lambda.is_some() => self.error(span, format!("{}: a lambda cannot fail", action)),
             None => self.error_note(
                 span,
                 format!("{}: this function has no error set clause", action),
