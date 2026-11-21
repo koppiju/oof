@@ -61,32 +61,38 @@ A private type can still *flow* into another module, for example as a field that
 the result of a public method whose return type is a public extension of it. What the rules forbid is *naming* it in
 a public signature.
 
-## Construction and `@pub_init`
+## Construction
 
-Every struct has a synthesized [field-wise constructor](structs.md#constructors). Its visibility does not depend on
-the visibility of the fields:
+Every struct and class has a synthesized [field-wise constructor](structs.md#the-field-wise-constructor). Its
+visibility follows from the visibility of the type and its fields (*since 0.0.2*): you can construct what you can
+see completely.
 
-- By default, the field-wise constructor is private to the declaring module.
-- The attribute `@pub_init` on the struct or class makes it public. `@pub_init` requires the type itself to be `pub`.
+- Inside the declaring module, the field-wise constructor can always be called.
+- In other modules, it can be called only if the type and **all** its fields are `pub`.
 
-Constructors declared explicitly with `init` have the visibility written on them.
+Constructors declared with `init` ([user-defined constructors](structs.md#user-defined-constructors)) have the
+visibility written on them. A module that wants other modules to create values of a type with private fields offers
+a `pub Self init(..)` (or a public associated function). A call `T(..)` considers exactly the constructors
+accessible where it is written.
 
 ```oof
 // src/money.oof
-@pub_init
-pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)
+pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)    // public field-wise constructor
 
-pub struct Cents(i64 value)          // private field-wise constructor
+pub struct Cents(i64 value)                    // private field: private field-wise constructor
 impl Cents {
-    pub u0 mut.init(i64 euros, i64 cents) { this.value = euros * 100 + cents }
+    pub Self init(i64 euros, i64 cents) { Self(euros * 100 + cents) }
 }
 
 // src/main.oof
 use src.money::{ Rgb, Cents }
-c := Rgb(255, 128, 0)    // ok: @pub_init
+c := Rgb(255, 128, 0)    // ok: the type and all fields are public
 a := Cents(3, 50)        // ok: public init(i64, i64)
-b := Cents(350)          // error: the field-wise constructor of `Cents` is private
+b := Cents(350)          // error: the field-wise constructor of `Cents` is private to its module
 ```
+
+The attribute `@pub_init` of 0.0.1, which made the field-wise constructor public, was removed in 0.0.2; the
+compiler reports it with a hint to these rules.
 
 A type with private fields and no public constructor cannot be created outside its module, except through public
 functions of that module. Together with a private destructor (see [Object lifecycle](../ownership/lifecycle.md)),

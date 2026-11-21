@@ -51,7 +51,8 @@ Let `N` be the type created by extending `S`. Then:
    `Instant now()` returns an `Instant`. The inherited functions run the code of `S` on `N`'s values, which is
    possible because the representation is identical.
 5. **Construction.** `N` inherits the constructors of `S` that are visible in the extending module. It inherits the
-   field-wise constructor only if that constructor is public (`@pub_init`). The private fields of `S` stay
+   field-wise constructor only if that constructor is public (the type and all its fields are `pub`, see
+   [Visibility](visibility.md#construction)). The private fields of `S` stay
    protected: the extending module cannot create values of `N` in a way that it could not use to create values of
    `S`.
 6. **Destruction.** `N` has the destructor of `S`, with the same visibility and the same `@explicit` status.

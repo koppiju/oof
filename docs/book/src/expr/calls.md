@@ -11,7 +11,9 @@ argument     = [ identifier ":" ] expression ;
 The callee is one of:
 
 - a path naming a function, an associated function (`T::f`) or a method used as a function (`T::m`),
-- a path naming a struct type: a call of one of its constructors (see [Object lifecycle](../ownership/lifecycle.md)),
+- a path naming a struct or class type `T`: a call of one of its constructors, i.e. of its field-wise constructor or
+  of a user-defined constructor `Self init(..)` accessible at the call (see
+  [Structs](../items/structs.md#constructors)); `Self(..)` in an impl of `T` is always the field-wise constructor,
 - any expression of a function pointer type `fn R (A1, …, An)` (see [Function types](../types/functions.md)).
 
 A generic function may be given explicit type arguments: `max[u32](3, 7)`; otherwise they are inferred (see
@@ -127,7 +129,7 @@ The same holds for methods of one type and for constructors. A call is resolved 
    2. `&mut T` → `&T`, owner → link, array/growable array → slice link,
    3. integer and floating point widening, typing of an untyped literal to a non-default type,
    4. `T` → `?T`, `none` → `?T`,
-   5. a user-defined `@implicit` constructor.
+   5. a user-defined `@implicit` constructor (planned).
 4. A viable candidate is *better* than another if none of its argument conversions is worse and at least one is
    better. If there is exactly one viable candidate that is better than all others, it is called. Otherwise the call
    is ambiguous or has no match, and it is a compile error.

@@ -102,7 +102,8 @@ c := Shape::Rect(2.0, 3.0)               // fields in declaration order
 d := Shape::Empty
 ```
 
-Variant constructors are public whenever the enum is. Unlike struct constructors, they do not need `@pub_init`.
+Variant constructors are public whenever the enum is (unlike the field-wise constructor of a struct, which is public
+only if all its fields are `pub`).
 Values of an enum whose variants must be protected should be wrapped in a struct or class with private fields.
 
 ### Inspection

@@ -10,8 +10,10 @@ class_decl = "class" identifier [ generic_params ]
              "(" [ field { "," field } [ "," ] ] ")" ;
 ```
 
-The field list is written exactly like that of a struct. Class declarations can be preceded by the attributes `@impl`
-and `@pub_init`.
+The field list is written exactly like that of a struct. Class declarations can be preceded by the attribute `@impl`.
+Classes are constructed like structs: with the field-wise constructor or a
+[user-defined constructor](structs.md#user-defined-constructors) `Self init(..)`, whose visibility rules are in
+[Visibility](visibility.md#construction).
 
 ```oof
 class Node(
@@ -72,7 +74,3 @@ class Pair(Handle a, Handle b)   // error: field `a` of type `Handle` does not i
 ```
 
 A class that declares `@impl(Clone)` cannot also implement `Clone` with an `impl` block.
-
-### `@pub_init`
-
-`@pub_init` makes the field-wise constructor public. See [Visibility](visibility.md#construction-and-pub_init).

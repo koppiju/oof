@@ -95,7 +95,7 @@ associated function.
 
 | Member | Declared as | Described in |
 |---|---|---|
-| constructor | `u0 mut.init(...)` | [Structs](structs.md#user-defined-constructors) |
+| constructor | `Self init(...)` (an associated function, called as `T(..)`) | [Structs](structs.md#user-defined-constructors) |
 | destructor | `u0 drop(Self self)` | [Object lifecycle](../ownership/lifecycle.md#destructors) |
 | clone | `Self .clone()`, in `impl Clone for T` | [Clone](#clone) |
 
@@ -175,13 +175,10 @@ impl Shape for Square {
 
 ### `override`
 
-`override` marks an impl member that intentionally replaces a function that would otherwise exist:
-
-- in a trait impl, a redefinition of a provided function of the trait,
-- in an inherent impl, a user-defined `init` with the field types as parameters, which replaces the field-wise
-  constructor ([Structs](structs.md#user-defined-constructors)).
-
-Redefining either without `override` is a compile error. So is `override` on a member that replaces nothing:
+`override` marks a member of a trait impl that intentionally redefines a provided function of the trait. Redefining
+a provided function without `override` is a compile error. So is `override` on a member that replaces nothing, and
+`override` outside trait impls (since 0.0.2 the field-wise constructor cannot be replaced; an `init` with the field
+types as parameters is an error, see [Structs](structs.md#user-defined-constructors)):
 
 ```oof
 impl Shape for Square {

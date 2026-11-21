@@ -25,7 +25,7 @@ exist; they are never chained.
 | `?*T` place | `?&T` (`?&mut T` from mutable places) | optional link to the owner's target |
 | `T` | `?T` | wraps in `some` |
 | `none` | `?T` | |
-| `S` | `T` | where `T` has an `@implicit` constructor taking an `S` |
+| `S` | `T` | where `T` has an `@implicit` constructor taking an `S` (planned, not supported yet) |
 
 The conversions from an owner to a link and from an array or growable array to a slice link apply to places and to
 value expressions. A value expression is first stored in a temporary, which lives until the end of the enclosing

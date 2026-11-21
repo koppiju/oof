@@ -11,7 +11,7 @@ struct_decl  = "struct" identifier [ generic_params ]
 field        = [ "pub" ] type identifier ;
 ```
 
-Struct declarations can be preceded by the attributes `@impl` and `@pub_init`.
+Struct declarations can be preceded by the attribute `@impl`.
 `generic_params` are described in [Generics](../types/generics.md). The fields are listed in parentheses, like the
 parameters of the field-wise constructor `Point(1, 2)` that creates a value (see
 [Construction](../ownership/lifecycle.md#construction)); there is one syntax for every product type, also for
@@ -105,57 +105,87 @@ b := Point(y: 2, x: 1)           // same value
 mut c := new Point(1, 2)         // *Point, constructed in a new heap allocation
 ```
 
-The field-wise constructor is private to the declaring module unless the struct has the `@pub_init` attribute
-(see [Visibility](visibility.md#construction-and-pub_init)).
+The field-wise constructor can be called inside the declaring module, and in other modules only if the type and all
+its fields are `pub` (see [Visibility](visibility.md#construction)).
 
 ### User-defined constructors
 
-Additional constructors are declared in an inherent `impl` of the struct or class as methods named `init`:
+*Since 0.0.2.* A struct or class can declare further constructors: associated functions named `init` in an inherent
+`impl` of the type, returning `Self`, with any visibility and optionally an error set clause:
 
 ```text
-init_decl = { attribute } [ "pub" ] [ "override" ] "u0" "mut" "." "init" "(" [ params ] ")" block ;
+init_decl = { attribute } [ "pub" ] "Self" "init" "(" [ params ] ")" [ error_clause ] block ;
 ```
 
 ```oof
+struct Point(i32 x, i32 y)
+
 impl Point {
-    pub u0 mut.init(u32 xy) {
-        this.x = xy
-        this.y = xy
+    pub Self init(i32 xy) { Self(xy, xy) }                 // a point on the diagonal
+    pub Self init(bool unit) { if unit { Self(1, 1) } else { Self(0, 0) } }
+}
+
+d := Point(7)          // calls init(i32)
+e := Point(true)       // calls init(bool)
+f := Point(1, 2)       // the field-wise constructor
+```
+
+1. A constructor is an ordinary associated function that returns the new value. Inside it, the value is built with
+   the field-wise constructor, written `Self(..)`, which is always accessible in the type's module.
+   Nothing exists before `init` returns, so there is no partially initialized value and no rule about using `this`
+   during construction.
+2. A call `T(args)` (and `new T(args)`) chooses among the `init` constructors visible at the call and the
+   field-wise constructor, if it is accessible there, with the normal
+   [overload resolution](../expr/calls.md#overload-resolution). Named arguments select by parameter name, so
+   `Point(xy: 7)` and `Point(x: 1, y: 2)` are never ambiguous. `Self(..)` in an impl of `T` always denotes the
+   field-wise constructor: a constructor cannot call itself by accident, and `Self(..)` is never ambiguous with an
+   `init`.
+3. All `init` constructors of a type form one overload set: they must differ in their parameter types and have the
+   same visibility ([Overloading](functions.md#overloading)).
+4. An `init` whose parameter types are the field types, in order, is a compile error: it would be ambiguous with
+   the field-wise constructor (and could recurse into it). The field-wise constructor cannot be replaced; a type
+   that must validate its fields makes them private and offers an `init` with different parameters.
+5. A constructor with an error set clause (`Self init(..) !E`) is fallible. Like every call of a fallible function,
+   `T(args)` must then be handled with `!`, `!!` or `catch` (see [Error handling](../errors.md)). Since nothing has
+   been constructed when it fails, failure needs no cleanup beyond the values `init` itself created.
+6. `init` is only reachable through its type. `T::init(..)`, the function value `T::init`, and the method call
+   `p.init(..)` are compile errors.
+7. `new T(args)` with an `init` evaluates the call and moves its result into the new allocation (see
+   [Construction](../ownership/lifecycle.md#construction)).
+
+```oof
+errset AmountErr { NEGATIVE_CENTS }
+
+pub class Account(i64 cents)            // private field: only `init` builds an account elsewhere
+
+impl Account {
+    pub Self init(i64 euros, i64 cents) !AmountErr {
+        if cents < 0 { oof::NEGATIVE_CENTS }
+        Self(euros * 100 + cents)
     }
 }
 
-d := Point(7)          // calls init(u32)
+a := Account(3, 50)!!                   // 350
+b := new Account(1, -1) catch { Account(0, 0)!! }   // handles the call, then allocates
 ```
-
-1. A constructor must be declared as `u0 mut.init(...)`. Other return types, a non-`mut` `init`, and an error set
-   clause are compile errors. A constructor completes or panics.
-2. Inside a constructor, `this` has type `&mut Self` and refers to uninitialized storage. Every field of `this` must
-   be assigned on every path before the constructor returns, which is checked as described in
-   [Initialization states](../ownership/init-states.md). Until all fields are initialized, `this` may be used only
-   to assign and read already-initialized fields. Calling methods on it or passing it on is an error.
-3. Constructors can be overloaded. Together with the field-wise constructor, they form one overload set named after
-   the type, and a call `T(args)` is resolved with the normal [overloading rules](functions.md#overloading).
-4. A user-defined `init` whose parameter types are equal to the field types replaces the field-wise constructor.
-   It must be marked `override`. Without `override`, declaring it is a compile error.
-5. `init` cannot be called as a method (`p.init(1)` is an error). It is invoked only through `T(...)` and
-   `new T(...)`.
 
 ### Implicit constructors
 
-A constructor with exactly one parameter can be marked `@implicit`. It then also defines an implicit conversion
-from the parameter type to the struct type (see [Conversions](../types/conversions.md)):
+*Planned.* A constructor with exactly one parameter will be markable `@implicit`. It then also defines an implicit
+conversion from the parameter type to the struct type (see [Conversions](../types/conversions.md)):
 
 ```oof
 struct Celsius(f32 degrees)
 impl Celsius {
     @implicit
-    u0 mut.init(f32 c) { this.degrees = c }
+    Self init(f64 c) { Self(f32(c)) }
 }
 
-Celsius t = 36.6      // calls init(f32)
+Celsius t = 36.6      // calls init(f64)
 ```
 
-`@implicit` conversions are applied at most once per expression and are never chained.
+`@implicit` conversions are applied at most once per expression and are never chained. The compiler reports
+`@implicit` on a constructor as not supported yet.
 
 ## Attributes
 
@@ -165,10 +195,6 @@ Celsius t = 36.6      // calls init(f32)
 [Traits](traits.md#compiler-implemented-traits)). A struct implements `Copy` and `Clone` already, so
 `@impl(Copy)` and `@impl(Clone)` on a struct are redundant, and the compiler warns. `@impl` matters for
 [classes](classes.md#impl).
-
-### `@pub_init`
-
-`@pub_init` makes the field-wise constructor public. See [Visibility](visibility.md#construction-and-pub_init).
 
 ## Methods and destructors
 

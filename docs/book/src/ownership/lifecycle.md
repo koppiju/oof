@@ -2,12 +2,16 @@
 
 ## Construction
 
-Every struct and class type `T` has a constructor `T(f1, ..., fn)` taking the fields in declaration order (or by
-name: `T(x: 1, y: 2)`). It is private to the module declaring `T` unless the type is marked `@pub_init`.
-Additional constructors are declared as `u0 mut.init(...)` methods in an `impl` block; inside, every field of `this`
-must be initialized before the constructor returns.
+Every struct and class type `T` has a field-wise constructor `T(f1, ..., fn)` taking the fields in declaration order
+(or by name: `T(x: 1, y: 2)`). Outside the module declaring `T` it can be called only if `T` and all its fields are
+`pub` ([Visibility](../items/visibility.md#construction)). Further constructors are associated functions
+`Self init(..)` in an `impl` block (*since 0.0.2*); they build the value with the field-wise constructor `Self(..)`
+and return it ([Structs](../items/structs.md#user-defined-constructors)). A value is therefore complete as soon as it
+exists: there is no partially constructed value, also not when a fallible `init` fails.
 
-`new T(...)` allocates a heap object, constructs it in place and returns an owner `*T`.
+`new T(...)` allocates a heap object and returns an owner `*T`. With the field-wise constructor the value is built in
+the allocation; with an `init`, the call is evaluated first and its result is moved into the allocation (a move is a
+bitwise copy, and no link to the value can exist before `init` returns).
 
 ## Destruction
 

@@ -116,10 +116,10 @@ u32 print(u32 v)    { 0 }     // error: `print(u32)` is already declared
 3. A `use` of an overloaded name imports all public overloads. A module must not both declare a function `f` and
    import a different function named `f` (see [Modules](modules.md#collisions)). Overload sets of different modules
    are never merged.
-4. Two functions with the same name and the same parameter type list are always an error, with two exceptions in
-   impl blocks: a constructor that replaces the field-wise constructor
-   ([Structs](structs.md#user-defined-constructors)), and a trait function that redefines a provided function
-   ([Traits](traits.md#override)). Both must be marked `override`.
+4. Two functions with the same name and the same parameter type list are always an error, with one exception: a
+   function of a trait impl that redefines a provided function of the trait ([Traits](traits.md#override)), which
+   must be marked `override`. A constructor `init` with the field types as parameters is an error, because it would
+   clash with the field-wise constructor ([Structs](structs.md#user-defined-constructors)).
 
 ### Overload resolution
 

@@ -37,7 +37,7 @@ is gone), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]`
 | Indexing | `a[i]` yields a link `&T`; reads are written `*a[i]` | `a[i]` is a place of type `T` ([Arrays](../types/arrays.md)) |
 | String literals | `[char; len]` without terminating zero | `[]char` to static storage, zero byte stored after the end ([Literals](../lexical/literals.md)) |
 | `[e; n]` | `e` evaluated `n` times | `e` evaluated once and copied or cloned |
-| Synthesized constructor | private unless all fields are `pub` | private unless the struct or class is `@pub_init` |
+| Synthesized constructor | private unless all fields are `pub` | the same: public iff the type and all its fields are `pub`; further constructors `Self init(..)` ([Visibility](../items/visibility.md#construction)) |
 | Global variables | always immutable | may be mutable (`@tls` or `smu`, see [Global variables](../items/globals.md)) |
 | Function overloading | not allowed | allowed for different parameter lists ([Calls](../expr/calls.md#overload-resolution)) |
 | Integer overflow | unspecified | checked, panics ([Primitive types](../types/primitive.md)) |
@@ -50,7 +50,7 @@ is gone), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]`
 - error sets, `!ErrSet` in signatures, `oof::E`, postfix `!` and `!!`, `catch` ([Error handling](../errors.md))
 - traits, `impl` blocks, methods (`.m`, `mut.m`), associated functions, `this`, `Self`
 - generics `Name[T]` with trait bounds
-- `extend`, attributes (`@impl`, `@pub_init`, `@tls`, `@explicit`, `@implicit`, `@discardable`, ...)
+- `extend`, attributes (`@impl`, `@tls`, `@explicit`, `@implicit`, `@discardable`, ...)
 - `loop`, `for`, `break`/`continue` (without labels), `return` as an expression
 - `x := e` shorthand declarations and `x, y := s` unpacking (instead of the `var` and `unpack` keywords), `discard`, `typeof`, `sizeof`
 - optional semicolons: a line break ends a statement ([Statement termination](../expr/blocks.md#statement-termination))

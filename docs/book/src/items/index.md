@@ -88,21 +88,21 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 | Attribute | Applies to | Meaning | Described in |
 |---|---|---|---|
 | `@impl(Trait, ...)` | struct, class | the compiler implements the traits (currently `Clone`) | [Traits](traits.md#compiler-implemented-traits) |
-| `@pub_init` | struct, class | makes the field-wise constructor public | [Visibility](visibility.md#construction-and-pub_init) |
 | `@discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
-| `@implicit` | `init` constructor, `extend` entry | enables implicit conversions | [Structs](structs.md#constructors), [`extend`](extend.md) |
+| `@implicit` | `init` constructor (planned), `extend` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`extend`](extend.md) |
 | `@explicit` | `drop`, `extend` entry | explicit destruction / explicit conversions | [Object lifecycle](../ownership/lifecycle.md), [`extend`](extend.md) |
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
 | `@test` | function | marks a test | [Functions](functions.md#test-functions) |
 | `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks | [Static mode](../hbc/static-mode.md) |
 
 ```oof
-@pub_init
-pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)
+@impl(Clone)
+pub class Image(pub u32 width, pub u32 height, [u8] pixels)
 
-@impl(Clone) @pub_init
-pub class Image(pub u32 width, pub u32 height, [Rgb] pixels)
+@discardable
+pub u32 resize(&mut Image img, u32 width) { img.width = width; width }
 ```
 
 The attributes `@copy` and `@clone` of earlier versions no longer exist: a `struct` is always a copy type, a
-`class` never is, and `@impl(Clone)` replaces `@clone`.
+`class` never is, and `@impl(Clone)` replaces `@clone`. `@pub_init` was removed in 0.0.2: the field-wise
+constructor is public exactly if the type and all its fields are `pub` ([Visibility](visibility.md#construction)).
