@@ -305,6 +305,9 @@ pub enum Rvalue {
     /// code generator emits it without the overflow check. Only these three operators are ever unchecked; the
     /// checks of divisions (by zero, `MIN / -1`) and of shift amounts are never removed
     UncheckedBinary(BinOp, Operand, Operand),
+    /// whether the integer `Add`, `Sub` or `Mul` of the operands overflows (a `bool`; nothing panics). Used by the
+    /// guards of versioned loops (`passes::hbc::versioning`)
+    Overflows(BinOp, Operand, Operand),
     Cast(Operand, TyId),
     /// `some(x)`
     Some(Operand),
@@ -340,7 +343,7 @@ impl Rvalue {
             | Rvalue::New(o)
             | Rvalue::Repeat(o, _)
             | Rvalue::Failure(o) => vec![o],
-            Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) => vec![a, b],
+            Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) | Rvalue::Overflows(_, a, b) => vec![a, b],
             Rvalue::Aggregate(_, ops) => ops.iter().collect(),
             Rvalue::SliceOf { lo, hi, .. } => {
                 let mut v = vec![lo];

@@ -51,6 +51,13 @@ impl Cx<'_> {
         format!("{} = ({acty})({va} {} {vb});", dest.expr, c_binop(op))
     }
 
+    /// `dest = whether a op b overflows` (`Rvalue::Overflows`), for integer `Add`, `Sub` and `Mul`.
+    pub(super) fn overflows(&mut self, f: &FnCx, dest: Dest, op: BinOp, a: &Operand, b: &Operand) -> String {
+        let BinaryOperands { aty, va, vb, .. } = self.binary_operands(f, dest.ty, a, b);
+        let acty = self.cty(aty);
+        format!("{{ {acty} t; {} = {}({va}, {vb}, &t); }}", dest.expr, overflow_builtin(op))
+    }
+
     /// `dest = a op b`. Integer arithmetic is checked: overflow, division by zero and out-of-range shift amounts
     /// panic.
     pub(super) fn binary(&mut self, f: &FnCx, dest: Dest, op: BinOp, a: &Operand, b: &Operand, origin: Origin) -> String {
@@ -80,11 +87,7 @@ impl Cx<'_> {
         let acty = self.cty(aty);
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                let builtin = match op {
-                    BinOp::Add => "__builtin_add_overflow",
-                    BinOp::Sub => "__builtin_sub_overflow",
-                    _ => "__builtin_mul_overflow",
-                };
+                let builtin = overflow_builtin(op);
                 let p = self.panic_call(f, "integer overflow", origin);
                 format!("{{ {acty} t; if ({builtin}({va}, {vb}, &t)) {p}; {dst} = t; }}")
             }
@@ -164,6 +167,15 @@ fn c_binop(op: BinOp) -> &'static str {
         BinOp::And => "&",
         BinOp::Or => "|",
         BinOp::Coalesce => "??",
+    }
+}
+
+/// The compiler builtin that computes an integer `Add`, `Sub` or `Mul` and tells whether it overflowed.
+fn overflow_builtin(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "__builtin_add_overflow",
+        BinOp::Sub => "__builtin_sub_overflow",
+        _ => "__builtin_mul_overflow",
     }
 }
 
