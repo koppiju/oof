@@ -3,6 +3,42 @@
 All notable changes to oof and its compiler. The project follows [semantic versioning](https://semver.org); while
 the version is 0.x, the language may change incompatibly between versions.
 
+## 0.0.2 — 2026-11-22
+
+Expression-oriented control flow, lambdas and constructors; several syntax changes decided after 0.0.1.
+
+### Language
+
+- Lambdas `(params) => body`: parameter types come from the expected function type and may be omitted there, the
+  return type is the expected one or inferred from the body; lambdas capture nothing. (0.0.1 parsed the older
+  `fn R (params) { .. }` form but rejected every lambda; that form is removed.)
+- A `for` loop whose body has a value collects the values: into an array `[T; N]` when the number of iterations is
+  known at compile time, otherwise into a growable array `[T]`; an `if` without `else` whose block has a value is an
+  optional `?T`, and a collecting loop drops its `none`s.
+- User-defined constructors `Self init(..)` (overloadable, may fail), called as `T(..)` or `new T(..)`; the
+  field-wise constructor `Self(..)` is public iff the type and all its fields are public. `@pub_init` is removed.
+- Explicit type arguments are written directly after the name: `max[u32](7, 90)`, `Pair[u8, bool](..)`,
+  `v.map[u32](f)` (no `::`).
+- Global variables are declared without `static`: `u32 MAX = 10`, `smu i64 total = 0`. `static` is reserved and
+  reported with a hint.
+- Unwrapping an optional is written `opt?!`; `!!` only aborts on the error of a fallible call.
+- `@discardable` is renamed `@implicit_discardable`: every result can be discarded explicitly with `discard`; the
+  attribute only allows discarding it implicitly with `;`.
+
+### Hybrid borrow checking
+
+- Bounds facts of temporaries survive their last use, which proves bounds checks in loops such as
+  `while i < this.observers.len { this.observers[i] }` (six more benchmark sites proven).
+
+### Runtime
+
+- Growable arrays grow with `realloc` (graph benchmark 2.67× → 1.97× of C, parser 1.54× → 1.14×).
+
+### Migration from 0.0.1
+
+- `static T x = v` → `T x = v`; `opt!!` on optionals → `opt?!`; `f::[T](..)` → `f[T](..)`;
+  `@pub_init` → make the fields public or write a public `init`; `@discardable` → `@implicit_discardable`.
+
 ## 0.0.1 — 2026-11-20
 
 The first release of the new multi-pass compiler: the sequential core of oof with hybrid borrow checking.

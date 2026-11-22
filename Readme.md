@@ -34,11 +34,12 @@ Highlights:
 
 ## Status
 
-oof is under active development and grows in versions (see [CHANGELOG.md](CHANGELOG.md)). Version **0.0.1** is the
+oof is under active development and grows in versions (see [CHANGELOG.md](CHANGELOG.md)). Version **0.0.1** was the
 first release of the new multi-pass compiler: the sequential core of the language with hybrid borrow checking,
-the instrumentation report, static mode and a C backend. Concurrency is included as a preview.
+the instrumentation report, static mode and a C backend. Version **0.0.2** adds lambdas, collecting `for` loops,
+user-defined constructors and several syntax changes. Concurrency is included as a preview.
 
-| Part | State in 0.0.1 |
+| Part | State in 0.0.2 |
 |---|---|
 | language reference | written; features of later versions are marked as planned |
 | lexer, parser, name resolution, type checking | done |
