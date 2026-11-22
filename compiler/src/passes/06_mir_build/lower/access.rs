@@ -31,7 +31,7 @@ fn reads(rv: &Rvalue) -> Vec<Place> {
         Rvalue::Use(o) | Rvalue::Unary(_, o) | Rvalue::Cast(o, _) | Rvalue::Some(o) | Rvalue::New(o) | Rvalue::Repeat(o, _) => {
             o.place().into_iter().cloned().collect()
         }
-        Rvalue::Binary(_, a, b) => a.place().into_iter().chain(b.place()).cloned().collect(),
+        Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) => a.place().into_iter().chain(b.place()).cloned().collect(),
         Rvalue::Aggregate(_, ops) => ops.iter().filter_map(|o| o.place()).cloned().collect(),
         Rvalue::Len(p) | Rvalue::IsSome(p) | Rvalue::Discriminant(p) => vec![p.clone()],
         _ => vec![],

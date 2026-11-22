@@ -61,6 +61,7 @@ impl Cx<'_> {
                 }
             }
             Rvalue::Binary(op, a, b) => self.binary(f, Dest { expr: &dst, ty: dty }, *op, a, b, origin),
+            Rvalue::UncheckedBinary(op, a, b) => self.unchecked_binary(f, Dest { expr: &dst, ty: dty }, *op, a, b),
             Rvalue::Cast(op, to) => {
                 let from = self.operand_ty(f, op);
                 let v = self.operand(f, op, from);

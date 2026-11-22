@@ -9,6 +9,14 @@ use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::codegen::Cx;
 use crate::passes::codegen::types::int_cty;
 
+/// The operands of a binary operation: their types and C expressions.
+struct BinaryOperands {
+    aty: TyId,
+    bty: TyId,
+    va: String,
+    vb: String,
+}
+
 impl Cx<'_> {
     /// `v as to` (from the operand type `from`, if known); float to integer conversions saturate.
     pub(super) fn cast(&mut self, from: Option<TyId>, to: TyId, v: &str) -> String {
@@ -24,14 +32,30 @@ impl Cx<'_> {
         }
     }
 
-    /// `dest = a op b`. Integer arithmetic is checked: overflow, division by zero and out-of-range shift amounts
-    /// panic.
-    pub(super) fn binary(&mut self, f: &FnCx, dest: Dest, op: BinOp, a: &Operand, b: &Operand, origin: Origin) -> String {
-        let Dest { expr: dst, ty: dty } = dest;
+    /// The operand types and C expressions of `a op b`: an operand of unknown type (a constant) takes the type of
+    /// the other one, or of the destination.
+    fn binary_operands(&mut self, f: &FnCx, dty: TyId, a: &Operand, b: &Operand) -> BinaryOperands {
         let aty = self.operand_ty(f, a).or_else(|| self.operand_ty(f, b)).unwrap_or(dty);
         let bty = self.operand_ty(f, b).unwrap_or(aty);
         let va = self.operand(f, a, Some(aty));
         let vb = self.operand(f, b, Some(bty));
+        BinaryOperands { aty, bty, va, vb }
+    }
+
+    /// `dest = a op b` for integer arithmetic proven not to overflow (`Rvalue::UncheckedBinary`): the plain C
+    /// operation. Its result is in the range of the operand type, so C's undefined signed overflow cannot occur and
+    /// the cast (which undoes the integer promotion of narrow types) preserves the value.
+    pub(super) fn unchecked_binary(&mut self, f: &FnCx, dest: Dest, op: BinOp, a: &Operand, b: &Operand) -> String {
+        let BinaryOperands { aty, va, vb, .. } = self.binary_operands(f, dest.ty, a, b);
+        let acty = self.cty(aty);
+        format!("{} = ({acty})({va} {} {vb});", dest.expr, c_binop(op))
+    }
+
+    /// `dest = a op b`. Integer arithmetic is checked: overflow, division by zero and out-of-range shift amounts
+    /// panic.
+    pub(super) fn binary(&mut self, f: &FnCx, dest: Dest, op: BinOp, a: &Operand, b: &Operand, origin: Origin) -> String {
+        let Dest { expr: dst, ty: dty } = dest;
+        let BinaryOperands { aty, bty, va, vb } = self.binary_operands(f, dty, a, b);
         let kind = self.kind(aty).clone();
         let cty = self.cty(dty);
         if op == BinOp::Coalesce {

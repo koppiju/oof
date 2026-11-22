@@ -148,6 +148,7 @@ fn rvalue(rv: &Rvalue, ty: &dyn Fn(TyId) -> String) -> String {
         // operators print as their variant names (`Neg`, `Add`, ...)
         Rvalue::Unary(u, o) => format!("{u:?}({})", op(o)),
         Rvalue::Binary(b, x, y) => format!("{b:?}({}, {})", op(x), op(y)),
+        Rvalue::UncheckedBinary(b, x, y) => format!("unchecked {b:?}({}, {})", op(x), op(y)),
         Rvalue::Cast(o, t) => format!("{} as {}", op(o), ty(*t)),
         Rvalue::Some(o) => format!("some({})", op(o)),
         Rvalue::Aggregate(k, ops) => {

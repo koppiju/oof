@@ -301,6 +301,10 @@ pub enum Rvalue {
     Unary(UnOp, Operand),
     /// arithmetic is checked: the operation panics on overflow / division by zero
     Binary(BinOp, Operand, Operand),
+    /// `Add`, `Sub` or `Mul` of integers proven not to overflow by the range analysis (`passes::hbc::ranges`): the
+    /// code generator emits it without the overflow check. Only these three operators are ever unchecked; the
+    /// checks of divisions (by zero, `MIN / -1`) and of shift amounts are never removed
+    UncheckedBinary(BinOp, Operand, Operand),
     Cast(Operand, TyId),
     /// `some(x)`
     Some(Operand),
@@ -336,7 +340,7 @@ impl Rvalue {
             | Rvalue::New(o)
             | Rvalue::Repeat(o, _)
             | Rvalue::Failure(o) => vec![o],
-            Rvalue::Binary(_, a, b) => vec![a, b],
+            Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) => vec![a, b],
             Rvalue::Aggregate(_, ops) => ops.iter().collect(),
             Rvalue::SliceOf { lo, hi, .. } => {
                 let mut v = vec![lo];
