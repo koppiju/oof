@@ -55,6 +55,7 @@ impl Interval {
             BinOp::Div => self.div(o),
             BinOp::Rem => self.rem(o),
             BinOp::BitAnd => self.bit_and(o),
+            BinOp::Shr => self.shr(o),
             _ => None,
         }
     }
@@ -86,6 +87,16 @@ impl Interval {
         let lo = if self.lo < 0 { self.lo.max(-max) } else { 0 };
         let hi = if self.hi > 0 { self.hi.min(max) } else { 0 };
         Some(Interval { lo, hi })
+    }
+
+    /// Right shift of a non-negative value by a non-negative amount (a shift by the bit width or more panics, so
+    /// larger amounts only make the lower bound smaller than necessary).
+    fn shr(self, o: Interval) -> Option<Interval> {
+        if self.lo < 0 || o.lo < 0 {
+            return None;
+        }
+        let by = |amount: i128| amount.min(i128::BITS as i128 - 1);
+        Some(Interval { lo: self.lo >> by(o.hi), hi: self.hi >> by(o.lo) })
     }
 
     /// Bitwise and (of two's complement values of the same width): with a non-negative operand the result is
@@ -143,5 +154,13 @@ mod tests {
         assert_eq!(iv(0, 7).arith(BinOp::BitAnd, iv(0, 255)), Some(iv(0, 7)));
         assert_eq!(iv(-1, 7).arith(BinOp::BitAnd, iv(-1, 255)), None);
         assert_eq!(iv(0, 7).arith(BinOp::Shl, iv(1, 1)), None);
+    }
+
+    #[test]
+    fn right_shifts_of_non_negative_values() {
+        assert_eq!(iv(16, 255).arith(BinOp::Shr, iv(4, 4)), Some(iv(1, 15)));
+        assert_eq!(iv(16, 255).arith(BinOp::Shr, iv(1, 200)), Some(iv(0, 127)));
+        assert_eq!(iv(-16, 255).arith(BinOp::Shr, iv(4, 4)), None);
+        assert_eq!(iv(16, 255).arith(BinOp::Shr, iv(-1, 4)), None);
     }
 }

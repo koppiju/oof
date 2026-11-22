@@ -6,9 +6,9 @@
 //! [`Rvalue::UncheckedBinary`], which the code generator emits without the check.
 //!
 //! Intervals come from constants (immutable constant globals included), copies, casts (`u8 as i64` is in
-//! `0..=255`), interval arithmetic, remainders and divisions by positive divisors, masks, the lengths of arrays, the
-//! ranges of the values functions return ([`ReturnRanges`]), and from branches. Everything else has the range of
-//! its type. Three kinds of facts connect branches with intervals ([`State`]):
+//! `0..=255`), interval arithmetic, remainders and divisions by positive divisors, masks, right shifts, the lengths
+//! of arrays, the ranges of the values functions return ([`ReturnRanges`]), and from branches.
+//! Everything else has the range of its type. Three kinds of facts connect branches with intervals ([`State`]):
 //!
 //! - *comparisons*: a boolean holds `a rel b` ([`Cmp`]). On the edges of a branch on it both operands are refined
 //!   (`i < n` gives `i <= max(n) - 1` on the true edge, which is why a loop counter below a bound of its own type
@@ -355,10 +355,11 @@ impl<'r> Ranges<'r> {
         matches!(self.rel.kind(ty), TyKind::Bool).then_some(Interval { lo: 0, hi: 1 })
     }
 
-    /// The mathematical result of the integer operation `a op b` on operands of one type, with that type.
+    /// The mathematical result of the integer operation `a op b` on operands of one type (a shift amount may have
+    /// another), with that type.
     fn arith(&self, s: &State, op: BinOp, a: &Operand, b: &Operand) -> Option<(IntTy, Interval)> {
         let ((int, x), (int_b, y)) = (self.operand(s, a)?, self.operand(s, b)?);
-        (int == int_b).then_some(())?;
+        (int == int_b || op == BinOp::Shr).then_some(())?;
         let mut result = x.arith(op, y)?;
         let local = |o: &Operand| o.place().and_then(|p| self.tracked_local(p)).map(|(l, _)| l);
         if let (BinOp::Sub, Some(a), Some(b)) = (op, local(a), local(b))
