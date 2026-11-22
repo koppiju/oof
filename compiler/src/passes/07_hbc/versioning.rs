@@ -26,14 +26,19 @@
 //! - the counter, or the loop variable (its copy made at the start of every iteration),
 //! - the result of a term earlier in the same block (so it is the value of the same iteration).
 //!
+//! The guard reads the invariants, the counter and the limit, possibly for terms that no iteration executes. It may
+//! only read initialized storage (the generated C must not read an indeterminate value), so all of them must be
+//! *definitely assigned* where the loop is entered ([`definitely_assigned`]); other operands make no term.
+//!
 //! All these values are non-negative and, by induction over the terms, never larger than in the last iteration,
 //! whether or not a term is executed in every iteration. The guard evaluates every term with the counter replaced
 //! by `limit - 1` (it runs only if `counter < limit`, so this does not underflow, and the counter never exceeds
 //! `limit - 1` in the loop body).
 //!
 //! A *versioned bounds check* is a `B` check of a constant, an invariant, the counter or a term against the
-//! length of an array or slice held in a local that does not change in the loop (the length of a slice is part of
-//! the link; growable arrays, whose length calls can change, are left alone), read earlier in the same block.
+//! length of an array or slice held in a definitely assigned local that does not change in the loop (the length of
+//! a slice is part of the link; growable arrays, whose length calls can change, are left alone), read earlier in
+//! the same block.
 //!
 //! Loops that contain other loops are not versioned (the copy would double the nest), so index arithmetic in an
 //! outer loop keeps its checks.
@@ -41,9 +46,9 @@
 //! **Report:** a versioned bounds check keeps its site, verdict and report entry: it still exists, in the original
 //! loop.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::dataflow::loop_heads;
+use super::dataflow::{forward, loop_heads, same_on_all_edges};
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
@@ -83,6 +88,8 @@ struct BodyFacts {
     /// the locals holding an array or a slice: their length changes only with an assignment to the local
     sized: Vec<bool>,
     usize: TyId,
+    /// the locals definitely assigned at the start of every block (`None` for unreachable blocks)
+    assigned_at: Vec<Option<HashSet<Local>>>,
 }
 
 impl BodyFacts {
@@ -103,6 +110,7 @@ impl BodyFacts {
             addressed: (0..body.locals.len()).map(|i| addressed.contains(&Local(i as u32))).collect(),
             sized: body.locals.iter().map(|decl| !decl.smu && sized(decl)).collect(),
             usize: rel.tcx.typed.common.usize,
+            assigned_at: definitely_assigned(body),
         }
     }
 
@@ -113,6 +121,33 @@ impl BodyFacts {
     fn assigned_once(&self, l: Local) -> bool {
         self.assignments[l.0 as usize] == 1
     }
+}
+
+/// For every reachable block, the locals that hold a value on every path to its start: parameters and locals
+/// assigned as a whole (or by a call) since their storage last started.
+pub(crate) fn definitely_assigned(body: &Body) -> Vec<Option<HashSet<Local>>> {
+    let join = |acc: &mut HashSet<Local>, new: &HashSet<Local>| {
+        let before = acc.len();
+        acc.retain(|l| new.contains(l));
+        acc.len() != before
+    };
+    let transfer = |b: usize, assigned: &HashSet<Local>| {
+        let (mut assigned, bb) = (assigned.clone(), &body.blocks[b]);
+        for st in &bb.statements {
+            match &st.kind {
+                StatementKind::Assign(dest, _) => assigned.extend(dest.whole_local()),
+                StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
+                    assigned.remove(l);
+                }
+                _ => {}
+            }
+        }
+        if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
+            assigned.extend(destination.whole_local());
+        }
+        same_on_all_edges(body, b, Some(assigned))
+    };
+    forward(body, body.args().collect(), &join, &transfer)
 }
 
 /// The locals a block assigns as a whole: by assignments and by the call that ends it.
@@ -201,7 +236,10 @@ impl RangeLoop {
         let counter_steady = blocks.iter().filter(|b| **b != latch).all(|b| !changes(body, *b, counter));
         let limit_steady = blocks.iter().all(|b| !changes(body, *b, limit));
         let unsigned = facts.unsigned(counter).is_some() && facts.unsigned(counter) == facts.unsigned(limit);
-        (shaped && counter_steady && limit_steady && unsigned).then_some(RangeLoop {
+        // the guard reads both
+        let assigned = facts.assigned_at[header].as_ref()?;
+        let readable = assigned.contains(&counter) && assigned.contains(&limit);
+        (shaped && counter_steady && limit_steady && unsigned && readable).then_some(RangeLoop {
             header,
             latch,
             entry,
@@ -397,7 +435,7 @@ impl Scan<'_> {
     fn length(&self, st: &StatementKind) -> Option<(Local, Local)> {
         let StatementKind::Assign(dest, Rvalue::Len(sequence)) = st else { return None };
         let (d, sequence) = (dest.whole_local()?, sequence.whole_local()?);
-        let fixed = !self.facts.addressed[sequence.0 as usize] && !self.lp.changes(self.body, sequence);
+        let fixed = !self.facts.addressed[sequence.0 as usize] && self.invariant(sequence);
         (self.facts.assigned_once(d) && self.facts.sized[sequence.0 as usize] && fixed).then_some((d, sequence))
     }
 
@@ -422,8 +460,15 @@ impl Scan<'_> {
         } else if let Some(term) = seen.terms.get(&l) {
             Some(GuardOperand::Term(*term))
         } else {
-            (!self.lp.changes(self.body, l)).then(|| GuardOperand::Invariant(Operand::Copy(Place::local(l))))
+            self.invariant(l).then(|| GuardOperand::Invariant(Operand::Copy(Place::local(l))))
         }
+    }
+
+    /// Whether the local does not change in the loop and holds a value where the loop is entered: the guard may
+    /// read it. (What is definitely assigned at the header is so on every edge into it.)
+    fn invariant(&self, l: Local) -> bool {
+        let assigned = self.facts.assigned_at[self.lp.header].as_ref();
+        assigned.is_some_and(|assigned| assigned.contains(&l)) && !self.lp.changes(self.body, l)
     }
 }
 
