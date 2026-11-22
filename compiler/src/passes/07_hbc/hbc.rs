@@ -28,6 +28,7 @@
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
+//! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`, `a`, `i`) is erased (Observation 2 of the design notes: bookkeeping only
@@ -35,7 +36,7 @@
 //! still read the metadata of a local; its type-level filter uses the result of the uncounted-holder analysis,
 //! which does not depend on `L`/`R` verdicts), then link counts (`l`) are erased where no remaining
 //! lifetime or relocation check can observe them. Finally the arithmetic proven not to overflow loses its overflow
-//! check.
+//! check, and loops whose index arithmetic grows with the loop counter are versioned.
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
 //! runtime failures do not depend on the precision of the analysis.
@@ -58,6 +59,7 @@ pub(crate) mod ranges;
 pub(crate) mod summaries;
 pub(crate) mod types;
 pub(crate) mod uncounted;
+pub(crate) mod versioning;
 
 use std::collections::{HashMap, HashSet};
 
@@ -240,6 +242,9 @@ impl Hbc<'_, '_> {
 
         // 5. overflow checks (not instrumentation sites: they have no verdicts and are not reported)
         ranges::elide_overflow_checks(rel, &mut mir.bodies);
+
+        // 6. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
+        versioning::version_loops(rel, &mut mir.bodies);
     }
 }
 

@@ -19,7 +19,7 @@ pub(crate) fn successors(t: &TerminatorKind) -> Vec<BlockId> {
 }
 
 /// The jump targets of a terminator, for renumbering.
-fn successors_mut(t: &mut TerminatorKind) -> Vec<&mut BlockId> {
+pub(crate) fn successors_mut(t: &mut TerminatorKind) -> Vec<&mut BlockId> {
     match t {
         TerminatorKind::Goto(b) => vec![b],
         TerminatorKind::If { then, else_, .. } => vec![then, else_],
