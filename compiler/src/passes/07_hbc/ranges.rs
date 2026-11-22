@@ -7,7 +7,8 @@
 //!
 //! Intervals come from constants (immutable constant globals included), copies, casts (`u8 as i64` is in
 //! `0..=255`), interval arithmetic, remainders and divisions by positive divisors, masks, right shifts, the lengths
-//! of arrays, the ranges of the values functions return ([`ReturnRanges`]), and from branches.
+//! of arrays, the ranges of the values functions return and of the values of fields ([`Summaries`]), and from
+//! branches.
 //! Everything else has the range of its type. Three kinds of facts connect branches with intervals ([`State`]):
 //!
 //! - *comparisons*: a boolean holds `a rel b` ([`Cmp`]). On the edges of a branch on it both operands are refined
@@ -25,23 +26,26 @@
 //! to it, with a call that stores its result in it and with `StorageLive`. A checked operation that is not proven
 //! panics on overflow, so after it its result is in the range of the type: results are intersected with that range,
 //! never wrapped; a cast wraps, so its result is known only if the source fits the target type. The join keeps the
-//! hull of the intervals and the facts that hold on all paths.
+//! hull of the intervals and the facts that hold on all paths. The ranges of returned values and of fields are
+//! justified at [`summaries`] and in [`fields`].
 //!
 //! *Termination.* At loop heads the join widens: a growing bound jumps to the next *landmark* (the constants of the
 //! body and their neighbours, the bounds of the integer types), and after [`WIDENING_STEPS`] changes of a loop head
 //! only to the bounds of the integer types. The refinement by the loop condition recovers the bound inside the
 //! loop. Implied intervals do not live across loop heads.
 
+mod fields;
 mod interval;
 
 use std::collections::{BTreeSet, HashMap};
 
+use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use super::dataflow::{Edges, forward_at, loop_heads};
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
-    Body, Callee, Const, Local, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    AggregateKind, Body, Callee, Const, Local, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
@@ -51,20 +55,36 @@ use crate::passes::mir_build::successors;
 /// type.
 const WIDENING_STEPS: u32 = 12;
 
-/// How often the return ranges of all functions are recomputed with the ranges of the previous round (a range
-/// reaches a caller's caller in the next round).
+/// How often the summaries are recomputed with those of the previous round (the range of a returned value reaches
+/// a caller's caller, and the fields it is stored in, in the next round).
 const SUMMARY_ROUNDS: usize = 3;
 
-/// For every function returning an integer: an interval containing every value it returns. Functions without an
-/// entry may return any value of their return type.
-type ReturnRanges = HashMap<DefId, Interval>;
+/// What the analysis of a body may assume about the rest of the program.
+#[derive(Debug, Default, PartialEq)]
+struct Summaries {
+    /// for functions returning an integer: an interval containing every value the function returns. A function
+    /// without an entry may return any value of its return type
+    returns: HashMap<DefId, Interval>,
+    /// *field range invariants*: for integer fields of structs and classes, an interval containing every value a
+    /// load of the field yields. A field without an entry may hold any value of its type
+    fields: HashMap<Field, Interval>,
+}
+
+/// What a body contributes to the summaries.
+#[derive(Debug, Default)]
+struct BodySummary {
+    /// the hull of the values the body returns, if it returns an integer and more is known than its type
+    returned: Option<Interval>,
+    /// for every integer field the body stores to: the hull of the stored values
+    stores: HashMap<Field, Interval>,
+}
 
 /// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow into
 /// [`Rvalue::UncheckedBinary`].
 pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
-    let returns = return_ranges(rel, bodies);
+    let summaries = summaries(rel, bodies);
     for body in bodies.values_mut() {
-        for (block, statement) in Ranges::new(rel, body, &returns).proven_sites() {
+        for (block, statement) in Ranges::new(rel, body, &summaries).proven_sites() {
             let StatementKind::Assign(_, rv) = &mut body.blocks[block].statements[statement].kind else { continue };
             if let Rvalue::Binary(op, a, b) = rv {
                 *rv = Rvalue::UncheckedBinary(*op, a.clone(), b.clone());
@@ -73,19 +93,42 @@ pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, B
     }
 }
 
-/// The return ranges of all bodies. Every round is sound on its own: it starts from ranges that hold (none in the
-/// first round), so the iteration may stop at any point, also for recursive functions.
-fn return_ranges(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> ReturnRanges {
-    let mut returns = ReturnRanges::new();
+/// The summaries of the program.
+///
+/// *Soundness.* Every round starts from summaries that hold in every execution (none in the first round) and
+/// yields summaries that hold, so the iteration may stop at any point, also for recursive functions. For a field:
+/// assume the summaries of the previous round. Then every store to the field in a reachable block writes a value
+/// in the interval the analysis computes for the stored value, hence in the hull of these intervals over all
+/// bodies. A load of the field yields a value written by an earlier store, because the inventory of stores is
+/// complete for the fields that get an invariant ([`fields`]: stores to the field, constructions of the struct;
+/// everything else copies values that satisfy the invariant already). By induction over the steps of an execution
+/// every load yields a value in the hull.
+fn summaries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
+    let unanalysed = Unanalysed::of_program(rel, bodies);
+    let mut summaries = Summaries::default();
     for _ in 0..SUMMARY_ROUNDS {
-        let next: ReturnRanges =
-            bodies.iter().filter_map(|(d, b)| Some((*d, Ranges::new(rel, b, &returns).return_range()?))).collect();
-        if next == returns {
+        let mut next = Summaries::default();
+        for (def, body) in bodies {
+            let body_summary = Ranges::new(rel, body, &summaries).summary();
+            next.returns.extend(body_summary.returned.map(|r| (*def, r)));
+            for (field, range) in body_summary.stores {
+                record_store(&mut next.fields, field, range);
+            }
+        }
+        let type_of = |field: Field| declared_int(rel, field).map(Interval::of);
+        let says_more = |field: Field, range: &Interval| type_of(field).is_some_and(|all| !all.within(*range));
+        next.fields.retain(|field, range| unanalysed.is_analysed(*field) && says_more(*field, range));
+        if next == summaries {
             break;
         }
-        returns = next;
+        summaries = next;
     }
-    returns
+    summaries
+}
+
+/// Adds a store of a value in `range` to the hull of the values stored to `field`.
+fn record_store(stores: &mut HashMap<Field, Interval>, field: Field, range: Interval) {
+    stores.entry(field).and_modify(|stored| *stored = stored.hull(range)).or_insert(range);
 }
 
 /// The integer types of the language.
@@ -121,9 +164,9 @@ fn constant(rel: &TypeRel, o: &Operand) -> Option<i128> {
 }
 
 /// The widening targets a body suggests: the constants it mentions and their negations (the bound of a remainder
-/// of a negative value) and the bounds of the ranges its callees return, each with its neighbours (bounds are often
-/// one off: `i < 10`).
-fn body_landmarks(rel: &TypeRel, body: &Body, returns: &ReturnRanges) -> BTreeSet<i128> {
+/// of a negative value) and the bounds of the ranges its callees return and of the fields it loads, each with its
+/// neighbours (bounds are often one off: `i < 10`).
+fn body_landmarks(rel: &TypeRel, body: &Body, summaries: &Summaries) -> BTreeSet<i128> {
     let representable = Interval::of(IntTy::I64).hull(Interval::of(IntTy::U64));
     let mut landmarks = BTreeSet::new();
     for bb in &body.blocks {
@@ -131,12 +174,17 @@ fn body_landmarks(rel: &TypeRel, body: &Body, returns: &ReturnRanges) -> BTreeSe
             StatementKind::Assign(_, rv) => Some(rv),
             _ => None,
         });
-        let constants = rvalues.flat_map(Rvalue::operands).filter_map(|o| constant(rel, o));
-        for c in constants.filter(|c| Interval::point(*c).within(representable)) {
-            landmarks.extend(around(Interval { lo: -c.abs(), hi: c.abs() }));
+        for o in rvalues.flat_map(Rvalue::operands) {
+            if let Some(c) = constant(rel, o).filter(|c| Interval::point(*c).within(representable)) {
+                landmarks.extend(around(Interval { lo: -c.abs(), hi: c.abs() }));
+            }
+            let field = o.place().and_then(|p| int_field(rel, body, p));
+            if let Some(loaded) = field.and_then(|(field, _)| summaries.fields.get(&field)) {
+                landmarks.extend(around(*loaded));
+            }
         }
         if let TerminatorKind::Call { callee: Callee::Fn(f), .. } = &bb.terminator.kind
-            && let Some(returned) = returns.get(f)
+            && let Some(returned) = summaries.returns.get(f)
         {
             landmarks.extend(around(*returned));
         }
@@ -270,7 +318,7 @@ impl State {
 struct Ranges<'r> {
     rel: &'r TypeRel<'r>,
     body: &'r Body,
-    returns: &'r ReturnRanges,
+    summaries: &'r Summaries,
     /// the integer type of every tracked local (see the module documentation)
     tracked: Vec<Option<IntTy>>,
     /// the locals that change only by assignments to the whole local: the tracked locals and the booleans that may
@@ -285,7 +333,7 @@ struct Ranges<'r> {
 }
 
 impl<'r> Ranges<'r> {
-    fn new(rel: &'r TypeRel<'r>, body: &'r Body, returns: &'r ReturnRanges) -> Ranges<'r> {
+    fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> Ranges<'r> {
         let addressed = body.addressed_locals();
         let stable: Vec<bool> =
             body.locals.iter().enumerate().map(|(i, d)| !d.smu && !addressed.contains(&Local(i as u32))).collect();
@@ -295,9 +343,9 @@ impl<'r> Ranges<'r> {
         };
         let tracked = (0..body.locals.len()).map(int_of).collect();
         let type_landmarks: BTreeSet<i128> = INT_TYPES.iter().flat_map(|int| around(Interval::of(*int))).collect();
-        let mut landmarks = body_landmarks(rel, body, returns);
+        let mut landmarks = body_landmarks(rel, body, summaries);
         landmarks.extend(&type_landmarks);
-        Ranges { rel, body, returns, tracked, stable, landmarks, type_landmarks, loop_heads: loop_heads(body) }
+        Ranges { rel, body, summaries, tracked, stable, landmarks, type_landmarks, loop_heads: loop_heads(body) }
     }
 
     // ---- values ----
@@ -335,6 +383,10 @@ impl<'r> Ranges<'r> {
         let int = self.int_of(ty)?;
         if let Some((l, _)) = o.place().and_then(|p| self.tracked_local(p)) {
             return Some((int, self.local(s, l, int)));
+        }
+        let field = o.place().and_then(|p| int_field(self.rel, self.body, p));
+        if let Some(loaded) = field.and_then(|(field, _)| self.summaries.fields.get(&field)) {
+            return Some((int, *loaded));
         }
         // nothing is assumed about a constant outside the range of its type
         let all = Interval::of(int);
@@ -433,9 +485,7 @@ impl<'r> Ranges<'r> {
     /// range of its type (the operation panicked otherwise).
     fn assign(s: &mut State, l: Local, int: IntTy, range: Option<Interval>) {
         Self::forget(s, l);
-        if let Some(range) = range.and_then(|r| r.meet(Interval::of(int))) {
-            Self::narrow(s, l, int, range);
-        }
+        Self::narrow(s, l, int, in_type(range, int));
     }
 
     /// The operand of a comparison fact.
@@ -492,15 +542,19 @@ impl<'r> Ranges<'r> {
         }
     }
 
+    /// The interval of the values a callee returns, if more is known than its return type.
+    fn returned(&self, callee: &Callee) -> Option<Interval> {
+        match callee {
+            Callee::Fn(f) => self.summaries.returns.get(f).copied(),
+            _ => None,
+        }
+    }
+
     fn terminator(&self, s: &mut State, t: &TerminatorKind) {
         let TerminatorKind::Call { callee, destination, .. } = t else { return };
         let Some(d) = destination.whole_local() else { return };
-        let returned = match callee {
-            Callee::Fn(f) => self.returns.get(f).copied(),
-            _ => None,
-        };
         match self.tracked[d.0 as usize] {
-            Some(int) => Self::assign(s, d, int, returned),
+            Some(int) => Self::assign(s, d, int, self.returned(callee)),
             None => Self::forget(s, d),
         }
     }
@@ -696,20 +750,55 @@ impl<'r> Ranges<'r> {
         sites
     }
 
-    /// An interval containing every value the body returns, if it returns an integer in a tracked return place
-    /// and more is known than the range of the type.
-    fn return_range(&self) -> Option<Interval> {
-        let int = self.tracked[RETURN_PLACE.0 as usize]?;
-        let mut returned: Option<Interval> = None;
+    /// The stores of a statement to integer fields (in the state before it): an assignment to the field, and the
+    /// construction of a struct from its parts.
+    fn stores(&self, s: &State, st: &StatementKind, stores: &mut HashMap<Field, Interval>) {
+        let StatementKind::Assign(dest, rv) = st else { return };
+        if let Some((field, int)) = int_field(self.rel, self.body, dest) {
+            record_store(stores, field, in_type(self.rvalue(s, rv), int));
+        }
+        if let Rvalue::Aggregate(AggregateKind::Struct(def), parts) = rv {
+            for (index, part) in parts.iter().enumerate() {
+                let field = (*def, index as u32);
+                if let Some(int) = declared_int(self.rel, field) {
+                    record_store(stores, field, in_type(self.operand(s, part).map(|(_, range)| range), int));
+                }
+            }
+        }
+    }
+
+    /// What the body contributes to the summaries: the values it returns (if it returns an integer in a tracked
+    /// return place) and the values it stores to fields, in its reachable blocks.
+    fn summary(&self) -> BodySummary {
+        let mut summary = BodySummary::default();
+        let returns = self.tracked[RETURN_PLACE.0 as usize];
         for (b, s) in self.solve().into_iter().enumerate() {
-            let bb = &self.body.blocks[b];
-            let (Some(mut s), TerminatorKind::Return) = (s, &bb.terminator.kind) else { continue };
+            let (Some(mut s), bb) = (s, &self.body.blocks[b]) else { continue };
             for st in &bb.statements {
+                self.stores(&s, &st.kind, &mut summary.stores);
                 self.statement(&mut s, &st.kind);
             }
-            let range = self.local(&s, RETURN_PLACE, int);
-            returned = Some(returned.map_or(range, |r| r.hull(range)));
+            match (&bb.terminator.kind, returns) {
+                (TerminatorKind::Call { callee, destination, .. }, _) => {
+                    if let Some((field, int)) = int_field(self.rel, self.body, destination) {
+                        record_store(&mut summary.stores, field, in_type(self.returned(callee), int));
+                    }
+                }
+                (TerminatorKind::Return, Some(int)) => {
+                    let range = self.local(&s, RETURN_PLACE, int);
+                    summary.returned = Some(summary.returned.map_or(range, |r| r.hull(range)));
+                }
+                _ => {}
+            }
         }
-        returned.filter(|r| !Interval::of(int).within(*r))
+        summary.returned = summary.returned.filter(|r| returns.is_some_and(|int| !Interval::of(int).within(*r)));
+        summary
     }
+}
+
+/// The interval of a value of type `int` whose mathematical interval is `range` (unknown if `None`): a checked
+/// operation yields a value of its type or panics.
+fn in_type(range: Option<Interval>, int: IntTy) -> Interval {
+    let all = Interval::of(int);
+    range.and_then(|r| r.meet(all)).unwrap_or(all)
 }

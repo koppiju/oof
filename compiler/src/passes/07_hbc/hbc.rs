@@ -27,7 +27,7 @@
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
-//! | [`ranges`] | integer overflow checks (intervals of integer locals; not part of the instrumentation table) |
+//! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`, `a`, `i`) is erased (Observation 2 of the design notes: bookkeeping only
