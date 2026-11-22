@@ -1,0 +1,33 @@
+//@ run
+// Fields whose every store keeps them in a range: the arithmetic on their loads loses its overflow checks
+// (optimized mode), with the results of the checked program.
+use std.io
+
+struct Rng(u64 state)
+
+impl Rng {
+    u64 mut.next() {
+        this.state = (this.state * 1103515245 + 12345) % 2147483648
+        this.state >> 4
+    }
+}
+
+class Clock(u8 hour, u8 minute, Rng jitter)
+
+u0 tick(&mut Clock c) {
+    c.minute = (c.minute + 1) % 60
+    if c.minute == 0 { c.hour = (c.hour + 1) % 24 }
+}
+
+u32 minutes(&Clock c) { c.hour as u32 * 60 + c.minute as u32 }
+
+u8 main() {
+    mut rng := Rng(4242)
+    mut u64 sum = 0
+    for i in 0..1000 { sum = (sum + rng.next()) % 1000000007 }
+    io::println("rng % %", rng.state, sum)
+    mut c := Clock(23, 58, Rng(1))
+    for i in 0..125 { tick(&mut c) }
+    io::println("clock %:% = % %", c.hour, c.minute, minutes(&c), c.jitter.next())
+    0
+}

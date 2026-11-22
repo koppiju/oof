@@ -227,3 +227,93 @@ fn loop_heads_are_the_targets_of_back_edges() {
     assert_eq!(heads("f"), 2);
     assert_eq!(heads("any"), 0);
 }
+
+// ---- field range invariants ----
+
+/// A generator whose state every store keeps below 2^31, and code using it.
+const RNG: &str = "struct Rng(u64 state)\n\
+                   impl Rng { u64 mut.next() { this.state = (this.state * 1103515245 + 12345) % 2147483648\n \
+                   this.state >> 4 } }\n";
+
+/// The operations of `f` that keep their check, in a program with the generator, `rest` and a `main` running it.
+fn checked_with_rng(rest: &str) -> Vec<BinOp> {
+    let main = "u8 main() { mut r := Rng(7)\n x := r.next()\n 0 }";
+    run(&format!("{ANY}{RNG}{rest}\n{main}")).checked("f")
+}
+
+#[test]
+fn ranges_of_fields_stored_within_bounds() {
+    let o = run(&format!("{RNG}u8 main() {{ mut r := Rng(7)\n x := r.next()\n 0 }}"));
+    assert!(o.all_unchecked("next"));
+    // loads anywhere in the program, also through links and inside other values
+    assert_eq!(checked_with_rng("u64 f(&Rng r) { r.state * 1000 }"), vec![]);
+    let nested = "class W(Rng rng, i64 n)\nu64 f(&mut W w) { x := w.rng.next()\n w.rng.state * 1000 }";
+    assert_eq!(checked_with_rng(nested), vec![]);
+    // stores by callees through a link to the whole value are stores like any other
+    let reset = "u0 reset(&mut Rng r) { r.state = 2147483647 }\nu64 f(&Rng r) { r.state * 2 + 1 }";
+    assert_eq!(checked_with_rng(reset), vec![]);
+    // whole values are copied and replaced: they hold the invariant already
+    let copies = "u64 f(&mut Rng r, Rng other) { *r = other\n mut c := *r\n c.state + r.state }";
+    assert_eq!(checked_with_rng(copies), vec![]);
+}
+
+#[test]
+fn ranges_of_fields_with_an_unbounded_store_are_unknown() {
+    assert_eq!(checked_with_rng("u64 f(&mut Rng r, u64 x) { r.state = x\n r.state * 3 }"), vec![Mul]);
+    assert_eq!(checked_with_rng("u64 f(u64 x) { r := Rng(x)\n r.state * 3 }"), vec![Mul]);
+    assert_eq!(checked_with_rng("u64 f(&mut Rng r) { r.state = pick(0) as u64\n r.state * 3 }"), vec![Mul]);
+    assert_eq!(checked_with_rng("u64 f(&mut Rng r) { r.state += 1\n r.state * 3 }"), vec![Add, Mul]);
+    // a store in a function that is never called counts, too
+    let small = "u0 unused(&mut Rng r) { r.state = 4294967296 }\nu64 f(&Rng r) { r.state * 2 }";
+    assert_eq!(checked_with_rng(small), vec![]);
+    let large = "u0 unused(&mut Rng r) { r.state = 18446744073709551615 }\nu64 f(&Rng r) { r.state * 2 }";
+    assert_eq!(checked_with_rng(large), vec![Mul]);
+    // the initializer of a global constructs a value
+    assert_eq!(checked_with_rng("Rng G = Rng(18446744073709551615)\nu64 f(&Rng r) { r.state * 2 }"), vec![Mul]);
+}
+
+/// A field written through a link or a raw pointer to it, or reachable by foreign code, has no invariant.
+#[test]
+fn ranges_of_fields_written_behind_the_analysis_are_unknown() {
+    let linked = "u0 set(&mut u64 p) { *p = 18446744073709551615 }\n\
+                  u64 f(&mut Rng r) { set(&mut r.state)\n r.state * 3 }";
+    assert_eq!(checked_with_rng(linked), vec![Mul]);
+    let swapped = "u64 f(&mut Rng r, u64 x) { mut y := x\n swap(&mut r.state, &mut y)\n r.state * 3 }";
+    assert_eq!(checked_with_rng(swapped), vec![Mul]);
+    let raw = "u64 f(&mut Rng r) { p := &mut r.state as #mut u64\n unsafe { *p = 18446744073709551615 }\n \
+               r.state * 3 }";
+    assert_eq!(checked_with_rng(raw), vec![Mul]);
+    let raw_struct = "u64 f(&mut Rng r) { p := r as #mut Rng\n r.state * 3 }";
+    assert_eq!(checked_with_rng(raw_struct), vec![Mul]);
+    let forged = "u64 f(&Rng r, usize a) { p := a as #mut u8\n r.state * 3 }";
+    assert_eq!(checked_with_rng(forged), vec![Mul]);
+    let foreign = "extern \"C\" { u0 fill(#mut Rng r) }\nu64 f(&Rng r) { r.state * 3 }";
+    assert_eq!(checked_with_rng(foreign), vec![Mul]);
+    // an immutable link to the field does not write it
+    let read = "u64 get(&u64 p) { *p }\nu64 f(&Rng r) { get(&r.state) + r.state * 3 }";
+    assert_eq!(checked_with_rng(read), vec![Add]);
+}
+
+/// Invariants belong to a field of a type, not to a field name.
+#[test]
+fn ranges_of_fields_are_per_type() {
+    let o = run("struct A(u8 n)\nstruct B(u8 n)\n\
+                 u8 fa(&A a) { a.n + 1 }\nu8 fb(&B b) { b.n + 1 }\n\
+                 u8 main() { a := A(10)\n b := B(255)\n 0 }");
+    assert!(o.all_unchecked("fa"));
+    assert_eq!(o.checked("fb"), vec![Add]);
+}
+
+/// The instances of a generic struct share the invariants of the fields declared with an integer type; a field of
+/// a parameter type has none.
+#[test]
+fn ranges_of_fields_of_generic_structs() {
+    let o = run("struct Tagged[T](T value, u8 tag)\n\
+                 u8 tag(&Tagged[u8] t) { t.tag + 1 }\nu8 value(&Tagged[u8] t) { t.value + 1 }\n\
+                 u8 main() { a := Tagged[u8](1, 10)\n b := Tagged[i64](7, 20)\n 0 }");
+    assert!(o.all_unchecked("tag"));
+    assert_eq!(o.checked("value"), vec![Add]);
+    let wide = run("struct Tagged[T](T value, u8 tag)\nu8 tag(&Tagged[u8] t) { t.tag + 1 }\n\
+                    u8 main() { a := Tagged[u8](1, 10)\n b := Tagged[i64](7, 255)\n 0 }");
+    assert_eq!(wide.checked("tag"), vec![Add]);
+}
