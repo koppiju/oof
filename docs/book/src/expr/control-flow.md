@@ -35,12 +35,19 @@ An `if` with an `else` branch has a value: the value of the executed block. If t
 (declaration with explicit type, argument, return value), each non-diverging branch must be implicitly convertible
 to `T`. Otherwise the type of the `if` is that of the first non-diverging branch to which all other branches convert
 (see [Unifying branches](../types/conversions.md#unifying-branches)). The `if` is diverging if all branches are
-diverging. An `if` without `else` has type `u0`; its block must have type `u0` or be diverging.
+diverging.
+
+An `if` without `else` whose block has type `u0` or is diverging has type `u0`. *Since 0.0.2*, an `if` without
+`else` whose block has a value of another type `T` has the [optional](../types/optionals.md) type `?T`: its value is
+`some` of the block's value if a condition holds, and `none` otherwise (in 0.0.1 this was an error). If the context
+expects `?T`, the block is converted to `T`.
 
 ```oof
 u32 max = if a > b { a } else { b }
 u32 v   = if c { 1 } else { return 0 }
-u32 w   = if c { 1 }           // error: if without else has type u0
+?u32 w  = if c { 1 }                       // some(1) or none
+x := if n == 1 { 'a' } else if n == 2 { 'b' }   // ?char
+u32 y   = if c { 1 }           // error: mismatched types: expected `u32`, found `?u32`
 ```
 
 ## Loops
@@ -89,7 +96,8 @@ A `while` loop has type `u0`. `break` inside it must not have an operand.
 `for x in e { body }` executes the body once for each element produced by the *iterand* `e`. `e` is evaluated
 once, before the first iteration. The loop variable `x` is a new variable in the scope of each iteration; it is
 immutable unless written `for mut x`. An optional type annotation `for T x in e` must equal the element type.
-A `for` loop has type `u0`; `break` inside it must not have an operand.
+A `for` loop whose body has type `u0` (or is diverging) has type `u0`; a `for` loop whose body has a value collects
+the values (see [Collecting loops](#collecting-loops)). `break` inside a `for` loop must not have an operand.
 
 The iterand must be one of the following:
 
@@ -126,6 +134,59 @@ for &mut *Node n in &mut nodes { n.value = 0 }
 for n in nodes { consume(n) }        // nodes is moved-out afterwards
 ```
 
+### Collecting loops
+
+*Since 0.0.2.* A `for` loop whose body has a value of a type `T` other than `u0` (and is not diverging) is an
+expression: it evaluates to the collection of the values of its iterations, in iteration order. (In 0.0.1 such a
+body was an error, so no loop changed its meaning.) `while` and `loop` never collect; a `loop` has the value of its
+`break`.
+
+```oof
+squares := for i in 0..5 { i * i }                 // [i32; 5]: [0, 1, 4, 9, 16]
+evens   := for i in 0..10 { if i % 2 == 0 { i } }  // [i32]: [0, 2, 4, 6, 8]
+names   := for p in &people { p.name }             // [[]char] for a growable array `people`
+```
+
+**Array or growable array.** The loop yields an array `[T; N]` if it runs a number of times `N > 0` that is known at
+compile time and it cannot skip an element; otherwise it yields a growable array `[T]`. The number of iterations is
+known if the iterand is a range whose bounds are integer [constant expressions](../items/globals.md#constant-expressions) (literals,
+constant globals and operators on them; a bound that names a local variable is never constant), or an array
+`[U; N]` (by value or by link). A loop can skip elements if it is the target of a `continue` or `break`, or if its
+values are filtered (below).
+
+If the context expects a type (a declaration with explicit type, an argument, a return value), the expected type
+decides: `[T]` makes the loop collect into a growable array even if the count is known; `[T; N]` requires a known
+count equal to `N` (a compile error otherwise). The values are converted to the expected element type.
+
+```oof
+[u32] v = for i in 0..3 { i }              // growable array, although the count is known
+[u32; 4] a = for i in 0..3 { i }           // error: this loop runs 3 times
+[u32; 3] b = for i in 0..n { i }           // error: the count is not known at compile time
+```
+
+**Array elements.** A loop collects into an array only *plain copy* values: copy types that hold no links or slices
+(numbers, `bool`, `char`, structs and enums of such values, arrays of them). The array is built in place, without
+any runtime check. Values of move types (classes, owners, growable arrays) and values holding links are collected
+into a growable array; expecting an array of them is a compile error. Collecting into a growable array moves each
+value into it, like [`push`](../types/arrays.md#growable-arrays).
+
+**Filtering.** If the body has an optional type `?T` and the expected element type (if any) is not optional, the
+loop stores only the payloads of the `some` values and yields a growable array `[T]`. An `if` without `else` (type
+`?T`) therefore keeps the values for which its condition holds. If optional elements are expected, the `none`s are
+kept as elements:
+
+```oof
+[?u32] marks = for i in 0..4 { if i != 2 { i } }   // [some(0), some(1), none, some(3)]
+```
+
+**`continue` and `break`.** `continue` skips the element of the current iteration; `break` ends the loop and the
+collection with the elements collected so far. `break` with an operand is not allowed in a `for` loop. If the loop
+is left by `return` or a thrown error, the elements collected so far are destroyed.
+
+Nested collecting loops build nested collections: `for i in 0..3 { for j in 0..2 { i * j } }` has type
+`[[i32; 2]; 3]`. A collecting loop whose value is not used is an error (an unused value); end the body with a
+statement of type `u0` to use the loop as a statement.
+
 ## `break` and `continue`
 
 ```text
@@ -134,19 +195,24 @@ continue = "continue" ;
 ```
 
 - `break` ends the innermost enclosing loop. An operand is allowed only if the
-  target is a `loop`; it becomes the value of the loop.
-- `continue` ends the current iteration of the innermost enclosing loop and continues with the next iteration (for `while`: by evaluating the condition again).
+  target is a `loop`; it becomes the value of the loop. In a [collecting](#collecting-loops) `for` loop, `break`
+  ends the collection.
+- `continue` ends the current iteration of the innermost enclosing loop and continues with the next iteration (for
+  `while`: by evaluating the condition again). In a collecting `for` loop, the iteration contributes no element.
 - Both are diverging expressions. Using them outside a loop or across a lambda boundary is a compile error.
 - Leaving scopes by `break` or `continue` destroys the live variables of all scopes that are left, innermost first.
 
-Labels must be unique among the enclosing loops of a function.
+`break` and `continue` always apply to the innermost loop; to leave nested loops at once, put them into a function
+and use `return`:
 
 ```oof
-'outer: for i in 0..n {
-    for j in 0..m {
-        if grid[i][j] == target { break 'outer }
-        if grid[i][j] == 0 { continue 'outer }
+?usize row_of([][u32; 4] grid, u32 target) {
+    for i in 0..grid.len {
+        for j in 0..4 {
+            if grid[i][j] == target { return some(i) }
+        }
     }
+    none
 }
 ```
 
