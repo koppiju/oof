@@ -1,0 +1,6 @@
+[i32; 5] sum 30
+[usize; 4] last 30
+abcde
+8 1 -4
+[i32] len 4 sum 10
+16 -1

@@ -1,0 +1,49 @@
+//@ run
+//@ report: 0 entries (0 checks, 0 bookkeeping, 0 assumptions)
+// An `if` without `else` whose block has a value yields an optional (`none` when the branch is not taken), and a
+// collecting `for` stores only the values that are not `none` into a growable array (D65); `continue` skips an
+// element, `break` ends the collection. With optional elements expected, the `none`s are kept.
+use std.io
+
+?[]char describe(i32 n) {
+    if n > 0 { "positive" }
+}
+
+i32 total([]i32 xs) {
+    mut s := 0
+    for x in xs { s += *x }
+    s
+}
+
+u8 main() {
+    evens := for i in 0..10 { if i % 2 == 0 { i } }
+    io::println("% len % sum %", typeof(evens), evens.len, total(&evens))
+
+    mut found := 0
+    for i in 0..5 {
+        ?i32 even = if i % 2 == 0 { i * 10 }
+        if some(v) = even { found += v }
+        x := if i == 3 { 'x' } else if i == 4 { 'y' }
+        if some(c) = x { io::println("% %", i, c) }
+    }
+    io::println("found %", found)
+    if some(d) = describe(1) { io::println("%", d) }
+    if describe(-1) == none { io::println("none") }
+
+    picked := for i in 0..10 {
+        if i == 1 { continue }
+        if i == 6 { break }
+        i
+    }
+    io::println("% len % sum %", typeof(picked), picked.len, total(&picked))
+
+    [?i32] marks = for i in 0..4 { if i != 2 { i } }
+    for m in marks {
+        match m {
+            some(v) => io::print("% ", v),
+            none => io::print("- "),
+        }
+    }
+    io::println("")
+    0
+}

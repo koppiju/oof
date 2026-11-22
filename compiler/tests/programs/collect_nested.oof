@@ -1,0 +1,25 @@
+//@ run
+//@ report: 0 entries (0 checks, 0 bookkeeping, 0 assumptions)
+// Nested collecting `for` loops (D65): an inner loop with a known count is an array element of the outer
+// collection; inner loops with a run-time count collect into growable arrays.
+use std.io
+
+u8 main() {
+    table := for i in 1..=3 { for j in 1..=4 { i * j } }
+    io::println("%", typeof(table))
+    for row in &table {
+        for x in row { io::print("% ", *x) }
+        io::println("")
+    }
+
+    triangle := for i in 0..4 { for j in 0..i { j } }
+    io::println("%", typeof(triangle))
+    for row in &triangle { io::print("% ", row.len) }
+    io::println("")
+
+    pairs := for i in 0..4 { if i % 2 == 1 { for j in 0..2 { i * 10 + j } } }
+    io::println("% len %", typeof(pairs), pairs.len)
+    for p in pairs { io::print("% % / ", p[0], p[1]) }
+    io::println("")
+    0
+}

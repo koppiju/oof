@@ -1,0 +1,49 @@
+//@ run
+//@ report: 0 entries (0 checks, 0 bookkeeping, 0 assumptions)
+// A `for` loop whose body has a value collects the values (D65): into an array `[T; N]` when the number of
+// iterations is known at compile time (constant range bounds, an array iterand), built in place without checks.
+use std.io
+
+usize SIZE = 2 * 2
+
+struct Point(i32 x, i32 y)
+
+i32 sum([]i32 xs) {
+    mut s := 0
+    for x in xs { s += *x }
+    s
+}
+
+// the loop is left early by `return`: the partially built array needs no clean-up
+?i32 last_square(i32 stop) {
+    squares := for i in 0..5 {
+        if i == stop { return none }
+        i * i
+    }
+    some(squares[4])
+}
+
+u8 main() {
+    squares := for i in 0..5 { i * i }
+    io::println("% sum %", typeof(squares), sum(&squares))
+
+    indices := for i in 0..SIZE { i * 10 }
+    io::println("% last %", typeof(indices), indices[3])
+
+    letters := for c in 'a'..='e' { c }
+    for c in letters { io::print("%", c) }
+    io::println("")
+
+    base := [3, 1, 4]
+    doubled := for x in &base { *x * 2 }
+    points := for x in base { Point(x, -x) }
+    io::println("% % %", doubled[2], points[1].x, points[2].y)
+
+    // the expected type decides: a growable array even though the count is known
+    mut [i32] grown = for i in 0..3 { i + 1 }
+    grown.push(4)
+    io::println("% len % sum %", typeof(grown), grown.len, sum(&grown))
+
+    io::println("% %", last_square(9) ?? -1, last_square(2) ?? -1)
+    0
+}

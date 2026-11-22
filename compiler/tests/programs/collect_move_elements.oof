@@ -1,0 +1,27 @@
+//@ run
+//@ report: 0 entries (0 checks, 0 bookkeeping, 0 assumptions)
+// Collecting `for` loops over class objects (move elements, D65): the values are moved into a growable array `[T]`,
+// also when the number of iterations is known; consuming the source moves its elements into the loop.
+use std.io
+
+class Item(i32 id, []char name)
+
+class Box(*Item item, i32 weight)
+
+u8 main() {
+    items := new [Item(1, "one"), Item(2, "two"), Item(3, "three")]
+    boxes := for it in items {
+        w := it.id * 10
+        Box(new it, w)
+    }
+    io::println("% len %", typeof(boxes), boxes.len)
+
+    heavy := for b in boxes { if b.weight > 10 { b } }
+    for b in &heavy { io::println("% % %", b.item.id, b.item.name, b.weight) }
+
+    made := for i in 0..3 { Item(i, "made") }
+    io::println("% len %", typeof(made), made.len)
+    ids := for m in made { m.id }
+    io::println("%", typeof(ids))
+    0
+}
