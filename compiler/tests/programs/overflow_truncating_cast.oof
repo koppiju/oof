@@ -1,0 +1,15 @@
+//@ panic: integer overflow
+// A cast to a narrower type wraps (300 becomes 44): the range of the source says nothing about the result.
+use std.io
+
+u8 low(i64 x) {
+    if x >= 200 {
+        if x < 400 { return x as u8 - 200 }
+    }
+    0
+}
+
+u8 main() {
+    io::println("%", low(250))
+    low(300)
+}

@@ -25,6 +25,12 @@ standard library.
 
 In builds with the `--release` profile the compiler may omit overflow checks; division by zero is always checked.
 
+The compiler removes the overflow check of a `+`, `-` or `*` that it proves unable to overflow *(since 0.0.3)*: it
+follows the ranges of integer variables through constants, conversions from narrower types (`b as i64` for a `u8`
+is in `0..=255`), remainders, masks and comparisons, so the counter of `while i < n { ..; i += 1 }` and a hash
+`h = (h * 131 + b as i64) % M` run without checks. The observable behaviour does not change: an operation that can
+overflow keeps its check. `--hbc=full` keeps every check.
+
 ## Floating point arithmetic
 
 Floating point operations follow IEEE 754 with round-to-nearest-even. They never panic.

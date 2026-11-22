@@ -1,0 +1,84 @@
+//@ run
+// Arithmetic whose overflow checks the range analysis removes (optimized mode): the results are those of the
+// checked program (full instrumentation).
+use std.io
+
+i64 MOD = 1000000007
+
+i64 hash([]u8 w) {
+    mut i64 h = 7
+    for i in 0..w.len {
+        h = (h * 131 + w[i] as i64) % MOD
+    }
+    h
+}
+
+u64 lcg(usize n) {
+    mut u64 seed = 7
+    for i in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+    }
+    seed
+}
+
+bool is_space(u8 c) { c == 32 }
+
+// counters below a bound, a short-circuit loop condition and the difference of ordered indices
+usize longest_word([]u8 text) {
+    mut best := 0usize
+    mut i := 0usize
+    n := text.len
+    while i < n {
+        while i < n && is_space(text[i]) { i += 1 }
+        start := i
+        while i < n && !is_space(text[i]) { i += 1 }
+        if i > start {
+            l := i - start
+            if l > best { best = l }
+        }
+    }
+    best
+}
+
+u0 reverse([]mut u8 w) {
+    if w.len < 2 { return }
+    mut i := 0usize
+    mut j := w.len - 1
+    while i < j {
+        t := w[i]
+        w[i] = w[j]
+        w[j] = t
+        i += 1
+        j -= 1
+    }
+}
+
+// the largest values of the type are reached without a check
+u8 count_to_max() {
+    mut u8 i = 0
+    while i < 255 { i += 1 }
+    mut u8 last = 0
+    for k in 0..=255u8 { last = k }
+    if i == last { i } else { 0 }
+}
+
+i32 scaled(u8 a, i8 b, bool c) {
+    a as i32 * 1000 - b as i32 * 1000 + c as i32
+}
+
+u32 low_bits(u32 x) {
+    (x & 255) * 16777216 + (x / 256) % 256
+}
+
+u8 main() {
+    mut text := [104u8, 101, 108, 108, 111, 32, 32, 119, 111, 114, 108, 100, 115, 32, 33]
+    io::println("hash %", hash(&text))
+    io::println("lcg %", lcg(1000))
+    io::println("longest %", longest_word(&text))
+    reverse(&mut text)
+    io::println("reversed % %", text[0], hash(&text))
+    io::println("max %", count_to_max())
+    io::println("scaled % %", scaled(255, -128, true), scaled(0, 127, false))
+    io::println("bits % %", low_bits(4294967295), low_bits(511))
+    0
+}

@@ -1,0 +1,13 @@
+//@ panic: integer overflow
+// A counter below its bound is changed through a link by the callee: the increment after the call stays checked.
+u0 jump(&mut u8 p) { *p = 255 }
+
+u8 main() {
+    n := 10u8
+    mut u8 i = 0
+    while i < n {
+        if i == 5 { jump(&mut i) }
+        i += 1
+    }
+    0
+}

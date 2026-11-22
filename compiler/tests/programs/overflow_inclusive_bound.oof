@@ -1,0 +1,12 @@
+//@ panic: integer overflow
+// `i <= n` does not keep `i + 1` in range: the increment stays checked and overflows once `i` is 255.
+u8 main() {
+    n := 255u8
+    mut u8 i = 0
+    mut u32 steps = 0
+    while i <= n {
+        i += 1
+        steps += 1
+    }
+    0
+}
