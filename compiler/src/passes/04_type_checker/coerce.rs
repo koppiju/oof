@@ -278,6 +278,9 @@ impl<'p> Checker<'p> {
             (TyKind::Fn(FnTy { errset: None, .. }), TyKind::Fn(FnTy { errset: Some(_), .. })) => {
                 Some("a function without error set clause cannot be used as a fallible function pointer yet")
             }
+            (TyKind::Optional(_), _) if self.ends_with_optional_if(e) => {
+                Some("an `if` without `else` is `none` when its condition does not hold; add an `else` branch")
+            }
             _ => None,
         };
         match note {

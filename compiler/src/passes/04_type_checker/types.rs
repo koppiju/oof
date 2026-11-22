@@ -263,6 +263,33 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// Whether the type is a copy type that stores no links or slices (plain data): destroying a value of it does
+    /// nothing. A type parameter may stand for a link, so it never is plain data.
+    pub(super) fn is_plain_copy(&mut self, ty: TyId) -> bool {
+        self.is_copy(ty) && !self.may_store_links(ty)
+    }
+
+    /// Whether a value of the (copy) type may store a link or slice inline.
+    fn may_store_links(&mut self, ty: TyId) -> bool {
+        let ty = self.resolve(ty);
+        let stored: Vec<TyId> = match self.types.kind(ty).clone() {
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Param { .. } => return true,
+            TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => vec![t],
+            TyKind::Struct { def, args } => {
+                let sig = self.structs.get(&def);
+                let fields: Vec<TyId> = sig.iter().flat_map(|s| s.fields.iter().map(|f| f.ty)).collect();
+                fields.into_iter().map(|t| self.types.subst(t, &args)).collect()
+            }
+            TyKind::Enum { def, args } => {
+                let variants = self.enums.get(&def).into_iter().flat_map(|e| e.variants.iter());
+                let payloads: Vec<TyId> = variants.flat_map(|v| v.fields.iter().copied()).collect();
+                payloads.into_iter().map(|t| self.types.subst(t, &args)).collect()
+            }
+            _ => return false,
+        };
+        stored.into_iter().any(|t| self.may_store_links(t))
+    }
+
     /// Whether the enum `def` is a sum type (has a variant with a payload).
     pub(super) fn is_sum_type(&self, def: DefId) -> bool {
         self.enums.get(&def).is_some_and(|e| e.is_sum_type())

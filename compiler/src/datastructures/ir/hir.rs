@@ -270,7 +270,9 @@ pub enum ExprKind {
     If { cond: Cond, then: ExprId, else_: Option<ExprId> },
     Loop { body: ExprId },
     While { cond: Cond, body: ExprId },
-    For { binding: LocalId, iter: ForIter, body: ExprId },
+    /// `collect`: how a `for` whose body has a value collects the values (D65); the expression then has the type of
+    /// the collection, otherwise `u0`
+    For { binding: LocalId, iter: ForIter, body: ExprId, collect: Option<Collect> },
     Match { scrutinee: ExprId, arms: Vec<Arm> },
     With { binding: LocalId, mutable: bool, place: ExprId, body: ExprId },
     /// `lock p as [mut] v, .. { body }`: all targets are locked together; each binding is a link (`&T` / `&mut T`)
@@ -558,6 +560,17 @@ pub struct LockTarget {
     pub place: ExprId,
     /// the place is shared-mutable storage: the block acquires its reader-writer lock (instead of a held view)
     pub smu: bool,
+}
+
+/// How a collecting `for` loop stores the values of its body (D65,
+/// `docs/book/src/expr/control-flow.md#collecting-loops`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Collect {
+    /// into a growable array `[T]`; with `filter`, the body has type `?T` and only the payloads of `some` are stored
+    Buffer { filter: bool },
+    /// into an array `[T; N]` (the type of the loop) of plain copy elements: the loop runs exactly `N` times and
+    /// cannot skip an element
+    Array,
 }
 
 #[derive(Debug, Clone)]

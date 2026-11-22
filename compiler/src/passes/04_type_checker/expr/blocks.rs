@@ -40,7 +40,8 @@ impl<'p> Checker<'p> {
         sig: &ast::FnSig,
     ) -> ExprId {
         let unit = self.common.unit;
-        // a final `if` without `else` (or a loop) has type `u0`: report the missing value instead of a mismatch
+        // a final `if` without `else` (or a loop) without a value has type `u0`: report the missing value instead of
+        // a mismatch; with a value (D65: `?T`, a collection) it is converted like any other final expression
         let tail_is_unit_form = b.tail.as_ref().is_some_and(|t| {
             matches!(
                 &unparen(t).kind,
@@ -48,8 +49,12 @@ impl<'p> Checker<'p> {
             )
         });
         let ex = if tail_is_unit_form && ret != unit { Expect::Hint(ret) } else { Expect::Coerce(ret) };
-        let id = self.check_block(b, ex);
-        let t = self.resolve(self.ety(id));
+        let mut id = self.check_block(b, ex);
+        let mut t = self.resolve(self.ety(id));
+        if tail_is_unit_form && !self.is_unit_like(t) {
+            id = self.coerce(id, ret);
+            t = self.resolve(self.ety(id));
+        }
         if ret != unit && t == unit {
             let r = self.ty_str(ret);
             let end = Span::new(b.span.hi.saturating_sub(1), b.span.hi);
@@ -161,7 +166,9 @@ impl<'p> Checker<'p> {
             return;
         }
         let ts = self.ty_str(t);
-        if !semi {
+        if let Some(note) = self.unused_block_value_note(id) {
+            self.error_note(span, format!("unused value of type `{}`", ts), note);
+        } else if !semi {
             self.error_note(
                 span,
                 format!("unused value of type `{}`", ts),
@@ -174,6 +181,19 @@ impl<'p> Checker<'p> {
                 format!("unused {} of type `{}`", what, ts),
                 "use `discard e` to evaluate and drop a value",
             );
+        }
+    }
+
+    /// The note for an unused value of a `for` loop or an `if` without `else` whose block has a value (D65).
+    fn unused_block_value_note(&self, id: ExprId) -> Option<&'static str> {
+        match &self.ex(id).kind {
+            ExprKind::For { collect: Some(_), .. } => {
+                Some("a `for` loop whose body has a value collects the values; use the collection or `discard` it")
+            }
+            _ if self.ends_with_optional_if(id) => {
+                Some("an `if` without `else` whose block has a value yields an optional; use it or `discard` it")
+            }
+            _ => None,
         }
     }
 

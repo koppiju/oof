@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn if_expressions() {
     ok_main("bool c = true\nu32 m = if c { 1 } else { 2 }\nx := if c { 1u8 } else { 2 }");
-    err_main("bool c = true\nu32 w = if c { 1 }", "the block of an `if` without `else` must have type `u0`");
+    err_main("bool c = true\nu32 w = if c { 1 }", "an `if` without `else` is `none` when its condition does not hold");
     err_main("bool c = true\nx := if c { 1 } else { true }", "incompatible types");
     err_main("if 1 { }", "expected `bool`");
 }
@@ -23,7 +23,7 @@ fn loops_and_breaks() {
     err_main("while true { break 1 }", "`break` with a value is only allowed in `loop`");
     err_main("break", "`break` outside of a loop");
     err_main("x := loop { if true { break 1 } break true }", "an earlier `break` of this loop has type");
-    err_main("while true { 5 }", "body of a loop must have type `u0`");
+    err_main("while true { 5 }", "the body of a `while` or `loop` must have type `u0`");
 }
 
 #[test]

@@ -51,21 +51,17 @@ impl<'p> Checker<'p> {
     ) -> ExprId {
         self.b.push_scope();
         let c = self.check_cond(cond);
-        let branch_ex = if else_.is_some() { ex } else { Expect::None };
+        // without `else`, the block's value is the payload of the optional the `if` yields (D65); another expected
+        // type only guides it (e.g. the element type of a collecting `for` that filters)
+        let branch_ex = match (else_, ex.ty().map(|t| self.kind_of(t))) {
+            (Some(_), _) => ex,
+            (None, Some(TyKind::Optional(t))) => ex.with(t),
+            (None, _) => ex.hint(),
+        };
         let then_id = self.check_block(then, branch_ex);
         self.b.pop_scope();
         let Some(else_) = else_ else {
-            let t = self.resolve(self.ety(then_id));
-            if !self.is_unit_like(t) {
-                let ts = self.ty_str(t);
-                self.error_note(
-                    then.span,
-                    format!("the block of an `if` without `else` must have type `u0`, found `{}`", ts),
-                    "add an `else` branch to use the `if` as a value",
-                );
-            }
-            let unit = self.common.unit;
-            return self.add_expr(ExprKind::If { cond: c, then: then_id, else_: None }, unit, span, origin);
+            return self.optional_if(c, then_id, span, origin);
         };
         let else_id = self.check_expr(else_, branch_ex);
         let mut branches = [then_id, else_id];
@@ -82,6 +78,31 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::If { cond: c, then: then_id, else_: Some(else_id) }, ty, span, origin)
     }
 
+    /// An `if` without `else` (D65): of type `u0` if its block has type `u0` (or never has a value); otherwise of
+    /// type `?T` for the block's type `T`, `some` of the block's value if the branch is taken, else `none`.
+    fn optional_if(&mut self, cond: Cond, then: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
+        let t = self.resolve(self.ety(then));
+        if self.is_unit_like(t) {
+            // an erroneous block (already reported) makes the `if` erroneous: no follow-up errors
+            let ty = if self.kind_of(t) == TyKind::Error { t } else { self.common.unit };
+            return self.add_expr(ExprKind::If { cond, then, else_: None }, ty, span, origin);
+        }
+        let ty = self.types.optional(t);
+        let some = self.add_derived_expr(ExprKind::Some(then), ty, then);
+        let none = self.add_expr(ExprKind::None, ty, span, origin);
+        self.add_expr(ExprKind::If { cond, then: some, else_: Some(none) }, ty, span, origin)
+    }
+
+    /// Whether the value of `e` is that of an `if` without `else` yielding an optional (see [`Self::optional_if`]),
+    /// possibly as the final expression of blocks.
+    pub(in crate::passes::type_checker) fn ends_with_optional_if(&self, e: ExprId) -> bool {
+        match &self.ex(e).kind {
+            ExprKind::If { then, else_: Some(_), .. } => matches!(self.ex(*then).kind, ExprKind::Some(_)),
+            ExprKind::Block(b) => b.tail.is_some_and(|t| self.ends_with_optional_if(t)),
+            _ => false,
+        }
+    }
+
     // --------------------------------------------------------------------------------------------
     // loops (`docs/book/src/expr/control-flow.md#loops`)
     // --------------------------------------------------------------------------------------------
@@ -91,7 +112,11 @@ impl<'p> Checker<'p> {
         let t = self.resolve(self.ety(id));
         if !self.is_unit_like(t) {
             let ts = self.ty_str(t);
-            self.error(body.span, format!("the body of a loop must have type `u0`, found `{}`", ts));
+            self.error_note(
+                body.span,
+                format!("the body of a `while` or `loop` must have type `u0`, found `{}`", ts),
+                "only a `for` loop collects the values of its body; a `loop` has the value of its `break`",
+            );
         }
         id
     }
@@ -135,8 +160,8 @@ impl<'p> Checker<'p> {
 
     /// `for x in lo..hi`, `for x in &a` / `&mut a` (links to the elements), `for x in s` (a slice: links to its
     /// elements; an array or growable array: consumed, the elements are moved out)
-    /// (`docs/book/src/expr/control-flow.md#for`).
-    // the parameters are the fields of `ast::ExprKind::For`
+    /// (`docs/book/src/expr/control-flow.md#for`). A body with a value makes the loop collect the values (D65).
+    // the parameters are the fields of `ast::ExprKind::For` and the expectation
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_for(
         &mut self,
@@ -145,6 +170,7 @@ impl<'p> Checker<'p> {
         binding: &ast::Ident,
         iter: &ast::Expr,
         body: &ast::Block,
+        ex: Expect,
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
@@ -170,11 +196,13 @@ impl<'p> Checker<'p> {
         self.b.push_scope();
         let l = self.b.add_local(&binding.name, elem, is_mut, LocalKind::Binding, binding.span);
         self.declare_local(&binding.name, l, binding.span);
-        let body = self.check_loop_body(body);
+        let body_ex = self.for_body_expect(ex);
+        let body_id = self.check_block(body, body_ex);
         self.b.pop_scope();
-        self.b.loops.pop();
-        let unit = self.common.unit;
-        self.add_expr(ExprKind::For { binding: l, iter: it, body }, unit, span, origin)
+        let lp = self.b.loops.pop().expect("the loop of the body");
+        let count = if lp.has_break || lp.has_continue { None } else { self.iteration_count(iter, &it) };
+        let (body_id, collect, ty) = self.collect_for(body_id, body.span, ex, count);
+        self.add_expr(ExprKind::For { binding: l, iter: it, body: body_id, collect }, ty, span, origin)
     }
 
     /// `lo..hi` of integers or characters, of the annotated type `annot` if given. Without annotation, the type
@@ -298,7 +326,10 @@ impl<'p> Checker<'p> {
     pub(super) fn check_continue(&mut self, span: Span, origin: ast::NodeId) -> ExprId {
         let never = self.common.never;
         match self.innermost_loop(span, "continue") {
-            Some(_) => self.add_expr(ExprKind::Continue, never, span, origin),
+            Some(idx) => {
+                self.b.loops[idx].has_continue = true;
+                self.add_expr(ExprKind::Continue, never, span, origin)
+            }
             None => self.add_expr(ExprKind::Error, never, span, origin),
         }
     }
@@ -333,7 +364,12 @@ impl<'p> Checker<'p> {
     fn check_break_value(&mut self, idx: usize, v: &ast::Expr) -> ExprId {
         let LoopCx { is_loop, coerce_to, break_ty, .. } = self.b.loops[idx];
         if !is_loop {
-            self.error(v.span, "`break` with a value is only allowed in `loop` (`while` and `for` have type `u0`)");
+            self.error_note(
+                v.span,
+                "`break` with a value is only allowed in `loop`",
+                "a `while` loop has no value; a `for` loop collects the values of its body, and `break` ends the \
+                 collection",
+            );
             return self.check_expr(v, Expect::None);
         }
         match (coerce_to, break_ty) {

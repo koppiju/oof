@@ -3,6 +3,7 @@
 
 mod blocks;
 mod calls;
+mod collect;
 mod concurrency;
 mod control_flow;
 mod errors;
@@ -148,7 +149,7 @@ impl<'p> Checker<'p> {
             K::While { cond, body } => self.check_while(cond, body, span, origin),
             K::Loop { body } => self.check_loop(body, ex, span, origin),
             K::For { is_mut, ty, binding, iter, body } => {
-                self.check_for(*is_mut, ty.as_ref(), binding, iter, body, span, origin)
+                self.check_for(*is_mut, ty.as_ref(), binding, iter, body, ex, span, origin)
             }
             K::Match { scrutinee, arms } => self.check_match(scrutinee, arms, ex, span, origin),
             K::Lock { targets, body } => self.check_lock(targets, body, ex, span, origin),

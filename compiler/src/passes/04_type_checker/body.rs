@@ -28,11 +28,13 @@ pub(super) struct LoopCx {
     /// the type the loop's value must have (from the context)
     pub coerce_to: Option<TyId>,
     pub has_break: bool,
+    /// the loop is the target of a `continue` (a collecting `for` then may skip elements, D65)
+    pub has_continue: bool,
 }
 
 impl LoopCx {
     pub(super) fn new(is_loop: bool, coerce_to: Option<TyId>) -> LoopCx {
-        LoopCx { is_loop, break_ty: None, coerce_to, has_break: false }
+        LoopCx { is_loop, break_ty: None, coerce_to, has_break: false, has_continue: false }
     }
 }
 
