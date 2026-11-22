@@ -39,6 +39,7 @@ mod access;
 mod availability;
 mod buffers;
 mod calls;
+mod collect;
 mod concurrency;
 mod control_flow;
 mod errors;

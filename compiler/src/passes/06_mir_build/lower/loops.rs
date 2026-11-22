@@ -1,10 +1,14 @@
-//! `for` loops over integer ranges and over the elements of arrays, slices and growable arrays.
+//! `for` loops over integer ranges and over the elements of arrays, slices and growable arrays (collecting loops:
+//! [`super::collect`]).
 
 use super::Builder;
+use super::collect::ForBody;
 use super::scopes::{LoopCx, ScopeKind};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{ExprId, ForIter, Intrinsic, LocalId};
-use crate::datastructures::ir::mir::{BlockId, Callee, Const, Local, Operand, Place, Projection, Rvalue, StatementKind};
+use crate::datastructures::ir::hir::{Collect, ExprId, ForIter, Intrinsic, LocalId};
+use crate::datastructures::ir::mir::{
+    BlockId, Callee, Const, Local, Operand, Place, Projection, Rvalue, StatementKind,
+};
 use crate::datastructures::types::ty::TyKind;
 
 /// The blocks of a `for` loop: the condition (`header`), the increment (`latch`, target of `continue`) and the
@@ -30,8 +34,18 @@ impl Builder<'_, '_> {
         self.push(StatementKind::Assign(c.clone(), Rvalue::Binary(BinOp::Add, Operand::Copy(c), one)));
     }
 
-    pub(super) fn for_into(&mut self, binding: LocalId, iter: &ForIter, body: ExprId) {
+    /// `for x in iter { body }`; a collecting loop (`collect`) writes its collection into `dest`.
+    pub(super) fn for_into(
+        &mut self,
+        dest: &Place,
+        binding: LocalId,
+        iter: &ForIter,
+        body: ExprId,
+        collect: Option<Collect>,
+    ) {
         self.push_scope(ScopeKind::Block);
+        let body = ForBody { expr: body, collector: self.start_collection(dest, collect) };
+        let body = &body;
         let blocks = LoopBlocks { header: self.new_block(), latch: self.new_block(), exit: self.new_block() };
         match iter {
             ForIter::Range { lo, hi, inclusive } => self.range_loop(binding, *lo, *hi, *inclusive, body, blocks),
@@ -48,18 +62,28 @@ impl Builder<'_, '_> {
                 // (a consumed buffer is emptied after the loop and then destroyed with its scope, which frees
                 // its storage)
                 let sty = self.ty(*seq);
-                let s = if matches!(self.kind(sty), TyKind::Buffer(_)) { self.temp(sty) } else { self.temp_unscoped(sty) };
+                let s =
+                    if matches!(self.kind(sty), TyKind::Buffer(_)) { self.temp(sty) } else { self.temp_unscoped(sty) };
                 self.temp_scope(|this| this.expr_into(&Place::local(s), *seq));
                 self.elements_loop(Place::local(s), binding, None, body, blocks);
             }
         }
         self.cur = blocks.exit;
+        self.finish_collection(dest, body.collector.as_ref());
         self.pop_scope();
     }
 
     /// `for x in lo..hi` / `for x in lo..=hi` (the inclusive form tests for the last value before incrementing,
     /// so that it does not overflow at the maximum of the type).
-    fn range_loop(&mut self, binding: LocalId, lo: ExprId, hi: ExprId, inclusive: bool, body: ExprId, blocks: LoopBlocks) {
+    fn range_loop(
+        &mut self,
+        binding: LocalId,
+        lo: ExprId,
+        hi: ExprId,
+        inclusive: bool,
+        body: &ForBody,
+        blocks: LoopBlocks,
+    ) {
         let bty = self.hir.local(binding).ty;
         let i = self.temp(bty);
         self.temp_scope(|this| this.expr_into(&Place::local(i), lo));
@@ -77,7 +101,7 @@ impl Builder<'_, '_> {
             this.push_scope(ScopeKind::Block);
             let l = this.declare(binding);
             this.assign(Place::local(l), Rvalue::Use(cur.clone()));
-            this.loop_body(body);
+            this.for_body(body);
             this.pop_scope();
         });
         self.goto(blocks.latch);
@@ -98,7 +122,7 @@ impl Builder<'_, '_> {
 
     /// `for x in base` over the elements of an array, slice or buffer place: `x` links to the element
     /// (`link == Some(mutable)`) or receives it by move (a consuming loop).
-    fn elements_loop(&mut self, base: Place, binding: LocalId, link: Option<bool>, body: ExprId, blocks: LoopBlocks) {
+    fn elements_loop(&mut self, base: Place, binding: LocalId, link: Option<bool>, body: &ForBody, blocks: LoopBlocks) {
         let usize = self.tcx.typed.common.usize;
         let idx = self.temp(usize);
         self.push(StatementKind::Assign(Place::local(idx), Rvalue::Use(self.usize_const(0))));
@@ -128,11 +152,12 @@ impl Builder<'_, '_> {
                 }
                 None => {
                     let ty = this.body.locals[l.0 as usize].ty;
-                    let op = if this.tcx.is_copy(ty) { Operand::Copy(elem.clone()) } else { Operand::Move(elem.clone()) };
+                    let op =
+                        if this.tcx.is_copy(ty) { Operand::Copy(elem.clone()) } else { Operand::Move(elem.clone()) };
                     this.assign(Place::local(l), Rvalue::Use(op));
                 }
             }
-            this.loop_body(body);
+            this.for_body(body);
             this.pop_scope();
         });
         self.goto(blocks.latch);

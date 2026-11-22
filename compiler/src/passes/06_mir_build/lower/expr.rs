@@ -30,7 +30,7 @@ impl Builder<'_, '_> {
             ExprKind::If { cond, then, else_ } => self.if_into(dest, cond, *then, *else_),
             ExprKind::Loop { body, .. } => self.loop_into(dest, *body),
             ExprKind::While { cond, body, .. } => self.while_into(cond, *body),
-            ExprKind::For { binding, iter, body, .. } => self.for_into(*binding, iter, *body),
+            ExprKind::For { binding, iter, body, collect } => self.for_into(dest, *binding, iter, *body, *collect),
             ExprKind::Match { scrutinee, arms } => self.match_into(dest, *scrutinee, arms),
             ExprKind::With { binding, mutable, place, body } => self.with_into(dest, *binding, *mutable, *place, *body),
             ExprKind::Lock { targets, body } => self.lock_into(dest, targets, *body),

@@ -477,6 +477,156 @@ fn#0(_1: i32) -> u0 {
     );
 }
 
+/// A collecting `for` loop with a known count builds its array in place in a temporary (one element per iteration,
+/// no bounds check) and moves it into the destination after the loop (D65).
+#[test]
+fn collecting_loop_builds_an_array_in_place() {
+    snapshot(
+        "u0 f() { a := for i in 0..2 { i * 3 } }\nu8 main() { 0 }",
+        "f",
+        r#"
+fn#0() -> u0 {
+    let _0: u0;
+    let _1: u0;
+    let _2: [i32; 2]; // a
+    let _3: [i32; 2];
+    let _4: usize;
+    let _5: i32;
+    let _6: i32;
+    let _7: bool;
+    let _8: i32; // i
+    bb0: {
+        StorageLive(_2);
+        StorageLive(_3);
+        StorageLive(_4);
+        _4 = const 0_usize;
+        StorageLive(_5);
+        _5 = const 0_i32;
+        StorageLive(_6);
+        _6 = const 2_i32;
+        goto bb1;
+    }
+    bb1: {
+        StorageLive(_7);
+        _7 = Lt(copy _5, copy _6);
+        if copy _7 -> [true: bb4, false: bb3];
+    }
+    bb2: {
+        _5 = Add(copy _5, const 1_i32);
+        goto bb1;
+    }
+    bb3: {
+        _2 = move _3;
+        StorageDead(_7);
+        StorageDead(_6);
+        StorageDead(_5);
+        StorageDead(_4);
+        StorageDead(_3);
+        StorageDead(_2);
+        return;
+    }
+    bb4: {
+        StorageLive(_8);
+        _8 = copy _5;
+        _3[_4] = Mul(copy _8, const 3_i32);
+        _4 = Add(copy _4, const 1_usize);
+        StorageDead(_8);
+        goto bb2;
+    }
+}
+"#,
+    );
+}
+
+/// A filtering collecting loop pushes the payloads of the `some` values onto a new growable array, without
+/// relocation checks: no link into the buffer under construction can exist (D65).
+#[test]
+fn filtering_loop_pushes_some_payloads() {
+    snapshot(
+        "u0 f(i32 n) { v := for i in 0..n { if i > 1 { i } } }\nu8 main() { 0 }",
+        "f",
+        r#"
+fn#0(_1: i32) -> u0 {
+    let _0: u0;
+    let _2: u0;
+    let _3: [i32]; // v
+    let _4: i32;
+    let _5: i32;
+    let _6: bool;
+    let _7: i32; // i
+    let _8: ?i32;
+    let _9: bool;
+    let _10: i32;
+    let _11: bool;
+    bb0: {
+        StorageLive(_3);
+        _3 = new_buffer;
+        StorageLive(_4);
+        _4 = const 0_i32;
+        StorageLive(_5);
+        _5 = copy _1;
+        goto bb1;
+    }
+    bb1: {
+        StorageLive(_6);
+        _6 = Lt(copy _4, copy _5);
+        if copy _6 -> [true: bb4, false: bb3];
+    }
+    bb2: {
+        _4 = Add(copy _4, const 1_i32);
+        goto bb1;
+    }
+    bb3: {
+        StorageDead(_6);
+        StorageDead(_5);
+        StorageDead(_4);
+        DestroyGroup([_3], check L0001);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+    bb4: {
+        StorageLive(_7);
+        _7 = copy _4;
+        StorageLive(_8);
+        StorageLive(_9);
+        _9 = Gt(copy _7, const 1_i32);
+        if copy _9 -> [true: bb6, false: bb7];
+    }
+    bb5: {
+        StorageDead(_10);
+        StorageDead(_9);
+        StorageLive(_11);
+        _11 = is_some(_8);
+        if copy _11 -> [true: bb8, false: bb9];
+    }
+    bb6: {
+        StorageLive(_10);
+        _10 = copy _7;
+        _8 = some(move _10);
+        goto bb5;
+    }
+    bb7: {
+        _8 = const none;
+        goto bb5;
+    }
+    bb8: {
+        _2 = Push(copy _3, copy (_8 as some)) -> bb10;
+    }
+    bb9: {
+        StorageDead(_11);
+        StorageDead(_8);
+        StorageDead(_7);
+        goto bb2;
+    }
+    bb10: {
+        goto bb9;
+    }
+}
+"#,
+    );
+}
+
 /// An `@explicit` destructor's body destroys only the fields of `self`, which must not be linear themselves.
 #[test]
 fn explicit_destructors_destroy_the_fields_of_self() {

@@ -29,7 +29,7 @@ impl Builder<'_, '_> {
     }
 
     /// `push(buf, v)` with the relocation check `site` (`None`: the buffer is known to be unlinked).
-    fn emit_push(&mut self, dest: &Place, buf: Place, v: Operand, site: Option<InstrId>) {
+    pub(super) fn emit_push(&mut self, dest: &Place, buf: Place, v: Operand, site: Option<InstrId>) {
         if let Some(vp) = v.place() {
             // the element is stored in the element storage of the handle; its container is the handle's
             let element = self.buffer_handle(&buf).project(Projection::Deref);
