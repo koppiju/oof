@@ -52,6 +52,22 @@ impl Body {
     pub fn args(&self) -> impl Iterator<Item = Local> {
         (1..=self.arg_count as u32).map(Local)
     }
+
+    /// The locals whose address is taken (by a link or a raw address of the local or of a part of it): they may
+    /// change through the link, without an assignment naming them.
+    pub fn addressed_locals(&self) -> std::collections::HashSet<Local> {
+        let statements = self.blocks.iter().flat_map(|bb| &bb.statements);
+        statements
+            .filter_map(|st| match &st.kind {
+                StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. })
+                    if place.global.is_none() =>
+                {
+                    Some(place.local)
+                }
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone)]

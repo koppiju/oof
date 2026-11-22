@@ -79,17 +79,7 @@ pub(crate) struct Bounds<'r> {
 
 impl<'r> Bounds<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Bounds<'r> {
-        let mut addressed = HashSet::new();
-        for bb in &body.blocks {
-            for st in &bb.statements {
-                if let StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. }) = &st.kind
-                    && place.global.is_none()
-                {
-                    addressed.insert(place.local);
-                }
-            }
-        }
-        Bounds { rel, body, addressed }
+        Bounds { rel, body, addressed: body.addressed_locals() }
     }
 
     /// Whether the length of the sequence at `p` may change through aliases (calls, writes through links).
