@@ -4,8 +4,9 @@
 //! `mir_build`), and the mode: [`HbcMode::Full`] keeps every operation, [`HbcMode::Optimized`] runs the analyses.
 //!
 //! **Output:** [`HbcOutput`]: the classified instrumentation table ([`InstrTable`]) and the diagnostics of refuted
-//! checks; in optimized mode the bodies are changed in place: every proven operation is erased, and the decisions
-//! that change the code generator's output are recorded (`Body::uncounted_roots`, `Body::uncounted_links`).
+//! checks; in optimized mode the bodies are changed in place: every proven operation is erased, the decisions
+//! that change the code generator's output are recorded (`Body::uncounted_roots`, `Body::uncounted_links`), and
+//! integer arithmetic proven not to overflow becomes unchecked (`Rvalue::UncheckedBinary`).
 //!
 //! Every runtime operation is classified as
 //!
@@ -26,13 +27,15 @@
 //! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
+//! | [`ranges`] | integer overflow checks (intervals of integer locals; not part of the instrumentation table) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`, `a`, `i`) is erased (Observation 2 of the design notes: bookkeeping only
 //! serves checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
 //! still read the metadata of a local; its type-level filter uses the result of the uncounted-holder analysis,
-//! which does not depend on `L`/`R` verdicts), and finally link counts (`l`) are erased where no remaining
-//! lifetime or relocation check can observe them.
+//! which does not depend on `L`/`R` verdicts), then link counts (`l`) are erased where no remaining
+//! lifetime or relocation check can observe them. Finally the arithmetic proven not to overflow loses its overflow
+//! check.
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
 //! runtime failures do not depend on the precision of the analysis.
@@ -51,6 +54,7 @@ pub(crate) mod erase;
 pub(crate) mod feasibility;
 pub(crate) mod lifetime;
 pub(crate) mod ownership;
+pub(crate) mod ranges;
 pub(crate) mod summaries;
 pub(crate) mod types;
 pub(crate) mod uncounted;
@@ -233,6 +237,9 @@ impl Hbc<'_, '_> {
         // 4. link counts
         self.link_counts(mir, &retains);
         self.erase(mir);
+
+        // 5. overflow checks (not instrumentation sites: they have no verdicts and are not reported)
+        ranges::elide_overflow_checks(rel, &mut mir.bodies);
     }
 }
 

@@ -18,6 +18,17 @@ pub(crate) fn forward<S: Clone>(
     join: &dyn Fn(&mut S, &S) -> bool,
     transfer: &dyn Fn(usize, &S) -> Edges<S>,
 ) -> Vec<Option<S>> {
+    forward_at(body, entry, &|_, acc, new| join(acc, new), transfer)
+}
+
+/// Like [`forward`], for joins that depend on the block whose in-state is merged (`join(block, acc, new)`): domains
+/// with infinite ascending chains widen at the loop heads ([`loop_heads`]).
+pub(crate) fn forward_at<S: Clone>(
+    body: &Body,
+    entry: S,
+    join: &dyn Fn(usize, &mut S, &S) -> bool,
+    transfer: &dyn Fn(usize, &S) -> Edges<S>,
+) -> Vec<Option<S>> {
     let n = body.blocks.len();
     let mut ins: Vec<Option<S>> = vec![None; n];
     if n == 0 {
@@ -34,7 +45,7 @@ pub(crate) fn forward<S: Clone>(
             let Some(out) = out else { continue };
             let s = succ.0 as usize;
             let changed = match &mut ins[s] {
-                Some(acc) => join(acc, &out),
+                Some(acc) => join(s, acc, &out),
                 slot @ None => {
                     *slot = Some(out);
                     true
@@ -47,6 +58,36 @@ pub(crate) fn forward<S: Clone>(
         }
     }
     ins
+}
+
+/// The loop heads of a body: the targets of the back edges of a depth-first traversal from the entry block. Every
+/// cycle of the control-flow graph goes through at least one of them.
+pub(crate) fn loop_heads(body: &Body) -> Vec<bool> {
+    let n = body.blocks.len();
+    let succ = |b: usize| successors(&body.blocks[b].terminator.kind).into_iter().map(|s| s.0 as usize);
+    let mut heads = vec![false; n];
+    let (mut visited, mut on_path) = (vec![false; n], vec![false; n]);
+    // the path of the traversal: each block with its successors not yet followed
+    let mut path: Vec<(usize, Vec<usize>)> = Vec::new();
+    if n > 0 {
+        (visited[0], on_path[0]) = (true, true);
+        path.push((0, succ(0).collect()));
+    }
+    while let Some((b, pending)) = path.last_mut() {
+        match pending.pop() {
+            Some(s) if on_path[s] => heads[s] = true,
+            Some(s) if !visited[s] => {
+                (visited[s], on_path[s]) = (true, true);
+                path.push((s, succ(s).collect()));
+            }
+            Some(_) => {}
+            None => {
+                on_path[*b] = false;
+                path.pop();
+            }
+        }
+    }
+    heads
 }
 
 /// Successor edges of a block, each paired with a copy of `state`.

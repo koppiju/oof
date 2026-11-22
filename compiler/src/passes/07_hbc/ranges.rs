@@ -1,0 +1,714 @@
+//! Integer ranges: elimination of overflow checks.
+//!
+//! A forward interval analysis over the integer locals of a body. It knows, at every program point, an interval
+//! ([`Interval`]) containing the value of each *tracked* local. An `Add`, `Sub` or `Mul` whose mathematical result
+//! lies in the range of its type for all values in the intervals of its operands cannot overflow: it becomes
+//! [`Rvalue::UncheckedBinary`], which the code generator emits without the check.
+//!
+//! Intervals come from constants (immutable constant globals included), copies, casts (`u8 as i64` is in
+//! `0..=255`), interval arithmetic, remainders and divisions by positive divisors, masks, the lengths of arrays, the
+//! ranges of the values functions return ([`ReturnRanges`]), and from branches. Everything else has the range of
+//! its type. Three kinds of facts connect branches with intervals ([`State`]):
+//!
+//! - *comparisons*: a boolean holds `a rel b` ([`Cmp`]). On the edges of a branch on it both operands are refined
+//!   (`i < n` gives `i <= max(n) - 1` on the true edge, which is why a loop counter below a bound of its own type
+//!   is incremented without a check);
+//! - *orders* `a <= b` between locals, from the same edges and from copies: what intervals cannot express about two
+//!   unknown values (`b - a` is not negative; `a != b` then means `a < b`, as at the end of `for i in a..=b`);
+//! - *implied intervals*: what holds whenever a boolean has a certain value, for the conditions `a && b` and
+//!   `a || b`, whose value is computed on two paths.
+//!
+//! *Soundness.* Only locals that can change by nothing but an assignment to the whole local are tracked: integer
+//! locals that are not shared-mutable and whose address is never taken ([`Body::addressed_locals`]; this is more
+//! conservative than ending the facts at the calls and writes that may reach a linked local, as the bounds analysis
+//! does). The same holds for the booleans with facts. Everything known about a local ends with every assignment
+//! to it, with a call that stores its result in it and with `StorageLive`. A checked operation that is not proven
+//! panics on overflow, so after it its result is in the range of the type: results are intersected with that range,
+//! never wrapped; a cast wraps, so its result is known only if the source fits the target type. The join keeps the
+//! hull of the intervals and the facts that hold on all paths.
+//!
+//! *Termination.* At loop heads the join widens: a growing bound jumps to the next *landmark* (the constants of the
+//! body and their neighbours, the bounds of the integer types), and after [`WIDENING_STEPS`] changes of a loop head
+//! only to the bounds of the integer types. The refinement by the loop condition recovers the bound inside the
+//! loop. Implied intervals do not live across loop heads.
+
+mod interval;
+
+use std::collections::{BTreeSet, HashMap};
+
+use self::interval::Interval;
+use super::dataflow::{Edges, forward_at, loop_heads};
+use super::types::TypeRel;
+use crate::datastructures::ir::ast::{BinOp, UnOp};
+use crate::datastructures::ir::mir::{
+    Body, Callee, Const, Local, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
+use crate::passes::mir_build::successors;
+
+/// How often the in-state of a loop head may grow towards landmarks before growing bounds jump to the bounds of the
+/// type.
+const WIDENING_STEPS: u32 = 12;
+
+/// How often the return ranges of all functions are recomputed with the ranges of the previous round (a range
+/// reaches a caller's caller in the next round).
+const SUMMARY_ROUNDS: usize = 3;
+
+/// For every function returning an integer: an interval containing every value it returns. Functions without an
+/// entry may return any value of their return type.
+type ReturnRanges = HashMap<DefId, Interval>;
+
+/// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow into
+/// [`Rvalue::UncheckedBinary`].
+pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
+    let returns = return_ranges(rel, bodies);
+    for body in bodies.values_mut() {
+        for (block, statement) in Ranges::new(rel, body, &returns).proven_sites() {
+            let StatementKind::Assign(_, rv) = &mut body.blocks[block].statements[statement].kind else { continue };
+            if let Rvalue::Binary(op, a, b) = rv {
+                *rv = Rvalue::UncheckedBinary(*op, a.clone(), b.clone());
+            }
+        }
+    }
+}
+
+/// The return ranges of all bodies. Every round is sound on its own: it starts from ranges that hold (none in the
+/// first round), so the iteration may stop at any point, also for recursive functions.
+fn return_ranges(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> ReturnRanges {
+    let mut returns = ReturnRanges::new();
+    for _ in 0..SUMMARY_ROUNDS {
+        let next: ReturnRanges =
+            bodies.iter().filter_map(|(d, b)| Some((*d, Ranges::new(rel, b, &returns).return_range()?))).collect();
+        if next == returns {
+            break;
+        }
+        returns = next;
+    }
+    returns
+}
+
+/// The integer types of the language.
+const INT_TYPES: [IntTy; 10] = [
+    IntTy::U8,
+    IntTy::U16,
+    IntTy::U32,
+    IntTy::U64,
+    IntTy::Usize,
+    IntTy::I8,
+    IntTy::I16,
+    IntTy::I32,
+    IntTy::I64,
+    IntTy::Isize,
+];
+
+/// The bounds of an interval and their neighbours.
+fn around(i: Interval) -> [i128; 6] {
+    [i.lo - 1, i.lo, i.lo + 1, i.hi - 1, i.hi, i.hi + 1]
+}
+
+/// The value of a constant operand: an integer literal (negative ones are stored in two's complement), or a read of
+/// an immutable global variable with a constant initializer.
+fn constant(rel: &TypeRel, o: &Operand) -> Option<i128> {
+    match o {
+        Operand::Const(Const::Int { value, .. }) => Some(*value as i128),
+        Operand::Const(_) => None,
+        Operand::Copy(p) | Operand::Move(p) => {
+            let global = p.global.filter(|_| p.projection.is_empty())?;
+            rel.tcx.typed.static_consts.get(&global).copied()
+        }
+    }
+}
+
+/// The widening targets a body suggests: the constants it mentions and their negations (the bound of a remainder
+/// of a negative value) and the bounds of the ranges its callees return, each with its neighbours (bounds are often
+/// one off: `i < 10`).
+fn body_landmarks(rel: &TypeRel, body: &Body, returns: &ReturnRanges) -> BTreeSet<i128> {
+    let representable = Interval::of(IntTy::I64).hull(Interval::of(IntTy::U64));
+    let mut landmarks = BTreeSet::new();
+    for bb in &body.blocks {
+        let rvalues = bb.statements.iter().filter_map(|st| match &st.kind {
+            StatementKind::Assign(_, rv) => Some(rv),
+            _ => None,
+        });
+        let constants = rvalues.flat_map(Rvalue::operands).filter_map(|o| constant(rel, o));
+        for c in constants.filter(|c| Interval::point(*c).within(representable)) {
+            landmarks.extend(around(Interval { lo: -c.abs(), hi: c.abs() }));
+        }
+        if let TerminatorKind::Call { callee: Callee::Fn(f), .. } = &bb.terminator.kind
+            && let Some(returned) = returns.get(f)
+        {
+            landmarks.extend(around(*returned));
+        }
+    }
+    landmarks
+}
+
+/// An operand of a comparison: a tracked local or a constant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Val {
+    Local(Local),
+    Const(i128),
+}
+
+/// The relation of a comparison fact, between its operands in order (`>` and `>=` are stored with the operands
+/// swapped).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rel {
+    Lt,
+    Le,
+    Eq,
+    Ne,
+}
+
+/// A comparison held by a boolean local: the local is true iff `a rel b`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cmp {
+    rel: Rel,
+    a: Val,
+    b: Val,
+}
+
+impl Cmp {
+    /// The comparison `a op b`, if `op` is a comparison operator.
+    fn new(op: BinOp, a: Val, b: Val) -> Option<Cmp> {
+        let (rel, a, b) = match op {
+            BinOp::Lt => (Rel::Lt, a, b),
+            BinOp::Le => (Rel::Le, a, b),
+            BinOp::Gt => (Rel::Lt, b, a),
+            BinOp::Ge => (Rel::Le, b, a),
+            BinOp::Eq => (Rel::Eq, a, b),
+            BinOp::Ne => (Rel::Ne, a, b),
+            _ => return None,
+        };
+        Some(Cmp { rel, a, b })
+    }
+
+    /// The comparison that holds iff this one does not.
+    fn negated(self) -> Cmp {
+        let Cmp { rel, a, b } = self;
+        match rel {
+            Rel::Lt => Cmp { rel: Rel::Le, a: b, b: a },
+            Rel::Le => Cmp { rel: Rel::Lt, a: b, b: a },
+            Rel::Eq => Cmp { rel: Rel::Ne, a, b },
+            Rel::Ne => Cmp { rel: Rel::Eq, a, b },
+        }
+    }
+
+    fn mentions(&self, l: Local) -> bool {
+        self.a == Val::Local(l) || self.b == Val::Local(l)
+    }
+}
+
+/// Intervals of tracked locals; a local without an entry may hold any value of its type.
+type LocalRanges = HashMap<Local, Interval>;
+
+/// What is known at a program point.
+#[derive(Debug, Clone, Default)]
+struct State {
+    /// the intervals of the tracked locals known to be smaller than the range of their type
+    ranges: LocalRanges,
+    /// the comparisons held by boolean locals
+    cmps: HashMap<Local, Cmp>,
+    /// `(a, b)`: the tracked locals hold `a <= b` (from branches and copies). Intervals cannot express how two
+    /// unknown values relate: these facts prove `b - a` non-negative and turn `a != b` into `a < b`
+    orders: BTreeSet<(Local, Local)>,
+    /// the boolean locals holding a known constant
+    bools: HashMap<Local, bool>,
+    /// `(c, v) -> intervals`: whenever the boolean local `c` holds `v`, the locals are in these intervals (in
+    /// addition to `ranges`; only intervals that say more are stored). Created where a path on which `c` is a
+    /// constant joins others: the value of a short-circuit condition (`i < n && f(i)`) is `false` on the path that
+    /// skips the right operand, so where it is `true` the facts of the other path hold (`i < n`)
+    implied: HashMap<(Local, bool), LocalRanges>,
+    /// how often the state grew by a join, for the in-states of loop heads (see [`WIDENING_STEPS`])
+    growths: u32,
+}
+
+impl State {
+    /// Whether `a <= b` follows from the order facts (which are transitive).
+    fn ordered(&self, a: Local, b: Local) -> bool {
+        let (mut seen, mut pending) = (BTreeSet::from([a]), vec![a]);
+        while let Some(x) = pending.pop() {
+            if x == b {
+                return true;
+            }
+            let larger = self.orders.range((x, Local(0))..=(x, Local(u32::MAX))).map(|(_, y)| *y);
+            pending.extend(larger.filter(|y| seen.insert(*y)));
+        }
+        false
+    }
+
+    /// Records `a <= b`, if both are locals.
+    fn order(&mut self, a: Val, b: Val) {
+        if let (Val::Local(a), Val::Local(b)) = (a, b)
+            && a != b
+        {
+            self.orders.insert((a, b));
+        }
+    }
+
+    /// Removes the implied intervals that say nothing beyond the intervals that hold anyway.
+    fn prune_implied(&mut self) {
+        let State { ranges, implied, .. } = self;
+        for implied_ranges in implied.values_mut() {
+            implied_ranges.retain(|l, r| ranges.get(l).is_none_or(|known| !known.within(*r)));
+        }
+        implied.retain(|_, implied_ranges| !implied_ranges.is_empty());
+    }
+
+    /// The local `d` now holds the value of `source`: it is ordered like it.
+    fn copy_orders(&mut self, d: Local, source: Local) {
+        let renamed = |l: Local| if l == source { d } else { l };
+        let of_source = self.orders.iter().filter(|(a, b)| *a == source || *b == source);
+        let copies: Vec<(Local, Local)> = of_source.map(|(a, b)| (renamed(*a), renamed(*b))).collect();
+        self.orders.extend(copies);
+        self.orders.extend([(d, source), (source, d)]);
+    }
+}
+
+/// The range analysis of one body.
+struct Ranges<'r> {
+    rel: &'r TypeRel<'r>,
+    body: &'r Body,
+    returns: &'r ReturnRanges,
+    /// the integer type of every tracked local (see the module documentation)
+    tracked: Vec<Option<IntTy>>,
+    /// the locals that change only by assignments to the whole local: the tracked locals and the booleans that may
+    /// hold comparison facts
+    stable: Vec<bool>,
+    /// widening targets, see the module documentation
+    landmarks: BTreeSet<i128>,
+    /// the widening targets that remain after [`WIDENING_STEPS`]: the bounds of the integer types and their
+    /// neighbours
+    type_landmarks: BTreeSet<i128>,
+    loop_heads: Vec<bool>,
+}
+
+impl<'r> Ranges<'r> {
+    fn new(rel: &'r TypeRel<'r>, body: &'r Body, returns: &'r ReturnRanges) -> Ranges<'r> {
+        let addressed = body.addressed_locals();
+        let stable: Vec<bool> =
+            body.locals.iter().enumerate().map(|(i, d)| !d.smu && !addressed.contains(&Local(i as u32))).collect();
+        let int_of = |i: usize| match rel.kind(body.locals[i].ty) {
+            TyKind::Int(int) if stable[i] => Some(*int),
+            _ => None,
+        };
+        let tracked = (0..body.locals.len()).map(int_of).collect();
+        let type_landmarks: BTreeSet<i128> = INT_TYPES.iter().flat_map(|int| around(Interval::of(*int))).collect();
+        let mut landmarks = body_landmarks(rel, body, returns);
+        landmarks.extend(&type_landmarks);
+        Ranges { rel, body, returns, tracked, stable, landmarks, type_landmarks, loop_heads: loop_heads(body) }
+    }
+
+    // ---- values ----
+
+    fn int_of(&self, ty: TyId) -> Option<IntTy> {
+        match self.rel.kind(ty) {
+            TyKind::Int(int) => Some(*int),
+            _ => None,
+        }
+    }
+
+    /// The type of a tracked local (the locals with intervals and the operands of comparison facts are tracked).
+    fn int(&self, l: Local) -> IntTy {
+        self.tracked[l.0 as usize].expect("a tracked local")
+    }
+
+    /// The tracked local a place is, with its type.
+    fn tracked_local(&self, p: &Place) -> Option<(Local, IntTy)> {
+        let l = p.whole_local()?;
+        Some((l, self.tracked[l.0 as usize]?))
+    }
+
+    /// The interval of a tracked local of type `int`.
+    fn local(&self, s: &State, l: Local, int: IntTy) -> Interval {
+        s.ranges.get(&l).copied().unwrap_or(Interval::of(int))
+    }
+
+    /// The type and interval of an integer operand (`None` for operands of other types).
+    fn operand(&self, s: &State, o: &Operand) -> Option<(IntTy, Interval)> {
+        let ty = match o {
+            Operand::Const(Const::Int { ty, .. }) => *ty,
+            Operand::Const(_) => return None,
+            Operand::Copy(p) | Operand::Move(p) => self.rel.place_ty(&self.body.locals, p)?,
+        };
+        let int = self.int_of(ty)?;
+        if let Some((l, _)) = o.place().and_then(|p| self.tracked_local(p)) {
+            return Some((int, self.local(s, l, int)));
+        }
+        // nothing is assumed about a constant outside the range of its type
+        let all = Interval::of(int);
+        let known = constant(self.rel, o).map(Interval::point).filter(|v| v.within(all));
+        Some((int, known.unwrap_or(all)))
+    }
+
+    /// The interval of the operand of a cast to an integer type: an integer, or a boolean (`false` is 0, `true` 1).
+    fn cast_source(&self, s: &State, o: &Operand) -> Option<Interval> {
+        if let Some((_, range)) = self.operand(s, o) {
+            return Some(range);
+        }
+        let ty = match o {
+            Operand::Const(Const::Bool(_)) => return Interval::new(0, 1),
+            Operand::Const(_) => return None,
+            Operand::Copy(p) | Operand::Move(p) => self.rel.place_ty(&self.body.locals, p)?,
+        };
+        matches!(self.rel.kind(ty), TyKind::Bool).then_some(Interval { lo: 0, hi: 1 })
+    }
+
+    /// The mathematical result of the integer operation `a op b` on operands of one type, with that type.
+    fn arith(&self, s: &State, op: BinOp, a: &Operand, b: &Operand) -> Option<(IntTy, Interval)> {
+        let ((int, x), (int_b, y)) = (self.operand(s, a)?, self.operand(s, b)?);
+        (int == int_b).then_some(())?;
+        let mut result = x.arith(op, y)?;
+        let local = |o: &Operand| o.place().and_then(|p| self.tracked_local(p)).map(|(l, _)| l);
+        if let (BinOp::Sub, Some(a), Some(b)) = (op, local(a), local(b))
+            && s.ordered(b, a)
+        {
+            result.lo = result.lo.max(0);
+        }
+        Some((int, result))
+    }
+
+    /// The interval of the value `rv` evaluates to, if more is known than the range of its type.
+    fn rvalue(&self, s: &State, rv: &Rvalue) -> Option<Interval> {
+        match rv {
+            Rvalue::Use(o) => Some(self.operand(s, o)?.1),
+            // a cast does not panic: a value outside the target type wraps (or saturates)
+            Rvalue::Cast(o, to) => {
+                let target = Interval::of(self.int_of(*to)?);
+                self.cast_source(s, o).filter(|r| r.within(target))
+            }
+            // the negation of a signed integer is checked; that of an unsigned one wraps
+            Rvalue::Unary(UnOp::Neg, o) => {
+                let (int, range) = self.operand(s, o)?;
+                int.is_signed().then_some(Interval { lo: -range.hi, hi: -range.lo })
+            }
+            Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b) => Some(self.arith(s, *op, a, b)?.1),
+            Rvalue::Len(p) => match self.rel.kind(self.rel.place_ty(&self.body.locals, p)?) {
+                TyKind::Array { len, .. } => Some(Interval::point((*len).into())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether the statement is an integer `Add`, `Sub` or `Mul` that cannot overflow: for all operand values in
+    /// their intervals the mathematical result is in the range of the type the operation is computed in.
+    fn cannot_overflow(&self, s: &State, st: &StatementKind) -> bool {
+        let StatementKind::Assign(dest, Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), a, b)) = st
+        else {
+            return false;
+        };
+        let dest_int = self.rel.place_ty(&self.body.locals, dest).and_then(|t| self.int_of(t));
+        self.arith(s, *op, a, b).is_some_and(|(int, r)| dest_int == Some(int) && r.within(Interval::of(int)))
+    }
+
+    // ---- transfer ----
+
+    /// Ends what is known about the value of `l`.
+    fn forget(s: &mut State, l: Local) {
+        s.ranges.remove(&l);
+        s.cmps.retain(|c, cmp| *c != l && !cmp.mentions(l));
+        s.orders.retain(|(a, b)| *a != l && *b != l);
+        s.bools.remove(&l);
+        s.implied.retain(|(c, _), _| *c != l);
+        for ranges in s.implied.values_mut() {
+            ranges.remove(&l);
+        }
+    }
+
+    /// Records that the tracked local `l` of type `int` holds a value in `range` (the interval is stored only if it
+    /// says more than the type). Facts about its value are unaffected: used as is for refinements, after
+    /// [`Self::forget`] for assignments.
+    fn narrow(s: &mut State, l: Local, int: IntTy, range: Interval) {
+        if Interval::of(int).within(range) {
+            s.ranges.remove(&l);
+        } else {
+            s.ranges.insert(l, range);
+        }
+    }
+
+    /// The tracked local `l` is assigned a value in `range` (any value of its type if `None`), which is in the
+    /// range of its type (the operation panicked otherwise).
+    fn assign(s: &mut State, l: Local, int: IntTy, range: Option<Interval>) {
+        Self::forget(s, l);
+        if let Some(range) = range.and_then(|r| r.meet(Interval::of(int))) {
+            Self::narrow(s, l, int, range);
+        }
+    }
+
+    /// The operand of a comparison fact.
+    fn val(&self, s: &State, o: &Operand) -> Option<(IntTy, Val)> {
+        let (int, range) = self.operand(s, o)?;
+        match o.place().and_then(|p| self.tracked_local(p)) {
+            Some((l, _)) => Some((int, Val::Local(l))),
+            None if range.lo == range.hi => Some((int, Val::Const(range.lo))),
+            None => None,
+        }
+    }
+
+    /// The comparison fact of `c = a op b`: for comparisons of integers of one type, held by a stable boolean.
+    fn comparison(&self, s: &State, c: Local, op: BinOp, a: &Operand, b: &Operand) -> Option<Cmp> {
+        let ((int, x), (int_b, y)) = (self.val(s, a)?, self.val(s, b)?);
+        (int == int_b && self.stable[c.0 as usize]).then_some(())?;
+        Cmp::new(op, x, y)
+    }
+
+    fn statement(&self, s: &mut State, st: &StatementKind) {
+        match st {
+            StatementKind::Assign(dest, rv) => {
+                let Some(d) = dest.whole_local() else { return };
+                // computed from the values before the assignment (`i = i + 1`)
+                let range = self.rvalue(s, rv);
+                let cmp = match rv {
+                    Rvalue::Binary(op, a, b) => self.comparison(s, d, *op, a, b).filter(|c| !c.mentions(d)),
+                    _ => None,
+                };
+                match self.tracked[d.0 as usize] {
+                    Some(int) => Self::assign(s, d, int, range),
+                    None => Self::forget(s, d),
+                }
+                if let Some(cmp) = cmp {
+                    s.cmps.insert(d, cmp);
+                }
+                if let Rvalue::Use(o) = rv
+                    && let Some((source, _)) = o.place().and_then(|p| self.tracked_local(p))
+                    && self.tracked[d.0 as usize].is_some()
+                    && source != d
+                {
+                    s.copy_orders(d, source);
+                }
+                if let Rvalue::Use(Operand::Const(Const::Bool(v))) = rv
+                    && self.stable[d.0 as usize]
+                {
+                    s.bools.insert(d, *v);
+                }
+            }
+            // a dead local keeps its value until its storage is live again (as in the bounds analysis)
+            StatementKind::StorageLive(l) => Self::forget(s, *l),
+            // no other statement changes a stable local
+            _ => {}
+        }
+    }
+
+    fn terminator(&self, s: &mut State, t: &TerminatorKind) {
+        let TerminatorKind::Call { callee, destination, .. } = t else { return };
+        let Some(d) = destination.whole_local() else { return };
+        let returned = match callee {
+            Callee::Fn(f) => self.returns.get(f).copied(),
+            _ => None,
+        };
+        match self.tracked[d.0 as usize] {
+            Some(int) => Self::assign(s, d, int, returned),
+            None => Self::forget(s, d),
+        }
+    }
+
+    /// The interval of a comparison operand.
+    fn val_range(&self, s: &State, v: Val) -> Interval {
+        match v {
+            Val::Const(c) => Interval::point(c),
+            Val::Local(l) => self.local(s, l, self.int(l)),
+        }
+    }
+
+    /// Restricts `v` to `lo..=hi`; `false` if no value remains.
+    fn restrict(&self, s: &mut State, v: Val, lo: i128, hi: i128) -> bool {
+        let Some(range) = Interval::new(lo, hi).and_then(|r| r.meet(self.val_range(s, v))) else { return false };
+        if let Val::Local(l) = v {
+            Self::narrow(s, l, self.int(l), range);
+        }
+        true
+    }
+
+    /// The state in which the comparison holds, with both operands refined; `None` if it cannot hold.
+    fn assume(&self, s: &State, cmp: Cmp) -> Option<State> {
+        let mut s = s.clone();
+        // `a != b` is `a < b` where `a <= b` holds
+        let Cmp { rel, a, b } = match (cmp.rel, cmp.a, cmp.b) {
+            (Rel::Ne, Val::Local(a), Val::Local(b)) if s.ordered(a, b) => Cmp { rel: Rel::Lt, ..cmp },
+            (Rel::Ne, Val::Local(a), Val::Local(b)) if s.ordered(b, a) => Cmp { rel: Rel::Lt, a: cmp.b, b: cmp.a },
+            _ => cmp,
+        };
+        let (x, y) = (self.val_range(&s, a), self.val_range(&s, b));
+        let feasible = match rel {
+            Rel::Lt => self.restrict(&mut s, a, x.lo, y.hi - 1) && self.restrict(&mut s, b, x.lo + 1, y.hi),
+            Rel::Le => self.restrict(&mut s, a, x.lo, y.hi) && self.restrict(&mut s, b, x.lo, y.hi),
+            Rel::Eq => {
+                let (lo, hi) = (x.lo.max(y.lo), x.hi.min(y.hi));
+                self.restrict(&mut s, a, lo, hi) && self.restrict(&mut s, b, lo, hi)
+            }
+            Rel::Ne => self.exclude(&mut s, a, y) && self.exclude(&mut s, b, x),
+        };
+        if matches!(rel, Rel::Lt | Rel::Le | Rel::Eq) {
+            s.order(a, b);
+        }
+        if rel == Rel::Eq {
+            s.order(b, a);
+        }
+        feasible.then_some(s)
+    }
+
+    /// Restricts `v` to the values different from the single value of `other` (if it is one and a bound of `v`).
+    fn exclude(&self, s: &mut State, v: Val, other: Interval) -> bool {
+        let range = self.val_range(s, v);
+        if other.lo != other.hi {
+            return true;
+        }
+        let lo = if range.lo == other.lo { range.lo + 1 } else { range.lo };
+        let hi = if range.hi == other.lo { range.hi - 1 } else { range.hi };
+        self.restrict(s, v, lo, hi)
+    }
+
+    /// The state on an edge of a branch on the boolean `c`, taken when `c` holds `taken`: refined by the comparison
+    /// `c` holds and by the intervals its value implies. `None` if the edge cannot be taken.
+    fn branch(&self, s: &State, c: Local, taken: bool) -> Option<State> {
+        let mut s = match s.cmps.get(&c) {
+            Some(cmp) => self.assume(s, if taken { *cmp } else { cmp.negated() })?,
+            None => s.clone(),
+        };
+        if s.bools.get(&c) == Some(&!taken) {
+            return None;
+        }
+        let implied = s.implied.get(&(c, taken)).cloned().unwrap_or_default();
+        let feasible = implied.into_iter().all(|(l, r)| self.restrict(&mut s, Val::Local(l), r.lo, r.hi));
+        feasible.then_some(s)
+    }
+
+    /// The states leaving block `b` (entered with `s`): refined on the edges of a branch.
+    fn edges(&self, b: usize, s: &State) -> Edges<State> {
+        let mut s = s.clone();
+        let bb = &self.body.blocks[b];
+        for st in &bb.statements {
+            self.statement(&mut s, &st.kind);
+        }
+        self.terminator(&mut s, &bb.terminator.kind);
+        let branch = match &bb.terminator.kind {
+            TerminatorKind::If { cond, then, else_ } => {
+                cond.place().and_then(Place::whole_local).map(|c| (c, *then, *else_))
+            }
+            _ => None,
+        };
+        match branch {
+            Some((c, then, else_)) => vec![(then, self.branch(&s, c, true)), (else_, self.branch(&s, c, false))],
+            None => successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect(),
+        }
+    }
+
+    // ---- join ----
+
+    /// The landmark a bound that moved to `bound` jumps to: the next one in the direction of the move, at most the
+    /// bound of the type (`limit`).
+    fn widened(&self, bound: i128, limit: i128, exhausted: bool) -> i128 {
+        let landmarks = if exhausted { &self.type_landmarks } else { &self.landmarks };
+        let next = match bound <= limit {
+            true => landmarks.range(bound..=limit).next(),
+            false => landmarks.range(limit..=bound).next_back(),
+        };
+        next.copied().unwrap_or(limit)
+    }
+
+    /// Replaces the intervals of `acc` by their hulls with those of `new`, widened if `widen`; returns whether an
+    /// interval changed.
+    fn join_ranges(&self, acc: &mut State, new: &State, widen: bool) -> bool {
+        let exhausted = acc.growths >= WIDENING_STEPS;
+        let mut changed = false;
+        let locals: Vec<Local> = acc.ranges.keys().copied().collect();
+        for l in locals {
+            let int = self.int(l);
+            let (old, all) = (acc.ranges[&l], Interval::of(int));
+            let mut joined = old.hull(self.local(new, l, int));
+            if joined == old {
+                continue;
+            }
+            if widen && joined.lo < old.lo {
+                joined.lo = self.widened(joined.lo, all.lo, exhausted);
+            }
+            if widen && joined.hi > old.hi {
+                joined.hi = self.widened(joined.hi, all.hi, exhausted);
+            }
+            Self::narrow(acc, l, int, joined);
+            changed = true;
+        }
+        changed
+    }
+
+    /// The intervals that hold after the join of two states whenever a boolean has a value: for every boolean
+    /// that is a constant in one of the states (or has implied intervals already), the hull of what holds on the
+    /// edges of a branch on it in each state. Nothing needs to hold in a state where it never has the value.
+    fn joined_implied(&self, acc: &State, new: &State) -> HashMap<(Local, bool), LocalRanges> {
+        let conditions = |s: &State| -> Vec<(Local, bool)> {
+            s.implied.keys().copied().chain(s.bools.iter().map(|(c, v)| (*c, !*v))).collect()
+        };
+        let conditions: BTreeSet<(Local, bool)> = conditions(acc).into_iter().chain(conditions(new)).collect();
+        let when = |s: &State, (c, v): (Local, bool)| self.branch(s, c, v).map(|s| s.ranges);
+        let joined = conditions.into_iter().filter_map(|condition| {
+            let ranges = match (when(acc, condition), when(new, condition)) {
+                (Some(a), Some(n)) => a.iter().filter_map(|(l, r)| Some((*l, r.hull(*n.get(l)?)))).collect(),
+                (Some(r), None) | (None, Some(r)) => r,
+                (None, None) => return None,
+            };
+            Some((condition, ranges))
+        });
+        joined.collect()
+    }
+
+    /// Merges `new` into the in-state `acc` of block `b`; returns whether `acc` changed. Implied intervals do not
+    /// live across loop heads (they are not widened).
+    fn join(&self, b: usize, acc: &mut State, new: &State) -> bool {
+        let head = self.loop_heads[b];
+        let implied = if head { HashMap::new() } else { self.joined_implied(acc, new) };
+        let mut changed = self.join_ranges(acc, new, head);
+        let old_implied = std::mem::replace(&mut acc.implied, implied);
+        acc.prune_implied();
+        changed |= acc.implied != old_implied;
+        let facts = (acc.cmps.len(), acc.orders.len(), acc.bools.len());
+        acc.cmps.retain(|c, cmp| new.cmps.get(c) == Some(cmp));
+        acc.orders.retain(|order| new.orders.contains(order));
+        acc.bools.retain(|c, v| new.bools.get(c) == Some(v));
+        changed |= facts != (acc.cmps.len(), acc.orders.len(), acc.bools.len());
+        acc.growths += u32::from(changed);
+        changed
+    }
+
+    // ---- results ----
+
+    /// The in-state of every reachable block.
+    fn solve(&self) -> Vec<Option<State>> {
+        let join = |b: usize, acc: &mut State, new: &State| self.join(b, acc, new);
+        let transfer = |b: usize, s: &State| self.edges(b, s);
+        forward_at(self.body, State::default(), &join, &transfer)
+    }
+
+    /// The positions (block, statement) of the operations that cannot overflow.
+    fn proven_sites(&self) -> Vec<(usize, usize)> {
+        let mut sites = Vec::new();
+        for (b, s) in self.solve().into_iter().enumerate() {
+            let Some(mut s) = s else { continue };
+            for (i, st) in self.body.blocks[b].statements.iter().enumerate() {
+                if self.cannot_overflow(&s, &st.kind) {
+                    sites.push((b, i));
+                }
+                self.statement(&mut s, &st.kind);
+            }
+        }
+        sites
+    }
+
+    /// An interval containing every value the body returns, if it returns an integer in a tracked return place
+    /// and more is known than the range of the type.
+    fn return_range(&self) -> Option<Interval> {
+        let int = self.tracked[RETURN_PLACE.0 as usize]?;
+        let mut returned: Option<Interval> = None;
+        for (b, s) in self.solve().into_iter().enumerate() {
+            let bb = &self.body.blocks[b];
+            let (Some(mut s), TerminatorKind::Return) = (s, &bb.terminator.kind) else { continue };
+            for st in &bb.statements {
+                self.statement(&mut s, &st.kind);
+            }
+            let range = self.local(&s, RETURN_PLACE, int);
+            returned = Some(returned.map_or(range, |r| r.hull(range)));
+        }
+        returned.filter(|r| !Interval::of(int).within(*r))
+    }
+}
