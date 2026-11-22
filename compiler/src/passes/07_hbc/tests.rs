@@ -9,6 +9,7 @@ mod full_mode;
 mod function_summaries;
 mod lifetime;
 mod ownership;
+mod ranges;
 mod uncounted;
 
 use std::collections::HashMap;
@@ -32,6 +33,11 @@ struct Out {
 
 /// Compiles `src` and runs hybrid borrow checking in optimized mode.
 fn run(src: &str) -> Out {
+    run_in_mode(src, HbcMode::Optimized)
+}
+
+/// Compiles `src` and runs hybrid borrow checking in the given mode.
+fn run_in_mode(src: &str, mode: HbcMode) -> Out {
     let mut diags = Diags::default();
     let mut program = load_source(src, &mut diags);
     let mut typed = check_program(&program, &mut diags);
@@ -41,7 +47,7 @@ fn run(src: &str) -> Out {
     assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
     let mut mir = mir_build::build(&program, &typed);
     assert!(mir.diags.is_empty(), "MIR errors: {:#?}", mir.diags);
-    let hbc = super::run(&program, &typed, &mut mir, HbcMode::Optimized);
+    let hbc = super::run(&program, &typed, &mut mir, mode);
     Out { program, mir, hbc }
 }
 
