@@ -165,6 +165,19 @@ int main(void) {
     }
     assert(buf.len == 100 && ((int *)buf.data)[99] == 99);
     oofrt_buffer_free(&buf);
+    assert(buf.data == NULL && buf.len == 0 && buf.cap == 0);
+
+    /* roots without header: the payload is the allocation itself */
+    long *bare = oofrt_alloc_bare(sizeof(long), _Alignof(long));
+    *bare = 7;
+    oofrt_free_bare(bare);
+    for (int i = 0; i < 100; i++) {
+        oofrt_buffer_reserve_one_bare(&buf, sizeof(int), _Alignof(int));
+        ((int *)buf.data)[buf.len++] = i;
+    }
+    assert(buf.len == 100 && buf.cap >= 100 && ((int *)buf.data)[0] == 0 && ((int *)buf.data)[99] == 99);
+    oofrt_buffer_free_bare(&buf);
+    assert(buf.data == NULL && buf.len == 0 && buf.cap == 0);
 
     oofrt_free(a);
     oofrt_free(b);

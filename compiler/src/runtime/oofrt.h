@@ -1,9 +1,10 @@
 /* oofrt — runtime support for programs compiled by oofc.
  *
- * Every heap allocation made by `new` starts with a header that holds the metadata used by
- * hybrid borrow checking. The compiler decides per allocation site which header fields are
- * used; the layout is the same for all allocations so that a link can find the header of its
- * root without knowing the allocation site.
+ * A heap allocation made by `new` starts with a header that holds the metadata used by
+ * hybrid borrow checking. The layout is the same for all headers so that a link can name the
+ * header of its root without knowing the allocation site. The compiler decides per root type
+ * whether any remaining runtime operation uses the header; roots of the other types are
+ * allocated without one (the `_bare` functions), and their header pointer is NULL everywhere.
  *
  * Runtime checks call oofrt_fail with the stable instrumentation id of the check (e.g. "L0003"
  * in function "list::remove"), which also appears in the instrumentation report.
@@ -116,6 +117,9 @@ _Noreturn void oofrt_fail(const oofrt_site *site, const char *msg);
 void *oofrt_alloc(size_t size, size_t align);
 /* frees a root allocated with oofrt_alloc (no checks; checks are separate operations) */
 void oofrt_free(void *payload);
+/* allocates / frees a root without header (its payload is not zeroed) */
+void *oofrt_alloc_bare(size_t size, size_t align);
+void oofrt_free_bare(void *payload);
 
 /* --------------------------------------------------------------------------------------------- */
 /* hybrid borrow checking                                                                        */
@@ -384,7 +388,7 @@ static inline void oofrt_check_empty(uint64_t len, const oofrt_site *site) {
 /* growable arrays                                                                               */
 /* --------------------------------------------------------------------------------------------- */
 
-/* The handle of a `*[T]`. The element storage is a root of its own (with header). */
+/* The handle of a `*[T]`. The element storage is a root of its own (with a header, unless its type needs none). */
 typedef struct oofrt_buffer {
     void *data; /* payload of the element root, NULL if capacity == 0 */
     uint64_t len;
@@ -406,6 +410,10 @@ static inline oofrt_header *oofrt_storage_root_of(oofrt_header *holder) {
     return oofrt_tag_storage(oofrt_container_root(holder));
 }
 void oofrt_buffer_free(oofrt_buffer *buf);
+
+/* the same for arrays whose element storage has no header (nothing can be checked or recorded) */
+void oofrt_buffer_reserve_one_bare(oofrt_buffer *buf, size_t elem_size, size_t elem_align);
+void oofrt_buffer_free_bare(oofrt_buffer *buf);
 
 /* --------------------------------------------------------------------------------------------- */
 /* output                                                                                        */

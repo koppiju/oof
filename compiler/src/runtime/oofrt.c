@@ -31,23 +31,40 @@ _Noreturn void oofrt_fail(const oofrt_site *site, const char *msg) {
     abort();
 }
 
-void *oofrt_alloc(size_t size, size_t align) {
-    /* the header is a multiple of 16 bytes, so the payload keeps the allocation's alignment */
-    _Static_assert(sizeof(oofrt_header) % 16 == 0, "header size must keep 16 byte alignment");
+/* malloc-compatible alignment is all the allocation functions provide */
+static void oofrt_check_align(size_t align) {
     if (align > 16) {
         oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
     }
-    oofrt_header *h = calloc(1, sizeof(oofrt_header) + (size ? size : 1));
-    if (!h) {
+}
+
+static void *oofrt_check_oom(void *p) {
+    if (!p) {
         oofrt_panic("out of memory", "<runtime>", 0, 0);
     }
-    return oofrt_payload_of(h);
+    return p;
+}
+
+void *oofrt_alloc(size_t size, size_t align) {
+    /* the header is a multiple of 16 bytes, so the payload keeps the allocation's alignment */
+    _Static_assert(sizeof(oofrt_header) % 16 == 0, "header size must keep 16 byte alignment");
+    oofrt_check_align(align);
+    return oofrt_payload_of(oofrt_check_oom(calloc(1, sizeof(oofrt_header) + (size ? size : 1))));
 }
 
 void oofrt_free(void *payload) {
     if (payload) {
         free(oofrt_header_of(payload));
     }
+}
+
+void *oofrt_alloc_bare(size_t size, size_t align) {
+    oofrt_check_align(align);
+    return oofrt_check_oom(malloc(size ? size : 1));
+}
+
+void oofrt_free_bare(void *payload) {
+    free(payload);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -466,40 +483,56 @@ void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, co
     }
 }
 
+/* The capacity after growing a full array. */
+static uint64_t oofrt_grown_cap(const oofrt_buffer *buf) {
+    return buf->cap ? buf->cap * 2 : 4;
+}
+
+/* Moves the storage block `block` (NULL: none yet) to one with room for `prefix` bytes (the header, if any) and
+ * `cap` elements. realloc grows in place or remaps large blocks instead of copying. Elements beyond the length
+ * stay uninitialized: after a push they are written before being read. */
+static void *oofrt_storage_grow(void *block, size_t prefix, uint64_t cap, size_t elem_size, size_t elem_align) {
+    oofrt_check_align(elem_align);
+    return oofrt_check_oom(realloc(block, prefix + cap * elem_size));
+}
+
 void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, oofrt_header *storage_owner,
                               const oofrt_site *site) {
     if (buf->len < buf->cap) {
         return;
     }
-    uint64_t cap = buf->cap ? buf->cap * 2 : 4;
-    void *data;
-    if (buf->data) {
-        if (site) { /* NULL: the relocation check was proven statically */
-            oofrt_check_unlinked_atomic(oofrt_header_of(buf->data), site);
-        }
-        /* no link reaches the storage, so it may move; realloc grows in place or remaps large blocks instead of
-           copying, and keeps the header. Elements beyond `len` stay uninitialized, as after a push they are written
-           before being read. */
-        if (elem_align > 16) {
-            oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
-        }
-        oofrt_header *h = realloc(oofrt_header_of(buf->data), sizeof(oofrt_header) + cap * elem_size);
-        if (!h) {
-            oofrt_panic("out of memory", "<runtime>", 0, 0);
-        }
-        data = oofrt_payload_of(h);
-    } else {
-        data = oofrt_alloc(cap * elem_size, elem_align);
+    oofrt_header *old = buf->data ? oofrt_header_of(buf->data) : NULL;
+    if (old && site) { /* no site: the relocation check was proven statically */
+        oofrt_check_unlinked_atomic(old, site);
     }
-    oofrt_header_of(data)->parent = storage_owner;
-    buf->data = data;
+    /* no link reaches the storage, so it may move; the header moves with it */
+    uint64_t cap = oofrt_grown_cap(buf);
+    oofrt_header *h = oofrt_storage_grow(old, sizeof(oofrt_header), cap, elem_size, elem_align);
+    if (!old) {
+        *h = (oofrt_header){0};
+    }
+    h->parent = storage_owner;
+    buf->data = oofrt_payload_of(h);
     buf->cap = cap;
 }
 
 void oofrt_buffer_free(oofrt_buffer *buf) {
     oofrt_free(buf->data);
-    buf->data = NULL;
-    buf->len = buf->cap = 0;
+    *buf = (oofrt_buffer){0};
+}
+
+void oofrt_buffer_reserve_one_bare(oofrt_buffer *buf, size_t elem_size, size_t elem_align) {
+    if (buf->len < buf->cap) {
+        return;
+    }
+    uint64_t cap = oofrt_grown_cap(buf);
+    buf->data = oofrt_storage_grow(buf->data, 0, cap, elem_size, elem_align);
+    buf->cap = cap;
+}
+
+void oofrt_buffer_free_bare(oofrt_buffer *buf) {
+    oofrt_free_bare(buf->data);
+    *buf = (oofrt_buffer){0};
 }
 
 void oofrt_print_str(const char *bytes, size_t len) { fwrite(bytes, 1, len, stdout); }
