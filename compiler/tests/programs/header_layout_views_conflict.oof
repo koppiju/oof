@@ -1,0 +1,20 @@
+//@ panic: runtime check A
+// The access check finds the held view in the two-word header of a `Cell` (see `header_layout_views.oof`): both
+// links point to the same object.
+class Cell(i64 v)
+
+u0 touch(&mut Cell c) { c.v += 1 }
+
+i64 both(&mut Cell a, &mut Cell b) {
+    lock *a as mut x {
+        touch(b)
+        x.v += 10
+    }
+    a.v + b.v
+}
+
+u8 main() {
+    mut p := new Cell(1)
+    discard both(&mut *p, &mut *p)
+    0
+}

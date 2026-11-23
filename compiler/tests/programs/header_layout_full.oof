@@ -1,0 +1,23 @@
+//@ run
+// Header layouts: the field `leaf` is moved out of a `Box` through a link, which is recorded in the availability
+// mask of the object, so `Box` objects keep the full header; `Leaf` objects have none.
+use std.io
+
+struct Leaf(i64 x)
+
+class Box(*Leaf leaf, i64 n)
+
+*Leaf steal(&mut Box b) { b.leaf }
+
+u0 give(&mut Box b, *Leaf l) { b.leaf = l }
+
+i64 peek(&Box b) { b.leaf.x + b.n }
+
+u8 main() {
+    mut b := new Box(new Leaf(1), 10)
+    l := steal(&mut *b)
+    io::println("stolen %", l.x)
+    give(&mut *b, new Leaf(l.x + 1))
+    io::println("peek %", peek(&*b))
+    0
+}

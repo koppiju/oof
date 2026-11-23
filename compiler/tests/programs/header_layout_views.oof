@@ -1,0 +1,28 @@
+//@ run
+// Header layouts: the view of the `lock` block in `both` is registered in the header of the `Cell` that `a` links
+// into, and the access through `b` is checked against it, so `Cell` objects carry the link count and the view state
+// (two words) but neither ownership parent nor availability mask. `Plain` objects have no header.
+use std.io
+
+class Cell(i64 v)
+
+struct Plain(i64 v)
+
+u0 touch(&mut Cell c) { c.v += 1 }
+
+i64 both(&mut Cell a, &mut Cell b) {
+    lock *a as mut x {
+        touch(b)
+        x.v += 10
+    }
+    a.v + b.v
+}
+
+u8 main() {
+    mut p := new Cell(1)
+    mut q := new Cell(2)
+    plain := new Plain(5)
+    io::println("% %", both(&mut *p, &mut *q), plain.v)
+    io::println("% %", both(&mut *q, &mut *p), p.v)
+    0
+}

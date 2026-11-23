@@ -1,0 +1,40 @@
+//@ run
+// Header layouts: the ownership check in `link` walks the ownership ancestors of `from`, so `Node` objects, the
+// `List` objects that own them and the element storage of `[*Node]` carry the link count, the view state and the
+// ownership parent (three words) but no availability mask. `Leaf` objects take part in no ownership tree with them
+// and have no header.
+use std.io
+
+struct Leaf(i64 x)
+
+class Node(i64 v, ?*Node next, [*Node] kids)
+
+class List(?*Node head)
+
+u0 link(&mut Node from, *Node to) {
+    from.next = some(to)
+}
+
+u0 adopt(&mut Node parent, *Node kid) {
+    parent.kids.push(kid)
+}
+
+i64 sum(&Node n) {
+    mut i64 s = n.v
+    if some(x) = &n.next { s += sum(x) }
+    for i in 0..n.kids.len { s += sum(&*n.kids[i]) }
+    s
+}
+
+u8 main() {
+    mut l := new List(some(new Node(1, none, new [*Node])))
+    if some(h) = &mut l.head {
+        link(h, new Node(2, none, new [*Node]))
+        for i in 0..6 { adopt(h, new Node(10 * i as i64, none, new [*Node])) }
+        if some(n) = &mut h.next { adopt(n, new Node(100, none, new [*Node])) }
+        io::println("sum %", sum(h))
+    }
+    leaf := new Leaf(7)
+    io::println("leaf %", leaf.x)
+    0
+}
