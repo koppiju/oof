@@ -3,6 +3,25 @@
 All notable changes to oof and its compiler. The project follows [semantic versioning](https://semver.org); while
 the version is 0.x, the language may change incompatibly between versions.
 
+## 0.0.3 — 2026-11-23
+
+Fewer runtime checks and smaller heap objects: overflow checks the compiler can prove unnecessary are removed, and
+heap objects carry only the header fields the program uses.
+
+### Optimizations (optimized mode, the default)
+
+- Integer range analysis: additions, subtractions and multiplications of integer locals that cannot overflow are
+  compiled without overflow check. The analysis follows conditions (`&&`, `||`, comparisons between variables),
+  loops (widening to the constants the loop compares with), right shifts, the results of functions, and the ranges
+  that fields of a type always keep.
+- Loop versioning: an innermost `for i in lo..hi` loop whose unsigned index arithmetic grows with `i` is guarded
+  by one test before the loop; when the test passes, a copy of the loop without those overflow checks and without
+  the bounds checks they prove runs (matmul 1.70× → 1.19× of C, strproc 1.22× → 1.15×).
+- Header elision: a heap object whose type is never linked, viewed, re-parented or moved through a link is
+  allocated without header; other objects get only the header fields in use, from zero to four words
+  (binarytrees 1.38× → 1.10× of C).
+
+
 ## 0.0.2 — 2026-11-22
 
 Expression-oriented control flow, lambdas and constructors; several syntax changes decided after 0.0.1.
