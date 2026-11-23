@@ -161,6 +161,14 @@ impl Cx<'_> {
         }
     }
 
+    /// The slice (of C type `scty`, with elements of C type `ecty`) of all elements of the growable array `buf` of
+    /// `[elem]`: its root is the element storage.
+    fn buffer_slice(&self, scty: &str, ecty: &str, elem: TyId, buf: &str) -> String {
+        let data = format!("({buf}).data");
+        let root = self.storage_root(elem, &data);
+        format!("(({scty}){{({ecty} *){data}, {root}, ({buf}).len}})")
+    }
+
     /// Value of type `dty` (a link, slice, or optional of those) linking to `pc`.
     pub(super) fn make_link(&mut self, f: &FnCx, dty: TyId, pc: PlaceC) -> String {
         let target_kind = match self.kind(dty).clone() {
@@ -175,18 +183,13 @@ impl Cx<'_> {
                 let pc = self.autoderef_to_seq(f, pc);
                 match &pc.ty {
                     PlaceTy::SliceTarget { fat, .. } => fat.clone(),
-                    PlaceTy::BufferTarget { buf, .. } => {
-                        format!("(({scty}){{({ecty} *)({buf}).data, oof_hdr(({buf}).data), ({buf}).len}})")
-                    }
+                    PlaceTy::BufferTarget { elem, buf } => self.buffer_slice(&scty, &ecty, *elem, buf),
                     PlaceTy::Ty(t) => match self.kind(*t).clone() {
                         TyKind::Array { len, .. } => {
                             format!("(({scty}){{({ecty} *)&{}, {}, {len}}})", pc.expr, pc.root)
                         }
                         TyKind::Slice { .. } => pc.expr.clone(),
-                        TyKind::Buffer(_) => {
-                            let b = pc.expr;
-                            format!("(({scty}){{({ecty} *)({b}).data, oof_hdr(({b}).data), ({b}).len}})")
-                        }
+                        TyKind::Buffer(elem) => self.buffer_slice(&scty, &ecty, elem, &pc.expr),
                         _ => format!("(({scty}){{({ecty} *)&{}, {root}, 1}})", pc.expr),
                     },
                     PlaceTy::Variant { .. } => format!("(({scty}){{({ecty} *)&{}, {root}, 1}})", pc.expr),

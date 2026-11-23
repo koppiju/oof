@@ -967,6 +967,27 @@ fn constant_globals_are_c_constants() {
     assert!(c.contains(&format!("oof_g_{} = oof_f_", o.0)), "{c}");
 }
 
+/// Slices of a growable array whose element storage has no header carry no root: the generated code never
+/// computes a header address for such storage (only the prelude mentions the header functions).
+#[test]
+fn slices_of_headerless_storage_have_no_root() {
+    use mini_oof::datastructures::instrumentation::HbcMode;
+    use mini_oof::passes::{hbc, mir_build, resolver::load_source, type_checker::check_program};
+    use mini_oof::utils::diag::Diags;
+    let src = "i64 total([]i64 s) { mut i64 n = 0\n for i in 0..s.len { n += s[i] }\n n }\n\
+               u8 main() { mut b := new [i64]\n b.push(1)\n i64 t = total(b[..]) + total(b[0..1])\n 0 }\n";
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors());
+    let mut mir = mir_build::build(&program, &typed);
+    let checked = hbc::run(&program, &typed, &mut mir, HbcMode::Optimized);
+    assert_eq!(checked.headerless.buffer_elems().count(), 1, "the storage of `[i64]` has no header");
+    let c = emit_c(&program, &typed, &mir.bodies, OwnershipRepr::Parent, &checked.headerless);
+    assert_eq!(c.matches("oof_hdr(").count(), 1, "{c}");
+    assert_eq!(c.matches("oofrt_header_of(").count(), 1, "{c}");
+}
+
 /// The ownership check of an owner that is still attached to its tree (as `swap` and `replace` install them, without a
 /// temporary in between) sees the subtree below it, in both representations of the ownership forest: the label
 /// representation detaches the owner before comparing roots.
