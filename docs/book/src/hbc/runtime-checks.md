@@ -67,31 +67,35 @@ The metadata is stored in a header in front of the storage root:
 - the ownership parent or, with `--ownership-repr=label`, the ownership root (one pointer, heap objects only),
 - an availability mask (one bit per field that may be moved out through a link).
 
-A header contains only the fields that some check may inspect. If no check can inspect any of them, the storage root
-has no header.
+A header contains only the fields that some check may inspect (and the fields stored before them, see below). If
+no check can inspect any of them, the storage root has no header.
 
 ### Header elision
 
-The current compiler decides this per storage root as a whole (a header has all fields or does not exist):
+The fields are stored in the order above, and a header consists of the leading fields up to the last one that is
+needed: nothing, the link count, the count and the access state, these and the ownership parent, or all four. A field
+has the same position in every header, so an operation that reaches a storage root through a link finds it without
+knowing the type of the root.
 
-- A **local variable** has a header only if a counted link may point into it or a remaining runtime operation
+- A **local variable** has a (full) header only if a counted link may point into it or a remaining runtime operation
   inspects it ([Lifetime](lifetime.md), "When no counting is needed").
-- A **heap object** or the **element storage of a growable array** has no header if its *type* needs none. The header
-  of a heap root is found from its address, so all roots of one type are treated alike. A type needs its header if,
-  anywhere in the program, a remaining operation may use the header of a root of that type:
-  - a view registration, access check, availability update or check, or lock acquisition on a place in such a root;
-  - a lifetime or relocation check that inspects such a root, if a counted link may point into roots of the type
-    (otherwise the count is known to be zero);
-  - an ownership check or parent update on an object that can be in the same ownership tree as such a root (the
-    ownership forest is walked across objects, so the types that can own one another keep or lose their header
-    together).
+- The header of a **heap object** or of the **element storage of a growable array** is decided by its *type*: it is
+  found from the address of the root, so all roots of one type are treated alike. A type needs a field if, anywhere
+  in the program, a remaining operation may use that field of a root of the type:
+  - the **link count**: a lifetime or relocation check that inspects such a root, if a counted link may point into
+    roots of the type (otherwise the count is known to be zero);
+  - the **access state**: a view registration, access check or lock acquisition on a place in such a root;
+  - the **ownership parent**: an ownership check or parent update on an object that can be in the same ownership tree
+    as such a root (the ownership forest is walked across objects, so the types that can own one another keep or lose
+    the field together);
+  - the **availability mask**: an availability update or check on a field of such a root.
 
   Link counting alone does not keep a header: a count that no check reads is not maintained.
 
 Links into a root without header carry no root reference; runtime operations on such a link do nothing.
 
-Shared-mutable objects always keep their header (it holds the lock). In a program that starts a context every heap
-root keeps its header, and so does every root under `--hbc=full`.
+Shared-mutable objects always keep the full header (its access state is the lock). In a program that starts a context
+every heap root keeps the full header, and so does every root under `--hbc=full`.
 
 ```oof
 class Tree(?*Tree left, ?*Tree right)
