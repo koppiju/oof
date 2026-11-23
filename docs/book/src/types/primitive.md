@@ -33,6 +33,11 @@ program keeps in bounds (`this.state = (this.state * a + c) % m`), unless the fi
 raw pointer to it or is reachable by foreign code. The observable behaviour does not change: an operation that can
 overflow keeps its check. `--hbc=full` keeps every check.
 
+Index arithmetic that grows with the counter of a `for j in lo..hi` loop (`a[i * n + j]` with unsigned `i` and `n`
+that do not change in the loop) is checked once before the loop, for the last value of `j`: if neither the
+arithmetic nor the bounds check of a fixed-length array or slice can fail, a copy of the loop without these checks
+runs; otherwise the loop runs with all its checks and panics exactly where it would have *(since 0.0.3)*.
+
 ## Floating point arithmetic
 
 Floating point operations follow IEEE 754 with round-to-nearest-even. They never panic.

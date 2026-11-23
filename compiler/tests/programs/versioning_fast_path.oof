@@ -1,0 +1,44 @@
+//@ run
+// Loops over index arithmetic that grows with the counter: in optimized mode a guard before the loop decides that
+// neither the arithmetic nor the bounds checks can fail, and an unchecked copy of the loop runs. The results are
+// those of the checked program.
+use std.io
+
+u0 fill([]mut i64 m, usize n) {
+    for i in 0..n {
+        for j in 0..n { m[i * n + j] = (i * 7 + j * 3) as i64 % 11 - 5 }
+    }
+}
+
+u0 multiply([]i64 a, []i64 b, []mut i64 c, usize n) {
+    for i in 0..n {
+        for j in 0..n { c[i * n + j] = 0 }
+        for k in 0..n {
+            aik := a[i * n + k]
+            for j in 0..n {
+                c[i * n + j] += aik * b[k * n + j]
+            }
+        }
+    }
+}
+
+i64 trace([]i64 m, usize n) {
+    mut i64 t = 0
+    for i in 0..n { t += m[i * n + i] }
+    t
+}
+
+u8 main() {
+    mut a := [0i64; 36]
+    mut b := [0i64; 36]
+    mut c := [0i64; 36]
+    fill(&mut a, 6)
+    fill(&mut b, 6)
+    multiply(&a, &b, &mut c, 6)
+    io::println("% % % %", c[0], c[7], c[35], trace(&c, 6))
+    // a loop that does not run, and one over a part of the matrix
+    multiply(&a, &b, &mut c, 0)
+    multiply(&a, &b, &mut c, 3)
+    io::println("% % % %", c[0], c[7], c[35], trace(&c, 3))
+    0
+}

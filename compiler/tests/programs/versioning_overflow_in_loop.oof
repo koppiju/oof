@@ -1,0 +1,19 @@
+//@ panic: integer overflow
+// The guard of the versioned loop finds that `base * width + j` overflows in the last iteration, so the original
+// loop runs: it prints the first rows and panics in the iteration that overflows, exactly as with full
+// instrumentation.
+use std.io
+
+u0 rows(usize base, usize width, usize count) {
+    for j in 0..count {
+        index := base * width + j
+        io::println("row % at %", j, index)
+    }
+}
+
+u8 main() {
+    rows(3, 5, 2)
+    // 18446744073709551615 is the largest index: the fourth iteration overflows
+    rows(1, 18446744073709551613, 10)
+    0
+}
