@@ -55,8 +55,7 @@ impl Cx<'_> {
                             TyKind::Owner(t) => *t,
                             _ => *ty,
                         };
-                        let sfx = self.atomic_suffix(target);
-                        shell_phase(&mut out, phase, &pc.expr, &site_arg, sfx)
+                        self.shell_phase(&mut out, phase, target, &pc.expr, &site_arg)
                     }
                     Member::Destructor(moved) => {
                         if phase == Phase::Hooks
@@ -114,7 +113,8 @@ impl Cx<'_> {
                 match self.buffer_lvalue(f, pc) {
                     Some((b, elem)) => {
                         let sfx = self.atomic_suffix(elem);
-                        format!("oofrt_check_unlinked{sfx}(oof_hdr(({b}).data), &{site});")
+                        let storage = self.storage_root(elem, &format!("({b}).data"));
+                        format!("oofrt_check_unlinked{sfx}({storage}, &{site});")
                     }
                     None => "/* relocation check on a non-buffer */".to_string(),
                 }
@@ -199,6 +199,25 @@ impl Cx<'_> {
         (pc.root, atomic)
     }
 
+    /// The code of `phase` for a shell (the owner lvalue `owner` of an object of type `target`): the lifetime check
+    /// of the target's storage (if it has a header), and freeing it; the remaining parts of the target are members
+    /// of their own, so the other phases do nothing.
+    fn shell_phase(&self, out: &mut String, phase: Phase, target: TyId, owner: &str, site_arg: &str) {
+        match phase {
+            Phase::Check => {
+                if let Some(header) = self.object_header(target, &format!("(void *){owner}")) {
+                    let sfx = self.atomic_suffix(target);
+                    let _ = writeln!(out, "    if ({owner}) oofrt_check_unlinked{sfx}({header}, {site_arg});");
+                }
+            }
+            Phase::Free => {
+                let free = self.free_fn(target);
+                let _ = writeln!(out, "    if ({owner}) {{ {free}((void *){owner}); {owner} = NULL; }}");
+            }
+            Phase::Hooks | Phase::Release => {}
+        }
+    }
+
     /// The availability bit of the receiver field `place` lies in, if `place` is a field (or a part of one) of the
     /// receiver of an implicit destructor: the destroyed object may have been partially moved out, so bookkeeping on
     /// the field applies only if the mask passed to the destructor ([`AVAIL_PARAM`]) marks it available.
@@ -240,21 +259,6 @@ fn moved_conditions(f: &FnCx, fields: &[FieldAvailability]) -> Vec<Option<String
             }
         })
         .collect()
-}
-
-/// The code of `phase` for a shell (the owner lvalue `owner`): the lifetime check of the target's storage, and
-/// freeing it; the remaining parts of the target are members of their own, so the other phases do nothing.
-fn shell_phase(out: &mut String, phase: Phase, owner: &str, site_arg: &str, atomic_suffix: &str) {
-    match phase {
-        Phase::Check => {
-            let check = format!("oofrt_check_unlinked{atomic_suffix}(oofrt_header_of((void *){owner}), {site_arg})");
-            let _ = writeln!(out, "    if ({owner}) {check};");
-        }
-        Phase::Free => {
-            let _ = writeln!(out, "    if ({owner}) {{ oofrt_free((void *){owner}); {owner} = NULL; }}");
-        }
-        Phase::Hooks | Phase::Release => {}
-    }
 }
 
 /// The availability bit of the field a place names.

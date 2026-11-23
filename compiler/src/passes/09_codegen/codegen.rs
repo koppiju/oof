@@ -2,8 +2,9 @@
 //! with the runtime `oofrt` (`src/runtime/`).
 //!
 //! **Input:** the program, its types and the MIR bodies after hybrid borrow checking (pass 7): the runtime
-//! operations that remain, and the decisions recorded in the bodies (`Body::uncounted_roots`: locals that need
-//! no header; `Body::uncounted_links`: link holders whose links are not counted).
+//! operations that remain, the decisions recorded in the bodies (`Body::uncounted_roots`: locals that need
+//! no header; `Body::uncounted_links`: link holders whose links are not counted), and the heap root types that
+//! need no header ([`HeaderlessRoots`]).
 //!
 //! **Output:** the C source ([`emit_c`]); [`build_executable`] compiles it with the system C compiler.
 //!
@@ -20,7 +21,7 @@
 //! | error set | `uint32_t`: the number of the error id (`ErrorIds::code`, 1-based) |
 //! | result of a fallible call (`Fallible`) | `struct oof_F_<value ty> { uint32_t err; T val; }` (`err` 0 = success) |
 //! | `[T; N]` | `struct oof_T_<ty> { T a[N]; }` (assignable) |
-//! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (header in front) |
+//! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (header in front, unless `T` needs none) |
 //! | `&T` | `oofrt_link { ptr, root }` |
 //! | `[]T` | `struct oof_slice_<elem> { T* ptr; oofrt_header* root; uint64_t len; }` |
 //! | `[T]` | `oofrt_buffer` |
@@ -44,6 +45,7 @@
 //!   `arith`, `runtime_ops`, `terminators` and `intrinsics`,
 //! - `types.rs`: C types and type definitions,
 //! - `destruction.rs`: destroy glue and the glue of the destruction-group phases,
+//! - `headers.rs`: header expressions and allocation functions of heap roots, by root type,
 //! - `ownership.rs`: ownership glue (`o`, `O`) for both representations of the ownership forest,
 //! - `link_glue.rs`: retain glue for copies of values whose links depend on the variant held (enum payloads),
 //! - `concurrency.rs`: atomic bookkeeping (shared types), context environments, isolation glue,
@@ -56,6 +58,7 @@ mod c_compiler;
 mod concurrency;
 mod destruction;
 mod glue;
+mod headers;
 mod link_glue;
 mod ownership;
 mod symbols;
@@ -66,6 +69,7 @@ use std::fmt::Write as _;
 
 use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{self, InstrId};
+use crate::datastructures::layout::HeaderlessRoots;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
@@ -75,9 +79,16 @@ use crate::passes::resolver::Program;
 pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with};
 pub(crate) use self::symbols::c_str;
 
-/// Generates one C11 translation unit for the program, with the ownership forest represented as `repr`.
-pub fn emit_c(program: &Program, typed: &Typed, bodies: &HashMap<DefId, mir::Body>, repr: OwnershipRepr) -> String {
-    let mut cx = Cx::new(program, typed, bodies, repr);
+/// Generates one C11 translation unit for the program, with the ownership forest represented as `repr` and no
+/// headers on the heap roots of the types in `headerless`.
+pub fn emit_c(
+    program: &Program,
+    typed: &Typed,
+    bodies: &HashMap<DefId, mir::Body>,
+    repr: OwnershipRepr,
+    headerless: &HeaderlessRoots,
+) -> String {
+    let mut cx = Cx::new(program, typed, bodies, repr, headerless);
     cx.run()
 }
 
@@ -92,6 +103,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) bodies: &'a HashMap<DefId, mir::Body>,
     /// runtime representation of the ownership forest (`ownership.rs`)
     pub(crate) ownership_repr: OwnershipRepr,
+    /// heap root types whose roots have no header (`headers.rs`)
+    pub(crate) headerless: &'a HeaderlessRoots,
 
     /// forward declarations of struct tags
     fwd: String,
@@ -149,12 +162,14 @@ impl<'a> Cx<'a> {
         typed: &'a Typed,
         bodies: &'a HashMap<DefId, mir::Body>,
         ownership_repr: OwnershipRepr,
+        headerless: &'a HeaderlessRoots,
     ) -> Cx<'a> {
         Cx {
             program,
             typed,
             bodies,
             ownership_repr,
+            headerless,
             fwd: String::new(),
             fwd_done: HashSet::new(),
             defs: String::new(),

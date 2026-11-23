@@ -101,13 +101,14 @@ impl Cx<'_> {
                 };
                 // shared-mutable storage starts unlocked
                 let init = if matches!(self.kind(target), TyKind::Smu(_)) { " oofrt_init_smu(o);" } else { "" };
+                let alloc = self.alloc_fn(target);
                 if self.is_zst(target) {
-                    return format!("{{ void *o = oofrt_alloc(0, 1);{init} {dst} = o; }}");
+                    return format!("{{ void *o = {alloc}(0, 1);{init} {dst} = o; }}");
                 }
                 let tcty = self.cty(target);
                 let v = self.operand(f, op, Some(target));
                 format!(
-                    "{{ {tcty} v = {v}; {tcty} *o = oofrt_alloc(sizeof({tcty}), _Alignof({tcty})); *o = v;{init} {dst} = o; }}"
+                    "{{ {tcty} v = {v}; {tcty} *o = {alloc}(sizeof({tcty}), _Alignof({tcty})); *o = v;{init} {dst} = o; }}"
                 )
             }
             Rvalue::NewBuffer => format!("{dst} = (oofrt_buffer){{0}};"),

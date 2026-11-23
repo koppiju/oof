@@ -93,9 +93,10 @@ impl<'a> Cx<'a> {
                     let ecty = self.cty(elem);
                     let g = self.glue(elem);
                     let _ = writeln!(b, "    {ecty} *d = ({ecty} *)p->data;");
-                    let _ = writeln!(b, "    for (uint64_t i = 0; i < p->len; i++) {g}(&d[i], oof_hdr(p->data));");
+                    let root = self.storage_root(elem, "p->data");
+                    let _ = writeln!(b, "    for (uint64_t i = 0; i < p->len; i++) {g}(&d[i], {root});");
                 }
-                let _ = writeln!(b, "    oofrt_buffer_free(p);");
+                let _ = writeln!(b, "    {}(p);", self.buffer_free_fn(elem));
             }
             TyKind::Optional(inner) => match self.opt_repr(inner) {
                 OptRepr::Ptr => {
@@ -192,9 +193,10 @@ impl<'a> Cx<'a> {
         let _ = writeln!(b, "    if (o) {{");
         if self.needs_drop(target) {
             let g = self.glue(target);
-            let _ = writeln!(b, "        {g}(o, oofrt_header_of(o));");
+            let root = self.object_root(target, "o");
+            let _ = writeln!(b, "        {g}(o, {root});");
         }
-        let _ = writeln!(b, "        oofrt_free(o);\n        *p = NULL;\n    }}");
+        let _ = writeln!(b, "        {}(o);\n        *p = NULL;\n    }}", self.free_fn(target));
     }
 
     /// Whether `phase` does anything for a value of the type: running user destructors (`hooks`), releasing
@@ -255,14 +257,17 @@ impl<'a> Cx<'a> {
         if let Some(target) = owner_target {
             let tcty = self.cty_ref(target);
             let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {{");
-            let part = Part { ty: target, ptr: "o", root: "oofrt_header_of(o)", indent: "        " };
-            self.phase_part(&mut b, phase, part);
-            match phase {
-                Phase::Check => {
+            let header = self.object_header(target, "o");
+            let root = header.as_deref().unwrap_or("NULL");
+            self.phase_part(&mut b, phase, Part { ty: target, ptr: "o", root, indent: "        " });
+            match (phase, &header) {
+                (Phase::Check, Some(h)) => {
                     let sfx = self.atomic_suffix(target);
-                    let _ = writeln!(b, "        oofrt_check_unlinked{sfx}(oofrt_header_of(o), site);");
+                    let _ = writeln!(b, "        oofrt_check_unlinked{sfx}({h}, site);");
                 }
-                Phase::Free => b.push_str("        oofrt_free(o);\n        *p = NULL;\n"),
+                (Phase::Free, _) => {
+                    let _ = writeln!(b, "        {}(o);\n        *p = NULL;", self.free_fn(target));
+                }
                 _ => {}
             }
             b.push_str("    }\n");
@@ -283,11 +288,13 @@ impl<'a> Cx<'a> {
                 TyKind::Buffer(elem) => {
                     self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
                     match phase {
-                        Phase::Check => {
+                        Phase::Check if !self.headerless.buffer(elem) => {
                             let sfx = self.atomic_suffix(elem);
                             let _ = writeln!(b, "    oofrt_check_unlinked{sfx}(oof_hdr(p->data), site);");
                         }
-                        Phase::Free => b.push_str("    oofrt_buffer_free(p);\n"),
+                        Phase::Free => {
+                            let _ = writeln!(b, "    {}(p);", self.buffer_free_fn(elem));
+                        }
                         _ => {}
                     }
                 }

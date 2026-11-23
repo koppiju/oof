@@ -31,7 +31,6 @@ impl Cx<'_> {
                 let Some((buf, elem, holder)) = self.buffer_handle(f, pc) else {
                     return "/* push on a non-buffer */".into();
                 };
-                let owner = self.storage_owner(&holder);
                 // no site: the relocation check was proven by hybrid borrow checking (`NULL` skips it)
                 let site = match (isite, f.last_r_site.clone()) {
                     (Some(id), _) => format!("&{}", self.site(id, f.module, origin.span.lo)),
@@ -39,13 +38,14 @@ impl Cx<'_> {
                     (None, None) => "NULL".to_string(),
                 };
                 if self.is_zst(elem) {
-                    return format!("{{ oofrt_buffer_reserve_one(&{buf}, 1, 1, {owner}, {site}); ({buf}).len++; }}");
+                    let reserve = self.reserve_one(elem, &buf, "1, 1", &holder, &site);
+                    return format!("{{ {reserve} ({buf}).len++; }}");
                 }
                 let ecty = self.cty(elem);
                 let val = self.operand(f, v, Some(elem));
-                format!(
-                    "{{ {ecty} v = {val}; oofrt_buffer_reserve_one(&{buf}, sizeof({ecty}), _Alignof({ecty}), {owner}, {site}); (({ecty} *)({buf}).data)[({buf}).len++] = v; }}"
-                )
+                let layout = format!("sizeof({ecty}), _Alignof({ecty})");
+                let reserve = self.reserve_one(elem, &buf, &layout, &holder, &site);
+                format!("{{ {ecty} v = {val}; {reserve} (({ecty} *)({buf}).data)[({buf}).len++] = v; }}")
             }
             Intrinsic::Pop => {
                 let Some(p) = args.first().and_then(Operand::place) else { return String::new() };
@@ -55,7 +55,8 @@ impl Cx<'_> {
                 let check = match isite {
                     Some(id) => {
                         let site = self.site(id, f.module, origin.span.lo);
-                        format!("oofrt_check_unlinked{}(oof_hdr(({buf}).data), &{site}); ", self.atomic_suffix(elem))
+                        let storage = self.storage_root(elem, &format!("({buf}).data"));
+                        format!("oofrt_check_unlinked{}({storage}, &{site}); ", self.atomic_suffix(elem))
                     }
                     None => String::new(),
                 };

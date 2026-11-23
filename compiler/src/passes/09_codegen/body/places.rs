@@ -85,13 +85,14 @@ impl Cx<'_> {
                 PlaceC {
                     expr: format!("(({ecty} *)({buf}).data)[{}]", index(proj)),
                     ty: PlaceTy::Ty(*elem),
-                    root: format!("oof_hdr(({buf}).data)"),
+                    root: self.storage_root(*elem, &format!("({buf}).data")),
                 }
             }
             (Projection::Deref, PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
                 TyKind::Owner(t) => {
                     let e = pc.expr;
-                    PlaceC { expr: format!("(*{e})"), ty: PlaceTy::Ty(t), root: format!("oof_hdr({e})") }
+                    let root = self.object_root(t, &e);
+                    PlaceC { expr: format!("(*{e})"), ty: PlaceTy::Ty(t), root }
                 }
                 TyKind::Raw { target, .. } => {
                     PlaceC { expr: format!("(*{})", pc.expr), ty: PlaceTy::Ty(target), root: "NULL".into() }

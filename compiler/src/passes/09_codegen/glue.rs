@@ -38,7 +38,8 @@ impl<'a> Cx<'a> {
             TyKind::Buffer(elem) if !self.is_zst(elem) => {
                 let ecty = self.cty(elem);
                 let mut inner_b = String::new();
-                visit(self, &mut inner_b, Part { ty: elem, ptr: "&d[i]", root: "oof_hdr(p->data)", indent: "        " });
+                let root = self.storage_root(elem, "p->data");
+                visit(self, &mut inner_b, Part { ty: elem, ptr: "&d[i]", root: &root, indent: "        " });
                 if !inner_b.is_empty() {
                     let _ = write!(
                         b,

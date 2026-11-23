@@ -129,10 +129,17 @@ pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Comp
                 i.verdict
             );
         }
+        let tcx = mir_build::TyCx { program: &program, typed: &typed };
+        for t in checked.headerless.objects() {
+            eprintln!("no header: objects of type {}", tcx.ty_str(t));
+        }
+        for t in checked.headerless.buffer_elems() {
+            eprintln!("no header: storage of [{}]", tcx.ty_str(t));
+        }
     }
     let report = report::build(&program, &typed, &checked.table);
     if let Some(out) = out {
-        let c = codegen::emit_c(&program, &typed, &mir.bodies, options.ownership_repr);
+        let c = codegen::emit_c(&program, &typed, &mir.bodies, options.ownership_repr, &checked.headerless);
         let flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let flags: Vec<&str> = flags.split_whitespace().collect();
         codegen::build_executable_with(&c, out, &flags).map_err(|e| vec![e])?;

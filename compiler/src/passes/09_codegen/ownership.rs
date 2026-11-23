@@ -23,6 +23,9 @@
 //! may install an owner straight out of a heap place; the check then *detaches* the object first, i.e. relabels it as
 //! the root it conceptually is after it has been moved out of its old place. The `o` that follows the store
 //! relabels it again.
+//!
+//! Heap roots of types without header (`headers.rs`) are skipped: no ownership operation concerns the ownership
+//! trees they can be part of (`passes::hbc::headers`).
 
 use std::fmt::Write;
 
@@ -65,7 +68,10 @@ impl<'a> Cx<'a> {
             let tcty = self.cty_ref(target);
             let o = format!("o{depth}");
             let stmt = self.visit_owned(walk, target, &o, h, site, depth);
-            return format!("{{ {tcty} *{o} = *({ptr}); if ({o}) {{ {stmt} }} }}");
+            return match stmt.is_empty() {
+                true => stmt,
+                false => format!("{{ {tcty} *{o} = *({ptr}); if ({o}) {{ {stmt} }} }}"),
+            };
         }
         match self.owner_walk_glue(walk, ty) {
             Some(g) => format!("{g}({ptr}, {h}, {site});"),
@@ -73,32 +79,34 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// C statements of `walk` for one owned object `o` (its payload pointer, not null) of type `target`.
+    /// C statements of `walk` for one owned object `o` (its payload pointer, not null) of type `target`; nothing
+    /// for an object without header.
     fn visit_owned(&mut self, walk: OwnerWalk, target: TyId, o: &str, h: &str, site: &str, depth: usize) -> String {
+        let Some(obj) = self.object_header(target, o) else { return String::new() };
         // relabels every object owned (transitively) by `o` with `root`
         let relabel_below =
             |cx: &mut Self, root: &str| cx.owner_walk_at(OwnerWalk::Relabel, target, o, root, "NULL", depth + 1);
         match (self.ownership_repr, walk) {
-            (OwnershipRepr::Parent, OwnerWalk::Reparent) => format!("oofrt_set_parent(oofrt_header_of({o}), {h});"),
+            (OwnershipRepr::Parent, OwnerWalk::Reparent) => format!("oofrt_set_parent({obj}, {h});"),
             (OwnershipRepr::Parent, OwnerWalk::NoAncestor) => {
-                format!("oofrt_check_not_ancestor(oofrt_header_of({o}), {h}, {site});")
+                format!("oofrt_check_not_ancestor({obj}, {h}, {site});")
             }
             (OwnershipRepr::Label, OwnerWalk::Reparent) => {
                 let r = format!("oof_r{depth}");
                 let relabel = relabel_below(self, &r);
-                format!("oofrt_header *{r} = oofrt_set_root(oofrt_header_of({o}), {h}); if ({r}) {{ {relabel} }}")
+                format!("oofrt_header *{r} = oofrt_set_root({obj}, {h}); if ({r}) {{ {relabel} }}")
             }
             (OwnershipRepr::Label, OwnerWalk::NoAncestor) => {
                 let x = format!("oof_x{depth}");
                 let relabel = relabel_below(self, &x);
                 format!(
-                    "oofrt_header *{x} = oofrt_header_of({o}); if (oofrt_set_root({x}, NULL)) {{ {relabel} }} \
+                    "oofrt_header *{x} = {obj}; if (oofrt_set_root({x}, NULL)) {{ {relabel} }} \
                      oofrt_check_not_root({x}, {h}, {site});"
                 )
             }
             (_, OwnerWalk::Relabel) => {
                 let relabel = relabel_below(self, h);
-                format!("oofrt_header_of({o})->root = {h}; OOFRT_OWNERSHIP_STEP(); {relabel}")
+                format!("{obj}->root = {h}; OOFRT_OWNERSHIP_STEP(); {relabel}")
             }
         }
     }
@@ -163,7 +171,9 @@ impl<'a> Cx<'a> {
         let name = self.owner_walk_names[&(walk, ty)].clone();
         let cty = self.cty(ty);
         let mut b = String::new();
-        if matches!(self.kind(ty), TyKind::Buffer(_)) {
+        if let TyKind::Buffer(elem) = self.kind(ty)
+            && !self.headerless.buffer(*elem)
+        {
             let storage = self.visit_storage(walk, "oof_hdr(p->data)", "h", "site");
             let _ = writeln!(b, "    if (p->data) {{ {storage} }}");
         }
