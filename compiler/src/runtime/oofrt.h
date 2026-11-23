@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 /* --------------------------------------------------------------------------------------------- */
 /* headers                                                                                       */
@@ -124,10 +125,35 @@ _Noreturn void oofrt_fail(const oofrt_site *site, const char *msg);
 /* allocation                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 
-/* allocates a root with a zeroed header of `header_words` fields (0: none); returns the payload address */
-void *oofrt_alloc(size_t size, size_t align, unsigned header_words);
+/* The size of a header of `header_words` fields in front of a payload aligned to `align`. malloc-compatible
+ * alignment is all the allocation functions provide, so a header of an odd number of words cannot precede a 16-byte
+ * aligned payload (no type the compiler generates needs that). */
+static inline size_t oofrt_header_size(unsigned header_words, size_t align) {
+    if (align > 16 || (align > 8 && header_words % 2 != 0)) {
+        oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
+    }
+    return header_words * sizeof(uint64_t);
+}
+
+/* `block` unless it is NULL (allocation failure, which panics) */
+void *oofrt_check_oom(void *block);
+
+/* allocates a root with a zeroed header of `header_words` fields (0: none); returns the payload address. Inline:
+ * the layout is a constant at every allocation site. */
+static inline void *oofrt_alloc(size_t size, size_t align, unsigned header_words) {
+    size_t header = oofrt_header_size(header_words, align);
+    size_t total = header + (size ? size : 1);
+    /* a header starts zeroed; without one nothing needs to be */
+    char *block = oofrt_check_oom(header ? calloc(1, total) : malloc(total));
+    return block + header;
+}
+
 /* frees a root allocated with oofrt_alloc and the same `header_words` (no checks: they are separate operations) */
-void oofrt_free(void *payload, unsigned header_words);
+static inline void oofrt_free(void *payload, unsigned header_words) {
+    if (payload) {
+        free((char *)payload - header_words * sizeof(uint64_t));
+    }
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* hybrid borrow checking                                                                        */

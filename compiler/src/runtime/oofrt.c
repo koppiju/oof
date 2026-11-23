@@ -31,35 +31,11 @@ _Noreturn void oofrt_fail(const oofrt_site *site, const char *msg) {
     abort();
 }
 
-/* The size of a header of `words` fields in front of a payload aligned to `align`. malloc-compatible alignment is
- * all the allocation functions provide, so a header of an odd number of words cannot precede a 16-byte aligned
- * payload (no type the compiler generates needs that). */
-static size_t oofrt_header_size(unsigned words, size_t align) {
-    if (align > 16 || (align > 8 && words % 2 != 0)) {
-        oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
-    }
-    return words * sizeof(uint64_t);
-}
-
-static void *oofrt_check_oom(void *p) {
-    if (!p) {
+void *oofrt_check_oom(void *block) {
+    if (!block) {
         oofrt_panic("out of memory", "<runtime>", 0, 0);
     }
-    return p;
-}
-
-void *oofrt_alloc(size_t size, size_t align, unsigned header_words) {
-    size_t header = oofrt_header_size(header_words, align);
-    size_t total = header + (size ? size : 1);
-    /* a header starts zeroed; without one nothing needs to be */
-    char *block = oofrt_check_oom(header ? calloc(1, total) : malloc(total));
-    return block + header;
-}
-
-void oofrt_free(void *payload, unsigned header_words) {
-    if (payload) {
-        free((char *)payload - header_words * sizeof(uint64_t));
-    }
+    return block;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -332,11 +308,7 @@ struct oofrt_task {
 };
 
 static void *oofrt_xrealloc(void *p, size_t size) {
-    void *q = realloc(p, size ? size : 1);
-    if (!q) {
-        oofrt_panic("out of memory", "<runtime>", 0, 0);
-    }
-    return q;
+    return oofrt_check_oom(realloc(p, size ? size : 1));
 }
 
 void *oofrt_env_alloc(size_t size) {
