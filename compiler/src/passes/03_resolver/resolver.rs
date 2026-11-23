@@ -19,6 +19,10 @@ use crate::datastructures::ir::ast::{self, ItemKind, NodeId, UseTree};
 use crate::passes::parser::parse_module;
 use crate::datastructures::span::Span;
 
+mod sources;
+
+pub use sources::{DiskSources, Overlay, SourceProvider};
+
 /// What a name in a module namespace refers to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Binding {
@@ -191,12 +195,18 @@ impl Program {
     }
 }
 
-/// Loads `root_file` and all modules it (transitively) uses, and resolves their item-level names.
+/// Loads `root_file` and all modules it (transitively) uses from disk, and resolves their item-level names.
 pub fn load_program(root_file: &FsPath, diags: &mut Diags) -> Program {
+    load_program_from(root_file, &DiskSources, diags)
+}
+
+/// Like [`load_program`], reading the module files through `sources`.
+pub fn load_program_from(root_file: &FsPath, sources: &dyn SourceProvider, diags: &mut Diags) -> Program {
     let mut loader = Loader {
         program: Program::default(),
         by_name: HashMap::new(),
         src_dir: root_file.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+        sources,
         diags,
     };
     let root = loader.load_file("src".to_string(), root_file.to_path_buf(), None);
@@ -210,6 +220,7 @@ pub fn load_source(source: &str, diags: &mut Diags) -> Program {
         program: Program::default(),
         by_name: HashMap::new(),
         src_dir: PathBuf::new(),
+        sources: &DiskSources,
         diags,
     };
     let id = loader.add_module("src".to_string(), PathBuf::from("<input>"), source.to_string());
@@ -217,14 +228,15 @@ pub fn load_source(source: &str, diags: &mut Diags) -> Program {
     loader.finish()
 }
 
-struct Loader<'d> {
+struct Loader<'a> {
     program: Program,
     by_name: HashMap<String, ModuleId>,
     src_dir: PathBuf,
-    diags: &'d mut Diags,
+    sources: &'a dyn SourceProvider,
+    diags: &'a mut Diags,
 }
 
-impl<'d> Loader<'d> {
+impl Loader<'_> {
     /// Collects the root module and, transitively, every module it uses, then the prelude (after the program's own
     /// modules, so that their definitions keep their ids); resolves the imports once all modules are known.
     fn finish(mut self) -> Program {
@@ -275,7 +287,7 @@ impl<'d> Loader<'d> {
         if let Some(source) = std_module_source(&name) {
             return Some(self.add_module(name, PathBuf::from(format!("<{}>", file.display())), source.to_string()));
         }
-        match std::fs::read_to_string(&file) {
+        match self.sources.read(&file) {
             Ok(source) => Some(self.add_module(name, file, source)),
             Err(e) => {
                 let (module, span) = requested_at.unwrap_or((ModuleId(0), Span::default()));
