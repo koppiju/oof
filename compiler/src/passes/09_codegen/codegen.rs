@@ -33,7 +33,7 @@
 //! | other `?T` | `struct oof_T_<ty> { bool some; T val; }` |
 //!
 //! Locals that are the root of a place that is linked (or inspected by a runtime operation) are stored
-//! together with an `oofrt_header` (`struct { oofrt_header h; T v; } _N_r`), so that links to them can be
+//! together with a full header (`struct { oofrt_frame_header h; T v; } _N_r`), so that links to them can be
 //! counted like links into heap roots (book: `hbc/runtime-checks.md`, "Metadata").
 //!
 //! **Phases** (see `Cx::run`): prototypes of all functions, function bodies, globals and their initialization,
@@ -250,7 +250,7 @@ impl<'a> Cx<'a> {
                     // shared-mutable storage is a root of its own: its header holds the lock
                     let _ = writeln!(
                         self.globals,
-                        "static struct {{ oofrt_header h; {cty} v; }} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};",
+                        "static struct {{ oofrt_frame_header h; {cty} v; }} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};",
                         def.0
                     );
                 } else {

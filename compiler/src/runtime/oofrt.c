@@ -55,10 +55,10 @@ static const char *oofrt_update_views(oofrt_header *root, bool atomic, oofrt_vie
             return why;
         }
         if (!atomic) {
-            root->views = next;
+            *oofrt_views_of(root) = next;
             return NULL;
         }
-        if (__atomic_compare_exchange_n(&root->views, &old, next, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+        if (__atomic_compare_exchange_n(oofrt_views_of(root), &old, next, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
             return NULL;
         }
     }
@@ -205,7 +205,7 @@ void oofrt_check_no_locks(const oofrt_site *site) {
 
 /* tries to take the lock of one smu root; false if another thread holds a conflicting lock */
 static bool oofrt_try_lock(oofrt_header *root, bool exclusive) {
-    int64_t old = __atomic_load_n(&root->views, __ATOMIC_RELAXED);
+    int64_t old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED);
     int32_t thread = oofrt_thread_views(old);
     int32_t next;
     if (exclusive) {
@@ -220,16 +220,18 @@ static bool oofrt_try_lock(oofrt_header *root, bool exclusive) {
         next = thread + 1;
     }
     int64_t new_views = oofrt_views(oofrt_lock_views(old), next);
-    return __atomic_compare_exchange_n(&root->views, &old, new_views, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+    int64_t *views = oofrt_views_of(root);
+    return __atomic_compare_exchange_n(views, &old, new_views, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
 }
 
 static void oofrt_release_lock(oofrt_header *root, bool exclusive) {
-    int64_t old = __atomic_load_n(&root->views, __ATOMIC_RELAXED);
+    int64_t old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED);
     for (;;) {
         int32_t thread = oofrt_thread_views(old);
         int32_t next = exclusive ? OOFRT_SMU : thread - 1;
         int64_t new_views = oofrt_views(oofrt_lock_views(old), next);
-        if (__atomic_compare_exchange_n(&root->views, &old, new_views, true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+        int64_t *views = oofrt_views_of(root);
+        if (__atomic_compare_exchange_n(views, &old, new_views, true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
             return;
         }
     }
@@ -408,7 +410,7 @@ static int oofrt_cmp_headers(const void *a, const void *b) {
 }
 
 static bool oofrt_is_smu_root(oofrt_header *h) {
-    return oofrt_thread_views(__atomic_load_n(&h->views, __ATOMIC_RELAXED)) >= OOFRT_SMU;
+    return oofrt_thread_views(__atomic_load_n(oofrt_views_of(h), __ATOMIC_RELAXED)) >= OOFRT_SMU;
 }
 
 void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
@@ -427,7 +429,7 @@ void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
         }
     }
     for (size_t i = 0; i < iso->nroots && !why; i++) {
-        if (__atomic_load_n(&iso->roots[i]->links, __ATOMIC_RELAXED) != internal[i]) {
+        if (__atomic_load_n(oofrt_links_of(iso->roots[i]), __ATOMIC_RELAXED) != internal[i]) {
             why = "the value is not isolated: a link from outside points into it";
         }
     }
@@ -446,7 +448,7 @@ void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, co
             oofrt_fail(site, "moving the owner here would make the object own itself");
         }
         /* element storage continues at the holder of the array's handle */
-        h = oofrt_is_storage(h) ? oofrt_untag_storage(h->parent) : h->parent;
+        h = oofrt_is_storage(h) ? oofrt_untag_storage(oofrt_owner_of(h)) : oofrt_owner_of(h);
     }
 }
 
@@ -469,7 +471,7 @@ void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_a
         memset(block, 0, header);
     }
     if (header_words >= OOFRT_PARENT_WORDS) {
-        ((oofrt_header *)block)->parent = storage_owner;
+        oofrt_set_owner((oofrt_header *)block, storage_owner);
     }
     buf->data = block + header;
     buf->cap = cap;

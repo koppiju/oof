@@ -20,14 +20,14 @@ impl Cx<'_> {
             Some(g) if self.typed.smu_statics.contains(&g) => PlaceC {
                 expr: format!("oof_g_{}.v", g.0),
                 ty: PlaceTy::Ty(self.global(g)),
-                root: format!("(&oof_g_{}.h)", g.0),
+                root: format!("(oof_g_{}.h.words)", g.0),
             },
             Some(g) => PlaceC { expr: format!("oof_g_{}", g.0), ty: PlaceTy::Ty(self.global(g)), root: "NULL".into() },
             None => {
                 let local = place.local;
                 let root = match root_override {
                     Some(r) => r.to_string(),
-                    None if f.headered.contains(&local) => format!("(&_{}_r.h)", local.0),
+                    None if f.headered.contains(&local) => format!("(_{}_r.h.words)", local.0),
                     None => "NULL".to_string(),
                 };
                 PlaceC { expr: local_expr(f, local), ty: PlaceTy::Ty(f.body.local(local).ty), root }

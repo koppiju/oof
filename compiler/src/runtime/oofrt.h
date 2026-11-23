@@ -22,30 +22,41 @@
 /* headers                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 
-/* The fields are one word each. A heap root may carry only the first `header_words` of them (0 to
- * OOFRT_HEADER_WORDS): operations are only generated for fields the header of every root they may reach has. Link
- * counting (through the root word of any link) needs the first field alone. Frames and globals have full headers. */
-typedef struct oofrt_header {
+/* A header is a sequence of words; `oofrt_header *` points to its first word. A heap root may carry only the first
+ * `header_words` fields (0 to OOFRT_HEADER_WORDS): operations are only generated for fields the header of every root
+ * they may reach has. Link counting (through the root word of any link) needs the first field alone. The fields are
+ * read and written as single words through the accessors below, never as parts of a larger object, so a short
+ * header is a complete object for every access made to it. */
+typedef uint64_t oofrt_header;
+
+enum {
     /* number of counted links into this root */
-    uint64_t links;
-    /* view state, two 32-bit halves (see OOFRT_LOCK_VIEWS / OOFRT_THREAD_VIEWS below) */
-    int64_t views;
+    OOFRT_LINKS,
+    /* view state, two 32-bit halves (see OOFRT_EXCLUSIVE and OOFRT_SMU below) */
+    OOFRT_VIEWS,
     /* ownership forest, in the representation chosen at compile time (`--ownership-repr`, book:
      * `hbc/ownership-forest.md`, "Representations"): the ownership parent (header of the owning root) or the
      * ownership root (header of the root of the object's ownership tree); NULL for ownership roots in both */
-    union {
-        struct oofrt_header *parent;
-        struct oofrt_header *root;
-    };
+    OOFRT_OWNER,
     /* availability bits of fields that may be moved out through links (1 = moved out) */
-    uint64_t moved;
-} oofrt_header;
+    OOFRT_MOVED,
+    /* number of words of a full header */
+    OOFRT_HEADER_WORDS
+};
+/* number of words of the shortest header with an ownership parent / root label */
+#define OOFRT_PARENT_WORDS (OOFRT_OWNER + 1)
 
-/* number of words of a full header, and of the shortest header with an ownership parent / root label */
-#define OOFRT_HEADER_WORDS 4
-#define OOFRT_PARENT_WORDS 3
-_Static_assert(sizeof(oofrt_header) == OOFRT_HEADER_WORDS * sizeof(uint64_t), "header fields are one word each");
-_Static_assert(offsetof(oofrt_header, parent) == (OOFRT_PARENT_WORDS - 1) * sizeof(uint64_t), "parent is field 3");
+static inline uint64_t *oofrt_links_of(oofrt_header *h) { return &h[OOFRT_LINKS]; }
+static inline int64_t *oofrt_views_of(oofrt_header *h) { return (int64_t *)&h[OOFRT_VIEWS]; }
+static inline uint64_t *oofrt_moved_of(oofrt_header *h) { return &h[OOFRT_MOVED]; }
+/* the ownership parent or root label (stored as an integer word) */
+static inline oofrt_header *oofrt_owner_of(const oofrt_header *h) { return (oofrt_header *)(uintptr_t)h[OOFRT_OWNER]; }
+static inline void oofrt_set_owner(oofrt_header *h, oofrt_header *owner) { h[OOFRT_OWNER] = (uintptr_t)owner; }
+
+/* a full header as an object of its own: the header of a local or global variable */
+typedef struct oofrt_frame_header {
+    oofrt_header words[OOFRT_HEADER_WORDS];
+} oofrt_frame_header;
 
 /* The view state of a root (`views`, book: `hbc/links-views.md` and `concurrency.md`) has two halves:
  *
@@ -62,6 +73,8 @@ _Static_assert(offsetof(oofrt_header, parent) == (OOFRT_PARENT_WORDS - 1) * size
 #define OOFRT_SMU ((int32_t)1 << 30)
 #define OOFRT_SMU_WRITER ((int32_t)1 << 29)
 #define OOFRT_SMU_COUNT (OOFRT_SMU_WRITER - 1)
+/* the view state of unlocked shared-mutable storage */
+#define OOFRT_SMU_UNLOCKED ((uint64_t)OOFRT_SMU << 32)
 
 static inline int32_t oofrt_lock_views(int64_t views) { return (int32_t)(uint32_t)(uint64_t)views; }
 static inline int32_t oofrt_thread_views(int64_t views) { return (int32_t)(uint32_t)((uint64_t)views >> 32); }
@@ -72,17 +85,17 @@ static inline int64_t oofrt_views(int32_t lock_views, int32_t thread_views) {
 /* the id of the running thread (1 for the main thread; every context runs on a thread with a fresh id) */
 uint32_t oofrt_thread_id(void);
 
-/* The `parent` / `root` field of the header of a local variable (a *frame root*). Frames are ownership roots: an owner
- * stored in a frame (reached through a link into it) gets no parent (and becomes a root), and the ancestor walk of `O`
- * stops at a frame. */
+/* The owner word (`OOFRT_OWNER`) of the header of a local variable (a *frame root*). Frames are ownership roots: an
+ * owner stored in a frame (reached through a link into it) gets no parent (and becomes a root), and the ancestor walk
+ * of `O` stops at a frame. */
 #define OOFRT_FRAME_ROOT ((oofrt_header *)1)
 
 /* initial header of a local variable that carries one */
-#define OOFRT_FRAME_HEADER ((oofrt_header){.parent = OOFRT_FRAME_ROOT})
+#define OOFRT_FRAME_HEADER ((oofrt_frame_header){{[OOFRT_OWNER] = 1}})
 /* initial header of a shared-mutable local variable: unlocked */
-#define OOFRT_SMU_FRAME_HEADER ((oofrt_header){.views = (int64_t)OOFRT_SMU << 32, .parent = OOFRT_FRAME_ROOT})
+#define OOFRT_SMU_FRAME_HEADER ((oofrt_frame_header){{[OOFRT_VIEWS] = OOFRT_SMU_UNLOCKED, [OOFRT_OWNER] = 1}})
 /* initial header of a shared-mutable global variable (globals are no ownership roots of any frame) */
-#define OOFRT_SMU_GLOBAL_HEADER {.views = (int64_t)OOFRT_SMU << 32}
+#define OOFRT_SMU_GLOBAL_HEADER {{[OOFRT_VIEWS] = OOFRT_SMU_UNLOCKED}}
 
 /* header of the heap root whose payload starts at `payload` and whose header has `header_words` (> 0) fields */
 static inline oofrt_header *oofrt_header_at(void *payload, unsigned header_words) {
@@ -162,8 +175,8 @@ static inline void oofrt_free(void *payload, unsigned header_words) {
 /* l: retain / release the contribution of a link */
 static inline void oofrt_retain(oofrt_link link) {
     if (link.root) {
-        link.root->links += 1;
-        if (link.root->links == 0) {
+        *oofrt_links_of(link.root) += 1;
+        if (*oofrt_links_of(link.root) == 0) {
             oofrt_panic("link count overflow", "<runtime>", 0, 0);
         }
     }
@@ -171,38 +184,38 @@ static inline void oofrt_retain(oofrt_link link) {
 
 static inline void oofrt_release(oofrt_link link) {
     if (link.root) {
-        link.root->links -= 1;
+        *oofrt_links_of(link.root) -= 1;
     }
 }
 
 /* l on a root that several threads may access */
 static inline void oofrt_retain_atomic(oofrt_link link) {
-    if (link.root && __atomic_add_fetch(&link.root->links, 1, __ATOMIC_RELAXED) == 0) {
+    if (link.root && __atomic_add_fetch(oofrt_links_of(link.root), 1, __ATOMIC_RELAXED) == 0) {
         oofrt_panic("link count overflow", "<runtime>", 0, 0);
     }
 }
 
 static inline void oofrt_release_atomic(oofrt_link link) {
     if (link.root) {
-        __atomic_sub_fetch(&link.root->links, 1, __ATOMIC_RELAXED);
+        __atomic_sub_fetch(oofrt_links_of(link.root), 1, __ATOMIC_RELAXED);
     }
 }
 
 /* L / R: no counted link may point into the root */
 static inline void oofrt_check_unlinked(oofrt_header *root, const oofrt_site *site) {
-    if (root && root->links != 0) {
+    if (root && *oofrt_links_of(root) != 0) {
         oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
     }
 }
 
 static inline void oofrt_check_unlinked_atomic(oofrt_header *root, const oofrt_site *site) {
-    if (root && __atomic_load_n(&root->links, __ATOMIC_RELAXED) != 0) {
+    if (root && __atomic_load_n(oofrt_links_of(root), __ATOMIC_RELAXED) != 0) {
         oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
     }
 }
 
 static inline int64_t oofrt_load_views(oofrt_header *root, bool atomic) {
-    return atomic ? __atomic_load_n(&root->views, __ATOMIC_RELAXED) : root->views;
+    return atomic ? __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED) : *oofrt_views_of(root);
 }
 
 /* a: held views of `lock` blocks */
@@ -229,7 +242,7 @@ static inline void oofrt_check_access(oofrt_header *root, bool write, bool atomi
 
 /* a shared-mutable heap object: its header starts unlocked */
 static inline void oofrt_init_smu(void *payload) {
-    oofrt_header_of(payload)->views = (int64_t)OOFRT_SMU << 32;
+    *oofrt_views_of(oofrt_header_of(payload)) = (int64_t)OOFRT_SMU_UNLOCKED;
 }
 
 /* K: acquires the reader-writer locks of the shared-mutable roots `roots[0..n]` (exclusively where `exclusive[i]`),
@@ -284,7 +297,7 @@ void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site);
 #define OOFRT_STORAGE_TAG ((uintptr_t)2)
 
 static inline bool oofrt_is_storage(oofrt_header *h) {
-    return ((uintptr_t)h->parent & OOFRT_STORAGE_TAG) != 0;
+    return ((uintptr_t)oofrt_owner_of(h) & OOFRT_STORAGE_TAG) != 0;
 }
 
 static inline oofrt_header *oofrt_tag_storage(oofrt_header *p) {
@@ -298,23 +311,23 @@ static inline oofrt_header *oofrt_untag_storage(oofrt_header *p) {
 /* The ownership parent an owner stored in the root `container` gets: none for frames and globals (NULL or a frame
  * header), the holder for element storage, the container itself otherwise. */
 static inline oofrt_header *oofrt_owning_root(oofrt_header *container) {
-    if (!container || container->parent == OOFRT_FRAME_ROOT) {
+    if (!container || oofrt_owner_of(container) == OOFRT_FRAME_ROOT) {
         return NULL;
     }
-    return oofrt_is_storage(container) ? oofrt_untag_storage(container->parent) : container;
+    return oofrt_is_storage(container) ? oofrt_untag_storage(oofrt_owner_of(container)) : container;
 }
 
 /* o: ownership parent; `parent` is the header of the root containing the owner (NULL for globals and frames
  * without a header; frame headers are mapped to NULL as well, element storage to its holder) */
 static inline void oofrt_set_parent(oofrt_header *child, oofrt_header *parent) {
     if (child) {
-        child->parent = oofrt_owning_root(parent);
+        oofrt_set_owner(child, oofrt_owning_root(parent));
     }
 }
 
 /* o for the element storage `storage` of an array whose handle has been stored into the root `container` */
 static inline void oofrt_set_storage_parent(oofrt_header *storage, oofrt_header *container) {
-    storage->parent = oofrt_tag_storage(oofrt_owning_root(container));
+    oofrt_set_owner(storage, oofrt_tag_storage(oofrt_owning_root(container)));
 }
 
 /* O: `owned` must not be `destination` or one of its ownership ancestors */
@@ -326,21 +339,21 @@ void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, co
 
 /* the root of the ownership tree containing the heap object `h` */
 static inline oofrt_header *oofrt_root_of(oofrt_header *h) {
-    return h->root ? h->root : h;
+    return oofrt_owner_of(h) ? oofrt_owner_of(h) : h;
 }
 
 /* The root of the tree an owner stored in the root `container` belongs to: none for frames and globals, the
  * holder's root for element storage. */
 static inline oofrt_header *oofrt_container_root(oofrt_header *container) {
-    if (!container || container->root == OOFRT_FRAME_ROOT) {
+    if (!container || oofrt_owner_of(container) == OOFRT_FRAME_ROOT) {
         return NULL;
     }
-    return oofrt_is_storage(container) ? oofrt_untag_storage(container->root) : oofrt_root_of(container);
+    return oofrt_is_storage(container) ? oofrt_untag_storage(oofrt_owner_of(container)) : oofrt_root_of(container);
 }
 
 /* o for the element storage `storage` of an array whose handle has been stored into the root `container` */
 static inline void oofrt_set_storage_root(oofrt_header *storage, oofrt_header *container) {
-    storage->root = oofrt_tag_storage(oofrt_container_root(container));
+    oofrt_set_owner(storage, oofrt_tag_storage(oofrt_container_root(container)));
 }
 
 /* o: `child` has been stored into the root `container` (NULL or a frame: `child` becomes an ownership root). Updates
@@ -352,7 +365,7 @@ static inline oofrt_header *oofrt_set_root(oofrt_header *child, oofrt_header *co
     if (oofrt_root_of(child) == target) {
         return NULL;
     }
-    child->root = root;
+    oofrt_set_owner(child, root);
     return target;
 }
 
@@ -379,19 +392,19 @@ static inline void oofrt_mark_moved(oofrt_header *root, unsigned bit, const oofr
     if (!root) {
         oofrt_fail(site, "internal error: a field is moved out of an object without availability metadata");
     }
-    root->moved |= (uint64_t)1 << bit;
+    *oofrt_moved_of(root) |= (uint64_t)1 << bit;
 }
 
 /* i: the field has been assigned (NULL: a root without header, none of whose fields can have been moved out) */
 static inline void oofrt_mark_available(oofrt_header *root, unsigned bit) {
     if (root) {
-        root->moved &= ~((uint64_t)1 << bit);
+        *oofrt_moved_of(root) &= ~((uint64_t)1 << bit);
     }
 }
 
 /* I (NULL: a root without header, see oofrt_mark_moved) */
 static inline void oofrt_check_available(oofrt_header *root, unsigned bit, const oofrt_site *site) {
-    if (root && (root->moved & ((uint64_t)1 << bit))) {
+    if (root && (*oofrt_moved_of(root) & ((uint64_t)1 << bit))) {
         oofrt_fail(site, "the field has been moved out");
     }
 }

@@ -1,7 +1,7 @@
 //! C code of MIR bodies: one C function per body, one label per basic block.
 //!
 //! Locals become C locals `_N`; locals with a header (see [`Cx::find_headered`]) are stored as
-//! `struct { oofrt_header h; T v; } _N_r` and accessed as `_N_r.v`. Every place is translated into a C lvalue
+//! `struct { oofrt_frame_header h; T v; } _N_r` and accessed as `_N_r.v`. Every place is translated into a C lvalue
 //! together with the header expression of the storage root it lies in ([`PlaceC`]), which runtime operations and
 //! links need.
 //!
@@ -90,7 +90,7 @@ impl Cx<'_> {
             let comment = decl.name.as_ref().map(|n| format!(" /* {n} */")).unwrap_or_default();
             if f.headered.contains(&Local(i as u32)) {
                 let init = frame_header(decl);
-                let _ = writeln!(out, "    struct {{ oofrt_header h; {cty} v; }} _{i}_r = {{{init}}};{comment}");
+                let _ = writeln!(out, "    struct {{ oofrt_frame_header h; {cty} v; }} _{i}_r = {{{init}}};{comment}");
             } else {
                 let _ = writeln!(out, "    {cty} _{i};{comment}");
             }

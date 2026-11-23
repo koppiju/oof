@@ -106,7 +106,7 @@ impl<'a> Cx<'a> {
             }
             (_, OwnerWalk::Relabel) => {
                 let relabel = relabel_below(self, h);
-                format!("{obj}->root = {h}; OOFRT_OWNERSHIP_STEP(); {relabel}")
+                format!("oofrt_set_owner({obj}, {h}); OOFRT_OWNERSHIP_STEP(); {relabel}")
             }
         }
     }
@@ -125,7 +125,7 @@ impl<'a> Cx<'a> {
             (OwnershipRepr::Label, OwnerWalk::NoAncestor) => format!(
                 "oofrt_set_storage_root({storage}, NULL); oofrt_check_not_root({storage}, {h}, {site});"
             ),
-            (_, OwnerWalk::Relabel) => format!("{storage}->root = oofrt_tag_storage({h});"),
+            (_, OwnerWalk::Relabel) => format!("oofrt_set_owner({storage}, oofrt_tag_storage({h}));"),
         }
     }
 
