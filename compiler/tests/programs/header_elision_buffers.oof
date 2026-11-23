@@ -1,0 +1,50 @@
+//@ run
+// Header elision for the element storage of growable arrays: `[i64]`, `[[i64]]` and `[*Item]` storage needs
+// no header (no relocation check remains on them); slices and links into the storage carry no root.
+use std.io
+
+class Item(i64 id, [i64] values)
+
+i64 total([]i64 s) {
+    mut i64 n = 0
+    for i in 0..s.len { n += s[i] }
+    n
+}
+
+u0 fill(&mut [i64] b, i64 n) {
+    for i in 0..n { b.push(i) }
+}
+
+u8 main() {
+    mut b := new [i64]
+    fill(&mut b, 1000)
+    io::println("len % total %", b.len, total(b[..]))
+    io::println("part %", total(b[10..20]))
+    mut i64 popped = 0
+    while some(x) = b.pop() {
+        popped += x
+        if b.len == 500 { break }
+    }
+    io::println("popped % left %", popped, b.len)
+
+    mut rows := new [[i64]]
+    for r in 0..5 {
+        mut row := new [i64]
+        fill(&mut row, r as i64 + 1)
+        rows.push(row)
+    }
+    mut i64 cells = 0
+    for r in 0..rows.len { cells += total(rows[r][..]) }
+    io::println("rows % cells %", rows.len, cells)
+
+    mut items := new [*Item]
+    for i in 0..4 {
+        mut it := new Item(i as i64, new [i64])
+        fill(&mut it.values, 3)
+        items.push(it)
+    }
+    first := &*items[0]
+    io::println("items % first % %", items.len, first.id, total(first.values[..]))
+    if some(last) = items.pop() { io::println("last %", last.id) }
+    0
+}

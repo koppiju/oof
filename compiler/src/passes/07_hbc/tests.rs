@@ -7,6 +7,7 @@ mod concurrency;
 mod emptiness;
 mod full_mode;
 mod function_summaries;
+mod headers;
 mod lifetime;
 mod ownership;
 mod ranges;
@@ -20,7 +21,9 @@ use super::types::TypeRel;
 use crate::datastructures::instrumentation::{HbcMode, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::RtKind;
 use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{self, MirOutput, TyCx};
+use crate::passes::monomorphization;
 use crate::passes::resolver::{Program, load_source};
 use crate::passes::type_checker::check_program;
 use crate::utils::diag::Diags;
@@ -28,6 +31,7 @@ use crate::utils::diag::Diags;
 /// The results of [`run`].
 struct Out {
     program: Program,
+    typed: Typed,
     mir: MirOutput,
     hbc: super::HbcOutput,
 }
@@ -39,17 +43,31 @@ fn run(src: &str) -> Out {
 
 /// Compiles `src` and runs hybrid borrow checking in the given mode.
 fn run_in_mode(src: &str, mode: HbcMode) -> Out {
+    run_pipeline(src, mode, false)
+}
+
+/// Like [`run`], on the monomorphized program (as the driver does): generic items are replaced by their instances.
+fn run_monomorphized(src: &str) -> Out {
+    run_pipeline(src, HbcMode::Optimized, true)
+}
+
+fn run_pipeline(src: &str, mode: HbcMode, monomorphize: bool) -> Out {
     let mut diags = Diags::default();
     let mut program = load_source(src, &mut diags);
     let mut typed = check_program(&program, &mut diags);
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "front end errors: {errors:#?}");
+    if monomorphize {
+        let (instances, mono_errors) = monomorphization::run(&mut program, typed);
+        assert!(mono_errors.is_empty(), "monomorphization errors: {mono_errors:#?}");
+        typed = instances;
+    }
     let lift_errors = mir_build::lift(&mut program, &mut typed);
     assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
     let mut mir = mir_build::build(&program, &typed);
     assert!(mir.diags.is_empty(), "MIR errors: {:#?}", mir.diags);
     let hbc = super::run(&program, &typed, &mut mir, mode);
-    Out { program, mir, hbc }
+    Out { program, typed, mir, hbc }
 }
 
 impl Out {

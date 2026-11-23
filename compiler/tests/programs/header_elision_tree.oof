@@ -1,0 +1,48 @@
+//@ run
+// Header elision: no runtime operation remains on `Tree`, `Pair[i64]` and `Pair[*Tree]` objects, so they are
+// allocated without metadata header (in the optimized build; the full build keeps every header). Links into such
+// objects carry no root.
+use std.io
+
+class Tree(i64 v, ?*Tree left, ?*Tree right)
+
+class Pair[T](T first, T second)
+
+*Tree build(i64 depth, i64 v) {
+    if depth <= 0 {
+        return new Tree(v, none, none)
+    }
+    new Tree(v, some(build(depth - 1, 2 * v)), some(build(depth - 1, 2 * v + 1)))
+}
+
+i64 sum(&Tree t) {
+    mut i64 n = t.v
+    if some(l) = &t.left { n += sum(l) }
+    if some(r) = &t.right { n += sum(r) }
+    n
+}
+
+u0 bump(&mut Tree t) {
+    t.v += 1
+    if some(l) = &mut t.left { bump(l) }
+}
+
+u8 main() {
+    mut t := build(4, 1)
+    io::println("sum %", sum(&*t))
+    bump(&mut *t)
+    io::println("bumped %", sum(&*t))
+    // replacing a subtree destroys the old one
+    t.left = some(build(1, 100))
+    io::println("replaced %", sum(&*t))
+    // moving a subtree out
+    moved := t.right
+    t.right = none
+    if some(m) = &moved { io::println("moved out %", sum(m)) }
+    io::println("rest %", sum(&*t))
+    p := new Pair[i64](3, 4)
+    io::println("pair %", p.first + p.second)
+    q := new Pair[*Tree](build(1, 1), build(2, 1))
+    io::println("pair of trees % %", sum(&*q.first), sum(&*q.second))
+    0
+}

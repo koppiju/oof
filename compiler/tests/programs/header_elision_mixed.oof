@@ -1,0 +1,48 @@
+//@ run
+// Header elision is decided per root type: `Node` objects keep their header (a link into a node is stored in the
+// heap while other nodes are destroyed, so lifetime checks on nodes remain), while the `Payload` objects they own
+// and the storage of the array holding the nodes need none.
+use std.io
+
+struct Payload(i64 weight)
+
+class Node(i64 id, ?&Node peer, *Payload payload)
+
+class Net([*Node] nodes)
+
+u0 connect(&mut Net net) {
+    n := net.nodes.len
+    for i in 1..n {
+        net.nodes[i].peer = some(&*net.nodes[i - 1])
+    }
+}
+
+i64 weight(&Net net) {
+    mut i64 w = 0
+    for i in 0..net.nodes.len {
+        node := &*net.nodes[i]
+        w += node.payload.weight
+        if some(p) = node.peer { w += p.id }
+    }
+    w
+}
+
+u0 disconnect(&mut Net net) {
+    for i in 0..net.nodes.len {
+        net.nodes[i].peer = none
+    }
+}
+
+u8 main() {
+    mut net := new Net(new [*Node])
+    for i in 0..6 {
+        net.nodes.push(new Node(i as i64, none, new Payload(10 * i as i64)))
+    }
+    connect(&mut *net)
+    io::println("weight %", weight(&*net))
+    disconnect(&mut *net)
+    while some(n) = net.nodes.pop() {
+        io::println("drop % %", n.id, n.payload.weight)
+    }
+    0
+}

@@ -1,0 +1,24 @@
+//@ panic: runtime check L
+// The lifetime check of a type that keeps its header still fires when headerless roots are destroyed in the same
+// group: `Payload` objects and the array storage have no header, the `Node` that `peer` links to does.
+struct Payload(i64 weight)
+
+class Node(i64 id, ?&Node peer, *Payload payload)
+
+class Net([*Node] nodes)
+
+u0 shrink(&mut Net net, usize keep) {
+    while net.nodes.len > keep {
+        discard net.nodes.pop()
+    }
+}
+
+u8 main() {
+    mut net := new Net(new [*Node])
+    for i in 0..4 {
+        net.nodes.push(new Node(i as i64, none, new Payload(i as i64)))
+    }
+    net.nodes[0].peer = some(&*net.nodes[3])
+    shrink(&mut *net, net.nodes.len - 2)
+    0
+}
