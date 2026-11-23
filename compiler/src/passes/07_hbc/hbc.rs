@@ -6,7 +6,8 @@
 //! **Output:** [`HbcOutput`]: the classified instrumentation table ([`InstrTable`]) and the diagnostics of refuted
 //! checks; in optimized mode the bodies are changed in place: every proven operation is erased, the decisions
 //! that change the code generator's output are recorded (`Body::uncounted_roots`, `Body::uncounted_links`), and
-//! integer arithmetic proven not to overflow becomes unchecked (`Rvalue::UncheckedBinary`).
+//! integer arithmetic proven not to overflow becomes unchecked (`Rvalue::UncheckedBinary`). The output also names
+//! the heap root types that need no metadata header ([`HbcOutput::headerless`]).
 //!
 //! Every runtime operation is classified as
 //!
@@ -29,6 +30,7 @@
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
+//! | [`headers`] | heap root types whose header no remaining operation uses (not in the table) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`, `a`, `i`) is erased (Observation 2 of the design notes: bookkeeping only
@@ -36,7 +38,8 @@
 //! still read the metadata of a local; its type-level filter uses the result of the uncounted-holder analysis,
 //! which does not depend on `L`/`R` verdicts), then link counts (`l`) are erased where no remaining
 //! lifetime or relocation check can observe them. Finally the arithmetic proven not to overflow loses its overflow
-//! check, and loops whose index arithmetic grows with the loop counter are versioned.
+//! check, and loops whose index arithmetic grows with the loop counter are versioned. Header elision looks at the
+//! final bodies.
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
 //! runtime failures do not depend on the precision of the analysis.
@@ -53,6 +56,7 @@ pub(crate) mod dataflow;
 pub(crate) mod emptiness;
 pub(crate) mod erase;
 pub(crate) mod feasibility;
+pub(crate) mod headers;
 pub(crate) mod lifetime;
 pub(crate) mod ownership;
 pub(crate) mod ranges;
@@ -65,6 +69,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::instrumentation::{Classified, HbcMode, InstrTable, Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind, RtOpKind, StatementKind};
+use crate::datastructures::layout::HeaderlessRoots;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{MirOutput, TyCx, pretty};
@@ -73,7 +78,7 @@ use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 
 use self::lifetime::{LinkFlow, LocalLinks, MustLinks, Retains};
-use self::types::TypeRel;
+use self::types::{TySet, TypeRel};
 
 /// Result of hybrid borrow checking.
 #[derive(Debug, Default)]
@@ -81,17 +86,21 @@ pub struct HbcOutput {
     pub table: InstrTable,
     /// refuted checks (compile errors)
     pub diags: Vec<Diag>,
+    /// heap root types allocated without a metadata header (none in full mode)
+    pub headerless: HeaderlessRoots,
 }
 
 /// Classifies every runtime operation of `mir` and, in optimized mode, erases the proven ones from the bodies.
 pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, mode: HbcMode) -> HbcOutput {
     let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
     let mut diags = Vec::new();
+    let mut headerless = HeaderlessRoots::default();
     if mode == HbcMode::Optimized {
         let tcx = TyCx { program, typed };
         let rel = TypeRel::new(&tcx);
         let mut hbc = Hbc { program, rel: &rel, verdicts: &mut verdicts, diags: &mut diags };
-        hbc.optimize(mir);
+        let counted = hbc.optimize(mir);
+        headerless = headers::headerless_roots(&rel, &mir.bodies, &counted);
     }
     let entries = mir
         .instrs
@@ -101,7 +110,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, mode: HbcMode)
             verdict: verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new())),
         })
         .collect();
-    HbcOutput { table: InstrTable { mode, entries }, diags }
+    HbcOutput { table: InstrTable { mode, entries }, diags, headerless }
 }
 
 /// The state of the optimized mode.
@@ -153,7 +162,8 @@ impl Hbc<'_, '_> {
     }
 
     /// Classifies all operations and erases the proven ones, phase by phase (see the module documentation).
-    fn optimize(&mut self, mir: &mut MirOutput) {
+    /// Returns the counted heap root types (`lifetime`, "Links into heap objects").
+    fn optimize(&mut self, mir: &mut MirOutput) -> TySet {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = summaries::compute(rel, &mir.bodies);
@@ -245,6 +255,7 @@ impl Hbc<'_, '_> {
 
         // 6. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
         versioning::version_loops(rel, &mut mir.bodies);
+        counted
     }
 }
 
