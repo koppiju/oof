@@ -70,6 +70,41 @@ The metadata is stored in a header in front of the storage root:
 A header contains only the fields that some check may inspect. If no check can inspect any of them, the storage root
 has no header.
 
+### Header elision
+
+The current compiler decides this per storage root as a whole (a header has all fields or does not exist):
+
+- A **local variable** has a header only if a counted link may point into it or a remaining runtime operation
+  inspects it ([Lifetime](lifetime.md), "When no counting is needed").
+- A **heap object** or the **element storage of a growable array** has no header if its *type* needs none. The header
+  of a heap root is found from its address, so all roots of one type are treated alike. A type needs its header if,
+  anywhere in the program, a remaining operation may use the header of a root of that type:
+  - a view registration, access check, availability update or check, or lock acquisition on a place in such a root;
+  - a lifetime or relocation check that inspects such a root, if a counted link may point into roots of the type
+    (otherwise the count is known to be zero);
+  - an ownership check or parent update on an object that can be in the same ownership tree as such a root (the
+    ownership forest is walked across objects, so the types that can own one another keep or lose their header
+    together).
+
+  Link counting alone does not keep a header: a count that no check reads is not maintained.
+
+Links into a root without header carry no root reference; runtime operations on such a link do nothing.
+
+Shared-mutable objects always keep their header (it holds the lock). In a program that starts a context every heap
+root keeps its header, and so does every root under `--hbc=full`.
+
+```oof
+class Tree(?*Tree left, ?*Tree right)
+
+*Tree build(u32 depth) {
+    if depth == 0 { return new Tree(none, none) }
+    new Tree(some(build(depth - 1)), some(build(depth - 1)))
+}
+```
+
+No link is ever stored into a `Tree` and every node is fresh when it is installed, so all checks on trees are proven,
+their bookkeeping is removed, and a `Tree` object occupies exactly its two pointers.
+
 ## Elimination
 
 The compiler removes runtime operations in three independent steps:
