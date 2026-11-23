@@ -31,11 +31,14 @@ _Noreturn void oofrt_fail(const oofrt_site *site, const char *msg) {
     abort();
 }
 
-/* malloc-compatible alignment is all the allocation functions provide */
-static void oofrt_check_align(size_t align) {
-    if (align > 16) {
+/* The size of a header of `words` fields in front of a payload aligned to `align`. malloc-compatible alignment is
+ * all the allocation functions provide, so a header of an odd number of words cannot precede a 16-byte aligned
+ * payload (no type the compiler generates needs that). */
+static size_t oofrt_header_size(unsigned words, size_t align) {
+    if (align > 16 || (align > 8 && words % 2 != 0)) {
         oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
     }
+    return words * sizeof(uint64_t);
 }
 
 static void *oofrt_check_oom(void *p) {
@@ -45,26 +48,18 @@ static void *oofrt_check_oom(void *p) {
     return p;
 }
 
-void *oofrt_alloc(size_t size, size_t align) {
-    /* the header is a multiple of 16 bytes, so the payload keeps the allocation's alignment */
-    _Static_assert(sizeof(oofrt_header) % 16 == 0, "header size must keep 16 byte alignment");
-    oofrt_check_align(align);
-    return oofrt_payload_of(oofrt_check_oom(calloc(1, sizeof(oofrt_header) + (size ? size : 1))));
+void *oofrt_alloc(size_t size, size_t align, unsigned header_words) {
+    size_t header = oofrt_header_size(header_words, align);
+    size_t total = header + (size ? size : 1);
+    /* a header starts zeroed; without one nothing needs to be */
+    char *block = oofrt_check_oom(header ? calloc(1, total) : malloc(total));
+    return block + header;
 }
 
-void oofrt_free(void *payload) {
+void oofrt_free(void *payload, unsigned header_words) {
     if (payload) {
-        free(oofrt_header_of(payload));
+        free((char *)payload - header_words * sizeof(uint64_t));
     }
-}
-
-void *oofrt_alloc_bare(size_t size, size_t align) {
-    oofrt_check_align(align);
-    return oofrt_check_oom(malloc(size ? size : 1));
-}
-
-void oofrt_free_bare(void *payload) {
-    free(payload);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -483,55 +478,33 @@ void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, co
     }
 }
 
-/* The capacity after growing a full array. */
-static uint64_t oofrt_grown_cap(const oofrt_buffer *buf) {
-    return buf->cap ? buf->cap * 2 : 4;
-}
-
-/* Moves the storage block `block` (NULL: none yet) to one with room for `prefix` bytes (the header, if any) and
- * `cap` elements. realloc grows in place or remaps large blocks instead of copying. Elements beyond the length
- * stay uninitialized: after a push they are written before being read. */
-static void *oofrt_storage_grow(void *block, size_t prefix, uint64_t cap, size_t elem_size, size_t elem_align) {
-    oofrt_check_align(elem_align);
-    return oofrt_check_oom(realloc(block, prefix + cap * elem_size));
-}
-
-void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, oofrt_header *storage_owner,
-                              const oofrt_site *site) {
+void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
+                              oofrt_header *storage_owner, const oofrt_site *site) {
     if (buf->len < buf->cap) {
         return;
     }
-    oofrt_header *old = buf->data ? oofrt_header_of(buf->data) : NULL;
+    size_t header = oofrt_header_size(header_words, elem_align);
+    char *old = buf->data ? (char *)buf->data - header : NULL;
     if (old && site) { /* no site: the relocation check was proven statically */
-        oofrt_check_unlinked_atomic(old, site);
+        oofrt_check_unlinked_atomic((oofrt_header *)old, site);
     }
-    /* no link reaches the storage, so it may move; the header moves with it */
-    uint64_t cap = oofrt_grown_cap(buf);
-    oofrt_header *h = oofrt_storage_grow(old, sizeof(oofrt_header), cap, elem_size, elem_align);
+    /* no link reaches the storage, so it may move, with its header: realloc grows in place or remaps large blocks
+       instead of copying. Elements beyond the length stay uninitialized: after a push they are written before being
+       read. */
+    uint64_t cap = buf->cap ? buf->cap * 2 : 4;
+    char *block = oofrt_check_oom(realloc(old, header + cap * elem_size));
     if (!old) {
-        *h = (oofrt_header){0};
+        memset(block, 0, header);
     }
-    h->parent = storage_owner;
-    buf->data = oofrt_payload_of(h);
+    if (header_words >= OOFRT_PARENT_WORDS) {
+        ((oofrt_header *)block)->parent = storage_owner;
+    }
+    buf->data = block + header;
     buf->cap = cap;
 }
 
-void oofrt_buffer_free(oofrt_buffer *buf) {
-    oofrt_free(buf->data);
-    *buf = (oofrt_buffer){0};
-}
-
-void oofrt_buffer_reserve_one_bare(oofrt_buffer *buf, size_t elem_size, size_t elem_align) {
-    if (buf->len < buf->cap) {
-        return;
-    }
-    uint64_t cap = oofrt_grown_cap(buf);
-    buf->data = oofrt_storage_grow(buf->data, 0, cap, elem_size, elem_align);
-    buf->cap = cap;
-}
-
-void oofrt_buffer_free_bare(oofrt_buffer *buf) {
-    oofrt_free_bare(buf->data);
+void oofrt_buffer_free(oofrt_buffer *buf, unsigned header_words) {
+    oofrt_free(buf->data, header_words);
     *buf = (oofrt_buffer){0};
 }
 

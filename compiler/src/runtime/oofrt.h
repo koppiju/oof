@@ -1,10 +1,11 @@
 /* oofrt — runtime support for programs compiled by oofc.
  *
  * A heap allocation made by `new` starts with a header that holds the metadata used by
- * hybrid borrow checking. The layout is the same for all headers so that a link can name the
- * header of its root without knowing the allocation site. The compiler decides per root type
- * whether any remaining runtime operation uses the header; roots of the other types are
- * allocated without one (the `_bare` functions), and their header pointer is NULL everywhere.
+ * hybrid borrow checking. The fields have the same offsets in all headers so that a link can
+ * name the header of its root without knowing the root's type. The compiler decides per root
+ * type which fields the remaining runtime operations use; a root is allocated with the leading
+ * fields up to the last one used (`header_words` below), or without header: its header pointer
+ * is then NULL everywhere.
  *
  * Runtime checks call oofrt_fail with the stable instrumentation id of the check (e.g. "L0003"
  * in function "list::remove"), which also appears in the instrumentation report.
@@ -20,6 +21,9 @@
 /* headers                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 
+/* The fields are one word each. A heap root may carry only the first `header_words` of them (0 to
+ * OOFRT_HEADER_WORDS): operations are only generated for fields the header of every root they may reach has. Link
+ * counting (through the root word of any link) needs the first field alone. Frames and globals have full headers. */
 typedef struct oofrt_header {
     /* number of counted links into this root */
     uint64_t links;
@@ -35,6 +39,12 @@ typedef struct oofrt_header {
     /* availability bits of fields that may be moved out through links (1 = moved out) */
     uint64_t moved;
 } oofrt_header;
+
+/* number of words of a full header, and of the shortest header with an ownership parent / root label */
+#define OOFRT_HEADER_WORDS 4
+#define OOFRT_PARENT_WORDS 3
+_Static_assert(sizeof(oofrt_header) == OOFRT_HEADER_WORDS * sizeof(uint64_t), "header fields are one word each");
+_Static_assert(offsetof(oofrt_header, parent) == (OOFRT_PARENT_WORDS - 1) * sizeof(uint64_t), "parent is field 3");
 
 /* The view state of a root (`views`, book: `hbc/links-views.md` and `concurrency.md`) has two halves:
  *
@@ -73,13 +83,14 @@ uint32_t oofrt_thread_id(void);
 /* initial header of a shared-mutable global variable (globals are no ownership roots of any frame) */
 #define OOFRT_SMU_GLOBAL_HEADER {.views = (int64_t)OOFRT_SMU << 32}
 
-/* header of the root whose payload starts at `payload` */
-static inline oofrt_header *oofrt_header_of(void *payload) {
-    return (oofrt_header *)((char *)payload - sizeof(oofrt_header));
+/* header of the heap root whose payload starts at `payload` and whose header has `header_words` (> 0) fields */
+static inline oofrt_header *oofrt_header_at(void *payload, unsigned header_words) {
+    return (oofrt_header *)((char *)payload - header_words * sizeof(uint64_t));
 }
 
-static inline void *oofrt_payload_of(oofrt_header *header) {
-    return (char *)header + sizeof(oofrt_header);
+/* header of a heap root with a full header */
+static inline oofrt_header *oofrt_header_of(void *payload) {
+    return oofrt_header_at(payload, OOFRT_HEADER_WORDS);
 }
 
 /* A link: the address of the target and the header of the root containing it.
@@ -113,13 +124,10 @@ _Noreturn void oofrt_fail(const oofrt_site *site, const char *msg);
 /* allocation                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 
-/* allocates a root with a zeroed header; returns the payload address */
-void *oofrt_alloc(size_t size, size_t align);
-/* frees a root allocated with oofrt_alloc (no checks; checks are separate operations) */
-void oofrt_free(void *payload);
-/* allocates / frees a root without header (its payload is not zeroed) */
-void *oofrt_alloc_bare(size_t size, size_t align);
-void oofrt_free_bare(void *payload);
+/* allocates a root with a zeroed header of `header_words` fields (0: none); returns the payload address */
+void *oofrt_alloc(size_t size, size_t align, unsigned header_words);
+/* frees a root allocated with oofrt_alloc and the same `header_words` (no checks: they are separate operations) */
+void oofrt_free(void *payload, unsigned header_words);
 
 /* --------------------------------------------------------------------------------------------- */
 /* hybrid borrow checking                                                                        */
@@ -388,18 +396,19 @@ static inline void oofrt_check_empty(uint64_t len, const oofrt_site *site) {
 /* growable arrays                                                                               */
 /* --------------------------------------------------------------------------------------------- */
 
-/* The handle of a `*[T]`. The element storage is a root of its own (with a header, unless its type needs none). */
+/* The handle of a `*[T]`. The element storage is a root of its own (with the header its type needs). */
 typedef struct oofrt_buffer {
     void *data; /* payload of the element root, NULL if capacity == 0 */
     uint64_t len;
     uint64_t cap;
 } oofrt_buffer;
 
-/* ensures capacity for one more element; checks that no link points into the old storage
- * if it has to be relocated. `storage_owner` is the (tagged) parent or root label a new storage gets, see
- * oofrt_storage_parent_of / oofrt_storage_root_of. */
-void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, oofrt_header *storage_owner,
-                              const oofrt_site *site);
+/* ensures capacity for one more element of an array whose storage has a header of `header_words` fields (0: none);
+ * checks that no link points into the old storage if it has to be relocated (`site` not NULL; needs a header).
+ * `storage_owner` is the (tagged) parent or root label the storage gets, see oofrt_storage_parent_of /
+ * oofrt_storage_root_of; it is ignored for headers without that field. */
+void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
+                              oofrt_header *storage_owner, const oofrt_site *site);
 
 /* `storage_owner` of a buffer whose handle lies in the root `holder` (parent / label representation) */
 static inline oofrt_header *oofrt_storage_parent_of(oofrt_header *holder) {
@@ -409,11 +418,7 @@ static inline oofrt_header *oofrt_storage_parent_of(oofrt_header *holder) {
 static inline oofrt_header *oofrt_storage_root_of(oofrt_header *holder) {
     return oofrt_tag_storage(oofrt_container_root(holder));
 }
-void oofrt_buffer_free(oofrt_buffer *buf);
-
-/* the same for arrays whose element storage has no header (nothing can be checked or recorded) */
-void oofrt_buffer_reserve_one_bare(oofrt_buffer *buf, size_t elem_size, size_t elem_align);
-void oofrt_buffer_free_bare(oofrt_buffer *buf);
+void oofrt_buffer_free(oofrt_buffer *buf, unsigned header_words);
 
 /* --------------------------------------------------------------------------------------------- */
 /* output                                                                                        */

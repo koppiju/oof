@@ -3,8 +3,8 @@
 //!
 //! **Input:** the program, its types and the MIR bodies after hybrid borrow checking (pass 7): the runtime
 //! operations that remain, the decisions recorded in the bodies (`Body::uncounted_roots`: locals that need
-//! no header; `Body::uncounted_links`: link holders whose links are not counted), and the heap root types that
-//! need no header ([`HeaderlessRoots`]).
+//! no header; `Body::uncounted_links`: link holders whose links are not counted), and the header layouts of the heap
+//! root types ([`RootHeaders`]).
 //!
 //! **Output:** the C source ([`emit_c`]); [`build_executable`] compiles it with the system C compiler.
 //!
@@ -21,7 +21,7 @@
 //! | error set | `uint32_t`: the number of the error id (`ErrorIds::code`, 1-based) |
 //! | result of a fallible call (`Fallible`) | `struct oof_F_<value ty> { uint32_t err; T val; }` (`err` 0 = success) |
 //! | `[T; N]` | `struct oof_T_<ty> { T a[N]; }` (assignable) |
-//! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (header in front, unless `T` needs none) |
+//! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (in front: the header `T` needs) |
 //! | `&T` | `oofrt_link { ptr, root }` |
 //! | `[]T` | `struct oof_slice_<elem> { T* ptr; oofrt_header* root; uint64_t len; }` |
 //! | `[T]` | `oofrt_buffer` |
@@ -69,7 +69,7 @@ use std::fmt::Write as _;
 
 use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{self, InstrId};
-use crate::datastructures::layout::HeaderlessRoots;
+use crate::datastructures::layout::RootHeaders;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
@@ -79,16 +79,16 @@ use crate::passes::resolver::Program;
 pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with};
 pub(crate) use self::symbols::c_str;
 
-/// Generates one C11 translation unit for the program, with the ownership forest represented as `repr` and no
-/// headers on the heap roots of the types in `headerless`.
+/// Generates one C11 translation unit for the program, with the ownership forest represented as `repr` and the
+/// heap roots laid out as `headers` says.
 pub fn emit_c(
     program: &Program,
     typed: &Typed,
     bodies: &HashMap<DefId, mir::Body>,
     repr: OwnershipRepr,
-    headerless: &HeaderlessRoots,
+    headers: &RootHeaders,
 ) -> String {
-    let mut cx = Cx::new(program, typed, bodies, repr, headerless);
+    let mut cx = Cx::new(program, typed, bodies, repr, headers);
     cx.run()
 }
 
@@ -103,8 +103,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) bodies: &'a HashMap<DefId, mir::Body>,
     /// runtime representation of the ownership forest (`ownership.rs`)
     pub(crate) ownership_repr: OwnershipRepr,
-    /// heap root types whose roots have no header (`headers.rs`)
-    pub(crate) headerless: &'a HeaderlessRoots,
+    /// header layouts of the heap root types (`headers.rs`)
+    pub(crate) headers: &'a RootHeaders,
 
     /// forward declarations of struct tags
     fwd: String,
@@ -162,14 +162,14 @@ impl<'a> Cx<'a> {
         typed: &'a Typed,
         bodies: &'a HashMap<DefId, mir::Body>,
         ownership_repr: OwnershipRepr,
-        headerless: &'a HeaderlessRoots,
+        headers: &'a RootHeaders,
     ) -> Cx<'a> {
         Cx {
             program,
             typed,
             bodies,
             ownership_repr,
-            headerless,
+            headers,
             fwd: String::new(),
             fwd_done: HashSet::new(),
             defs: String::new(),
@@ -348,7 +348,9 @@ impl<'a> Cx<'a> {
 
 /// Helpers used by the generated code: null-safe header access, link construction and saturating float to
 /// integer conversions (`as` casts).
-const PRELUDE: &str = r#"static inline oofrt_header *oof_hdr(void *p) { return p ? oofrt_header_of(p) : NULL; }
+const PRELUDE: &str = r#"static inline oofrt_header *oof_hdr(void *p, unsigned words) {
+    return p ? oofrt_header_at(p, words) : NULL;
+}
 static inline oofrt_link oof_mklink(void *ptr, oofrt_header *root) { oofrt_link l = {ptr, root}; return l; }
 #define OOF_SAT(name, T, MIN, MAX) \
     static inline T oof_sat_##name(double x) { \

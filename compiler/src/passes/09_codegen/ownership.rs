@@ -24,8 +24,8 @@
 //! the root it conceptually is after it has been moved out of its old place. The `o` that follows the store
 //! relabels it again.
 //!
-//! Heap roots of types without header (`headers.rs`) are skipped: no ownership operation concerns the ownership
-//! trees they can be part of (`passes::hbc::headers`).
+//! Heap roots of types whose header has no ownership parent (`headers.rs`) are skipped: no ownership operation
+//! concerns the ownership trees they can be part of (`passes::hbc::headers`).
 
 use std::fmt::Write;
 
@@ -80,9 +80,9 @@ impl<'a> Cx<'a> {
     }
 
     /// C statements of `walk` for one owned object `o` (its payload pointer, not null) of type `target`; nothing
-    /// for an object without header.
+    /// for an object whose header has no ownership parent.
     fn visit_owned(&mut self, walk: OwnerWalk, target: TyId, o: &str, h: &str, site: &str, depth: usize) -> String {
-        let Some(obj) = self.object_header(target, o) else { return String::new() };
+        let Some(obj) = self.object_parent_header(target, o) else { return String::new() };
         // relabels every object owned (transitively) by `o` with `root`
         let relabel_below =
             |cx: &mut Self, root: &str| cx.owner_walk_at(OwnerWalk::Relabel, target, o, root, "NULL", depth + 1);
@@ -172,9 +172,9 @@ impl<'a> Cx<'a> {
         let cty = self.cty(ty);
         let mut b = String::new();
         if let TyKind::Buffer(elem) = self.kind(ty)
-            && !self.headerless.buffer(*elem)
+            && let Some(header) = self.storage_parent_header(*elem, "p->data")
         {
-            let storage = self.visit_storage(walk, "oof_hdr(p->data)", "h", "site");
+            let storage = self.visit_storage(walk, &header, "h", "site");
             let _ = writeln!(b, "    if (p->data) {{ {storage} }}");
         }
         self.visit_parts(ty, &mut b, &mut |cx, b, part| {

@@ -1,34 +1,47 @@
-//! Header elision (book: `hbc/runtime-checks.md`, "Header elision"): the heap root types whose roots need no
-//! metadata header.
+//! Header layouts (book: `hbc/runtime-checks.md`, "Header elision"): the metadata fields the header of the heap
+//! roots of each type holds.
 //!
-//! Every heap root (the target of an owner, the element storage of a growable array) is allocated with a header
-//! holding its link count, view state, ownership parent and availability bits. After the analyses have erased the
-//! operations they proved, many types are left without any operation that touches those fields. The header of a
-//! root is found from the payload address, so whether a root has one must be the same for every pointer to it:
-//! the decision is made per *root type*, for the whole program.
+//! The full header of a heap root (the target of an owner, the element storage of a growable array) holds its link
+//! count, view state, ownership parent and availability mask, one word each. After the analyses have erased the
+//! operations they proved, most types are left with operations on a few of the fields, or on none. The header of
+//! a root is found from the payload address, so the layout must be the same for every pointer to the root: it is
+//! decided per *root type*, for the whole program.
+//!
+//! # Layouts
+//!
+//! A link names its root by an untyped header pointer, and every kind of operation can reach a root through a
+//! link: link counting (`l`, `L`, `R`), views and access checks on a linked place (`a`, `A`, `K`), availability
+//! of a field of a linked place (`i`, `I`), ownership operations whose destination is a linked place and the
+//! ancestor walk from there (`o`, `O`). The runtime therefore finds each field at the same offset in every header:
+//! a header is a *prefix* of the full one ([`HeaderLayout`]: none, count, + views, + parent, + availability), placed
+//! directly in front of the payload. Code that knows the root type computes the header address from the payload
+//! and the layout's size; code that gets a header pointer never needs the size.
+//!
+//! The count comes first because link counting is the one operation that is not tracked by type: a retain or
+//! release runs on the root of whatever link it is given, so every header must have the count.
 //!
 //! # The rule
 //!
-//! A root type keeps its header if it is **needed**. [`headerless_roots`] visits the bodies as code generation
-//! will see them (it runs last, after erasure and loop versioning) and collects
+//! [`root_headers`] visits the bodies as code generation will see them (it runs last, after erasure and loop
+//! versioning) and collects, per field, the root types on which a remaining operation may use it:
 //!
-//! 1. the root types of every header a remaining operation reads or writes directly:
-//!    - lifetime checks (`L`: `CheckUnlinked`, checked destruction groups): the heap roots the destroyed values
-//!      own and the roots containing the destroyed places (`lifetime::destruction_roots`, the definition the
-//!      lifetime analysis itself uses), as far as they are *counted heap root types* (see `lifetime`, "Links into
-//!      heap objects"): the count of any other heap root is zero whenever it is read, so the check passes on it
-//!      without looking;
-//!    - relocation checks (`R`: `CheckBufferUnlinked`, `push` and `pop` with a site): the element storage, if
-//!      counted;
-//!    - views, access checks, availability bits and locks (`a`, `A`, `i`, `I`, `K` and the release of locks): the
-//!      roots containing the place ([`place_roots`]);
-//! 2. the root types of the ownership operations (`o`, `O`): the objects owned by the moved value
-//!    (`TypeRel::parented_roots`) and the roots containing the destination. These operations also follow the
-//!    ownership forest (ancestor walks, the holder recorded in element storage, relabelling of subtrees), so the
-//!    set is closed under "may own" in both directions ([`HeaderUses::close_ownership`]): if a header of one type
-//!    takes part in the ownership forest, so does every type that can be in the same ownership tree.
+//! - **count**: lifetime checks (`L`: `CheckUnlinked`, checked destruction groups) on the heap roots the destroyed
+//!   values own and the roots containing the destroyed places (`lifetime::destruction_roots`, the definition the
+//!   lifetime analysis itself uses), and relocation checks (`R`: `CheckBufferUnlinked`, `push` and `pop` with a
+//!   site) on the element storage — as far as these are *counted heap root types* (see `lifetime`, "Links into
+//!   heap objects"): the count of any other heap root is zero whenever it is read, so the check passes on it
+//!   without looking;
+//! - **views**: view registrations, access checks and locks (`a`, `A`, `K` and the release of locks) on the roots
+//!   containing the place ([`place_roots`]);
+//! - **parent**: the ownership operations (`o`, `O`) on the objects owned by the moved value
+//!   (`TypeRel::parented_roots`) and the roots containing the destination. These operations also follow the
+//!   ownership forest (ancestor walks, the holder recorded in element storage, relabelling of subtrees), so the
+//!   set is closed under "may own" in both directions ([`HeaderUses::close_ownership`]): if one type takes part in
+//!   the ownership forest, so does every type that can be in the same ownership tree;
+//! - **availability**: availability updates and checks (`i`, `I`) on the roots containing the place.
 //!
-//! Shared-mutable targets (`smu T`) always keep their header (it holds the lock). Nothing is elided
+//! A type gets the shortest layout that holds every field collected for it; none if there is no such field.
+//! Shared-mutable targets (`smu T`) always keep the full header (its view state is the lock). All headers are full
 //!
 //! - in full mode (`--hbc=full`; the function is only called in optimized mode),
 //! - if the program starts a context: isolation checks, the views of contexts and atomic bookkeeping inspect
@@ -40,27 +53,27 @@
 //!
 //! # Soundness
 //!
-//! Let `T` be a root type that is not needed, and compare the program with and without headers on `T` roots.
-//! Code generation computes every header expression from a place: the header of an owner's target, of element
-//! storage, of a frame, or the root word of a link. Without the header, the first two are null for `T`, and so
-//! is the root word of every link created into a `T` root (link creation copies the root expression of the
-//! linked place; a link derived from another link copies its root word). The runtime treats a null root as "no
-//! metadata": bookkeeping on it does nothing and checks on it pass.
+//! *Every access stays inside the header.* The sets over-approximate, by type, the roots an operation may touch
+//! (the type relations of `types`, shared with the other analyses; for a place reached through a link these are
+//! all root types that can contain a value of the link's target type). So an operation on the view state runs
+//! only on roots whose type is in the views set, and likewise for the availability mask. For the ownership
+//! parent, by the closure, the types of all objects of an ownership tree are either all in the set or none is
+//! touched by any `o`/`O`: the walks of these operations (ancestors, holders of element storage, subtrees) stay
+//! inside trees whose headers all have the field, and end at frames and globals, whose headers are full. Element
+//! storage records its holder only if its own header has the parent field; its possible holders then have it
+//! too (they can own the storage). Link counting touches the first word of any header.
 //!
-//! - *Direct operations.* The sets of (1) over-approximate, by type, the roots an operation may touch (the type
-//!   relations of `types`, shared with the other analyses). `T` is in none of them, so no view, access,
-//!   availability or lock operation ever ran on the header of a `T` root, and a lifetime or relocation check
-//!   that inspects a `T` root found a zero count there (`T` is not a counted heap root type, see the soundness
-//!   argument in `lifetime`): skipping the root does not change the outcome of the check.
-//! - *Link counts.* Retains and releases of links into `T` roots become no-ops. They only wrote the count of
-//!   the `T` root, which is read by `L`/`R` on that root alone (their outcome is known, as above).
-//! - *Ownership.* By the closure, the types of all objects of an ownership tree are either all needed or none
-//!   is touched by any `o`/`O`: a tree with a headerless object has no ownership operation on any of its
-//!   objects, and the walks of the operations on other trees stay inside their (fully headered) trees. Element
-//!   storage with a header may record a headerless holder as null; that word is only read by `o`/`O` on the
-//!   tree, of which there are none.
-//! - *Allocation and destruction.* `new`, `push`, the destruction glue and the phase glue allocate and free
-//!   `T` roots with the header-free runtime functions; the check phase skips `T` roots.
+//! *Dropping a field or the header changes nothing observable.* Let `T` be a root type and compare the program
+//! with the full header and with the decided layout on `T` roots. A field that the layout drops is used by no
+//! remaining operation on a `T` root, by the above; the fields it keeps behave as before. If `T` gets no header,
+//! code generation makes the header expression of `T` roots null, and so the root word of every link created
+//! into a `T` root (link creation copies the root expression of the linked place; a link derived from another
+//! link copies its root word). The runtime treats a null root as "no metadata": bookkeeping on it does nothing
+//! and checks on it pass. Retains and releases of links into `T` roots become no-ops; they only wrote the count
+//! of the `T` root, which is read by `L`/`R` on that root alone, and since `T` is not a counted heap root type
+//! such a check found a zero count there (see the soundness argument in `lifetime`): skipping the root does not
+//! change its outcome. `new`, `push`, the destruction glue and the phase glue allocate, find and free the roots
+//! of a type with its layout.
 //!
 //! So the observable behaviour (output, failing checks) is unchanged.
 
@@ -70,33 +83,35 @@ use super::lifetime::{buffer_roots, destruction_roots};
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
-use crate::datastructures::layout::HeaderlessRoots;
+use crate::datastructures::layout::{HeaderLayout, RootHeaders};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
-/// The heap root types whose roots need no header in the program consisting of `bodies` (the bodies after
-/// erasure, as code generation will translate them); `counted` are the counted heap root types of the lifetime
-/// analysis. See the module documentation.
-pub(crate) fn headerless_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, counted: &TySet) -> HeaderlessRoots {
-    let mut uses = HeaderUses { rel, counted, direct: TySet::default(), ownership: TySet::default(), contexts: false };
+/// The header layouts of the heap root types in the program consisting of `bodies` (the bodies after erasure, as
+/// code generation will translate them); `counted` are the counted heap root types of the lifetime analysis. See
+/// the module documentation.
+pub(crate) fn root_headers(rel: &TypeRel, bodies: &HashMap<DefId, Body>, counted: &TySet) -> RootHeaders {
+    let mut uses = HeaderUses::new(rel, counted);
     for body in bodies.values() {
         uses.add_body(body);
     }
     let candidates = heap_root_types(rel);
-    let mut out = HeaderlessRoots::default();
-    let Some(needed) = uses.needed(&candidates.all()) else { return out };
-    for t in candidates.objects.difference(&needed) {
-        out.insert_object(*t);
+    let mut out = RootHeaders::default();
+    if !uses.close(&candidates.all()) {
+        return out;
     }
-    for t in candidates.buffers.difference(&needed) {
+    for t in &candidates.objects {
+        out.set_object(*t, uses.layout(*t));
+    }
+    for t in &candidates.buffers {
         if let TyKind::Buffer(elem) = rel.kind(*t) {
-            out.insert_buffer(*elem);
+            out.set_buffer(*elem, uses.layout(*t));
         }
     }
     out
 }
 
-/// The root types of heap storage that may lose their header.
+/// The root types of heap storage whose header may be shortened.
 struct HeapRootTypes {
     /// targets of owner types
     objects: BTreeSet<TyId>,
@@ -112,7 +127,7 @@ impl HeapRootTypes {
 
 /// The concrete heap root types of the program: the targets of its owner types (except shared-mutable ones, whose
 /// header holds the lock) and its growable-array types. Types with generic contents are left out (they have no
-/// roots at run time and keep their header).
+/// roots at run time and keep the full header).
 fn heap_root_types(rel: &TypeRel) -> HeapRootTypes {
     let mut out = HeapRootTypes { objects: BTreeSet::new(), buffers: BTreeSet::new() };
     let concrete = |t: TyId| !rel.owned_children(t).all;
@@ -133,20 +148,31 @@ fn heap_root_types(rel: &TypeRel) -> HeapRootTypes {
     out
 }
 
-/// The root types whose headers the remaining runtime operations of the program use.
+/// The root types on which the remaining runtime operations of the program use each header field.
 struct HeaderUses<'a> {
     rel: &'a TypeRel<'a>,
     /// the heap root types whose link count may be non-zero
     counted: &'a TySet,
-    /// roots whose header an operation reads or writes directly
-    direct: TySet,
-    /// roots that ownership operations (`o`, `O`) name: owned objects and destinations
+    /// roots whose link count a lifetime or relocation check reads
+    count: TySet,
+    /// roots whose view state an operation reads or writes
+    views: TySet,
+    /// roots that take part in the ownership forest: first those the ownership operations (`o`, `O`) name (owned
+    /// objects and destinations), then closed by [`HeaderUses::close`]
     ownership: TySet,
+    /// roots whose availability mask an operation reads or writes
+    availability: TySet,
     /// whether the program starts a context
     contexts: bool,
 }
 
-impl HeaderUses<'_> {
+impl<'a> HeaderUses<'a> {
+    fn new(rel: &'a TypeRel<'a>, counted: &'a TySet) -> Self {
+        let none = TySet::default;
+        let (count, views, ownership, availability) = (none(), none(), none(), none());
+        HeaderUses { rel, counted, count, views, ownership, availability, contexts: false }
+    }
+
     fn add_body(&mut self, body: &Body) {
         for bb in &body.blocks {
             for st in &bb.statements {
@@ -160,7 +186,10 @@ impl HeaderUses<'_> {
         match kind {
             StatementKind::DestroyGroup { places, check: Some(_), .. } => self.add_lifetime_check(body, places),
             StatementKind::Rt(op) => self.add_rt_op(body, &op.kind),
-            StatementKind::ReleaseLocks { targets } => self.add_places(body, targets.iter().map(|(p, _)| p)),
+            StatementKind::ReleaseLocks { targets } => {
+                let roots = self.roots_of(body, targets.iter().map(|(p, _)| p));
+                self.views.extend(&roots)
+            }
             _ => {}
         }
     }
@@ -173,10 +202,18 @@ impl HeaderUses<'_> {
             RtOpKind::CheckBufferUnlinked { buffer } => self.add_relocation_check(body, Some(buffer)),
             RtOpKind::EnterView { place, .. }
             | RtOpKind::ExitView { place, .. }
-            | RtOpKind::CheckAccess { place, .. }
-            | RtOpKind::SetAvailable { place, .. }
-            | RtOpKind::CheckAvailable { place } => self.add_places(body, [place]),
-            RtOpKind::AcquireLocks { targets } => self.add_places(body, targets.iter().map(|(p, _)| p)),
+            | RtOpKind::CheckAccess { place, .. } => {
+                let roots = self.roots_of(body, [place]);
+                self.views.extend(&roots)
+            }
+            RtOpKind::AcquireLocks { targets } => {
+                let roots = self.roots_of(body, targets.iter().map(|(p, _)| p));
+                self.views.extend(&roots)
+            }
+            RtOpKind::SetAvailable { place, .. } | RtOpKind::CheckAvailable { place } => {
+                let roots = self.roots_of(body, [place]);
+                self.availability.extend(&roots)
+            }
             RtOpKind::SetParent { owner, parent_place } => self.add_ownership(body, owner, parent_place.as_ref()),
             RtOpKind::CheckNotAncestor { owner, destination } => self.add_ownership(body, owner, Some(destination)),
             // these read no header: the availability mask of a destructor, lengths, the thread's lock count
@@ -201,19 +238,21 @@ impl HeaderUses<'_> {
     /// A lifetime check on the destroyed `places`: it reads the counts of the counted roots among those it inspects.
     fn add_lifetime_check(&mut self, body: &Body, places: &[Place]) {
         let inspected = destruction_roots(self.rel, body, places, true, &|_| false);
-        self.direct.extend(&inspected.intersection(self.counted));
+        self.count.extend(&inspected.intersection(self.counted));
     }
 
     /// A relocation check on the element storage of the growable array `buffer`.
     fn add_relocation_check(&mut self, body: &Body, buffer: Option<&Place>) {
-        self.direct.extend(&buffer_roots(self.rel, body, buffer).intersection(self.counted));
+        self.count.extend(&buffer_roots(self.rel, body, buffer).intersection(self.counted));
     }
 
-    /// Operations on the headers of the roots containing `places`.
-    fn add_places<'p>(&mut self, body: &Body, places: impl IntoIterator<Item = &'p Place>) {
+    /// The possible root types of the roots containing `places`.
+    fn roots_of<'p>(&self, body: &Body, places: impl IntoIterator<Item = &'p Place>) -> TySet {
+        let mut out = TySet::default();
         for p in places {
-            self.direct.extend(&place_roots(self.rel, body, p));
+            out.extend(&place_roots(self.rel, body, p));
         }
+        out
     }
 
     /// An ownership operation on the owners stored in `owner`, installed in the root containing `container`.
@@ -227,17 +266,35 @@ impl HeaderUses<'_> {
         }
     }
 
-    /// The needed types among `candidates`, or `None` if every type is needed.
-    fn needed(mut self, candidates: &BTreeSet<TyId>) -> Option<BTreeSet<TyId>> {
-        if self.contexts || self.direct.all || self.ownership.all {
-            return None;
+    /// Completes the sets for the root types `candidates` (the ownership closure). Returns `false` if the uses
+    /// are not known by type: then every header must be full.
+    fn close(&mut self, candidates: &BTreeSet<TyId>) -> bool {
+        let unknown = [&self.count, &self.views, &self.ownership, &self.availability].iter().any(|s| s.all);
+        if self.contexts || unknown {
+            return false;
         }
         self.close_ownership(candidates);
-        Some(self.direct.set.union(&self.ownership.set).copied().collect())
+        true
+    }
+
+    /// The shortest layout holding every field used on roots of type `t` (after [`Self::close`]).
+    fn layout(&self, t: TyId) -> HeaderLayout {
+        let uses = |s: &TySet| s.set.contains(&t);
+        if uses(&self.availability) {
+            HeaderLayout::Full
+        } else if uses(&self.ownership) {
+            HeaderLayout::Parent
+        } else if uses(&self.views) {
+            HeaderLayout::Views
+        } else if uses(&self.count) {
+            HeaderLayout::Count
+        } else {
+            HeaderLayout::None
+        }
     }
 
     /// Closes the ownership roots under "may own" in both directions among the candidate root types: a candidate
-    /// and the roots its values own directly (`TypeRel::owned_children`) are needed together. The result is a
+    /// and the roots its values own directly (`TypeRel::owned_children`) take part together. The result is a
     /// union of connected components of the type-level ownership graph, so all objects of an ownership tree agree.
     fn close_ownership(&mut self, candidates: &BTreeSet<TyId>) {
         let families: Vec<BTreeSet<TyId>> = candidates
@@ -248,15 +305,15 @@ impl HeaderUses<'_> {
                 family
             })
             .collect();
-        let needed = &mut self.ownership.set;
+        let forest = &mut self.ownership.set;
         loop {
-            let before = needed.len();
+            let before = forest.len();
             for family in &families {
-                if !family.is_disjoint(needed) {
-                    needed.extend(family.iter().copied());
+                if !family.is_disjoint(forest) {
+                    forest.extend(family.iter().copied());
                 }
             }
-            if needed.len() == before {
+            if forest.len() == before {
                 break;
             }
         }

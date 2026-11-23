@@ -211,8 +211,8 @@ impl Cx<'_> {
                 }
             }
             Phase::Free => {
-                let free = self.free_fn(target);
-                let _ = writeln!(out, "    if ({owner}) {{ {free}((void *){owner}); {owner} = NULL; }}");
+                let free = self.free_call(target, &format!("(void *){owner}"));
+                let _ = writeln!(out, "    if ({owner}) {{ {free} {owner} = NULL; }}");
             }
             Phase::Hooks | Phase::Release => {}
         }

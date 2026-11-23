@@ -167,7 +167,8 @@ impl<'a> Cx<'a> {
                 }
             }
             TyKind::Buffer(elem) => {
-                b.push_str("    if (!p->data) return;\n    oofrt_iso_root(iso, oof_hdr(p->data));\n");
+                let storage = self.storage_root(elem, "p->data");
+                let _ = writeln!(b, "    if (!p->data) return;\n    oofrt_iso_root(iso, {storage});");
                 if self.needs_isolation_glue(elem) {
                     let ecty = self.cty(elem);
                     let walk = self.isolation_walk(elem, "&d[i]", "iso");
@@ -193,6 +194,8 @@ impl<'a> Cx<'a> {
         }
         let tcty = self.cty_ref(target);
         let walk = self.isolation_walk(target, "o", "iso");
-        let _ = writeln!(b, "    {tcty} *o = *p;\n    if (!o) return;\n    oofrt_iso_root(iso, oofrt_header_of(o));\n    {walk}");
+        let root = self.object_root(target, "o");
+        let _ = writeln!(b, "    {tcty} *o = *p;\n    if (!o) return;");
+        let _ = writeln!(b, "    oofrt_iso_root(iso, {root});\n    {walk}");
     }
 }

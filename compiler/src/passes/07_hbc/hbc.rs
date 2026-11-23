@@ -7,7 +7,7 @@
 //! checks; in optimized mode the bodies are changed in place: every proven operation is erased, the decisions
 //! that change the code generator's output are recorded (`Body::uncounted_roots`, `Body::uncounted_links`), and
 //! integer arithmetic proven not to overflow becomes unchecked (`Rvalue::UncheckedBinary`). The output also names
-//! the heap root types that need no metadata header ([`HbcOutput::headerless`]).
+//! the metadata header each heap root type needs ([`HbcOutput::headers`]).
 //!
 //! Every runtime operation is classified as
 //!
@@ -30,7 +30,7 @@
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
-//! | [`headers`] | heap root types whose header no remaining operation uses (not in the table) |
+//! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`, `a`, `i`) is erased (Observation 2 of the design notes: bookkeeping only
@@ -69,7 +69,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::instrumentation::{Classified, HbcMode, InstrTable, Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind, RtOpKind, StatementKind};
-use crate::datastructures::layout::HeaderlessRoots;
+use crate::datastructures::layout::RootHeaders;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{MirOutput, TyCx, pretty};
@@ -86,21 +86,21 @@ pub struct HbcOutput {
     pub table: InstrTable,
     /// refuted checks (compile errors)
     pub diags: Vec<Diag>,
-    /// heap root types allocated without a metadata header (none in full mode)
-    pub headerless: HeaderlessRoots,
+    /// the header layouts of the heap root types (all full in full mode)
+    pub headers: RootHeaders,
 }
 
 /// Classifies every runtime operation of `mir` and, in optimized mode, erases the proven ones from the bodies.
 pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, mode: HbcMode) -> HbcOutput {
     let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
     let mut diags = Vec::new();
-    let mut headerless = HeaderlessRoots::default();
+    let mut root_headers = RootHeaders::default();
     if mode == HbcMode::Optimized {
         let tcx = TyCx { program, typed };
         let rel = TypeRel::new(&tcx);
         let mut hbc = Hbc { program, rel: &rel, verdicts: &mut verdicts, diags: &mut diags };
         let counted = hbc.optimize(mir);
-        headerless = headers::headerless_roots(&rel, &mir.bodies, &counted);
+        root_headers = headers::root_headers(&rel, &mir.bodies, &counted);
     }
     let entries = mir
         .instrs
@@ -110,7 +110,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, mode: HbcMode)
             verdict: verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new())),
         })
         .collect();
-    HbcOutput { table: InstrTable { mode, entries }, diags, headerless }
+    HbcOutput { table: InstrTable { mode, entries }, diags, headers: root_headers }
 }
 
 /// The state of the optimized mode.

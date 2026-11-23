@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 use mini_oof::passes::codegen::{build_executable, build_executable_with, emit_c};
 use mini_oof::datastructures::instrumentation::OwnershipRepr;
-use mini_oof::datastructures::layout::HeaderlessRoots;
+use mini_oof::datastructures::layout::{HeaderLayout, RootHeaders};
 use mini_oof::datastructures::ir::hir::Intrinsic;
 use mini_oof::datastructures::ir::mir::*;
 use mini_oof::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
@@ -92,7 +92,7 @@ impl World {
     }
 
     fn c(&self) -> String {
-        emit_c(&self.program, &self.typed, &self.bodies, self.repr, &HeaderlessRoots::default())
+        emit_c(&self.program, &self.typed, &self.bodies, self.repr, &RootHeaders::default())
     }
 }
 
@@ -959,7 +959,7 @@ fn constant_globals_are_c_constants() {
     let typed = check_program(&program, &mut diags);
     assert!(!diags.has_errors());
     let mir = mir_build::build(&program, &typed);
-    let c = emit_c(&program, &typed, &mir.bodies, OwnershipRepr::Parent, &HeaderlessRoots::default());
+    let c = emit_c(&program, &typed, &mir.bodies, OwnershipRepr::Parent, &RootHeaders::default());
     let n = typed.statics.keys().copied().find(|d| typed.static_consts.contains_key(d)).expect("folded global");
     let o = typed.statics.keys().copied().find(|d| *d != n).expect("other global");
     assert!(c.contains(&format!("const int64_t oof_g_{} = ((int64_t)UINT64_C(3000));", n.0)), "{c}");
@@ -982,10 +982,11 @@ fn slices_of_headerless_storage_have_no_root() {
     assert!(!diags.has_errors());
     let mut mir = mir_build::build(&program, &typed);
     let checked = hbc::run(&program, &typed, &mut mir, HbcMode::Optimized);
-    assert_eq!(checked.headerless.buffer_elems().count(), 1, "the storage of `[i64]` has no header");
-    let c = emit_c(&program, &typed, &mir.bodies, OwnershipRepr::Parent, &checked.headerless);
+    let layouts: Vec<HeaderLayout> = checked.headers.buffer_elems().map(|(_, l)| l).collect();
+    assert_eq!(layouts, [HeaderLayout::None], "the storage of `[i64]` has no header");
+    let c = emit_c(&program, &typed, &mir.bodies, OwnershipRepr::Parent, &checked.headers);
     assert_eq!(c.matches("oof_hdr(").count(), 1, "{c}");
-    assert_eq!(c.matches("oofrt_header_of(").count(), 1, "{c}");
+    assert_eq!(c.matches("oofrt_header_at(").count(), 1, "{c}");
 }
 
 /// The ownership check of an owner that is still attached to its tree (as `swap` and `replace` install them, without a

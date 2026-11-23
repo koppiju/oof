@@ -96,7 +96,7 @@ impl<'a> Cx<'a> {
                     let root = self.storage_root(elem, "p->data");
                     let _ = writeln!(b, "    for (uint64_t i = 0; i < p->len; i++) {g}(&d[i], {root});");
                 }
-                let _ = writeln!(b, "    {}(p);", self.buffer_free_fn(elem));
+                let _ = writeln!(b, "    {}", self.buffer_free_call(elem, "p"));
             }
             TyKind::Optional(inner) => match self.opt_repr(inner) {
                 OptRepr::Ptr => {
@@ -196,7 +196,7 @@ impl<'a> Cx<'a> {
             let root = self.object_root(target, "o");
             let _ = writeln!(b, "        {g}(o, {root});");
         }
-        let _ = writeln!(b, "        {}(o);\n        *p = NULL;\n    }}", self.free_fn(target));
+        let _ = writeln!(b, "        {}\n        *p = NULL;\n    }}", self.free_call(target, "o"));
     }
 
     /// Whether `phase` does anything for a value of the type: running user destructors (`hooks`), releasing
@@ -266,7 +266,7 @@ impl<'a> Cx<'a> {
                     let _ = writeln!(b, "        oofrt_check_unlinked{sfx}({h}, site);");
                 }
                 (Phase::Free, _) => {
-                    let _ = writeln!(b, "        {}(o);\n        *p = NULL;", self.free_fn(target));
+                    let _ = writeln!(b, "        {}\n        *p = NULL;", self.free_call(target, "o"));
                 }
                 _ => {}
             }
@@ -288,12 +288,13 @@ impl<'a> Cx<'a> {
                 TyKind::Buffer(elem) => {
                     self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
                     match phase {
-                        Phase::Check if !self.headerless.buffer(elem) => {
+                        Phase::Check => {
                             let sfx = self.atomic_suffix(elem);
-                            let _ = writeln!(b, "    oofrt_check_unlinked{sfx}(oof_hdr(p->data), site);");
+                            let storage = self.storage_root(elem, "p->data");
+                            let _ = writeln!(b, "    oofrt_check_unlinked{sfx}({storage}, site);");
                         }
                         Phase::Free => {
-                            let _ = writeln!(b, "    {}(p);", self.buffer_free_fn(elem));
+                            let _ = writeln!(b, "    {}", self.buffer_free_call(elem, "p"));
                         }
                         _ => {}
                     }
