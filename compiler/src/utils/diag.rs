@@ -30,12 +30,17 @@ pub struct Diag {
 }
 
 impl Diag {
+    /// A diagnostic without labels and notes.
+    pub fn new(severity: Severity, module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
+        Diag { severity, module, span, msg: msg.into(), labels: Vec::new(), notes: Vec::new() }
+    }
+
     pub fn error(module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
-        Diag { severity: Severity::Error, module, span, msg: msg.into(), labels: Vec::new(), notes: Vec::new() }
+        Diag::new(Severity::Error, module, span, msg)
     }
 
     pub fn warning(module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
-        Diag { severity: Severity::Warning, module, span, msg: msg.into(), labels: Vec::new(), notes: Vec::new() }
+        Diag::new(Severity::Warning, module, span, msg)
     }
 
     pub fn label(mut self, module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {

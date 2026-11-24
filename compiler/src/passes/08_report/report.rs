@@ -11,7 +11,7 @@ pub mod text;
 use std::collections::BTreeMap;
 
 use crate::datastructures::instrumentation::{
-    EntryKind, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry, ReportSummary, Verdict, category,
+    Classified, EntryKind, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry, ReportSummary, Verdict, category,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::RtKind;
@@ -20,6 +20,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::pretty;
 use crate::passes::resolver::Program;
+use crate::utils::diag::{Diag, Severity};
 use crate::utils::items::{def_module, item_path, short_location};
 
 /// Output format of `--report`.
@@ -60,11 +61,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
         let module = def_module(program, e.info.id.item);
         let (file, line, col) = short_location(program, module, e.info.origin.span.lo);
         let reasons = residual_reasons(&e.verdict);
-        let entry_kind = match kind {
-            _ if kind.is_blocking() => EntryKind::Blocking,
-            _ if kind.is_check() => EntryKind::Check,
-            _ => EntryKind::Bookkeeping,
-        };
+        let entry_kind = entry_kind(kind);
         match entry_kind {
             EntryKind::Check => summary.checks += 1,
             EntryKind::Blocking => summary.blocking += 1,
@@ -124,6 +121,51 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
     });
     summary.functions = out.len();
     Report { items: out.into_iter().map(|(_, r)| r).collect(), summary }
+}
+
+/// The kind of report entry of a residual runtime operation of kind `kind`.
+fn entry_kind(kind: RtKind) -> EntryKind {
+    match kind {
+        _ if kind.is_blocking() => EntryKind::Blocking,
+        _ if kind.is_check() => EntryKind::Check,
+        _ => EntryKind::Bookkeeping,
+    }
+}
+
+/// One note per runtime operation that remains in `table`, at its site: what the operation does, its reasons and the
+/// hints how to make it static (the report entries as diagnostics, shown by editors).
+pub fn residual_diags(program: &Program, table: &InstrTable) -> Vec<Diag> {
+    table
+        .entries
+        .iter()
+        .filter(|e| !e.erased())
+        .map(|e| {
+            let id = &e.info.id;
+            let msg = format!(
+                "runtime {} {} {} remains in `{}`: {}",
+                category(id.kind),
+                entry_kind(id.kind).name(),
+                id,
+                item_path(program, id.item),
+                operation_text(&e.info.description),
+            );
+            entry_diag(program, e, Severity::Note, msg)
+        })
+        .collect()
+}
+
+/// A diagnostic with message `msg` at the site of the residual entry `e`, with its reasons and hints as notes.
+fn entry_diag(program: &Program, e: &Classified, severity: Severity, msg: String) -> Diag {
+    let module = def_module(program, e.info.id.item);
+    let reasons = residual_reasons(&e.verdict);
+    let mut d = Diag::new(severity, module, e.info.origin.span, msg);
+    for r in &reasons {
+        d = d.note(format!("reason: {}", reason_text(r)));
+    }
+    for h in hints(e.info.id.kind, &reasons) {
+        d = d.note(format!("hint: {h}"));
+    }
+    d
 }
 
 /// The reasons why an operation with verdict `verdict` remains.

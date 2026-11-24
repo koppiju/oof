@@ -15,10 +15,10 @@
 use crate::datastructures::instrumentation::{Classified, InstrTable, StaticMode, category};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::resolver::Program;
-use crate::utils::diag::Diag;
-use crate::utils::items::{def_module, item_path};
+use crate::utils::diag::{Diag, Severity};
+use crate::utils::items::item_path;
 
-use super::{hints, reason_text, residual_reasons};
+use super::entry_diag;
 
 /// One error per residual entry of `table` that the static mode of its item forbids; `program_mode` is the mode
 /// requested for the whole program (`--static`).
@@ -38,7 +38,6 @@ pub fn violations(program: &Program, typed: &Typed, table: &InstrTable, program_
 /// The error for the residual entry `e`: the entry's text, its reasons and hints.
 fn violation(program: &Program, e: &Classified) -> Diag {
     let id = &e.info.id;
-    let module = def_module(program, id.item);
     let msg = format!(
         "static mode forbids the runtime {} check {} in `{}`: {}",
         category(id.kind),
@@ -46,13 +45,5 @@ fn violation(program: &Program, e: &Classified) -> Diag {
         item_path(program, id.item),
         super::operation_text(&e.info.description),
     );
-    let reasons = residual_reasons(&e.verdict);
-    let mut d = Diag::error(module, e.info.origin.span, msg);
-    for r in &reasons {
-        d = d.note(format!("reason: {}", reason_text(r)));
-    }
-    for h in hints(id.kind, &reasons) {
-        d = d.note(format!("hint: {h}"));
-    }
-    d
+    entry_diag(program, e, Severity::Error, msg)
 }
