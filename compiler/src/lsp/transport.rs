@@ -1,0 +1,174 @@
+//! The base protocol of the language server protocol: JSON-RPC 2.0 messages, each preceded by a `Content-Length`
+//! header, on a byte stream (stdin/stdout of `oofc lsp`).
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// JSON-RPC error code: the request is not valid in the current state (e.g. after `shutdown`).
+pub const INVALID_REQUEST: i64 = -32600;
+/// JSON-RPC error code: the method is not supported by the server.
+pub const METHOD_NOT_FOUND: i64 = -32601;
+/// LSP error code: a request other than `initialize` arrived before `initialize`.
+pub const SERVER_NOT_INITIALIZED: i64 = -32002;
+
+/// An incoming message.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    /// a request: the client waits for a response with the same `id`
+    Request { id: Value, method: String, params: Value },
+    /// a notification: no response
+    Notification { method: String, params: Value },
+    /// a response to a request of the server (the server sends none yet, so responses are ignored)
+    Response,
+}
+
+/// The fields of a JSON-RPC message that decide its kind.
+#[derive(Deserialize)]
+struct RawMessage {
+    id: Option<Value>,
+    method: Option<String>,
+    #[serde(default)]
+    params: Value,
+}
+
+impl Message {
+    fn from_raw(raw: RawMessage) -> Message {
+        match (raw.id, raw.method) {
+            (Some(id), Some(method)) => Message::Request { id, method, params: raw.params },
+            (None, Some(method)) => Message::Notification { method, params: raw.params },
+            (_, None) => Message::Response,
+        }
+    }
+}
+
+/// A connection to the client: reads messages from `input`, writes messages to `output`.
+pub struct Connection<R, W> {
+    input: BufReader<R>,
+    output: W,
+}
+
+impl<R: Read, W: Write> Connection<R, W> {
+    pub fn new(input: R, output: W) -> Self {
+        Connection { input: BufReader::new(input), output }
+    }
+
+    /// The next message, or `None` at the end of the input.
+    pub fn receive(&mut self) -> io::Result<Option<Message>> {
+        let Some(length) = self.read_headers()? else { return Ok(None) };
+        let mut body = vec![0; length];
+        self.input.read_exact(&mut body)?;
+        let raw: RawMessage =
+            serde_json::from_slice(&body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        Ok(Some(Message::from_raw(raw)))
+    }
+
+    /// Whether more input is already buffered, i.e. another message has (at least partially) arrived.
+    pub fn has_buffered_input(&self) -> bool {
+        !self.input.buffer().is_empty()
+    }
+
+    /// Reads the header part of a message and returns its `Content-Length`, or `None` at the end of the input.
+    fn read_headers(&mut self) -> io::Result<Option<usize>> {
+        let mut length = None;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if self.input.read_line(&mut line)? == 0 {
+                return match length {
+                    None => Ok(None),
+                    Some(_) => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "end of input inside a header")),
+                };
+            }
+            let line = line.trim_end_matches(['\r', '\n']);
+            if line.is_empty() {
+                return length
+                    .map(Some)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "message without Content-Length"));
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.trim().eq_ignore_ascii_case("content-length")
+            {
+                let value = value.trim().parse().map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                length = Some(value);
+            }
+        }
+    }
+
+    /// Sends the successful response to the request `id`.
+    pub fn respond(&mut self, id: Value, result: Value) -> io::Result<()> {
+        self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+    }
+
+    /// Sends an error response to the request `id`.
+    pub fn respond_error(&mut self, id: Value, code: i64, message: &str) -> io::Result<()> {
+        self.send(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }))
+    }
+
+    /// Sends a notification.
+    pub fn notify(&mut self, method: &str, params: Value) -> io::Result<()> {
+        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }))
+    }
+
+    fn send(&mut self, message: &Value) -> io::Result<()> {
+        let body = message.to_string();
+        write!(self.output, "Content-Length: {}\r\n\r\n{body}", body.len())?;
+        self.output.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(body: &str) -> String {
+        format!("Content-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    fn connection(input: &str) -> Connection<&[u8], Vec<u8>> {
+        Connection::new(input.as_bytes(), Vec::new())
+    }
+
+    #[test]
+    fn receives_requests_notifications_and_responses() {
+        let input = [
+            frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"x":1}}"#),
+            // header names are case-insensitive, other headers are ignored
+            "content-length: 37\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n".to_string()
+                + r#"{"jsonrpc":"2.0","method":"exit"}    "#,
+            frame(r#"{"jsonrpc":"2.0","id":7,"result":null}"#),
+        ]
+        .concat();
+        let mut c = connection(&input);
+        assert_eq!(
+            c.receive().unwrap(),
+            Some(Message::Request { id: json!(1), method: "initialize".into(), params: json!({"x": 1}) })
+        );
+        assert!(c.has_buffered_input());
+        assert_eq!(c.receive().unwrap(), Some(Message::Notification { method: "exit".into(), params: Value::Null }));
+        assert_eq!(c.receive().unwrap(), Some(Message::Response));
+        assert_eq!(c.receive().unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_malformed_frames() {
+        assert!(connection("Content-Type: x\r\n\r\n{}").receive().is_err());
+        assert!(connection("Content-Length: 10\r\n").receive().is_err());
+        assert!(connection("Content-Length: 99\r\n\r\n{}").receive().is_err());
+        assert!(connection(&frame("not json")).receive().is_err());
+    }
+
+    #[test]
+    fn sends_framed_messages() {
+        let mut c = connection("");
+        c.respond(json!(3), json!(null)).unwrap();
+        c.notify("n", json!({"a": "ü"})).unwrap();
+        let out = String::from_utf8(c.output).unwrap();
+        let first = r#"{"id":3,"jsonrpc":"2.0","result":null}"#;
+        let second = r#"{"jsonrpc":"2.0","method":"n","params":{"a":"ü"}}"#;
+        // the length counts bytes, not characters
+        assert_eq!(out, format!("{}{}", frame(first), frame(second)));
+        assert_eq!(frame(second).split("\r\n").next(), Some("Content-Length: 50"));
+    }
+}

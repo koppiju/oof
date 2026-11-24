@@ -1,0 +1,168 @@
+//! Conversion of compiler diagnostics into LSP diagnostics: byte offsets into line/character positions, modules into
+//! file URIs.
+
+use lsp_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, Position, Range, Url};
+
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::ModuleId;
+use crate::passes::resolver::Program;
+use crate::utils::diag::{Diag, Severity};
+
+/// Maps byte offsets of a text to LSP positions: zero-based lines and characters counted in UTF-16 code units (the
+/// default position encoding of the protocol).
+pub struct LineIndex<'a> {
+    text: &'a str,
+    /// byte offset of the first character of every line
+    line_starts: Vec<usize>,
+}
+
+impl<'a> LineIndex<'a> {
+    pub fn new(text: &'a str) -> Self {
+        let breaks = text.match_indices('\n').map(|(i, _)| i + 1);
+        LineIndex { text, line_starts: std::iter::once(0).chain(breaks).collect() }
+    }
+
+    /// The position of the byte offset `offset`. Offsets past the end are clamped to the end, offsets inside a
+    /// multi-byte character to the start of the character.
+    pub fn position(&self, offset: usize) -> Position {
+        let mut offset = offset.min(self.text.len());
+        while !self.text.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        let line = self.line_starts.partition_point(|start| *start <= offset) - 1;
+        let start = self.line_starts[line];
+        let character = self.text[start..offset].encode_utf16().count();
+        Position::new(line as u32, character as u32)
+    }
+
+    pub fn range(&self, span: Span) -> Range {
+        Range::new(self.position(span.lo), self.position(span.hi.max(span.lo)))
+    }
+}
+
+/// Where the diagnostic comes from, shown by editors next to the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagSource {
+    /// an error or warning of the compiler
+    Compiler,
+    /// a runtime operation that hybrid borrow checking could not prove away (the instrumentation report)
+    Hbc,
+}
+
+impl DiagSource {
+    fn name(self) -> &'static str {
+        match self {
+            DiagSource::Compiler => "oof",
+            DiagSource::Hbc => "oof-hbc",
+        }
+    }
+}
+
+/// The files of a program's modules, for locating diagnostics. Modules without a file on disk (the embedded
+/// standard library) have no URI; diagnostics located in them are dropped.
+pub struct ProgramFiles<'p> {
+    modules: Vec<Option<(Url, LineIndex<'p>)>>,
+}
+
+impl<'p> ProgramFiles<'p> {
+    pub fn new(program: &'p Program) -> Self {
+        let modules = program
+            .modules
+            .iter()
+            .map(|m| Url::from_file_path(&m.file).ok().map(|url| (url, LineIndex::new(&m.source))))
+            .collect();
+        ProgramFiles { modules }
+    }
+
+    /// The URIs of the modules that have a file.
+    pub fn urls(&self) -> impl Iterator<Item = &Url> {
+        self.modules.iter().flatten().map(|(url, _)| url)
+    }
+
+    pub fn location(&self, module: ModuleId, span: Span) -> Option<Location> {
+        let (url, index) = self.modules.get(module.0 as usize)?.as_ref()?;
+        Some(Location::new(url.clone(), index.range(span)))
+    }
+
+    /// The LSP form of `d` with the URI of its file: labels become related information, notes are appended to the
+    /// message. `None` if `d` is located in a module without a file.
+    pub fn diagnostic(&self, d: &Diag, source: DiagSource) -> Option<(Url, Diagnostic)> {
+        let location = self.location(d.module, d.span)?;
+        let related: Vec<_> = d
+            .labels
+            .iter()
+            .filter_map(|l| {
+                let location = self.location(l.module, l.span)?;
+                Some(DiagnosticRelatedInformation { location, message: l.msg.clone() })
+            })
+            .collect();
+        let message = std::iter::once(d.msg.as_str()).chain(d.notes.iter().map(String::as_str)).collect::<Vec<_>>();
+        let diagnostic = Diagnostic {
+            range: location.range,
+            severity: Some(severity(d.severity)),
+            source: Some(source.name().to_string()),
+            message: message.join("\n"),
+            related_information: (!related.is_empty()).then_some(related),
+            ..Diagnostic::default()
+        };
+        Some((location.uri, diagnostic))
+    }
+}
+
+fn severity(severity: Severity) -> DiagnosticSeverity {
+    match severity {
+        Severity::Error => DiagnosticSeverity::ERROR,
+        Severity::Warning => DiagnosticSeverity::WARNING,
+        Severity::Note => DiagnosticSeverity::INFORMATION,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pos(line: u32, character: u32) -> Position {
+        Position::new(line, character)
+    }
+
+    #[test]
+    fn positions_of_ascii_text() {
+        let index = LineIndex::new("ab\ncd\n\ne");
+        assert_eq!(index.position(0), pos(0, 0));
+        assert_eq!(index.position(2), pos(0, 2));
+        assert_eq!(index.position(3), pos(1, 0));
+        assert_eq!(index.position(6), pos(2, 0));
+        assert_eq!(index.position(7), pos(3, 0));
+        assert_eq!(index.position(8), pos(3, 1));
+        // past the end
+        assert_eq!(index.position(100), pos(3, 1));
+    }
+
+    #[test]
+    fn characters_count_utf16_code_units() {
+        // `ä` is 2 bytes and 1 code unit, `€` 3 bytes and 1 code unit, `𝄞` 4 bytes and 2 code units
+        let text = "ä€𝄞x\n𝄞y";
+        let index = LineIndex::new(text);
+        assert_eq!(index.position(2), pos(0, 1));
+        assert_eq!(index.position(5), pos(0, 2));
+        assert_eq!(index.position(9), pos(0, 4));
+        assert_eq!(index.position(text.find('y').unwrap()), pos(1, 2));
+        // inside a multi-byte character: the start of the character
+        assert_eq!(index.position(1), pos(0, 0));
+        assert_eq!(index.position(7), pos(0, 2));
+    }
+
+    #[test]
+    fn carriage_returns_belong_to_the_line() {
+        let index = LineIndex::new("a\r\nb");
+        assert_eq!(index.position(1), pos(0, 1));
+        assert_eq!(index.position(3), pos(1, 0));
+    }
+
+    #[test]
+    fn ranges_of_spans() {
+        let index = LineIndex::new("let x\nfoo");
+        assert_eq!(index.range(Span::new(4, 9)), Range::new(pos(0, 4), pos(1, 3)));
+        assert_eq!(index.range(Span::new(6, 6)), Range::new(pos(1, 0), pos(1, 0)));
+    }
+}
