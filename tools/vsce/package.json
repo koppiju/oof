@@ -1,7 +1,7 @@
 {
   "name": "vsce",
   "displayName": "vsce",
-  "description": "VS Code language support for mini-oof (.moof) files.",
+  "description": "VS Code language support for oof (.oof) and mini-oof (.moof) files: syntax colouring and the oofc language server.",
   "version": "0.0.1",
   "engines": {
     "vscode": "^1.115.0"
@@ -14,7 +14,10 @@
     "Programming Languages"
   ],
   "scripts": {
-    "package:vsix": "vsce package --no-dependencies"
+    "package:vsix": "vsce package"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
   },
   "repository": {
     "type": "git",
@@ -25,19 +28,30 @@
     "README.md",
     "extension.js",
     "language-configuration.json",
-    "syntaxes/**"
+    "syntaxes/**",
+    "node_modules/**"
   ],
   "contributes": {
     "languages": [{
       "id": "moof",
-      "aliases": ["mini-oof", "moof"],
-      "extensions": [".moof"],
+      "aliases": ["oof", "mini-oof", "moof"],
+      "extensions": [".oof", ".moof"],
       "configuration": "./language-configuration.json"
     }],
     "grammars": [{
       "language": "moof",
       "scopeName": "moof",
       "path": "./syntaxes/moof.tmLanguage.json"
-    }]
+    }],
+    "configuration": {
+      "title": "oof",
+      "properties": {
+        "oof.server.path": {
+          "type": "string",
+          "default": "oofc",
+          "description": "Path of the oof compiler, started as `oofc lsp` for diagnostics (including the runtime checks that hybrid borrow checking could not remove). Empty: no language server."
+        }
+      }
+    }
   }
 }
