@@ -1,0 +1,203 @@
+//! End-to-end tests of the language server: `oofc lsp` is spawned and driven over stdin/stdout like an editor
+//! would.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+/// How long a test waits for the next message before it fails (instead of hanging when the server stops answering).
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A client connected to a running `oofc lsp`. The server is killed when the client is dropped, so a failing test
+/// does not leave it running.
+struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    /// messages read from the server's output by a reader thread
+    messages: Receiver<Value>,
+    next_id: u64,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Reads one framed message; `None` when the server closed its output.
+fn read_message(stdout: &mut BufReader<ChildStdout>) -> Option<Value> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if stdout.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length: ") {
+            length = Some(value.parse().ok()?);
+        }
+    }
+    let mut body = vec![0; length?];
+    stdout.read_exact(&mut body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+impl Client {
+    /// Starts the server and completes the `initialize` handshake.
+    fn start() -> Client {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+            .arg("lsp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("failed to start the language server");
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let (sender, messages) = mpsc::channel();
+        thread::spawn(move || {
+            while let Some(message) = read_message(&mut stdout) {
+                if sender.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut client = Client { child, stdin, messages, next_id: 0 };
+        let result = client.request("initialize", json!({ "capabilities": {} }));
+        assert_eq!(result["capabilities"]["textDocumentSync"]["change"], json!(1), "full synchronization");
+        assert_eq!(result["serverInfo"]["name"], json!("oofc"));
+        client.notify("initialized", json!({}));
+        client
+    }
+
+    fn send(&mut self, message: Value) {
+        let body = message.to_string();
+        write!(self.stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    /// The next message of the server; fails the test if none arrives within [`TIMEOUT`].
+    fn receive(&mut self) -> Value {
+        self.messages.recv_timeout(TIMEOUT).expect("no message from the server (closed or timed out)")
+    }
+
+    /// Sends a request and returns the result of its response (skipping notifications sent meanwhile).
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        loop {
+            let message = self.receive();
+            if message["id"] == json!(id) {
+                assert!(message.get("error").is_none(), "{message}");
+                return message["result"].clone();
+            }
+        }
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+
+    fn open(&mut self, uri: &str, text: &str) {
+        let doc = json!({ "uri": uri, "languageId": "oof", "version": 1, "text": text });
+        self.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+    }
+
+    fn change(&mut self, uri: &str, version: i32, text: &str) {
+        let doc = json!({ "uri": uri, "version": version });
+        self.notify("textDocument/didChange", json!({ "textDocument": doc, "contentChanges": [{ "text": text }] }));
+    }
+
+    /// The diagnostics of the next `publishDiagnostics` notification for `uri`.
+    fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+        loop {
+            let message = self.receive();
+            if message["method"] == json!("textDocument/publishDiagnostics") && message["params"]["uri"] == json!(uri) {
+                return message["params"]["diagnostics"].as_array().unwrap().clone();
+            }
+        }
+    }
+
+    /// Shuts the server down and checks that it exits successfully.
+    fn shutdown(mut self) {
+        assert_eq!(self.request("shutdown", Value::Null), Value::Null);
+        self.notify("exit", Value::Null);
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
+/// A fresh directory for the files of one test (the documents need not exist on disk).
+fn workspace(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp").join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn uri(path: &Path) -> String {
+    format!("file://{}", path.display())
+}
+
+#[test]
+fn type_errors_are_published_and_cleared_when_fixed() {
+    let main = uri(&workspace("type_error").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, "u8 main() {\n    true\n}\n");
+    let diagnostics = client.diagnostics(&main);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    let d = &diagnostics[0];
+    assert_eq!(d["severity"], json!(1), "error");
+    assert_eq!(d["source"], json!("oof"));
+    assert_eq!(d["range"]["start"], json!({ "line": 1, "character": 4 }), "{d}");
+    client.change(&main, 2, "u8 main() {\n    0\n}\n");
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    client.shutdown();
+}
+
+#[test]
+fn remaining_runtime_checks_are_reported() {
+    let main = uri(&workspace("runtime_check").join("main.oof"));
+    let mut client = Client::start();
+    let text =
+        "u8 main() {\n    a := [1, 2, 3]\n    mut i := 0usize\n    while i < 5 { x := a[i]; i += 1 }\n    0\n}\n";
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    let d = &diagnostics[0];
+    assert_eq!(d["severity"], json!(3), "information");
+    assert_eq!(d["source"], json!("oof-hbc"));
+    assert_eq!(d["range"]["start"], json!({ "line": 3, "character": 23 }), "{d}");
+    let message = d["message"].as_str().unwrap();
+    assert!(message.starts_with("runtime bounds check B0001 remains in `main`: index into `a`"), "{message}");
+    assert!(message.contains("reason: dynamic index"), "{message}");
+    assert!(message.contains("hint: iterate with `for x in a`"), "{message}");
+    client.shutdown();
+}
+
+#[test]
+fn unsaved_modules_are_checked_with_their_program() {
+    let dir = workspace("modules");
+    std::fs::write(dir.join("util.oof"), "pub u8 answer() { 42 }\n").unwrap();
+    let (main, util) = (uri(&dir.join("main.oof")), uri(&dir.join("util.oof")));
+    let mut client = Client::start();
+    client.open(&main, "use .util\n\nu8 main() { util::answer() }\n");
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    // the unsaved contents of the module are checked, not the file on disk
+    client.open(&util, "pub u8 answer() { true }\n");
+    let diagnostics = client.diagnostics(&util);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    assert_eq!(diagnostics[0]["severity"], json!(1));
+    // closing the module brings back the file on disk, which has no errors
+    client.notify("textDocument/didClose", json!({ "textDocument": { "uri": util } }));
+    assert_eq!(client.diagnostics(&util), Vec::<Value>::new());
+    client.shutdown();
+}
