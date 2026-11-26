@@ -11,9 +11,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use mini_oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
-use mini_oof::driver::{compile, Options};
-use mini_oof::passes::report;
+use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
+use oof::driver::{compile, Options};
+use oof::passes::report;
 
 #[derive(Debug, Default)]
 struct Directives {
@@ -184,7 +184,7 @@ fn concurrent_programs_are_race_free() {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         for mode in ["optimized", "full"] {
             let exe = out_dir.join(format!("{name}.{mode}"));
-            let built = Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+            let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
                 .env("OOFC_CFLAGS", "-fsanitize=thread -g")
                 .arg("build")
                 .arg(f)

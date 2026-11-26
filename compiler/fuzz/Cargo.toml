@@ -5,5 +5,5 @@ edition = "2024"
 description = "Soundness fuzzer for hybrid borrow checking: random programs, differential and sanitizer oracles, reducer"
 
 [dependencies]
-mini-oof = { path = ".." }
+oof = { path = ".." }
 clap = { version = "4.5.39", features = ["derive"] }

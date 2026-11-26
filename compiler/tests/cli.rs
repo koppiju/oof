@@ -4,7 +4,7 @@ use std::process::Command;
 #[test]
 fn unknown_commands_print_the_usage() {
     for args in [&[][..], &["run"], &["program.oof"]] {
-        let out = Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
             .args(args)
             .output()
             .expect("failed to run the compiler");
@@ -19,7 +19,7 @@ fn build_accepts_the_ownership_representations() {
     let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli");
     std::fs::create_dir_all(&out_dir).unwrap();
     let build = |repr: &str| {
-        Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+        Command::new(env!("CARGO_BIN_EXE_oofc"))
             .args(["build", "tests/programs/ownership_parents.oof", "-o"])
             .arg(out_dir.join(format!("ownership_parents_{repr}")))
             .arg(format!("--ownership-repr={repr}"))
@@ -37,7 +37,7 @@ fn build_accepts_the_ownership_representations() {
 #[test]
 fn check_static_applies_static_mode_to_the_whole_program() {
     let check = |file: &str, flag: Option<&str>| {
-        let out = Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
             .args(["check", &format!("tests/programs/{file}")])
             .args(flag)
             .output()
@@ -57,7 +57,7 @@ fn check_static_applies_static_mode_to_the_whole_program() {
 
 /// Runs `oofc check <file> <flags>`; returns the exit code, stdout and stderr.
 fn check_with(file: &std::path::Path, flags: &[&str]) -> (Option<i32>, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+    let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
         .arg("check")
         .arg(file)
         .args(flags)

@@ -5,17 +5,17 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use mini_oof::passes::codegen::{build_executable, build_executable_with, emit_c};
-use mini_oof::datastructures::instrumentation::OwnershipRepr;
-use mini_oof::datastructures::layout::{HeaderLayout, RootHeaders};
-use mini_oof::datastructures::ir::hir::Intrinsic;
-use mini_oof::datastructures::ir::mir::*;
-use mini_oof::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
-use mini_oof::passes::resolver::{ModuleData, Program};
-use mini_oof::datastructures::types::sigs::{Destructor, FieldSig, StructSig, Typed};
-use mini_oof::datastructures::types::ty::{TyId, TyKind, Types};
-use mini_oof::datastructures::ir::ast::{self, BinOp, NodeId};
-use mini_oof::datastructures::span::Span;
+use oof::passes::codegen::{build_executable, build_executable_with, emit_c};
+use oof::datastructures::instrumentation::OwnershipRepr;
+use oof::datastructures::layout::{HeaderLayout, RootHeaders};
+use oof::datastructures::ir::hir::Intrinsic;
+use oof::datastructures::ir::mir::*;
+use oof::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
+use oof::passes::resolver::{ModuleData, Program};
+use oof::datastructures::types::sigs::{Destructor, FieldSig, StructSig, Typed};
+use oof::datastructures::types::ty::{TyId, TyKind, Types};
+use oof::datastructures::ir::ast::{self, BinOp, NodeId};
+use oof::datastructures::span::Span;
 
 // ------------------------------------------------------------------------------------------------
 // PROGRAM / TYPED SCAFFOLDING
@@ -715,13 +715,13 @@ fn globals_are_initialized_before_main() {
     let main = main_def(&mut w);
     let g = w.def(DefKind::Static, "counter", None);
     let c = w.typed.common;
-    let hir_body = mini_oof::datastructures::ir::hir::Body {
+    let hir_body = oof::datastructures::ir::hir::Body {
         owner: g,
         params: vec![],
         locals: vec![],
         exprs: vec![],
         pats: vec![],
-        value: mini_oof::datastructures::ir::hir::ExprId(0),
+        value: oof::datastructures::ir::hir::ExprId(0),
     };
     w.typed.statics.insert(g, (c.u32, hir_body));
     // initializer: 5
@@ -750,11 +750,11 @@ fn enum_payloads_via_downcast() {
     let empty = w.def(DefKind::Variant, "Empty", Some(e));
     w.typed.enums.insert(
         e,
-        mini_oof::datastructures::types::sigs::EnumSig {
+        oof::datastructures::types::sigs::EnumSig {
             variants: vec![
-                mini_oof::datastructures::types::sigs::VariantSig { def: circle, name: "Circle".into(), fields: vec![c.i32], field_names: vec![], discriminant: 0 },
-                mini_oof::datastructures::types::sigs::VariantSig { def: rect, name: "Rect".into(), fields: vec![c.i32, c.i32], field_names: vec![], discriminant: 1 },
-                mini_oof::datastructures::types::sigs::VariantSig { def: empty, name: "Empty".into(), fields: vec![], field_names: vec![], discriminant: 2 },
+                oof::datastructures::types::sigs::VariantSig { def: circle, name: "Circle".into(), fields: vec![c.i32], field_names: vec![], discriminant: 0 },
+                oof::datastructures::types::sigs::VariantSig { def: rect, name: "Rect".into(), fields: vec![c.i32, c.i32], field_names: vec![], discriminant: 1 },
+                oof::datastructures::types::sigs::VariantSig { def: empty, name: "Empty".into(), fields: vec![], field_names: vec![], discriminant: 2 },
             ],
             repr: c.u8,
             is_copy: true,
@@ -951,8 +951,8 @@ fn push_relocation_check_uses_call_site() {
 /// compiler) without run-time initialization; other globals are initialized before `main`.
 #[test]
 fn constant_globals_are_c_constants() {
-    use mini_oof::passes::{mir_build, resolver::load_source, type_checker::check_program};
-    use mini_oof::utils::diag::Diags;
+    use oof::passes::{mir_build, resolver::load_source, type_checker::check_program};
+    use oof::utils::diag::Diags;
     let src = "i64 N = 1000 * 3\n?i32 O = some(1)\nu8 main() { i64 n = N\n 0 }\n";
     let mut diags = Diags::default();
     let program = load_source(src, &mut diags);
@@ -971,9 +971,9 @@ fn constant_globals_are_c_constants() {
 /// computes a header address for such storage (only the prelude mentions the header functions).
 #[test]
 fn slices_of_headerless_storage_have_no_root() {
-    use mini_oof::datastructures::instrumentation::HbcMode;
-    use mini_oof::passes::{hbc, mir_build, resolver::load_source, type_checker::check_program};
-    use mini_oof::utils::diag::Diags;
+    use oof::datastructures::instrumentation::HbcMode;
+    use oof::passes::{hbc, mir_build, resolver::load_source, type_checker::check_program};
+    use oof::utils::diag::Diags;
     let src = "i64 total([]i64 s) { mut i64 n = 0\n for i in 0..s.len { n += s[i] }\n n }\n\
                u8 main() { mut b := new [i64]\n b.push(1)\n i64 t = total(b[..]) + total(b[0..1])\n 0 }\n";
     let mut diags = Diags::default();

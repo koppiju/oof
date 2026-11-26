@@ -1,7 +1,11 @@
 [package]
-name = "mini-oof"
+name = "oof"
 version = "0.0.3"
 edition = "2024"
+
+[[bin]]
+name = "oofc"
+path = "src/main.rs"
 
 [dependencies]
 ariadne = "0.6.0"

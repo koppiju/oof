@@ -54,7 +54,7 @@ fn read_message(stdout: &mut BufReader<ChildStdout>) -> Option<Value> {
 impl Client {
     /// Starts the server and completes the `initialize` handshake.
     fn start() -> Client {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_oofc"))
             .arg("lsp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use mini_oof::datastructures::instrumentation::HbcMode;
-use mini_oof::driver::{compile, Options};
-use mini_oof::passes::report;
+use oof::datastructures::instrumentation::HbcMode;
+use oof::driver::{compile, Options};
+use oof::passes::report;
 
 fn snapshot(program: &str, snapshot: &str, mode: HbcMode) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

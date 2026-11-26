@@ -130,8 +130,8 @@ impl Gen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mini_oof::datastructures::instrumentation::HbcMode;
-    use mini_oof::driver::{Options, compile};
+    use oof::datastructures::instrumentation::HbcMode;
+    use oof::driver::{Options, compile};
 
     #[test]
     fn generation_is_deterministic() {

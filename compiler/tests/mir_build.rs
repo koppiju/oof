@@ -3,13 +3,13 @@
 //!
 //! Set `UPDATE_SNAPSHOTS=1` to print the actual MIR of failing snapshots in a form that can be pasted.
 
-use mini_oof::datastructures::ir::mir::{self, RtKind, StatementKind};
-use mini_oof::passes::mir_build::{self, pretty, MirOutput};
-use mini_oof::passes::type_checker::check_program;
-use mini_oof::datastructures::types::def::DefKind;
-use mini_oof::utils::diag::Diags;
-use mini_oof::passes::resolver::{load_source, Program};
-use mini_oof::datastructures::types::sigs::Typed;
+use oof::datastructures::ir::mir::{self, RtKind, StatementKind};
+use oof::passes::mir_build::{self, pretty, MirOutput};
+use oof::passes::type_checker::check_program;
+use oof::datastructures::types::def::DefKind;
+use oof::utils::diag::Diags;
+use oof::passes::resolver::{load_source, Program};
+use oof::datastructures::types::sigs::Typed;
 
 struct Built {
     program: Program,
@@ -923,7 +923,7 @@ fn destructor_checks_fields_moved_out_elsewhere() {
 /// context may use") decides how it is passed to the lifted function.
 #[test]
 fn context_captures_follow_the_uses() {
-    use mini_oof::datastructures::ir::hir::CaptureMode::{self, *};
+    use oof::datastructures::ir::hir::CaptureMode::{self, *};
     let b = build(
         "class S(i32 x, *i32 o)\n\
          u8 main() {\n n := 1\n r := S(2, new 3)\n mut w := S(4, new 5)\n m := S(6, new 7)\n smu i64 c = 0\n\

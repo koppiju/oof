@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use mini_oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
-use mini_oof::driver::{Options, compile};
+use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
+use oof::driver::{Options, compile};
 
 use super::{Config, Outcome, Run};
 

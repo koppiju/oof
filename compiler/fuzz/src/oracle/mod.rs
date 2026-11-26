@@ -14,7 +14,7 @@ pub use run::{Runner, compile_worker};
 use std::fmt;
 use std::path::Path;
 
-use mini_oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
+use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
 
 /// A compiler configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

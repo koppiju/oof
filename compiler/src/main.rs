@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use mini_oof::{driver, lsp};
+use oof::{driver, lsp};
 
 /// `oofc build file.oof -o out`, `oofc check file.oof` and the language server `oofc lsp`; anything else prints the
 /// usage and exits with 2.
