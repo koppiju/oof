@@ -469,7 +469,7 @@ impl Parser {
 
     /// True at the start of a line that is indented no further than the innermost enclosing item and begins an
     /// item: a keyword or attribute that only starts items, or a function header `R [mut.|.]name(` / `R name[`.
-    fn at_item_after_unclosed_block(&mut self) -> bool {
+    pub(super) fn at_item_after_unclosed_block(&mut self) -> bool {
         let Some(&item_column) = self.item_columns.last() else { return false };
         self.token(0).newline_before
             && self.column(self.span().lo) <= item_column

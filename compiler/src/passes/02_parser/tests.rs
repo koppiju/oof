@@ -1536,6 +1536,18 @@ fn unclosed_blocks_end_before_the_next_item() {
     let (module, errors) = parse_module("u0 f() {\n  x()\nuse std.io\npub u0 g[T](T t) {}");
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(fn_names(&module), vec!["f", "g"]);
+
+    // a field access being typed: the return type of the next item is not its field name
+    let src = "u0 f(P p) {\n    q := p.\n\nu32 g() { 1 }\n";
+    let msgs: Vec<_> = parse_module(src).1.into_iter().map(|e| (e.msg, src[e.span.lo..e.span.hi].to_string())).collect();
+    assert_eq!(
+        msgs,
+        vec![
+            ("expected `}` to close this block before the next item".into(), "{".into()),
+            ("expected a field or method name after `.`, found the next item".into(), ".".into()),
+        ]
+    );
+    assert_eq!(fn_names(&parse_module(src).0), vec!["f", "g"]);
 }
 
 #[test]

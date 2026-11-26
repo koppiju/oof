@@ -33,6 +33,8 @@ impl Parser {
                     tail = Some(Box::new(e));
                     break;
                 }
+                // a statement cut off by the next item: the block ends before the item (checked above)
+                Err(Fatal) if self.at_item_after_unclosed_block() => {}
                 Err(Fatal) => {
                     self.recover(&[Punct::Semi], false);
                     if self.pos == start && !self.at(Punct::RBrace) {

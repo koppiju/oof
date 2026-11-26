@@ -321,7 +321,13 @@ impl Parser {
                     self.apply_bracket(e, args)
                 }
                 TokenKind::Punct(Punct::Dot) => {
-                    self.bump();
+                    let dot = self.bump();
+                    if self.at_item_after_unclosed_block() {
+                        // half-written `x.` before the next item: the item's return type is not a field name
+                        let msg = "expected a field or method name after `.`, found the next item";
+                        self.error_hint(msg, dot, "write the name of a field or method after `.`");
+                        return Err(Fatal);
+                    }
                     let name = self.expect_ident()?;
                     self.reject_turbofish();
                     // `x.m[T](..)` calls a method with type arguments, `x.f[i]` indexes a field
