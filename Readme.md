@@ -57,7 +57,7 @@ been fully replaced by the new pipeline.
 cd compiler
 cargo run -- build program.oof -o program   # compile to an executable
 cargo run -- check program.oof --report     # check only and print the instrumentation report
-cargo run -- lsp                            # language server (stdio), see docs/language-reference/src/tooling/editors.md
+cargo run -- lsp                            # language server (stdio), see docs/compiler-reference/src/editors.md
 ```
 
 Options: `--report[=json]`, `--hbc=full` (keep every runtime check), `--static[=bounds]` (remaining runtime checks
@@ -66,6 +66,7 @@ are errors), `--ownership-repr=label` (alternative runtime representation of the
 ## Documentation
 
 - [Language reference](docs/language-reference) — the language (mdBook: `mdbook serve docs/language-reference`)
+- [Compiler reference](docs/compiler-reference) — `oofc`: commands, options, diagnostics, editor support
 - [Hybrid borrow checking](docs/language-reference/src/hbc/index.md) — the memory model
 - [Concurrency](docs/language-reference/src/concurrency.md)
 - [Differences to mini-oof](docs/language-reference/src/appendix/mini-oof.md)
@@ -91,4 +92,5 @@ cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
 | `compiler/tests` | tests; `tests/programs` contains end-to-end programs |
 | `compiler/fuzz` | soundness fuzzer for hybrid borrow checking (`cargo run -p oof-fuzz`) |
 | `docs/language-reference` | the language reference (mdBook) |
+| `docs/compiler-reference` | the compiler reference (mdBook) |
 | `tools/vsc-extension` | VS Code extension: syntax colouring, starts `oofc lsp` |

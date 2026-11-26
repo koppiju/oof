@@ -1,0 +1,9 @@
+[book]
+title = "The oof Compiler Reference"
+authors = ["koppiju"]
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "ayu"

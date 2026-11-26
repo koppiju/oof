@@ -1,0 +1,35 @@
+# Options
+
+Options of `oofc build` and `oofc check`; they may appear before or after the file. Each option is written as one
+argument (`--report=json`, not `--report json`), except `-o <output>`.
+
+| Option | Commands | Effect | Default |
+|---|---|---|---|
+| `-o <output>` | build | path of the executable | root file without extension |
+| `--report`, `--report=text` | build, check | print the instrumentation report in readable form | no report |
+| `--report=json` | build, check | print the instrumentation report as JSON | no report |
+| `--hbc=optimized` (`--hbc=opt`) | build, check | run the static analyses of hybrid borrow checking and remove every check they prove unnecessary | ✓ |
+| `--hbc=full` | build, check | keep every dynamic check (no static elimination); for measuring what the analyses save | |
+| `--static` | build, check | static mode for the whole program: every remaining runtime check is an error | off |
+| `--static=bounds` | build, check | as `--static`, and remaining bounds checks are errors too | off |
+| `--ownership-repr=parent` | build | each object stores its ownership parent: moving an owner is O(1) | ✓ |
+| `--ownership-repr=label` | build | ownership is tracked by labels of the ownership forest (an alternative representation, for experiments) | |
+| `--diagnostics=pretty` | build, check | errors, warnings and the text report with source excerpts | ✓ |
+| `--diagnostics=plain` | build, check | one line per location (`file:line:col: error: message`), stable for scripts | |
+| `--color=auto` | build, check | colours if the output is a terminal and `NO_COLOR` is not set | ✓ |
+| `--color=always`, `--color=never` | build, check | colours always or never | |
+
+## The instrumentation report
+
+The report lists every runtime check the compiler inserted, with its site, the reason it could not be proven
+statically and a hint how to make it static. Its contents, categories and the JSON schema are described in the
+language reference ([The instrumentation report](../../language-reference/book/hbc/report.html)); static mode is described in
+[Static mode](../../language-reference/book/hbc/static-mode.html). `@static` on a function or module enables static mode locally, `--static`
+for the whole program.
+
+## Planned
+
+- A project file `poof.toml` next to the root file, read by the build tool `poof`, will hold these settings and
+  named modes (`release`, `dev`, `debug`, …); command line options will override it.
+- `--report-overflow`: list the remaining integer overflow checks in the report (off by default).
+- `--no-cycle-checks`: disable the ownership cycle checks (on by default).

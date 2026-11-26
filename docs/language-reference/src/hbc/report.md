@@ -150,4 +150,4 @@ Two options control the form:
 | `--color=always`, `--color=never` | colours always or never |
 
 `--report=json` is not affected by either option. Editors receive the same diagnostics through the
-[language server](../tooling/editors.md), with the remaining runtime operations as notes at their sites.
+[language server](../../../compiler-reference/book/editors.html), with the remaining runtime operations as notes at their sites.

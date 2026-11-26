@@ -53,7 +53,6 @@
     - [Static mode](hbc/static-mode.md)
 - [Unsafe code and FFI](unsafe.md)
 - [Concurrency (preview)](concurrency.md)
-- [Editor support](tooling/editors.md)
 
 ---
 

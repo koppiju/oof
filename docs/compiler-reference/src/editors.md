@@ -14,9 +14,9 @@ While you type, the server checks the open files, including changes that are not
   the message;
 - once the program has no errors, **every runtime check that remains** after hybrid borrow checking, one diagnostic
   of severity *information* at the instrumented operation (source `oof-hbc`). The message names the entry of the
-  [instrumentation report](../hbc/report.md) (``runtime bounds check B0001 remains in `main`: index into `a` ``) and
+  [instrumentation report](../../language-reference/book/hbc/report.html) (``runtime bounds check B0001 remains in `main`: index into `a` ``) and
   lists its reasons and the hints how to make it static. A function without such diagnostics performs no runtime
-  checks; this is the editor view of driving a program to [static mode](../hbc/static-mode.md).
+  checks; this is the editor view of driving a program to [static mode](../../language-reference/book/hbc/static-mode.html).
 
 Bookkeeping and blocking operations that remain are shown the same way; `unsafe` assumptions are not shown.
 
@@ -27,7 +27,7 @@ not generate code.
 ## Which program is checked
 
 Every open file is checked as the root module of a program, unless a program checked before already contains it.
-Open the file that declares `main` (the root module, see [Modules and `use`](../items/modules.md)) together with the
+Open the file that declares `main` (the root module, see [Modules and `use`](../../language-reference/book/items/modules.html)) together with the
 modules you edit: a program whose root declares `main` determines the diagnostics of all its modules, including
 modules that are not open. A module checked on its own resolves `src` paths relative to its own directory, which may
 report missing modules that the complete program finds.

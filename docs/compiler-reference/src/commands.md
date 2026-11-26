@@ -1,0 +1,44 @@
+# Commands
+
+```text
+oofc build <file.oof> [options]     compile the program into an executable
+oofc check <file.oof> [options]     check the program without producing an executable
+oofc lsp                            run the language server on standard input and output
+```
+
+Any other first argument, or none, prints the usage to standard error and exits with code 2.
+
+## `oofc build`
+
+Compiles the program whose root module is `<file.oof>` (the module declaring `main`; the other modules are found
+from its `use` declarations, see [Modules and `use`](../../language-reference/book/items/modules.html)). The executable is written to the
+path given with `-o <output>`, by default the root file's path without its extension (`src/main.oof` →
+`src/main`).
+
+All passes run: parsing, name resolution, type checking, monomorphization, MIR construction, hybrid borrow checking,
+the instrumentation report and C code generation. The generated C code and the runtime are compiled together by the C
+compiler (see [Environment variables](environment.md)).
+
+## `oofc check`
+
+Runs the same passes as `build` up to and including the instrumentation report, but generates no C code and writes
+no file. It accepts the options of `build` except `-o` and `--ownership-repr`. Use it to see the errors and the
+report quickly, e.g. in scripts or before committing.
+
+## `oofc lsp`
+
+Runs the language server; see [Editor support](editors.md). It takes no options.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success (the report, if requested, was printed) |
+| 1 | the program has errors, or the C compiler failed |
+| 2 | wrong usage: unknown command or option, missing file |
+
+## Output streams
+
+Errors and warnings go to standard error. The report requested with `--report` goes to standard output, followed by
+a one-line summary of it on standard error, so `oofc check main.oof --report=json > report.json` captures exactly
+the JSON document.

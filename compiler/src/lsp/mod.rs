@@ -1,6 +1,6 @@
 //! The language server (`oofc lsp`): speaks the language server protocol on stdin/stdout and shows the diagnostics
 //! of the open documents, including every runtime check that hybrid borrow checking could not remove
-//! (book: `tooling/editors.md`).
+//! (compiler reference: `docs/compiler-reference/src/editors.md`).
 //!
 //! The server is not a pass: on every change it reruns the pipeline over the edited programs, through hybrid
 //! borrow checking, with the unsaved contents of the open documents ([`crate::passes::resolver::Overlay`]).
