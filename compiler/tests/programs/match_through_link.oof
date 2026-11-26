@@ -3,7 +3,7 @@
 // (`*head`) is matched by transfer, leaving `none`; a link to an optional (`head`) binds owners as links.
 use std.io
 
-class Node(
+@affine struct Node(
     i32 value,
     ?*Node next,
     ?&mut Node prev,

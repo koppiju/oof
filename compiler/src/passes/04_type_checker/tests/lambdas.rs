@@ -49,7 +49,7 @@ fn lambdas_capture_nothing() {
     err_main("u32 base = 10\nf := (u32 x) => x + base", "a lambda cannot capture `base` from the enclosing code");
     err_main("f := (u32 x) => (u32 y) => x + y", "a lambda cannot capture `x` from the enclosing code");
     err(
-        "struct C(u32 n)\nimpl C { u0 .run() { f := () => this.n } }\nu8 main() { 0 }",
+        "copy struct C(u32 n)\nimpl C { u0 .run() { f := () => this.n } }\nu8 main() { 0 }",
         "a lambda cannot capture `this` from the enclosing code",
     );
     // items, own parameters and own locals are fine

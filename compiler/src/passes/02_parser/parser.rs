@@ -33,6 +33,8 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub use self::ids::renumber_module;
+
 use crate::datastructures::ir::ast;
 use crate::passes::lexer::{lex, Keyword, Punct, Token, TokenKind};
 use crate::datastructures::span::Span;
@@ -41,6 +43,8 @@ use crate::datastructures::span::Span;
 pub struct ParseError {
     pub msg: String,
     pub span: Span,
+    /// notes and hints (`hint: ...`) printed after the message
+    pub notes: Vec<String>,
 }
 
 /// Parses a whole module. Lexer errors are included in the returned errors.
@@ -156,7 +160,7 @@ impl Parser {
         Parser {
             tokens,
             pos: 0,
-            errors: lex_errors.into_iter().map(|e| ParseError { msg: e.msg, span: e.loc }).collect(),
+            errors: lex_errors.into_iter().map(|e| ParseError { msg: e.msg, span: e.loc, notes: vec![] }).collect(),
             depth: 0,
             newlines: true,
             in_guard: false,
@@ -314,7 +318,12 @@ impl Parser {
     // --------------------------------------------------------------------------------------------
 
     pub(super) fn error(&mut self, msg: impl Into<String>, span: Span) {
-        self.errors.push(ParseError { msg: msg.into(), span });
+        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![] });
+    }
+
+    /// An error with a hint that tells how to fix it.
+    pub(super) fn error_hint(&mut self, msg: impl Into<String>, span: Span, hint: &str) {
+        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![format!("hint: {hint}")] });
     }
 
     /// Records "expected `what`, found <current token>" and returns `Fatal`. Nothing is recorded for an invalid
@@ -417,7 +426,8 @@ impl Parser {
     /// True if the current token can only start an item.
     fn at_item_start(&self) -> bool {
         use Keyword::*;
-        matches!(
+        self.at_copy_modifier()
+            || matches!(
             self.peek(),
             TokenKind::Keyword(Use | Extend | Struct | Class | Enum | Errset | Static | Trait | Impl | Extern | Pub)
                 | TokenKind::Punct(Punct::At)

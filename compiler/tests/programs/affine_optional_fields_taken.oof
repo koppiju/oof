@@ -1,0 +1,34 @@
+//@ run
+// An `@affine` type with linear fields needs an `@implicit pub` destructor that consumes them (D82b). The destructor
+// runs on a copy of the destroyed value, so it can only take optional fields out of `self` (leaving `none`).
+use std.io
+
+struct Lease(i32 id)
+
+@affine struct Worker(i32 id, ?Lease lease, ?Promise[i32] job, ?[Promise[i32]] helpers)
+
+impl Worker {
+    @implicit pub u0 drop(Self self) {
+        if some(l) = self.lease {
+            io::println("worker % returns lease %", self.id, l.id)
+            Lease::drop(l)
+        }
+        if some(p) = self.job { io::println("job result %", Promise::join(p)) }
+        if some(hs) = self.helpers {
+            mut hs := hs
+            while some(h) = hs.pop() { io::println("helper result %", Promise::join(h)) }
+        }
+    }
+}
+
+u8 main() {
+    mut hs := new [Promise[i32]]
+    hs.push(context { 3 })
+    {
+        w := Worker(1, some(Lease(7)), some(context { 2 }), some(hs))
+        io::println("working")
+    }
+    w := Worker(2, none, none, none)
+    io::println("done")
+    0
+}

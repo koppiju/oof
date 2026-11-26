@@ -1,0 +1,7 @@
+closing 3
+buf 16 freed
+buf 32 freed
+unpacked 5
+buf 64 freed
+job 9 returned 42
+done

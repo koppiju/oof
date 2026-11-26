@@ -3,6 +3,7 @@
 
 use super::{Fatal, PResult, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
+use crate::datastructures::span::Span;
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 
 /// Where an item appears; impl, trait and extern blocks contain only functions.
@@ -102,9 +103,11 @@ impl Parser {
             _ if ctx == Ctx::Member => ItemKind::Fn(self.fn_item()?),
             TokenKind::Keyword(Keyword::Use) => ItemKind::Use(self.use_item()?),
             TokenKind::Keyword(Keyword::Extend) => ItemKind::Extend(self.extend_item()?),
-            TokenKind::Keyword(Keyword::Struct) => ItemKind::Struct(self.struct_item(StructKind::Struct)?),
-            TokenKind::Keyword(Keyword::Class) => ItemKind::Struct(self.struct_item(StructKind::Class)?),
-            TokenKind::Keyword(Keyword::Enum) => ItemKind::Enum(self.enum_item()?),
+            _ if self.at_copy_modifier() => {
+                let copy = Some(self.bump());
+                self.type_item(copy)?
+            }
+            TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => self.type_item(None)?,
             TokenKind::Keyword(Keyword::Errset) => ItemKind::Errset(self.errset_item()?),
             TokenKind::Keyword(Keyword::Static) => {
                 let span = self.span();
@@ -238,21 +241,46 @@ impl Parser {
     // Type declarations
     // --------------------------------------------------------------------------------------------
 
-    /// `struct S [generics] ( [field {, field} [,]] )`, or the same with `class` (D68: the field list is written like
-    /// the parameter list of the field-wise constructor `S(..)`)
-    fn struct_item(&mut self, kind: StructKind) -> PResult<StructItem> {
+    /// Whether the current token is the modifier `copy` of `copy struct` / `copy enum` (a contextual keyword:
+    /// elsewhere `copy` is an ordinary identifier).
+    pub(super) fn at_copy_modifier(&self) -> bool {
+        matches!(self.peek(), TokenKind::Ident(name) if name == "copy")
+            && matches!(self.peek_at(1), TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum))
+    }
+
+    /// A struct or enum declaration after its `copy` modifier (if any). The removed `class` is reported and parsed
+    /// as `struct`, so that checking continues.
+    fn type_item(&mut self, copy: Option<Span>) -> PResult<ItemKind> {
+        if self.at_kw(Keyword::Enum) {
+            return Ok(ItemKind::Enum(self.enum_item(copy)?));
+        }
+        if self.at_kw(Keyword::Class) {
+            let span = self.span();
+            self.error_hint(
+                "`class` is gone: write `struct` (a move type that must be destroyed explicitly) and add `@affine` \
+                 to destroy its values implicitly",
+                span,
+                "replace `class` by `struct`, or by `@affine struct` if values may go out of scope",
+            );
+        }
+        Ok(ItemKind::Struct(self.struct_item(copy)?))
+    }
+
+    /// `[copy] struct S [generics] ( [field {, field} [,]] )` (D68: the field list is written like the parameter
+    /// list of the field-wise constructor `S(..)`); the modifier has been parsed already
+    fn struct_item(&mut self, copy: Option<Span>) -> PResult<StructItem> {
         self.bump();
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
         let fields = self.field_defs()?;
-        Ok(StructItem { kind, name, generics, fields })
+        Ok(StructItem { copy, name, generics, fields })
     }
 
     /// `( [ [pub] T name {, ...} [,] ] )`
     fn field_defs(&mut self) -> PResult<Vec<FieldDef>> {
         if self.at(Punct::LBrace) {
             let span = self.span();
-            self.error("the fields of a struct or class are written in parentheses: `struct Point(u32 x, u32 y)`", span);
+            self.error("the fields of a struct are written in parentheses: `struct Point(u32 x, u32 y)`", span);
             return Err(Fatal);
         }
         self.delimited(false, |p| p.field_defs_inner())
@@ -276,12 +304,12 @@ impl Parser {
         Ok(fields)
     }
 
-    /// `enum E [generics] { variant {, variant} [,] }`
-    fn enum_item(&mut self) -> PResult<EnumItem> {
-        self.delimited(false, |p| p.enum_item_inner())
+    /// `[copy] enum E [generics] { variant {, variant} [,] }`; the modifier has been parsed already
+    fn enum_item(&mut self, copy: Option<Span>) -> PResult<EnumItem> {
+        self.delimited(false, |p| p.enum_item_inner(copy))
     }
 
-    fn enum_item_inner(&mut self) -> PResult<EnumItem> {
+    fn enum_item_inner(&mut self, copy: Option<Span>) -> PResult<EnumItem> {
         self.expect_kw(Keyword::Enum)?;
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
@@ -308,7 +336,7 @@ impl Parser {
             }
         }
         self.expect(Punct::RBrace)?;
-        Ok(EnumItem { name, generics, variants })
+        Ok(EnumItem { copy, name, generics, variants })
     }
 
     /// `( T {, T} [,] )` (a tuple variant) or `( T name {, T name} [,] )` (a record variant, D68): either every
@@ -456,7 +484,7 @@ impl Parser {
             (None, first)
         };
         let items = self.members()?;
-        Ok(ImplItem { generics, trait_, self_ty, items })
+        Ok(ImplItem { provided: false, generics, trait_, self_ty, items })
     }
 
     /// `extern "C" { members }`

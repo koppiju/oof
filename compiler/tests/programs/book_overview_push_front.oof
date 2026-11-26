@@ -4,14 +4,14 @@
 // leaked).
 use std.io
 
-class Node(
+@affine struct Node(
     i32 value,
     ?*Node next,
     ?&mut Node prev,
 )
 
 impl Node {
-    u0 drop(Self self) { io::println("drop %", self.value) }
+    @implicit pub u0 drop(Self self) { io::println("drop %", self.value) }
 }
 
 u0 push_front(&mut ?*Node head, i32 value) {

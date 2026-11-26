@@ -3,12 +3,12 @@
 // that the (null) owner field is gone, and the destructor's access to it fails its availability check (`I`).
 use std.io
 
-struct Leaf(i32 id)
+copy struct Leaf(i32 id)
 
-class Holder(i32 id, *Leaf l)
+@affine struct Holder(i32 id, *Leaf l)
 
 impl Holder {
-    u0 drop(Self self) { io::println("drop holder % (l = %)", self.id, self.l.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop holder % (l = %)", self.id, self.l.id) }
 }
 
 *Leaf steal(&mut Holder h) { h.l }

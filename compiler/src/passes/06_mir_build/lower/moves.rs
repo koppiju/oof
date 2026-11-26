@@ -9,6 +9,9 @@
 //!   moved-out where the compiler cannot see it; `replace`/`swap` exchange it for a new value instead;
 //! - elements cannot be moved out by indexing (unless they are optionals, which are taken), and globals are never
 //!   moved out (book: `items/globals.md`);
+//! - only optional fields are moved (taken) out of the receiver `self` of an `@implicit` destructor: the destructor
+//!   runs on a copy of the destroyed value, whose fields the destruction protocol destroys after it returns, so a
+//!   taken field is also set to `none` in the destroyed value (by code generation);
 //! - a payload field is moved out of an enum only if the enum itself is tracked (it is then consumed as a whole,
 //!   see `patterns::bind`), not out of an enum nested in another payload.
 //!
@@ -18,7 +21,7 @@
 
 use super::Builder;
 use super::guards::GuardAccess;
-use crate::datastructures::ir::mir::{Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -49,6 +52,8 @@ const NOTE_PAYLOAD: &str = "a payload can be moved out of an enum held by a vari
                             by one (the enum is consumed); bind the outer payload first and match it on its own";
 const NOTE_LOCKED: &str = "the lock binding links to the locked place until the end of the `lock` block; move the \
                            value after the block";
+const NOTE_RECEIVER: &str = "hint: declare the field optional (`?T`) to take its value in the destructor (leaving \
+                             `none`), or remove `@implicit` to make the destructor explicit (it consumes `self`)";
 const NOTE_GLOBAL: &str = "a global variable is never moved out; empty an optional global with `replace`";
 
 impl Builder<'_, '_> {
@@ -120,6 +125,14 @@ impl Builder<'_, '_> {
         if optional || matches!(p.projection.last(), Some(Projection::Payload)) {
             return Ok(MoveOut::Take);
         }
+        if link.is_none() && p.local == Local(1) && !p.projection.is_empty() && self.is_implicit_destructor() {
+            let msg = format!(
+                "{}: the fields of the receiver of an `@implicit` destructor are destroyed after it returns, so only \
+                 optional fields can be taken out",
+                what()
+            );
+            return Err(Forbidden { msg, note: NOTE_RECEIVER });
+        }
         if self.tcx.tracked_prefix_len(locals, p) == p.projection.len() {
             return Ok(MoveOut::Plain);
         }
@@ -140,6 +153,11 @@ impl Builder<'_, '_> {
             }
         }
         Ok(MoveOut::Plain)
+    }
+
+    /// Whether the body is an `@implicit` destructor (whose receiver `self` is `Local(1)`).
+    fn is_implicit_destructor(&self) -> bool {
+        self.tcx.typed.implicit_destructor_owner(self.owner).is_some()
     }
 
     /// Moves a non-optional field out of an object reached through a mutable link (D34): the object's availability

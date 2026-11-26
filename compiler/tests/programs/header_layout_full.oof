@@ -3,9 +3,9 @@
 // mask of the object, so `Box` objects keep the full header; `Leaf` objects have none.
 use std.io
 
-struct Leaf(i64 x)
+copy struct Leaf(i64 x)
 
-class Box(*Leaf leaf, i64 n)
+@affine struct Box(*Leaf leaf, i64 n)
 
 *Leaf steal(&mut Box b) { b.leaf }
 

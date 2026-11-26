@@ -1,6 +1,6 @@
 //@ compile-fail: the parameter types of this constructor are the field types
 // A constructor with the field types as parameter types would be ambiguous with the field-wise constructor.
-struct Point(i32 x, i32 y)
+copy struct Point(i32 x, i32 y)
 
 impl Point {
     Self init(i32 a, i32 b) { Self(a, b) }

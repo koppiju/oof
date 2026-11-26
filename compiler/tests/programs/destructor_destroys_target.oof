@@ -1,14 +1,14 @@
 //@ panic: runtime check L
 // A destructor run by destruction glue destroys the object a local link points into: the destructor's effects
 // count for the function whose scope exit runs it, so the link stays counted and the lifetime check fails.
-struct Node(i32 v)
-class Killer(i32 id)
+copy struct Node(i32 v)
+@affine struct Killer(i32 id)
 
 @tls
 mut ?*Node SHARED = none
 
 impl Killer {
-    u0 drop(Self self) {
+    @implicit pub u0 drop(Self self) {
         SHARED = none               // destroys the node `n` links into
     }
 }

@@ -1,7 +1,7 @@
 //@ run
 use std.io
 
-enum Shape {
+copy enum Shape {
     Circle(f64),
     Rect(f64 w, f64 h),
     Square(f64),

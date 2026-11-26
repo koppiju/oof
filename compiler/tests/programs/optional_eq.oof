@@ -3,7 +3,7 @@
 // (docs/language-reference/src/expr/operators.md#comparison-operators).
 use std.io
 
-enum Color { Red, Green }
+copy enum Color { Red, Green }
 
 u8 main() {
     ?i32 x = none

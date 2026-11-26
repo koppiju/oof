@@ -3,8 +3,8 @@
 // creates a cycle, so no ownership check may fail (with full instrumentation they used to, on stale parents).
 use std.io
 
-class Node(i32 v, ?*Node left, ?*Node right)
-class Bag(i32 v, [*Bag] kids)
+@affine struct Node(i32 v, ?*Node left, ?*Node right)
+@affine struct Bag(i32 v, [*Bag] kids)
 
 // a rotation through a temporary: `child` is moved out of `root` before `root` is installed below it
 *Node rotate(*Node root) {

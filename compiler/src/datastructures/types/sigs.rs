@@ -20,20 +20,24 @@ pub struct FieldSig {
     pub is_pub: bool,
 }
 
-/// The user-defined destructor `u0 drop(Self self)` of a struct or enum
-/// (`docs/language-reference/src/ownership/lifecycle.md#destructors`).
+/// The destructor `u0 drop(Self self)` of a struct or enum (`docs/language-reference/src/ownership/lifecycle.md#destructors`):
+/// written in the source, or provided by the compiler for a linear type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Destructor {
     pub def: DefId,
-    /// `@explicit`: the destructor is only called explicitly (`T::drop(x)`), never by implicit destruction, so values
-    /// of the type must always be consumed explicitly
-    pub explicit: bool,
+    /// `@implicit`: run by implicit destruction (where the destructor is visible) and never called explicitly;
+    /// otherwise the destructor is only called explicitly (`T::drop(x)`), so values of the type must always be
+    /// consumed explicitly
+    pub implicit: bool,
+    /// provided by the compiler: the explicit, private, field-wise destructor of a struct or enum declared without
+    /// `copy`, `@affine` and a written destructor
+    pub provided: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct StructSig {
     pub fields: Vec<FieldSig>,
-    /// implements `Copy`: declared with `struct` (a `class` never is a copy type)
+    /// implements `Copy`: declared `copy struct`
     pub is_copy: bool,
     pub destructor: Option<Destructor>,
 }
@@ -54,7 +58,7 @@ pub struct EnumSig {
     pub variants: Vec<VariantSig>,
     /// integer type of the discriminant
     pub repr: TyId,
-    /// copy type: every payload type is a copy type and there is no destructor (`docs/language-reference/src/items/enums.md`)
+    /// implements `Copy`: declared `copy enum` (`docs/language-reference/src/items/enums.md`)
     pub is_copy: bool,
     pub destructor: Option<Destructor>,
 }
@@ -144,7 +148,7 @@ pub struct Typed {
 }
 
 impl Typed {
-    /// The user-defined destructor of the struct or enum `def`.
+    /// The destructor of the struct or enum `def` (written or provided).
     pub fn destructor(&self, def: DefId) -> Option<Destructor> {
         match self.structs.get(&def) {
             Some(s) => s.destructor,
@@ -152,13 +156,13 @@ impl Typed {
         }
     }
 
-    /// The destructor that implicit destruction of a value of the struct or enum `def` runs: the user-defined
-    /// destructor unless it is `@explicit`.
+    /// The destructor that implicit destruction of a value of the struct or enum `def` runs: its `@implicit`
+    /// destructor.
     pub fn implicit_destructor(&self, def: DefId) -> Option<DefId> {
-        self.destructor(def).filter(|d| !d.explicit).map(|d| d.def)
+        self.destructor(def).filter(|d| d.implicit).map(|d| d.def)
     }
 
-    /// The structs and enums with a user-defined destructor.
+    /// The structs and enums with a destructor.
     pub fn destructors(&self) -> impl Iterator<Item = (DefId, Destructor)> + '_ {
         let structs = self.structs.iter().filter_map(|(d, s)| Some((*d, s.destructor?)));
         structs.chain(self.enums.iter().filter_map(|(d, e)| Some((*d, e.destructor?))))
@@ -169,9 +173,9 @@ impl Typed {
         self.destructors().find(|(_, d)| d.def == f)
     }
 
-    /// The struct or enum whose destructor is the function `f`, if it is run by implicit destruction (not
-    /// `@explicit`).
+    /// The struct or enum whose destructor is the function `f`, if it is run by implicit destruction
+    /// (`@implicit`).
     pub fn implicit_destructor_owner(&self, f: DefId) -> Option<DefId> {
-        self.destructor_owner(f).filter(|(_, d)| !d.explicit).map(|(owner, _)| owner)
+        self.destructor_owner(f).filter(|(_, d)| d.implicit).map(|(owner, _)| owner)
     }
 }

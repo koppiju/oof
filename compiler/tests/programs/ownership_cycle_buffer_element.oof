@@ -1,7 +1,7 @@
 //@ panic: runtime check O
 // An object is installed through a link into a struct stored inline in a growable array that the object itself holds.
-class Elem(i32 v, ?*Holder child)
-class Holder([Elem] items)
+@affine struct Elem(i32 v, ?*Holder child)
+@affine struct Holder([Elem] items)
 
 u8 main() {
     mut x := new Holder(new [Elem])

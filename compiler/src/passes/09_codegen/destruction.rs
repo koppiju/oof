@@ -161,7 +161,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The call of the implicit destructor of the struct or enum `def` (if any) on the value `value` (a C lvalue,
-    /// passed by value), with the availability mask of its fields: field `i` is unavailable if the C condition
+    /// passed by value and by address, see `symbols::ORIGINAL_PARAM`), with the availability mask of its fields: field `i` is unavailable if the C condition
     /// `moved[i]` holds (missing entries: available), and a non-optional owner field also if it is null (moved
     /// out through a link, D34).
     pub(crate) fn destructor_call_on(&mut self, b: &mut String, def: DefId, value: &str, moved: &[Option<String>]) {
@@ -183,7 +183,7 @@ impl<'a> Cx<'a> {
             true => "~(uint64_t)0".to_string(),
             false => format!("~({})", bits.join(" | ")),
         };
-        let _ = writeln!(b, "    {f}({value}, {mask});");
+        let _ = writeln!(b, "    {f}({value}, {mask}, &{value});");
     }
 
     /// Destroys the object an owner `*p` points to (if any) and frees it.

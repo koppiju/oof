@@ -1,7 +1,7 @@
 //@ run
 use std.io
 
-struct Point(i32 x, i32 y)
+copy struct Point(i32 x, i32 y)
 
 i32 manhattan(&Point p) {
     (if p.x < 0 { -p.x } else { p.x }) + (if p.y < 0 { -p.y } else { p.y })

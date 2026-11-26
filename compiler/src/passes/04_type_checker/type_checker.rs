@@ -9,11 +9,11 @@
 //!
 //! **Phases** (see [`check_program`]), each over all items before the next one starts:
 //! 1. item collection: structs, enums, traits, functions (including `impl`, trait and `extern` members), globals and
-//!    the type parameters of generic items (with the implicit `Copy` bounds of struct parameters) and the `@impl`
+//!    the type parameters of generic items (with the implicit `Copy` / `Affine` bounds) and the `@impl`
 //!    requests; then the self types of all impls,
 //! 2. signatures: error sets (their ids and the numbering of all error ids), struct fields, enum variants (payloads
 //!    and discriminants), function signatures and overload sets, global types, then the enum and struct rules that
-//!    need all signatures (trait impls, self-containment, copy-ness of sum types, the struct rules), then the trait bounds
+//!    need all signatures (trait impls, self-containment, the rules of copy, affine and linear types), then the trait bounds
 //!    of the types written in signatures,
 //! 3. global initializers: type-checked, validated as constant expressions, cyclic initialization reported,
 //! 4. function bodies, then the signature of `main`.
@@ -21,7 +21,9 @@
 //! **Files:**
 //! - `items.rs`: item collection, checking the bodies of all items, `main`,
 //! - `signatures.rs`: signatures of structs, enums, functions and globals; enum and struct rules,
-//! - `structs.rs`: structs versus classes: copy fields, implicit `Copy` bounds, `@impl(...)` requests,
+//! - `structs.rs`: copy types versus move types: copy fields, implicit bounds of type parameters, `@impl(...)`
+//!   requests,
+//! - `affinity.rs`: affine and linear move types: `@affine`, provided and `@implicit` destructors, `Affine`,
 //! - `ctors.rs`: user-defined constructors (`Self init(..)`): their signatures and how they are found,
 //! - `errsets.rs`: error sets, error set types and clauses, error ids,
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
@@ -41,6 +43,7 @@
 //!
 //! Features outside of the current scope (`extend`, ...) are rejected with a "not supported yet" diagnostic.
 
+mod affinity;
 mod body;
 mod coerce;
 mod numeric_notes;
@@ -112,6 +115,8 @@ pub(super) struct FnInfo<'p> {
     trait_decl: Option<DefId>,
     /// a member of an impl of this trait
     trait_impl: Option<DefId>,
+    /// the destructor the compiler provides for a linear type (`resolver::destructors`)
+    provided: bool,
 }
 
 /// A collected `impl` block; its self type is lowered once all items are collected (`collect_impls`).
@@ -153,7 +158,7 @@ pub(super) struct Checker<'p> {
     trait_impls: Vec<TraitImpl>,
     /// the static mode declared for each module (`@!static`)
     module_static: HashMap<ModuleId, StaticMode>,
-    /// the classes declared `@impl(Clone)`
+    /// the move types declared `@impl(Clone)`
     derived_clone: HashSet<DefId>,
     lang: LangItems,
     /// the type parameters of every generic item

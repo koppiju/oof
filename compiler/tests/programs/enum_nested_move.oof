@@ -1,9 +1,9 @@
 //@ compile-fail: the enum holding it is nested in another value's payload
 // A payload cannot be moved out of an enum nested in another enum's payload (behind an owner): the nested enum
 // would be left moved-out where drop elaboration cannot see it.
-class Res(i32 id)
-enum Inner { Has(Res), Empty }
-enum Outer { Wrap(*Inner), Nothing }
+@affine struct Res(i32 id)
+@affine enum Inner { Has(Res), Empty }
+@affine enum Outer { Wrap(*Inner), Nothing }
 
 i32 f(Outer o) {
     match o {

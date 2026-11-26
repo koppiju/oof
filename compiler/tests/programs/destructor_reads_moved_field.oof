@@ -4,12 +4,12 @@
 // (`I`): the destructor is compiled once for all destructions, and values of `Guarded` are partially moved here.
 use std.io
 
-class Leaf(i32 id)
+@affine struct Leaf(i32 id)
 
-class Guarded(i32 id, Leaf a)
+@affine struct Guarded(i32 id, Leaf a)
 
 impl Guarded {
-    u0 drop(Self self) { io::println("drop guarded % (a = %)", self.id, self.a.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop guarded % (a = %)", self.id, self.a.id) }
 }
 
 u8 main() {

@@ -1,0 +1,13 @@
+//@ compile-fail: the destructor of `Worker` must consume field `job`, which has the linear type `?Promise[i32]`
+// The fields left at the end of an `@implicit` destructor are destroyed implicitly, so a linear one must be taken out
+// and consumed on every path.
+@affine struct Worker(i32 id, ?Promise[i32] job)
+impl Worker {
+    @implicit pub u0 drop(Self self) {
+        if self.id > 0 {
+            if some(p) = self.job { Promise::cancel(p) }
+        }
+    }
+}
+
+u8 main() { 0 }

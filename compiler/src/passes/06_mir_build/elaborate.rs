@@ -41,6 +41,7 @@ use super::{Sites, TyCx, reachable};
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::mir::{
     BasicBlock, Body, Const, Local, LocalDecl, Operand, Origin, Place, Rvalue, Statement, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::types::def::ModuleId;
 use crate::utils::diag::Diag;
@@ -81,6 +82,9 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
             }
         }
         checker.terminator(&s, &bb.terminator);
+        if let TerminatorKind::Return = bb.terminator.kind {
+            linearity.destructor_end(&cx, &s, bb.terminator.origin);
+        }
         let completed = cx.terminator_effect(&body.locals, &mut s, &bb.terminator.kind);
         if !completed.is_empty() {
             completions.insert((b, bb.statements.len()), completed);

@@ -1,7 +1,7 @@
 //@ panic: runtime check O
 // The ownership check walks the parents stored in the three-word headers of `Node` objects and of the element
 // storage of `[*Node]` (see `header_layout_parent.oof`): the node would be stored below itself.
-class Node(i64 v, ?*Node next, [*Node] kids)
+@affine struct Node(i64 v, ?*Node next, [*Node] kids)
 
 u0 adopt(&mut Node parent, *Node kid) {
     parent.kids.push(kid)

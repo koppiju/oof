@@ -3,7 +3,7 @@
 // access check in `bump` finds the context's shared view on `acc` and panics.
 use std.io
 
-struct Acc(i32 total)
+copy struct Acc(i32 total)
 
 u0 bump(&mut Acc a) { a.total += 1 }
 

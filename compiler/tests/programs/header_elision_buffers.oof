@@ -3,7 +3,7 @@
 // no header (no relocation check remains on them); slices and links into the storage carry no root.
 use std.io
 
-class Item(i64 id, [i64] values)
+@affine struct Item(i64 id, [i64] values)
 
 i64 total([]i64 s) {
     mut i64 n = 0

@@ -274,8 +274,8 @@ impl<'p> Checker<'p> {
         hir::Stmt::Unpack { targets: out, value: v }
     }
 
-    /// The fields of the unpacked value of type `t`, which must be a struct without destructor whose fields
-    /// are all visible; `None` after an error.
+    /// The fields of the unpacked value of type `t`, which must be a struct without a written destructor (a provided
+    /// one only destroys the fields) whose fields are all visible; `None` after an error.
     fn unpacked_fields(&mut self, t: TyId, span: Span) -> Option<Vec<FieldSig>> {
         match self.kind_of(t) {
             TyKind::Struct { def, args } => {
@@ -283,11 +283,13 @@ impl<'p> Checker<'p> {
                 for f in &mut sig.fields {
                     f.ty = self.types.subst(f.ty, &args);
                 }
-                if sig.destructor.is_some() {
-                    self.error(
-                        span,
-                        format!("`{}` has a destructor and cannot be unpacked", self.program.def(def).name),
-                    );
+                if let Some(d) = sig.destructor.filter(|d| !d.provided) {
+                    let (n, decl) = (&self.program.def(def).name, self.program.def(d.def));
+                    let diag = Diag::error(self.module, span, format!("`{n}` has a destructor and cannot be unpacked"))
+                        .label(decl.module, decl.span, "the destructor is declared here")
+                        .note("unpacking moves every field out, so the destructor could not run on the value")
+                        .note("hint: access the fields one by one instead");
+                    self.diags.push(diag);
                 }
                 for f in &sig.fields {
                     self.check_field_visible(def, &f.name, f.is_pub, span);

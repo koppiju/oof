@@ -2,10 +2,10 @@
 // must be consumed by `Ticket::redeem` (or `Ticket::refund`).
 use std.io
 
-pub class Ticket(i32 id)
+pub struct Ticket(i32 id)
 
 impl Ticket {
-    u0 drop(Self self) { io::println("ticket % destroyed", self.id) }
+    @implicit u0 drop(Self self) { io::println("ticket % destroyed", self.id) }
 
     pub Ticket issue(i32 id) { Ticket(id) }
 

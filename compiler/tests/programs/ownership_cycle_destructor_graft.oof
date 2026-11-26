@@ -3,11 +3,11 @@
 // object under `x`'s object: putting `x` back would make the two objects own each other.
 use std.io
 
-class Node(i32 v, ?*Node next)
-class Grafter(&mut Node into, &mut Node from)
+@affine struct Node(i32 v, ?*Node next)
+@affine struct Grafter(&mut Node into, &mut Node from)
 
 impl Grafter {
-    u0 drop(Self self) { self.into.next = self.from.next }
+    @implicit pub u0 drop(Self self) { self.into.next = self.from.next }
 }
 
 u8 main() {

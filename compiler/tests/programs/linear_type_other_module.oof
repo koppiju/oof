@@ -1,0 +1,9 @@
+//@ run
+// A linear type of another module is consumed by its public consuming functions; its provided destructor is private.
+use src.modules.file::File
+
+u8 main() {
+    f := File::open(3)
+    File::close(f)
+    0
+}

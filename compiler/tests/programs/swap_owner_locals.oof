@@ -3,7 +3,7 @@
 // the wrong type, so the C code did not compile.
 use std.io
 
-class Box(i32 v)
+@affine struct Box(i32 v)
 
 u8 main() {
     mut a := new Box(1)

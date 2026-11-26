@@ -5,9 +5,9 @@ use std.io
 
 errset E { BAD }
 
-struct Node(i32 v)
-class S(i32 a, *Node b)
-struct Holder(?&i32 r)
+copy struct Node(i32 v)
+@affine struct S(i32 a, *Node b)
+copy struct Holder(?&i32 r)
 
 u0 escape(&mut Holder h, bool fail) !E {
     s := S(1, new Node(2))

@@ -4,7 +4,7 @@
 // link (D13).
 use std.io
 
-class S(i32 v, [i32] items, ?&mut S me)
+@affine struct S(i32 v, [i32] items, ?&mut S me)
 
 u8 main() {
     mut o := new S(1, new [i32], none)

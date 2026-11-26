@@ -1,5 +1,5 @@
 // Binary search tree with parent links; rotations re-link ownership through links.
-class Tree(
+@affine struct Tree(
     i32 key,
     ?*Tree left,
     ?*Tree right,

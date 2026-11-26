@@ -3,10 +3,10 @@
 // known about `i` before (`i < a.len`) no longer holds at the access.
 use std.io
 
-class Bumper(&mut usize p)
+@affine struct Bumper(&mut usize p)
 
 impl Bumper {
-    u0 drop(Self self) { *self.p = 100 }
+    @implicit pub u0 drop(Self self) { *self.p = 100 }
 }
 
 u8 main() {

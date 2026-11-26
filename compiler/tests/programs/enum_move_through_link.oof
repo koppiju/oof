@@ -1,6 +1,6 @@
 //@ compile-fail: cannot bind a value of the move type `Res` through a link
-class Res(i32 id)
-enum Item { Single(Res), Boxed(*Res) }
+@affine struct Res(i32 id)
+@affine enum Item { Single(Res), Boxed(*Res) }
 
 i32 f(&mut Item it) {
     match *it {

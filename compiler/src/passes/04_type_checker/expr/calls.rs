@@ -19,6 +19,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
+use crate::utils::diag::Diag;
 use crate::passes::type_checker::types::primitive;
 use crate::passes::type_checker::{Checker, path_str, plural};
 
@@ -411,17 +412,18 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Intrinsic { kind, args: vec![first, second] }, result, span, origin)
     }
 
-    /// A destructor can be called explicitly only if it is `@explicit`; other destructors run only when a value is
-    /// destroyed implicitly (`docs/language-reference/src/ownership/lifecycle.md#destructors`).
+    /// An `@implicit` destructor cannot be called explicitly: it runs only when a value is destroyed implicitly
+    /// (`docs/language-reference/src/ownership/lifecycle.md#destructors`).
     fn check_destructor_call(&mut self, def: DefId, name: &str, span: Span) {
         let mut dtors = self.structs.values().map(|s| s.destructor).chain(self.enums.values().map(|e| e.destructor));
-        if dtors.any(|d| d.is_some_and(|d| d.def == def && !d.explicit)) {
-            self.error_note(
-                span,
-                format!("the destructor `{}` cannot be called explicitly", name),
-                "it runs when a value is destroyed; destroy a value early with `discard x`, or declare the destructor \
-                 `@explicit` to make calling it the only way to destroy values of the type",
-            );
+        if dtors.any(|d| d.is_some_and(|d| d.def == def && d.implicit)) {
+            let decl = self.program.def(def);
+            let d = Diag::error(self.module, span, format!("the destructor `{}` cannot be called explicitly", name))
+                .label(decl.module, decl.span, "the destructor is declared `@implicit` here")
+                .note("an `@implicit` destructor runs when a value is destroyed implicitly, e.g. at the end of its scope")
+                .note("hint: destroy the value early with `discard x`, or remove `@implicit` to make calling the \
+                       destructor the only way to destroy values of the type");
+            self.diags.push(d);
         }
     }
 
@@ -435,7 +437,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `Self(..)` in an impl of a struct or class: a call of the field-wise constructor (never of an `init`, so that
+    /// `Self(..)` in an impl of a struct: a call of the field-wise constructor (never of an `init`, so that
     /// a constructor builds its value without recursion or ambiguity; D71), with the type arguments of `Self` unless
     /// given explicitly. `None` if `path` is not `Self`.
     // the parameters describe the call
@@ -467,7 +469,7 @@ impl<'p> Checker<'p> {
         self.struct_items.get(&def).is_some_and(|(_, item, s)| item.is_pub && s.fields.iter().all(|f| f.is_pub))
     }
 
-    /// A constructor call `T(..)` of the struct or class `def` (D71, `docs/language-reference/src/items/structs.md#constructors`):
+    /// A constructor call `T(..)` of the struct `def` (D71, `docs/language-reference/src/items/structs.md#constructors`):
     /// overload resolution among the accessible user-defined constructors `Self init(..)` and the field-wise
     /// constructor `T(a, b)` / `T(x: a, y: b)` where it is accessible. The type arguments of a generic type are
     /// `known` (explicit, or those of `Self`) or inferred.

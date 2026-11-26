@@ -1,0 +1,39 @@
+//@ run
+// A struct or enum without `copy` and `@affine` is linear (D82b): the compiler provides an explicit, private,
+// field-wise destructor, so every value is consumed on every path — by `T::drop(x)`, by another consuming function,
+// by moving it away, or by moving its fields out.
+use std.io
+
+@affine struct Buf(i32 size)
+impl Buf { @implicit pub u0 drop(Self self) { io::println("buf % freed", self.size) } }
+
+struct File(i32 fd, *Buf buf)
+
+enum Mode { Read, Write(*Buf) }
+
+// a generic linear struct has no implicit bound: it may hold a promise, as long as its values are consumed without
+// its provided destructor (which could not destroy the promise)
+struct Job[T](T work, i32 id)
+
+// a consuming function: takes the file by value and destroys it
+u0 close(File f) {
+    io::println("closing %", f.fd)
+    File::drop(f)
+}
+
+u8 main() {
+    a := File(3, new Buf(16))
+    close(a)
+    b := File(4, new Buf(32))
+    File::drop(b)
+    // moving the fields out consumes the value like destructuring
+    fd, buf := File(5, new Buf(64))
+    io::println("unpacked %", fd)
+    m := Mode::Write(buf)
+    Mode::drop(m)
+    Mode::drop(Mode::Read)
+    work, id := Job(context { 42 }, 9)
+    io::println("job % returned %", id, Promise::join(work))
+    io::println("done")
+    0
+}

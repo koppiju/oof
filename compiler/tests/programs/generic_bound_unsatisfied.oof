@@ -2,7 +2,7 @@
 // Bounds are checked where type arguments are inferred: `Point` does not implement `Ord`.
 use std.cmp::max
 
-struct Point(i32 x, i32 y)
+copy struct Point(i32 x, i32 y)
 
 u8 main() {
     p := max(Point(1, 2), Point(3, 4))

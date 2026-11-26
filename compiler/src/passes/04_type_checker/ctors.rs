@@ -1,5 +1,5 @@
 //! User-defined constructors (D71, `docs/language-reference/src/items/structs.md#constructors`): associated functions
-//! `Self init(params) [!E]` in an inherent impl of a struct or class. They are called as `T(args)` (and
+//! `Self init(params) [!E]` in an inherent impl of a struct. They are called as `T(args)` (and
 //! `new T(args)`) together with the field-wise constructor, by the usual overload resolution (`expr/calls.rs`);
 //! `init` is never called by name.
 
@@ -36,7 +36,7 @@ impl<'p> Checker<'p> {
         })
     }
 
-    /// The well-formed user-defined constructors of the struct or class `def` (malformed ones are reported by
+    /// The well-formed user-defined constructors of the struct `def` (malformed ones are reported by
     /// [`Self::check_ctor_sig`] and not called).
     pub(super) fn ctors_of(&mut self, def: DefId) -> Vec<DefId> {
         let fns = self.program.assoc_fns(def, CTOR_NAME);
@@ -64,7 +64,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Checks the signature of the constructor `def` (registered in `fns`): declared for a struct or class, as an
+    /// Checks the signature of the constructor `def` (registered in `fns`): declared for a struct, as an
     /// associated function returning `Self`, with parameter types that differ from the field types, and without
     /// `@implicit` (implicit conversions by constructors are not supported yet).
     pub(super) fn check_ctor_sig(&mut self, def: DefId) {
@@ -72,7 +72,7 @@ impl<'p> Checker<'p> {
         let (item, sig) = (info.item, &info.f.sig);
         match self.ctor_problem(def) {
             Some(CtorProblem::NotAStruct) => {
-                self.error(sig.name.span, "only structs and classes can declare a constructor `init`")
+                self.error(sig.name.span, "only structs can declare a constructor `init`")
             }
             Some(CtorProblem::Malformed) => self.error_note(
                 sig.span,

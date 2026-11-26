@@ -3,7 +3,7 @@
 // (optimized mode), with the results of the checked program.
 use std.io
 
-struct Rng(u64 state)
+copy struct Rng(u64 state)
 
 impl Rng {
     u64 mut.next() {
@@ -12,7 +12,7 @@ impl Rng {
     }
 }
 
-class Clock(u8 hour, u8 minute, Rng jitter)
+@affine struct Clock(u8 hour, u8 minute, Rng jitter)
 
 u0 tick(&mut Clock c) {
     c.minute = (c.minute + 1) % 60

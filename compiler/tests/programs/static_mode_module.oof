@@ -1,7 +1,7 @@
 //@ compile-fail: static mode forbids the runtime lifetime check L0001 in `link`
 @!static
 // the whole module is static
-class Node(i32 value, ?*Node next, ?&mut Node prev)
+@affine struct Node(i32 value, ?*Node next, ?&mut Node prev)
 
 u0 link(mut *Node a, mut *Node b) {
     b.prev = some(&mut *a)

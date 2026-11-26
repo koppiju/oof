@@ -86,17 +86,17 @@ fn break_with_value_in_collecting_for() {
 
 #[test]
 fn move_and_link_elements_collect_into_growable_array() {
-    let src = "class C(i32 v)\nu8 main() {\nm := for i in 0..2 { C(i) }\na := 1\nl := for i in 0..2 { &a }\n0\n}";
+    let src = "@affine struct C(i32 v)\nu8 main() {\nm := for i in 0..2 { C(i) }\na := 1\nl := for i in 0..2 { &a }\n0\n}";
     let t = ok(src);
     assert_eq!(local_ty(&t, "m"), "[struct]");
     assert_eq!(local_ty(&t, "l"), "[&i32]");
     err(
-        "class C(i32 v)\nu8 main() {\n[C; 2] a = for i in 0..2 { C(i) }\n0\n}",
+        "@affine struct C(i32 v)\nu8 main() {\n[C; 2] a = for i in 0..2 { C(i) }\n0\n}",
         "cannot produce a `[C; 2]`: its elements of type `C` are not plain copy values",
     );
     err_main("a := 1\n[&i32; 2] l = for i in 0..2 { &a }", "elements of type `&i32` are not plain copy values");
     // a copy struct holding a link is not plain data either
-    let src = "struct R(&i32 r)\nu8 main() {\na := 1\nrs := for i in 0..2 { R(&a) }\n0\n}";
+    let src = "copy struct R(&i32 r)\nu8 main() {\na := 1\nrs := for i in 0..2 { R(&a) }\n0\n}";
     assert_eq!(local_ty(&ok(src), "rs"), "[struct]");
     let t = ok(&format!("{POINT}u8 main() {{\nps := for i in 0..2 {{ Point(i, i) }}\n0\n}}"));
     assert_eq!(local_ty(&t, "ps"), "[struct; 2]");

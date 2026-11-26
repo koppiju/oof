@@ -3,7 +3,8 @@
 
 use crate::datastructures::ir::ast::*;
 
-pub(super) fn renumber_module(module: &mut Module) {
+/// Assigns the node ids of a whole module (again, after the compiler added items to it).
+pub fn renumber_module(module: &mut Module) {
     let mut r = Renumber { next: 0 };
     for attr in &mut module.attrs {
         r.attr(attr);

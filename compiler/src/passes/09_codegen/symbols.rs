@@ -15,6 +15,12 @@ use crate::utils::items;
 pub(crate) const AVAIL_PARAM: &str = "oof_avail";
 const AVAIL_PARAM_DECL: &str = "uint64_t oof_avail";
 
+/// The second hidden parameter of an implicit destructor: the address of the destroyed value. The receiver is a copy
+/// of it; an optional field the destructor takes out of the receiver is set to `none` in the destroyed value too, so
+/// that the destruction does not destroy the taken value again after the destructor returns.
+pub(crate) const ORIGINAL_PARAM: &str = "oof_orig";
+const ORIGINAL_PARAM_DECL: &str = "void *oof_orig";
+
 impl Cx<'_> {
     /// Whether the body of `def` is a C function (functions and global initializers).
     pub(crate) fn is_fn_def(&self, def: DefId) -> bool {
@@ -77,13 +83,13 @@ impl Cx<'_> {
     }
 
     /// `R oof_f_N(T1 p1, ...)` for a body. An implicit destructor also takes the availability mask of its
-    /// receiver's fields ([`AVAIL_PARAM`]).
+    /// receiver's fields ([`AVAIL_PARAM`]) and the address of the destroyed value ([`ORIGINAL_PARAM`]).
     pub(crate) fn body_prototype(&mut self, body: &mir::Body) -> String {
         let name = self.fn_name(body.owner);
         let params: Vec<(TyId, Option<String>)> =
             body.args().map(|arg| (body.local(arg).ty, Some(format!("p{}", arg.0)))).collect();
         let hidden: &[&str] = match self.typed.implicit_destructor_owner(body.owner) {
-            Some(_) => &[AVAIL_PARAM_DECL],
+            Some(_) => &[AVAIL_PARAM_DECL, ORIGINAL_PARAM_DECL],
             None => &[],
         };
         self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params, hidden)

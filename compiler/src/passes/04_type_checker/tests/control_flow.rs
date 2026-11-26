@@ -84,7 +84,7 @@ fn match_unreachable_arm_warning() {
 
 #[test]
 fn match_on_enums() {
-    let src = "enum Color { Red, Green, Blue }\n";
+    let src = "copy enum Color { Red, Green, Blue }\n";
     ok(&format!(
         "{}[]char name(Color c) {{ match c {{ Color::Red => \"red\", Color::Green => \"green\", Color::Blue => \"blue\" }} }}\nu8 main() {{ 0 }}",
         src
@@ -102,7 +102,7 @@ fn match_on_enums() {
 
 #[test]
 fn match_on_optionals_and_binding_modes() {
-    let src = "class Node(i32 value, ?*Node next)\n";
+    let src = "@affine struct Node(i32 value, ?*Node next)\n";
     let t = ok(&format!("{}i32 f(&?*Node r) {{ if some(n) = r {{ n.value }} else {{ 0 }} }}\nu8 main() {{ 0 }}", src));
     // matching a link to an optional binds a link to the owner's target
     let has_link_binding = t.bodies.values().any(|b| {
@@ -123,7 +123,7 @@ fn match_on_optionals_and_binding_modes() {
         "u8 f(? ?bool o) { match o { none => 0, some(none) => 1, some(some(true)) => 2, some(some(false)) => 3 } }\nu8 main() { 0 }",
     );
     err(
-        "class P(*u32 a)\nu8 f(&?P r) { if some(p) = r { 1 } else { 0 } }\nu8 main() { 0 }",
+        "@affine struct P(*u32 a)\nu8 f(&?P r) { if some(p) = r { 1 } else { 0 } }\nu8 main() { 0 }",
         "cannot bind a value of the move type `P` through a link",
     );
 }
@@ -131,7 +131,7 @@ fn match_on_optionals_and_binding_modes() {
 /// D12: an optional place reached through a link (`*l`) is matched by transfer; a link to an optional binds links.
 #[test]
 fn match_through_link_transfers_or_links() {
-    let src = "class Node(i32 value, ?*Node next)\n";
+    let src = "@affine struct Node(i32 value, ?*Node next)\n";
     let t = ok(&format!(
         "{}u8 main() {{ mut ?*Node h = none\n&mut ?*Node head = &mut h\nif some(mut old) = *head {{ }}\nif some(l) = head {{ l.value = 1 }}\n0 }}",
         src

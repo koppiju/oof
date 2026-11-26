@@ -2,7 +2,7 @@
 
 use super::*;
 
-const PAIR: &str = "struct Pair[A, B](A first, B second)\n";
+const PAIR: &str = "copy struct Pair[A, B](A first, B second)\n";
 
 /// The type arguments of the first call of a function named `name` in `main`.
 fn call_ty_args(t: &Typed, name: &str, program_src: &str) -> Vec<String> {
@@ -25,7 +25,7 @@ fn generic_structs_and_type_arguments() {
     let t = ok(&format!("{PAIR}u8 main() {{ Pair[u8, bool] p = Pair(1, true); q := Pair(2u16, 'c'); x := p.first; 0 }}"));
     assert_eq!(local_ty(&t, "x"), "u8");
     err(&format!("{PAIR}u8 main() {{ Pair[u8] p = Pair(1, true); 0 }}"), "`Pair` takes 2 type arguments but 1 given");
-    err("struct S(i32 x)\nu8 main() { S[i32] s = S(1); 0 }", "`S` does not take type arguments");
+    err("copy struct S(i32 x)\nu8 main() { S[i32] s = S(1); 0 }", "`S` does not take type arguments");
     err(&format!("{PAIR}u8 main() {{ Pair[u8, bool] p = Pair(true, 1); 0 }}"), "mismatched types");
 }
 
@@ -36,9 +36,9 @@ fn type_arguments_are_inferred_from_arguments_and_expected_type() {
     assert_eq!(call_ty_args(&t, "id", src), vec!["u16"]);
     assert_eq!(local_ty(&t, "b"), "bool");
     // only the expected type determines `T`
-    ok("struct Box[T](?T v)\nimpl[T] Box[T] { Self empty() { Box(none) } }\nu8 main() { Box[i32] b = Box::empty(); 0 }");
+    ok("copy struct Box[T](?T v)\nimpl[T] Box[T] { Self empty() { Box(none) } }\nu8 main() { Box[i32] b = Box::empty(); 0 }");
     err(
-        "struct Box[T](?T v)\nimpl[T] Box[T] { Self empty() { Box(none) } }\nu8 main() { b := Box::empty(); 0 }",
+        "copy struct Box[T](?T v)\nimpl[T] Box[T] { Self empty() { Box(none) } }\nu8 main() { b := Box::empty(); 0 }",
         "cannot infer the type argument `T` of `Box::empty`",
     );
 }
@@ -63,7 +63,7 @@ fn brackets_after_a_name_depend_on_what_it_denotes() {
     // a global array is indexed
     ok("[u8; 2] TABLE = [1, 2]\nu8 main() { a := TABLE[1]; 0 }");
     // a generic struct and a payload-free variant of a generic enum take type arguments
-    let generic = "struct P[T](T v)\nenum M[T] { Just(T), Nothing }\n";
+    let generic = "copy struct P[T](T v)\ncopy enum M[T] { Just(T), Nothing }\n";
     ok(&format!("{generic}u8 main() {{ p := P[u16](1); u16 v = p.v; m := M::Nothing[u32]; 0 }}"));
     err(&format!("{generic}u8 main() {{ p := P[u16](1); u8 v = p.v; 0 }}"), "mismatched types");
     // brackets after a function name must hold a type
@@ -72,7 +72,7 @@ fn brackets_after_a_name_depend_on_what_it_denotes() {
 
 #[test]
 fn explicit_type_arguments_of_methods() {
-    let t = ok("struct S(u8 x)\nimpl S { T .pick[T](T v) { v } }\nu8 main() { s := S(1); a := s.pick[u16](2); 0 }");
+    let t = ok("copy struct S(u8 x)\nimpl S { T .pick[T](T v) { v } }\nu8 main() { s := S(1); a := s.pick[u16](2); 0 }");
     assert_eq!(local_ty(&t, "a"), "u16");
 }
 
@@ -91,63 +91,62 @@ fn bounds_allow_trait_functions_and_operators() {
     // `T: Copy` makes a parameter a copy type; `T: Clone` gives `clone`
     ok("T dup[T: Copy](T x) { y := x; x }\nT c[T: Clone](&T x) { x.clone() }\nu8 main() { 0 }");
     err("u0 f[T: Nope](T x) { }\nu8 main() { 0 }", "cannot find trait `Nope`");
-    err("struct S(i32 x)\nu0 f[T: S](T x) { }\nu8 main() { 0 }", "`S` is not a trait");
+    err("copy struct S(i32 x)\nu0 f[T: S](T x) { }\nu8 main() { 0 }", "`S` is not a trait");
 }
 
 #[test]
 fn bounds_are_checked_at_instantiation() {
     err(
-        "struct P(i32 x)\nbool lt[T: Ord](&T a, &T b) { *a < *b }\nu8 main() { x := lt(&P(1), &P(2)); 0 }",
+        "copy struct P(i32 x)\nbool lt[T: Ord](&T a, &T b) { *a < *b }\nu8 main() { x := lt(&P(1), &P(2)); 0 }",
         "the trait bound `P: Ord` is not satisfied",
     );
     // in generic code, a type parameter must carry the bound itself
     err("bool lt[T: Ord](&T a, &T b) { *a < *b }\nbool f[U](&U a) { lt(a, a) }\nu8 main() { 0 }", "add the bound to the type parameter: `U: Ord`");
-    err("struct S[T: Ord](T v)\nstruct P(i32 x)\nu0 f(S[P] s) { }\nu8 main() { 0 }", "`P: Ord` is not satisfied");
+    err("copy struct S[T: Ord](T v)\ncopy struct P(i32 x)\nu0 f(S[P] s) { }\nu8 main() { 0 }", "`P: Ord` is not satisfied");
 }
 
 #[test]
 fn generic_enums_and_patterns() {
     let t = ok(
-        "enum Opt[T] { No, Yes(T) }\n\
+        "copy enum Opt[T] { No, Yes(T) }\n\
          T get[T](Opt[T] o, T d) { match o { Opt::Yes(v) => v, Opt::No => d } }\n\
          u8 main() { a := get(Opt::Yes(3u8), 4); Opt[bool] n = Opt::No; b := get(n, true); 0 }",
     );
     assert_eq!(local_ty(&t, "a"), "u8");
     assert_eq!(local_ty(&t, "b"), "bool");
-    err("enum Opt[T] { No, Yes(T) }\nu8 main() { n := Opt::No; 0 }", "cannot infer the type argument `T` of `Opt`");
+    err("copy enum Opt[T] { No, Yes(T) }\nu8 main() { n := Opt::No; 0 }", "cannot infer the type argument `T` of `Opt`");
 }
 
 #[test]
 fn generic_impls() {
-    ok("struct S[T](T v)\nimpl[T] S[T] { &T .get() { &this.v } u0 mut.set(T v) { this.v = v } }\n\
+    ok("copy struct S[T](T v)\nimpl[T] S[T] { &T .get() { &this.v } u0 mut.set(T v) { this.v = v } }\n\
         u8 main() { mut s := S(1u8); s.set(2); u8 x = *s.get(); 0 }");
-    err("struct S[T](T v)\nimpl S[i32] { }\nu8 main() { 0 }", "must apply the type to the impl's type parameters");
-    err("struct S(i32 v)\nimpl[T] S { }\nu8 main() { 0 }", "does not occur in the type of the impl");
+    err("copy struct S[T](T v)\nimpl S[i32] { }\nu8 main() { 0 }", "must apply the type to the impl's type parameters");
+    err("copy struct S(i32 v)\nimpl[T] S { }\nu8 main() { 0 }", "does not occur in the type of the impl");
     // a second inherent impl with a bound adds methods only for the instances that satisfy it
     err(
-        "struct S[T](T v)\nimpl[T: Ord] S[T] { bool .big(&T o) { this.v > *o } }\nstruct P(i32 x)\n\
+        "copy struct S[T](T v)\nimpl[T: Ord] S[T] { bool .big(&T o) { this.v > *o } }\ncopy struct P(i32 x)\n\
          u8 main() { s := S(P(1)); x := s.big(&P(2)); 0 }",
         "`P: Ord` is not satisfied",
     );
 }
 
-/// The type parameters of a struct are implicitly bounded by `Copy`, so every instance is a copy type
-/// (`docs/language-reference/src/types/generics.md`); classes have no such bound.
+/// The type parameters of a copy struct are implicitly bounded by `Copy`, so every instance is a copy type
+/// (`docs/language-reference/src/types/generics.md`); other structs have no such bound.
 #[test]
 fn generic_structs_take_copy_types() {
-    ok("struct W[T](T v)\nu8 main() { a := W(1); b := a; c := a; 0 }");
-    ok("struct W[T](T v, &T r)\nstruct P(i32 x)\nu8 main() { p := P(1); a := W(P(2), &p); b := a; c := a; 0 }");
-    let not_copy = "the trait bound `*i32: Copy` is not satisfied [the type arguments of the struct `W` must be copy \
-                    types (a struct is always a copy type); declare `W` as `class` to allow type arguments that are not \
-                    copy types]";
-    err("struct W[T](T v)\nu8 main() { W[*i32] a = W(new 1); 0 }", not_copy);
-    err("struct W[T](T v)\nu0 f(W[*i32] w) { }\nu8 main() { 0 }", not_copy);
-    err("class C(i32 v)\nstruct W[T](T v)\nu8 main() { a := W(C(1)); 0 }", "the trait bound `C: Copy` is not satisfied");
-    err("struct W[T](*T v)\nu8 main() { 0 }", "field `v` of the struct `W` has type `*T`, which is not a copy type");
-    ok("class B[T](T v)\nu8 main() { a := B(new 1); b := B(1); 0 }");
+    ok("copy struct W[T](T v)\nu8 main() { a := W(1); b := a; c := a; 0 }");
+    ok("copy struct W[T](T v, &T r)\ncopy struct P(i32 x)\nu8 main() { p := P(1); a := W(P(2), &p); b := a; c := a; 0 }");
+    let not_copy = "the trait bound `*i32: Copy` is not satisfied [the type arguments of the copy type `W` must be copy \
+                    types; hint: remove `copy` from `W` to allow type arguments that are not copy types]";
+    err("copy struct W[T](T v)\nu8 main() { W[*i32] a = W(new 1); 0 }", not_copy);
+    err("copy struct W[T](T v)\nu0 f(W[*i32] w) { }\nu8 main() { 0 }", not_copy);
+    err("@affine struct C(i32 v)\ncopy struct W[T](T v)\nu8 main() { a := W(C(1)); 0 }", "the trait bound `C: Copy` is not satisfied");
+    err("copy struct W[T](*T v)\nu8 main() { 0 }", "field `v` of the copy type `W` has type `*T`, which is not a copy type");
+    ok("@affine struct B[T](T v)\nu8 main() { a := B(new 1); b := B(1); 0 }");
     // the bound is implied by struct types in the header of an impl and in function signatures
-    ok("struct W[T](T v)\nimpl[T] W[T] { T .get() { this.v } }\nu8 main() { a := W(1); b := a.get(); c := a; 0 }");
-    ok("struct W[T](T v)\nT get[T](W[T] w) { x := w; w.v }\nu8 main() { b := get(W(1)); 0 }");
+    ok("copy struct W[T](T v)\nimpl[T] W[T] { T .get() { this.v } }\nu8 main() { a := W(1); b := a.get(); c := a; 0 }");
+    ok("copy struct W[T](T v)\nT get[T](W[T] w) { x := w; w.v }\nu8 main() { b := get(W(1)); 0 }");
     // ... but not elsewhere
-    err("struct W[T](T v)\nu0 f[T](T t) { w := W(t) }\nu8 main() { 0 }", "add the bound to the type parameter: `T: Copy`");
+    err("copy struct W[T](T v)\nu0 f[T](T t) { w := W(t) }\nu8 main() { 0 }", "add the bound to the type parameter: `T: Copy`");
 }

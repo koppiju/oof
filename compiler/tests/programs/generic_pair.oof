@@ -1,9 +1,9 @@
 //@ run
-// Generic classes and functions: `Pair[A, B]`, type argument inference (from arguments and from the expected type),
+// Generic move types and functions: `Pair[A, B]`, type argument inference (from arguments and from the expected type),
 // explicit type arguments, generic enums, and owners inside generic types.
 use std.io
 
-class Pair[A, B](A first, B second)
+@affine struct Pair[A, B](A first, B second)
 
 impl[A, B] Pair[A, B] {
     Pair[B, A] swapped(Self p) {
@@ -14,7 +14,7 @@ impl[A, B] Pair[A, B] {
     &A .left() { &this.first }
 }
 
-enum Maybe[T] { Nothing, Just(T) }
+copy enum Maybe[T] { Nothing, Just(T) }
 
 T or_else[T](Maybe[T] m, T fallback) {
     match m {

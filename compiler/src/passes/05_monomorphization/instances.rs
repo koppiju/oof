@@ -145,9 +145,8 @@ impl Mono<'_> {
             fields.push(FieldSig { def, name: f.name.clone(), ty, is_pub: f.is_pub });
         }
         self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
-        let is_copy = sig.is_copy && fields.iter().all(|f| self.is_copy(f.ty));
-        let destructor = sig.destructor.map(|d| Destructor { def: self.fn_instance(d.def, args), explicit: d.explicit });
-        self.typed.structs.insert(inst, StructSig { fields, is_copy, destructor });
+        let destructor = sig.destructor.map(|d| self.destructor_instance(d, args));
+        self.typed.structs.insert(inst, StructSig { fields, is_copy: sig.is_copy, destructor });
     }
 
     fn enum_instance(&mut self, inst: DefId, sig: &EnumSig, args: &[TyId]) {
@@ -162,9 +161,41 @@ impl Mono<'_> {
             variants.push(VariantSig { def, name: v.name.clone(), fields, field_names: v.field_names.clone(), discriminant: v.discriminant });
         }
         self.program.children.insert(inst, variants.iter().map(|v| v.def).collect());
-        let destructor = sig.destructor.map(|d| Destructor { def: self.fn_instance(d.def, args), explicit: d.explicit });
-        let is_copy = destructor.is_none() && variants.iter().flat_map(|v| v.fields.clone()).all(|t| self.is_copy(t));
-        self.typed.enums.insert(inst, EnumSig { variants, repr: sig.repr, is_copy, destructor });
+        let destructor = sig.destructor.map(|d| self.destructor_instance(d, args));
+        self.typed.enums.insert(inst, EnumSig { variants, repr: sig.repr, is_copy: sig.is_copy, destructor });
+    }
+
+    /// The destructor `d` of a generic struct or enum for the instance with the type arguments `args`. An implicit
+    /// destructor is instantiated right away (destruction runs it). An explicit one is instantiated only when it is
+    /// called ([`Self::fn_instance`] records the instance then, see [`Self::record_destructor_instance`]): an instance
+    /// whose explicit destructor would be rejected (e.g. the provided field-wise one of a linear struct with a linear
+    /// type argument) is fine as long as its values are consumed otherwise. Until then, the destructor names the
+    /// generic function.
+    fn destructor_instance(&mut self, d: Destructor, args: &[TyId]) -> Destructor {
+        let def = match d.implicit {
+            true => self.fn_instance(d.def, args),
+            false => self.fn_instances.get(&(d.def, args.to_vec())).copied().unwrap_or(d.def),
+        };
+        Destructor { def, ..d }
+    }
+
+    /// Records `inst`, the instance of `generic` for `args`, as the destructor of the instance of its struct or enum
+    /// if `generic` is the explicit destructor of a generic struct or enum (see [`Self::destructor_instance`]).
+    fn record_destructor_instance(&mut self, generic: DefId, args: &[TyId], inst: DefId) {
+        let structs = self.generic_structs.iter().map(|(a, s)| (*a, s.destructor));
+        let owner = structs
+            .chain(self.generic_enums.iter().map(|(a, e)| (*a, e.destructor)))
+            .find_map(|(adt, d)| d.filter(|d| d.def == generic && !d.implicit).map(|_| adt));
+        let Some(adt_inst) = owner.and_then(|adt| self.adt_instances.get(&(adt, args.to_vec())).copied()) else {
+            return;
+        };
+        let dtor = match self.typed.structs.get_mut(&adt_inst) {
+            Some(s) => &mut s.destructor,
+            None => &mut self.typed.enums.get_mut(&adt_inst).expect("an enum instance").destructor,
+        };
+        if let Some(d) = dtor {
+            d.def = inst;
+        }
     }
 
     /// The instance of the generic function `def` for the concrete type arguments `args` (`def` itself for a
@@ -185,6 +216,7 @@ impl Mono<'_> {
         let name = self.instance_name(def, sig.self_ty, &args[inherited.min(args.len())..]);
         let inst = self.add_fn(def, name, sig);
         self.fn_instances.insert((def, args.to_vec()), inst);
+        self.record_destructor_instance(def, args, inst);
         self.queue.push_back(Job { def: inst, generic: def, args: args.to_vec() });
         inst
     }

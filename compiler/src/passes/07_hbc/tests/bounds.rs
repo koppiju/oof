@@ -55,7 +55,7 @@ fn bounds_index_changed_through_a_link_stays() {
 /// what is known about the locals whose address is taken.
 #[test]
 fn bounds_index_changed_by_a_destructor_stays() {
-    let src = "class Bumper(&mut usize p)\nimpl Bumper { u0 drop(Self self) { *self.p = 100 } }\n\
+    let src = "@affine struct Bumper(&mut usize p)\nimpl Bumper { @implicit pub u0 drop(Self self) { *self.p = 100 } }\n\
                u8 main() { a := [1, 2, 3]\n mut i := 0usize\n \
                if i < a.len { { b := Bumper(&mut i) }\n x := a[i] }\n 0 }";
     assert_eq!(run(src).reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
@@ -64,7 +64,7 @@ fn bounds_index_changed_by_a_destructor_stays() {
 /// The facts of a loop condition survive the death of its temporaries (the length read by the condition).
 #[test]
 fn bounds_while_loop_over_field_length() {
-    let o = run("struct O(i64 id)\nclass S([O] v)\n\
+    let o = run("copy struct O(i64 id)\n@affine struct S([O] v)\n\
                  impl S { bool .has(i64 id) { mut usize i = 0\n while i < this.v.len { if this.v[i].id == id { return true }\n i += 1 }\n false } }\n\
                  u8 main() { 0 }");
     assert!(o.all_proven("has", RtKind::BoundsCheck));

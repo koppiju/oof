@@ -2,7 +2,7 @@
 // An optional place reached through a mutable link is taken: moving its value out leaves `none`
 // (docs/language-reference/src/ownership/copy-move.md).
 use std.io
-class Node(i32 value, ?*Node next)
+@affine struct Node(i32 value, ?*Node next)
 
 ?*Node take_next(&mut Node n) { n.next }
 

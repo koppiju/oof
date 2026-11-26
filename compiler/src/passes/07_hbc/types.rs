@@ -252,7 +252,7 @@ impl<'a> TypeRel<'a> {
         let typed = self.tcx.typed;
         if roots.all || self.contents(t).1 {
             // generic code may destroy values of any type
-            return typed.destructors().filter(|(_, d)| !d.explicit).map(|(_, d)| d.def).collect();
+            return typed.destructors().filter(|(_, d)| d.implicit).map(|(_, d)| d.def).collect();
         }
         let mut out = BTreeSet::new();
         for r in roots.set {

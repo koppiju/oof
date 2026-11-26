@@ -2,8 +2,8 @@
 // owners moved conditionally (drop flags), partial moves, ignored unpack fields, deferred init
 use std.io
 
-struct Point(i32 x, i32 y)
-class Pair(*Point a, *Point b, i32 n)
+copy struct Point(i32 x, i32 y)
+@affine struct Pair(*Point a, *Point b, i32 n)
 
 u0 consume(*Point p) {
     io::println("consumed % %", p.x, p.y)

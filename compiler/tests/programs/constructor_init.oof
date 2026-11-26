@@ -4,7 +4,7 @@
 use std.io
 use src.modules.bank::{ Account, AmountErr, PinCode }
 
-struct Point(i32 x, i32 y)
+copy struct Point(i32 x, i32 y)
 
 impl Point {
     // a point on the diagonal
@@ -14,7 +14,7 @@ impl Point {
     Self init(bool unit) { if unit { Point(1, 1) } else { Point(0, 0) } }
 }
 
-class Node(i32 value, ?*Node next)
+@affine struct Node(i32 value, ?*Node next)
 
 impl Node {
     // a node without successor

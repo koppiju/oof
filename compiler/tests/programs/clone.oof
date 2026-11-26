@@ -1,16 +1,16 @@
 //@ run
-// `Clone`: `@impl(Clone)` classes, owners, growable arrays, arrays and optional owners are cloned deeply; copy types by
+// `Clone`: `@impl(Clone)` structs, owners, growable arrays, arrays and optional owners are cloned deeply; copy types by
 // copying; an explicit `impl Clone`; generic code with a `Clone` bound.
 use std.io
 
 @impl(Clone)
-class Tree(
+@affine struct Tree(
     i32 value,
     ?*Tree left,
     [i32] tags,
 )
 
-class Counter(i32 n)
+@affine struct Counter(i32 n)
 
 impl Clone for Counter {
     Self .clone() { Counter(this.n + 100) }

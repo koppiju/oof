@@ -3,8 +3,8 @@
 // end of the block.
 use std.io
 
-struct N(i32 v)
-class S(i32 v, *N n)
+copy struct N(i32 v)
+@affine struct S(i32 v, *N n)
 
 u8 main() {
     x := S(1, new N(2))

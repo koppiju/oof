@@ -4,16 +4,16 @@
 // objects"). A struct whose fields were not all assigned is not constructed, and its destructor does not run.
 use std.io
 
-class Leaf(i32 id)
+@affine struct Leaf(i32 id)
 
 impl Leaf {
-    u0 drop(Self self) { io::println("drop leaf %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) }
 }
 
-class Pair(i32 id, *Leaf a, *Leaf b)
+@affine struct Pair(i32 id, *Leaf a, *Leaf b)
 
 impl Pair {
-    u0 drop(Self self) { io::println("drop pair % (b = %)", self.id, self.b.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop pair % (b = %)", self.id, self.b.id) }
 }
 
 *Leaf leaf(i32 id) { new Leaf(id) }

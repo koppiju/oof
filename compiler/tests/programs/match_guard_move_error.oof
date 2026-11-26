@@ -1,6 +1,6 @@
 //@ compile-fail: cannot move out of the binding `l` in a guard
 // During a guard, the bindings refer to the matched value in place: they cannot be moved.
-struct Leaf(
+copy struct Leaf(
     i32 id,
 )
 

@@ -80,6 +80,8 @@ pub struct TraitImpl {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LangItems {
     pub copy: Option<DefId>,
+    /// the marker of the types whose values may be destroyed implicitly everywhere (D82b)
+    pub affine: Option<DefId>,
     pub clone: Option<DefId>,
     /// `Clone::clone`
     pub clone_fn: Option<DefId>,
@@ -106,7 +108,7 @@ pub struct GenericItems {
     pub bodies: HashMap<DefId, hir::Body>,
     pub traits: HashMap<DefId, TraitSig>,
     pub impls: Vec<TraitImpl>,
-    /// the classes declared `@impl(Clone)` (field-wise clone, `docs/language-reference/src/items/classes.md#impl`)
+    /// the move types declared `@impl(Clone)` (field-wise clone, `docs/language-reference/src/items/structs.md#impl`)
     pub derived_clone: HashSet<DefId>,
     pub lang: LangItems,
 }

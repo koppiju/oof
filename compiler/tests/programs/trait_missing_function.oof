@@ -5,7 +5,7 @@ trait Shape {
     bool .is_large() { this.area() > 100.0 }
 }
 
-struct Circle(f64 r)
+copy struct Circle(f64 r)
 
 impl Shape for Circle {
     f64 .area() { 3.14 * this.r * this.r }

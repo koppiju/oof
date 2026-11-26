@@ -17,7 +17,7 @@
 //! ([`rewrite`]) substitutes the type arguments of its instance, replaces generic struct and enum types by their
 //! instances (created on first use, [`instances`]) and every call by its concrete callee: the instance of a generic
 //! function, or for a trait member the implementing function selected by the `Self` type ([`resolve`]). Functions
-//! the language implements (`clone` of owners, arrays and classes declared `@impl(Clone)`, `eq` and `cmp` of
+//! the language implements (`clone` of owners, arrays and structs declared `@impl(Clone)`, `eq` and `cmp` of
 //! primitive types) get synthesized bodies ([`glue`]). Instances are created only for what is reachable from concrete code.
 //!
 //! Instantiation must terminate: a generic function that calls itself with ever larger type arguments

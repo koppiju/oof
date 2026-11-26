@@ -28,7 +28,7 @@ impl<'p> Checker<'p> {
             }
         }
         self.find_lang_items();
-        self.add_struct_copy_bounds();
+        self.add_implicit_bounds();
         self.collect_impl_requests();
     }
 
@@ -84,6 +84,7 @@ impl<'p> Checker<'p> {
                         impl_static: StaticMode::Off,
                         trait_decl: None,
                         trait_impl: None,
+                        provided: false,
                     };
                     self.fn_items.insert(d, info);
                 }
@@ -119,7 +120,7 @@ impl<'p> Checker<'p> {
     pub(super) fn collect_impls(&mut self) {
         for i in 0..self.impl_items.len() {
             let ImplInfo { module, item, imp, def } = self.impl_items[i];
-            self.imply_copy_bounds(def, module, &[&imp.self_ty]);
+            self.imply_bounds(def, module, &[&imp.self_ty]);
             self.enter_generic_item(module, def);
             let self_ty = self.lower_ty(&imp.self_ty);
             let self_def = match self.kind_of(self_ty) {
@@ -138,10 +139,28 @@ impl<'p> Checker<'p> {
             }
             let trait_impl = match trait_ {
                 Some(tr) if Some(tr) == self.lang.copy => {
-                    self.error_note(
+                    self.error_notes(
                         item.span,
                         "`Copy` cannot be implemented explicitly",
-                        "a `struct` is always a copy type and a `class` never is",
+                        vec![
+                            "the copy types are the primitive types, links, the types declared `copy`, and arrays \
+                             and optionals of copy types"
+                                .into(),
+                            "hint: declare the type as `copy struct` or `copy enum` to make it a copy type".into(),
+                        ],
+                    );
+                    continue;
+                }
+                Some(tr) if Some(tr) == self.lang.affine => {
+                    self.error_notes(
+                        item.span,
+                        "`Affine` cannot be implemented explicitly",
+                        vec![
+                            "a type is affine if its values may be destroyed implicitly everywhere: copy types, \
+                             `@affine` types and types with an `@implicit pub` destructor"
+                                .into(),
+                            "hint: declare the type `@affine`, or give it an `@implicit pub u0 drop(Self self)`".into(),
+                        ],
                     );
                     continue;
                 }
@@ -163,7 +182,7 @@ impl<'p> Checker<'p> {
                 let Some(d) = self.def_of(module, member.id) else { continue };
                 self.declare_generics(d, &impl_generics, &f.sig.generics);
                 if trait_impl.is_none() {
-                    self.imply_fn_copy_bounds(d, module, &f.sig);
+                    self.imply_fn_bounds(d, module, &f.sig);
                 }
                 let info = FnInfo {
                     module,
@@ -175,6 +194,7 @@ impl<'p> Checker<'p> {
                     impl_static,
                     trait_decl: None,
                     trait_impl,
+                    provided: imp.provided,
                 };
                 self.fn_items.insert(d, info);
             }

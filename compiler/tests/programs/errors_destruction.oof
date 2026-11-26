@@ -5,10 +5,10 @@ use std.io
 
 errset E { BAD }
 
-class Noisy(i32 id)
+@affine struct Noisy(i32 id)
 
 impl Noisy {
-    u0 drop(Self self) { io::println("drop %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop %", self.id) }
 }
 
 u0 check(Noisy n, bool fail) !E {

@@ -3,9 +3,9 @@
 // and the installed objects' parents survive relocations of the element storage.
 use std.io
 
-struct Leaf(i32 v)
-class Elem(i32 v, ?*Leaf leaf)
-class Holder([Elem] items)
+copy struct Leaf(i32 v)
+@affine struct Elem(i32 v, ?*Leaf leaf)
+@affine struct Holder([Elem] items)
 
 u0 put(&mut Elem e, *Leaf l) { e.leaf = some(l) }
 

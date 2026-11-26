@@ -284,20 +284,32 @@ impl<'p> Checker<'p> {
         let ts = self.ty_str(ob.ty);
         let tr = self.program.def(ob.trait_).name.clone();
         let by = self.program.def(ob.required_by).name.clone();
+        let implicit = self.implicit_param_bound(ob.required_by) == Some(ob.trait_);
         let is_copy = Some(ob.trait_) == self.lang.copy;
-        let by_struct = is_copy && self.is_struct_def(ob.required_by);
-        let required = if by_struct {
-            format!("the type arguments of the struct `{}` must be copy types (a struct is always a copy type)", by)
-        } else {
-            format!("required by a bound of `{}`", by)
+        let required = match (implicit, is_copy) {
+            (true, true) => format!("the type arguments of the copy type `{by}` must be copy types"),
+            (true, false) => format!(
+                "the type arguments of the `@affine` type `{by}` must be affine: its implicit field-wise destructor \
+                 destroys them"
+            ),
+            (false, _) => format!("required by a bound of `{}`", by),
         };
         let note = match self.kind_of(ob.ty) {
-            TyKind::Param { name, .. } => format!("add the bound to the type parameter: `{}: {}`", name, tr),
-            _ if by_struct => format!("declare `{}` as `class` to allow type arguments that are not copy types", by),
-            _ if is_copy => "`Copy` cannot be implemented: the copy types are the primitive types, links, structs, \
-                and arrays, optionals and enums of copy types"
+            TyKind::Param { name, .. } => format!("hint: add the bound to the type parameter: `{}: {}`", name, tr),
+            _ if implicit && is_copy => {
+                format!("hint: remove `copy` from `{by}` to allow type arguments that are not copy types")
+            }
+            _ if implicit => format!(
+                "hint: write an `@implicit pub u0 drop(Self self)` for `{by}` to allow type arguments that are not \
+                 affine"
+            ),
+            _ if is_copy => "`Copy` cannot be implemented: the copy types are the primitive types, links, the types \
+                declared `copy`, and arrays and optionals of copy types"
                 .to_string(),
-            _ => format!("implement it: `impl {} for {} {{ .. }}`", tr, ts),
+            _ if Some(ob.trait_) == self.lang.affine => "`Affine` cannot be implemented: the affine types are the copy \
+                types, `@affine` types and types with an `@implicit pub` destructor"
+                .to_string(),
+            _ => format!("hint: implement it: `impl {} for {} {{ .. }}`", tr, ts),
         };
         let d = Diag::error(ob.module, ob.span, format!("the trait bound `{}: {}` is not satisfied", ts, tr))
             .note(required)
@@ -309,7 +321,7 @@ impl<'p> Checker<'p> {
     /// (`docs/language-reference/src/items/traits.md#intrinsic-traits`; primitive types implement `Eq` and `Ord` where the
     /// operators are built in), or by an `impl` (whose own bounds must hold for the matched type arguments).
     ///
-    /// Recursive types (`@impl(Clone) class Tree { ?*Tree left }`) are handled coinductively: a goal that is already
+    /// Recursive types (`@impl(Clone) @affine struct Tree(?*Tree left)`) are handled coinductively: a goal that is already
     /// being proven is assumed to hold.
     pub(super) fn implements(&mut self, ty: TyId, tr: DefId) -> bool {
         let ty = self.resolve(ty);
@@ -341,6 +353,9 @@ impl<'p> Checker<'p> {
         if Some(tr) == lang.copy {
             return self.is_copy(ty);
         }
+        if Some(tr) == lang.affine {
+            return self.is_affine(ty);
+        }
         if Some(tr) == lang.clone && self.is_intrinsic_clone(ty) {
             return true;
         }
@@ -353,7 +368,7 @@ impl<'p> Checker<'p> {
     /// Whether `tr` is one of the traits the language implements for primitive types.
     fn is_lang_trait(&self, tr: DefId) -> bool {
         let l = self.lang;
-        [l.copy, l.clone, l.eq, l.ord].contains(&Some(tr))
+        [l.copy, l.affine, l.clone, l.eq, l.ord].contains(&Some(tr))
     }
 
     /// The impl of `tr` whose self type matches `ty` and whose bounds hold, with the impl's type arguments.
@@ -382,7 +397,7 @@ impl<'p> Checker<'p> {
 
     /// Whether `ty` implements `Clone` without an impl (`docs/language-reference/src/items/traits.md#clone`): copy types, owners
     /// and growable arrays of clone types, arrays of clone types, optionals of copy types and of owners of clone types
-    /// (an inline payload cannot be linked, so other optionals cannot be cloned), and classes declared `@impl(Clone)`
+    /// (an inline payload cannot be linked, so other optionals cannot be cloned), and move types declared `@impl(Clone)`
     /// whose fields are clone types.
     pub(super) fn is_intrinsic_clone(&mut self, ty: TyId) -> bool {
         if self.is_copy(ty) {

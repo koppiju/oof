@@ -1,0 +1,10 @@
+//@ compile-fail: use of moved value `a`
+// A struct without `copy` is always moved, even if all its fields are copy types.
+@affine struct Id(i32 v)
+
+u8 main() {
+    a := Id(1)
+    b := a
+    c := a
+    0
+}

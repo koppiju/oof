@@ -9,11 +9,11 @@
 //   optimized/label: exit Some(0) (3 lines of output)
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-class S0(i32 v, *S1 f1, ?*S0 f2, ?&S2 f3, [&S0] f4)
-class S1(i32 v, [*S1] f1)
-class S2(i32 v, ?&S2 f1, [*S0] f2)
+@affine struct S0(i32 v, *S1 f1, ?*S0 f2, ?&S2 f3, [&S0] f4)
+@affine struct S1(i32 v, [*S1] f1)
+@affine struct S2(i32 v, ?&S2 f1, [*S0] f2)
 impl S1 {
-    u0 drop(Self self) { io::println("drop S1 %", self.v) }
+    @implicit pub u0 drop(Self self) { io::println("drop S1 %", self.v) }
 }
 u8 main() {
     mut *S1 x11 = new S1(1, new [*S1])

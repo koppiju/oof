@@ -1,8 +1,8 @@
 //@ run
 // an owner field moved out through a link and assigned again (availability tracked at run time)
 use std.io
-struct Point(i32 x, i32 y)
-class Box(*Point p, i32 k)
+copy struct Point(i32 x, i32 y)
+@affine struct Box(*Point p, i32 k)
 *Point steal(&mut Box b) { b.p }
 u8 main() {
     mut b := new Box(new Point(1, 2), 3)

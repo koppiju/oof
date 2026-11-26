@@ -6,12 +6,12 @@
 // may have been destroyed already); updating their parents (or relabelling them) would write to freed memory.
 use std.io
 
-class Leaf(i32 v, [i32] items)
+@affine struct Leaf(i32 v, [i32] items)
 
-class S0(i32 v, *Leaf a, [*Leaf] b, *Leaf c)
+@affine struct S0(i32 v, *Leaf a, [*Leaf] b, *Leaf c)
 
 impl S0 {
-    u0 drop(Self self) { io::println("drop S0 % (c = %)", self.v, self.c.v) }
+    @implicit pub u0 drop(Self self) { io::println("drop S0 % (c = %)", self.v, self.c.v) }
 }
 
 u0 consume([*Leaf] b) { io::println("consumed % leaves", b.len) }

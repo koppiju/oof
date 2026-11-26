@@ -2,12 +2,12 @@
 // Moving a field out of a field: both partially moved structs run their destructors, the outer one first; a
 // field moved out and assigned again is available again.
 use std.io
-class Leaf(i32 id)
-impl Leaf { u0 drop(Self self) { io::println("drop leaf %", self.id) } }
-class Inner(i32 id, Leaf a, Leaf b)
-impl Inner { u0 drop(Self self) { io::println("drop inner % (b = %)", self.id, self.b.id) } }
-class Outer(i32 id, Inner i, *Leaf c)
-impl Outer { u0 drop(Self self) { io::println("drop outer % (c = %)", self.id, self.c.id) } }
+@affine struct Leaf(i32 id)
+impl Leaf { @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) } }
+@affine struct Inner(i32 id, Leaf a, Leaf b)
+impl Inner { @implicit pub u0 drop(Self self) { io::println("drop inner % (b = %)", self.id, self.b.id) } }
+@affine struct Outer(i32 id, Inner i, *Leaf c)
+impl Outer { @implicit pub u0 drop(Self self) { io::println("drop outer % (c = %)", self.id, self.c.id) } }
 u8 main() {
     {
         o := Outer(1, Inner(2, Leaf(3), Leaf(4)), new Leaf(5))

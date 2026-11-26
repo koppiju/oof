@@ -12,20 +12,20 @@ pub extend std.io::{ Path, File as Log };
 extend u64 as Meters;
 extend .geo::{ @explicit Color as Hue };
 
-struct Vec2(f32 x, f32 y)
+copy struct Vec2(f32 x, f32 y)
 
-pub struct Rgb(pub u8 r, pub u8 g, pub u8 b,)
+pub copy struct Rgb(pub u8 r, pub u8 g, pub u8 b,)
 
-struct Marker()
-struct Pair[A, B](A first, B second)
-class Node(u32 v, ?*Node next)
+copy struct Marker()
+copy struct Pair[A, B](A first, B second)
+@affine struct Node(u32 v, ?*Node next)
 @impl(Clone)
-pub class Buf[T]([T] items,)
+@affine pub struct Buf[T]([T] items,)
 
-enum Color { Red, Green, Blue }
-pub enum HttpStatus { Ok = 200, NotFound = 404, Teapot = 418, }
-enum Shape { Circle(f32), Rect(f32 w, f32 h), Empty }
-enum List[T] { Cons(T, ?*List[T]), Nil }
+copy enum Color { Red, Green, Blue }
+pub copy enum HttpStatus { Ok = 200, NotFound = 404, Teapot = 418, }
+copy enum Shape { Circle(f32), Rect(f32 w, f32 h), Empty }
+@affine enum List[T] { Cons(T, ?*List[T]), Nil }
 
 errset IoErr { NOT_FOUND, DENIED, BROKEN_PIPE }
 errset ParseErr { BAD_TOKEN, UNEXPECTED_EOF, }
@@ -66,7 +66,7 @@ impl Counter {
     pub u32 .get() { this.n }
     pub u0 mut.add(u32 d) { this.n += d; }
     pub override u0 mut.init(u32 n) { this.n = n; }
-    u0 drop(Self self) {}
+    @implicit pub u0 drop(Self self) {}
     @implicit_discardable
     pub unsafe usize mut.raw_len() { 0 }
 }

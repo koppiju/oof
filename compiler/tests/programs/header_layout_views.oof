@@ -4,9 +4,9 @@
 // (two words) but neither ownership parent nor availability mask. `Plain` objects have no header.
 use std.io
 
-class Cell(i64 v)
+@affine struct Cell(i64 v)
 
-struct Plain(i64 v)
+copy struct Plain(i64 v)
 
 u0 touch(&mut Cell c) { c.v += 1 }
 

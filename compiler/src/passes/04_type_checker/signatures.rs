@@ -9,6 +9,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, ParamSig, StructSig, VariantSig};
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
+use crate::passes::resolver::DROP;
 use crate::utils::diag::Diag;
 
 /// The functions that overload each other: same name, same scope (module or self type), and both methods or
@@ -51,8 +52,7 @@ impl<'p> Checker<'p> {
                 let Some(fd) = self.def_of(module, f.id) else { continue };
                 fields.push(FieldSig { def: fd, name: f.name.name.clone(), ty, is_pub: f.is_pub });
             }
-            let is_copy = s.kind == ast::StructKind::Struct;
-            self.structs.insert(def, StructSig { fields, is_copy, destructor: None });
+            self.structs.insert(def, StructSig { fields, is_copy: s.copy.is_some(), destructor: None });
         }
     }
 
@@ -65,9 +65,7 @@ impl<'p> Checker<'p> {
             }
             let variants = self.enum_variants(module, e);
             let repr = self.enum_repr(e, &variants);
-            // copy-ness of sum types needs the destructors and all payload types (`enum_rules`)
-            let is_copy = true;
-            self.enums.insert(def, EnumSig { variants, repr, is_copy, destructor: None });
+            self.enums.insert(def, EnumSig { variants, repr, is_copy: e.copy.is_some(), destructor: None });
         }
     }
 
@@ -179,7 +177,7 @@ impl<'p> Checker<'p> {
         let info = &self.fn_items[&def];
         let (module, item, f, self_def, self_ty, is_extern, impl_static) =
             (info.module, info.item, info.f, info.self_def, info.self_ty, info.is_extern, info.impl_static);
-        let (in_trait, in_trait_impl) = (info.trait_decl.is_some(), info.trait_impl.is_some());
+        let (in_trait, in_trait_impl, provided) = (info.trait_decl.is_some(), info.trait_impl.is_some(), info.provided);
         self.enter_fn(def);
         let sig = &f.sig;
         let params = self.param_sigs(sig, is_extern);
@@ -212,21 +210,22 @@ impl<'p> Checker<'p> {
         if self_ty.is_none() && receiver.is_some() {
             self.error(sig.name.span, "methods can only be declared in an `impl` block");
         }
-        let explicit = Self::has_attr(&item.attrs, "explicit");
-        match (self_def, self_ty, sig.name.name.as_str()) {
-            (Some(sd), Some(st), "drop") if !in_trait && !in_trait_impl => {
-                let well_formed = receiver.is_none() && params.len() == 1 && params[0].ty == st && ret == self.common.unit;
-                if self.check_destructor_sig(sig, well_formed, errset.is_some()) {
-                    let dtor = Some(Destructor { def, explicit });
-                    if let Some(s) = self.structs.get_mut(&sd) {
-                        s.destructor = dtor;
-                    } else if let Some(e) = self.enums.get_mut(&sd) {
-                        e.destructor = dtor;
-                    }
+        let is_destructor = self_def.is_some() && !in_trait && !in_trait_impl && sig.name.name == DROP;
+        self.check_destructor_attrs(&item.attrs, is_destructor || sig.name.name == super::ctors::CTOR_NAME);
+        if let (Some(sd), Some(st), true) = (self_def, self_ty, is_destructor) {
+            let well_formed = receiver.is_none() && params.len() == 1 && params[0].ty == st && ret == self.common.unit;
+            if self.check_destructor_sig(sig, well_formed, errset.is_some()) {
+                let implicit = Self::has_attr(&item.attrs, "implicit");
+                if implicit && params[0].mutable {
+                    self.report_mut_implicit_receiver(&sig.params[0]);
+                }
+                let dtor = Some(Destructor { def, implicit, provided });
+                if let Some(s) = self.structs.get_mut(&sd) {
+                    s.destructor = dtor;
+                } else if let Some(e) = self.enums.get_mut(&sd) {
+                    e.destructor = dtor;
                 }
             }
-            _ if explicit => self.error(sig.span, "`@explicit` can only be used on destructors (`u0 drop(Self self)`)"),
-            _ => {}
         }
         let module_static = self.module_static.get(&module).copied().unwrap_or_default();
         let static_mode = self.static_mode(&item.attrs).max(impl_static).max(module_static);
@@ -241,6 +240,44 @@ impl<'p> Checker<'p> {
             is_extern,
             static_mode,
         }
+    }
+
+    /// Reports the removed attribute `@explicit` (destructors are explicit unless they are `@implicit`), and
+    /// `@implicit` on a function that is not a destructor (`may_be_implicit`: a destructor, or a constructor, whose
+    /// `@implicit` is checked by `check_ctor_sig`).
+    fn check_destructor_attrs(&mut self, attrs: &[ast::Attribute], may_be_implicit: bool) {
+        if let Some(a) = attrs.iter().find(|a| a.name.name == "explicit") {
+            self.error_notes(
+                a.span,
+                "the attribute `@explicit` does not exist",
+                vec![
+                    "destructors are explicit by default now: they run only where `T::drop(x)` is called (since \
+                     0.0.5)"
+                        .into(),
+                    "hint: remove `@explicit`".into(),
+                ],
+            );
+        }
+        if let Some(a) = attrs.iter().find(|a| a.name.name == "implicit").filter(|_| !may_be_implicit) {
+            self.error_notes(
+                a.span,
+                "`@implicit` can only be used on destructors (`u0 drop(Self self)`)",
+                vec!["hint: remove `@implicit`".into()],
+            );
+        }
+    }
+
+    /// Reports the `mut` receiver `self` of an `@implicit` destructor.
+    fn report_mut_implicit_receiver(&mut self, param: &ast::Param) {
+        self.error_notes(
+            param.span,
+            "the receiver of an `@implicit` destructor cannot be `mut`",
+            vec![
+                "the destructor runs on a copy of the destroyed value, whose fields are destroyed after it returns"
+                    .into(),
+                "hint: remove `mut`, or remove `@implicit` to make the destructor explicit".into(),
+            ],
+        );
     }
 
     /// Reports a malformed destructor declaration (`docs/language-reference/src/ownership/lifecycle.md#destructors`); `well_formed`
@@ -355,56 +392,35 @@ impl<'p> Checker<'p> {
     // struct and enum rules
     // --------------------------------------------------------------------------------------------
 
-    /// Enum rules that need all signatures: self-containment, destructors of C-like enums, and the copy-ness of sum
-    /// types (`docs/language-reference/src/items/enums.md`). Runs before [`Self::struct_rules`], which needs the copy-ness.
+    /// Enum rules that need all signatures: self-containment, the rules of copy types and of affinity
+    /// (`docs/language-reference/src/items/enums.md`).
     pub(super) fn enum_rules(&mut self) {
         let defs: Vec<DefId> = self.enum_items.keys().copied().collect();
-        for &def in &defs {
-            let (module, _, e) = self.enum_items[&def];
+        for def in defs {
+            let (module, item, e) = self.enum_items[&def];
             self.enter_module(module);
             if self.contains_inline(def, &mut vec![def]) {
                 self.error(e.name.span, format!("`{}` contains itself (infinite size)", e.name.name));
             }
-            let sig = &self.enums[&def];
-            if !sig.is_sum_type() && sig.destructor.is_some() {
-                let msg = format!("the C-like enum `{}` cannot have a destructor (it is a copy type)", e.name.name);
-                self.error(e.name.span, msg);
-            }
-        }
-        // greatest fixpoint: a sum type is a copy type unless a payload type is not or it has a destructor
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &def in &defs {
-                if self.item_generics.contains_key(&def) {
-                    // the copy-ness of a generic enum depends on its type arguments (`is_copy`)
-                    continue;
-                }
-                let sig = self.enums[&def].clone();
-                let payloads: Vec<TyId> = sig.variants.iter().flat_map(|v| v.fields.iter().copied()).collect();
-                let is_copy = sig.destructor.is_none() && payloads.into_iter().all(|t| self.is_copy(t));
-                if sig.is_copy && !is_copy {
-                    self.enums.get_mut(&def).expect("enum").is_copy = false;
-                    changed = true;
-                }
-            }
+            self.enter_generic_item(module, def);
+            let members = self.enum_members(def, e);
+            self.check_type_kind_rules(def, item, &members);
         }
     }
 
-    /// Struct rules that need all signatures: self-containment, the copy rules of structs and `@impl(Clone)` of
-    /// classes (`docs/language-reference/src/items/structs.md`, `docs/language-reference/src/items/classes.md`).
+    /// Struct rules that need all signatures: self-containment, the rules of copy types and of affinity, and
+    /// `@impl(Clone)` (`docs/language-reference/src/items/structs.md`).
     pub(super) fn struct_rules(&mut self) {
         let defs: Vec<DefId> = self.struct_items.keys().copied().collect();
         for def in defs {
-            let (module, _, s) = self.struct_items[&def];
+            let (module, item, s) = self.struct_items[&def];
             self.enter_module(module);
             if self.contains_inline(def, &mut vec![def]) {
                 self.error(s.name.span, format!("`{}` contains itself (infinite size)", s.name.name));
             }
             self.enter_generic_item(module, def);
-            if s.kind == ast::StructKind::Struct {
-                self.check_struct_is_copy(def, s);
-            }
+            let members = self.struct_members(def, s);
+            self.check_type_kind_rules(def, item, &members);
             if self.derived_clone.contains(&def) {
                 self.check_derived_clone(def, s);
             }

@@ -1,0 +1,14 @@
+// A linear type for `linear_type_other_module*.oof`: its provided destructor is private, so outside of this module a
+// `File` is consumed only by `File::close`.
+use std.io
+
+pub struct File(i32 fd)
+
+impl File {
+    pub Self open(i32 fd) { Self(fd) }
+
+    pub u0 close(File f) {
+        io::println("closing %", f.fd)
+        File::drop(f)
+    }
+}

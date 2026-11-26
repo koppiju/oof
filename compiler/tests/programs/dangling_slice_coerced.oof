@@ -1,7 +1,7 @@
 //@ panic: runtime check L
 // An array coerced to a slice is passed to a function that stores the slice in a heap object; the array is
 // destroyed while the heap object still links into it.
-struct Holder(?[]i32 items)
+copy struct Holder(?[]i32 items)
 
 u0 keep(&mut Holder h, []i32 s) {
     h.items = some(s)

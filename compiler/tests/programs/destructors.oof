@@ -1,24 +1,24 @@
 //@ run
 use std.io
 
-class Leaf(
+@affine struct Leaf(
     i32 id,
 )
 
 impl Leaf {
-    u0 drop(Self self) {
+    @implicit pub u0 drop(Self self) {
         io::println("drop leaf %", self.id)
     }
 }
 
-class Tree(
+@affine struct Tree(
     i32 id,
     *Leaf left,
     Leaf right,
 )
 
 impl Tree {
-    u0 drop(Self self) {
+    @implicit pub u0 drop(Self self) {
         io::println("drop tree %", self.id)
     }
 }

@@ -65,7 +65,7 @@ struct Summaries {
     /// for functions returning an integer: an interval containing every value the function returns. A function
     /// without an entry may return any value of its return type
     returns: HashMap<DefId, Interval>,
-    /// *field range invariants*: for integer fields of structs and classes, an interval containing every value a
+    /// *field range invariants*: for integer fields of structs, an interval containing every value a
     /// load of the field yields. A field without an entry may hold any value of its type
     fields: HashMap<Field, Interval>,
 }

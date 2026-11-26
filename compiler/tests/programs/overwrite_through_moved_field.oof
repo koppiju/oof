@@ -4,8 +4,8 @@
 // stored value and the destruction of the old target.
 use std.io
 
-class S1(i32 v, ?*S1 next, [i32] items)
-class S0(i32 v, *S1 f)
+@affine struct S1(i32 v, ?*S1 next, [i32] items)
+@affine struct S0(i32 v, *S1 f)
 
 impl S0 {
     u0 mut.refill(&mut S0 other) {

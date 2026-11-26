@@ -4,11 +4,11 @@
 // and the storage of the array holding the nodes need none.
 use std.io
 
-struct Payload(i64 weight)
+copy struct Payload(i64 weight)
 
-class Node(i64 id, ?&Node peer, *Payload payload)
+@affine struct Node(i64 id, ?&Node peer, *Payload payload)
 
-class Net([*Node] nodes)
+@affine struct Net([*Node] nodes)
 
 u0 connect(&mut Net net) {
     n := net.nodes.len

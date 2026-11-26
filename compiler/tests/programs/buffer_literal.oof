@@ -3,9 +3,9 @@
 // with the buffer), elements holding owners, links, and literals growing further by `push`.
 use std.io
 
-class Node(i32 v, ?*Node next)
+@affine struct Node(i32 v, ?*Node next)
 
-class Pair(i32 k, *Node n)
+@affine struct Pair(i32 k, *Node n)
 
 i32 total([]i32 xs) {
     mut s := 0

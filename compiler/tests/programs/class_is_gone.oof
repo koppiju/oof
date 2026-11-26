@@ -1,0 +1,5 @@
+//@ compile-fail: `class` is gone: write `struct` (a move type that must be destroyed explicitly) and add `@affine`
+// `class` was removed in 0.0.5 (D82b); it is still reserved to explain the change.
+class Node(i32 v, ?*Node next)
+
+u8 main() { 0 }

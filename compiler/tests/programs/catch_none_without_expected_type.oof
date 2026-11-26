@@ -6,7 +6,7 @@ use std.io
 
 errset Err { BAD }
 
-struct S(i32 v)
+copy struct S(i32 v)
 
 ?*S make(bool fail) !Err {
     if fail { oof::BAD }

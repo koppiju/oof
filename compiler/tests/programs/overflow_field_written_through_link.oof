@@ -1,7 +1,7 @@
 //@ panic: integer overflow
 // Every assignment naming `level` stores a small value, but the field is also written through a link to it: its
 // range is unknown and the increment stays checked.
-struct Tank(u8 level)
+copy struct Tank(u8 level)
 
 u0 fill(&mut u8 level) { *level = 255 }
 

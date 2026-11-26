@@ -4,8 +4,8 @@
 // move read a null owner).
 use std.io
 
-struct L(i32 v)
-class S0(i32 v, *L a, *L b)
+copy struct L(i32 v)
+@affine struct S0(i32 v, *L a, *L b)
 
 impl S0 {
     u0 mut.take() {

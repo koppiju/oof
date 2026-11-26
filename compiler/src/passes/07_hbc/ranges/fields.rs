@@ -27,7 +27,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::hbc::types::TypeRel;
 
-/// A field of a struct or class: the declaration of the type and the index of the field. The instances of a
+/// A field of a struct: the declaration of the type and the index of the field. The instances of a
 /// generic type share their fields.
 pub(super) type Field = (DefId, u32);
 

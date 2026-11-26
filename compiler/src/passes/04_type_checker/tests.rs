@@ -1,6 +1,7 @@
 //! Tests of the type checker: small programs that must check, and programs with the expected diagnostics.
 //! The shared helpers are here, the tests are in `tests/`, by topic.
 
+mod affinity;
 mod blocks;
 mod calls;
 mod collect;
@@ -24,7 +25,7 @@ use crate::passes::resolver::load_source;
 use crate::utils::diag::{Diags, Severity};
 
 /// A struct declaration used by several tests.
-const POINT: &str = "struct Point(i32 x, i32 y)\n";
+const POINT: &str = "copy struct Point(i32 x, i32 y)\n";
 
 fn check(src: &str) -> (Typed, Diags) {
     let mut diags = Diags::default();
@@ -59,6 +60,20 @@ fn err(src: &str, needle: &str) {
         errors,
         src
     );
+}
+
+/// Expects an error containing `needle` (in its message or notes) with a label containing each of `labels`.
+#[track_caller]
+fn err_labeled(src: &str, needle: &str, labels: &[&str]) {
+    let (_, diags) = check(src);
+    let found = diags.errors().find(|d| format!("{} [{}]", d.msg, d.notes.join("; ")).contains(needle));
+    let Some(d) = found else {
+        let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+        panic!("expected an error containing {:?}, got {:#?}\nin:\n{}", needle, errors, src);
+    };
+    for l in labels {
+        assert!(d.labels.iter().any(|x| x.msg.contains(l)), "expected a label {:?} in {:#?}", l, d);
+    }
 }
 
 /// Expects a warning containing `needle` (in its message or notes) and no errors.

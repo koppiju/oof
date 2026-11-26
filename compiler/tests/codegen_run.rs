@@ -421,7 +421,7 @@ fn owners_buffers_and_drop() {
     let mut w = World::new("");
     let main = main_def(&mut w);
     let c = w.typed.common;
-    // class Node(i32 val; ?*Node next;)
+    // @affine struct Node(i32 val, ?*Node next)
     let node_def = w.def(DefKind::Struct, "Node", None);
     let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
     let own = w.typed.types.owner(node);
@@ -855,7 +855,7 @@ fn destroy_group_with_mutual_links() {
                     FieldSig { def: f1, name: "other".into(), ty: opt_link, is_pub: true },
                 ],
                 is_copy: false,
-                destructor: Some(Destructor { def: dtor, explicit: false }),
+                destructor: Some(Destructor { def: dtor, implicit: true, provided: false }),
             },
         );
 
@@ -1000,7 +1000,7 @@ fn ownership_check_of_attached_owner() {
             w.repr = repr;
             let main = main_def(&mut w);
             let c = w.typed.common;
-            // class Node(i32 val; ?*Node next;)
+            // @affine struct Node(i32 val, ?*Node next)
             let node_def = w.def(DefKind::Struct, "Node", None);
             let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
             let own = w.typed.types.owner(node);

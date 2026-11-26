@@ -3,7 +3,8 @@
 //! moving them into a consuming function on every path.
 //!
 //! A value cannot be destroyed implicitly in a module if destroying it would run a destructor that is
-//! - `@explicit` (only ever called explicitly, `T::drop(x)`), or
+//! - explicit (not `@implicit`: only ever called explicitly, `T::drop(x)`; this includes the destructor the compiler
+//!   provides for a struct or enum declared without `copy` and `@affine`), or
 //! - private to another module (values of such a type must be moved back into their module to be destroyed);
 //!
 //! promises (`Promise[T]`) behave as if their destructor were private to the standard library: they are consumed
@@ -14,6 +15,12 @@
 //! — as the actions of its drop plans. Each action whose value contains a linear value (inline, or in an object it
 //! owns) is reported, once per variable; so is the destructor action of a partially moved value of a linear type.
 //!
+//! A struct or enum with a destructor is responsible for its fields (payloads): destroying it implicitly checks only
+//! the type itself. The fields that remain at the end of the body of an `@implicit` destructor are destroyed
+//! implicitly by the destruction protocol, so none of them may be linear (D82b: an `@affine` type with linear fields
+//! consumes them in its destructor); the body of an explicit destructor destroys `self` field by field, which is
+//! checked like any other drop site.
+//!
 //! The exception are growable arrays of linear elements (`[Promise[T]]`): destroying an empty one destroys no
 //! element, and whether it is empty is generally known only at run time (e.g. after spawning N contexts and joining
 //! them one by one with `pop`). Their destruction is allowed and marked to be preceded by an emptiness check `E`
@@ -21,8 +28,9 @@
 
 use std::collections::HashSet;
 
+use super::dataflow::{Analysis, State};
 use super::plan::{Action, Plan, Role, SiteKind};
-use crate::datastructures::ir::mir::{Body, Local, Origin, Place, RETURN_PLACE};
+use crate::datastructures::ir::mir::{Body, Local, Origin, Place, Projection, RETURN_PLACE};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
@@ -32,7 +40,7 @@ use crate::utils::diag::Diag;
 enum Rule {
     /// `Promise[T]`
     Promise,
-    /// the destructor of the struct or enum is `@explicit`
+    /// the destructor of the struct or enum is explicit
     Explicit(DefId),
     /// the destructor of the struct or enum is private to another module
     Private(DefId),
@@ -44,7 +52,7 @@ fn rule(tcx: &TyCx, k: &TyKind, module: ModuleId) -> Option<Rule> {
         TyKind::Promise(_) => Some(Rule::Promise),
         TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
             let dtor = tcx.typed.destructor(*def)?;
-            if dtor.explicit {
+            if !dtor.implicit {
                 Some(Rule::Explicit(*def))
             } else if !tcx.program.def(dtor.def).is_pub && tcx.def_module(*def) != module {
                 Some(Rule::Private(*def))
@@ -66,24 +74,36 @@ struct Found {
 pub(super) struct LinearityChecker<'t, 'a> {
     tcx: &'t TyCx<'a>,
     module: ModuleId,
-    /// the struct or enum whose `@explicit` destructor this body is: destroying its parameter `self` destroys only
+    /// the struct or enum whose explicit destructor this body is: destroying its parameter `self` destroys only
     /// the fields or payload (the destructor's own job), so only those must not be linear
     explicit_destructor_of: Option<DefId>,
+    /// the struct or enum whose `@implicit` destructor this body is: the fields of `self` left at its end are
+    /// destroyed implicitly
+    implicit_destructor_of: Option<DefId>,
     /// variables reported already
     reported: HashSet<Local>,
+    /// fields of `self` reported already at the end of an `@implicit` destructor
+    reported_members: HashSet<usize>,
     pub diags: Vec<Diag>,
 }
 
-/// The struct or enum whose `@explicit` destructor the body of `owner` is, if any: destroying the body's parameter
+/// The struct or enum whose explicit destructor the body of `owner` is, if any: destroying the body's parameter
 /// `self` destroys only its fields or payload.
 pub(super) fn explicit_destructor_of(tcx: &TyCx, owner: DefId) -> Option<DefId> {
-    tcx.typed.destructor_owner(owner).filter(|(_, d)| d.explicit).map(|(owner, _)| owner)
+    tcx.typed.destructor_owner(owner).filter(|(_, d)| !d.implicit).map(|(owner, _)| owner)
 }
 
 impl<'t, 'a> LinearityChecker<'t, 'a> {
     pub fn new(tcx: &'t TyCx<'a>, body: &Body, module: ModuleId) -> Self {
-        let explicit_destructor_of = explicit_destructor_of(tcx, body.owner);
-        LinearityChecker { tcx, module, explicit_destructor_of, reported: HashSet::new(), diags: Vec::new() }
+        LinearityChecker {
+            tcx,
+            module,
+            explicit_destructor_of: explicit_destructor_of(tcx, body.owner),
+            implicit_destructor_of: tcx.typed.implicit_destructor_owner(body.owner),
+            reported: HashSet::new(),
+            reported_members: HashSet::new(),
+            diags: Vec::new(),
+        }
     }
 
     /// Checks the actions of the drop plan of the site at `origin`; marks the destructions of growable arrays of
@@ -120,15 +140,89 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
 
     /// The linear type stored in the value of type `ty` at `place` (possibly `ty` itself).
     fn linear_part(&self, place: &Place, ty: TyId) -> Option<TyId> {
-        let (tcx, module) = (self.tcx, self.module);
-        let find = |t: TyId| tcx.find_stored(t, true, &|k| rule(tcx, k, module).is_some());
+        let tcx = self.tcx;
         let is_self = place.local == Local(1) && place.projection.is_empty();
         match (self.explicit_destructor_of, tcx.kind(ty)) {
             (Some(s), TyKind::Struct { def, .. } | TyKind::Enum { def, .. }) if is_self && *def == s => {
-                tcx.children(ty, false).into_iter().find_map(find)
+                tcx.children(ty, false).into_iter().find_map(|c| self.linear_in(c))
             }
-            _ => find(ty),
+            _ => self.linear_in(ty),
         }
+    }
+
+    /// The first linear type that destroying a value of type `ty` here destroys implicitly: the type itself or a
+    /// type stored in it, except in the fields or payloads of a struct or enum with a destructor.
+    fn linear_in(&self, ty: TyId) -> Option<TyId> {
+        self.linear_from(ty, &mut HashSet::new())
+    }
+
+    fn linear_from(&self, ty: TyId, seen: &mut HashSet<TyId>) -> Option<TyId> {
+        let tcx = self.tcx;
+        if !seen.insert(ty) {
+            return None;
+        }
+        match tcx.kind(ty) {
+            k if rule(tcx, k, self.module).is_some() => Some(ty),
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if tcx.typed.destructor(*def).is_some() => None,
+            _ => tcx.children(ty, true).into_iter().find_map(|c| self.linear_from(c, seen)),
+        }
+    }
+
+    /// At a return from an `@implicit` destructor in state `s`: reports the fields (payloads) of `self` of a linear
+    /// type that may still be there, since the destruction protocol destroys them implicitly after the body.
+    pub fn destructor_end(&mut self, cx: &Analysis, s: &State, origin: Origin) {
+        let Some(def) = self.implicit_destructor_of else { return };
+        let tcx = self.tcx;
+        let root = cx.paths.root(Local(1));
+        let members: Vec<(DefId, TyId, Option<usize>)> = match tcx.typed.structs.get(&def) {
+            Some(sig) => sig
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (f.def, f.ty, cx.paths.child(root, &Projection::Field(i as u32))))
+                .collect(),
+            None => tcx.typed.enums[&def]
+                .variants
+                .iter()
+                .flat_map(|v| v.fields.iter().map(|t| (v.def, *t, None)))
+                .collect(),
+        };
+        for (i, (member, ty, path)) in members.into_iter().enumerate() {
+            // an optional field taken out by the destructor holds `none`
+            let present = match path {
+                Some(p) if matches!(tcx.kind(ty), TyKind::Optional(_)) => cx.maybe_any(p, s) && s.maybe_some(p),
+                Some(p) => cx.maybe_any(p, s),
+                None => s.maybe_init(root),
+            };
+            if let Some(linear) = self.linear_in(ty).filter(|_| present)
+                && self.reported_members.insert(i)
+            {
+                let d = self.unconsumed_member(def, member, Found { ty, linear }, origin);
+                self.diags.push(d);
+            }
+        }
+    }
+
+    /// The error for the field or variant `member` of `def` of a type that stores the linear type `found.linear`,
+    /// left at the return from `def`'s `@implicit` destructor at `origin`.
+    fn unconsumed_member(&self, def: DefId, member: DefId, found: Found, origin: Origin) -> Diag {
+        let (tcx, Found { ty, linear }) = (self.tcx, found);
+        let rule = rule(tcx, tcx.kind(linear), self.module).expect("a linear type");
+        let (n, m) = (&tcx.program.def(def).name, tcx.program.def(member));
+        let what = match tcx.typed.structs.contains_key(&def) {
+            true => format!("field `{}`", m.name),
+            false => format!("the payload of variant `{}`", m.name),
+        };
+        let msg = format!("the destructor of `{n}` must consume {what}, which has the linear type `{}`", tcx.ty_str(ty));
+        let dtor = tcx.program.def(tcx.typed.destructor(def).expect("a destructor").def);
+        let mut d = Diag::error(dtor.module, dtor.span, msg)
+            .label(m.module, m.span, format!("{what} is declared here"))
+            .label(self.module, origin.span, format!("{what} would be destroyed implicitly after the destructor returns"))
+            .note("the fields left at the end of an `@implicit` destructor are destroyed implicitly");
+        if linear != ty {
+            d = d.note(format!("`{}` stores a value of type `{}`", tcx.ty_str(ty), tcx.ty_str(linear)));
+        }
+        d.note(self.why(&rule)).note(format!("hint: consume it in the destructor: {}", self.how_to_consume(&rule)))
     }
 
     /// The error for the implicit destruction of the value at `place` at the drop site `site` (at `origin`);
@@ -166,7 +260,17 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         if linear != ty {
             d = d.note(format!("{what} has type `{}`, which stores a value of type `{lts}`", tcx.ty_str(ty)));
         }
-        d.note(self.why(&rule))
+        if let Some(s) = self.explicit_destructor_of.filter(|s| {
+            place.local == Local(1) && tcx.typed.destructor(*s).is_some_and(|d| d.provided)
+        }) {
+            let n = tcx.ty_str(body.locals[1].ty);
+            d = d.note(format!(
+                "the destructor `{}::drop` is provided by the compiler: it destroys the fields of `{n}` implicitly; \
+                 write a destructor that consumes them",
+                tcx.program.def(s).name
+            ));
+        }
+        self.with_declaration(d, &rule).note(self.why(&rule)).note(self.hint(&rule))
     }
 
     /// How a value of a linear type is consumed: by the consuming functions visible here, or else in the module of
@@ -189,7 +293,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     }
 
     /// The associated functions of the struct or enum `s` visible here that take a value of it (not a link): its
-    /// consuming functions. The destructor counts only if it is `@explicit` (other destructors cannot be called).
+    /// consuming functions. The destructor counts only if it is explicit (`@implicit` ones cannot be called).
     fn consuming_fns(&self, s: DefId) -> Vec<String> {
         let tcx = self.tcx;
         let dtor = tcx.typed.destructor(s);
@@ -204,12 +308,51 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                     && fs.self_ty.is_some_and(is_s)
                     && fs.params.iter().any(|p| is_s(p.ty))
                     && (d.is_pub || d.module == self.module)
-                    && dtor.is_none_or(|d| d.def != **f || d.explicit)
+                    && dtor.is_none_or(|d| d.def != **f || !d.implicit)
             })
             .map(|(f, _)| (*f, format!("{}::{}", tcx.program.def(s).name, tcx.program.def(*f).name)))
             .collect();
         fns.sort();
         fns.into_iter().map(|(_, n)| n).collect()
+    }
+
+    /// `d` with a label at the declaration of the linear type of `rule` (a struct or enum).
+    fn with_declaration(&self, d: Diag, rule: &Rule) -> Diag {
+        match rule {
+            Rule::Promise => d,
+            Rule::Explicit(s) | Rule::Private(s) => {
+                let decl = self.tcx.program.def(*s);
+                d.label(decl.module, decl.span, format!("`{}` is declared here", decl.name))
+            }
+        }
+    }
+
+    /// How to fix the implicit destruction of a value of the linear type of `rule`.
+    fn hint(&self, rule: &Rule) -> String {
+        let tcx = self.tcx;
+        let s = match rule {
+            Rule::Promise => {
+                return "hint: join the promise with `Promise::join(p)` or cancel it with `Promise::cancel(p)`".into();
+            }
+            Rule::Explicit(s) | Rule::Private(s) => *s,
+        };
+        let (n, m) = (&tcx.program.def(s).name, tcx.def_module(s));
+        let dtor = tcx.typed.destructor(s).expect("a linear type has a destructor");
+        let callable = tcx.program.def(dtor.def).is_pub || m == self.module;
+        let consume = match callable {
+            true => format!("consume the value (e.g. `{n}::drop(x)`)"),
+            false => format!("consume the value with a consuming function of `{n}`"),
+        };
+        match rule {
+            Rule::Explicit(_) if dtor.provided => {
+                format!("hint: {consume}, or declare `{n}` `@affine` to destroy its values implicitly")
+            }
+            Rule::Explicit(_) => format!("hint: {consume}, or mark the destructor of `{n}` `@implicit`"),
+            _ => format!(
+                "hint: move the value into module `{}`, or make the destructor of `{n}` `pub`",
+                tcx.program.module(m).name
+            ),
+        }
     }
 
     /// Why values of the type cannot be destroyed implicitly here.
@@ -219,9 +362,16 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::Promise => "promises are linear: a promise is consumed only by `Promise::join` (which waits for its \
                               context) or `Promise::cancel`"
                 .to_string(),
+            Rule::Explicit(s) if tcx.typed.destructor(*s).is_some_and(|d| d.provided) => {
+                let n = &tcx.program.def(*s).name;
+                let m = &tcx.program.module(tcx.def_module(*s)).name;
+                format!("`{n}` is linear (declared without `copy` and `@affine`): its values are destroyed only by \
+                         calling `{n}::drop` in module `{m}`")
+            }
             Rule::Explicit(s) => {
                 let n = &tcx.program.def(*s).name;
-                format!("the destructor of `{n}` is `@explicit`: values of `{n}` are destroyed only by calling `{n}::drop`")
+                format!("the destructor of `{n}` is explicit (not `@implicit`): values of `{n}` are destroyed only by \
+                         calling `{n}::drop`")
             }
             Rule::Private(s) => {
                 let n = &tcx.program.def(*s).name;

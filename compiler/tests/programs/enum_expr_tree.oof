@@ -2,7 +2,7 @@
 // An expression tree as a sum type whose variants own their sub-expressions.
 use std.io
 
-enum Expr {
+@affine enum Expr {
     Num(i64),
     Add(*Expr, *Expr),
     Mul(*Expr, *Expr),

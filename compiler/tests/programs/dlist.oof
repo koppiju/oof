@@ -2,13 +2,13 @@
 //@ report: stored link
 use std.io
 
-class Node(
+@affine struct Node(
     i32 value,
     ?*Node next,
     ?&mut Node prev,
 )
 
-class List(
+@affine struct List(
     ?*Node head,
     ?&mut Node tail,
     usize len,

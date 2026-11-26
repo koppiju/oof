@@ -5,11 +5,11 @@
 // and have no header.
 use std.io
 
-struct Leaf(i64 x)
+copy struct Leaf(i64 x)
 
-class Node(i64 v, ?*Node next, [*Node] kids)
+@affine struct Node(i64 v, ?*Node next, [*Node] kids)
 
-class List(?*Node head)
+@affine struct List(?*Node head)
 
 u0 link(&mut Node from, *Node to) {
     from.next = some(to)

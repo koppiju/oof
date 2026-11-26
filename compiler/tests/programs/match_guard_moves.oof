@@ -3,17 +3,17 @@
 // nothing if its guard fails, and the next arm sees the unchanged scrutinee (book: expr/match.md, "Guards").
 use std.io
 
-class Leaf(
+@affine struct Leaf(
     i32 id,
 )
 
 impl Leaf {
-    u0 drop(Self self) {
+    @implicit pub u0 drop(Self self) {
         io::println("drop leaf %", self.id)
     }
 }
 
-enum Tree {
+@affine enum Tree {
     Leaf(*Leaf),
     Pair(*Leaf, *Leaf),
 }

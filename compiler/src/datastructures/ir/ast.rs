@@ -104,33 +104,14 @@ pub struct GenericParam {
     pub bounds: Vec<Path>,
 }
 
-/// A `struct` (always a copy type) or a `class` (always moved); both have the same body syntax
-/// (`docs/language-reference/src/items/structs.md`, `docs/language-reference/src/items/classes.md`).
+/// A `struct` (`docs/language-reference/src/items/structs.md`): a move type, or a copy type if declared `copy struct`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructItem {
-    pub kind: StructKind,
+    /// the span of the `copy` modifier of a copy type
+    pub copy: Option<Span>,
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<FieldDef>,
-}
-
-/// Whether a struct-like item was declared with `struct` or with `class`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StructKind {
-    /// `struct`: a copy type whose fields are all copy types
-    Struct,
-    /// `class`: moved on transfer; may own memory and have a destructor
-    Class,
-}
-
-impl StructKind {
-    /// The keyword that declares items of this kind.
-    pub fn keyword(self) -> &'static str {
-        match self {
-            StructKind::Struct => "struct",
-            StructKind::Class => "class",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,8 +123,11 @@ pub struct FieldDef {
     pub span: Span,
 }
 
+/// An `enum` (`docs/language-reference/src/items/enums.md`): a move type, or a copy type if declared `copy enum`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumItem {
+    /// the span of the `copy` modifier of a copy type
+    pub copy: Option<Span>,
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub variants: Vec<Variant>,
@@ -247,6 +231,9 @@ pub struct TraitItem {
 /// `impl T { .. }` or `impl Trait for T { .. }`
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImplItem {
+    /// synthesized by the compiler for the provided destructor of a struct or enum (see
+    /// `passes::resolver::destructors`), not written in the source
+    pub provided: bool,
     pub generics: Vec<GenericParam>,
     pub trait_: Option<Path>,
     pub self_ty: Type,

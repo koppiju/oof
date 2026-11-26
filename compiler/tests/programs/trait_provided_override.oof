@@ -11,8 +11,8 @@ trait Shape {
     u0 .describe() { io::println("a shape of area %", this.area()) }
 }
 
-struct Square(f64 side)
-struct Rect(f64 w, f64 h)
+copy struct Square(f64 side)
+copy struct Rect(f64 w, f64 h)
 
 impl Shape for Square {
     f64 .area() { this.side * this.side }

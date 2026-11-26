@@ -22,8 +22,11 @@ mod terminators;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+use super::symbols::ORIGINAL_PARAM;
 use super::{Cx, c_str};
-use crate::datastructures::ir::mir::{BasicBlock, Body, Local, Origin, Place, RETURN_PLACE, RtOpKind, StatementKind};
+use crate::datastructures::ir::mir::{
+    BasicBlock, Body, Local, Origin, Place, Projection, RETURN_PLACE, RtOpKind, StatementKind,
+};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::items;
@@ -187,6 +190,9 @@ impl Cx<'_> {
                     if let Some(ty) = self.place_ty(&pc) {
                         let none = self.none_expr(ty);
                         let _ = writeln!(f.out, "    {} = {none};", pc.expr);
+                        if let Some(original) = self.receiver_field_in_original(f, place, &pc.expr) {
+                            let _ = writeln!(f.out, "    {original} = {none};");
+                        }
                     }
                 }
                 StatementKind::DestroyGroup { places, partial, check } => {
@@ -210,6 +216,20 @@ impl Cx<'_> {
             }
         }
         self.terminator(f, block);
+    }
+
+    /// In an implicit destructor, the C lvalue of the field `place` of the receiver (`expr` in the receiver, a copy)
+    /// in the destroyed value itself (see `symbols::ORIGINAL_PARAM`).
+    fn receiver_field_in_original(&mut self, f: &FnCx, place: &Place, expr: &str) -> Option<String> {
+        self.typed.implicit_destructor_owner(f.body.owner)?;
+        let fields_only = place.projection.iter().all(|p| matches!(p, Projection::Field(_)));
+        if place.global.is_some() || place.local != Local(1) || place.projection.is_empty() || !fields_only {
+            return None;
+        }
+        let receiver = local_expr(f, Local(1));
+        let suffix = expr.strip_prefix(receiver.as_str())?;
+        let cty = self.cty(f.body.local(Local(1)).ty);
+        Some(format!("(*({cty} *){ORIGINAL_PARAM}){suffix}"))
     }
 }
 

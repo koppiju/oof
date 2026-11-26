@@ -1,7 +1,7 @@
 //@ panic: runtime check A
 // The access check finds the held view in the two-word header of a `Cell` (see `header_layout_views.oof`): both
 // links point to the same object.
-class Cell(i64 v)
+@affine struct Cell(i64 v)
 
 u0 touch(&mut Cell c) { c.v += 1 }
 

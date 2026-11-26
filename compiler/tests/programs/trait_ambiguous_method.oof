@@ -3,7 +3,7 @@
 trait Pet { u8 .name() }
 trait Robot { u8 .name() }
 
-struct Dog(u8 id)
+copy struct Dog(u8 id)
 
 impl Pet for Dog { u8 .name() { this.id } }
 impl Robot for Dog { u8 .name() { this.id + 1 } }

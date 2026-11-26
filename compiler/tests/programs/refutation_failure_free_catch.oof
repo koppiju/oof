@@ -5,8 +5,8 @@
 // `refutation_failing_catch_refuted.oof` calls a function that can fail.
 use std.io
 errset Err { BAD }
-class Inner(i32 v, [i32] items)
-class Outer(i32 v, Inner inner)
+@affine struct Inner(i32 v, [i32] items)
+@affine struct Outer(i32 v, Inner inner)
 
 i32 measure(&mut Inner p) !Err { p.v + 1 }
 

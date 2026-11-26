@@ -15,7 +15,7 @@ fn overload_resolution() {
 
 #[test]
 fn methods_and_associated_functions() {
-    let src = "struct Counter(u32 n)\nimpl Counter {\n Counter zero() { Counter(0) }\n u32 .get() { this.n }\n u0 mut.add(u32 d) { this.n += d }\n}\n";
+    let src = "copy struct Counter(u32 n)\nimpl Counter {\n Counter zero() { Counter(0) }\n u32 .get() { this.n }\n u0 mut.add(u32 d) { this.n += d }\n}\n";
     let t = ok(&format!(
         "{}u8 main() {{\n mut c := Counter::zero()\n c.add(5)\n u32 v = c.get()\n mut h := new Counter(0)\n h.add(1)\n u32 w = Counter(3).get()\n Counter::add(&mut c, 2)\n 0\n}}",
         src
@@ -36,9 +36,9 @@ fn methods_and_associated_functions() {
         "is an associated function of `Counter`, not a method",
     );
     err(&format!("{}u8 main() {{ c := Counter(0); x := c.nope(); 0 }}", src), "no method `nope` on type `Counter`");
-    err("struct C(u32 n)\nimpl C { u0 .reset() { this.n = 0 } }\nu8 main() { 0 }", "immutable link `&C`");
+    err("copy struct C(u32 n)\nimpl C { u0 .reset() { this.n = 0 } }\nu8 main() { 0 }", "immutable link `&C`");
     ok(
-        "struct C(u32 n)\nimpl C { C make() { Self::other() }\n C other() { C(1) }\n Self .me() { C(this.n) } }\nu8 main() { 0 }",
+        "copy struct C(u32 n)\nimpl C { C make() { Self::other() }\n C other() { C(1) }\n Self .me() { C(this.n) } }\nu8 main() { 0 }",
     );
 }
 
@@ -98,7 +98,7 @@ fn printing() {
         "the format string has 2 placeholders but 1 argument was given",
     );
     err(&format!("{}u8 main() {{ []char f = \"%\"; io::println(f, 1); 0 }}", src), "must be a string literal");
-    err(&format!("{}struct P(i32 x)\nu8 main() {{ io::println(\"%\", P(1)); 0 }}", src), "cannot be printed");
+    err(&format!("{}copy struct P(i32 x)\nu8 main() {{ io::println(\"%\", P(1)); 0 }}", src), "cannot be printed");
 }
 
 #[test]

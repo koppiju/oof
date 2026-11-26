@@ -10,11 +10,11 @@
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
 errset Err { BAD, WORSE }
-class S0(i32 v, [i32] f1, i32 f2)
-class S1(i32 v, i32 f1, *S2 f2)
-class S2(i32 v, ?*S0 f1)
+@affine struct S0(i32 v, [i32] f1, i32 f2)
+@affine struct S1(i32 v, i32 f1, *S2 f2)
+@affine struct S2(i32 v, ?*S0 f1)
 impl S1 {
-    u0 drop(Self self) { io::println("drop S1 %", self.v) }
+    @implicit pub u0 drop(Self self) { io::println("drop S1 %", self.v) }
 }
 i32 f2(i32 p1) !Err {
     p1

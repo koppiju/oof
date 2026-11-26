@@ -3,7 +3,7 @@
 // removing elements is subject to the relocation check (book: hbc/address-stability.md).
 use std.io
 
-class Node(i32 v)
+@affine struct Node(i32 v)
 
 u8 main() {
     mut b := new [*Node]

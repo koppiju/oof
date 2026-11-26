@@ -3,8 +3,8 @@
 //!
 //! - `Clone::clone`: a copy for copy types; for an owner `*T`, a new allocation holding a clone of the target; for
 //!   a growable array `[T]`, a new one with clones of the elements; for an array, an array of clones of the
-//!   elements; for `?*T`, `none` or an owner of a clone; for a class declared `@impl(Clone)`, the class value of
-//!   the clones of its fields (`docs/language-reference/src/items/classes.md#impl`),
+//!   elements; for `?*T`, `none` or an owner of a clone; for a struct declared `@impl(Clone)`, the struct value of
+//!   the clones of its fields (`docs/language-reference/src/items/structs.md#impl`),
 //! - `Eq::eq` of the types with a built-in `==`: `*this == *other`,
 //! - `Ord::cmp` of the types with built-in `<`: `Less`, `Equal` or `Greater` by `<` and `==`.
 //!

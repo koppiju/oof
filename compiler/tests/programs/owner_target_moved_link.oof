@@ -1,16 +1,16 @@
 //@ panic: runtime check L
 // Consuming the target of an owner frees its storage, so the lifetime check `L` still applies: here a link into
 // the target outlives it.
-struct Leaf(
+copy struct Leaf(
     i32 id,
 )
 
-class Pair(
+@affine struct Pair(
     *Leaf a,
     i32 b,
 )
 
-struct Holder(
+copy struct Holder(
     ?&i32 r,
 )
 

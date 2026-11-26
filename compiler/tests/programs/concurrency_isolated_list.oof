@@ -3,13 +3,13 @@
 // points into it, its links stay inside), which the isolation check `T` verifies when the context starts.
 use std.io
 
-class Node(
+@affine struct Node(
     i32 value,
     ?*Node next,
     ?&mut Node prev,
 )
 
-class List(
+@affine struct List(
     ?*Node head,
     ?&mut Node tail,
     usize len,

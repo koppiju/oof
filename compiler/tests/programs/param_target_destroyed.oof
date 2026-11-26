@@ -3,7 +3,7 @@
 // the callee counts `y`, so overwriting `x.next` fails its lifetime check instead of leaving `y` dangling.
 use std.io
 
-class Node(i32 value, ?*Node next)
+@affine struct Node(i32 value, ?*Node next)
 
 u0 f(&mut Node x, &Node y) {
     x.next = none

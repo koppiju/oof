@@ -1,0 +1,6 @@
+//@ compile-fail: `@affine` promises implicit destruction everywhere: make `drop` `pub`
+// A private `@implicit` destructor makes a type affine inside its module only; `@affine` requires a public one.
+@affine struct Conn(i32 fd)
+impl Conn { @implicit u0 drop(Self self) {} }
+
+u8 main() { 0 }

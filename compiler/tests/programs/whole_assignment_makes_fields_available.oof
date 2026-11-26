@@ -3,9 +3,9 @@
 // (fuzzer finding 028): the availability updates (`i`) cover the moved fields stored inline in the assigned value.
 use std.io
 
-struct L(i32 v)
-class S0(i32 v, *L a, *L b)
-class W(i32 v, S0 s)
+copy struct L(i32 v)
+@affine struct S0(i32 v, *L a, *L b)
+@affine struct W(i32 v, S0 s)
 
 impl S0 {
     u0 mut.take() {

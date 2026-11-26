@@ -1,6 +1,6 @@
 //@ compile-fail: lifetime check L0002 always fails
 // optimized twin of dangling_optional.oof: the violation is definite, so it is rejected at compile time
-struct Point(i32 x, i32 y)
+copy struct Point(i32 x, i32 y)
 u8 main() {
     mut ?*Point p = some(new Point(1, 2))
     &Point r = &*p?!

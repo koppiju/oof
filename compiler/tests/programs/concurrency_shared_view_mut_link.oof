@@ -2,12 +2,12 @@
 // A shared view does not protect the targets of mutable links stored in the value: the enclosing code could read
 // `l.tail` and write the tail node through it while the context reads the list. A context that reads a value
 // storing mutable links therefore holds an exclusive view on it, and the enclosing code cannot even read it.
-class Node(
+@affine struct Node(
     i32 value,
     ?*Node next,
 )
 
-class List(
+@affine struct List(
     ?*Node head,
     ?&mut Node tail,
 )

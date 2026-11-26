@@ -4,9 +4,9 @@
 // before the move (D13).
 use std.io
 
-struct Leaf(i32 v)
-class Inner(i32 v, *Leaf leaf)
-class Outer(i32 v, *Inner inner)
+copy struct Leaf(i32 v)
+@affine struct Inner(i32 v, *Leaf leaf)
+@affine struct Outer(i32 v, *Inner inner)
 
 u8 main() {
     o := new Outer(1, new Inner(2, new Leaf(3)))

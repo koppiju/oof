@@ -3,7 +3,7 @@
 // memory safety; bounds checks are allowed unless `@static(bounds)` is given.
 use std.io
 
-struct Counter(u64 total)
+copy struct Counter(u64 total)
 
 @static
 impl Counter {

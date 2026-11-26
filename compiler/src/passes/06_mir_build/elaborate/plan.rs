@@ -194,10 +194,12 @@ impl Analysis<'_, '_> {
         }
     }
 
-    /// Whether destroying the partially moved struct `def` at `place` runs its user destructor: it has one, and the
-    /// place is not the receiver of the struct's own `@explicit` destructor (whose body destroys only the fields).
+    /// Whether destroying the partially moved struct `def` at `place` runs its destructor: it has one that is not
+    /// provided by the compiler (a provided destructor only destroys the fields, so moving fields out of a value of a
+    /// linear type consumes it like destructuring), and the place is not the receiver of the struct's own explicit
+    /// destructor (whose body destroys only the fields).
     fn runs_destructor(&self, def: DefId, place: &Place) -> bool {
-        self.tcx.typed.destructor(def).is_some()
+        self.tcx.typed.destructor(def).is_some_and(|d| !d.provided)
             && !(self.explicit_destructor_of == Some(def) && place.whole_local() == Some(Local(1)))
     }
 

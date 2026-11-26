@@ -201,7 +201,7 @@ pub(crate) fn lower_body(
     b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);
     let params: Vec<Local> = (1..=arg_count as u32).map(Local).collect();
     // the receiver of a destructor is not destroyed by the destructor itself: its fields are destroyed by the
-    // destruction protocol after the destructor has run. An `@explicit` destructor is an ordinary function that
+    // destruction protocol after the destructor has run. An explicit destructor is an ordinary function that
     // consumes its parameter: it is never run by the protocol, which only destroys the fields of such values.
     let is_destructor = tcx.typed.implicit_destructor_owner(owner).is_some();
     let scoped = if is_destructor { vec![] } else { params.clone() };

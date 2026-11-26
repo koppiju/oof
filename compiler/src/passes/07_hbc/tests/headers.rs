@@ -23,7 +23,7 @@ fn has(o: &Out, name: &str) -> bool {
 }
 
 /// A tree that is built and destroyed without any link into it.
-const TREE: &str = "class Tree(?*Tree l, ?*Tree r)\n\
+const TREE: &str = "@affine struct Tree(?*Tree l, ?*Tree r)\n\
     *Tree build(u32 d) { if d == 0 { return new Tree(none, none) }\n\
     new Tree(some(build(d - 1)), some(build(d - 1))) }\n";
 
@@ -64,7 +64,7 @@ fn views_through_links_keep_the_view_state() {
 
 #[test]
 fn fields_moved_out_through_links_keep_the_full_header() {
-    let o = run("struct Leaf(i32 x)\nclass Box(*Leaf leaf)\n\
+    let o = run("copy struct Leaf(i32 x)\n@affine struct Box(*Leaf leaf)\n\
          *Leaf steal(&mut Box b) { b.leaf }\nu0 give(&mut Box b, *Leaf l) { b.leaf = l }\n\
          u8 main() { mut b := new Box(new Leaf(1))\n l := steal(&mut *b)\n give(&mut *b, l)\n 0 }");
     assert!(!o.all_proven("steal", RtKind::AvailabilityUpdate));
@@ -75,7 +75,7 @@ fn fields_moved_out_through_links_keep_the_full_header() {
 #[test]
 fn uncounted_roots_of_a_checked_group_lose_their_header() {
     // the group destroyed in `f` also owns a `Leaf`, but no link ever points into a `Leaf`
-    let o = run("struct Leaf(i32 x)\nclass N(i32 v, ?*N next, ?*Leaf leaf)\n\
+    let o = run("copy struct Leaf(i32 x)\n@affine struct N(i32 v, ?*N next, ?*Leaf leaf)\n\
          u0 f(&mut N x, &N y) { x.next = none\n i32 k = y.v }\n\
          u8 main() { mut a := new N(1, some(new N(2, none, some(new Leaf(3)))), none)\n f(&mut *a, &*a.next?!)\n 0 }");
     assert!(!has(&o, "N"), "{:?}", layouts(&o));
@@ -87,7 +87,7 @@ fn ownership_operations_keep_the_headers_of_the_whole_tree() {
     // the `O` check in `link` walks the ancestors of `from`: `Node`, and `List`, which can own a `Node`; the
     // unrelated `Leaf` is in no ownership tree with them
     let o = run(&format!(
-        "{NODE}class List(?*Node head)\nstruct Leaf(i32 x)\n\
+        "{NODE}@affine struct List(?*Node head)\ncopy struct Leaf(i32 x)\n\
          u0 link(&mut Node from, *Node to) {{ from.next = some(to) }}\n\
          u8 main() {{ mut l := new List(some(new Node(1, none)))\n link(&mut *l.head?!, new Node(2, none))\n\
          leaf := new Leaf(1)\n 0 }}"
@@ -102,7 +102,7 @@ fn element_storage_loses_its_header_unless_a_relocation_check_remains() {
     let o = run("u8 main() { mut b := new [i32]\n b.push(1)\n b.push(2)\n 0 }");
     assert!(has(&o, "[i32]"), "{:?}", layouts(&o));
     // a slice of the array is stored in a heap object while the array grows
-    let o = run("struct Keep([]i32 s)\nu0 grow(&mut [i32] b, &Keep k) { b.push(k.s[0]) }\n\
+    let o = run("copy struct Keep([]i32 s)\nu0 grow(&mut [i32] b, &Keep k) { b.push(k.s[0]) }\n\
          u8 main() { mut b := new [i32]\n b.push(1)\n k := new Keep(b[..])\n grow(&mut b, &*k)\n 0 }");
     assert!(!o.all_proven("grow", RtKind::RelocationCheck));
     assert_eq!(layout(&o, "[i32]"), Count, "{:?}", layouts(&o));
@@ -111,7 +111,7 @@ fn element_storage_loses_its_header_unless_a_relocation_check_remains() {
 #[test]
 fn instances_of_generic_types_are_decided_separately() {
     let o = run_monomorphized(&format!(
-        "class Box[T](T v)\n{NODE}u0 f(&mut Node x, &Node y) {{ x.next = none\n i32 k = y.v }}\n\
+        "@affine struct Box[T](T v)\n{NODE}u0 f(&mut Node x, &Node y) {{ x.next = none\n i32 k = y.v }}\n\
          u8 main() {{ a := new Box[i32](1)\n mut n := new Node(1, some(new Node(2, none)))\n\
          b := new Box[*Node](new Node(3, none))\n f(&mut *n, &*n.next?!)\n 0 }}"
     ));
@@ -128,7 +128,7 @@ fn programs_with_contexts_keep_every_header_full() {
 #[test]
 fn shared_mutable_objects_keep_the_full_header() {
     let o = run(&format!(
-        "{TREE}struct Counter(i64 n)\n\
+        "{TREE}copy struct Counter(i64 n)\n\
          u8 main() {{ t := build(1)\n *smu Counter c = new Counter(0)\n lock *c as mut v {{ v.n += 1 }}\n 0 }}"
     ));
     assert_eq!(layouts(&o), [("Tree".to_string(), HeaderLayout::None)]);

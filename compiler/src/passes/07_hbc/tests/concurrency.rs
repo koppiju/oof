@@ -47,22 +47,22 @@ fn calls_under_locks_make_callee_waits_residual_or_errors() {
 
 #[test]
 fn isolation_of_values_without_links_is_proven() {
-    let o = run("class P(i32 x, *i32 y)\nu8 main() { v := P(1, new 2)\n p := context { w := v\n w.x }\n \
+    let o = run("@affine struct P(i32 x, *i32 y)\nu8 main() { v := P(1, new 2)\n p := context { w := v\n w.x }\n \
                  i32 r = Promise::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck));
     // objects of a type the program links to may have links from outside
-    let o = run("struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n i32 a = l.x\n \
+    let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n i32 a = l.x\n \
                  p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
     assert!(o.reasons("main", RtKind::IsolationCheck).contains(&ReasonKind::HeapTarget));
 }
 
 #[test]
 fn context_views_stay_and_definite_conflicts_are_refuted() {
-    let o = run("struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { a.t }\n i32 b = a.t\n \
+    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { a.t }\n i32 b = a.t\n \
                  i32 r = Promise::join(p)\n a.t = 2\n 0 }");
     assert!(o.reasons("main", RtKind::ViewRegistration).contains(&ReasonKind::Threads));
     assert!(errors(&o).is_empty(), "reads and accesses after the join are fine: {:?}", errors(&o));
-    let o = run("struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { a.t = 3 }\n i32 b = a.t\n \
+    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { a.t = 3 }\n i32 b = a.t\n \
                  Promise::join(p)\n 0 }");
     assert!(errors(&o).iter().any(|e| e.contains("`a` cannot be read here: a running context uses it")));
 }

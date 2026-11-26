@@ -1,7 +1,7 @@
 //@ panic: runtime check L
 // A link stored in an enum payload keeps its target alive: destroying the target first fails the lifetime check.
-struct Node(i32 value)
-enum Ref { One(&Node), Nothing }
+copy struct Node(i32 value)
+copy enum Ref { One(&Node), Nothing }
 
 u8 main() {
     mut a := new Node(1)

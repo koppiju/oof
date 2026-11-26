@@ -71,7 +71,7 @@ fn operator_errors() {
 /// `e == none` tests any optional for emptiness, also optionals whose payload has no `==`.
 #[test]
 fn compare_with_none() {
-    let src = "struct Node(i32 v)\n";
+    let src = "copy struct Node(i32 v)\n";
     let t = ok(&format!(
         "{}u8 main() {{ ?*Node n = none\nbool a = n == none\nbool b = none != n\n?&i32 l = none\nbool c = (l) == none\n0 }}",
         src

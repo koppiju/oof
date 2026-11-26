@@ -236,23 +236,12 @@ impl<'p> Checker<'p> {
             TyKind::Unit => false,
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::Errset(_) => true,
-            TyKind::Enum { def, args } if args.is_empty() => self.enums.get(&def).is_none_or(|e| e.is_copy),
-            // a generic enum: no destructor and copy payloads (`docs/language-reference/src/items/enums.md`)
-            TyKind::Enum { def, args } => {
-                let Some(sig) = self.enums.get(&def) else { return true };
-                if sig.destructor.is_some() {
-                    return false;
-                }
-                let payloads: Vec<TyId> = sig.variants.iter().flat_map(|v| v.fields.iter().copied()).collect();
-                payloads.into_iter().all(|t| {
-                    let t = self.types.subst(t, &args);
-                    self.is_copy(t)
-                })
-            }
+            // a copy type (its type arguments are bounded by `Copy`)
+            TyKind::Enum { def, .. } => self.enums.get(&def).is_none_or(|e| e.is_copy),
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => true,
             TyKind::Array { elem, .. } => self.is_copy(elem),
             TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(inner),
-            // a struct is a copy type (its type arguments are bounded by `Copy`), a class never is
+            // a copy type (its type arguments are bounded by `Copy`)
             TyKind::Struct { def, .. } => self.structs.get(&def).is_some_and(|s| s.is_copy),
             // a type parameter bounded by `Copy`
             TyKind::Param { index, .. } => self.lang.copy.is_some_and(|c| {

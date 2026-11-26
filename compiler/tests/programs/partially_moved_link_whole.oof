@@ -3,14 +3,14 @@
 // user destructor: the destructor runs on the partially moved local, and its frame storage is still checked.
 use std.io
 
-struct Node(i32 v)
-class S(i32 a, *Node b)
+copy struct Node(i32 v)
+@affine struct S(i32 a, *Node b)
 
 impl S {
-    u0 drop(Self self) { io::println("drop s %", self.a) }
+    @implicit pub u0 drop(Self self) { io::println("drop s %", self.a) }
 }
 
-struct Holder(?&S s)
+copy struct Holder(?&S s)
 
 u0 escape(&mut Holder h) {
     s := S(1, new Node(2))

@@ -1,0 +1,9 @@
+//@ compile-fail: value of linear type `File` must be consumed: call `File::close`
+// Outside of its module, the provided destructor of a linear type cannot be called: the error names only the public
+// consuming functions.
+use src.modules.file::File
+
+u8 main() {
+    f := File::open(3)
+    0
+}

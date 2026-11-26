@@ -3,22 +3,22 @@
 // are destroyed, then only the storage of the target (book: ownership/copy-move.md, "Transfers").
 use std.io
 
-class Leaf(
+@affine struct Leaf(
     i32 id,
 )
 
 impl Leaf {
-    u0 drop(Self self) {
+    @implicit pub u0 drop(Self self) {
         io::println("drop leaf %", self.id)
     }
 }
 
-class Pair(
+@affine struct Pair(
     *Leaf a,
     *Leaf b,
 )
 
-enum Shape {
+@affine enum Shape {
     Dot,
     Two(*Leaf, *Leaf),
 }

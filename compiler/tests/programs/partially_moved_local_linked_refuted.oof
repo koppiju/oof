@@ -2,8 +2,8 @@
 // optimized twin of partially_moved_local_linked.oof: the link `r` definitely reaches the moved-out field
 use std.io
 
-struct Leaf(i32 v)
-class S(i32 v, *Leaf f)
+copy struct Leaf(i32 v)
+@affine struct S(i32 v, *Leaf f)
 
 u8 main() {
     mut a := S(1, new Leaf(2))

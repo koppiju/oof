@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn ownership_type_level() {
-    let o = run("struct Leaf(i32 x)\nclass Tree(?*Leaf leaf)\n\
+    let o = run("copy struct Leaf(i32 x)\n@affine struct Tree(?*Leaf leaf)\n\
                  u0 put(&mut Tree t, *Leaf l) { t.leaf = some(l) }\nu8 main() { 0 }");
     assert!(o.all_proven("put", RtKind::OwnershipCheck));
 }
@@ -27,7 +27,7 @@ fn ownership_fresh_object_with_local_link() {
 #[test]
 fn ownership_escaped_link_is_not_fresh() {
     let o = run(&format!(
-        "{NODE}u0 keep(&Node r) {{ }}\nstruct Holder(?&Node r)\n\
+        "{NODE}u0 keep(&Node r) {{ }}\ncopy struct Holder(?&Node r)\n\
          u0 append(&mut Node n, &mut Holder h, i32 v) {{ mut x := new Node(v, none)\n h.r = some(&*x)\n n.next = some(x) }}\n\
          u8 main() {{ 0 }}"
     ));
@@ -107,11 +107,11 @@ fn ownership_put_back_through_reassigned_link_stays() {
 /// storage, which records the holder of the handle; an object that can own the holder needs a check.
 #[test]
 fn ownership_through_a_link_into_element_storage() {
-    let src = "class Elem(i32 v, ?*Holder child)\nclass Holder([Elem] items)\n";
+    let src = "@affine struct Elem(i32 v, ?*Holder child)\n@affine struct Holder([Elem] items)\n";
     let o = run(&format!("{src}u0 put(&mut Elem e, *Holder h) {{ e.child = some(h) }}\nu8 main() {{ 0 }}"));
     assert!(o.reasons("put", RtKind::OwnershipCheck).contains(&ReasonKind::Parameter));
     // moving a growable array handle into an element of the same type of array
-    let o = run("class E(?[E] sub)\nu0 put(&mut E e, [E] b) { e.sub = some(b) }\nu8 main() { 0 }");
+    let o = run("@affine struct E(?[E] sub)\nu0 put(&mut E e, [E] b) { e.sub = some(b) }\nu8 main() { 0 }");
     assert!(!o.reasons("put", RtKind::OwnershipCheck).is_empty(), "the element storage is an owned root");
 }
 
@@ -119,8 +119,8 @@ fn ownership_through_a_link_into_element_storage() {
 /// checked unless the payload types of the enum cannot own the destination (type-level, over all variants).
 #[test]
 fn ownership_of_owners_in_enum_payloads() {
-    let src = "struct Leaf(i32 x)\nenum Kid { Leaf(*Leaf), Node(*Tree), Empty }\nenum Leaves { One(*Leaf), Two(*Leaf, *Leaf) }\n\
-               class Tree(Kid kid, Leaves leaves)\n";
+    let src = "copy struct Leaf(i32 x)\n@affine enum Kid { Leaf(*Leaf), Node(*Tree), Empty }\n@affine enum Leaves { One(*Leaf), Two(*Leaf, *Leaf) }\n\
+               @affine struct Tree(Kid kid, Leaves leaves)\n";
     let o = run(&format!("{src}u0 put(&mut Tree t, *Tree k) {{ t.kid = Kid::Node(k) }}\nu8 main() {{ 0 }}"));
     assert!(!o.reasons("put", RtKind::OwnershipCheck).is_empty());
     let o = run(&format!("{src}u0 put(&mut Tree t, *Leaf l) {{ t.leaves = Leaves::One(l) }}\nu8 main() {{ 0 }}"));

@@ -3,7 +3,7 @@
 // After `a` has been appended to `b`, the node `inner` lies in `b`'s tree; appending `b` behind it would make `b` own
 // itself. In the root label representation, the append of `a` must have relabelled `a`'s subtree for the check to see
 // this.
-class Node(i32 v, ?*Node next)
+@affine struct Node(i32 v, ?*Node next)
 
 u0 append(&mut Node n, *Node tail) {
     if some(nx) = &mut n.next {

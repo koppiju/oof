@@ -3,8 +3,8 @@
 // instead of the view. The link points into a field of the local `o` in `main`, so `o` needs its header, although
 // `main` itself performs no runtime operation on it: the held view of the callee is registered there.
 use std.io
-class Inner(i32 v, [i32] items)
-class Outer(i32 id, Inner inner)
+@affine struct Inner(i32 v, [i32] items)
+@affine struct Outer(i32 id, Inner inner)
 u0 touch(&mut Inner p) {
     lock *p as mut v {
         io::println("%", p.v)

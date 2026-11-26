@@ -1,6 +1,6 @@
 //@ compile-fail: static mode forbids the runtime lifetime check L0002 in `replace[*Node]`
 // Each instance of a `@static` generic function is checked on its own: `replace[i32]` needs no check.
-class Node(i32 value, ?*Node next, ?&mut Node prev)
+@affine struct Node(i32 value, ?*Node next, ?&mut Node prev)
 
 @static
 u0 replace[T](mut ?T slot, T value) { slot = some(value) }

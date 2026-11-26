@@ -1,12 +1,12 @@
 //@ run
 //@ report: 0 entries (0 checks, 0 bookkeeping, 0 assumptions)
-// Collecting `for` loops over class objects (move elements, D65): the values are moved into a growable array `[T]`,
+// Collecting `for` loops over objects of move types (D65): the values are moved into a growable array `[T]`,
 // also when the number of iterations is known; consuming the source moves its elements into the loop.
 use std.io
 
-class Item(i32 id, []char name)
+@affine struct Item(i32 id, []char name)
 
-class Box(*Item item, i32 weight)
+@affine struct Box(*Item item, i32 weight)
 
 u8 main() {
     items := new [Item(1, "one"), Item(2, "two"), Item(3, "three")]

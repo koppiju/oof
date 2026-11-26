@@ -1,8 +1,8 @@
 //@ panic: runtime check I
 // The availability check finds the moved-out field in the full header of a `Box` (see `header_layout_full.oof`).
-struct Leaf(i64 x)
+copy struct Leaf(i64 x)
 
-class Box(*Leaf leaf, i64 n)
+@affine struct Box(*Leaf leaf, i64 n)
 
 *Leaf steal(&mut Box b) { b.leaf }
 

@@ -6,30 +6,30 @@ use std.io
 
 errset E { BAD }
 
-class Leaf(i32 id)
+@affine struct Leaf(i32 id)
 
 impl Leaf {
-    u0 drop(Self self) { io::println("drop leaf %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) }
 }
 
-class Pair(i32 id, Leaf a, *Leaf b)
+@affine struct Pair(i32 id, Leaf a, *Leaf b)
 
 impl Pair {
-    u0 drop(Self self) { io::println("drop pair % (b = %)", self.id, self.b.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop pair % (b = %)", self.id, self.b.id) }
 }
 
 // a field moved out of a non-optional owner field through a link (D34): the destructor still runs
-class Holder(i32 id, *Leaf l)
+@affine struct Holder(i32 id, *Leaf l)
 
 impl Holder {
-    u0 drop(Self self) { io::println("drop holder %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop holder %", self.id) }
 }
 
 // reads its field `a` in the destructor: fine as long as `a` is still there when it is destroyed
-class Guarded(i32 id, Leaf a)
+@affine struct Guarded(i32 id, Leaf a)
 
 impl Guarded {
-    u0 drop(Self self) { io::println("drop guarded % (a = %)", self.id, self.a.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop guarded % (a = %)", self.id, self.a.id) }
 }
 
 Leaf first(Pair p) {

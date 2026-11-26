@@ -3,7 +3,7 @@
 pub errset AmountErr { NEGATIVE_CENTS, TOO_MANY_CENTS }
 
 // built outside this module only through `init`, which validates the amount
-pub class Account(i64 cents)
+@affine pub struct Account(i64 cents)
 
 impl Account {
     pub Self init(i64 euros, i64 cents) !AmountErr {
@@ -16,7 +16,7 @@ impl Account {
 }
 
 // its constructors are private: it can only be obtained from `PinCode::random`
-pub struct PinCode(u32 digits)
+pub copy struct PinCode(u32 digits)
 
 impl PinCode {
     Self init(u8 seed) { Self(u32(seed) * 37 % 10000) }

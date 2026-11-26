@@ -1,8 +1,8 @@
 // Types for `constructor_visibility*.oof`: the field-wise constructor is public only if the type and all its fields
 // are `pub` (docs/language-reference/src/items/visibility.md#construction).
-pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)
+pub copy struct Rgb(pub u8 r, pub u8 g, pub u8 b)
 
-pub struct Cents(i64 value)
+pub copy struct Cents(i64 value)
 
 impl Cents {
     pub Cents of(i64 euros, i64 cents) { Cents(euros * 100 + cents) }

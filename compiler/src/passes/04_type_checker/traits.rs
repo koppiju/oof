@@ -65,6 +65,7 @@ impl<'p> Checker<'p> {
                 impl_static: StaticMode::Off,
                 trait_decl: Some(def),
                 trait_impl: None,
+                provided: false,
             };
             self.fn_items.insert(d, info);
         }
@@ -88,6 +89,7 @@ impl<'p> Checker<'p> {
             (find("std.prelude", "Copy"), find("std.prelude", "Clone"), find("std.cmp", "Eq"), find("std.cmp", "Ord"));
         self.lang = LangItems {
             copy,
+            affine: find("std.prelude", "Affine"),
             clone,
             clone_fn: member(clone, "clone"),
             eq,
@@ -273,7 +275,7 @@ impl<'p> Checker<'p> {
         self.diags.push(d);
     }
 
-    /// Impls of the intrinsic traits that the language already provides: `Clone` of copy types and of classes
+    /// Impls of the intrinsic traits that the language already provides: `Clone` of copy types and of structs
     /// declared `@impl(Clone)`, `Eq` of types with a built-in `==`.
     fn check_intrinsic_conflict(&mut self, def: DefId, tr: DefId, self_ty: TyId) {
         let span = self.program.def(def).span;

@@ -1,4 +1,4 @@
-//! Items: class and enum declarations, function and method signatures, bodies, and the assembled program.
+//! Items: struct and enum declarations (all `@affine`), function and method signatures, bodies, and the assembled program.
 
 use super::FnCtx;
 use super::Gen;
@@ -26,10 +26,10 @@ impl Gen {
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
-            out.push(format!("class {}({})", struct_name(i), fields.join(", ")));
+            out.push(format!("@affine struct {}({})", struct_name(i), fields.join(", ")));
         }
         for (i, e) in self.enums.iter().enumerate() {
-            out.push(format!("enum {} {{ A(i32), B(*{}), C }}", enum_name(i), struct_name(e.owned)));
+            out.push(format!("@affine enum {} {{ A(i32), B(*{}), C }}", enum_name(i), struct_name(e.owned)));
         }
         for (i, s) in self.structs.iter().enumerate() {
             let methods: Vec<usize> =
@@ -40,7 +40,7 @@ impl Gen {
             let name = struct_name(i);
             out.push(format!("impl {name} {{"));
             if s.has_drop {
-                out.push(format!("    u0 drop(Self self) {{ io::println(\"drop {name} %\", self.v) }}"));
+                out.push(format!("    @implicit pub u0 drop(Self self) {{ io::println(\"drop {name} %\", self.v) }}"));
             }
             for f in methods {
                 out.append(&mut bodies[f]);
@@ -50,7 +50,7 @@ impl Gen {
         for (i, e) in self.enums.iter().enumerate() {
             if e.has_drop {
                 let name = enum_name(i);
-                out.push(format!("impl {name} {{ u0 drop(Self self) {{ io::println(\"drop {name}\") }} }}"));
+                out.push(format!("impl {name} {{ @implicit pub u0 drop(Self self) {{ io::println(\"drop {name}\") }} }}"));
             }
         }
         for (f, body) in bodies.iter_mut().enumerate() {

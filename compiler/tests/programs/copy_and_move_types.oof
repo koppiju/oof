@@ -1,13 +1,13 @@
 //@ run
-// A struct is a copy type: using a struct value copies it, also a generic one. A class is moved; `@impl(Clone)`
-// asks the compiler for a deep, field-wise `clone`.
+// A `copy struct` is a copy type: using a value copies it, also a generic one. A struct without `copy` is moved;
+// `@impl(Clone)` asks the compiler for a deep, field-wise `clone`.
 use std.io
 
-struct Point(i32 x, i32 y)
-struct Tagged[T](T value, u8 tag)
+copy struct Point(i32 x, i32 y)
+copy struct Tagged[T](T value, u8 tag)
 
 @impl(Clone)
-class Polygon(Point origin, [Point] corners)
+@affine struct Polygon(Point origin, [Point] corners)
 
 i32 sum(Point p) { p.x + p.y }
 

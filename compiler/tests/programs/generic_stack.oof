@@ -3,18 +3,18 @@
 // each checked and compiled on its own.
 use std.io
 
-class Item(i32 id)
+@affine struct Item(i32 id)
 
 impl Item {
-    u0 drop(Self self) { io::println("drop item %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println("drop item %", self.id) }
 }
 
-class Node[T](
+@affine struct Node[T](
     T value,
     ?*Node[T] below,
 )
 
-class Stack[T](
+@affine struct Stack[T](
     ?*Node[T] top,
     usize len,
 )
