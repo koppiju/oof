@@ -100,13 +100,21 @@ impl<'p> Checker<'p> {
                 let t = self.resolve(self.ety(v));
                 match self.types.kind(t).clone() {
                     TyKind::Int(it) if !it.is_signed() => {
-                        self.error(span, format!("cannot negate a value of the unsigned type `{}`", it.name()));
+                        let d = self
+                            .err(span, format!("cannot negate a value of the unsigned type `{}`", it.name()))
+                            .note(format!("`{}` has no negative values", it.name()))
+                            .hint("convert the value to a signed type first (e.g. `x as i64`)");
+                        self.emit(d);
                     }
                     TyKind::IntVar(var) | TyKind::FloatVar(var) => self.infer.mark_signed(var.0),
                     TyKind::Int(_) | TyKind::Float(_) | TyKind::Error | TyKind::Never => {}
                     _ => {
                         let ts = self.ty_str(t);
-                        self.error(span, format!("cannot apply unary `-` to a value of type `{}`", ts));
+                        let d = self
+                            .err(span, format!("cannot apply unary `-` to a value of type `{}`", ts))
+                            .note("`-` negates signed integers and floating point numbers")
+                            .hint("negate a number; for a link, negate its target (`-*x`)");
+                        self.emit(d);
                     }
                 }
                 self.add_expr(ExprKind::Unary { op, operand: v }, t, span, origin)
@@ -116,11 +124,11 @@ impl<'p> Checker<'p> {
                 let t = self.resolve(self.ety(v));
                 if !matches!(self.types.kind(t), TyKind::Bool | TyKind::Error | TyKind::Never) {
                     let ts = self.ty_str(t);
-                    self.error_note(
-                        span,
-                        format!("cannot apply `!` to a value of type `{}`", ts),
-                        "`!` is the logical not of `bool`; use `~` for the bitwise complement",
-                    );
+                    let d = self
+                        .err(span, format!("cannot apply `!` to a value of type `{}`", ts))
+                        .note("`!` is the logical not of `bool`")
+                        .hint("use `~` for the bitwise complement of an integer");
+                    self.emit(d);
                 }
                 let b = self.common.bool;
                 self.add_expr(ExprKind::Unary { op, operand: v }, b, span, origin)
@@ -130,7 +138,11 @@ impl<'p> Checker<'p> {
                 let t = self.resolve(self.ety(v));
                 if !self.is_int_operand(t) {
                     let ts = self.ty_str(t);
-                    self.error(span, format!("cannot apply `~` to a value of type `{}`", ts));
+                    let d = self
+                        .err(span, format!("cannot apply `~` to a value of type `{}`", ts))
+                        .note("`~` is the bitwise complement of an integer")
+                        .hint("use `!` for the logical not of a `bool`");
+                    self.emit(d);
                 }
                 self.add_expr(ExprKind::Unary { op, operand: v }, t, span, origin)
             }
@@ -181,17 +193,21 @@ impl<'p> Checker<'p> {
         // the operands are converted to a common type (`docs/language-reference/src/expr/operators.md#operand-types-and-implicit-conversions`)
         let Some((l, r, t)) = self.unify_operands(l, r) else {
             let (ls, rs) = (self.ty_str(lt), self.ty_str(rt));
-            let note =
-                if matches!(self.kind_of(lt), TyKind::Link { .. }) || matches!(self.kind_of(rt), TyKind::Link { .. }) {
-                    "links are not dereferenced automatically by operators; use `*`"
-                } else {
-                    "neither operand type converts to the other; use `as` to convert explicitly"
-                };
-            self.error_note(
-                span,
-                format!("mismatched operand types for `{}`: `{}` and `{}`", binop_str(op), ls, rs),
-                note,
-            );
+            let links = matches!(self.kind_of(lt), TyKind::Link { .. }) || matches!(self.kind_of(rt), TyKind::Link { .. });
+            let msg = format!("mismatched operand types for `{}`: `{}` and `{}`", binop_str(op), ls, rs);
+            let d = self
+                .err(span, msg)
+                .local_label(self.ex(l).span, format!("this operand has type `{ls}`"))
+                .local_label(self.ex(r).span, format!("this operand has type `{rs}`"));
+            let d = match links {
+                true => d
+                    .note("links are not dereferenced automatically by operators")
+                    .hint("dereference the link with `*`"),
+                false => d
+                    .note("neither operand type converts implicitly to the other")
+                    .hint("use `as` to convert one operand explicitly"),
+            };
+            self.emit(d);
             let res = if is_cmp { bool_ty } else { self.common.error };
             return self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, res, span, origin);
         };
@@ -242,11 +258,12 @@ impl<'p> Checker<'p> {
         let t = self.ety_default(e);
         if !matches!(self.kind_of(t), TyKind::Optional(_) | TyKind::Error | TyKind::Never) {
             let ts = self.ty_str(t);
-            self.error_note(
-                span,
-                format!("mismatched types: only optionals can be compared with `none`, found `{}`", ts),
-                "a value of a non-optional type is never `none`",
-            );
+            let d = self
+                .err(span, format!("mismatched types: only optionals can be compared with `none`, found `{}`", ts))
+                .local_label(self.ex(e).span, format!("this has type `{ts}`"))
+                .note("a value of a non-optional type is never `none`")
+                .hint("remove the test, or declare the value optional (`?T`)");
+            self.emit(d);
         }
         let bool_ty = self.common.bool;
         let arm = |this: &mut Self, pat: PatKind, value: bool| {
@@ -265,21 +282,27 @@ impl<'p> Checker<'p> {
                 BinOp::Eq | BinOp::Ne,
                 TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Slice { .. } | TyKind::Buffer(_),
             ) => {
-                self.error_note(
-                    span,
-                    format!("links and owners cannot be compared with `{}` (type `{}`)", binop_str(op), ts),
-                    "compare the targets with `*a == *b`, or the identities with `a as #T == b as #T`",
-                );
+                let d = self
+                    .err(span, format!("links and owners cannot be compared with `{}` (type `{}`)", binop_str(op), ts))
+                    .note("it is not clear whether the targets or the identities are meant")
+                    .hint("compare the targets with `*a == *b`, or the identities with `a as #T == b as #T`");
+                self.emit(d);
             }
             (_, TyKind::Param { name, .. }) if is_comparison(op) => {
                 let tr = if matches!(op, BinOp::Eq | BinOp::Ne) { "Eq" } else { "Ord" };
-                self.error_note(
-                    span,
-                    format!("operator `{}` cannot be applied to values of type `{}`", binop_str(op), ts),
-                    format!("add the bound `{}: {}` to the type parameter", name, tr),
-                );
+                let d = self
+                    .err(span, format!("operator `{}` cannot be applied to values of type `{}`", binop_str(op), ts))
+                    .note(format!("a type parameter supports only the operations of its bounds, and `{tr}` is not one"))
+                    .hint(format!("add the bound `{}: {}` to the type parameter", name, tr));
+                self.emit(d);
             }
-            _ => self.error(span, format!("operator `{}` cannot be applied to values of type `{}`", binop_str(op), ts)),
+            _ => {
+                let d = self
+                    .err(span, format!("operator `{}` cannot be applied to values of type `{}`", binop_str(op), ts))
+                    .note(format!("`{}` is not defined for `{ts}`", binop_str(op)))
+                    .hint("apply the operator to numbers (or implement `Eq` / `Ord` for comparisons)");
+                self.emit(d);
+            }
         }
     }
 
@@ -301,7 +324,11 @@ impl<'p> Checker<'p> {
             if !self.is_int_operand(t) {
                 let ts = self.ty_str(t);
                 let sp = self.ex(side).span;
-                self.error(sp, format!("the operands of `{}` must be integers, found `{}`", binop_str(op), ts));
+                let d = self
+                    .err(sp, format!("the operands of `{}` must be integers, found `{}`", binop_str(op), ts))
+                    .note("a shift moves the bits of an integer")
+                    .hint("convert the operand to an integer type with `as`");
+                self.emit(d);
             }
         }
         self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, lt, span, origin)
@@ -320,10 +347,10 @@ impl<'p> Checker<'p> {
         let rt = self.resolve(self.ety(r));
         if !matches!(self.kind_of(rt), TyKind::Int(IntTy::Usize | IntTy::Isize) | TyKind::Error) {
             let ts = self.ty_str(rt);
-            self.error(
-                self.ex(r).span,
-                format!("a raw pointer offset must have type `usize` or `isize`, found `{}`", ts),
-            );
+            let d = self
+                .err(self.ex(r).span, format!("a raw pointer offset must have type `usize` or `isize`, found `{}`", ts))
+                .hint("convert the offset with `as usize` or `as isize`");
+            self.emit(d);
         }
         self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, lt, span, origin)
     }
@@ -339,7 +366,11 @@ impl<'p> Checker<'p> {
             kind => {
                 if kind != TyKind::Error {
                     let ts = self.ty_str(lt);
-                    self.error(lhs.span, format!("the left operand of `??` must be an optional, found `{}`", ts));
+                    let d = self
+                        .err(lhs.span, format!("the left operand of `??` must be an optional, found `{}`", ts))
+                        .note("`a ?? b` is the payload of the optional `a`, or `b` if `a` is `none`")
+                        .hint("remove `?? ..`: the value is never `none`");
+                    self.emit(d);
                 }
                 let r = self.check_expr(rhs, Expect::None);
                 let e = self.common.error;
@@ -386,7 +417,10 @@ impl<'p> Checker<'p> {
                 for t in [pt, vt] {
                     if !self.is_int_operand(t) {
                         let ts = self.ty_str(t);
-                        self.error(span, format!("the operands of a shift must be integers, found `{}`", ts));
+                        let d = self
+                            .err(span, format!("the operands of a shift must be integers, found `{}`", ts))
+                            .hint("convert the operand to an integer type with `as`");
+                        self.emit(d);
                         break;
                     }
                 }
@@ -404,14 +438,18 @@ impl<'p> Checker<'p> {
         match self.place_mut(p) {
             None => {
                 if !self.is_error_or_never(pt) {
-                    self.error(span, "invalid assignment target: this expression is not a place");
+                    let d = self
+                        .err(span, "invalid assignment target: this expression is not a place")
+                        .note("only places (variables, fields, elements, `*link`) can be assigned")
+                        .hint("assign to a variable, a field, an element or the target of a link");
+                    self.emit(d);
                 }
             }
             Some(PlaceMut::Immutable(why)) => {
                 let deferred_init =
                     plain && matches!(self.ex(p).kind, ExprKind::Local(l) if self.b.info(l).declared_uninit);
                 if !deferred_init {
-                    self.error(span, format!("cannot assign to this place: {}", why));
+                    self.report_immutable(p, span, format!("cannot assign to this place: {}", why));
                 }
             }
             Some(PlaceMut::Mutable) => {}
@@ -431,7 +469,12 @@ impl<'p> Checker<'p> {
         let ok = raw_offset || self.arith_op_defined(op, pt);
         if !ok && !self.is_error_or_never(pt) {
             let ts = self.ty_str(pt);
-            self.error(span, format!("operator `{}=` cannot be applied to a place of type `{}`", binop_str(op), ts));
+            let d = self
+                .err(span, format!("operator `{}=` cannot be applied to a place of type `{}`", binop_str(op), ts))
+                .local_label(self.ex(v).span, "the value is combined with the place by this operator")
+                .note(format!("`{}` is not defined for `{ts}`", binop_str(op)))
+                .hint("apply the operator to a numeric place");
+            self.emit(d);
         }
         v
     }
@@ -471,22 +514,24 @@ impl<'p> Checker<'p> {
         if !self.cast_allowed(&fk, &tk) {
             let (fs, ts) = (self.ty_str(from), self.ty_str(target));
             let msg = format!("cannot convert a value of type `{}` to `{}` with `as`", fs, ts);
-            match (&fk, &tk) {
-                (TyKind::Enum { .. }, TyKind::Int(_)) => self.error_note(
-                    span,
-                    msg,
-                    "only C-like enums convert to integers; the representation of an enum with payloads is unspecified",
-                ),
-                (TyKind::Int(_), TyKind::Enum { .. }) => self.error_note(
-                    span,
-                    msg,
-                    "there is no conversion from integers to enums; map the values with `match`",
-                ),
-                (TyKind::Char, TyKind::Int(_)) | (TyKind::Int(_), TyKind::Char) => {
-                    self.error_note(span, msg, "`char` converts only to and from `u8`")
-                }
-                _ => self.error(span, msg),
-            }
+            let d = self.err(span, msg);
+            let d = match (&fk, &tk) {
+                (TyKind::Enum { .. }, TyKind::Int(_)) => d
+                    .note("only C-like enums convert to integers; the representation of an enum with payloads is \
+                           unspecified")
+                    .hint("map the variants to integers with `match`"),
+                (TyKind::Int(_), TyKind::Enum { .. }) => d
+                    .note("there is no conversion from integers to enums")
+                    .hint("map the values with `match`"),
+                (TyKind::Char, TyKind::Int(_)) | (TyKind::Int(_), TyKind::Char) => d
+                    .note("`char` converts only to and from `u8`")
+                    .hint("convert through `u8`: `x as u8 as T`"),
+                _ => d
+                    .note("`as` converts between numbers, `char` and `u8`, C-like enums to integers, and links to raw \
+                           pointers")
+                    .hint("convert the value with a function, or through one of these conversions"),
+            };
+            self.emit(d);
         }
         self.add_expr(ExprKind::Cast(v), target, span, origin)
     }

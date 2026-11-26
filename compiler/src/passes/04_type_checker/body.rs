@@ -8,7 +8,7 @@ use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
-use crate::utils::diag::Label;
+use crate::utils::diag::{Diag, Label};
 
 /// Facts about a local that only the type checker needs.
 #[derive(Debug, Default)]
@@ -188,21 +188,10 @@ impl<'p> Checker<'p> {
         self.add_expr(hir::ExprKind::Error, e, span, origin)
     }
 
-    /// Reports `msg` and returns an error expression.
-    pub(super) fn invalid_expr(&mut self, span: Span, origin: NodeId, msg: impl Into<String>) -> ExprId {
-        self.error(span, msg);
-        self.error_expr(span, origin)
-    }
-
-    /// Reports `msg` with a note and returns an error expression.
-    pub(super) fn invalid_expr_note(
-        &mut self,
-        span: Span,
-        origin: NodeId,
-        msg: impl Into<String>,
-        note: impl Into<String>,
-    ) -> ExprId {
-        self.error_note(span, msg, note);
+    /// Reports `d` and returns an error expression at its location.
+    pub(super) fn reject(&mut self, d: Diag, origin: NodeId) -> ExprId {
+        let span = d.span;
+        self.emit(d);
         self.error_expr(span, origin)
     }
 

@@ -62,7 +62,7 @@ impl<'p> Checker<'p> {
                 }
             }
             Some(PlaceMut::Immutable(why)) if t.mutable && !smu => {
-                self.error(t.place.span, format!("cannot lock this place mutably: {}", why));
+                self.report_immutable(p, t.place.span, format!("cannot lock this place mutably: {}", why));
             }
             _ => {}
         }
@@ -155,7 +155,11 @@ impl<'p> Checker<'p> {
             _ => {
                 let ts = self.ty_str(pt);
                 let msg = format!("mismatched types: expected a promise `Promise[T]`, found `{}`", ts);
-                return self.invalid_expr(value.span, origin, msg);
+                let d = self
+                    .err(value.span, msg)
+                    .note("`Promise::join` and `Promise::cancel` take the promise of a `context` block")
+                    .hint("pass the value of a `context { .. }` expression");
+                return self.reject(d, origin);
             }
         };
         let kind = if name.name == "cancel" { Intrinsic::Cancel } else { Intrinsic::Join };

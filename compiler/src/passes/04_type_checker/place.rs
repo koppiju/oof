@@ -6,6 +6,7 @@ use crate::datastructures::ir::hir::{ExprId, ExprKind, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
+use crate::utils::diag::Label;
 
 /// Mutability of a place expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +20,59 @@ impl<'p> Checker<'p> {
     /// Reports `what` ("cannot assign to this place", ...) with the reason if the place `e` is immutable.
     pub(super) fn require_mutable_place(&mut self, e: ExprId, span: Span, what: &str) {
         if let Some(PlaceMut::Immutable(why)) = self.place_mut(e) {
-            self.error(span, format!("{}: {}", what, why));
+            self.report_immutable(e, span, format!("{}: {}", what, why));
+        }
+    }
+
+    /// Reports the error `msg` at `span` for a change of the immutable place `e`, naming what makes it immutable
+    /// and how to make it mutable.
+    pub(super) fn report_immutable(&mut self, e: ExprId, span: Span, msg: String) {
+        let (label, hint) = self.immutability_source(e);
+        let d = self.err(span, msg).with_label_opt(label).hint(hint);
+        self.emit(d);
+    }
+
+    /// What makes the place `e` immutable (a label at it, if it has a location) and how to make it mutable.
+    fn immutability_source(&mut self, e: ExprId) -> (Option<Label>, String) {
+        match self.ex(e).kind.clone() {
+            ExprKind::Local(l) => {
+                let decl = self.b.local(l);
+                let (name, span, kind) = (decl.name.clone(), decl.span, decl.kind);
+                if kind == LocalKind::This {
+                    return (None, "change the object through `this.field`, or call a `mut.` method".into());
+                }
+                let label = self.here(span, format!("`{name}` is declared here without `mut`"));
+                (Some(label), format!("declare the variable `mut`: `mut {name}`"))
+            }
+            ExprKind::Static(d) => {
+                let name = self.program.def(d).name.clone();
+                let label = self.def_label(d, format!("`{name}` is declared here without `mut`"));
+                (Some(label), format!("declare the global variable `mut`: `mut .. {name} = ..`"))
+            }
+            ExprKind::Deref(inner) => {
+                let ity = self.ety(inner);
+                match self.kind_of(ity) {
+                    TyKind::Owner(_) => self.immutability_source(inner),
+                    _ => {
+                        let ts = self.ty_str(ity);
+                        let label = self.here(self.ex(inner).span, format!("this has the immutable type `{ts}`"));
+                        (Some(label), "change the place through a mutable link (`&mut`)".into())
+                    }
+                }
+            }
+            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.immutability_source(base),
+            ExprKind::Index { base, .. } => {
+                let bty = self.ety(base);
+                match self.kind_of(bty) {
+                    TyKind::Slice { .. } => {
+                        let ts = self.ty_str(bty);
+                        let label = self.here(self.ex(base).span, format!("this has the immutable type `{ts}`"));
+                        (Some(label), "change the elements through a mutable slice (`[]mut T`)".into())
+                    }
+                    _ => self.immutability_source(base),
+                }
+            }
+            _ => (None, "change a mutable place instead".into()),
         }
     }
 

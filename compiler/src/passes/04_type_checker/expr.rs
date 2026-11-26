@@ -101,7 +101,13 @@ impl<'p> Checker<'p> {
             K::This => match self.b.this_local {
                 Some(l) if self.b.is_capture(l) => self.capture_error("this", span, origin),
                 Some(l) => self.local_expr(l, span, origin),
-                None => self.invalid_expr(span, origin, "`this` can only be used in methods"),
+                None => {
+                    let d = self
+                        .err(span, "`this` can only be used in methods")
+                        .note("`this` is the receiver of a method declared `.name(..)` or `mut.name(..)`")
+                        .hint("declare the function as a method of the type, or pass the value as a parameter");
+                    self.reject(d, origin)
+                }
             },
             K::None => self.check_none(ex, span, origin),
             K::Some(inner) => self.check_some(inner, ex, span, origin),
@@ -129,11 +135,13 @@ impl<'p> Checker<'p> {
             K::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, ex, span, origin),
             K::Assign { op, place, value } => self.check_assign(*op, place, value, span, origin),
             K::Cast { expr, ty } => self.check_cast(expr, ty, span, origin),
-            K::Range { .. } => self.invalid_expr(
-                span,
-                origin,
-                "a range can only be used as the iterand of `for`, as an index, or as a pattern",
-            ),
+            K::Range { .. } => {
+                let d = self
+                    .err(span, "a range can only be used as the iterand of `for`, as an index, or as a pattern")
+                    .note("a range is not a value of its own")
+                    .hint("iterate over it (`for i in a..b`) or slice with it (`x[a..b]`)");
+                self.reject(d, origin)
+            }
             K::Call { .. } | K::MethodCall { .. } => {
                 let call = self.check_call_expr(e, ex).expect("a call");
                 self.require_handled(call)
@@ -273,7 +281,11 @@ impl<'p> Checker<'p> {
                 return self.local_expr(l, span, origin);
             }
             if primitive(&segment.name).is_some() {
-                return self.invalid_expr(span, origin, format!("`{}` is a type, not a value", segment.name));
+                let n = &segment.name;
+                let d = self
+                    .err(span, format!("`{}` is a type, not a value", n))
+                    .hint(format!("convert a value to `{n}` with `{n}(x)` or `x as {n}`"));
+                return self.reject(d, origin);
             }
         }
         let name = path_str(path);
@@ -282,22 +294,41 @@ impl<'p> Checker<'p> {
                 let ty = self.error_id_ty(id);
                 return self.add_expr(ExprKind::Const(id), ty, span, origin);
             }
-            Err(msg) => return self.invalid_expr(span, origin, msg),
+            Err(msg) => {
+                let d = self.err(span, msg).hint("name the error id with its error set: `Set::ID`");
+                return self.reject(d, origin);
+            }
             Ok(None) => {}
         }
         match self.lookup_path(path) {
-            None => self.invalid_expr(span, origin, format!("cannot find value `{}` in this scope", name)),
-            Some(Binding::Module(_)) => self.invalid_expr(span, origin, format!("`{}` is a module, not a value", name)),
+            None => {
+                let last = &path.segments[path.segments.len() - 1].name;
+                let d = self.err(span, format!("cannot find value `{}` in this scope", name));
+                let d = self.unknown_name_hint(
+                    d,
+                    last,
+                    "declare the variable before its use, or import the module that declares the global",
+                );
+                self.reject(d, origin)
+            }
+            Some(Binding::Module(_)) => {
+                let d = self
+                    .err(span, format!("`{}` is a module, not a value", name))
+                    .hint(format!("name an item of the module: `{name}::x`"));
+                self.reject(d, origin)
+            }
             Some(Binding::Fns(fs)) if self.reject_ctor_path(path, &fs, span) => self.error_expr(span, origin),
             Some(Binding::Fns(fs)) => self.fn_ref(&name, &fs, &explicit, ex, span, origin),
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Static => {
                     if self.is_smu_static(d) && !self.b.allow_smu {
-                        self.error_note(
-                            span,
-                            format!("the shared-mutable global `{}` can only be accessed in a `lock` block", name),
-                            format!("write `lock {} as v {{ .. }}` (or `as mut v` to modify it)", name),
-                        );
+                        let label = self.def_label(d, format!("`{name}` is declared `smu` here"));
+                        let d = self
+                            .err(span, format!("the shared-mutable global `{}` can only be accessed in a `lock` block", name))
+                            .with_label(label)
+                            .note("other threads may change shared-mutable storage at any time; the lock excludes them")
+                            .hint(format!("write `lock {} as v {{ .. }}` (or `as mut v` to modify it)", name));
+                        self.emit(d);
                     }
                     let ty = self.static_tys.get(&d).copied().unwrap_or(self.common.error);
                     self.add_expr(ExprKind::Static(d), ty, span, origin)
@@ -305,30 +336,37 @@ impl<'p> Checker<'p> {
                 DefKind::Variant => {
                     let parent = self.program.def(d).parent.unwrap();
                     if self.variant_has_payload(d) {
-                        return self.invalid_expr_note(
-                            span,
-                            origin,
-                            format!("the variant `{}` has a payload", name),
-                            format!("construct a value with its payload: `{}(..)`", name),
-                        );
+                        let label = self.def_label(d, format!("`{name}` is declared here with a payload"));
+                        let d = self
+                            .err(span, format!("the variant `{}` has a payload", name))
+                            .with_label(label)
+                            .hint(format!("construct a value with its payload: `{}(..)`", name));
+                        return self.reject(d, origin);
                     }
                     let args = self.payload_free_variant_args(parent, explicit, ex, span);
                     let ty = self.types.intern(TyKind::Enum { def: parent, args });
                     self.add_expr(ExprKind::Const(d), ty, span, origin)
                 }
-                DefKind::Struct | DefKind::Enum | DefKind::Primitive | DefKind::Extension => self.invalid_expr_note(
-                    span,
-                    origin,
-                    format!("`{}` is a type, not a value", name),
-                    format!("call it to construct a value: `{}(..)`", name),
-                ),
-                DefKind::Errset => self.invalid_expr_note(
-                    span,
-                    origin,
-                    format!("`{}` is an error set, not a value", name),
-                    format!("name one of its error ids: `{}::ID`", name),
-                ),
-                _ => self.invalid_expr(span, origin, format!("`{}` is not a value", name)),
+                DefKind::Struct | DefKind::Enum | DefKind::Primitive | DefKind::Extension => {
+                    let d = self
+                        .err(span, format!("`{}` is a type, not a value", name))
+                        .hint(format!("call it to construct a value: `{}(..)`", name));
+                    self.reject(d, origin)
+                }
+                DefKind::Errset => {
+                    let d = self
+                        .err(span, format!("`{}` is an error set, not a value", name))
+                        .hint(format!("name one of its error ids: `{}::ID`", name));
+                    self.reject(d, origin)
+                }
+                kind => {
+                    let label = self.def_label(d, format!("`{name}` is declared here as {}", kind.described()));
+                    let d = self
+                        .err(span, format!("`{}` is not a value", name))
+                        .with_label(label)
+                        .hint("use a variable, a global, a function or a constant here");
+                    self.reject(d, origin)
+                }
             },
         }
     }
@@ -377,11 +415,11 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         if fs.iter().any(|f| self.program.intrinsics.contains_key(f)) {
-            return self.invalid_expr(
-                span,
-                origin,
-                format!("the built-in function `{}` cannot be used as a value", name),
-            );
+            let d = self
+                .err(span, format!("the built-in function `{}` cannot be used as a value", name))
+                .note("built-in functions are implemented by the compiler and have no address")
+                .hint(format!("wrap the call in a function or lambda: `(x) => {name}(..)`"));
+            return self.reject(d, origin);
         }
         let expected = ex.ty().map(|t| self.resolve(t));
         let mut fn_tys = Vec::new();
@@ -428,19 +466,24 @@ impl<'p> Checker<'p> {
                 }
                 self.add_expr(ExprKind::FnRef { def: f, ty_args }, ty, span, origin)
             }
-            None if fn_tys.is_empty() && fs.iter().any(|f| !self.generics_of(*f).is_empty()) => self.invalid_expr_note(
-                span,
-                origin,
-                format!("cannot infer the type arguments of the generic function `{}`", name),
-                format!("give them explicitly: `{}[..]`", name),
-            ),
+            None if fn_tys.is_empty() && fs.iter().any(|f| !self.generics_of(*f).is_empty()) => {
+                let d = self
+                    .err(span, format!("cannot infer the type arguments of the generic function `{}`", name))
+                    .note("a function used as a value has no arguments to infer the type arguments from")
+                    .hint(format!("give them explicitly: `{}[..]`", name));
+                self.reject(d, origin)
+            }
             None if fn_tys.is_empty() => self.unsupported_expr(span, origin, "methods as values are"),
-            None => self.invalid_expr_note(
-                span,
-                origin,
-                format!("`{}` is overloaded; cannot determine which function is meant", name),
-                "the expected function pointer type selects the overload",
-            ),
+            None => {
+                let mut d = self.err(span, format!("`{}` is overloaded; cannot determine which function is meant", name));
+                for f in fs {
+                    d = d.with_label(self.def_label(*f, format!("an overload of `{name}` is declared here")));
+                }
+                let d = d
+                    .note("the expected function pointer type selects the overload")
+                    .hint("declare the type of the variable: `fn R (P..) f = ..`");
+                self.reject(d, origin)
+            }
         }
     }
 

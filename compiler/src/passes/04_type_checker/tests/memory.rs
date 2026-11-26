@@ -129,3 +129,20 @@ fn dereference() {
     ok_main("mut i32 a = 1\n&mut i32 r = &mut a\n*r = 2\ni32 b = *r + 1\np := new 5\ni32 c = *p");
     err_main("i32 a = 1\nb := *a", "cannot dereference a value of type `i32`");
 }
+
+/// Errors on places and fields name the declarations involved and suggest fixes (D87).
+#[test]
+fn place_and_field_errors_name_the_declarations() {
+    let src = "u8 main() {\n x := 1\n x = 2\n 0 }";
+    let d = error_with(src, "cannot assign to this place");
+    assert_eq!(d.labels_by_line(src), vec!["2: `x` is declared here without `mut`"]);
+    assert_eq!(d.hints(), vec!["declare the variable `mut`: `mut x`"]);
+    let src = "copy struct Point(i32 x, i32 y)\nu8 main() {\n p := Point(1, 2)\n i32 v = p.z\n 0 }";
+    let d = error_with(src, "no field `z` on type `Point`");
+    assert_eq!(d.labels_by_line(src), vec!["1: `Point` is declared here"]);
+    assert!(d.notes.contains(&"the fields of `Point` are `x`, `y`".to_string()), "{:?}", d.notes);
+    let src = "copy struct Point(i32 width, i32 y)\nu8 main() {\n p := Point(1, 2)\n i32 v = p.widht\n 0 }";
+    assert_eq!(error_with(src, "no field `widht`").hints(), vec!["a similar name exists: `width`"]);
+    let src = "u8 main() {\n count := 1\n y := cuont + 1\n 0 }";
+    assert_eq!(error_with(src, "cannot find value `cuont`").hints(), vec!["a similar name exists: `count`"]);
+}

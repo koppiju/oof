@@ -49,12 +49,11 @@ impl<'p> Checker<'p> {
         let TyKind::Fallible { errset, .. } = self.kind_of(self.ety(call)) else { return call };
         let (span, origin) = (self.ex(call).span, self.ex(call).origin);
         let msg = format!("unhandled errors of `{}` from {}", self.ty_str(errset), self.callee_desc(call));
-        self.invalid_expr_note(
-            span,
-            origin,
-            msg,
-            "handle them with `catch { .. }`, forward them with `!`, or panic with `!!`",
-        )
+        let d = self
+            .err(span, msg)
+            .note("a call of a function with an error set either returns its value or fails with an error id")
+            .hint("handle the errors with `catch { .. }`, forward them with `!`, or panic with `!!`");
+        self.reject(d, origin)
     }
 
     /// "call to `f`" or "call through a function pointer", for diagnostics.
