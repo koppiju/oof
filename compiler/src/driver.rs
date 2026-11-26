@@ -5,6 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::datastructures::ir::ast::ItemKind;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::instrumentation::{HbcMode, InstrTable, OwnershipRepr, Report, StaticMode};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
@@ -15,7 +18,7 @@ use crate::passes::report;
 use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
 use crate::passes::type_checker::check_program;
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
-use crate::utils::diag::{Diag, Diags, plain, unique};
+use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
 
 /// Options of the pipeline.
 #[derive(Debug, Clone, Copy, Default)]
@@ -77,7 +80,9 @@ macro_rules! reject_on_errors {
 pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Result<Checked, Box<Rejected>> {
     let mut diags = Diags::default();
     let mut program = load_program_from(path, sources, &mut diags);
-    reject_on_errors!(program, diags);
+    if diags.has_errors() {
+        return Err(Box::new(reject_damaged(program, diags)));
+    }
     let typed = check_program(&program, &mut diags);
     reject_on_errors!(program, diags);
     let (mut typed, mono_diags) = monomorphization::run(&mut program, typed);
@@ -98,6 +103,36 @@ pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Res
     }
     reject_on_errors!(program, diags);
     Ok(Checked { program, typed, mir, hbc, warnings: diags.list })
+}
+
+/// Rejects a program whose loading reported errors (`load_errors`: syntax errors, unreadable modules, conflicting
+/// names), after type-checking what was loaded: the diagnostics of the items that loaded without errors are kept, so
+/// that an error in one function does not hide those of the others. Type errors are dropped if an error lies outside
+/// the items (an item lost to a syntax error, a failed `use`), since the missing items could cause follow-up errors
+/// anywhere.
+fn reject_damaged(program: Program, mut load_errors: Diags) -> Rejected {
+    let mut type_diags = Diags::default();
+    check_program(&program, &mut type_diags);
+    if let Some(damaged) = damaged_items(&program, &load_errors.list) {
+        let intact = |d: &Diag| !damaged.iter().any(|(m, span)| *m == d.module && span.lo <= d.span.lo && d.span.lo < span.hi);
+        load_errors.list.extend(type_diags.list.into_iter().filter(intact));
+    }
+    Rejected { program, diags: load_errors.list }
+}
+
+/// The module and span of every top-level item that contains one of the errors among `diags`, or `None` if an error
+/// lies outside the items or in a `use` or `extend` item (which affects the names of the whole module).
+fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Span)>> {
+    let mut damaged = Vec::new();
+    for d in diags.iter().filter(|d| d.severity == Severity::Error) {
+        let items = &program.modules.get(d.module.0 as usize)?.ast.items;
+        let item = items.iter().find(|i| i.span.lo <= d.span.lo && d.span.lo < i.span.hi.max(i.span.lo + 1))?;
+        if matches!(item.kind, ItemKind::Use(_) | ItemKind::Extend(_)) {
+            return None;
+        }
+        damaged.push((d.module, item.span));
+    }
+    Some(damaged)
 }
 
 /// Compiles the program rooted at `path`; writes the executable `out` if given (otherwise only checks the program).
@@ -281,4 +316,37 @@ fn print_report(program: &Program, instr_report: &Report, args: &BuildArgs) {
         (None, _) => {}
     }
     eprintln!("{}", report::summary_line(instr_report));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::passes::resolver::Overlay;
+
+    /// The error messages of checking the single-module program `src`.
+    fn errors(src: &str) -> Vec<String> {
+        let mut sources = Overlay::default();
+        let path = PathBuf::from("/virtual/main.oof");
+        sources.set(path.clone(), src.to_string());
+        match check(&path, &sources, Options::default()) {
+            Ok(_) => Vec::new(),
+            Err(rejected) => rejected.diags.iter().filter(|d| d.severity == Severity::Error).map(|d| d.msg.clone()).collect(),
+        }
+    }
+
+    #[test]
+    fn syntax_errors_keep_the_type_errors_of_intact_items() {
+        let errs = errors("u0 f() {\n    x := (\n}\nu32 g() {\n    return true\n}\nu8 main() { 0 }\n");
+        assert_eq!(errs, vec!["expected expression, found `}`", "mismatched types: expected `u32`, found `bool`"]);
+    }
+
+    #[test]
+    fn type_errors_of_damaged_items_are_dropped() {
+        // the use of `x` after the broken declaration would be a follow-up error
+        let errs = errors("u0 f() {\n    x := (\n    x + 1\n}\nu8 main() { 0 }\n");
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        // an item lost to a syntax error: calls of it elsewhere would be follow-up errors
+        let errs = errors("u32 h(u32 a {\n    a\n}\nu8 main() { return h(1) as u8 }\n");
+        assert_eq!(errs, vec!["expected `)`, found `{`".to_string()]);
+    }
 }
