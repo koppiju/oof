@@ -47,11 +47,11 @@ moved-out field in the destructor is subject to the usual [initialization](../ow
 The moved-out field is skipped in step 2 and 4.
 
 ```oof
-class Leaf(i32 id)
-class Pair(i32 id, Leaf a, *Leaf b)
+@affine struct Leaf(i32 id)
+@affine struct Pair(i32 id, Leaf a, *Leaf b)
 
 impl Pair {
-    u0 drop(Self self) {
+    @implicit pub u0 drop(Self self) {
         io::println("drop pair % (b = %)", self.id, self.b.id)   // `a` is not accessed
     }
 }
@@ -65,8 +65,9 @@ impl Pair {
 This applies to every way a value can be destroyed: at the end of a scope (also when a function fails), when it is
 overwritten, as the target of an owner (the owner is then a shell, see below), and when an object is destroyed after
 one of its fields was moved out through a link. A value that was moved out as a whole is not destroyed at all, and a
-partially moved value of a [linear type](../ownership/lifecycle.md#destructors) must still be consumed explicitly:
-destroying what remains of it would run its destructor.
+partially moved value of a [linear type](../ownership/lifecycle.md#destructors) with a written destructor must still
+be consumed explicitly: destroying what remains of it would run its destructor (the provided field-wise destructor of
+a linear type does not run: its remaining fields are destroyed one by one).
 
 A destructor is compiled once, but it runs on complete objects as well as on partially moved ones. The destroying
 code therefore tells the destructor which fields of its receiver are available: a hidden argument with one bit per
@@ -83,6 +84,12 @@ availability as an argument, rather than storing it with the object, keeps objec
 an extra header word and makes the check independent of where the object lives (on the stack, inline in another
 object or on the heap), and it costs nothing for values that are destroyed completely. To make the check
 disappear, do not access the field in the destructor, or make it optional: moving out of an optional field leaves `none`, an available value.
+
+The receiver of an `@implicit` destructor is a copy of the destroyed value, whose fields are destroyed after the
+destructor returns. The destructor may therefore take only optional fields out of `self` (*since 0.0.5*): a second
+hidden argument, the address of the destroyed value, lets the taken field be set to `none` there too, so that it is
+not destroyed a second time. Moving a non-optional field out of `self`, or declaring the receiver `mut`, is a
+compile error (an explicit destructor consumes its receiver and has neither restriction).
 
 An owner whose target has been moved out (completely or in part) still owns the allocation. It joins the group as
 a *shell*: the remaining initialized parts of the target are members as usual, and the shell contributes only the
@@ -105,8 +112,8 @@ storage takes part in step 3 even if the variable was moved out completely or in
 initialized, and even if the remaining parts need no destruction at all:
 
 ```oof
-class S(i32 a, *Leaf b)
-struct Holder(?&i32 r)
+@affine struct S(i32 a, *Leaf b)
+copy struct Holder(?&i32 r)
 
 u0 escape(&mut Holder h) {
     s := S(1, new Leaf(2))

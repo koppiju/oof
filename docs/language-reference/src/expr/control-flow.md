@@ -116,7 +116,8 @@ when the iterand is evaluated.
 copied and stays usable). If the loop is left early by `break`, `return` or a thrown error, the elements that have
 not been visited yet are destroyed, in increasing index order. As with every variable, the loop variable is
 destroyed at the end of its iteration unless it was moved away; where its type cannot be destroyed implicitly
-(private or `@explicit` destructor), every path through the body must move or consume it.
+(a linear type, see [Destructors](../ownership/lifecycle.md#destructors)), every path through the body must move or
+consume it.
 
 **Linking loops.** Iterating over `&a` or `&mut a` creates a slice link to `a` that exists for the duration of the
 loop. Like every link, it prevents `a` from being destroyed or relocated in the meantime: growing a growable array
@@ -166,7 +167,7 @@ count equal to `N` (a compile error otherwise). The values are converted to the 
 
 **Array elements.** A loop collects into an array only *plain copy* values: copy types that hold no links or slices
 (numbers, `bool`, `char`, structs and enums of such values, arrays of them). The array is built in place, without
-any runtime check. Values of move types (classes, owners, growable arrays) and values holding links are collected
+any runtime check. Values of move types (structs and enums without `copy`, owners, growable arrays) and values holding links are collected
 into a growable array; expecting an array of them is a compile error. Collecting into a growable array moves each
 value into it, like [`push`](../types/arrays.md#growable-arrays).
 

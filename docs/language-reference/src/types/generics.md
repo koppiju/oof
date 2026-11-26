@@ -1,6 +1,6 @@
 # Generics
 
-Structs, classes, enums, traits and functions can be parameterized over types. Type parameters are written in square brackets
+Structs, enums, traits and functions can be parameterized over types. Type parameters are written in square brackets
 after the name and may be constrained by traits:
 
 ```text
@@ -47,7 +47,7 @@ T sum[T](T a, T b) { a + b }     // error: `+` cannot be applied to values of ty
 
 ## Type arguments
 
-A generic struct, class or enum written as a type must be given one type argument per type parameter: `Pair[u8, bool]`.
+A generic struct or enum written as a type must be given one type argument per type parameter: `Pair[u8, bool]`.
 Every type argument must satisfy the bounds of its parameter.
 
 At a call of a generic function, constructor or associated function, the type arguments are given explicitly or
@@ -93,27 +93,32 @@ must apply the type to the impl's type parameters, in order (`impl[A, B] Pair[A,
 an impl must occur in its type. A type may have several inherent impls; an impl whose parameters have bounds
 (`impl[T: Eq] List[T] { .. }`) adds functions that can be called only for the instances satisfying them.
 
-A generic class declared `@impl(Clone)` is a clone type for exactly those type arguments for which all its field
+A generic struct declared `@impl(Clone)` is a clone type for exactly those type arguments for which all its field
 types are.
 
 ## Generic structs
 
-A struct is always a copy type, also when it is generic. The type parameters of a generic struct are therefore
-implicitly bounded by `Copy`: `struct Pair[A, B]` means `struct Pair[A: Copy, B: Copy]`, inside the struct (so a
-field `A first` is a copy type) and at every use. An instantiation with a type argument that is not a copy type is
-a compile error, which suggests declaring the type as a class instead:
+A copy struct is a copy type, also when it is generic. The type parameters of a generic copy struct (or copy enum)
+are therefore implicitly bounded by `Copy`: `copy struct Pair[A, B]` means `copy struct Pair[A: Copy, B: Copy]`,
+inside the struct (so a field `A first` is a copy type) and at every use. An instantiation with a type argument that
+is not a copy type is a compile error, which suggests removing `copy`. Likewise, the type parameters of an `@affine`
+struct or enum without a written destructor are implicitly bounded by [`Affine`](../items/traits.md#affine)
+(*since 0.0.5*), so that its field-wise destructor can destroy every field. A linear struct has no implicit bound:
 
 ```oof
-struct Pair[A, B](A first, B second)
-class Couple[A, B](A first, B second)
+copy struct Pair[A, B](A first, B second)
+@affine struct Couple[A, B](A first, B second)
+struct Duo[A, B](A first, B second)
 
 Pair[u8, bool] p = Pair(1, true)        // ok
 Pair[u8, *i32] q = Pair(1, new 2)       // error: the trait bound `*i32: Copy` is not satisfied
-Couple[u8, *i32] c = Couple(1, new 2)   // ok: a class has no implicit bound
+Couple[u8, *i32] c = Couple(1, new 2)   // ok: an owner is affine
+Couple[u8, Promise[i32]] d = Couple(1, context { 2 })   // error: the trait bound `Promise[i32]: Affine` is not satisfied
+Duo[u8, Promise[i32]] e = Duo(1, context { 3 })         // ok: no implicit bound (but `e` must be consumed)
 ```
 
-So that generic code over structs need not repeat the bound, it is *implied* for the type parameters that appear
-as type arguments of a struct in the type of an impl or in the parameter and return types of a function:
+So that generic code over such types need not repeat the bound, it is *implied* for the type parameters that appear
+as type arguments of such a struct or enum in the type of an impl or in the parameter and return types of a function:
 
 ```oof
 impl[A, B] Pair[A, B] {                 // A and B are bounded by `Copy`

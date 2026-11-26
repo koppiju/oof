@@ -9,7 +9,7 @@ The standard library is small for now; it grows with the language.
 
 | Module | Contents | Import |
 |---|---|---|
-| [prelude](prelude.md) | `Copy`, `Clone`, `Eq`, `Ord`, `Ordering`, `replace`, `swap` | none: available in every module |
+| [prelude](prelude.md) | `Copy`, `Affine`, `Clone`, `Eq`, `Ord`, `Ordering`, `replace`, `swap` | none: available in every module |
 | [std.cmp](cmp.md) | `Eq`, `Ord`, `Ordering`, `min`, `max` | `use std.cmp` |
 | [std.io](io.md) | `print`, `println` | `use std.io` |
 

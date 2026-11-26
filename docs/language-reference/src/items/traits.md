@@ -19,7 +19,7 @@ fn_name     = identifier                       // associated function
 The only attribute allowed before an `impl` block is `@static` (see [Static mode](../hbc/static-mode.md)).
 
 ```oof
-struct Counter(u32 n)
+copy struct Counter(u32 n)
 
 impl Counter {
     pub Counter zero() { Counter(0) }                  // associated function
@@ -100,13 +100,15 @@ associated function.
 | clone | `Self .clone()`, in `impl Clone for T` | [Clone](#clone) |
 
 `init` and `drop` are declared in an inherent impl. They and `clone` are *intrinsic functions*: the compiler calls
-them implicitly, so none of them may have an error set clause. `drop` cannot be overloaded.
+them implicitly (`drop` only if it is `@implicit`), so none of them may have an error set clause. `drop` cannot be
+overloaded. A struct or enum without `copy` and without a written `drop` gets a provided one (see
+[Destructors](../ownership/lifecycle.md#destructors)).
 
 ### Rules for inherent impls
 
 1. An inherent impl `impl T { ... }` must be in the module that declares `T`. A module may contain several inherent
    impls of the same type. Their members form one scope.
-2. `T` must be a struct, a class, an enum, or a type created by [`extend`](extend.md) in this module. Inherent impls of
+2. `T` must be a struct, an enum, or a type created by [`extend`](extend.md) in this module. Inherent impls of
    primitive types and built-in type constructors (`&T`, `?T`, `[T; N]`, ...) are not allowed. Use
    [`extend`](extend.md) to create a local type first.
 3. Members are private unless marked `pub`. Overloading follows [Functions](functions.md#overloading).
@@ -164,7 +166,7 @@ pub trait Shape {
    (so `impl[T] Tr for Box[T]` and `impl Tr for Box[i32]` conflict).
 
 ```oof
-struct Square(f64 side)
+copy struct Square(f64 side)
 
 impl Shape for Square {
     f64 .area() { this.side * this.side }
@@ -211,14 +213,14 @@ Trait impls of link types are not considered by method syntax: a link is always 
 `l.clone()` on a link `l` clones the target, not the link.
 
 A trait function can also be called through a type: `T::f(..)` for a type parameter `T`, `Self::f(..)`, or
-`S::f(..)` for a struct, class or enum `S` that implements a trait in scope with a function `f` and has no associated
+`S::f(..)` for a struct or enum `S` that implements a trait in scope with a function `f` and has no associated
 function `f` of its own. `Tr::f(..)` names the trait; the implementing type is then inferred from the arguments
 and the expected result, like a [type argument](../types/generics.md#type-arguments).
 
 ## Intrinsic traits
 
-The traits `Copy` and `Clone` are declared by the language and are part of the prelude. The compiler calls their
-functions implicitly.
+The traits `Copy`, `Affine` and `Clone` are declared by the language and are part of the prelude. The compiler
+calls their functions implicitly.
 
 ### `Copy`
 
@@ -230,13 +232,34 @@ trait Copy {}
 duplicates the bits instead of moving (see [Copy, move and clone](../ownership/copy-move.md)).
 
 1. Primitive types except `u0`, links, raw pointers, function pointers and error set types are `Copy`. So are
-   arrays and optionals of copy types, and enums whose payloads are all copy types (in particular all C-like enums)
-   and which have no destructor. The language provides these implementations.
-2. Every [struct](structs.md) is `Copy`: its fields must be copy types, it cannot have a destructor, and the type
-   parameters of a generic struct are bounded by `Copy`. A [class](classes.md) is never `Copy`.
+   arrays and optionals of copy types. The language provides these implementations.
+2. Every [struct](structs.md) and [enum](enums.md) declared `copy` is `Copy`: its fields (payloads) must be copy
+   types, it cannot have a destructor, and the type parameters of a generic one are bounded by `Copy`. A struct or
+   enum without `copy` is never `Copy`.
 3. Owners `*T`, buffers `[T]`, promises, and every type containing one inline are never `Copy`.
 4. `Copy` cannot be implemented by hand: `impl Copy for T {}` is a compile error for every type. Whether a type is
-   a copy type follows from its declaration (`struct` or `class`, an enum's payloads).
+   a copy type follows from its declaration (the modifier `copy`).
+
+### `Affine`
+
+```oof
+trait Affine {}
+```
+
+*Since 0.0.5.* `Affine` is a marker trait without functions, known to the compiler. A type implementing it is
+*affine everywhere*: its values may be destroyed implicitly in every module (go out of scope, be overwritten, be
+`discard`ed). Types that do not implement it are linear somewhere: their values must be consumed explicitly there
+(see [Destructors](../ownership/lifecycle.md#destructors)).
+
+1. Every copy type is `Affine`.
+2. A struct or enum is `Affine` if it is declared `@affine`, or if its destructor is `@implicit pub`. A linear type
+   (no `@affine`, an explicit destructor) and a type whose `@implicit` destructor is private are not.
+3. Owners `*T`, buffers `[T]`, arrays `[T; N]` and optionals `?T` are `Affine` if `T` is. Promises are never `Affine`.
+4. A type parameter is `Affine` if it is bounded by `Affine` or `Copy`. The type parameters of an `@affine` struct or
+   enum without a written destructor are implicitly bounded by `Affine` (see
+   [Affine structs](structs.md#affine-structs)), so that its field-wise destructor can destroy every field.
+5. `Affine` cannot be implemented by hand: `impl Affine for T {}` is a compile error. A bound `T: Affine` lets generic
+   code drop values of `T` implicitly.
 
 ### `Clone`
 
@@ -254,7 +277,7 @@ trait Clone {
    target or elements into it. An array `[T; N]` implements `Clone` if `T` does. An optional `?T` implements
    `Clone` if `T` is a copy type or an owner `*U` of a clone type `U` (the inline payload of other optionals cannot
    be linked, see [Address stability](../hbc/address-stability.md), so it cannot be passed to `clone`).
-3. A struct implements `Clone` because it is `Copy`. A class implements `Clone` through `@impl(Clone)`
+3. A copy struct implements `Clone` because it is `Copy`. A struct without `copy` implements `Clone` through `@impl(Clone)`
    (field-wise, see [below](#compiler-implemented-traits)) or an explicit impl. An enum that is not a copy type
    implements `Clone` only through an explicit impl.
 4. `clone` must not mutate `this`, takes no parameters other than `this`, returns `Self` by value, and must not
@@ -267,22 +290,22 @@ case `e` is cloned `N - 1` times.
 
 ## Compiler-implemented traits
 
-The attribute `@impl(Trait, ...)` on a struct or class asks the compiler to implement the listed traits, instead of
+The attribute `@impl(Trait, ...)` on a struct asks the compiler to implement the listed traits, instead of
 writing the impls by hand:
 
 ```oof
 @impl(Clone)
-class Document([char] title, [[char]] paragraphs)
+@affine struct Document([char] title, [[char]] paragraphs)
 ```
 
-1. The arguments are paths to traits. `@impl` is allowed only on structs and classes; an `@impl` without arguments
+1. The arguments are paths to traits. `@impl` is allowed only on structs; an `@impl` without arguments
    is a compile error.
-2. `@impl(Clone)` on a class synthesizes a field-wise `clone`: `Self(f1.clone(), ..., fn.clone())`. Every field type
+2. `@impl(Clone)` on a struct without `copy` synthesizes a field-wise `clone`: `Self(f1.clone(), ..., fn.clone())`. Every field type
    must implement `Clone` (copy types do); otherwise each offending field is reported. A field whose type depends
    on a type parameter is checked per instance: `clone` exists for the instances whose fields are clone types.
-   The class cannot also have an explicit `impl Clone`.
-3. On a struct, `@impl(Clone)` and `@impl(Copy)` are redundant (every struct is `Copy` and therefore `Clone`); the
-   compiler warns. `@impl(Copy)` on a class is a compile error.
+   The struct cannot also have an explicit `impl Clone`.
+3. On a copy struct, `@impl(Clone)` and `@impl(Copy)` are redundant (it is `Copy` and therefore `Clone`); the
+   compiler warns. `@impl(Copy)` on a struct without `copy` is a compile error.
 4. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
    `Clone` is the only trait it can implement; other traits (`Eq`, `Ord`, ...) in `@impl` are compile errors and
    are implemented with an `impl` block.
@@ -320,8 +343,8 @@ own its components:
 1. `impl Tr for T` is allowed only in the module that declares `Tr` or in the module that declares `T`.
 2. If `T` is not a nominal type declared in some module (a primitive type, or a type built with `&`, `*`, `#`, `?`,
    `[ ; ]`, or `fn`), only the module declaring `Tr` may implement it. This also covers the intrinsic traits:
-   since `Clone` is declared by the language, it can be implemented only for classes and enums, in the module
-   declaring the type (`Copy` cannot be implemented at all).
+   since `Clone` is declared by the language, it can be implemented only for structs and enums without `copy`, in the
+   module declaring the type (`Copy` and `Affine` cannot be implemented at all).
 3. An inherent impl is allowed only in the module declaring the type ([above](#rules-for-inherent-impls)).
 4. There is at most one impl of a trait for a type in the whole program. Two modules that both satisfy rule 1
    cannot both implement it.

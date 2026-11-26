@@ -25,7 +25,7 @@ extend u64 as Meters                             // a distinct integer type
 
 ## Rules
 
-1. Each entry names a public struct, class or enum of the module at `module_path`. Functions, globals, traits, error sets,
+1. Each entry names a public struct or enum of the module at `module_path`. Functions, globals, traits, error sets,
    and modules cannot be extended. Neither can types of the current module.
 2. An entry `X` binds the new type under the name `X`. An entry `X as Y` binds it under `Y`. The extension of a
    primitive type must be renamed with `as`. The new names follow the collision rules of
@@ -40,7 +40,7 @@ Let `N` be the type created by extending `S`. Then:
 
 1. **Distinct.** `N` and `S` are different types. Values of one type are not values of the other (but see
    [Conversions](#conversions)).
-2. **Same representation.** `N` has the size, alignment, and field layout of `S`. If `S` is a struct or class, `N` has the
+2. **Same representation.** `N` has the size, alignment, and field layout of `S`. If `S` is a struct, `N` has the
    same fields with the same visibility. A field that is private in `S` is accessible only in `S`'s module, and
    never in the module of `N`. If `S` is an enum, `N` has the same variants, named through `N`:
    `extend .geo::Color as Hue` gives `Hue::Red`.
@@ -55,7 +55,7 @@ Let `N` be the type created by extending `S`. Then:
    [Visibility](visibility.md#construction)). The private fields of `S` stay
    protected: the extending module cannot create values of `N` in a way that it could not use to create values of
    `S`.
-6. **Destruction.** `N` has the destructor of `S`, with the same visibility and the same `@explicit` status.
+6. **Destruction.** `N` has the destructor of `S`, with the same visibility and the same `@implicit` status.
 7. **New impls.** The extending module may declare inherent impls of `N` and implement traits for it
    (`N` counts as declared in this module for [the orphan rule](traits.md#the-orphan-rule)). A new inherent
    function must not have the same name and parameter types as an inherited one. A trait impl for `N` of a trait

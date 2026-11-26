@@ -16,7 +16,7 @@ one, to the type of the first arm to which all others convert (see
 [Unifying branches](../types/conversions.md#unifying-branches)); the `match` is diverging if all arms are.
 
 ```oof
-enum Shape { Circle(f32), Rect(f32, f32), Empty }
+copy enum Shape { Circle(f32), Rect(f32, f32), Empty }
 
 f32 area(&Shape s) {
     match *s {

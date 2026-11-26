@@ -67,7 +67,7 @@ reallocated when the array grows; the root holding the handle is stable. Consequ
 from one root to another updates the parents of all its elements, while growing it updates none.
 
 The element storage itself is still a storage root, and a link can point into it (`&mut v[i]`, for elements that
-are classes with owner fields). An ownership check whose destination is reached through such a link starts at the
+are structs with owner fields). An ownership check whose destination is reached through such a link starts at the
 element storage, so the storage records the root holding the handle (its *holder*): the check continues there, as if
 the destination lay in the holder. The record is written when the storage is allocated or relocated (`push`) and
 updated whenever the handle is moved to another root, together with the parents of the elements. An owner stored
@@ -75,8 +75,8 @@ into an element through such a link gets the holder as parent, never the storage
 no parent pointing to freed memory. Without this, the following cycle would go unnoticed:
 
 ```oof
-class Elem(i32 v, ?*Holder child)
-class Holder([Elem] items)
+@affine struct Elem(i32 v, ?*Holder child)
+@affine struct Holder([Elem] items)
 
 mut x := new Holder(new [Elem])
 x.items.push(Elem(1, none))

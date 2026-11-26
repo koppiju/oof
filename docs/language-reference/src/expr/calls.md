@@ -11,7 +11,7 @@ argument     = [ identifier ":" ] expression ;
 The callee is one of:
 
 - a path naming a function, an associated function (`T::f`) or a method used as a function (`T::m`),
-- a path naming a struct or class type `T`: a call of one of its constructors, i.e. of its field-wise constructor or
+- a path naming a struct type `T`: a call of one of its constructors, i.e. of its field-wise constructor or
   of a user-defined constructor `Self init(..)` accessible at the call (see
   [Structs](../items/structs.md#constructors)); `Self(..)` in an impl of `T` is always the field-wise constructor,
 - any expression of a function pointer type `fn R (A1, …, An)` (see [Function types](../types/functions.md)).

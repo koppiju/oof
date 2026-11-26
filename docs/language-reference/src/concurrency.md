@@ -36,7 +36,7 @@ i64 right_sum = sum_of(&right)                  // runs concurrently with the co
 i64 all = Promise::join(sum) + right_sum        // waits for the context and takes its result
 ```
 
-`Promise[T]` is a *linear* type: its destructor is private to the standard library, so a promise cannot be destroyed
+`Promise[T]` is a *linear* type of the standard library, so a promise cannot be destroyed
 implicitly (see [Object lifecycle](ownership/lifecycle.md#destructors)). It must be consumed on every path by one of
 
 ```oof
@@ -157,7 +157,7 @@ smu stats := Stats(0, 0)
 
 The modifier `smu` declares a *shared-mutable* variable. Its storage carries a reader-writer lock and may be used by
 several contexts at the same time. `smu` is also part of types: a link to shared-mutable storage has type `&smu T`,
-an owner of a shared-mutable heap object `*smu T`, and class fields can be declared `smu`. A `smu` place can only be
+an owner of a shared-mutable heap object `*smu T`, and fields of structs without `copy` can be declared `smu`. A `smu` place can only be
 accessed inside a `lock` block; a plain link `&T` to it cannot be formed.
 
 ```oof
@@ -303,7 +303,7 @@ The v1 implementation (compiler and runtime `oofrt`):
   that keeps the links it is given: the variables a context uses by link keep their metadata and the links into them
   stay counted; their lifetime checks at the end of their scope stay in the report (the promise is joined before,
   but the analysis does not use this yet).
-- **Shared-mutable storage** is a local variable, a global or a heap object (`*smu T`); `smu` class fields are not
+- **Shared-mutable storage** is a local variable, a global or a heap object (`*smu T`); `smu` struct fields are not
   supported yet.
 - **Cancellation** is only observed through `context::cancelled()`; a cancelled context does not stop at waits.
 - **Panics** inside a context abort the whole program.
@@ -313,6 +313,6 @@ The v1 implementation (compiler and runtime `oofrt`):
 
 - Unstructured (detached) contexts that may outlive their scope, restricted to isolated and `smu` captures.
 - Cancellation at wait points, and the behaviour of panics inside contexts (currently: the whole program aborts).
-- `smu` class fields: a lock per field (a nested storage root) or per object.
+- `smu` struct fields: a lock per field (a nested storage root) or per object.
 - Using the structured join to prove the lifetime checks of variables used by contexts, and fewer access checks on
   storage that is shared-mutable (links taken in a `lock` block that provably end in the block).

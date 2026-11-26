@@ -9,6 +9,8 @@ takes precedence.
 ```oof
 pub trait Copy {}
 
+pub trait Affine {}
+
 pub trait Clone {
     Self .clone()
 }
@@ -16,6 +18,9 @@ pub trait Clone {
 
 - `Copy`: the values of the type are duplicated bit by bit on every transfer. Copy types implement it automatically;
   see [Copy, move and clone](../../language-reference/book/ownership/copy-move.html).
+- `Affine` (*since 0.0.5*): values of the type may be destroyed implicitly everywhere. Copy types, `@affine` types
+  and types with an `@implicit pub` destructor implement it; it cannot be implemented by hand. Use it as a bound
+  (`T: Affine`) for generic code that lets values go out of scope; see [Traits](../../language-reference/book/items/traits.html#affine).
 - `Clone`: `x.clone()` makes an independent duplicate, including the resources the value owns. The compiler
   implements it on request with `@impl(Clone)` ([compiler-implemented traits](../../language-reference/book/items/traits.html)).
 - `Eq`, `Ord` and `Ordering` are re-exported from [std.cmp](cmp.md).

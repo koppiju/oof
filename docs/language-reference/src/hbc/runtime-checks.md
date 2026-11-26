@@ -25,7 +25,7 @@ Besides checks and bookkeeping, the report lists every *blocking* operation, whi
 
 ### Emptiness
 
-The elements of a growable array of a linear type `T` (a promise, or a type whose destructor is `@explicit` or not
+The elements of a growable array of a linear type `T` (a promise, or a type whose destructor is explicit or not
 accessible where the array is destroyed) cannot be destroyed implicitly. The array itself can: destroying an *empty*
 array destroys no element. Since how many elements an array holds is in general known only at run time — a program
 spawns `n` contexts into an array and joins them one by one — the destruction of such an array is allowed and
@@ -45,9 +45,10 @@ the array, no link to the variable holding it anywhere in the function). It is *
 the array definitely holds an element (an element was pushed and none popped since). Otherwise it stays, with the
 reason why the array may still hold elements.
 
-Only a growable array destroyed on its own gets an emptiness check. Destroying a value that holds such an array
-(e.g. a struct with a field `[Promise[T]]`) is an implicit destruction of linear values, a compile error: move the
-array out and empty it first.
+Only a growable array destroyed on its own gets an emptiness check. A struct with a field `[Promise[T]]` cannot be
+destroyed field-wise implicitly: an `@affine` struct declares such a field optional and takes it out in its
+`@implicit` destructor, where the array is emptied (or checked) on its own
+([Affine structs](../items/structs.md#affine-structs)).
 
 ## Bookkeeping
 
@@ -98,7 +99,7 @@ Shared-mutable objects always keep the full header (its access state is the lock
 every heap root keeps the full header, and so does every root under `--hbc=full`.
 
 ```oof
-class Tree(?*Tree left, ?*Tree right)
+@affine struct Tree(?*Tree left, ?*Tree right)
 
 *Tree build(u32 depth) {
     if depth == 0 { return new Tree(none, none) }

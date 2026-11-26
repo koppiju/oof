@@ -10,7 +10,7 @@ compile time (and code can demand this with `@static`).
 ```oof
 use std.io
 
-@affine struct Node(
+class Node(
     i32 value,
     ?*Node next,        // owner of the next node
     ?&mut Node prev,    // link back to the previous node — cycles of links are fine

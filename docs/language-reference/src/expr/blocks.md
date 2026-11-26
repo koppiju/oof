@@ -162,22 +162,23 @@ unpacking     = unpack_target "," unpack_target { "," unpack_target } ":=" expre
 unpack_target = [ modifier ] identifier | "_" | ".." ;
 ```
 
-- The initializer must have a struct or class type `S`. Its value is transferred into the statement: a place of a move type
+- The initializer must have a struct type `S`. Its value is transferred into the statement: a place of a move type
   is moved out as a whole (it is moved-out afterwards); a place of a copy type is copied.
 - The fields are matched to the targets in declaration order. An identifier declares a new variable of the field's
   type, initialized with the field's value; a modifier applies to that target only. `_` ignores one field. `..`
   ignores all fields not matched by the other targets; it may appear at most once, at any position.
 - Without `..`, the number of targets must equal the number of fields of `S`.
 - Ignored fields are destroyed at the end of the statement, in declaration order. They are subject to the usual
-  rules on destruction; a field whose type cannot be destroyed implicitly here (private or `@explicit` destructor)
-  cannot be ignored.
-- `S` must not have a user-defined destructor, because unpacking would bypass it.
+  rules on destruction; a field whose type cannot be destroyed implicitly here (a linear type, see
+  [Destructors](../ownership/lifecycle.md#destructors)) cannot be ignored.
+- `S` must not have a written destructor, because unpacking would bypass it. The destructor the compiler provides
+  for a linear struct only destroys the fields, so unpacking consumes a value of such a struct.
 - Every field of `S` must be visible where it is unpacked (`pub`, or unpacking in the module declaring `S`).
 - Patterns cannot be nested: each target is a single name.
 
 ```oof
-struct Point(i32 x, i32 y)
-struct Vec3(f32 x, f32 y, f32 z)
+copy struct Point(i32 x, i32 y)
+copy struct Vec3(f32 x, f32 y, f32 z)
 
 p := Point(23, 54)
 x, y := p                       // x = 23, y = 54
