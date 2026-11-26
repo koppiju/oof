@@ -19,13 +19,22 @@ pub(super) enum ScopeKind {
     Temp,
 }
 
+/// A view a `lock` block holds on an ordinary (not shared-mutable) target.
+#[derive(Debug)]
+pub(super) struct HeldView {
+    pub place: Place,
+    pub mutable: bool,
+    /// the lock target in the source
+    pub span: Span,
+}
+
 #[derive(Debug)]
 pub(super) struct Scope {
     pub kind: ScopeKind,
     /// locals destroyed at the exit, in declaration order
     pub locals: Vec<Local>,
     /// held views registered in this scope (`lock`), released at its exit
-    pub views: Vec<(Place, bool)>,
+    pub views: Vec<HeldView>,
     /// the shared-mutable roots locked by this scope (`lock` on `smu` storage), released at its exit
     pub locks: Vec<(Place, bool)>,
 }
@@ -128,7 +137,7 @@ impl Builder<'_, '_> {
         let mut places = Vec::new();
         let mut dead = Vec::new();
         for s in self.scopes[from..].iter().rev() {
-            views.extend(s.views.iter().rev().cloned());
+            views.extend(s.views.iter().rev().map(|v| (v.place.clone(), v.mutable)));
             if !s.locks.is_empty() {
                 locks.push(s.locks.clone());
             }

@@ -20,8 +20,9 @@ pub(super) enum GuardAccess {
     MutableLink,
 }
 
-const NOTE_GUARD: &str = "during a guard, the bindings refer to the matched value in place and can only be read; move, \
-                          assign or link mutably in the arm's body, after the guard has succeeded";
+const WHY_GUARD: &str = "during a guard, the bindings refer to the matched value in place and can only be read: a \
+                         guard that fails must leave the value unchanged for the next arm";
+const HINT_GUARD: &str = "move, assign or link mutably in the arm's body, after the guard has succeeded";
 
 impl Builder<'_, '_> {
     /// Evaluates the guard `guard` of an arm whose pattern has matched with the bindings `binds`: link bindings are
@@ -56,13 +57,19 @@ impl Builder<'_, '_> {
         else {
             return;
         };
-        let name = &self.hir.local(local).name;
+        let binding = self.hir.local(local);
         let what = match access {
             GuardAccess::Move => "move out of",
             GuardAccess::Assign => "assign to",
             GuardAccess::MutableLink => "link mutably to",
         };
         let part = if whole { "" } else { "a part of " };
-        self.error(format!("cannot {what} {part}the binding `{name}` in a guard"), NOTE_GUARD);
+        let name = &binding.name;
+        let d = self
+            .error_here(format!("cannot {what} {part}the binding `{name}` in a guard"))
+            .local_label(binding.span, format!("`{name}` is bound here and denotes a part of the matched value"))
+            .note(WHY_GUARD)
+            .hint(HINT_GUARD);
+        self.emit(d);
     }
 }

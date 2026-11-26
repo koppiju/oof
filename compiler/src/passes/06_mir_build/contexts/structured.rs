@@ -26,13 +26,21 @@ use crate::passes::mir_build::TyCx;
 use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
 
-const NOTE_STRUCTURED: &str = "a context that uses local variables by link, or copies links, must finish while they \
-                               live: consume its promise with `Promise::join` or `Promise::cancel` in their scope, \
-                               directly or through a local variable declared there";
+const WHY_STRUCTURED: &str = "a context that uses local variables by link, or copies links, must finish while they \
+                              live";
+const HINT_STRUCTURED: &str = "consume its promise with `Promise::join` or `Promise::cancel` in their scope, directly or \
+                               through a local variable declared there";
 
-const NOTE_PROMISE_HOLDING: &str = "a promise taken from shared storage could be joined by any thread, so contexts \
-                                    could wait for each other; keep promises in local variables, owned objects, \
-                                    parameters and results";
+const WHY_PROMISE_HOLDING: &str = "a promise taken from shared storage could be joined by any thread, so contexts could \
+                                   wait for each other";
+const HINT_PROMISE_HOLDING: &str = "keep promises in local variables, owned objects, parameters and results";
+
+/// A violation of the structured-context rule: the location, the message and the related locations.
+struct Unstructured {
+    span: Span,
+    msg: String,
+    labels: Vec<(Span, String)>,
+}
 
 /// The structured-context rule for the spawns of one body.
 pub(super) fn check(tcx: &TyCx, body: &Body) -> Vec<Diag> {
@@ -56,8 +64,9 @@ pub(super) fn check(tcx: &TyCx, body: &Body) -> Vec<Diag> {
         if linked.is_empty() {
             continue;
         }
-        if let Err((span, msg)) = tree.consumed_in_scope(body, ExprId(i as u32), &linked) {
-            out.push(Diag::error(module, span, msg).note(NOTE_STRUCTURED));
+        if let Err(u) = tree.consumed_in_scope(body, ExprId(i as u32), &linked) {
+            let d = u.labels.into_iter().fold(Diag::error(module, u.span, u.msg), |d, (s, m)| d.local_label(s, m));
+            out.push(d.note(WHY_STRUCTURED).hint(HINT_STRUCTURED));
         }
     }
     out
@@ -75,6 +84,13 @@ impl Linked {
     fn describe(&self, body: &Body) -> String {
         let name = &body.local(self.local).name;
         if self.copied_link { format!("a copy of the link `{name}`") } else { format!("`{name}` by link") }
+    }
+
+    /// A label at the declaration of the local saying how the context uses it.
+    fn label(&self, body: &Body) -> (Span, String) {
+        let decl = body.local(self.local);
+        let how = if self.copied_link { "the context copies this link" } else { "the context uses it by link" };
+        (decl.span, format!("`{}` is declared here; {how}", decl.name))
     }
 }
 
@@ -144,7 +160,7 @@ impl Tree {
 
     /// Checks that the promise of the spawn `spawn`, whose context uses the locals `linked` by link, is consumed in
     /// their scope (see the module documentation).
-    fn consumed_in_scope(&self, body: &Body, spawn: ExprId, linked: &[Linked]) -> Result<(), (Span, String)> {
+    fn consumed_in_scope(&self, body: &Body, spawn: ExprId, linked: &[Linked]) -> Result<(), Unstructured> {
         let span = body.expr(spawn).span;
         let uses: Vec<String> = linked.iter().map(|l| l.describe(body)).collect();
         let uses = uses.join(", ");
@@ -165,9 +181,10 @@ impl Tree {
         let Some(p) = holder else {
             let msg = format!("the promise of a context that uses {uses} must be stored in a local variable or \
                                joined right away");
-            return Err((span, msg));
+            return Err(Unstructured { span, msg, labels: linked.iter().map(|l| l.label(body)).collect() });
         };
         let pname = &body.local(p).name;
+        let holder = (body.local(p).span, format!("the promise is stored in `{pname}`, declared here"));
         for l in linked {
             let fits = match (self.scope.get(&p), self.scope.get(&l.local)) {
                 (_, None) => true,
@@ -178,7 +195,9 @@ impl Tree {
                 let name = &body.local(l.local).name;
                 let why = if l.copied_link { "a link its context copies" } else { "which its context uses by link" };
                 let msg = format!("the promise `{pname}` may outlive `{name}`, {why}");
-                return Err((span, msg));
+                let mut outlived = l.label(body);
+                outlived.1 = format!("`{name}` is declared here, in a scope that ends before the one of `{pname}`");
+                return Err(Unstructured { span, msg, labels: vec![holder, outlived] });
             }
         }
         for (i, e) in body.exprs.iter().enumerate() {
@@ -186,7 +205,8 @@ impl Tree {
                 let msg = format!(
                     "the promise `{pname}` of a context that uses {uses} can only be joined or cancelled"
                 );
-                return Err((e.span, msg));
+                let started = (span, "the context is started here".to_string());
+                return Err(Unstructured { span: e.span, msg, labels: vec![started, holder] });
             }
         }
         Ok(())
@@ -205,14 +225,15 @@ pub(super) fn smu_storage_rule(tcx: &TyCx) -> Vec<Diag> {
         let ts = tcx.ty_str(ty);
         if tcx.stores_plain_links(ty) {
             let msg = format!("shared-mutable storage of type `{ts}` cannot hold links");
-            out.push(Diag::error(module, span, msg).note(
-                "any thread could follow a link stored in shared-mutable storage; store owners or values, or links \
-                 to other shared-mutable storage (`&smu T`)",
-            ));
+            out.push(
+                Diag::error(module, span, msg)
+                    .note("any thread could follow a link stored in shared-mutable storage")
+                    .hint("store owners or values, or links to other shared-mutable storage (`&smu T`)"),
+            );
         }
         if tcx.stores_promises(ty) {
             let msg = format!("shared-mutable storage of type `{ts}` cannot hold promises");
-            out.push(Diag::error(module, span, msg).note(NOTE_PROMISE_HOLDING));
+            out.push(promise_holding(module, span, msg));
         }
     };
     let mut defs: Vec<_> = tcx.typed.bodies.keys().copied().collect();
@@ -237,10 +258,15 @@ pub(super) fn smu_storage_rule(tcx: &TyCx) -> Vec<Diag> {
             check(ty, module, span, &mut out);
         } else if tcx.stores_promises(ty) {
             let msg = format!("a global variable of type `{}` cannot hold promises", tcx.ty_str(ty));
-            out.push(Diag::error(module, span, msg).note(NOTE_PROMISE_HOLDING));
+            out.push(promise_holding(module, span, msg));
         }
     }
     out
+}
+
+/// The error for storage at `span` that cannot hold promises.
+fn promise_holding(module: ModuleId, span: Span, msg: String) -> Diag {
+    Diag::error(module, span, msg).note(WHY_PROMISE_HOLDING).hint(HINT_PROMISE_HOLDING)
 }
 
 /// `T` for a link or owner type `&smu T` / `*smu T`.

@@ -4,30 +4,39 @@ Every error and warning names the reason, points at every source location involv
 fix it. With `--diagnostics=pretty` (the default) each one is printed with source excerpts:
 
 ```text
-Error: cannot assign twice to immutable variable `x`
-   ╭─[ tests/programs/assign_twice.oof:5:5 ]
+Error: use of moved value `p`
+   ╭─[ tests/programs/use_after_move.oof:7:5 ]
    │
- 3 │     i32 x
-   │         ┬
-   │         ╰── `x` declared here
+ 5 │     p := new Point(1, 2)
+   │     ┬
+   │     ╰── `p` declared here
+ 6 │     consume(p)
+   │     ─────┬────
+   │          ╰────── `p` is moved here
+ 7 │     consume(p)
+   │     ─────┬────
+   │          ╰────── `p` is used here after the move
    │
- 5 │     x = 2
-   │     ──┬──
-   │       ╰──── cannot assign twice to immutable variable `x`
+   │ Help: where a link suffices, pass `&p` instead of moving the value; otherwise assign `p` a new value before using it again
    │
-   │ Note: declare the variable `mut` to assign it more than once
+   │ Note: a move transfers the value to its new owner and leaves the place without a value
 ───╯
 ```
 
-The header gives the severity, the message and the primary location (`file:line:col`); each further location is
-underlined with its own label; notes explain, and `Help:` lines (hints) propose a fix.
+The header gives the severity, the message and the primary location (`file:line:col`); each further location the
+error talks about (the declaration, the earlier move, where a link was created, the conflicting lock, the parameter an
+argument is passed to, ...) is underlined with its own label; notes explain why the code is rejected, and `Help:` lines
+(hints) propose a fix.
 
 With `--diagnostics=plain` the same diagnostic is one line per location, followed by indented notes:
 
 ```text
-tests/programs/assign_twice.oof:5:5: error: cannot assign twice to immutable variable `x`
-tests/programs/assign_twice.oof:3:9: note: `x` declared here
-  note: declare the variable `mut` to assign it more than once
+tests/programs/use_after_move.oof:7:5: error: use of moved value `p`
+tests/programs/use_after_move.oof:7:5: note: `p` is used here after the move
+tests/programs/use_after_move.oof:6:5: note: `p` is moved here
+tests/programs/use_after_move.oof:5:5: note: `p` declared here
+  note: a move transfers the value to its new owner and leaves the place without a value
+  note: hint: where a link suffices, pass `&p` instead of moving the value; otherwise assign `p` a new value before using it again
 ```
 
 Lines and columns count from 1; columns count bytes (so a non-ASCII character before the location counts more than once). Colours follow `--color` and the environment variable

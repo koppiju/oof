@@ -11,7 +11,7 @@
 //!   context is destroyed at the end of the statement.
 
 use super::Builder;
-use super::scopes::ScopeKind;
+use super::scopes::{HeldView, ScopeKind};
 use crate::datastructures::ir::hir::{self, Capture, CaptureMode, ExprId, Intrinsic, LockTarget};
 use crate::datastructures::ir::mir::{
     Callee, Operand, Place, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, Wait,
@@ -38,7 +38,8 @@ impl Builder<'_, '_> {
             if !t.smu {
                 let desc = format!("held view: register a view of `{}`", self.desc(&p));
                 self.rt(RtKind::ViewRegistration, RtOpKind::EnterView { place: p.clone(), mutable: t.mutable }, desc);
-                self.scopes[depth].views.push((p.clone(), t.mutable));
+                let span = self.hir.expr(t.place).span;
+                self.scopes[depth].views.push(HeldView { place: p.clone(), mutable: t.mutable, span });
             }
             let l = self.declare(t.binding);
             self.lock_bindings.insert(l);

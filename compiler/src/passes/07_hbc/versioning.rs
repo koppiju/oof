@@ -57,7 +57,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::mir_build::{successors, successors_mut};
+use crate::passes::mir_build::{predecessors, successors_mut};
 
 /// Loops with more statements are not copied.
 const MAX_LOOP_STATEMENTS: usize = 200;
@@ -194,12 +194,7 @@ impl RangeLoop {
     /// The innermost range loops of a body.
     fn all(body: &Body, facts: &BodyFacts) -> Vec<RangeLoop> {
         let heads = loop_heads(body);
-        let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); body.blocks.len()];
-        for (b, bb) in body.blocks.iter().enumerate() {
-            for s in successors(&bb.terminator.kind) {
-                predecessors[s.0 as usize].push(b);
-            }
-        }
+        let predecessors = predecessors(body);
         let headers = (1..body.blocks.len()).filter(|b| heads[*b]);
         headers.filter_map(|header| RangeLoop::at(body, facts, &heads, &predecessors, header)).collect()
     }

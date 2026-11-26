@@ -7,7 +7,7 @@ use oof::datastructures::ir::mir::{self, RtKind, StatementKind};
 use oof::passes::mir_build::{self, pretty, MirOutput};
 use oof::passes::type_checker::check_program;
 use oof::datastructures::types::def::DefKind;
-use oof::utils::diag::Diags;
+use oof::utils::diag::{Diag, Diags};
 use oof::passes::resolver::{load_source, Program};
 use oof::datastructures::types::sigs::Typed;
 
@@ -324,6 +324,70 @@ fn use_after_conditional_move_in_loop_is_an_error() {
         "{POINT}u8 main() {{\n p := new Point(1, 2)\n mut i := 0\n while i < 3 {{ if i == 2 {{ consume(p) }}\n i += 1 }}\n 0\n}}"
     ));
     assert_eq!(b.errors(), vec!["use of moved value `p`"]);
+}
+
+/// The secondary locations of the only diagnostic of `src` as `line: text`, and its hints.
+#[track_caller]
+fn labels_and_hints(src: &str) -> (Vec<String>, Vec<String>) {
+    let b = build(src);
+    assert_eq!(b.mir.diags.len(), 1, "expected one diagnostic, got {:#?}", b.errors());
+    labels_of(src, &b.mir.diags[0])
+}
+
+/// The secondary locations of `d` (a diagnostic of the single module `src`) as `line: text`, and its hints.
+fn labels_of(src: &str, d: &Diag) -> (Vec<String>, Vec<String>) {
+    let line = |lo: usize| src[..lo].matches('\n').count() + 1;
+    let labels = d.labels.iter().map(|l| format!("{}: {}", line(l.span.lo), l.msg)).collect();
+    let hints = d.notes.iter().filter_map(|n| n.strip_prefix("hint: ")).map(str::to_string).collect();
+    (labels, hints)
+}
+
+#[test]
+fn forbidden_moves_name_the_declaration_and_the_lock() {
+    let (labels, hints) = labels_and_hints(&format!("{NODE}u0 f(&?*Node s) {{\n ?*Node t = *s }}\nu8 main() {{ 0 }}"));
+    assert_eq!(labels, vec!["3: `s` declared here with type `&?*Node`"]);
+    assert!(hints[0].starts_with("link to the value instead"), "{hints:?}");
+    let (labels, hints) = labels_and_hints(&format!(
+        "{NODE}u8 main() {{\n mut x := Node(1, none)\n lock x as v {{\n discard x\n }}\n 0\n}}"
+    ));
+    assert_eq!(labels[0], "5: `x` is locked here until the end of the `lock` block");
+    assert_eq!(hints, vec!["move the value after the block"]);
+}
+
+#[test]
+fn guard_errors_name_the_binding() {
+    let (labels, _) = labels_and_hints(&format!(
+        "{NODE}bool eat(*Node n) {{ true }}\nu8 main() {{\n ?*Node o = none\n match o {{\n some(l) if eat(l) => 1,\n _ => 0 }}\n}}"
+    ));
+    assert!(labels[0].starts_with("7: `l` is bound here"), "{labels:?}");
+}
+
+#[test]
+fn use_after_move_names_the_move_and_the_declaration() {
+    let (labels, hints) =
+        labels_and_hints(&format!("{POINT}u8 main() {{\n p := new Point(1, 2)\n consume(p)\n consume(p)\n 0\n}}"));
+    let first = POINT.matches('\n').count();
+    let expected = [(4, "`p` is used here after the move"), (3, "`p` is moved here"), (2, "`p` declared here")];
+    assert_eq!(labels, expected.map(|(line, text)| format!("{}: {text}", first + line)));
+    assert!(hints[0].contains("pass `&p` instead of moving the value"), "{hints:?}");
+}
+
+#[test]
+fn use_after_move_in_a_loop_names_the_move_of_the_earlier_iteration() {
+    let (labels, _) = labels_and_hints(&format!(
+        "{POINT}u8 main() {{\n p := new Point(1, 2)\n mut i := 0\n while i < 3 {{ if i == 2 {{ consume(p) }}\n i += 1 }}\n 0\n}}"
+    ));
+    assert!(labels[1].ends_with("`p` is moved here, in an earlier iteration of the loop"), "{labels:?}");
+}
+
+#[test]
+fn reassigned_moved_value_names_only_the_moves_after_the_assignment() {
+    let (labels, _) = labels_and_hints(&format!(
+        "{POINT}u8 main() {{\n mut p := new Point(1, 2)\n consume(p)\n p = new Point(3, 4)\n consume(p)\n consume(p)\n 0\n}}"
+    ));
+    let first = POINT.matches('\n').count();
+    assert_eq!(labels[1], format!("{}: `p` is moved here", first + 5));
+    assert_eq!(labels.len(), 3, "{labels:?}");
 }
 
 #[test]
@@ -945,8 +1009,18 @@ fn context_lifting_rejects_unstructured_uses() {
         let mut program = load_source(src, &mut diags);
         let mut typed = check_program(&program, &mut diags);
         assert!(!diags.has_errors(), "{:?}", diags.list);
-        mir_build::lift(&mut program, &mut typed).into_iter().map(|d| d.msg).collect::<Vec<_>>()
+        mir_build::lift(&mut program, &mut typed)
     };
+    let msgs = |src: &str| lift(src).into_iter().map(|d| d.msg).collect::<Vec<_>>();
+    let src = "copy struct B(i32 v)\nu8 main() { mut Promise[i32] p = context { 0 }\n {\n b := B(1)\n p = context { b.v } }\n \
+               i32 r = Promise::join(p)\n 0 }";
+    let (labels, hints) = labels_of(src, &lift(src)[0]);
+    assert_eq!(labels, vec![
+        "2: the promise is stored in `p`, declared here",
+        "4: `b` is declared here, in a scope that ends before the one of `p`",
+    ]);
+    assert!(hints[0].starts_with("consume its promise with `Promise::join`"), "{hints:?}");
+    let lift = msgs;
     let errs = lift("copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { b.v } }\nu8 main() { i32 r = Promise::join(f())\n 0 }");
     assert!(errs.iter().any(|e| e.contains("must be stored in a local variable or joined right away")), "{errs:?}");
     let errs = lift("copy struct B(i32 v)\nu0 g(Promise[i32] p) { i32 r = Promise::join(p) }\n\

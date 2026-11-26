@@ -261,10 +261,28 @@ impl<'a> Builder<'a, '_> {
         self.tcx.place_desc(&self.body.locals, p)
     }
 
-    /// Reports an error at the current origin.
-    fn error(&mut self, msg: String, note: &str) {
-        let module = self.tcx.def_module(self.owner);
-        self.errors.push(Diag::error(module, self.origin.span, msg).note(note));
+    /// An error at the current origin, to be completed with labels and notes and reported with [`Self::emit`].
+    fn error_here(&self, msg: impl Into<String>) -> Diag {
+        Diag::error(self.tcx.def_module(self.owner), self.origin.span, msg)
+    }
+
+    fn emit(&mut self, d: Diag) {
+        self.errors.push(d);
+    }
+
+    /// Reports a broken invariant of the compiler at the current origin; `detail` names it.
+    fn internal_error(&mut self, msg: &str, detail: &str) {
+        let d = self.error_here(format!("internal error: {msg}")).note(detail);
+        self.emit(d);
+    }
+
+    /// `d` with a label at the declaration of the named local `l` (with its type), if it has a name.
+    fn with_local_declaration(&self, d: Diag, l: Local) -> Diag {
+        let decl = &self.body.locals[l.0 as usize];
+        match &decl.name {
+            Some(name) => d.local_label(decl.span, format!("`{name}` declared here with type `{}`", self.tcx.ty_str(decl.ty))),
+            None => d,
+        }
     }
 
     fn push(&mut self, kind: StatementKind) {

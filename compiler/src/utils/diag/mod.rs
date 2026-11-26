@@ -70,6 +70,17 @@ impl Diag {
         self.notes.push(note.into());
         self
     }
+
+    /// Adds a note proposing a fix: `hint: ..`, rendered as help.
+    pub fn hint(self, hint: impl AsRef<str>) -> Diag {
+        self.note(format!("hint: {}", hint.as_ref()))
+    }
+
+    /// Adds a secondary location in the module of the primary one.
+    pub fn local_label(self, span: Span, msg: impl Into<String>) -> Diag {
+        let module = self.module;
+        self.label(module, span, msg)
+    }
 }
 
 /// Collects diagnostics of all passes.

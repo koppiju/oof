@@ -240,8 +240,14 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             None => "this temporary value".to_string(),
         };
         let mut d = match site {
-            SiteKind::Overwrite => Diag::error(self.module, origin.span, msg)
-                .note(format!("the old value of {what} would be destroyed implicitly by this assignment")),
+            SiteKind::Overwrite => {
+                let d = Diag::error(self.module, origin.span, msg)
+                    .note(format!("the old value of {what} would be destroyed implicitly by this assignment"));
+                match decl.name.is_some() {
+                    true => d.local_label(decl.span, format!("{what} declared here")),
+                    false => d,
+                }
+            }
             SiteKind::Group => {
                 let ends_here = origin.span.lo > decl.span.lo || origin.span.hi < decl.span.hi;
                 let d = Diag::error(self.module, decl.span, msg);

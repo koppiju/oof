@@ -69,7 +69,7 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
 pub use crate::datastructures::instrumentation::InstrInfo;
-pub(crate) use self::cfg::{reachable, successors, successors_mut};
+pub(crate) use self::cfg::{predecessors, reachable, successors, successors_mut};
 pub(crate) use self::sites::Sites;
 pub(crate) use self::ty_cx::{PTy, TyCx};
 

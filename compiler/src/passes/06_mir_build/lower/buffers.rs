@@ -52,8 +52,8 @@ impl Builder<'_, '_> {
                 }
             }
             ExprKind::Repeat { elem, count } => self.repeat_into_buffer(dest, *elem, *count),
-            _ => self.error(
-                "internal error: `new` of a growable array without a list or repetition".into(),
+            _ => self.internal_error(
+                "`new` of a growable array without a list or repetition",
                 "the type checker only gives `new [..]` a buffer type",
             ),
         }

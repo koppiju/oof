@@ -29,7 +29,7 @@ mod move_paths;
 mod plan;
 mod rewrite;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use self::dataflow::Analysis;
 use self::diagnostics::UseChecker;
@@ -55,7 +55,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
     let live = reachable(body);
 
     // diagnostics and drop plans
-    let mut checker = UseChecker { cx: &cx, body, module, reported: HashSet::new(), diags: Vec::new() };
+    let mut checker = UseChecker::new(&cx, body, module);
     let mut linearity = LinearityChecker::new(tcx, body, module);
     let mut plans: HashMap<(usize, usize), Plan> = HashMap::new();
     let mut completions: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
@@ -66,7 +66,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
         }
         let Some(mut s) = ins[b].clone() else { continue };
         for (k, st) in bb.statements.iter().enumerate() {
-            checker.statement(&s, &st.kind, st.origin);
+            checker.statement(&s, (b, k));
             if let Some(mut plan) = cx.plan_site(&body.locals, &st.kind, &s) {
                 linearity.site(body, &mut plan, st.origin);
                 for f in plan.actions.iter().flat_map(|a| a.flags()) {
@@ -81,7 +81,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
                 completions.insert((b, k), completed);
             }
         }
-        checker.terminator(&s, &bb.terminator);
+        checker.terminator(&s, b);
         if let TerminatorKind::Return = bb.terminator.kind {
             linearity.destructor_end(&cx, &s, bb.terminator.origin);
         }

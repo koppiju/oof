@@ -43,12 +43,15 @@ pub(crate) struct Captured {
     pub mode: CaptureMode,
 }
 
-/// A use of a local of the enclosing body that a context cannot make, with the reason.
+/// A use of a local of the enclosing body that a context cannot make, with the reason and a fix.
 #[derive(Debug, Clone)]
 pub(crate) struct BadCapture {
     pub span: Span,
     pub msg: String,
-    pub note: &'static str,
+    /// the declaration of the local, with a label text
+    pub decl: (Span, String),
+    pub why: &'static str,
+    pub hint: &'static str,
 }
 
 /// The locals of `body` (declared outside of the context block `root`) that the block uses, in the order of the
@@ -68,12 +71,14 @@ pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId) -> Result<Vec<Capt
         if mode == CaptureMode::Copy {
             let ty = body.local(local).ty;
             if tcx.stores_plain_links(ty) {
+                let decl = body.local(local);
                 return Err(BadCapture {
                     span,
-                    msg: format!("a context cannot use a copy of the link `{}`", body.local(local).name),
-                    note: "a link copied into a context could reach storage of the enclosing code while it changes; \
-                           use the linked variable itself in the context (it is then used by link and protected by \
-                           a view while the context runs), or share the data in `smu` storage",
+                    msg: format!("a context cannot use a copy of the link `{}`", decl.name),
+                    decl: (decl.span, format!("the link `{}` is declared here", decl.name)),
+                    why: "a link copied into a context could reach storage of the enclosing code while it changes",
+                    hint: "use the linked variable itself in the context (it is then used by link and protected by a \
+                           view while the context runs), or share the data in `smu` storage",
                 });
             }
         }

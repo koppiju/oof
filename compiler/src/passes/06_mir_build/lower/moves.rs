@@ -35,26 +35,34 @@ enum MoveOut {
     FieldThroughLink((DefId, u32)),
 }
 
-/// Why a value cannot be moved out of a place: the message and a note on what to do instead.
+/// Why a value cannot be moved out of a place: the message, the reason and a proposed fix.
 struct Forbidden {
     msg: String,
-    note: &'static str,
+    why: &'static str,
+    hint: &'static str,
 }
 
-const NOTE_IMMUTABLE: &str = "link to the value instead, or move it out through a mutable link (`&mut`); taking an \
+const WHY_IMMUTABLE: &str = "an immutable link only reads the value it reaches; moving the value out would change it";
+const HINT_IMMUTABLE: &str = "link to the value instead, or move it out through a mutable link (`&mut`); taking an \
                               optional out through a mutable link leaves `none`";
-const NOTE_REPLACE: &str = "a value reached through a link cannot be left moved-out; exchange it with \
-                            `replace(&mut place, new_value)` or `swap(&mut a, &mut b)`, or make the place optional and \
-                            take its value (which leaves `none`)";
-const NOTE_INDEX: &str = "elements cannot be left moved-out; exchange the element with `replace(&mut a[i], \
-                          new_value)` or `swap`, or use optional elements and take them (which leaves `none`)";
-const NOTE_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object owned \
-                            by one (the enum is consumed); bind the outer payload first and match it on its own";
-const NOTE_LOCKED: &str = "the lock binding links to the locked place until the end of the `lock` block; move the \
-                           value after the block";
-const NOTE_RECEIVER: &str = "hint: declare the field optional (`?T`) to take its value in the destructor (leaving \
-                             `none`), or remove `@implicit` to make the destructor explicit (it consumes `self`)";
-const NOTE_GLOBAL: &str = "a global variable is never moved out; empty an optional global with `replace`";
+const WHY_REPLACE: &str = "a value reached through a link cannot be left moved-out: its owner would later find no value \
+                           there";
+const HINT_REPLACE: &str = "exchange it with `replace(&mut place, new_value)` or `swap(&mut a, &mut b)`, or make the \
+                            place optional and take its value (which leaves `none`)";
+const WHY_INDEX: &str = "elements cannot be left moved-out: the array would hold an element without a value";
+const HINT_INDEX: &str = "exchange the element with `replace(&mut a[i], new_value)` or `swap`, or use optional \
+                          elements and take them (which leaves `none`)";
+const WHY_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object owned \
+                           by one (the enum is consumed as a whole)";
+const HINT_PAYLOAD: &str = "bind the outer payload first and match it on its own";
+const WHY_LOCKED: &str = "the lock binding links to the locked place until the end of the `lock` block";
+const HINT_LOCKED: &str = "move the value after the block";
+const WHY_RECEIVER: &str = "the destructor runs on the destroyed value, whose remaining fields are destroyed after it \
+                            returns";
+const HINT_RECEIVER: &str = "declare the field optional (`?T`) to take its value in the destructor (leaving `none`), or \
+                             remove `@implicit` to make the destructor explicit (it consumes `self`)";
+const WHY_GLOBAL: &str = "a global variable lives for the whole program and always holds a value";
+const HINT_GLOBAL: &str = "empty an optional global with `replace`";
 
 impl Builder<'_, '_> {
     /// Transfer out of a place: copy for copy types; otherwise a move (taking optionals, leaving `none`). The success
@@ -69,8 +77,10 @@ impl Builder<'_, '_> {
         }
         self.check_guard_access(&p, GuardAccess::Move);
         match self.move_kind(&p, ty) {
-            Err(Forbidden { msg, note }) => {
-                self.error(msg, note);
+            Err(Forbidden { msg, why, hint }) => {
+                let d = self.error_here(msg).note(why).hint(hint);
+                let d = self.with_local_declaration(d, p.local);
+                self.emit(d);
                 Operand::Move(p)
             }
             Ok(MoveOut::Plain) => {
@@ -94,10 +104,15 @@ impl Builder<'_, '_> {
     /// Reports a move out of a place overlapping a place locked by an enclosing `lock` block: the lock binding links
     /// to the locked place until the end of the block (book: `hbc/links-views.md`, "Held views").
     fn check_not_locked(&mut self, p: &Place) {
-        let locked = self.scopes.iter().flat_map(|s| &s.views).find(|(v, _)| v.may_overlap(p));
-        if let Some((v, _)) = locked {
-            let msg = format!("cannot move out of `{}` while `{}` is locked", self.desc(p), self.desc(v));
-            self.error(msg, NOTE_LOCKED);
+        let locked = self.scopes.iter().flat_map(|s| &s.views).find(|v| v.place.may_overlap(p));
+        if let Some(v) = locked {
+            let (moved, held) = (self.desc(p), self.desc(&v.place));
+            let d = self
+                .error_here(format!("cannot move out of `{moved}` while `{held}` is locked"))
+                .local_label(v.span, format!("`{held}` is locked here until the end of the `lock` block"))
+                .note(WHY_LOCKED)
+                .hint(HINT_LOCKED);
+            self.emit(d);
         }
     }
 
@@ -112,14 +127,15 @@ impl Builder<'_, '_> {
         let what = || format!("cannot move the value of the move type `{}` out of `{}`", self.tcx.ty_str(ty), self.desc(p));
         if let Some(g) = p.global {
             let name = &self.tcx.program.def(g).name;
-            return Err(Forbidden { msg: format!("{}: `{name}` is a global variable", what()), note: NOTE_GLOBAL });
+            let msg = format!("{}: `{name}` is a global variable", what());
+            return Err(Forbidden { msg, why: WHY_GLOBAL, hint: HINT_GLOBAL });
         }
         let link = self.tcx.last_link(locals, p);
         if let Some(l) = link
             && !self.is_mutable_link(l)
         {
             let msg = format!("{}: it is reached through the immutable link `{}`", what(), self.tcx.ty_str(l));
-            return Err(Forbidden { msg, note: NOTE_IMMUTABLE });
+            return Err(Forbidden { msg, why: WHY_IMMUTABLE, hint: HINT_IMMUTABLE });
         }
         let optional = matches!(self.kind(ty), TyKind::Optional(_));
         if optional || matches!(p.projection.last(), Some(Projection::Payload)) {
@@ -131,7 +147,7 @@ impl Builder<'_, '_> {
                  optional fields can be taken out",
                 what()
             );
-            return Err(Forbidden { msg, note: NOTE_RECEIVER });
+            return Err(Forbidden { msg, why: WHY_RECEIVER, hint: HINT_RECEIVER });
         }
         if self.tcx.tracked_prefix_len(locals, p) == p.projection.len() {
             return Ok(MoveOut::Plain);
@@ -139,17 +155,20 @@ impl Builder<'_, '_> {
         if link.is_some() {
             return match self.tcx.struct_field_of(locals, p) {
                 Some(field) => Ok(MoveOut::FieldThroughLink(field)),
-                None => Err(Forbidden { msg: format!("{}: it is reached through a link", what()), note: NOTE_REPLACE }),
+                None => {
+                    let msg = format!("{}: it is reached through a link", what());
+                    Err(Forbidden { msg, why: WHY_REPLACE, hint: HINT_REPLACE })
+                }
             };
         }
         if p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_))) {
-            return Err(Forbidden { msg: format!("{} by indexing", what()), note: NOTE_INDEX });
+            return Err(Forbidden { msg: format!("{} by indexing", what()), why: WHY_INDEX, hint: HINT_INDEX });
         }
         if let Some(k) = p.projection.iter().position(|x| matches!(x, Projection::Downcast(_))) {
             let e = Place { local: p.local, projection: p.projection[..k].to_vec(), global: None };
             if p.projection.len() != k + 2 || self.tcx.tracked_prefix_len(locals, &e) != k {
                 let msg = format!("{}: the enum holding it is nested in another value's payload", what());
-                return Err(Forbidden { msg, note: NOTE_PAYLOAD });
+                return Err(Forbidden { msg, why: WHY_PAYLOAD, hint: HINT_PAYLOAD });
             }
         }
         Ok(MoveOut::Plain)
@@ -167,7 +186,8 @@ impl Builder<'_, '_> {
         self.moved_fields.insert(field);
         if !matches!(self.kind(ty), TyKind::Owner(_)) {
             let msg = "moving a value out of a field reached through a link is only supported for owner fields yet";
-            self.error(msg.into(), "use an optional field and take its value (which leaves `none`)");
+            let d = self.error_here(msg).hint("use an optional field and take its value (which leaves `none`)");
+            self.emit(d);
             return Operand::Move(p);
         }
         let t = self.temp(ty);

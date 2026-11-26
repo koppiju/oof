@@ -34,6 +34,17 @@ pub(crate) fn successors_mut(t: &mut TerminatorKind) -> Vec<&mut BlockId> {
     }
 }
 
+/// The predecessors of every block, in block order.
+pub(crate) fn predecessors(body: &Body) -> Vec<Vec<usize>> {
+    let mut preds = vec![Vec::new(); body.blocks.len()];
+    for (b, bb) in body.blocks.iter().enumerate() {
+        for s in successors(&bb.terminator.kind) {
+            preds[s.0 as usize].push(b);
+        }
+    }
+    preds
+}
+
 /// Which blocks are reachable from the entry block.
 pub(crate) fn reachable(body: &Body) -> Vec<bool> {
     let mut seen = vec![false; body.blocks.len()];

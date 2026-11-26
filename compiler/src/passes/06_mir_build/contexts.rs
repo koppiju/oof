@@ -58,8 +58,14 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     for (def, (_, body)) in &typed.statics {
         if let Some(c) = body.find_outermost(is_context) {
             let span = body.expr(c).span;
-            diags.push(Diag::error(def_module(program, *def), span, "a `context` block cannot run in the initializer \
-                                                                        of a global variable"));
+            let msg = "a `context` block cannot run in the initializer of a global variable";
+            let decl = program.def(*def);
+            diags.push(
+                Diag::error(def_module(program, *def), span, msg)
+                    .label(decl.module, decl.span, format!("the global variable `{}` is declared here", decl.name))
+                    .note("global variables are initialized before `main` runs, where no context can be started")
+                    .hint("start the context in a function, e.g. in `main`, and store its result in the global"),
+            );
         }
     }
     diags
@@ -75,7 +81,12 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
     let body = typed.bodies[&def].clone();
     let ExprKind::Context(inner) = body.expr(ctx).kind else { unreachable!("not a context block") };
     let captured = captures::classify(&TyCx { program, typed }, &body, inner)
-        .map_err(|b| Diag::error(module, b.span, b.msg).note(b.note))?;
+        .map_err(|b| {
+            Diag::error(module, b.span, b.msg)
+                .local_label(b.decl.0, b.decl.1)
+                .note(b.why)
+                .hint(b.hint)
+        })?;
 
     // the lifted body: the block, with the captured locals as parameters
     let mut lifted_body = body.extract(inner);
