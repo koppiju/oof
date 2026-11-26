@@ -263,7 +263,8 @@ fn owner_installed_into_heap_is_checked() {
     let destroy = s.find("DestroyGroup([").expect("old value destroyed");
     let store = s.find("((*_1).1) = move").or_else(|| s.find("(*_1).1 = move")).expect("store");
     let parent = s.find("rt o0002 set_parent(").expect("o update");
-    assert!(ancestor < destroy && destroy < store && store < parent, "{s}");
+    // the old value is destroyed first: its destructor may move owners
+    assert!(destroy < ancestor && ancestor < store && store < parent, "{s}");
 }
 
 #[test]

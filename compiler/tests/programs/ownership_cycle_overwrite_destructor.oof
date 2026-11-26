@@ -1,0 +1,31 @@
+//@ panic: runtime check O
+//@ hbc: full
+// The install `b.b = x` overwrites a slot whose old object has a destructor, which moves `b`'s object under `x`'s
+// object (through stored links). The old value is destroyed before the ownership check of the install, so the
+// check sees the cycle the install would close.
+use std.io
+
+class Node(i32 v, ?*Node a, ?*Node b, ?&mut Node into, ?&mut Node from)
+
+impl Node {
+    u0 drop(Self self) {
+        io::println("drop %", self.v)
+        if some(i) = self.into {
+            if some(f) = self.from {
+                i.a = f.a
+            }
+        }
+    }
+}
+
+u8 main() {
+    mut n2 := new Node(2, none, none, none, none)
+    mut h := new Node(0, some(new Node(1, some(n2), none, none, none)), none, none, none)
+    &mut Node b = &mut *h.a?!
+    &mut Node xl = &mut *b.a?!
+    b.b = some(new Node(3, none, none, some(xl), some(&mut *h)))
+    mut x := b.a
+    b.b = x
+    io::println("done")
+    0
+}
