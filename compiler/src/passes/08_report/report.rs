@@ -2,9 +2,10 @@
 //!
 //! Built from the classified instrumentation table of hybrid borrow checking (every operation that is not
 //! erased becomes an entry) and from the `unsafe` contexts of the program (assumption entries `U`). Rendered as
-//! text ([`text`]) or JSON ([`json`]); [`summary_line`] is printed after every build.
+//! source excerpts ([`pretty`]), text ([`text`]) or JSON ([`json`]); [`summary_line`] is printed after every build.
 
 pub mod json;
+pub mod pretty;
 pub mod static_mode;
 pub mod text;
 

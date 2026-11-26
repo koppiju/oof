@@ -12,8 +12,9 @@
 
 use std::fmt::Write as _;
 
-use crate::datastructures::instrumentation::Report;
+use crate::datastructures::instrumentation::{Report, ReportSummary};
 
+/// The text form of `report`: the entries grouped by item, followed by the [`summary`].
 pub fn render(report: &Report) -> String {
     let mut s = String::new();
     for item in &report.items {
@@ -30,15 +31,19 @@ pub fn render(report: &Report) -> String {
         }
         s.push('\n');
     }
-    let sum = &report.summary;
+    s.push_str(&summary(&report.summary));
+    s
+}
+
+/// `1 entry (1 check, 0 bookkeeping, 0 assumptions) in 1 function`, ending with a newline.
+pub fn summary(sum: &ReportSummary) -> String {
     let n = sum.checks + sum.bookkeeping + sum.assumptions + sum.blocking;
     let blocking = match sum.blocking {
         0 => String::new(),
         b => format!(", {b} blocking"),
     };
-    let _ = writeln!(
-        s,
-        "{n} {} ({} {}, {} bookkeeping, {} {}{blocking}) in {} {}",
+    format!(
+        "{n} {} ({} {}, {} bookkeeping, {} {}{blocking}) in {} {}\n",
         if n == 1 { "entry" } else { "entries" },
         sum.checks,
         if sum.checks == 1 { "check" } else { "checks" },
@@ -47,6 +52,5 @@ pub fn render(report: &Report) -> String {
         if sum.assumptions == 1 { "assumption" } else { "assumptions" },
         sum.functions,
         if sum.functions == 1 { "function" } else { "functions" },
-    );
-    s
+    )
 }
