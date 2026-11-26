@@ -79,6 +79,9 @@ pub struct Program {
     pub prelude: Option<ModuleId>,
 }
 
+/// The name of the root module of every program (the module given to the compiler).
+pub const ROOT_MODULE: &str = "src";
+
 /// The module whose public names are available in every module (`docs/language-reference/src/items/modules.md#name-resolution`).
 pub const PRELUDE: &str = "std.prelude";
 
@@ -143,34 +146,50 @@ impl Program {
     /// Resolves a path `a::b::c` relative to a module. Every segment but the last must name a module
     /// or an item with children (enum → variant, errset → error id, struct/impl → associated function).
     pub fn resolve_path(&self, module: ModuleId, path: &ast::Path) -> Option<Binding> {
-        let mut current = self.lookup(module, &path.segments[0].name)?;
-        for seg in &path.segments[1..] {
-            current = match current {
-                Binding::Module(m) => {
-                    let b = self.module(m).names.get(&seg.name)?.clone();
-                    if !self.is_public_binding(&b) && m != module {
-                        return None;
-                    }
-                    b
-                }
-                Binding::Def(d) => {
-                    let child = self.children(d).iter().copied().find(|c| self.def(*c).name == seg.name);
-                    match child {
-                        Some(c) => Binding::Def(c),
-                        None => {
-                            // associated functions of inherent impls of a struct or enum
-                            let fns = self.assoc_fns(d, &seg.name);
-                            if fns.is_empty() {
-                                return None;
-                            }
-                            Binding::Fns(fns)
-                        }
-                    }
-                }
-                Binding::Fns(_) => return None,
-            };
+        let mut bindings = self.resolve_path_prefixes(module, path);
+        if bindings.len() == path.segments.len() { bindings.pop() } else { None }
+    }
+
+    /// What each segment of the path `a::b::c` resolves to (see [`Program::resolve_path`]), up to the first segment
+    /// that does not resolve.
+    pub fn resolve_path_prefixes(&self, module: ModuleId, path: &ast::Path) -> Vec<Binding> {
+        match self.lookup(module, &path.segments[0].name) {
+            Some(first) => self.resolve_members(module, first, &path.segments[1..]),
+            None => Vec::new(),
         }
-        Some(current)
+    }
+
+    /// `first` followed by what each of the `members` (`::a::b`) resolves to in turn, seen from `module`, up to the
+    /// first member that does not resolve.
+    pub fn resolve_members(&self, module: ModuleId, first: Binding, members: &[ast::Ident]) -> Vec<Binding> {
+        let mut bindings = Vec::new();
+        let mut current = first;
+        for seg in members {
+            let Some(next) = self.member(module, &current, &seg.name) else { break };
+            bindings.push(std::mem::replace(&mut current, next));
+        }
+        bindings.push(current);
+        bindings
+    }
+
+    /// The member `name` of what `of` resolves to, seen from `module`: an item of a module (public unless `module`
+    /// itself), a child of an item, or the associated functions of a struct or enum.
+    fn member(&self, module: ModuleId, of: &Binding, name: &str) -> Option<Binding> {
+        match of {
+            Binding::Module(m) => {
+                let b = self.module(*m).names.get(name)?.clone();
+                (self.is_public_binding(&b) || *m == module).then_some(b)
+            }
+            Binding::Def(d) => {
+                if let Some(child) = self.children(*d).iter().copied().find(|c| self.def(*c).name == name) {
+                    return Some(Binding::Def(child));
+                }
+                // associated functions of inherent impls of a struct or enum
+                let fns = self.assoc_fns(*d, name);
+                (!fns.is_empty()).then_some(Binding::Fns(fns))
+            }
+            Binding::Fns(_) => None,
+        }
     }
 
     /// Associated functions and methods named `name` in inherent impls whose self type names `ty`.
@@ -212,7 +231,7 @@ pub fn load_program_from(root_file: &FsPath, sources: &dyn SourceProvider, diags
         sources,
         diags,
     };
-    let root = loader.load_file("src".to_string(), root_file.to_path_buf(), None);
+    let root = loader.load_file(ROOT_MODULE.to_string(), root_file.to_path_buf(), None);
     loader.program.root = root.unwrap_or(ModuleId(0));
     loader.finish()
 }
@@ -226,7 +245,7 @@ pub fn load_source(source: &str, diags: &mut Diags) -> Program {
         sources: &DiskSources,
         diags,
     };
-    let id = loader.add_module("src".to_string(), PathBuf::from("<input>"), source.to_string());
+    let id = loader.add_module(ROOT_MODULE.to_string(), PathBuf::from("<input>"), source.to_string());
     loader.program.root = id;
     loader.finish()
 }
