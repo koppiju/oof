@@ -66,7 +66,7 @@ fn program(outcome: &Outcome) -> &Program {
 /// its instances; it is reported once.
 fn diagnostics(outcome: &Outcome, files: &ProgramFiles) -> Vec<(Url, Diagnostic)> {
     let (compiler, hbc): (&[Diag], Vec<Diag>) = match outcome {
-        Ok(c) => (&c.warnings, report::residual_diags(&c.program, &c.hbc.table)),
+        Ok(c) => (&c.warnings, report::residual_diags(&report::build(&c.program, &c.typed, &c.hbc.table))),
         Err(r) => (&r.diags, Vec::new()),
     };
     let tagged = compiler.iter().map(|d| (d, DiagSource::Compiler)).chain(hbc.iter().map(|d| (d, DiagSource::Hbc)));

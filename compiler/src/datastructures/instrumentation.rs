@@ -9,6 +9,8 @@
 use serde::Serialize;
 
 use crate::datastructures::ir::mir::{InstrId, Origin, RtKind};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::ModuleId;
 
 /// One entry of the instrumentation table: a runtime operation (or the lifetime check of a destruction group,
 /// or the relocation check of a `push`).
@@ -246,6 +248,9 @@ pub struct ReportEntry {
     pub operation: String,
     pub reasons: Vec<String>,
     pub hints: Vec<String>,
+    /// the module and span of the operation, for showing it in the source (not part of the JSON form)
+    #[serde(skip)]
+    pub site: (ModuleId, Span),
 }
 
 /// The entries of one item.

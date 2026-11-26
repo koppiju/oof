@@ -18,7 +18,7 @@ use crate::datastructures::ir::mir::RtKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
-use crate::passes::mir_build::pretty;
+use crate::passes::mir_build::pretty::instr_id;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Severity};
 use crate::utils::items::{def_module, item_path, short_location};
@@ -68,13 +68,14 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
             _ => summary.bookkeeping += 1,
         }
         let entry = ReportEntry {
-            id: pretty::instr_id(&e.info.id),
+            id: instr_id(&e.info.id),
             kind: entry_kind,
             category: category(kind).to_string(),
             location: format!("{file}:{line}:{col}"),
             operation: operation_text(&e.info.description),
             reasons: reasons.iter().map(reason_text).collect(),
             hints: hints(kind, &reasons),
+            site: (module, e.info.origin.span),
         };
         let key = (e.info.origin.span.lo, kind.code() as u8, e.info.id.ordinal);
         items.entry(e.info.id.item).or_default().push((key, entry));
@@ -95,6 +96,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
             operation: a.operation,
             reasons: vec!["memory safety is assumed, not checked".into()],
             hints: vec!["the programmer is responsible for the safety of this code (see 'Unsafe code and FFI')".into()],
+            site: (module, a.span),
         };
         summary.assumptions += 1;
         items.entry(a.item).or_default().push(((a.span.lo, b'U', *n), entry));
@@ -132,40 +134,35 @@ fn entry_kind(kind: RtKind) -> EntryKind {
     }
 }
 
-/// One note per runtime operation that remains in `table`, at its site: what the operation does, its reasons and the
-/// hints how to make it static (the report entries as diagnostics, shown by editors).
-pub fn residual_diags(program: &Program, table: &InstrTable) -> Vec<Diag> {
-    table
-        .entries
-        .iter()
-        .filter(|e| !e.erased())
-        .map(|e| {
-            let id = &e.info.id;
-            let msg = format!(
-                "runtime {} {} {} remains in `{}`: {}",
-                category(id.kind),
-                entry_kind(id.kind).name(),
-                id,
-                item_path(program, id.item),
-                operation_text(&e.info.description),
-            );
-            entry_diag(program, e, Severity::Note, msg)
-        })
-        .collect()
+/// One note per runtime operation that remains in `report` (every entry but the assumptions), at its site: what the
+/// operation does, its reasons and the hints how to make it static (the report entries as diagnostics, shown by
+/// editors).
+pub fn residual_diags(report: &Report) -> Vec<Diag> {
+    let entries = report.items.iter().flat_map(|item| item.entries.iter().map(move |e| (&item.item, e)));
+    entries.filter(|(_, e)| e.kind != EntryKind::Assumption).map(|(item, e)| entry_note(item, e)).collect()
+}
+
+/// The note on the entry `e` of the item `item`.
+fn entry_note(item: &str, e: &ReportEntry) -> Diag {
+    let msg = format!("runtime {} {} {} remains in `{item}`: {}", e.category, e.kind.name(), e.id, e.operation);
+    let (module, span) = e.site;
+    explained(Diag::new(Severity::Note, module, span, msg), &e.reasons, &e.hints)
 }
 
 /// A diagnostic with message `msg` at the site of the residual entry `e`, with its reasons and hints as notes.
 fn entry_diag(program: &Program, e: &Classified, severity: Severity, msg: String) -> Diag {
     let module = def_module(program, e.info.id.item);
     let reasons = residual_reasons(&e.verdict);
-    let mut d = Diag::new(severity, module, e.info.origin.span, msg);
-    for r in &reasons {
-        d = d.note(format!("reason: {}", reason_text(r)));
-    }
-    for h in hints(e.info.id.kind, &reasons) {
-        d = d.note(format!("hint: {h}"));
-    }
-    d
+    let hints = hints(e.info.id.kind, &reasons);
+    let reasons: Vec<String> = reasons.iter().map(reason_text).collect();
+    explained(Diag::new(severity, module, e.info.origin.span, msg), &reasons, &hints)
+}
+
+/// `d` with a `reason: ` note per reason and a `hint: ` note per hint.
+fn explained(d: Diag, reasons: &[String], hints: &[String]) -> Diag {
+    let reasons = reasons.iter().map(|r| format!("reason: {r}"));
+    let hints = hints.iter().map(|h| format!("hint: {h}"));
+    reasons.chain(hints).fold(d, Diag::note)
 }
 
 /// The reasons why an operation with verdict `verdict` remains.
