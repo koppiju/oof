@@ -53,13 +53,13 @@
 		"keywords_other": {
 			"patterns": [{
 				"name": "keyword.other.oof",
-				"match": "\\b(struct|class|mut|as|false|true|none|use|ext|impl)\\b"
+				"match": "\\b(struct|enum|class|mut|as|false|true|none|use|ext|impl)\\b"
 			}]
 		},
 		"modifiers": {
 			"patterns": [{
 				"name": "variable.other.enummember",
-				"match": "\\b(pub|explicit)\\b"
+				"match": "\\b(pub|copy(?=\\s+(struct|enum)\\b))\\b"
 			}]
 		},
 		"primitive_types": {
