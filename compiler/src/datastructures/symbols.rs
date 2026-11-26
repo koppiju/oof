@@ -1,0 +1,192 @@
+//! The definition/reference table of a program: every named entity (module, item, member, local) with the location
+//! of its declaration, and every use of a name in the source with the entity it resolves to.
+//!
+//! The type checker builds the table after checking a program (`type_checker::symbols`), also for programs with
+//! errors, as far as loading and type checking got. The language server answers hover, go to definition, find
+//! references and document symbol requests from it. Uses inside generic functions refer to the generic
+//! definitions (the table is built before monomorphization).
+
+use std::collections::{HashMap, HashSet};
+
+use crate::datastructures::ir::hir::LocalId;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, ModuleId};
+
+/// Index of a [`Symbol`] in its [`SymbolTable`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SymbolId(pub u32);
+
+/// What kind of entity a symbol is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymbolKind {
+    Module,
+    Struct,
+    Enum,
+    Variant,
+    Field,
+    Errset,
+    ErrorId,
+    Function,
+    /// a function of an `impl` or `trait` with a receiver `this`
+    Method,
+    /// a function of an `impl` or `trait` without a receiver
+    AssocFn,
+    Global,
+    Trait,
+    Impl,
+    /// a type created by `extend`
+    Extension,
+    Param,
+    /// a local variable or a binding (pattern, `for`, `catch`, `lock`, ...)
+    Local,
+}
+
+/// A named entity and its declaration.
+#[derive(Debug, Clone)]
+pub struct Symbol {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub module: ModuleId,
+    /// the name in the declaration (the start of the module for a module)
+    pub name_span: Span,
+    /// the whole declaration: an item with its attributes, a field, a variant, the name of a local
+    pub span: Span,
+    /// the symbol this one is declared in: the struct of a field, the enum of a variant, the impl of a method, the
+    /// function of a local
+    pub parent: Option<SymbolId>,
+    /// the declaration in source syntax, as hover shows it: `u32 add(u32 a, u32 b)`, `copy struct Point(..)`,
+    /// `mut u32 x` (with the inferred type of a local)
+    pub signature: String,
+    /// the doc comment of the declaration (its `///` lines, without the markers)
+    pub docs: Option<String>,
+    /// declared implicitly (the receiver `this`, located at the name of its method): `name_span` is not a
+    /// declaration of the symbol
+    pub implicit: bool,
+}
+
+/// A use of a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reference {
+    pub module: ModuleId,
+    /// the name (one segment of a path)
+    pub span: Span,
+    pub symbol: SymbolId,
+}
+
+/// The symbols and references of a program (see the module documentation).
+#[derive(Debug, Default)]
+pub struct SymbolTable {
+    symbols: Vec<Symbol>,
+    references: Vec<Reference>,
+    /// the locations of the references
+    referenced: HashSet<(ModuleId, Span)>,
+    defs: HashMap<DefId, SymbolId>,
+    /// the locals of every function (and global initializer), by the definition owning them
+    locals: HashMap<(DefId, LocalId), SymbolId>,
+    modules: HashMap<ModuleId, SymbolId>,
+}
+
+/// What a symbol is the symbol of, for [`SymbolTable::add`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entity {
+    Def(DefId),
+    Local { owner: DefId, local: LocalId },
+    Module(ModuleId),
+}
+
+impl SymbolTable {
+    /// Adds the symbol of `entity`.
+    pub fn add(&mut self, entity: Entity, symbol: Symbol) -> SymbolId {
+        let id = SymbolId(self.symbols.len() as u32);
+        self.symbols.push(symbol);
+        match entity {
+            Entity::Def(d) => self.defs.insert(d, id),
+            Entity::Local { owner, local } => self.locals.insert((owner, local), id),
+            Entity::Module(m) => self.modules.insert(m, id),
+        };
+        id
+    }
+
+    /// The symbol of `entity`, if it has one (definitions without a declaration in the source, such as intrinsics,
+    /// have none).
+    pub fn of(&self, entity: Entity) -> Option<SymbolId> {
+        match entity {
+            Entity::Def(d) => self.defs.get(&d),
+            Entity::Local { owner, local } => self.locals.get(&(owner, local)),
+            Entity::Module(m) => self.modules.get(&m),
+        }
+        .copied()
+    }
+
+    /// Records a use of `symbol` at `span` of `module`; a location keeps the first symbol recorded for it.
+    pub fn add_reference(&mut self, module: ModuleId, span: Span, symbol: SymbolId) {
+        if self.referenced.insert((module, span)) {
+            self.references.push(Reference { module, span, symbol });
+        }
+    }
+
+    pub fn symbol(&self, id: SymbolId) -> &Symbol {
+        &self.symbols[id.0 as usize]
+    }
+
+    pub fn symbols(&self) -> impl Iterator<Item = (SymbolId, &Symbol)> {
+        self.symbols.iter().enumerate().map(|(i, s)| (SymbolId(i as u32), s))
+    }
+
+    pub fn references(&self) -> &[Reference] {
+        &self.references
+    }
+
+    /// The uses of `symbol`.
+    pub fn references_to(&self, symbol: SymbolId) -> impl Iterator<Item = &Reference> {
+        self.references.iter().filter(move |r| r.symbol == symbol)
+    }
+
+    /// The symbol named at the byte offset `offset` of `module` (by a use or by its declaration), with the span of
+    /// the name. A name contains the offsets from its first character to just after its last one; if several
+    /// names do, the shortest wins.
+    pub fn at(&self, module: ModuleId, offset: usize) -> Option<(SymbolId, Span)> {
+        let uses = self.references.iter().map(|r| (r.module, r.span, r.symbol));
+        let declarations = self.symbols().filter(|(_, s)| !s.implicit).map(|(id, s)| (s.module, s.name_span, id));
+        uses.chain(declarations)
+            .filter(|(m, span, _)| *m == module && span.lo <= offset && offset <= span.hi && span.lo < span.hi)
+            .min_by_key(|(_, span, _)| span.hi - span.lo)
+            .map(|(_, span, id)| (id, span))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn symbol(name: &str, name_span: Span) -> Symbol {
+        Symbol {
+            name: name.into(),
+            kind: SymbolKind::Local,
+            module: ModuleId(0),
+            name_span,
+            span: name_span,
+            parent: None,
+            signature: name.into(),
+            docs: None,
+            implicit: false,
+        }
+    }
+
+    #[test]
+    fn names_are_found_at_their_uses_and_declarations() {
+        let mut table = SymbolTable::default();
+        let x = table.add(Entity::Def(DefId(0)), symbol("x", Span::new(0, 1)));
+        let this = table.add(Entity::Def(DefId(1)), Symbol { implicit: true, ..symbol("this", Span::new(4, 8)) });
+        table.add_reference(ModuleId(0), Span::new(10, 11), x);
+        table.add_reference(ModuleId(0), Span::new(10, 11), x);
+        assert_eq!(table.references_to(x).count(), 1);
+        assert_eq!(table.at(ModuleId(0), 0), Some((x, Span::new(0, 1))));
+        // just after the name
+        assert_eq!(table.at(ModuleId(0), 11), Some((x, Span::new(10, 11))));
+        assert_eq!(table.at(ModuleId(0), 5), None, "implicit declarations are not names");
+        assert_eq!(table.at(ModuleId(1), 0), None);
+        assert_eq!(table.of(Entity::Def(DefId(1))), Some(this));
+        assert_eq!(table.of(Entity::Module(ModuleId(0))), None);
+    }
+}
