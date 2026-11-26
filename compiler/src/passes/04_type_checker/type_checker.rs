@@ -43,6 +43,7 @@
 
 mod body;
 mod coerce;
+mod numeric_notes;
 mod consts;
 mod ctors;
 mod errsets;
@@ -278,6 +279,12 @@ impl<'p> Checker<'p> {
 
     pub(super) fn error_note(&mut self, span: Span, msg: impl Into<String>, note: impl Into<String>) {
         let d = Diag::error(self.module, span, msg).note(note);
+        self.diags.push(d);
+    }
+
+    /// Reports an error with any number of notes (notes starting with `hint: ` are shown as help).
+    pub(super) fn error_notes(&mut self, span: Span, msg: impl Into<String>, notes: Vec<String>) {
+        let d = notes.into_iter().fold(Diag::error(self.module, span, msg), Diag::note);
         self.diags.push(d);
     }
 

@@ -5,6 +5,7 @@ use super::Checker;
 use super::infer::{BindCheck, InferTable, VarKind};
 use super::place::PlaceMut;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
+use super::numeric_notes::numeric_mismatch_notes;
 use crate::datastructures::types::ty::{ErrsetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
 
 /// identical types (including an untyped literal taking its default type)
@@ -283,10 +284,11 @@ impl<'p> Checker<'p> {
             }
             _ => None,
         };
-        match note {
-            Some(n) => self.error_note(span, msg, n),
-            None => self.error(span, msg),
-        }
+        let notes = match note {
+            Some(n) => vec![n.to_string()],
+            None => numeric_mismatch_notes(&fk, &tk),
+        };
+        self.error_notes(span, msg, notes);
     }
 
     /// Brings the operands of a binary operator to a common type: equal types, or one operand implicitly

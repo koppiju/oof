@@ -13,7 +13,8 @@ exist; they are never chained.
 | untyped float literal | `f32`, `f64` | |
 | `u8`/`u16`/`u32` | any wider unsigned type, any signed type that is wider | lossless widening |
 | `i8`/`i16`/`i32` | any wider signed type | lossless widening |
-| integer of at most 24 bits / 53 bits | `f32` / `f64` | exact |
+| `u8`/`u16`/`i8`/`i16` | `f32`, `f64` | exact: `f32` holds every integer up to 2^24 |
+| `u32`/`i32` | `f64` | exact: `f64` holds every integer up to 2^53 |
 | `f32` | `f64` | |
 | `&mut T` | `&T` | |
 | `?&mut T` | `?&T` | |
@@ -36,6 +37,16 @@ statement, or until the end of the variable's scope if the conversion initialize
 [u32; 3] a = [1, 2, 3]
 []u32 s = &a              // &[u32; 3] converts to []u32
 &Point r = new Point(1, 2) // the owner is stored in a temporary that lives as long as r
+```
+
+`u32`/`i32` do not convert implicitly to `f32` (16 777 217 is the first integer `f32` cannot represent), and the
+64-bit integers `u64`, `i64`, `usize`, `isize` convert implicitly to no floating point type; `as` converts them with
+rounding. A rejected numeric conversion is reported with the reason, this table and the explicit form (*since 0.0.4*):
+
+```text
+Error: mismatched types: expected `f32`, found `u32`
+   │ Help: convert explicitly with `as f32` (rounds to the nearest value), or use `f64`, which represents every value exactly
+   │ Note 1: `u32` does not convert implicitly to `f32`: `f32` represents every integer exactly only up to 2^24 = 16777216, …
 ```
 
 ## Unifying branches
