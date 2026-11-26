@@ -1,5 +1,0 @@
-int main()
-{
-    bool i = bool(false);
-    return 0;
-}

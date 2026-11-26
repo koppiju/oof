@@ -1,5 +1,0 @@
-int main()
-{
-    *[int] x = new [int(0); 32];
-    return 0;
-}

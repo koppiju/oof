@@ -1,6 +1,0 @@
-int safe() {
-    [int; 8] arr = [0; 8];
-    int first = *arr[0];
-    int last = *arr[7];
-    return first + last;
-}

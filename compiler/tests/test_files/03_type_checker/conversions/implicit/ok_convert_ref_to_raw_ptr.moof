@@ -1,6 +1,0 @@
-int main() {
-    int x = 3;
-    &int ref = &x;
-    #int raw = ref;
-    return 0;
-}

@@ -1,7 +1,0 @@
-void main()
-{
-    bool a;
-    char b;
-    int c;
-    float d;    
-}

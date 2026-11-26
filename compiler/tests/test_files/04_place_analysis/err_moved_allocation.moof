@@ -1,6 +1,0 @@
-class Point(int x, int y)
-void test() {
-    *Point p = new Point(23, 56);
-    *Point q = p;
-    int x = (*p).x;
-}

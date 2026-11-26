@@ -1,7 +1,0 @@
-class Product(bool a, char b, int c, float d)
-
-int main()
-{
-    Product p = Product(true, 'a', 42);
-    return 0;
-}

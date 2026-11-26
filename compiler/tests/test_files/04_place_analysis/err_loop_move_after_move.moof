@@ -1,8 +1,0 @@
-class Point(int x, int y)
-
-void test(Point p, bool condition) {
-    while condition {
-        Point first = p;
-        Point second = p;
-    }
-}

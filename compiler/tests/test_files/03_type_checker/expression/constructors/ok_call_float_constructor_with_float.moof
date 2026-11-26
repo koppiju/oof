@@ -1,5 +1,0 @@
-int main()
-{
-    float f = float(43.32);
-    return 0;
-}

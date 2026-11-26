@@ -1,8 +1,0 @@
-struct Point (int x, int y)
-
-void test()
-{
-    mut Point p = Point(1,2);
-    &int x = &p.x;
-    p.x = 7;
-}

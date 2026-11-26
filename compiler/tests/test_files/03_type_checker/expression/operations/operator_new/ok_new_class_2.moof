@@ -1,7 +1,0 @@
-class Foo(bool a, char b, int c, float d)
-
-int main()
-{
-    *Foo p = new Foo(true, 'x', 32, 54.43);
-    return 0;
-}

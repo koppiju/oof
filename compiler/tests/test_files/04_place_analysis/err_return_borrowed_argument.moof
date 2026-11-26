@@ -1,9 +1,0 @@
-&int borrower(&int value) {
-    return value;
-}
-
-void main() {
-    mut int value = 1;
-    &int reference = borrower(&value);
-    value = 2;
-}

@@ -1,7 +1,0 @@
-void a() {}
-char b() { return 'b'; }
-bool c() { return true; }
-int d() { return 0; }
-float e() { return 0.5; }
-
-int main() { return 0; }

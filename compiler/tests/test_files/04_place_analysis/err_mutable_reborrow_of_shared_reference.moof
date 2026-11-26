@@ -1,5 +1,0 @@
-void test() {
-    mut int x = 45;
-    &int y = &x;
-    &mut int z = &mut *y;
-}

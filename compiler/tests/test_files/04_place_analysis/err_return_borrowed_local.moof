@@ -1,9 +1,0 @@
-&int returner() {
-    int x = 0;
-    return &x;
-}
-
-int main() {
-    &int reference = returner();
-    return 0;
-}

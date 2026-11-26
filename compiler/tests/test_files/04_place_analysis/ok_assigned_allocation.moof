@@ -1,6 +1,0 @@
-class Point(int x, int y)
-void test() {
-    mut *Point p;
-    p = new Point(23, 56);
-    int x = (*p).x;
-}

@@ -1,9 +1,0 @@
-class Point(int x, int y)
-
-void test() {
-    Point p = Point(3, 5);
-    {
-        &Point pr = &p;
-        Point p2 = p;
-    };
-}

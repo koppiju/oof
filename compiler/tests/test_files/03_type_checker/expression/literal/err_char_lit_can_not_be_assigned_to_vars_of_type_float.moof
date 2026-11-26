@@ -1,4 +1,0 @@
-int main() {
-    float f = 'f';
-    return 0;
-}

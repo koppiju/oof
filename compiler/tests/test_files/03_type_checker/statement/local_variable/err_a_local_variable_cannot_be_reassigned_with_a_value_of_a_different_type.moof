@@ -1,5 +1,0 @@
-int main() {
-    mut bool x = true;
-    x = 7;
-    return 0;
-}

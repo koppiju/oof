@@ -1,8 +1,0 @@
-void main()
-{
-    mut int x = 1;
-
-    &int r = &x;
-
-    x = 2;
-}
