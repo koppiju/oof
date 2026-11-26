@@ -15,8 +15,9 @@ use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::mir_build::{self, MirOutput};
 use crate::passes::monomorphization;
 use crate::passes::report;
-use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
-use crate::passes::type_checker::check_program;
+use crate::passes::resolver::{DiskSources, Program, ROOT_MODULE, SourceProvider, load_program_from};
+use crate::datastructures::symbols::SymbolTable;
+use crate::passes::type_checker::{check_program, collect_symbols};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
 use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
 
@@ -51,6 +52,8 @@ pub fn compile_file(path: &Path, out: &Path) -> Result<(), Vec<String>> {
 pub struct Checked {
     pub program: Program,
     pub typed: Typed,
+    /// the declarations and the uses of all names (built after type checking)
+    pub symbols: SymbolTable,
     /// the MIR after hybrid borrow checking (proven operations erased in optimized mode)
     pub mir: MirOutput,
     pub hbc: HbcOutput,
@@ -64,13 +67,16 @@ pub struct Checked {
 pub struct Rejected {
     pub program: Program,
     pub diags: Vec<Diag>,
+    /// the declarations and the uses of the names as far as type checking got (empty if the root module could not
+    /// be read)
+    pub symbols: SymbolTable,
 }
 
 /// Returns from [`check`] with the program rejected if the passes so far reported errors.
 macro_rules! reject_on_errors {
-    ($program:ident, $diags:ident) => {
+    ($program:ident, $diags:ident, $symbols:ident) => {
         if $diags.has_errors() {
-            return Err(Box::new(Rejected { program: $program, diags: $diags.list }));
+            return Err(Box::new(Rejected { program: $program, diags: $diags.list, symbols: $symbols }));
         }
     };
 }
@@ -84,25 +90,26 @@ pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Res
         return Err(Box::new(reject_damaged(program, diags)));
     }
     let typed = check_program(&program, &mut diags);
-    reject_on_errors!(program, diags);
+    let symbols = collect_symbols(&program, &typed);
+    reject_on_errors!(program, diags, symbols);
     let (mut typed, mono_diags) = monomorphization::run(&mut program, typed);
     diags.list.extend(mono_diags);
-    reject_on_errors!(program, diags);
+    reject_on_errors!(program, diags, symbols);
     diags.list.extend(mir_build::lift(&mut program, &mut typed));
-    reject_on_errors!(program, diags);
+    reject_on_errors!(program, diags, symbols);
     let mut mir = mir_build::build(&program, &typed);
     diags.list.append(&mut mir.diags);
-    reject_on_errors!(program, diags);
+    reject_on_errors!(program, diags, symbols);
     let settings = hbc::Settings { mode: options.hbc, cycle_checks: !options.no_cycle_checks };
     let mut hbc = hbc::run(&program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
-    reject_on_errors!(program, diags);
+    reject_on_errors!(program, diags, symbols);
     // full instrumentation keeps every check on purpose, so static mode only constrains the optimized analysis
     if options.hbc == HbcMode::Optimized {
         diags.list.extend(report::static_mode::violations(&program, &typed, &hbc.table, options.static_mode));
     }
-    reject_on_errors!(program, diags);
-    Ok(Checked { program, typed, mir, hbc, warnings: diags.list })
+    reject_on_errors!(program, diags, symbols);
+    Ok(Checked { program, typed, symbols, mir, hbc, warnings: diags.list })
 }
 
 /// Rejects a program whose loading reported errors (`load_errors`: syntax errors, unreadable modules, conflicting
@@ -111,13 +118,17 @@ pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Res
 /// the items (an item lost to a syntax error, a failed `use`), since the missing items could cause follow-up errors
 /// anywhere.
 fn reject_damaged(program: Program, mut load_errors: Diags) -> Rejected {
+    if program.module_named(ROOT_MODULE).is_none() {
+        return Rejected { program, diags: load_errors.list, symbols: SymbolTable::default() };
+    }
     let mut type_diags = Diags::default();
-    check_program(&program, &mut type_diags);
+    let typed = check_program(&program, &mut type_diags);
+    let symbols = collect_symbols(&program, &typed);
     if let Some(damaged) = damaged_items(&program, &load_errors.list) {
         let intact = |d: &Diag| !damaged.iter().any(|(m, span)| *m == d.module && span.lo <= d.span.lo && d.span.lo < span.hi);
         load_errors.list.extend(type_diags.list.into_iter().filter(intact));
     }
-    Rejected { program, diags: load_errors.list }
+    Rejected { program, diags: load_errors.list, symbols }
 }
 
 /// The module and span of every top-level item that contains one of the errors among `diags`, or `None` if an error
