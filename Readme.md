@@ -48,8 +48,8 @@ user-defined constructors and several syntax changes. Concurrency is included as
 | C backend and runtime (`oofrt`) | done |
 | concurrency (`context`, `smu`, `lock`) | preview |
 
-The repository grew out of `mini-oof`, a subset of oof built to demonstrate hybrid borrow checking. Its compiler
-(front end and static place analysis for `.moof` files) is still contained and is being replaced step by step.
+The repository grew out of `mini-oof`, a subset of oof built to demonstrate hybrid borrow checking; its compiler has
+been fully replaced by the new pipeline.
 
 ## Usage
 
@@ -82,12 +82,12 @@ cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
 
 | Path | Content |
 |---|---|
-| `compiler/src/driver.rs` | driver of both pipelines (`build` subcommand: new pipeline) |
-| `compiler/src/datastructures` | span, IRs (`ir/ast.rs`, `ir/hir.rs`, `ir/mir.rs`), types/definitions/signatures (`types/`); legacy IRs in `ir/legacy` |
+| `compiler/src/driver.rs` | the pipeline and the `build` / `check` command line |
+| `compiler/src/datastructures` | span, IRs (`ir/ast.rs`, `ir/hir.rs`, `ir/mir.rs`), types/definitions/signatures (`types/`) |
 | `compiler/src/passes` | numbered passes: `01_lexer`, `02_parser`, `03_resolver`, `04_type_checker`, `05_monomorphization` (instances of generic items), `06_mir_build` (incl. drop elaboration), `07_hbc` (hybrid borrow checking), `08_report`, `09_codegen` (C code generation) |
-| `compiler/src/passes/legacy` | the mini-oof pipeline (being replaced) |
 | `compiler/src/runtime` | the C runtime library `oofrt` |
-| `compiler/src/utils` | configuration, diagnostics, output |
+| `compiler/src/lsp` | the language server (`oofc lsp`) |
+| `compiler/src/utils` | diagnostics (`diag/`: plain and pretty rendering), item paths and locations |
 | `compiler/tests` | tests; `tests/programs` contains end-to-end programs |
 | `compiler/fuzz` | soundness fuzzer for hybrid borrow checking (`cargo run -p oof-fuzz`) |
 | `docs/book` | the language reference |

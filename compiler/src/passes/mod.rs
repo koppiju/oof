@@ -1,4 +1,4 @@
-//! Compiler passes of the oof pipeline, in pipeline order, plus the legacy mini-oof passes in [`legacy`].
+//! Compiler passes of the oof pipeline, in pipeline order.
 
 #[path = "01_lexer/lexer.rs"]
 pub mod lexer;
@@ -32,4 +32,3 @@ pub mod report;
 #[path = "09_codegen/codegen.rs"]
 pub mod codegen;
 
-pub mod legacy;
