@@ -132,3 +132,22 @@ fn main_signature() {
     err("i32 main() { 0 }", "invalid signature of `main`");
     err("u8 main(u8 x) { 0 }", "invalid signature of `main`");
 }
+
+/// A type mismatch names the source of the expected type: the declared type, the parameter, the field, the return
+/// type (D87).
+#[test]
+fn mismatches_name_the_source_of_the_expected_type() {
+    let src = "copy struct Point(i32 x, i32 y)\nu32 add(u32 a, bool flag) { a }\nu32 ret() {\n true }\n\
+               u8 main() {\n u32 x = true\n y := add(1, 2)\n p := Point(1, false)\n 0 }";
+    let found = |line: &str| {
+        let (_, diags) = check(src);
+        let d = diags.errors().find(|d| d.labels_by_line(src).iter().any(|l| l.starts_with(line))).cloned();
+        d.unwrap_or_else(|| panic!("no error with a label on line {line}"))
+    };
+    let d = found("6: ");
+    assert_eq!(d.labels_by_line(src), vec!["6: this has type `bool`", "6: `x` is declared with type `u32` here"]);
+    assert_eq!(d.hints(), vec!["give the value the type `u32`, or change the declared type to `bool`"]);
+    assert!(found("7: ").labels_by_line(src).contains(&"2: parameter `flag` is declared here with type `bool`".into()));
+    assert!(found("8: ").labels_by_line(src).contains(&"1: field `y` is declared here with type `i32`".into()));
+    assert!(found("4: ").labels_by_line(src).contains(&"3: the function returns `u32`, declared here".into()));
+}

@@ -76,6 +76,20 @@ impl Diag {
         self.note(format!("hint: {}", hint.as_ref()))
     }
 
+    /// Adds the secondary location `l`.
+    pub fn with_label(mut self, l: Label) -> Diag {
+        self.labels.push(l);
+        self
+    }
+
+    /// Adds the secondary location `l` if there is one.
+    pub fn with_label_opt(self, l: Option<Label>) -> Diag {
+        match l {
+            Some(l) => self.with_label(l),
+            None => self,
+        }
+    }
+
     /// Adds a secondary location in the module of the primary one.
     pub fn local_label(self, span: Span, msg: impl Into<String>) -> Diag {
         let module = self.module;

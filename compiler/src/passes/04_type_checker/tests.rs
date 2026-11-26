@@ -23,7 +23,7 @@ use crate::datastructures::ir::hir::{BindingMode, Body, Coercion, ExprKind, Intr
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::resolver::load_source;
-use crate::utils::diag::{Diags, Severity};
+use crate::utils::diag::{Diag, Diags, Severity};
 
 /// A struct declaration used by several tests.
 const POINT: &str = "copy struct Point(i32 x, i32 y)\n";
@@ -75,6 +75,17 @@ fn err_labeled(src: &str, needle: &str, labels: &[&str]) {
     for l in labels {
         assert!(d.labels.iter().any(|x| x.msg.contains(l)), "expected a label {:?} in {:#?}", l, d);
     }
+}
+
+/// The first error whose message contains `needle`.
+#[track_caller]
+fn error_with(src: &str, needle: &str) -> Diag {
+    let (_, diags) = check(src);
+    let found = diags.errors().find(|d| d.msg.contains(needle)).cloned();
+    found.unwrap_or_else(|| {
+        let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+        panic!("expected an error containing {needle:?}, got {errors:#?}\nin:\n{src}")
+    })
 }
 
 /// Expects a warning containing `needle` (in its message or notes) and no errors.

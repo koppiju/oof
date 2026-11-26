@@ -13,11 +13,11 @@ use crate::utils::diag::Diag;
 
 /// A function (or constructor) that a call may resolve to.
 #[derive(Debug, Clone)]
-pub(super) struct Cand {
-    pub(super) def: DefId,
+pub(in crate::passes::type_checker) struct Cand {
+    pub(in crate::passes::type_checker) def: DefId,
     /// names and types of the parameters (including `this` for methods called as functions); for a generic
     /// candidate, in terms of its type parameters
-    pub(super) params: Vec<(String, TyId)>,
+    pub(in crate::passes::type_checker) params: Vec<(String, TyId)>,
     /// the type parameters of a generic candidate
     pub(super) generic: Option<CandGenerics>,
 }
@@ -201,7 +201,8 @@ impl<'p> Checker<'p> {
             let mut ids = Vec::new();
             for (i, a) in args.iter().enumerate() {
                 let t = cands[*ci].params[map[i]].1;
-                ids.push(self.check_coerce(&a.value, t));
+                let because = self.param_label(&cands[*ci], map[i]);
+                ids.push(self.check_coerce_because(&a.value, t, because));
             }
             return Some(self.reorder_args(*ci, ids, map, vec![]));
         }
@@ -223,7 +224,8 @@ impl<'p> Checker<'p> {
         if let [best] = best.as_slice() {
             let v = viable.swap_remove(*best);
             for (i, id) in ids.iter_mut().enumerate() {
-                *id = self.coerce(*id, v.params[v.map[i]]);
+                let because = self.param_label(&cands[v.cand], v.map[i]);
+                *id = self.coerce_because(*id, v.params[v.map[i]], because);
             }
             return Some(self.reorder_args(v.cand, ids, &v.map, v.ty_args));
         }
@@ -290,7 +292,10 @@ impl<'p> Checker<'p> {
         for (i, a) in args.iter().enumerate() {
             let pty = cand.params[map[i]].1;
             match self.subst_known(pty, &subst) {
-                Some(t) => ids.push(self.check_coerce(&a.value, t)),
+                Some(t) => {
+                    let because = self.param_label(cand, map[i]);
+                    ids.push(self.check_coerce_because(&a.value, t, because))
+                }
                 None => {
                     let id = self.check_expr(&a.value, Expect::None);
                     let at = self.ety(id);
@@ -308,7 +313,8 @@ impl<'p> Checker<'p> {
         let ty_args = self.finish_inference(g.owner, subst, span);
         for i in pending {
             let t = self.types.subst(cand.params[map[i]].1, &ty_args);
-            ids[i] = self.coerce(ids[i], t);
+            let because = self.param_label(cand, map[i]);
+            ids[i] = self.coerce_because(ids[i], t, because);
         }
         (ids, ty_args)
     }

@@ -98,7 +98,14 @@ fn check_prints_errors_pretty_or_plain() {
 
     let (code, _, stderr) = check_with(&file, &["--diagnostics=plain"]);
     assert_eq!(code, Some(1));
-    assert_eq!(stderr, format!("{}:2:13: error: {msg}\n", file.display()));
+    let f = file.display();
+    assert_eq!(
+        stderr,
+        format!(
+            "{f}:2:13: error: {msg}\n{f}:2:13: note: this has type `bool`\n{f}:2:5: note: `x` is declared with type `u32` \
+             here\n  note: hint: give the value the type `u32`, or change the declared type to `bool`\n"
+        )
+    );
 
     assert!(check_with(&file, &["--color=always"]).2.contains('\u{1b}'));
     assert_eq!(check_with(&file, &["--color=sometimes"]).0, Some(2));

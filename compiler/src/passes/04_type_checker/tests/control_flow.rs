@@ -148,3 +148,27 @@ fn match_through_link_transfers_or_links() {
     // copy payloads are copied either way
     ok("i32 f(&?i32 r) { if some(x) = *r { x } else if some(y) = r { y } else { 0 } }\nu8 main() { 0 }");
 }
+
+/// Branch and `break` mismatches name every branch, and the `break` that decided the loop's type (D87).
+#[test]
+fn branch_mismatches_name_the_branches() {
+    let src = "u8 main() {\n c := true\n x := if c { 1 } else { false }\n 0 }";
+    let d = error_with(src, "`if` and `else` have incompatible types");
+    assert_eq!(d.labels_by_line(src), vec!["3: this branch has type `{integer}`", "3: this branch has type `bool`"]);
+    assert!(!d.hints().is_empty());
+    let src = "u8 main() {\n mut i := 0\n x := loop {\n if i > 2 { break 1 }\n i += 1\n break true }\n 0 }";
+    let d = error_with(src, "an earlier `break` of this loop");
+    assert_eq!(d.labels_by_line(src), vec!["4: this `break` gives the loop the type `{integer}`"]);
+    let src = "u8 main() {\n o := some(1)\n match o {\n some(x) => 1,\n some(x) | none => 2 }\n 0 }";
+    let d = error_with(src, "the alternatives of `|` cannot bind variables");
+    assert!(d.hints()[0].starts_with("match the alternatives in separate arms"), "{:?}", d.hints());
+}
+
+/// A name bound twice in a pattern names the first binding.
+#[test]
+fn duplicate_pattern_bindings_name_the_first_one() {
+    let src = "copy struct P(i32 a, i32 b)\nenum E { Two(i32, i32) }\nu8 main() {\n e := E::Two(1, 2)\n \
+               match e {\n E::Two(x, x) => 1 }\n 0 }";
+    let d = error_with(src, "`x` is bound more than once");
+    assert_eq!(d.labels_by_line(src), vec!["6: `x` is first bound here"]);
+}

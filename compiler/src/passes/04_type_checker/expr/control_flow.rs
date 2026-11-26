@@ -70,7 +70,13 @@ impl<'p> Checker<'p> {
             None => {
                 let (a, b) = (self.ety(then_id), self.ety(else_id));
                 let (a, b) = (self.ty_str(a), self.ty_str(b));
-                self.error(span, format!("`if` and `else` have incompatible types: `{}` and `{}`", a, b));
+                let d = self
+                    .err(span, format!("`if` and `else` have incompatible types: `{}` and `{}`", a, b))
+                    .local_label(self.ex(then_id).span, format!("this branch has type `{a}`"))
+                    .local_label(self.ex(else_id).span, format!("this branch has type `{b}`"))
+                    .note("the value of an `if` is the value of the branch taken, so both branches need one type")
+                    .hint("convert one branch to the type of the other (e.g. with `as`), or declare the expected type");
+                self.emit(d);
                 self.common.error
             }
         };
@@ -112,11 +118,13 @@ impl<'p> Checker<'p> {
         let t = self.resolve(self.ety(id));
         if !self.is_unit_like(t) {
             let ts = self.ty_str(t);
-            self.error_note(
-                body.span,
-                format!("the body of a `while` or `loop` must have type `u0`, found `{}`", ts),
-                "only a `for` loop collects the values of its body; a `loop` has the value of its `break`",
-            );
+            let tail = body.tail.as_ref().map_or(body.span, |t| t.span);
+            let d = self
+                .err(body.span, format!("the body of a `while` or `loop` must have type `u0`, found `{}`", ts))
+                .local_label(tail, format!("this value has type `{ts}`"))
+                .note("only a `for` loop collects the values of its body; a `loop` has the value of its `break`")
+                .hint("end the body with a statement, or leave the loop with `break e`");
+            self.emit(d);
         }
         id
     }
@@ -153,8 +161,10 @@ impl<'p> Checker<'p> {
         self.b.loops.push(LoopCx::new(true, coerce_to));
         let body = self.check_loop_body(body);
         let cx = self.b.loops.pop().unwrap();
-        let ty =
-            if !cx.has_break { self.common.never } else { cx.coerce_to.or(cx.break_ty).unwrap_or(self.common.unit) };
+        let ty = match cx.has_break {
+            false => self.common.never,
+            true => cx.coerce_to.or(cx.break_ty.map(|b| b.0)).unwrap_or(self.common.unit),
+        };
         self.add_expr(ExprKind::Loop { body }, ty, span, origin)
     }
 
@@ -178,7 +188,11 @@ impl<'p> Checker<'p> {
         let (it, elem) = match &unparen(iter).kind {
             ast::ExprKind::Range { lo, hi, inclusive } => {
                 let (Some(lo), Some(hi)) = (lo, hi) else {
-                    self.error(iter.span, "the range of a `for` loop needs both bounds");
+                    let d = self
+                        .err(iter.span, "the range of a `for` loop needs both bounds")
+                        .note("an open range has no end to stop at")
+                        .hint("write both bounds, e.g. `for i in 0..n`, or use `loop` with `break`");
+                    self.emit(d);
                     return self.error_expr(span, origin);
                 };
                 self.check_range_iter(lo, hi, *inclusive, annot.map(|a| a.0), iter.span)
@@ -190,7 +204,11 @@ impl<'p> Checker<'p> {
             && self.eq_infer(t, elem, true).is_none()
         {
             let (a, b) = (self.ty_str(t), self.ty_str(elem));
-            self.error(tspan, format!("the loop variable has type `{}`, not `{}`", b, a));
+            let d = self
+                .err(tspan, format!("the loop variable has type `{}`, not `{}`", b, a))
+                .local_label(iter.span, format!("the elements have type `{b}`"))
+                .hint(format!("declare the loop variable with type `{b}`, or leave out its type"));
+            self.emit(d);
         }
         self.b.loops.push(LoopCx::new(false, None));
         self.b.push_scope();
@@ -226,10 +244,13 @@ impl<'p> Checker<'p> {
                     None => {
                         let (a, b) = (self.ety(l), self.ety(h));
                         let (a, b) = (self.ty_str(a), self.ty_str(b));
-                        self.error(
-                            span,
-                            format!("the bounds of a range must have the same type, found `{}` and `{}`", a, b),
-                        );
+                        let msg = format!("the bounds of a range must have the same type, found `{}` and `{}`", a, b);
+                        let d = self
+                            .err(span, msg)
+                            .local_label(lo.span, format!("this bound has type `{a}`"))
+                            .local_label(hi.span, format!("this bound has type `{b}`"))
+                            .hint("convert one bound to the type of the other with `as`");
+                        self.emit(d);
                         (l, h, self.common.error)
                     }
                 }
@@ -242,7 +263,11 @@ impl<'p> Checker<'p> {
         if !matches!(self.kind_of(t), TyKind::Int(_) | TyKind::IntVar(_) | TyKind::Char | TyKind::Error) {
             let t = self.resolve_default(t);
             let ts = self.ty_str(t);
-            self.error(span, format!("the bounds of a range must be integers or characters, found `{}`", ts));
+            let d = self
+                .err(span, format!("the bounds of a range must be integers or characters, found `{}`", ts))
+                .note("a range loop counts from one bound to the other")
+                .hint("iterate over an array or slice with `for x in a`, or count with integer bounds");
+            self.emit(d);
         }
         (ForIter::Range { lo: l, hi: h, inclusive }, t)
     }
@@ -263,7 +288,12 @@ impl<'p> Checker<'p> {
             TyKind::Error => (ForIter::Consume { seq: p }, self.common.error),
             _ => {
                 let ts = self.ty_str(pt);
-                self.error(span, format!("cannot iterate over a link to a value of type `{}`", ts));
+                let d = self
+                    .err(span, format!("cannot iterate over a link to a value of type `{}`", ts))
+                    .local_label(operand.span, format!("this has type `{ts}`"))
+                    .note("a `for` loop iterates by link over the elements of an array or a growable array")
+                    .hint("link to an array, a growable array or a slice");
+                self.emit(d);
                 (ForIter::Consume { seq: p }, self.common.error)
             }
         }
@@ -287,18 +317,22 @@ impl<'p> Checker<'p> {
                 }
                 _ => {
                     let ts = self.ty_str(vt);
-                    self.error(iter.span, format!("cannot iterate over a value of type `{}`", ts));
+                    let d = self
+                        .err(iter.span, format!("cannot iterate over a value of type `{}`", ts))
+                        .note("a link is iterated only if it links to an array or a growable array")
+                        .hint("iterate over a link to an array, a growable array or a slice");
+                    self.emit(d);
                     (ForIter::Consume { seq: v }, self.common.error)
                 }
             },
             TyKind::Error => (ForIter::Consume { seq: v }, self.common.error),
             _ => {
                 let ts = self.ty_str(vt);
-                self.error_note(
-                    iter.span,
-                    format!("cannot iterate over a value of type `{}`", ts),
-                    "a `for` loop iterates over a range, an array, a growable array or a slice",
-                );
+                let d = self
+                    .err(iter.span, format!("cannot iterate over a value of type `{}`", ts))
+                    .note("a `for` loop iterates over a range, an array, a growable array or a slice")
+                    .hint("iterate over a range `a..b`, an array, a growable array or a slice");
+                self.emit(d);
                 (ForIter::Consume { seq: v }, self.common.error)
             }
         }
@@ -314,12 +348,16 @@ impl<'p> Checker<'p> {
         if let Some(idx) = self.b.loops.len().checked_sub(1) {
             return Some(idx);
         }
-        let msg = if self.b.context_depth > 0 {
-            format!("`{}` cannot leave a `context` block", what)
+        let d = if self.b.context_depth > 0 {
+            self.err(span, format!("`{}` cannot leave a `context` block", what))
+                .note("a `context` block runs on another thread; its code cannot jump into the enclosing code")
+                .hint("end the context with its value, and branch on the value after joining the promise")
         } else {
-            format!("`{}` outside of a loop", what)
+            self.err(span, format!("`{}` outside of a loop", what))
+                .note(format!("`{what}` applies to the innermost enclosing loop, and there is none"))
+                .hint("use `return` to leave a function, or move the code into a loop")
         };
-        self.error(span, msg);
+        self.emit(d);
         None
     }
 
@@ -364,17 +402,19 @@ impl<'p> Checker<'p> {
     fn check_break_value(&mut self, idx: usize, v: &ast::Expr) -> ExprId {
         let LoopCx { is_loop, coerce_to, break_ty, .. } = self.b.loops[idx];
         if !is_loop {
-            self.error_note(
-                v.span,
-                "`break` with a value is only allowed in `loop`",
-                "a `while` loop has no value; a `for` loop collects the values of its body, and `break` ends the \
-                 collection",
-            );
+            let d = self
+                .err(v.span, "`break` with a value is only allowed in `loop`")
+                .note(
+                    "a `while` loop has no value; a `for` loop collects the values of its body, and `break` ends the \
+                     collection",
+                )
+                .hint("write `break` without a value, or use `loop { .. }`");
+            self.emit(d);
             return self.check_expr(v, Expect::None);
         }
         match (coerce_to, break_ty) {
             (Some(t), _) => self.check_coerce(v, t),
-            (None, Some(t)) => {
+            (None, Some((t, first))) => {
                 let id = self.check_expr(v, Expect::Hint(t));
                 match self.try_coerce(id, t) {
                     Some(id) => id,
@@ -382,13 +422,15 @@ impl<'p> Checker<'p> {
                         let es = self.ty_str(t);
                         let found = self.ety(id);
                         let fs = self.ty_str(found);
-                        self.error(
-                            v.span,
-                            format!(
-                                "mismatched types: an earlier `break` of this loop has type `{}`, found `{}`",
-                                es, fs
-                            ),
-                        );
+                        let msg =
+                            format!("mismatched types: an earlier `break` of this loop has type `{}`, found `{}`", es, fs);
+                        let d = self
+                            .err(v.span, msg)
+                            .local_label(first, format!("this `break` gives the loop the type `{es}`"))
+                            .note("the value of a `loop` is the operand of the `break` that leaves it, so all operands \
+                                   need one type")
+                            .hint(format!("give this operand the type `{es}`"));
+                        self.emit(d);
                         id
                     }
                 }
@@ -397,7 +439,7 @@ impl<'p> Checker<'p> {
                 let id = self.check_expr(v, Expect::None);
                 let t = self.resolve(self.ety(id));
                 if t != self.common.never {
-                    self.b.loops[idx].break_ty = Some(t);
+                    self.b.loops[idx].break_ty = Some((t, v.span));
                 }
                 id
             }
@@ -411,22 +453,27 @@ impl<'p> Checker<'p> {
             return;
         }
         let unit = self.common.unit;
-        match coerce_to.or(break_ty) {
+        match coerce_to.or(break_ty.map(|b| b.0)) {
             Some(t) if self.resolve(t) != unit && self.kind_of(t) != TyKind::Error => {
                 let ts = self.ty_str(t);
-                self.error(
-                    span,
-                    format!("mismatched types: this `loop` must have a value of type `{}`, but `break` has none", ts),
-                );
+                let msg = format!("mismatched types: this `loop` must have a value of type `{ts}`, but `break` has none");
+                let first = break_ty.map(|(_, s)| self.here(s, format!("this `break` gives the loop the type `{ts}`")));
+                let hint = format!("write `break e` with an `e` of type `{ts}`");
+                let d = self.err(span, msg).with_label_opt(first).hint(hint);
+                self.emit(d);
             }
-            _ => self.b.loops[idx].break_ty = Some(unit),
+            _ => self.b.loops[idx].break_ty = Some((unit, span)),
         }
     }
 
     pub(super) fn check_return(&mut self, value: Option<&ast::Expr>, span: Span, origin: ast::NodeId) -> ExprId {
         let never = self.common.never;
         if self.b.context_depth > 0 {
-            self.error(span, "`return` cannot be used in a `context` block");
+            let d = self
+                .err(span, "`return` cannot be used in a `context` block")
+                .note("a `context` block runs on another thread; it cannot return from the enclosing function")
+                .hint("end the block with its value instead: it becomes the value of the promise");
+            self.emit(d);
         }
         // in a lambda, the return type may still be unknown: then the operand decides it
         let ret = match self.b.lambda {
@@ -434,12 +481,19 @@ impl<'p> Checker<'p> {
             None => Some(self.b.ret.unwrap_or(self.common.unit)),
         };
         let v = match (value, ret) {
-            (Some(v), Some(ret)) => Some(self.check_coerce(v, ret)),
+            (Some(v), Some(ret)) => {
+                let because = if self.b.lambda.is_none() { self.return_type_label() } else { None };
+                Some(self.check_coerce_because(v, ret, because))
+            }
             (Some(v), None) => Some(self.infer_lambda_return(v)),
             (None, Some(ret)) => {
                 if ret != self.common.unit && self.kind_of(ret) != TyKind::Error {
                     let ts = self.ty_str(ret);
-                    self.error(span, format!("`return` without a value in a function returning `{}`", ts));
+                    let because = self.return_type_label();
+                    let msg = format!("`return` without a value in a function returning `{}`", ts);
+                    let hint = format!("return a value: `return e` with an `e` of type `{ts}`");
+                    let d = self.err(span, msg).with_label_opt(because).hint(hint);
+                    self.emit(d);
                 }
                 None
             }

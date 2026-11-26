@@ -8,6 +8,7 @@ use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+use crate::utils::diag::Label;
 
 /// Facts about a local that only the type checker needs.
 #[derive(Debug, Default)]
@@ -23,8 +24,8 @@ pub(super) struct LocalInfo {
 pub(super) struct LoopCx {
     /// a `loop` (which may be left with a value), not `while`/`for`
     pub is_loop: bool,
-    /// the type of the `break` operands seen so far
-    pub break_ty: Option<TyId>,
+    /// the type of the `break` operands seen so far, with the operand that decided it
+    pub break_ty: Option<(TyId, Span)>,
     /// the type the loop's value must have (from the context)
     pub coerce_to: Option<TyId>,
     pub has_break: bool,
@@ -71,6 +72,8 @@ pub(super) struct BodyCx {
     pub allow_smu: bool,
     /// the innermost enclosing lambda
     pub lambda: Option<LambdaCx>,
+    /// the sources of the expected types of the expressions at these spans (see `sources.rs`)
+    pub expected_because: Vec<(Span, Label)>,
 }
 
 impl BodyCx {

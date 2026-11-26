@@ -6,6 +6,7 @@ use super::infer::{BindCheck, InferTable, VarKind};
 use super::place::PlaceMut;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
 use super::numeric_notes::numeric_mismatch_notes;
+use crate::utils::diag::Diag;
 use crate::datastructures::types::ty::{ErrsetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
 
 /// identical types (including an untyped literal taking its default type)
@@ -288,7 +289,22 @@ impl<'p> Checker<'p> {
             Some(n) => vec![n.to_string()],
             None => numeric_mismatch_notes(&fk, &tk),
         };
-        self.error_notes(span, msg, notes);
+        let mut d = Diag::error(self.module, span, msg).local_label(span, format!("this has type `{fs}`"));
+        let source = self.expectation_source(span);
+        let hinted = notes.iter().any(|n| n.starts_with("hint: "));
+        d = notes.into_iter().fold(d, Diag::note);
+        // a literal's type (`{integer}`) cannot be declared
+        let declarable = !matches!(fk, TyKind::IntVar(_) | TyKind::FloatVar(_));
+        if let Some(l) = &source {
+            d = d.label(l.module, l.span, l.msg.clone());
+        }
+        if !hinted {
+            d = d.hint(match source.is_some() && declarable {
+                true => format!("give the value the type `{ts}`, or change the declared type to `{fs}`"),
+                false => format!("give the value the type `{ts}`"),
+            });
+        }
+        self.diags.push(d);
     }
 
     /// Brings the operands of a binary operator to a common type: equal types, or one operand implicitly

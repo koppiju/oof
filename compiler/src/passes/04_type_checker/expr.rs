@@ -12,7 +12,7 @@ mod lambdas;
 mod memory;
 mod methods;
 mod operators;
-mod overloads;
+pub(super) mod overloads;
 mod patterns;
 
 use super::infer::InferTable;

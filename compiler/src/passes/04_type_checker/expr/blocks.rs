@@ -49,7 +49,9 @@ impl<'p> Checker<'p> {
             )
         });
         let ex = if tail_is_unit_form && ret != unit { Expect::Hint(ret) } else { Expect::Coerce(ret) };
-        let mut id = self.check_block(b, ex);
+        let tail = b.tail.as_ref().map_or(b.span, |t| t.span);
+        let because = self.return_type_label();
+        let mut id = self.with_source(tail, because, |c| c.check_block(b, ex));
         let mut t = self.resolve(self.ety(id));
         if tail_is_unit_form && !self.is_unit_like(t) {
             id = self.coerce(id, ret);
@@ -103,7 +105,11 @@ impl<'p> Checker<'p> {
     ) -> hir::Stmt {
         let declared = ty.map(|t| self.lower_ty(t));
         let init_id = match (declared, init) {
-            (Some(t), Some(e)) => Some(self.check_coerce(e, t)),
+            (Some(t), Some(e)) => {
+                let ts = self.ty_str(t);
+                let because = ty.map(|a| self.here(a.span, format!("`{}` is declared with type `{ts}` here", name.name)));
+                Some(self.check_coerce_because(e, t, because))
+            }
             (None, Some(e)) => Some(self.check_expr(e, Expect::None)),
             (_, None) => None,
         };

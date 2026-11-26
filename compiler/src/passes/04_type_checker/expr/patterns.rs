@@ -11,7 +11,7 @@ use crate::passes::resolver::Binding;
 use crate::passes::type_checker::place::PlaceMut;
 use crate::passes::type_checker::types::int_suffix_ty;
 use crate::passes::type_checker::{Checker, path_str, plural};
-use crate::utils::diag::Diag;
+use crate::utils::diag::{Diag, Label};
 
 /// How the scrutinee of a pattern is reached; determines the binding modes
 /// (`docs/language-reference/src/expr/match.md#bindings`).
@@ -56,7 +56,7 @@ impl<'p> Checker<'p> {
 
     /// Checks pattern `p` against a scrutinee of type `ty`; the names bound so far in the whole pattern are
     /// collected in `bound`.
-    pub(super) fn check_pat(&mut self, p: &ast::Pat, ty: TyId, cx: &PatCtx, bound: &mut Vec<String>) -> PatId {
+    pub(super) fn check_pat(&mut self, p: &ast::Pat, ty: TyId, cx: &PatCtx, bound: &mut Vec<(String, Span)>) -> PatId {
         let (span, origin) = (p.span, p.id);
         let ty = self.resolve(ty);
         if let Some((target, inner_cx)) = self.variant_pat_through_pointer(p, ty, cx) {
@@ -67,10 +67,14 @@ impl<'p> Checker<'p> {
         let pk = match &p.kind {
             ast::PatKind::Wild => PatKind::Wild,
             ast::PatKind::Binding { is_mut, name } => {
-                if bound.contains(&name.name) {
-                    self.error(name.span, format!("`{}` is bound more than once in this pattern", name.name));
+                if let Some((_, first)) = bound.iter().find(|(n, _)| *n == name.name) {
+                    let d = self
+                        .err(name.span, format!("`{}` is bound more than once in this pattern", name.name))
+                        .local_label(*first, format!("`{}` is first bound here", name.name))
+                        .hint("give the bindings different names, or match the second part with `_`");
+                    self.emit(d);
                 }
-                bound.push(name.name.clone());
+                bound.push((name.name.clone(), name.span));
                 let (mode, lty) = self.binding_mode(name, ty, cx);
                 let l = self.b.add_local(&name.name, lty, *is_mut, LocalKind::Binding, name.span);
                 self.declare_local(&name.name, l, name.span);
@@ -93,7 +97,11 @@ impl<'p> Checker<'p> {
                             None => None,
                         },
                         _ => {
-                            this.error(q.span, "the bounds of a range pattern must be literals");
+                            let d = this
+                                .err(q.span, "the bounds of a range pattern must be literals")
+                                .note("the values a pattern matches are known at compile time")
+                                .hint("write an integer or character literal, or test the value in a guard (`if ..`)");
+                            this.emit(d);
                             None
                         }
                     }
@@ -102,7 +110,11 @@ impl<'p> Checker<'p> {
                 match (l, h) {
                     (Some(l), Some(h)) => {
                         if (*inclusive && l > h) || (!*inclusive && l >= h) {
-                            self.error(span, "this range pattern is empty");
+                            let d = self
+                                .err(span, "this range pattern is empty")
+                                .note(format!("no value lies in the range from {l} to {h}"))
+                                .hint("swap the bounds, or use `..=` to include the upper bound");
+                            self.emit(d);
                         }
                         PatKind::Range { lo: l, hi: h, inclusive: *inclusive }
                     }
@@ -133,7 +145,8 @@ impl<'p> Checker<'p> {
                 match self.error_id_by_path(path) {
                     Ok(Some(id)) => return self.error_id_pat(id, ty, span, origin),
                     Err(msg) => {
-                        self.error(span, msg);
+                        let d = self.err(span, msg).hint("name the error id with its error set: `Set::ID`");
+                        self.emit(d);
                         return self.add_pat(PatKind::Wild, ty, span, origin);
                     }
                     Ok(None) => {}
@@ -141,11 +154,12 @@ impl<'p> Checker<'p> {
                 match self.pat_variant(path, ty, span) {
                     Some((_, v)) if !v.fields.is_empty() => {
                         let n = vec!["_"; v.fields.len()].join(", ");
-                        self.error_note(
-                            span,
-                            format!("the variant `{}` has a payload", name),
-                            format!("list one pattern per payload field: `{}({})`", name, n),
-                        );
+                        let d = self
+                            .err(span, format!("the variant `{}` has a payload", name))
+                            .with_label_opt(self.variant_label(path))
+                            .note("a variant with a payload is matched with one pattern per payload field")
+                            .hint(format!("list one pattern per payload field: `{}({})`", name, n));
+                        self.emit(d);
                         PatKind::Wild
                     }
                     Some((d, _)) => PatKind::Const(d),
@@ -155,11 +169,11 @@ impl<'p> Checker<'p> {
             ast::PatKind::Variant { path, fields } => match self.pat_variant(path, ty, span) {
                 Some((d, v)) => {
                     if v.fields.is_empty() {
-                        self.error_note(
-                            span,
-                            format!("the variant `{}` has no payload", path_str(path)),
-                            format!("match it without parentheses: `{}`", path_str(path)),
-                        );
+                        let d = self
+                            .err(span, format!("the variant `{}` has no payload", path_str(path)))
+                            .with_label_opt(self.variant_label(path))
+                            .hint(format!("match it without parentheses: `{}`", path_str(path)));
+                        self.emit(d);
                     } else if v.fields.len() != fields.len() {
                         let msg = format!(
                             "the variant `{}` has {}, but the pattern has {}",
@@ -167,7 +181,11 @@ impl<'p> Checker<'p> {
                             plural(v.fields.len(), "payload field"),
                             plural(fields.len(), "sub-pattern")
                         );
-                        self.error(span, msg);
+                        let d = self
+                            .err(span, msg)
+                            .with_label_opt(self.variant_label(path))
+                            .hint("write one sub-pattern per payload field (`_` for the fields you do not need)");
+                        self.emit(d);
                     }
                     let error = self.common.error;
                     let subs = fields
@@ -192,7 +210,11 @@ impl<'p> Checker<'p> {
                     let mut inner_bound = Vec::new();
                     ids.push(self.check_pat(a, ty, cx, &mut inner_bound));
                     if !inner_bound.is_empty() {
-                        self.error(a.span, "the alternatives of `|` cannot bind variables");
+                        let d = self
+                            .err(a.span, "the alternatives of `|` cannot bind variables")
+                            .note("only one alternative matches, so the bindings of the others would have no value")
+                            .hint("match the alternatives in separate arms, or replace the bindings by `_`");
+                        self.emit(d);
                     }
                 }
                 PatKind::Or(ids)
@@ -223,11 +245,18 @@ impl<'p> Checker<'p> {
         let d = match self.lookup_path(path) {
             Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Variant => d,
             Some(_) => {
-                self.error(span, format!("`{}` is not an enum variant", name));
+                let d = self
+                    .err(span, format!("`{}` is not an enum variant", name))
+                    .note("a pattern with a path matches an enum variant (or an error id)")
+                    .hint("bind the value with a plain name, or name a variant: `Enum::Variant`");
+                self.emit(d);
                 return None;
             }
             None => {
-                self.error(span, format!("cannot find enum variant `{}`", name));
+                let d = self
+                    .err(span, format!("cannot find enum variant `{}`", name))
+                    .hint("name the variant with its enum (`Enum::Variant`) and check the spelling");
+                self.emit(d);
                 return None;
             }
         };
@@ -243,7 +272,7 @@ impl<'p> Checker<'p> {
             _ => {
                 let ts = self.ty_str(ty);
                 let en = self.program.def(parent).name.clone();
-                self.error(span, format!("mismatched types: expected `{}`, found a variant of `{}`", ts, en));
+                self.pattern_mismatch(span, &ts, &format!("a variant of `{en}`"));
                 None
             }
         }
@@ -261,7 +290,7 @@ impl<'p> Checker<'p> {
             TyKind::Errset(_) | TyKind::Error => PatKind::Const(id),
             _ => {
                 let (ts, ids) = (self.ty_str(ty), self.error_id_str(id));
-                self.error(span, format!("mismatched types: expected `{}`, found the error id `{}`", ts, ids));
+                self.pattern_mismatch(span, &ts, &format!("the error id `{ids}`"));
                 PatKind::Wild
             }
         };
@@ -279,25 +308,42 @@ impl<'p> Checker<'p> {
                 return (BindingMode::Link { mutable: cx.mutable }, lt);
             }
             let ts = self.ty_str(ty);
-            self.error_note(
-                name.span,
-                format!("cannot bind a value of the move type `{}` through a link", ts),
-                "only copy types and owners (bound as links to their targets) can be bound through a link",
-            );
+            let d = self
+                .err(name.span, format!("cannot bind a value of the move type `{}` through a link", ts))
+                .note("only copy types and owners (bound as links to their targets) can be bound through a link: \
+                       binding moves the value, which would leave the linked place without one")
+                .hint("match the value itself instead of a link to it, or bind the part with `_` and link to it");
+            self.emit(d);
         } else if let Some(why) = &cx.immovable {
             let ts = self.ty_str(ty);
-            self.error_note(
-                name.span,
-                format!("cannot move the value of the move type `{}` out of this place: {}", ts, why),
-                "match a link to the optional instead (`if some(x) = &place`); it binds owners as links",
-            );
+            let d = self
+                .err(name.span, format!("cannot move the value of the move type `{}` out of this place: {}", ts, why))
+                .note("binding the payload moves it out of the matched place")
+                .hint("match a link to the optional instead (`if some(x) = &place`); it binds owners as links");
+            self.emit(d);
         }
         (BindingMode::Value, ty)
     }
 
     fn report_optional_pat_mismatch(&mut self, ty: TyId, span: Span) {
         let ts = self.ty_str(ty);
-        self.error(span, format!("mismatched types: expected `{}`, found an optional pattern", ts));
+        self.pattern_mismatch(span, &ts, "an optional pattern");
+    }
+
+    /// Reports a pattern that cannot match a value of type `ts`; `found` describes the pattern.
+    fn pattern_mismatch(&mut self, span: Span, ts: &str, found: &str) {
+        let d = self
+            .err(span, format!("mismatched types: expected `{ts}`, found {found}"))
+            .note(format!("the matched value has type `{ts}`, so every pattern must match values of that type"))
+            .hint(format!("write a pattern for a `{ts}`, or `_`"));
+        self.emit(d);
+    }
+
+    /// A label at the declaration of the variant `path` names, if it names one.
+    fn variant_label(&mut self, path: &ast::Path) -> Option<Label> {
+        let Some(Binding::Def(d)) = self.lookup_path(path) else { return None };
+        let n = self.variant_sig(d)?.1.fields.len();
+        Some(self.def_label(d, format!("`{}` is declared here with {}", path_str(path), plural(n, "payload field"))))
     }
 
     /// The value of a literal pattern: `Ok(integer or char)`, `Err(bool)`; `None` after an error.
@@ -310,42 +356,47 @@ impl<'p> Checker<'p> {
         match lit {
             ast::Lit::Int { value, suffix } => {
                 let TyKind::Int(it) = kind else {
-                    self.error(span, format!("mismatched types: expected `{}`, found an integer pattern", ts));
+                    self.pattern_mismatch(span, &ts, "an integer pattern");
                     return None;
                 };
                 if let Some(s) = suffix
                     && int_suffix_ty(*s) != it
                 {
-                    self.error(
-                        span,
-                        format!("mismatched types: expected `{}`, found `{}`", ts, int_suffix_ty(*s).name()),
-                    );
+                    self.pattern_mismatch(span, &ts, &format!("`{}`", int_suffix_ty(*s).name()));
                     return None;
                 }
                 let v = if negative { -(*value as i128) } else { *value as i128 };
                 let (lo, hi) = it.range();
                 if v < lo || v > hi {
-                    self.error(span, format!("integer literal `{}` does not fit in `{}`", v, ts));
+                    let d = self
+                        .err(span, format!("integer literal `{}` does not fit in `{}`", v, ts))
+                        .note(format!("`{ts}` holds the values from {lo} to {hi}"))
+                        .hint("remove the arm (no value can match it), or match a wider type");
+                    self.emit(d);
                     return None;
                 }
                 Some(Ok(v))
             }
             ast::Lit::Char(c) if !negative => {
                 if kind != TyKind::Char {
-                    self.error(span, format!("mismatched types: expected `{}`, found `char`", ts));
+                    self.pattern_mismatch(span, &ts, "`char`");
                     return None;
                 }
                 Some(Ok(*c as i128))
             }
             ast::Lit::Bool(b) if !negative => {
                 if kind != TyKind::Bool {
-                    self.error(span, format!("mismatched types: expected `{}`, found `bool`", ts));
+                    self.pattern_mismatch(span, &ts, "`bool`");
                     return None;
                 }
                 Some(Err(*b))
             }
             _ => {
-                self.error(span, "only integer, character and boolean literals can be used as patterns");
+                let d = self
+                    .err(span, "only integer, character and boolean literals can be used as patterns")
+                    .note("strings and floating point numbers have no exact match at compile time")
+                    .hint("compare the value in a guard (`x if x == ..`) or with `if`");
+                self.emit(d);
                 None
             }
         }
@@ -383,7 +434,16 @@ impl<'p> Checker<'p> {
             }
             None => {
                 let found = self.quoted_types(&bodies);
-                self.error(span, format!("the arms of `match` have incompatible types: {}", found));
+                let mut d = self.err(span, format!("the arms of `match` have incompatible types: {}", found));
+                for b in &bodies {
+                    let ts = self.ety(*b);
+                    let ts = self.ty_str(ts);
+                    d = d.local_label(self.ex(*b).span, format!("this arm has type `{ts}`"));
+                }
+                let d = d
+                    .note("the value of a `match` is the value of the arm taken, so all arms need one type")
+                    .hint("convert the arms to one type (e.g. with `as`), or declare the expected type");
+                self.emit(d);
                 self.common.error
             }
         };
@@ -397,7 +457,8 @@ impl<'p> Checker<'p> {
         for (arm, ast_arm) in out.iter().zip(arms) {
             if !seen.is_empty() && !self.is_useful(&seen, arm.pat, ty) {
                 let msg = "unreachable match arm: all its values are matched by earlier arms";
-                let d = Diag::warning(self.module, ast_arm.pat.span, msg);
+                let d = Diag::warning(self.module, ast_arm.pat.span, msg)
+                    .hint("remove the arm, or move it before the arms that match its values");
                 self.diags.push(d);
             }
             if arm.guard.is_none() {
@@ -405,11 +466,12 @@ impl<'p> Checker<'p> {
             }
         }
         if let Some(w) = self.missing_value(&seen, ty) {
-            self.error_note(
-                scrutinee_span,
-                format!("non-exhaustive match: `{}` not covered", w),
-                "add an arm for the missing values, or a wildcard arm `_ => ..`",
-            );
+            let ts = self.ty_str(ty);
+            let d = self
+                .err(scrutinee_span, format!("non-exhaustive match: `{}` not covered", w))
+                .note(format!("a `match` must have an arm for every value of `{ts}`; no arm matches `{w}`"))
+                .hint("add an arm for the missing values, or a wildcard arm `_ => ..`");
+            self.emit(d);
         }
     }
 }

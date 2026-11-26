@@ -33,6 +33,7 @@
 //! - `infer.rs`: inference variables for untyped literals,
 //! - `coerce.rs`: implicit conversions (`docs/language-reference/src/types/conversions.md`) and their ranking,
 //! - `place.rs`: places and their mutability,
+//! - `sources.rs`: declaration labels and the sources of expected types, for diagnostics,
 //! - `body.rs`: per-body state (locals, scopes, loops), HIR node construction, finalization into `hir::Body`,
 //! - `expr.rs`: the expression dispatcher, literals, names and array literals, with the sub-modules in `expr/`:
 //!   `blocks`, `operators`, `memory`, `control_flow`, `patterns` (with `exhaustiveness`), `calls`, `methods`,
@@ -47,6 +48,7 @@ mod affinity;
 mod body;
 mod coerce;
 mod numeric_notes;
+mod sources;
 mod consts;
 mod ctors;
 mod errsets;
@@ -287,6 +289,16 @@ impl<'p> Checker<'p> {
 
     pub(super) fn error_note(&mut self, span: Span, msg: impl Into<String>, note: impl Into<String>) {
         let d = Diag::error(self.module, span, msg).note(note);
+        self.diags.push(d);
+    }
+
+    /// An error at `span` in the current module, to be completed with labels and notes and reported with
+    /// [`Self::emit`].
+    pub(super) fn err(&self, span: Span, msg: impl Into<String>) -> Diag {
+        Diag::error(self.module, span, msg)
+    }
+
+    pub(super) fn emit(&mut self, d: Diag) {
         self.diags.push(d);
     }
 
