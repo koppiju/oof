@@ -115,3 +115,39 @@ two versions of a program.
 
 The compiler also prints a one-line summary of the report after every build. The full report is not shown by
 default, so that prototypes with many checks remain usable.
+
+## Output on the terminal
+
+*(since 0.0.4)* `oofc build` and `oofc check` print errors and warnings, and the report requested with `--report`,
+as source excerpts: the message, the file, line and column, the source lines with the locations underlined and
+labelled, then the notes, with hints marked as help. The report shows one such excerpt per entry, followed by the
+totals:
+
+```text
+$ oofc check at.oof --report
+Advice: runtime bounds check B0001 remains in `at`: index into `values`
+    ╭─[ at.oof:17:33 ]
+    │
+ 17 │ u32 at([]u32 values, usize i) { values[i] }
+    │                                 ────┬────
+    │                                     ╰────── bounds check
+    │
+    │ Help: iterate with `for x in a` or `for i in 0..a.len`, or index with constants
+    │
+    │ Note: reason: dynamic index — the index is computed at run time and not known to be smaller than the length
+────╯
+
+1 entry (1 check, 0 bookkeeping, 0 assumptions) in 1 function
+```
+
+Two options control the form:
+
+| Option | Effect |
+|---|---|
+| `--diagnostics=pretty` | source excerpts, as above (the default) |
+| `--diagnostics=plain` | one line per location, `file:line:col: error: message`, followed by indented notes; the report as the table shown under [Reasons](#reasons). Stable and easy to parse, for scripts |
+| `--color=auto` | colours if the output is a terminal and the environment variable `NO_COLOR` is not set (the default) |
+| `--color=always`, `--color=never` | colours always or never |
+
+`--report=json` is not affected by either option. Editors receive the same diagnostics through the
+[language server](../tooling/editors.md), with the remaining runtime operations as notes at their sites.

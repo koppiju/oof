@@ -59,3 +59,57 @@ fn check_static_applies_static_mode_to_the_whole_program() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("bounds check B0001 in `at`"), "{stderr}");
 }
+
+/// Runs `oofc check <file> <flags>`; returns the exit code, stdout and stderr.
+fn check_with(file: &std::path::Path, flags: &[&str]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+        .arg("check")
+        .arg(file)
+        .args(flags)
+        .output()
+        .expect("failed to run the compiler");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+/// Errors are printed with a source excerpt by default and as one line with `--diagnostics=plain`
+/// (docs/book/src/hbc/report.md).
+#[test]
+fn check_prints_errors_pretty_or_plain() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("type_error.oof");
+    std::fs::write(&file, "u8 main() {\n    u32 x = true\n    return 0\n}\n").unwrap();
+    let msg = "mismatched types: expected `u32`, found `bool`";
+
+    let (code, _, stderr) = check_with(&file, &["--color=never"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.starts_with(&format!("Error: {msg}\n")), "{stderr}");
+    assert!(stderr.contains(&format!("{}:2:13 ]", file.display())), "{stderr}");
+    assert!(stderr.contains(" 2 │     u32 x = true\n"), "{stderr}");
+    assert!(!stderr.contains('\u{1b}'), "{stderr}");
+
+    let (code, _, stderr) = check_with(&file, &["--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(stderr, format!("{}:2:13: error: {msg}\n", file.display()));
+
+    assert!(check_with(&file, &["--color=always"]).2.contains('\u{1b}'));
+    assert_eq!(check_with(&file, &["--color=sometimes"]).0, Some(2));
+}
+
+/// `--report` shows every remaining runtime check at its site; `--diagnostics=plain` keeps the table form.
+#[test]
+fn check_report_shows_the_sites_of_the_remaining_checks() {
+    let file = std::path::Path::new("tests/programs/static_mode.oof");
+    let (code, stdout, _) = check_with(file, &["--report", "--color=never"]);
+    assert_eq!(code, Some(0));
+    let header = "Advice: runtime bounds check B0001 remains in `at`: index into `values`\n";
+    assert!(stdout.starts_with(header), "{stdout}");
+    assert!(stdout.contains("tests/programs/static_mode.oof:17:33 ]"), "{stdout}");
+    assert!(stdout.contains("╰────── bounds check"), "{stdout}");
+    assert!(stdout.contains("Help: iterate with `for x in a`"), "{stdout}");
+    assert!(stdout.ends_with("2 entries (2 checks, 0 bookkeeping, 0 assumptions) in 2 functions\n"), "{stdout}");
+
+    let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
+    assert!(stdout.contains("  B0001  check        bounds          static_mode.oof:17:33\n"), "{stdout}");
+}

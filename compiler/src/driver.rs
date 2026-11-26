@@ -7,7 +7,7 @@
 //!   `oofc check file.oof` ([`main_build`]). [`check`] runs the passes up to hybrid borrow checking on its own (for the
 //!   language server, which reads unsaved documents through a [`SourceProvider`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::datastructures::context::Context;
 use crate::datastructures::instrumentation::{HbcMode, InstrTable, OwnershipRepr, Report, StaticMode};
@@ -21,7 +21,8 @@ use crate::passes::report;
 use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
 use crate::passes::type_checker::check_program;
 use crate::utils::configuration::Configuration;
-use crate::utils::diag::{Diag, Diags, plain};
+use crate::utils::diag::pretty::{ColorChoice, Renderer};
+use crate::utils::diag::{Diag, Diags, plain, unique};
 use crate::utils::out;
 
 // ---- legacy mini-oof pipeline ----
@@ -143,18 +144,25 @@ pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Res
 /// compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
     let checked = check(path, &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
+    let report = emit(&checked, out, options).map_err(|e| vec![e])?;
+    Ok(Compiled { report, table: checked.hbc.table })
+}
+
+/// The passes after [`check`]: builds the instrumentation report and, if `out` is given, generates the C code and
+/// compiles it into the executable `out`. Returns the report, or the error of the C compiler.
+fn emit(checked: &Checked, out: Option<&Path>, options: Options) -> Result<Report, String> {
     if std::env::var_os("OOFC_DUMP_MIR").is_some() {
-        dump_mir(&checked);
+        dump_mir(checked);
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
-    let report = report::build(&program, &typed, &hbc.table);
+    let report = report::build(program, typed, &hbc.table);
     if let Some(out) = out {
-        let c = codegen::emit_c(&program, &typed, &mir.bodies, options.ownership_repr, &hbc.headers);
+        let c = codegen::emit_c(program, typed, &mir.bodies, options.ownership_repr, &hbc.headers);
         let flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let flags: Vec<&str> = flags.split_whitespace().collect();
-        codegen::build_executable_with(&c, out, &flags).map_err(|e| vec![e])?;
+        codegen::build_executable_with(&c, out, &flags)?;
     }
-    Ok(Compiled { report, table: hbc.table })
+    Ok(report)
 }
 
 /// Prints the MIR bodies, the classified instrumentation table and the header layouts to stderr (`OOFC_DUMP_MIR`).
@@ -184,64 +192,129 @@ fn dump_mir(checked: &Checked) {
 }
 
 const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \
-                     [--static[=bounds]] [--ownership-repr=parent|label]\n       \
-                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--static[=bounds]]";
+                     [--static[=bounds]] [--ownership-repr=parent|label] [--diagnostics=pretty|plain] \
+                     [--color=auto|always|never]\n       \
+                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--static[=bounds]] \
+                     [--diagnostics=pretty|plain] [--color=auto|always|never]";
 
-/// `oofc build <file> [-o <out>] [--report[=json]] [--hbc=full] [--static[=bounds]] [--ownership-repr=label]` and
-/// `oofc check <file> ...` (`check_only`: no executable is written). Prints the report (if requested) to stdout and a
-/// one-line summary of it to stderr; returns the process exit code.
-pub fn main_build(args: &[String], check_only: bool) -> i32 {
+/// The form in which `oofc build` and `oofc check` print diagnostics and the text report (`--diagnostics=...`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum DiagStyle {
+    /// reports with source excerpts ([`crate::utils::diag::pretty`], [`report::pretty`])
+    #[default]
+    Pretty,
+    /// one line per location ([`plain`], [`report::text`])
+    Plain,
+}
+
+/// The command line of `oofc build` and `oofc check`.
+#[derive(Debug)]
+struct BuildArgs {
+    file: PathBuf,
+    /// the executable to write (`None` for `oofc check`)
+    out: Option<PathBuf>,
+    report: Option<report::Format>,
+    options: Options,
+    style: DiagStyle,
+    color: ColorChoice,
+}
+
+/// Parses the arguments of `oofc build` (`check_only`: of `oofc check`); on a usage error, returns the message.
+fn parse_build_args(args: &[String], check_only: bool) -> Result<BuildArgs, String> {
     let mut file = None;
     let mut out = None;
-    let mut format = None;
-    let mut options = Options::default();
+    let mut parsed = BuildArgs {
+        file: PathBuf::new(),
+        out: None,
+        report: None,
+        options: Options::default(),
+        style: DiagStyle::default(),
+        color: ColorChoice::default(),
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" if !check_only => out = it.next().cloned(),
-            "--report" | "--report=text" => format = Some(report::Format::Text),
-            "--report=json" => format = Some(report::Format::Json),
-            "--hbc=full" => options.hbc = HbcMode::Full,
-            "--hbc=optimized" | "--hbc=opt" => options.hbc = HbcMode::Optimized,
-            "--static" => options.static_mode = StaticMode::Checks,
-            "--static=bounds" => options.static_mode = StaticMode::ChecksAndBounds,
-            _ if a.starts_with("--ownership-repr=") => {
-                match OwnershipRepr::from_name(&a["--ownership-repr=".len()..]) {
-                    Some(r) => options.ownership_repr = r,
-                    None => {
-                        eprintln!("error: unknown ownership representation in `{a}` (expected `parent` or `label`)");
-                        return 2;
-                    }
-                }
+            "--report" | "--report=text" => parsed.report = Some(report::Format::Text),
+            "--report=json" => parsed.report = Some(report::Format::Json),
+            "--hbc=full" => parsed.options.hbc = HbcMode::Full,
+            "--hbc=optimized" | "--hbc=opt" => parsed.options.hbc = HbcMode::Optimized,
+            "--static" => parsed.options.static_mode = StaticMode::Checks,
+            "--static=bounds" => parsed.options.static_mode = StaticMode::ChecksAndBounds,
+            "--diagnostics=pretty" => parsed.style = DiagStyle::Pretty,
+            "--diagnostics=plain" => parsed.style = DiagStyle::Plain,
+            _ if let Some(name) = a.strip_prefix("--color=") => {
+                parsed.color = ColorChoice::from_name(name).ok_or_else(|| {
+                    format!("error: unknown colour choice in `{a}` (expected `auto`, `always` or `never`)")
+                })?;
             }
-            _ if file.is_none() && !a.starts_with('-') => file = Some(a.clone()),
-            _ => {
-                eprintln!("error: unexpected argument `{a}`\n{USAGE}");
-                return 2;
+            _ if let Some(name) = a.strip_prefix("--ownership-repr=") => {
+                parsed.options.ownership_repr = OwnershipRepr::from_name(name).ok_or_else(|| {
+                    format!("error: unknown ownership representation in `{a}` (expected `parent` or `label`)")
+                })?;
             }
+            _ if file.is_none() && !a.starts_with('-') => file = Some(PathBuf::from(a)),
+            _ => return Err(format!("error: unexpected argument `{a}`\n{USAGE}")),
         }
     }
-    let Some(file) = file else {
-        eprintln!("{USAGE}");
-        return 2;
+    parsed.file = file.ok_or_else(|| USAGE.to_string())?;
+    parsed.out = (!check_only).then(|| out.map(PathBuf::from).unwrap_or_else(|| parsed.file.with_extension("")));
+    Ok(parsed)
+}
+
+/// `oofc build <file> [-o <out>] [--report[=json]] ...` and `oofc check <file> ...` (`check_only`: no executable is
+/// written; see [`USAGE`]). Prints the diagnostics to stderr, the report (if requested) to stdout and a one-line
+/// summary of it to stderr; returns the process exit code.
+pub fn main_build(args: &[String], check_only: bool) -> i32 {
+    let args = match parse_build_args(args, check_only) {
+        Ok(args) => args,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return 2;
+        }
     };
-    let file = Path::new(&file);
-    let out = (!check_only).then(|| out.map(std::path::PathBuf::from).unwrap_or_else(|| file.with_extension("")));
-    match compile(file, out.as_deref(), options) {
-        Ok(compiled) => {
-            match format {
-                Some(report::Format::Text) => print!("{}", report::text::render(&compiled.report)),
-                Some(report::Format::Json) => println!("{}", report::json::render(&compiled.report)),
-                None => {}
-            }
-            eprintln!("{}", report::summary_line(&compiled.report));
+    let checked = match check(&args.file, &DiskSources, args.options) {
+        Ok(checked) => checked,
+        Err(rejected) => {
+            print_diags(&rejected.program, &rejected.diags, &args);
+            return 1;
+        }
+    };
+    print_diags(&checked.program, &checked.warnings, &args);
+    match emit(&checked, args.out.as_deref(), args.options) {
+        Ok(report) => {
+            print_report(&checked.program, &report, &args);
             0
         }
-        Err(errs) => {
-            for e in errs {
-                eprintln!("{e}");
-            }
+        Err(e) => {
+            eprintln!("{e}");
             1
         }
     }
+}
+
+/// Prints `diags` (each once) to stderr in the form chosen on the command line.
+fn print_diags(program: &Program, diags: &[Diag], args: &BuildArgs) {
+    let mut renderer = Renderer::new(program, args.color.colors(&std::io::stderr()));
+    for d in unique(diags) {
+        match args.style {
+            // a blank line between the reports
+            DiagStyle::Pretty => eprintln!("{}", renderer.render(d)),
+            DiagStyle::Plain => eprintln!("{}", plain::render(program, d)),
+        }
+    }
+}
+
+/// Prints the report in the format requested on the command line (if any) to stdout and its summary line to stderr.
+fn print_report(program: &Program, instr_report: &Report, args: &BuildArgs) {
+    match (args.report, args.style) {
+        (Some(report::Format::Text), DiagStyle::Pretty) => {
+            let mut renderer = Renderer::new(program, args.color.colors(&std::io::stdout()));
+            print!("{}", report::pretty::render(instr_report, &mut renderer));
+        }
+        (Some(report::Format::Text), DiagStyle::Plain) => print!("{}", report::text::render(instr_report)),
+        (Some(report::Format::Json), _) => println!("{}", report::json::render(instr_report)),
+        (None, _) => {}
+    }
+    eprintln!("{}", report::summary_line(instr_report));
 }
