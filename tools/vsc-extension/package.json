@@ -1,14 +1,14 @@
 {
-  "name": "vsce",
-  "displayName": "vsce",
-  "description": "VS Code language support for oof (.oof) and mini-oof (.moof) files: syntax colouring and the oofc language server.",
+  "name": "oof",
+  "displayName": "oof",
+  "description": "VS Code language support for oof (.oof) files: syntax colouring and the oofc language server.",
   "version": "0.0.1",
   "engines": {
     "vscode": "^1.115.0"
   },
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:moof"
+    "onLanguage:oof"
   ],
   "categories": [
     "Programming Languages"
@@ -21,7 +21,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/koppiju/mini-oof-new-new.git"
+    "url": "https://github.com/koppiju/oof-cc-compiler.git"
   },
   "files": [
     "CHANGELOG.md",
@@ -33,15 +33,15 @@
   ],
   "contributes": {
     "languages": [{
-      "id": "moof",
-      "aliases": ["oof", "mini-oof", "moof"],
-      "extensions": [".oof", ".moof"],
+      "id": "oof",
+      "aliases": ["oof"],
+      "extensions": [".oof"],
       "configuration": "./language-configuration.json"
     }],
     "grammars": [{
-      "language": "moof",
-      "scopeName": "moof",
-      "path": "./syntaxes/moof.tmLanguage.json"
+      "language": "oof",
+      "scopeName": "source.oof",
+      "path": "./syntaxes/oof.tmLanguage.json"
     }],
     "configuration": {
       "title": "oof",

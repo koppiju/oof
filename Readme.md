@@ -91,4 +91,4 @@ cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
 | `compiler/tests` | tests; `tests/programs` contains end-to-end programs |
 | `compiler/fuzz` | soundness fuzzer for hybrid borrow checking (`cargo run -p oof-fuzz`) |
 | `docs/book` | the language reference |
-| `tools/vsce` | VS Code syntax highlighting |
+| `tools/vsc-extension` | VS Code extension: syntax colouring, starts `oofc lsp` |

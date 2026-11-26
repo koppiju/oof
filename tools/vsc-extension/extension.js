@@ -19,7 +19,7 @@ function activate(context) {
     "oof",
     "oof language server",
     { run: server, debug: server },
-    { documentSelector: [{ scheme: "file", language: "moof" }] },
+    { documentSelector: [{ scheme: "file", language: "oof" }] },
   );
   client.start().catch((error) => {
     vscode.window.showWarningMessage(

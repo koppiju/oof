@@ -4,7 +4,7 @@
 
 The compiler contains a language server: `oofc lsp` speaks the
 [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) on standard input and output. Any
-editor with an LSP client can use it; the VS Code extension in `tools/vsce` starts it automatically.
+editor with an LSP client can use it; the VS Code extension in `tools/vsc-extension` starts it automatically.
 
 ## Diagnostics
 
@@ -34,7 +34,7 @@ report missing modules that the complete program finds.
 
 ## VS Code
 
-The extension in `tools/vsce` colours `.oof` and `.moof` files and starts the language server. The setting
+The extension in `tools/vsc-extension` colours `.oof` files and starts the language server. The setting
 `oof.server.path` (default `oofc`) names the compiler executable; leave it empty to use only the colouring.
 
 ## Planned

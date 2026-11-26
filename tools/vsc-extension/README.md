@@ -1,6 +1,6 @@
 # oof for VS Code
 
-Language support for oof (`.oof`) and mini-oof (`.moof`) files:
+Language support for oof (`.oof`) files:
 
 - syntax colouring (TextMate grammar, works without the compiler),
 - diagnostics from the oof language server `oofc lsp`: compiler errors and warnings while you type, and every
