@@ -5,6 +5,7 @@
 //! and report further errors.
 
 use crate::datastructures::span::Span;
+use crate::utils::format_spec::FormatSpec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntSuffix {
@@ -29,6 +30,7 @@ pub enum FloatSuffix {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keyword {
     As,
+    Assume,
     Break,
     Catch,
     Class,
@@ -44,6 +46,7 @@ pub enum Keyword {
     Fn,
     For,
     If,
+    Ignore,
     Impl,
     In,
     Lock,
@@ -75,6 +78,7 @@ impl Keyword {
         use Keyword::*;
         Option::Some(match s {
             "as" => As,
+            "assume" => Assume,
             "break" => Break,
             "catch" => Catch,
             "class" => Class,
@@ -90,6 +94,7 @@ impl Keyword {
             "fn" => Fn,
             "for" => For,
             "if" => If,
+            "ignore" => Ignore,
             "impl" => Impl,
             "in" => In,
             "lock" => Lock,
@@ -146,6 +151,7 @@ pub enum Punct {
     ColonEq,    // := (shorthand declaration)
     DotDot,     // ..
     FatArrow,   // =>
+    Arrow,      // -> (move call, D101)
     BangBang,   // !!
     QuestionQuestion, // ??
     QuestionBang, // ?! (unwrap an optional)
@@ -203,6 +209,7 @@ const PUNCTUATION: &[(&str, Punct)] = &[
     (":=", Punct::ColonEq),
     ("..", Punct::DotDot),
     ("=>", Punct::FatArrow),
+    ("->", Punct::Arrow),
     ("!!", Punct::BangBang),
     ("??", Punct::QuestionQuestion),
     ("?!", Punct::QuestionBang),
@@ -249,10 +256,30 @@ pub enum TokenKind {
     Char(u8),
     /// the bytes of the string literal with escapes resolved
     Str(Vec<u8>),
+    /// an f-string `f"x = {x:>8}"` (D115): text and holes, in order
+    FStr(Vec<FPart>),
     Punct(Punct),
     /// invalid input; a diagnostic has been recorded
     Error,
     Eof,
+}
+
+/// A part of an f-string.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FPart {
+    /// text, with escapes and doubled braces resolved
+    Text(Vec<u8>),
+    Hole(FHole),
+}
+
+/// A hole `{expr}` or `{expr:spec}` of an f-string.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FHole {
+    /// the tokens of the expression, ending with `Eof` (at the `}` or `:`)
+    pub tokens: Vec<Token>,
+    pub spec: FormatSpec,
+    /// the whole hole, braces included
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -267,6 +294,8 @@ pub struct Token {
 pub struct LexError {
     pub msg: String,
     pub loc: Span,
+    /// how to fix it
+    pub hint: &'static str,
 }
 
 pub struct Lexer<'a> {
@@ -296,11 +325,8 @@ impl<'a> Lexer<'a> {
         self.src.get(self.pos + offset).copied()
     }
 
-    fn error(&mut self, msg: impl Into<String>, lo: usize, hi: usize) {
-        self.errors.push(LexError {
-            msg: msg.into(),
-            loc: Span { lo, hi },
-        });
+    fn error(&mut self, msg: impl Into<String>, lo: usize, hi: usize, hint: &'static str) {
+        self.errors.push(LexError { msg: msg.into(), loc: Span { lo, hi }, hint });
     }
 
     fn push(&mut self, kind: TokenKind, lo: usize) {
@@ -314,39 +340,175 @@ impl<'a> Lexer<'a> {
 
     fn run(&mut self) {
         loop {
-            let trivia_lo = self.pos;
-            self.skip_trivia();
-            if self.src[trivia_lo..self.pos].contains(&b'\n') {
-                self.newline = true;
-            }
-            let lo = self.pos;
+            self.skip_trivia_and_lines();
             let Some(c) = self.peek(0) else {
-                self.push(TokenKind::Eof, lo);
+                self.push(TokenKind::Eof, self.pos);
                 return;
             };
+            self.token(c);
+        }
+    }
 
-            if c.is_ascii_alphabetic() || c == b'_' {
-                self.ident_or_keyword();
-            } else if c.is_ascii_digit() {
-                self.number();
-            } else if c == b'\'' {
-                self.char_literal();
-            } else if c == b'"' {
-                self.string();
-            } else if let Some((text, punct)) = PUNCTUATION
-                .iter()
-                .find(|(text, _)| self.src[self.pos..].starts_with(text.as_bytes()))
-            {
-                self.pos += text.len();
-                self.push(TokenKind::Punct(*punct), lo);
-            } else {
-                // skip one (possibly multi-byte) character
-                let len = utf8_len(c);
-                self.pos = (self.pos + len).min(self.src.len());
-                self.error("unexpected character", lo, self.pos);
-                self.push(TokenKind::Error, lo);
+    /// Skips whitespace and comments, noting whether a line break was among them.
+    fn skip_trivia_and_lines(&mut self) {
+        let trivia_lo = self.pos;
+        self.skip_trivia();
+        if self.src[trivia_lo..self.pos].contains(&b'\n') {
+            self.newline = true;
+        }
+    }
+
+    /// Lexes the token starting with the character `c` at the current position.
+    fn token(&mut self, c: u8) {
+        let lo = self.pos;
+        if c == b'f' && self.peek(1) == Some(b'"') {
+            self.fstring();
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            self.ident_or_keyword();
+        } else if c.is_ascii_digit() {
+            self.number();
+        } else if c == b'\'' {
+            self.char_literal();
+        } else if c == b'"' {
+            self.string();
+        } else if let Some((text, punct)) = PUNCTUATION
+            .iter()
+            .find(|(text, _)| self.src[self.pos..].starts_with(text.as_bytes()))
+        {
+            self.pos += text.len();
+            self.push(TokenKind::Punct(*punct), lo);
+        } else {
+            // skip one (possibly multi-byte) character
+            let len = utf8_len(c);
+            self.pos = (self.pos + len).min(self.src.len());
+            self.error(
+                "unexpected character",
+                lo,
+                self.pos,
+                "remove it; outside of strings and comments, oof uses ASCII letters, digits, `_` and operators",
+            );
+            self.push(TokenKind::Error, lo);
+        }
+    }
+
+    /// `f"..."`: text with the escapes of strings, `{{` and `}}` for braces, and holes `{expr}` / `{expr:spec}`.
+    fn fstring(&mut self) {
+        let lo = self.pos;
+        self.pos += 2;
+        let mut parts = Vec::new();
+        let mut text = Vec::new();
+        let mut valid = true;
+        loop {
+            match (self.peek(0), self.peek(1)) {
+                (None | Some(b'\n'), _) => {
+                    self.error("unterminated f-string", lo, self.pos, "close the f-string with `\"`");
+                    valid = false;
+                    break;
+                }
+                (Some(b'"'), _) => {
+                    self.pos += 1;
+                    break;
+                }
+                (Some(b'{'), Some(b'{')) | (Some(b'}'), Some(b'}')) => {
+                    text.push(self.src[self.pos]);
+                    self.pos += 2;
+                }
+                (Some(b'}'), _) => {
+                    self.error("a single `}` in an f-string must be doubled", self.pos, self.pos + 1, "write `}}`");
+                    self.pos += 1;
+                    valid = false;
+                }
+                (Some(b'{'), _) => {
+                    if !text.is_empty() {
+                        parts.push(FPart::Text(std::mem::take(&mut text)));
+                    }
+                    match self.fstring_hole() {
+                        Some(hole) => parts.push(FPart::Hole(hole)),
+                        None => valid = false,
+                    }
+                }
+                _ => match self.literal_char(b'"') {
+                    Some(Ok(bytes)) => text.extend(bytes),
+                    Some(Err(())) => valid = false,
+                    None => {}
+                },
             }
         }
+        if !text.is_empty() {
+            parts.push(FPart::Text(text));
+        }
+        self.push(if valid { TokenKind::FStr(parts) } else { TokenKind::Error }, lo);
+    }
+
+    /// A hole of an f-string at its `{`: the tokens of the expression up to a `}` or `:` outside of brackets, then
+    /// the format specification. A hole ends at the end of the line; it may contain string literals and f-strings.
+    fn fstring_hole(&mut self) -> Option<FHole> {
+        let lo = self.pos;
+        self.pos += 1;
+        let outer = std::mem::take(&mut self.tokens);
+        let outer_newline = std::mem::replace(&mut self.newline, false);
+        let mut depth = 0u32;
+        let end = loop {
+            self.skip_trivia();
+            match self.peek(0) {
+                None | Some(b'\n') => break None,
+                // a quote without a partner on the line ends the f-string: the hole was not closed
+                Some(b'"') if !self.quote_on_line(self.pos + 1) => break None,
+                Some(b'}') if depth == 0 => break Some(b'}'),
+                // `::` and `:=` belong to the expression
+                Some(b':') if depth == 0 && !matches!(self.peek(1), Some(b':' | b'=')) => break Some(b':'),
+                Some(c) => {
+                    match c {
+                        b'(' | b'[' | b'{' => depth += 1,
+                        b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                        _ => {}
+                    }
+                    self.token(c);
+                }
+            }
+        };
+        self.push(TokenKind::Eof, self.pos);
+        let mut tokens = std::mem::replace(&mut self.tokens, outer);
+        self.newline = outer_newline;
+        let Some(end) = end else {
+            let hint = "close the hole with `}`; a hole ends at the end of the line";
+            self.error("unterminated hole in an f-string", lo, self.pos, hint);
+            return None;
+        };
+        let empty = tokens.len() == 1;
+        if empty {
+            let hint = "write the value between the braces (`{x}`), or `{{` for a brace";
+            self.error("a hole in an f-string needs an expression", lo, self.pos + 1, hint);
+        }
+        tokens.last_mut().expect("the hole's Eof").loc = Span::new(self.pos, self.pos);
+        let mut spec = FormatSpec::default();
+        if end == b':' {
+            self.pos += 1;
+            let spec_lo = self.pos;
+            while self.peek(0).is_some_and(|c| c != b'}' && c != b'\n' && c != b'"') {
+                self.pos += 1;
+            }
+            let text = String::from_utf8_lossy(&self.src[spec_lo..self.pos]).into_owned();
+            match FormatSpec::parse(&text) {
+                Ok(s) => spec = s,
+                Err(msg) => {
+                    let hint = "write `[[fill]align][0][width][.precision][x|X|o|b]`, e.g. `{x:>8}`, `{x:.2}` or `{x:08x}`";
+                    let (msg, loc) = (format!("invalid format specification: {msg}"), Span::new(spec_lo, self.pos));
+                    self.errors.push(LexError { msg, loc, hint });
+                }
+            }
+            if self.peek(0) != Some(b'}') {
+                self.error("unterminated hole in an f-string", lo, self.pos, "close the hole with `}`");
+                return None;
+            }
+        }
+        self.pos += 1;
+        (!empty).then(|| FHole { tokens, spec, span: Span::new(lo, self.pos) })
+    }
+
+    /// Whether a `"` follows on the line from `at` on.
+    fn quote_on_line(&self, at: usize) -> bool {
+        self.src[at.min(self.src.len())..].iter().take_while(|c| **c != b'\n').any(|c| *c == b'"')
     }
 
     /// Skips whitespace and comments (block comments nest).
@@ -378,7 +540,7 @@ impl<'a> Lexer<'a> {
                             }
                             (Some(_), _) => self.pos += 1,
                             (None, _) => {
-                                self.error("unterminated block comment", lo, lo + 2);
+                                self.error("unterminated block comment", lo, lo + 2, "close the comment with `*/`");
                                 return;
                             }
                         }
@@ -453,7 +615,12 @@ impl<'a> Lexer<'a> {
         }
 
         if digits.is_empty() {
-            self.error("expected digits after the radix prefix", lo, self.pos);
+            self.error(
+                "expected digits after the radix prefix",
+                lo,
+                self.pos,
+                "write digits after `0x`, `0o` or `0b`, e.g. `0xff`",
+            );
             self.push(TokenKind::Error, lo);
             return;
         }
@@ -476,7 +643,12 @@ impl<'a> Lexer<'a> {
                 (None, _) => None,
                 (Some(_), Some(s)) => s,
                 (Some(s), None) => {
-                    self.error(format!("invalid suffix '{}' for a floating point literal", s), suffix_lo, self.pos);
+                    self.error(
+                        format!("invalid suffix '{}' for a floating point literal", s),
+                        suffix_lo,
+                        self.pos,
+                        "use the suffix `f32` or `f64`",
+                    );
                     self.push(TokenKind::Error, lo);
                     return;
                 }
@@ -491,7 +663,12 @@ impl<'a> Lexer<'a> {
             Some(s) => match int_suffix(s) {
                 Some(s) => Some(s),
                 None => {
-                    self.error(format!("invalid suffix '{}' for an integer literal", s), suffix_lo, self.pos);
+                    self.error(
+                        format!("invalid suffix '{}' for an integer literal", s),
+                        suffix_lo,
+                        self.pos,
+                        "use an integer type as suffix, e.g. `u8`, `i32` or `usize`",
+                    );
                     self.push(TokenKind::Error, lo);
                     return;
                 }
@@ -501,7 +678,12 @@ impl<'a> Lexer<'a> {
         match u64::from_str_radix(&digits, radix) {
             Ok(value) => self.push(TokenKind::Int { value, suffix }, lo),
             Err(_) => {
-                self.error("integer literal is too large", lo, self.pos);
+                self.error(
+                    "integer literal is too large",
+                    lo,
+                    self.pos,
+                    "integer literals are at most 2^64 - 1 (`u64::MAX`)",
+                );
                 self.push(TokenKind::Error, lo);
             }
         }
@@ -556,14 +738,24 @@ impl<'a> Lexer<'a> {
                     }
                     _ => {
                         self.pos += 1;
-                        self.error("expected two hexadecimal digits after '\\x'", lo, self.pos);
+                        self.error(
+                            "expected two hexadecimal digits after '\\x'",
+                            lo,
+                            self.pos,
+                            "write two hexadecimal digits, e.g. `'\\x41'`",
+                        );
                         return Some(Err(()));
                     }
                 }
             }
             _ => {
                 self.pos = (self.pos + 1).min(self.src.len());
-                self.error("unknown escape sequence", lo, self.pos);
+                self.error(
+                    "unknown escape sequence",
+                    lo,
+                    self.pos,
+                    "the escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\\\`, `\\'`, `\\\"` and `\\xHH`",
+                );
                 return Some(Err(()));
             }
         };
@@ -579,10 +771,20 @@ impl<'a> Lexer<'a> {
             self.ident_text();
             if self.peek(0) == Some(b'\'') {
                 self.pos += 1;
-                self.error("a character literal must denote a single byte", lo, self.pos);
+                self.error(
+                    "a character literal must denote a single byte",
+                    lo,
+                    self.pos,
+                    "use a string for several bytes (`\"..\"`), or an escape such as `'\\n'`",
+                );
             } else {
                 // `'outer`: loop labels are not part of oof (D66)
-                self.error("oof has no loop labels; `break` and `continue` apply to the innermost loop", lo, self.pos);
+                self.error(
+                    "oof has no loop labels; `break` and `continue` apply to the innermost loop",
+                    lo,
+                    self.pos,
+                    "move the inner loop into a function and leave it with `return`",
+                );
             }
             self.push(TokenKind::Error, lo);
             return;
@@ -593,7 +795,12 @@ impl<'a> Lexer<'a> {
             Some(Ok(bytes)) => Some(bytes),
             Some(Err(())) => None,
             None => {
-                self.error("empty character literal", lo, self.pos);
+                self.error(
+                    "empty character literal",
+                    lo,
+                    self.pos,
+                    "write one character between the quotes, e.g. `'a'`",
+                );
                 None
             }
         };
@@ -601,7 +808,7 @@ impl<'a> Lexer<'a> {
         if self.peek(0) == Some(b'\'') {
             self.pos += 1;
         } else {
-            self.error("unterminated character literal", lo, self.pos);
+            self.error("unterminated character literal", lo, self.pos, "close the literal with `'`");
             self.push(TokenKind::Error, lo);
             return;
         }
@@ -609,7 +816,12 @@ impl<'a> Lexer<'a> {
         match content {
             Some(bytes) if bytes.len() == 1 => self.push(TokenKind::Char(bytes[0]), lo),
             Some(_) => {
-                self.error("a character literal must denote a single byte", lo, self.pos);
+                self.error(
+                    "a character literal must denote a single byte",
+                    lo,
+                    self.pos,
+                    "use a string for several bytes (`\"..\"`), or an escape such as `'\\n'`",
+                );
                 self.push(TokenKind::Error, lo);
             }
             None => self.push(TokenKind::Error, lo),
@@ -630,7 +842,7 @@ impl<'a> Lexer<'a> {
         if self.peek(0) == Some(b'"') {
             self.pos += 1;
         } else {
-            self.error("unterminated string literal", lo, self.pos);
+            self.error("unterminated string literal", lo, self.pos, "close the string with `\"`");
             valid = false;
         }
         self.push(if valid { TokenKind::Str(bytes) } else { TokenKind::Error }, lo);
@@ -698,7 +910,7 @@ mod tests {
     #[test]
     fn longest_match_punctuation() {
         assert_eq!(
-            kinds("a!!b ?? c?! <<= ..= .. :: =>"),
+            kinds("a!!b ?? c?! <<= ..= .. :: => ->"),
             vec![
                 TokenKind::Ident("a".into()),
                 TokenKind::Punct(Punct::BangBang),
@@ -711,6 +923,7 @@ mod tests {
                 TokenKind::Punct(Punct::DotDot),
                 TokenKind::Punct(Punct::ColonColon),
                 TokenKind::Punct(Punct::FatArrow),
+                TokenKind::Punct(Punct::Arrow),
             ]
         );
     }

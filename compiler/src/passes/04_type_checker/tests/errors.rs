@@ -5,9 +5,9 @@ use crate::datastructures::ir::hir::Handler;
 use crate::datastructures::types::ty::ErrsetTy;
 
 /// Error sets used by several tests.
-const SETS: &str = "errset MathErr { DIV_ZERO, OVERFLOW }\n\
-                    errset IoErr { NOT_FOUND, DENIED }\n\
-                    errset ParseErr { NOT_FOUND, BAD }\n\
+const SETS: &str = "errset MathErr ( DIV_ZERO, OVERFLOW )\n\
+                    errset IoErr ( NOT_FOUND, DENIED )\n\
+                    errset ParseErr ( NOT_FOUND, BAD )\n\
                     errset AppErr = IoErr | ParseErr\n\
                     u32 div(u32 a, u32 b) !MathErr {\n if b == 0 { oof::DIV_ZERO }\n a / b\n}\n";
 
@@ -52,14 +52,14 @@ fn unions_contain_the_ids_of_their_operands() {
 
 #[test]
 fn errset_declaration_rules() {
-    err("errset E { A, A }\nu8 main() { 0 }", "the error id `A` is declared twice in `E`");
-    err("errset X = Y | MathErr\nerrset Y = X | MathErr\nerrset MathErr { A }\nu8 main() { 0 }", "contains itself");
-    err("errset E { A }\nerrset U = all | E\nu8 main() { 0 }", "`all` cannot be an operand of an error set union");
-    err("errset E { A }\nerrset U = empty | E\nu8 main() { 0 }", "`empty` cannot be an operand");
-    err("errset E { A }\nerrset U = E | Nope\nu8 main() { 0 }", "cannot find error set `Nope`");
-    err("copy struct S(u32 x)\nerrset E { A }\nerrset U = E | S\nu8 main() { 0 }", "`S` is not an error set");
+    err("errset E ( A, A )\nu8 main() { 0 }", "the error id `A` is declared twice in `E`");
+    err("errset X = Y | MathErr\nerrset Y = X | MathErr\nerrset MathErr ( A )\nu8 main() { 0 }", "contains itself");
+    err("errset E ( A )\nerrset U = all | E\nu8 main() { 0 }", "`all` cannot be an operand of an error set union");
+    err("errset E ( A )\nerrset U = empty | E\nu8 main() { 0 }", "`empty` cannot be an operand");
+    err("errset E ( A )\nerrset U = E | Nope\nu8 main() { 0 }", "cannot find error set `Nope`");
+    err("copy struct S(u32 x)\nerrset E ( A )\nerrset U = E | S\nu8 main() { 0 }", "`S` is not an error set");
     err(
-        "errset E { A }\nerrset F { B }\npub errset U = E | F\nu8 main() { 0 }",
+        "errset E ( A )\nerrset F ( B )\npub errset U = E | F\nu8 main() { 0 }",
         "the public error set `U` cannot contain the private error set `E`",
     );
 }
@@ -70,13 +70,13 @@ fn errset_declaration_rules() {
 
 #[test]
 fn error_ids_are_copy_values_of_their_set() {
-    let t = ok(&with_sets("u8 main() {\n e := IoErr::DENIED\n f := e\n g := e\n bool same = f == g\n 0\n}"));
+    let t = ok(&with_sets("u8 main() {\n e := IoErr::DENIED\n f := e\n g := e\n u1 same = f == g\n 0\n}"));
     assert!(matches!(t.types.kind(main_body(&t).locals[0].ty), TyKind::Errset(ErrsetTy::Union(s)) if s.len() == 1));
-    let t = ok(&with_sets("u8 main() {\n IoErr e = IoErr::DENIED\n AppErr a = e\n all x = a\n bool b = a == e\n 0\n}"));
+    let t = ok(&with_sets("u8 main() {\n IoErr e = IoErr::DENIED\n AppErr a = e\n all x = a\n u1 b = a == e\n 0\n}"));
     assert!(has_coercion(&t, Coercion::ErrsetSubset));
     // ids of unrelated sets can be compared too
-    ok(&with_sets("u8 main() {\n bool b = IoErr::DENIED == MathErr::OVERFLOW\n 0\n}"));
-    err(&with_sets("u8 main() {\n bool b = IoErr::DENIED < IoErr::NOT_FOUND\n 0\n}"), "cannot be applied");
+    ok(&with_sets("u8 main() {\n u1 b = IoErr::DENIED == MathErr::OVERFLOW\n 0\n}"));
+    err(&with_sets("u8 main() {\n u1 b = IoErr::DENIED < IoErr::NOT_FOUND\n 0\n}"), "cannot be applied");
     err(&with_sets("u8 main() {\n AppErr a = IoErr::DENIED\n IoErr b = a\n 0\n}"), "expected `IoErr`, found `AppErr`");
     err(
         &with_sets("u8 main() {\n x := IoErr::DENIED as u32\n 0\n}"),
@@ -154,7 +154,11 @@ fn handlers_apply_to_calls_of_fallible_functions_only() {
     );
     err(&with_sets("u32 g() { 1 }\nu32 f() !MathErr { g()! }\nu8 main() { 0 }"), "`!` can only be applied to a call");
     // `!!` handles errors only; the optional result of an infallible call is unwrapped with `?!` (D76)
-    err(&with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()!!\n 0 }"), "unwrap an optional with `?!`");
+    let abort = with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()!!\n 0 }");
+    err(&abort, "unwrap an optional with `?!`");
+    assert_eq!(fixed(&abort, "`!!`"), abort.replace("g()!!", "g()?!"));
+    let forward = with_sets("u32 g() { 1 }\nu32 f() !MathErr { g()! }\nu8 main() { 0 }");
+    assert_eq!(fixed(&forward, "`!`"), forward.replace("g()!", "g()"));
     let t = ok(&with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()?!\n 0 }"));
     assert!(handlers(&t).is_empty());
     // `f()!!?!`: `!!` handles the error, `?!` unwraps the optional
@@ -180,7 +184,7 @@ fn catch_is_typed_like_if_else() {
     );
     err(
         &with_sets("u8 main() { u32 x = div(1, 2) catch { true }\n 0 }"),
-        "mismatched types: expected `u32`, found `bool`",
+        "mismatched types: expected `u32`, found `u1`",
     );
     // the binding is immutable and local to the handler
     err(
@@ -299,5 +303,24 @@ fn error_set_types_display_their_sets() {
         ExprKind::Str(s) => Some(String::from_utf8(s.clone()).unwrap()),
         _ => None,
     });
-    assert_eq!(s.as_deref(), Some("src::IoErr"));
+    assert_eq!(s.as_deref(), Some("main::IoErr"));
+}
+
+/// Error-handling and declaration errors name the clause, the first declaration and the reads of a cycle (D87).
+#[test]
+fn error_handling_errors_name_the_clause() {
+    let src = "errset IoErr ( NOT_FOUND )\nerrset ParseErr ( BAD )\nu32 read() !IoErr { 1 }\n\
+               u32 parse() !ParseErr {\n read()!\n }\nu8 main() { 0 }";
+    let d = error_with(src, "`IoErr` is not a subset of `ParseErr`");
+    assert_eq!(d.labels_by_line(src), vec!["4: the function may fail with the errors of `ParseErr`, declared here"]);
+    assert!(d.hints()[0].starts_with("add the errors of `IoErr` to the clause"), "{:?}", d.hints());
+    let src = "u8 main() {\n x := 1\n x := 2\n 0 }";
+    let d = error_with(src, "`x` is already declared in this scope");
+    assert_eq!(d.labels_by_line(src), vec!["2: `x` is first declared here"]);
+    let src = "i32 A = B\ni32 B = A\nu8 main() { 0 }";
+    let d = error_with(src, "cyclic initialization");
+    assert_eq!(d.labels.len(), 2, "{:?}", d.labels);
+    let src = "u8 main() {\n a := [1, true]\n 0 }";
+    let d = error_with(src, "the elements of an array literal must have the same type");
+    assert_eq!(d.labels.len(), 2, "{:?}", d.labels);
 }

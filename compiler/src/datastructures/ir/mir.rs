@@ -38,6 +38,13 @@ pub struct Body {
     /// Link holders (locals of link type) whose links are not counted (decided by hybrid borrow checking,
     /// `passes::hbc::uncounted`): their retains are erased, and destroying or overwriting them releases nothing.
     pub uncounted_links: std::collections::BTreeSet<Local>,
+    /// Temporaries that receive a value *unpacked* as a whole (an unpacking statement, or a `match` arm binding an
+    /// enum's payload by value): every field is moved out of them, which consumes the value without running its
+    /// destructor; moves of their fields are never partial moves.
+    pub unpacked: std::collections::BTreeSet<Local>,
+    /// The bindings of payload parts matched through a link, bound in place (D121): links derived from them must not
+    /// outlive their arms (`passes::hbc::in_place`).
+    pub in_place: std::collections::BTreeSet<Local>,
 }
 
 impl Body {
@@ -170,6 +177,11 @@ impl Place {
         self.projection.iter().any(|p| matches!(p, Projection::Deref))
     }
 
+    /// Whether the place depends on the value of the local `l`: it lies in `l`, or indexes with `l`.
+    pub fn uses_local(&self, l: Local) -> bool {
+        (self.global.is_none() && self.local == l) || self.projection.contains(&Projection::Index(l))
+    }
+
     /// The local if the place is a whole local (no projection, not a global).
     pub fn whole_local(&self) -> Option<Local> {
         (self.global.is_none() && self.projection.is_empty()).then_some(self.local)
@@ -257,6 +269,10 @@ pub enum StatementKind {
     DestroyGroup { places: Vec<Place>, partial: Vec<(usize, PartialMember)>, check: Option<InstrId> },
     /// a runtime operation inserted by instrumentation lowering
     Rt(RtOp),
+    /// a static obligation (D100): the growable array at the place, whose elements are linear, is about to be
+    /// destroyed and must be empty. Hybrid borrow checking proves it (`hbc::emptiness`) or reports a compile error,
+    /// and then removes the statement; it never generates code.
+    EmptyObligation(Place),
     /// releases the reader-writer locks of shared-mutable roots acquired by an `AcquireLocks` with the same targets
     /// (at the exit of a `lock` block); not instrumentation, it is never erased
     ReleaseLocks { targets: Vec<(Place, bool)> },
@@ -305,7 +321,7 @@ pub enum Rvalue {
     /// code generator emits it without the overflow check. Only these three operators are ever unchecked; the
     /// checks of divisions (by zero, `MIN / -1`) and of shift amounts are never removed
     UncheckedBinary(BinOp, Operand, Operand),
-    /// whether the integer `Add`, `Sub` or `Mul` of the operands overflows (a `bool`; nothing panics). Used by the
+    /// whether the integer `Add`, `Sub` or `Mul` of the operands overflows (a `u1`; nothing panics). Used by the
     /// guards of versioned loops (`passes::hbc::versioning`)
     Overflows(BinOp, Operand, Operand),
     Cast(Operand, TyId),
@@ -410,7 +426,7 @@ pub struct Terminator {
 #[derive(Debug, Clone)]
 pub enum TerminatorKind {
     Goto(BlockId),
-    /// branch on a `bool` operand
+    /// branch on a `u1` operand
     If { cond: Operand, then: BlockId, else_: BlockId },
     /// branch on an integer value (match on integers, chars, enum discriminants)
     Switch { value: Operand, targets: Vec<(u128, BlockId)>, otherwise: BlockId },
@@ -495,8 +511,6 @@ pub enum RtKind {
     AccessCheck,
     /// check `O`: destination is not owned by the moved object
     OwnershipCheck,
-    /// check `I`: field is available
-    InitCheck,
     /// check `B`: index in bounds
     BoundsCheck,
     /// bookkeeping `l`: increment / decrement a link count
@@ -505,16 +519,14 @@ pub enum RtKind {
     ViewRegistration,
     /// bookkeeping `o`: update the ownership parent
     ParentUpdate,
-    /// bookkeeping `i`: update an availability bit
-    AvailabilityUpdate,
     /// check `T`: a value used by a context is isolated
     IsolationCheck,
     /// blocking `K`: acquiring the locks of shared-mutable storage, which may wait for another thread
     LockAcquire,
     /// check `D`: the thread holds no lock when it is about to wait (deadlock freedom, D45)
     DeadlockCheck,
-    /// check `E`: a growable array of linear elements is empty when it is destroyed
-    EmptinessCheck,
+    /// check `S`: the condition of an `assume` statement holds (D104)
+    Assumption,
 }
 
 impl RtKind {
@@ -524,16 +536,14 @@ impl RtKind {
             RtKind::RelocationCheck => 'R',
             RtKind::AccessCheck => 'A',
             RtKind::OwnershipCheck => 'O',
-            RtKind::InitCheck => 'I',
             RtKind::BoundsCheck => 'B',
             RtKind::LinkCount => 'l',
             RtKind::ViewRegistration => 'a',
             RtKind::ParentUpdate => 'o',
-            RtKind::AvailabilityUpdate => 'i',
             RtKind::IsolationCheck => 'T',
             RtKind::LockAcquire => 'K',
             RtKind::DeadlockCheck => 'D',
-            RtKind::EmptinessCheck => 'E',
+            RtKind::Assumption => 'S',
         }
     }
 
@@ -569,6 +579,10 @@ impl std::fmt::Display for InstrId {
 pub struct RtOp {
     pub id: InstrId,
     pub kind: RtOpKind,
+    /// `Some(place)`: the operation is the *test* of a memory predicate (`unlinked(p)`, D104): a check (`L`, `A`, `O`
+    /// or `D`) that does not fail, but stores whether it would succeed into the `u1` place. The analyses treat it
+    /// like the check (it reads the same metadata); a test proven to succeed is replaced by storing `true`.
+    pub test: Option<Place>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -593,13 +607,6 @@ pub enum RtOpKind {
     SetParent { owner: Place, parent_place: Option<Place> },
     /// `O`: installing `owner` into `destination` must not create a cycle
     CheckNotAncestor { owner: Place, destination: Place },
-    /// `i`: mark field availability
-    SetAvailable { place: Place, available: bool },
-    /// `I`: the field must be available
-    CheckAvailable { place: Place },
-    /// `I`: in a user destructor, the field `place` of the receiver (`self.f`) must be available: the destroyed
-    /// object may have been partially moved out, the destructor is told which fields are available
-    CheckReceiverAvailable { place: Place },
     /// `B`: `index < len`
     CheckBounds { index: Operand, len: Operand },
     /// `K`: acquire the reader-writer locks of the shared-mutable roots of the places (exclusively where marked),
@@ -607,8 +614,10 @@ pub enum RtOpKind {
     AcquireLocks { targets: Vec<(Place, bool)> },
     /// `D`: the thread is about to wait (`wait`) and must not hold a lock on shared-mutable storage
     CheckNoLocksHeld { wait: Wait },
-    /// `E`: the growable array at `buffer`, whose elements are linear, must be empty (it is about to be destroyed)
-    CheckEmpty { buffer: Place },
+    /// `S`: the condition of an `assume` statement, evaluated into the `u1` local `cond`, is false: the program
+    /// panics, naming the condition (its source `text`). The operation is the only statement of the block an `assume`
+    /// branches to when its condition is false, so the analyses learn the condition from the branch.
+    FailAssumption { cond: Local, text: String },
 }
 
 /// What a thread waits for (deadlock freedom, D45).

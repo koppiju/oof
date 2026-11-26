@@ -1,0 +1,62 @@
+//! The answers to the requests about a file. They are read from the front end output of the program that owns the
+//! file (`analysis`: the symbol table, the typed bodies) and from its diagnostics; no pass runs for a request.
+//!
+//! - [`navigation`]: hover, go to definition, find references and document symbols
+//! - [`completion`]: names in scope, members after `.` and path items after `::` ([`context`]: what surrounds the
+//!   position in half-written code)
+//! - [`signature_help`]: the parameters of the call at the position
+//! - [`rename`]: renaming a name in the whole program
+//! - [`code_actions`]: the mechanical fixes of the diagnostics
+//! - [`semantic_tokens`]: the classification of the names, keywords and attributes
+
+mod code_actions;
+mod completion;
+mod context;
+mod navigation;
+mod rename;
+mod semantic_tokens;
+mod signature_help;
+
+pub use semantic_tokens::legend as semantic_tokens_legend;
+
+use lsp_types::{Position, Range};
+
+use crate::datastructures::span::Span;
+use crate::datastructures::symbols::{SymbolId, SymbolTable};
+use crate::datastructures::types::def::ModuleId;
+use crate::passes::resolver::SourceProvider;
+
+use super::analysis::ProgramAnalysis;
+use super::convert::ProgramFiles;
+
+/// A file of an analysed program, as the subject of requests.
+pub struct FileView<'a> {
+    analysis: &'a ProgramAnalysis,
+    module: ModuleId,
+    files: ProgramFiles<'a>,
+    /// the module files as the analysis read them (unsaved documents included), for completing module paths
+    sources: &'a dyn SourceProvider,
+}
+
+impl<'a> FileView<'a> {
+    pub fn new(analysis: &'a ProgramAnalysis, module: ModuleId, sources: &'a dyn SourceProvider) -> Self {
+        FileView { analysis, module, files: ProgramFiles::new(&analysis.program), sources }
+    }
+
+    fn table(&self) -> &'a SymbolTable {
+        &self.analysis.symbols
+    }
+
+    fn offset(&self, position: Position) -> Option<usize> {
+        Some(self.files.index(self.module)?.offset(position))
+    }
+
+    fn range(&self, span: Span) -> Option<Range> {
+        Some(self.files.index(self.module)?.range(span))
+    }
+
+    /// The symbol named at `position`, with the span of the name.
+    fn symbol_at(&self, position: Position) -> Option<(SymbolId, Span)> {
+        self.table().at(self.module, self.offset(position)?)
+    }
+}

@@ -1,9 +1,24 @@
 //! Effect summaries of functions (analysis notes §3), computed bottom-up as whole-program fixpoints.
 //!
 //! - `retains(i)`: the function may store (a copy of, or a link derived from) its link parameter `i` somewhere that
-//!   outlives the call (a heap object, a field, a global, an aggregate, or a parameter of a callee that retains
-//!   it). Returning the link is *not* a retain; callers treat the result of a call that returns links as derived
-//!   from all link arguments.
+//!   outlives the call (storage behind a parameter or a link of unknown origin, a global, or a parameter of a
+//!   callee that retains it). Returning the link is *not* a retain; callers treat the result of a call that
+//!   returns links as derived from all arguments with links.
+//! - `leaks(i)`: the same for the links the callers stored in what parameter `i` gives access to: the links carried
+//!   by a value parameter, and the links read from the storage a parameter gives access to. The link parameter
+//!   itself is not kept by this.
+//! - `mixes(j)`: the parameters behind which the function may store a link it was given through parameter `j` (the
+//!   link, a link derived from it, or a link the callers stored in what `j` gives access to): `put(&mut Shelf s,
+//!   &Item x) { s.items.push(x) }` mixes `x` into `s`. Such a store is neither a retain nor a leak: the caller adds
+//!   the links of the argument to its carriers reached through the other argument.
+//! - `departs`: the function may move a value that owns heap storage out of the regions of its locals: into storage
+//!   behind a parameter or a link, into a global, or into a callee. For a caller this means that an object one of
+//!   its locals owned (and that the callee reached) may be owned by storage it does not know afterwards.
+//! - `stores_into(i)`: the function may store a link value into the storage parameter `i` gives access to: the
+//!   storage a link parameter points into, or storage reached from there (or from a value parameter) by reading
+//!   links. The caller's picture of the links in its carriers reached through the argument is then incomplete; it
+//!   adds "some link the analysis does not track" to them (what was stored escaped in the callee, see
+//!   `lifetime::link_flow`).
 //! - `destroys`: the root types of the heap objects (and element buffers) the function may destroy, overwrite or
 //!   relocate while it runs, including in its callees, and of the roots whose link counts the checks of those
 //!   destructions read (see `lifetime::destruction_roots`: the root containing a place destroyed by a checked
@@ -12,8 +27,8 @@
 //!   function: destroying them at its end (or earlier) is included like any destruction.
 //! - `uses_metadata(i)`: a runtime operation of the function, or of a callee it passes the link to, may read or
 //!   write the metadata (header) of the storage root that link parameter `i` points into: a held view, an access
-//!   or availability check or update, an ownership operation, or a checked destruction of a place reached through
-//!   the link. Computed by [`compute_metadata_uses`] on the operations that remain after the other checks and the
+//!   check, an ownership operation, the test of a memory predicate, or a checked destruction of a place reached
+//!   through the link. Computed by [`compute_metadata_uses`] on the operations that remain after the other checks and the
 //!   bookkeeping observed only by them have been erased (phase 2 of `hbc`); until then the map is empty, which
 //!   makes every callee unknown (conservative). A caller's local whose links are passed to such a parameter needs
 //!   its header (`lifetime`, header-free locals, condition 2).
@@ -29,22 +44,51 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::lifetime::regions::RegionSummary;
 use super::lifetime::{Escape, Event, LinkFlow, Tgt, buffer_roots, destruction_roots};
 use super::sorted_defs;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
+
+/// One way in which a function may store links it is given through a parameter behind a parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Mix {
+    /// what is stored is a link the callers stored in what the source parameter gives access to; otherwise the
+    /// link parameter itself, or a link derived from it
+    pub found: bool,
+    /// the parameter behind which it is stored
+    pub behind: usize,
+    /// it is stored into storage reached through the links found behind that parameter; otherwise into the storage
+    /// the parameter points into, or storage owned by it
+    pub reached: bool,
+}
+
+/// Where a function may store the links it is given through one parameter.
+pub(crate) type Mixed = BTreeSet<Mix>;
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Summaries {
     /// per function with a body: whether parameter `i` may be retained
     pub retains: HashMap<DefId, Vec<bool>>,
+    /// per function with a body: whether a link the callers stored in what parameter `i` gives access to may be
+    /// kept
+    pub leaks: HashMap<DefId, Vec<bool>>,
+    /// per function with a body: the parameters behind which links given through parameter `j` may be stored
+    pub mixes: HashMap<DefId, Vec<Mixed>>,
+    /// per function with a body: whether it may move owned storage out of the regions of its locals
+    pub departs: HashMap<DefId, bool>,
+    /// per function with a body: whether links may be stored into what parameter `i` gives access to
+    pub stores_into: HashMap<DefId, Vec<bool>>,
     /// per function with a body: root types it may destroy or relocate (including in callees)
     pub destroys: HashMap<DefId, TySet>,
     /// per function with a body: whether the metadata of the root parameter `i` points into may be used (empty
     /// until [`compute_metadata_uses`] has run)
     pub uses_metadata: HashMap<DefId, Vec<bool>>,
+    /// per function with a body: its effect on the regions of its parameters and result (empty until
+    /// `lifetime::regions::analyze` has run, which makes every callee unknown)
+    pub regions: HashMap<DefId, RegionSummary>,
 }
 
 impl Summaries {
@@ -53,9 +97,39 @@ impl Summaries {
         self.retains.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
     }
 
+    /// Whether `f` may keep a link that it found in what its parameter `i` gives access to; `None` for unknown
+    /// callees.
+    pub fn leaks(&self, f: DefId, i: usize) -> Option<bool> {
+        self.leaks.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
+    }
+
+    /// The parameters behind which `f` may store links it is given through parameter `j` (none for unknown callees,
+    /// which keep them).
+    pub fn mixes(&self, f: DefId, j: usize) -> Mixed {
+        self.mixes.get(&f).and_then(|v| v.get(j)).cloned().unwrap_or_default()
+    }
+
+    /// Whether `f` may move owned storage out of the regions of its locals; `None` for unknown callees.
+    pub fn departs(&self, f: DefId) -> Option<bool> {
+        self.departs.get(&f).copied()
+    }
+
+    /// Whether `f` may store links into the storage its parameter `i` gives access to; `None` for unknown callees.
+    pub fn stores_into(&self, f: DefId, i: usize) -> Option<bool> {
+        self.stores_into.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
+    }
+
     /// Whether `f` may use the metadata of the root its link parameter `i` points into; `None` for unknown callees.
     pub fn uses_metadata(&self, f: DefId, i: usize) -> Option<bool> {
         self.uses_metadata.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
+    }
+
+    /// Whether the context function `f` is *quiet* about its link parameter `i`: it keeps neither the link nor a
+    /// link it finds in the storage the link points into, and
+    /// leaves the region the link points into alone ([`RegionSummary::untouched`]).
+    pub fn quiet_context(&self, f: DefId, i: usize) -> bool {
+        let keeps_nothing = self.retains(f, i) == Some(false) && self.leaks(f, i) == Some(false);
+        keeps_nothing && self.regions.get(&f).is_some_and(|r| r.untouched(i))
     }
 
     /// Root types `f` may destroy or relocate; all types for unknown callees.
@@ -108,7 +182,7 @@ pub(crate) fn callees(rel: &TypeRel, body: &Body) -> Vec<Option<DefId>> {
     out
 }
 
-/// Root types a body itself (without its callees) may destroy or relocate.
+/// Root types a body itself (without its callees) may destroy or relocate, or inspect like a destruction.
 fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
     let mut out = TySet::default();
     for bb in &body.blocks {
@@ -118,9 +192,17 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
             if let Some((places, checked)) = destroyed_places(&st.kind) {
                 out.extend(&destruction_roots(rel, body, places, checked, &|_| false));
             }
+            // the test of `unlinked` inspects what a checked destruction of its place would
+            if let StatementKind::Rt(op) = &st.kind
+                && let RtOpKind::CheckUnlinked { place } = &op.kind
+            {
+                out.extend(&destruction_roots(rel, body, std::slice::from_ref(place), true, &|_| false));
+            }
         }
         if let TerminatorKind::Call {
-            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. }, args, ..
+            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. },
+            args,
+            ..
         } = &bb.terminator.kind
         {
             out.extend(&buffer_roots(rel, body, args.first().and_then(Operand::place)));
@@ -135,18 +217,34 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
     let defs = sorted_defs(bodies);
     let mut sums = Summaries {
         retains: no_params(bodies),
+        leaks: no_params(bodies),
+        departs: bodies.keys().map(|d| (*d, false)).collect(),
+        mixes: bodies.iter().map(|(d, b)| (*d, vec![Mixed::default(); b.arg_count])).collect(),
+        stores_into: no_params(bodies),
         destroys: defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect(),
         uses_metadata: HashMap::new(),
+        regions: HashMap::new(),
     };
     let calls: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
     loop {
         let mut changed = false;
         for d in &defs {
-            let retained = marked_params(rel, &bodies[d], &sums, &|e| match e {
-                Event::Escape(t, kind) if *kind != Escape::Returned => Some(t),
-                _ => None,
-            });
+            let body = &bodies[d];
+            let retained = marked_params(rel, body, &sums, link_param, &escaped);
             changed |= mark(sums.retains.get_mut(d).expect("summary"), retained);
+            let leaked = marked_params(rel, body, &sums, carried_by, &escaped);
+            changed |= mark(sums.leaks.get_mut(d).expect("summary"), leaked);
+            let written = marked_params(rel, body, &sums, Tgt::param, &stored_into);
+            changed |= mark(sums.stores_into.get_mut(d).expect("summary"), written);
+            if !sums.departs[d] && departs(rel, body, &sums) {
+                sums.departs.insert(*d, true);
+                changed = true;
+            }
+            let mixed = mixed_params(rel, body, &sums);
+            if mixed != sums.mixes[d] {
+                sums.mixes.insert(*d, mixed);
+                changed = true;
+            }
             let mut destroys = sums.destroys[d].clone();
             for c in &calls[d] {
                 match c {
@@ -172,7 +270,7 @@ pub(crate) fn compute_metadata_uses(rel: &TypeRel, bodies: &HashMap<DefId, Body>
     loop {
         let mut changed = false;
         for d in &defs {
-            let used = marked_params(rel, &bodies[d], sums, &|e| match e {
+            let used = marked_params(rel, &bodies[d], sums, Tgt::param, &|e| match e {
                 Event::Uses(t) => Some(t),
                 _ => None,
             });
@@ -189,24 +287,78 @@ fn no_params(bodies: &HashMap<DefId, Body>) -> HashMap<DefId, Vec<bool>> {
     bodies.iter().map(|(d, b)| (*d, vec![false; b.arg_count])).collect()
 }
 
-/// The parameters of `body` among the targets that `pick` selects from the link-flow events (with the current
-/// summaries of the callees).
+/// The parameters of `body` that `param` finds in the targets `pick` selects from the link-flow events (with the
+/// current summaries of the callees).
 fn marked_params(
     rel: &TypeRel,
     body: &Body,
     sums: &Summaries,
+    param: fn(Tgt) -> Option<u32>,
     pick: &dyn Fn(&Event) -> Option<&BTreeSet<Tgt>>,
 ) -> Vec<usize> {
-    let flow = LinkFlow { rel, body, summaries: sums };
+    let flow = LinkFlow { rel, body, summaries: sums, pin_in_place: false };
     let mut out = Vec::new();
+    flow.run(&mut |_, e| out.extend(pick(&e).into_iter().flatten().filter_map(|t| param(*t)).map(|i| i as usize)));
+    out
+}
+
+/// The targets of the links that escape by an event, other than by being returned or stored behind a parameter.
+fn escaped(e: &Event) -> Option<&BTreeSet<Tgt>> {
+    match e {
+        Event::Escape(t, kind) if !matches!(kind, Escape::Returned | Escape::IntoParam) => Some(t),
+        _ => None,
+    }
+}
+
+/// The targets of the storage that an event stores a link into.
+fn stored_into(e: &Event) -> Option<&BTreeSet<Tgt>> {
+    match e {
+        Event::StoresInto(t) => Some(t),
+        _ => None,
+    }
+}
+
+/// Whether `body` may move owned storage out of the regions of its locals (the `departs` summary, with the current
+/// summaries of the callees).
+fn departs(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
+    let mut found = false;
+    LinkFlow { rel, body, summaries: sums, pin_in_place: false }.run(&mut |_, e| found |= matches!(e, Event::Departs));
+    found
+}
+
+/// For every parameter `j` of `body`, the parameters behind which a link given through `j` may be stored (the
+/// `mixes` summary, with the current summaries of the callees).
+fn mixed_params(rel: &TypeRel, body: &Body, sums: &Summaries) -> Vec<Mixed> {
+    let flow = LinkFlow { rel, body, summaries: sums, pin_in_place: false };
+    let mut out = vec![Mixed::default(); body.arg_count];
     flow.run(&mut |_, e| {
-        let params = pick(&e).into_iter().flatten().filter_map(|x| match x {
-            Tgt::Param(i) => Some(*i as usize),
-            _ => None,
-        });
-        out.extend(params);
+        let Event::Mixes { from, into } = e else { return };
+        for t in from {
+            let Some(mixed) = t.param().and_then(|j| out.get_mut(j as usize)) else { continue };
+            let found = matches!(t, Tgt::Carried(_));
+            let behind =
+                |d: &Tgt| Some(Mix { found, behind: d.param()? as usize, reached: matches!(d, Tgt::Carried(_)) });
+            mixed.extend(into.iter().filter_map(behind));
+        }
     });
     out
+}
+
+/// The link parameter a target in its storage root stands for. (Heap storage owned by a parameter's target is the
+/// business of the region summaries.)
+fn link_param(t: Tgt) -> Option<u32> {
+    match t {
+        Tgt::Param(i) => Some(i),
+        _ => None,
+    }
+}
+
+/// The parameter whose callers stored the link.
+fn carried_by(t: Tgt) -> Option<u32> {
+    match t {
+        Tgt::Carried(i) => Some(i),
+        _ => None,
+    }
 }
 
 /// Sets the flags of the parameters `marks`; returns whether one changed.

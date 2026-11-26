@@ -1,6 +1,6 @@
 [package]
 name = "oof"
-version = "0.0.4"
+version = "0.0.7-preview"
 edition = "2024"
 
 [[bin]]
@@ -13,7 +13,8 @@ lsp-types = "0.95.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 
-# The compiler is the root package; `fuzz/` holds the soundness fuzzer for hybrid borrow checking. Plain `cargo test`
-# and `cargo build` in this directory only touch the root package.
+# The compiler is the root package; `fuzz/` holds the soundness fuzzer for hybrid borrow checking and `../tools/poof`
+# the build tool `poof`. Plain `cargo test` and `cargo build` in this directory only touch the root package
+# (`--workspace` builds and tests all of them).
 [workspace]
-members = [".", "fuzz"]
+members = [".", "fuzz", "../tools/poof"]

@@ -21,6 +21,26 @@ pub struct InstrInfo {
     pub id: InstrId,
     pub origin: Origin,
     pub description: String,
+    /// the category of the report entry: [`category`] of the kind, except for assumptions (`S`), whose category
+    /// is that of the memory predicate they assume (or `condition`)
+    pub category: &'static str,
+    pub role: SiteRole,
+    /// other locations of the item's module that explain the operation (the declaration of a destroyed variable),
+    /// with a message each
+    pub related: Vec<(Span, String)>,
+}
+
+/// What an instrumentation site is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SiteRole {
+    /// a runtime operation the compiler inserted (or the check of an `assume`)
+    #[default]
+    Operation,
+    /// the test of a memory predicate in an expression (`if unlinked(x) { .. }`): it cannot fail
+    Test,
+    /// the test of a memory predicate in the condition of an `assume`: part of the assumption's check, which the
+    /// report lists instead
+    AssumedTest,
 }
 
 /// How much of the instrumentation is removed statically.
@@ -33,9 +53,9 @@ pub enum HbcMode {
     Optimized,
 }
 
-/// Runtime representation of the ownership forest used by the ownership checks (`O`) and their bookkeeping (`o`)
-/// (book: `hbc/ownership-forest.md`, "Representations"). Both representations use the same header word and the same
-/// instrumentation sites; they trade the cost of a check against the cost of moving an owner.
+/// Runtime lowering of the ownership checks (`O`) and their bookkeeping (`o`) (book: `hbc/ownership-forest.md`,
+/// "Representations"). All lowerings use the same instrumentation sites and decide every check the same way; they
+/// differ in what is stored per object and in what a check and a move of an owner cost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OwnershipRepr {
     /// every object stores its ownership parent (`--ownership-repr=parent`, default): moving an owner costs O(1),
@@ -45,16 +65,43 @@ pub enum OwnershipRepr {
     /// every object stores its ownership root (`--ownership-repr=label`): a check compares one label, O(1); moving
     /// an owner relabels the moved subtree, O(size of the subtree), unless its root does not change
     Label,
+    /// nothing is stored (`--ownership-repr=descent`): a check descends the subtree of the moved value and looks
+    /// for the destination, O(size of the moved subtree); moving an owner costs nothing. Checks that would have to
+    /// read shared-mutable storage fall back to ownership parents (`passes::hbc::ownership::descent`).
+    Descent,
+    /// ownership parents as in `parent`, and a check runs the walk up from the destination and the descent of the
+    /// moved value in turn (`--ownership-repr=interleaved`): O(min(depth of the destination, size of the moved
+    /// subtree))
+    Interleaved,
 }
 
 impl OwnershipRepr {
-    /// The representation named on the command line (`parent` or `label`).
+    /// The lowerings with their names on the command line.
+    const NAMED: [(&'static str, OwnershipRepr); 4] = [
+        ("parent", OwnershipRepr::Parent),
+        ("label", OwnershipRepr::Label),
+        ("descent", OwnershipRepr::Descent),
+        ("interleaved", OwnershipRepr::Interleaved),
+    ];
+
+    /// The names accepted on the command line (`--ownership-repr=<name>`).
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        Self::NAMED.iter().map(|(name, _)| *name)
+    }
+
+    /// The representation named on the command line (one of [`Self::names`]).
     pub fn from_name(name: &str) -> Option<OwnershipRepr> {
-        match name {
-            "parent" => Some(OwnershipRepr::Parent),
-            "label" => Some(OwnershipRepr::Label),
-            _ => None,
-        }
+        Self::NAMED.iter().find(|(n, _)| *n == name).map(|(_, repr)| *repr)
+    }
+
+    /// Whether the header word of the ownership forest holds the root label of the object (otherwise its parent).
+    pub fn labels(self) -> bool {
+        self == OwnershipRepr::Label
+    }
+
+    /// Whether ownership checks descend the moved value, alone or in turn with the walk up from the destination.
+    pub fn descends(self) -> bool {
+        matches!(self, OwnershipRepr::Descent | OwnershipRepr::Interleaved)
     }
 }
 
@@ -66,9 +113,12 @@ pub enum StaticMode {
     /// every residual check is allowed (the default)
     #[default]
     Off,
-    /// `@static`: every residual check except bounds checks (`B`) is an error
+    /// `@strict` / `--strict` (D104): every residual check the compiler inserted, except bounds checks (`B`), is an
+    /// error; the checks of `assume` statements are allowed (every runtime check is written in the source)
+    Strict,
+    /// `@static` / `--static`: every residual check except bounds checks is an error, assumptions included
     Checks,
-    /// `@static(bounds)`: bounds checks are errors as well
+    /// `@static(bounds)` / `--static=bounds`: bounds checks are errors as well
     ChecksAndBounds,
 }
 
@@ -80,8 +130,17 @@ impl StaticMode {
         match self {
             StaticMode::Off => false,
             _ if !kind.is_check() => false,
+            StaticMode::Strict => kind != RtKind::BoundsCheck && kind != RtKind::Assumption,
             StaticMode::Checks => kind != RtKind::BoundsCheck,
             StaticMode::ChecksAndBounds => true,
+        }
+    }
+
+    /// The name of the mode in diagnostics.
+    pub fn name(self) -> &'static str {
+        match self {
+            StaticMode::Strict => "strict mode",
+            _ => "static mode",
         }
     }
 }
@@ -118,19 +177,14 @@ pub enum ReasonKind {
     Parameter,
     /// the storage may be used by several threads (contexts, shared-mutable storage)
     Threads,
-    /// links into heap objects are only tracked at run time (the static analysis tracks links into local
-    /// variables only, see `passes::hbc::lifetime`)
+    /// links may point into a heap object that lies in no tracked region (`passes::hbc::lifetime::regions`): such
+    /// links are only tracked at run time
     HeapTarget,
-    /// the field may be moved out through a link somewhere in the program
-    MovedField,
-    /// a user destructor accesses a field of its receiver that may have been moved out of the destroyed object
-    PartiallyMoved,
-    /// another runtime operation (access, ownership or initialization checks and their bookkeeping) reads the
+    /// the program assumes the condition of an `assume` statement, which the analysis does not prove
+    Assumed,
+    /// another runtime operation (access or ownership checks and their bookkeeping) reads the
     /// metadata of a local variable, so the variable keeps its header and links into it stay counted
     MetadataUse,
-    /// a growable array may still hold elements: it is not known to have been emptied (by `pop` returning `none`)
-    /// since its last `push`
-    RemainingElements,
 }
 
 impl ReasonKind {
@@ -144,10 +198,8 @@ impl ReasonKind {
             ReasonKind::Parameter => "parameter",
             ReasonKind::Threads => "threads",
             ReasonKind::HeapTarget => "heap target",
-            ReasonKind::MovedField => "moved field",
-            ReasonKind::PartiallyMoved => "partially moved",
             ReasonKind::MetadataUse => "metadata use",
-            ReasonKind::RemainingElements => "remaining elements",
+            ReasonKind::Assumed => "assumed",
         }
     }
 }
@@ -189,6 +241,16 @@ pub enum Verdict {
 pub struct Classified {
     pub info: InstrInfo,
     pub verdict: Verdict,
+    /// the `assume` that the program could write instead of the check, if its kind has a memory predicate
+    pub assumable: Option<Assumable>,
+}
+
+/// The condition of an `assume` that states what a check tests (`unlinked(node)`), and the operation before which
+/// it can be inserted as a statement of its own (`None`: the check is at the end of a scope).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assumable {
+    pub condition: String,
+    pub before: Option<Span>,
 }
 
 impl Classified {
@@ -230,19 +292,30 @@ impl InstrTable {
 #[serde(rename_all = "lowercase")]
 pub enum EntryKind {
     Check,
+    /// the check of an `assume` statement (`S`)
+    #[serde(rename = "check (assumed)")]
+    AssumedCheck,
     Bookkeeping,
-    Assumption,
+    /// an `unsafe` context (`U`): memory safety is assumed there, not checked
+    Unsafe,
     /// an operation that may wait for another thread (`K`)
     Blocking,
+    /// the test of a memory predicate (`if unlinked(x)`): it reads the metadata of a check, but cannot fail
+    Test,
+    /// a deliberate leak (`M`): `ignore p` gives up an owning raw pointer without freeing its memory (D128)
+    Leak,
 }
 
 impl EntryKind {
     pub fn name(self) -> &'static str {
         match self {
             EntryKind::Check => "check",
+            EntryKind::AssumedCheck => "check (assumed)",
             EntryKind::Bookkeeping => "bookkeeping",
-            EntryKind::Assumption => "assumption",
+            EntryKind::Unsafe => "unsafe",
             EntryKind::Blocking => "blocking",
+            EntryKind::Test => "test",
+            EntryKind::Leak => "leak",
         }
     }
 }
@@ -254,12 +327,11 @@ pub fn category(kind: RtKind) -> &'static str {
         RtKind::RelocationCheck => "relocation",
         RtKind::AccessCheck | RtKind::ViewRegistration => "access",
         RtKind::OwnershipCheck | RtKind::ParentUpdate => "ownership",
-        RtKind::InitCheck | RtKind::AvailabilityUpdate => "initialization",
         RtKind::BoundsCheck => "bounds",
         RtKind::IsolationCheck => "isolation",
         RtKind::LockAcquire => "blocking",
         RtKind::DeadlockCheck => "deadlock",
-        RtKind::EmptinessCheck => "linearity",
+        RtKind::Assumption => "condition",
     }
 }
 
@@ -278,6 +350,9 @@ pub struct ReportEntry {
     /// the module and span of the operation, for showing it in the source (not part of the JSON form)
     #[serde(skip)]
     pub site: (ModuleId, Span),
+    /// related locations in the module of the site, with messages (not part of the JSON form)
+    #[serde(skip)]
+    pub related: Vec<(Span, String)>,
 }
 
 /// The entries of one item.
@@ -293,11 +368,20 @@ pub struct ItemReport {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ReportSummary {
     pub mode: String,
+    /// checks, including the assumed ones
     pub checks: usize,
+    /// checks of `assume` statements
+    pub assumed: usize,
     pub bookkeeping: usize,
-    pub assumptions: usize,
+    /// `unsafe` contexts (`U` entries)
+    #[serde(rename = "unsafe")]
+    pub unsafe_contexts: usize,
     /// operations that may wait for another thread
     pub blocking: usize,
+    /// tests of memory predicates (outside of `assume` statements)
+    pub tests: usize,
+    /// deliberate leaks (`ignore p`, `M` entries)
+    pub leaks: usize,
     pub functions: usize,
     /// runtime operations of the full instrumentation
     pub instrumented: usize,

@@ -1,0 +1,17 @@
+total 12 (len 3 still)
+slice sum 5
+see 10
+see 11
+got 111
+drop 111
+got 112
+drop 112
+drop 1
+drop 5
+drop 9
+first above 2: 5
+drop 20
+drop 21
+drop 22
+owned 3
+owned 4

@@ -47,11 +47,11 @@ impl Gen {
             // a loop must make progress: change the index by at least one, after the read
             let k = if looping { g.rng.range(1, 2) } else { g.rng.below(3) };
             if looping {
-                g.line(format!("io::println(\"{tag} %\", {seq}[{i}])"));
+                g.line(format!("io::println(f\"{tag} {{{seq}[{i}]}}\")"));
                 g.change_index(&i, link.as_deref(), k);
             } else {
                 g.change_index(&i, link.as_deref(), k);
-                g.line(format!("io::println(\"{tag} %\", {seq}[{i}])"));
+                g.line(format!("io::println(f\"{tag} {{{seq}[{i}]}}\")"));
             }
         });
         true

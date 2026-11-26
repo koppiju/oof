@@ -1,5 +1,5 @@
-//@ compile-fail: deadlock: `add_one` waits (locks or joins) on every path
-// D45 through a call: `add_one` always locks, so calling it while a lock is held is an error.
+//@ compile-fail: deadlock: `add_one` may wait (lock or join), but it is called while a lock
+// D45 through a call: `add_one` locks, so calling it while a lock is held is an error.
 smu i64 total = 0
 
 u0 add_one() { lock total as mut t { t += 1 } }

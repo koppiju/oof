@@ -6,26 +6,26 @@ use std.io
 @affine struct Name(u8 code)
 
 impl Eq for Name {
-    bool .eq(&Name o) { this.code == o.code }
+    u1 .eq(&Name o) { this.code == o.code }
 }
 
 impl Name {
-    @implicit pub u0 drop(Self self) { io::println("drop name %", self.code) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop name {self.code}") }
 }
 
 @affine struct Node[T](
     T value,
-    ?*Node[T] next,
+    ?*mut Node[T] next,
     ?&mut Node[T] prev,
 )
 
 @affine struct List[T](
-    ?*Node[T] head,
+    ?*mut Node[T] head,
     ?&mut Node[T] tail,
     usize len,
 )
 
-impl[T] List[T] {
+impl List[T] {
     Self empty() { List(none, none, 0) }
 
     u0 mut.push_back(T value) {
@@ -69,8 +69,8 @@ impl[T] List[T] {
     }
 }
 
-impl[T: Eq] List[T] {
-    bool .contains(&T x) {
+impl List[T: Eq] {
+    u1 .contains(&T x) {
         mut ?&Node[T] cur = this.head
         while some(n) = cur {
             if n.value == *x { return true }
@@ -83,16 +83,16 @@ impl[T: Eq] List[T] {
 u8 main() {
     mut List[i32] l = List::empty()
     for i in 1..=5 { l.push_back(i * i) }
-    io::println("% % % %", l.len, l.count_backwards(), l.contains(&16), l.contains(&15))
-    if some(v) = l.pop_front() { io::println("front %", v) }
-    io::println("% %", l.len, l.count_backwards())
+    io::println(f"{l.len} {l.count_backwards()} {l.contains(&16)} {l.contains(&15)}")
+    if some(v) = l.pop_front() { io::println(f"front {v}") }
+    io::println(f"{l.len} {l.count_backwards()}")
 
     mut List[*Name] names = List::empty()
     names.push_back(new Name(1))
     names.push_back(new Name(2))
     names.push_back(new Name(3))
-    io::println("%", names.count_backwards())
-    if some(n) = names.pop_front() { io::println("popped %", n.code) }
+    io::println(f"{names.count_backwards()}")
+    if some(n) = names.pop_front() { io::println(f"popped {n.code}") }
     io::println("end")
     0
 }

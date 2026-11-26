@@ -1,0 +1,56 @@
+//@ run
+// An `@implicit` destructor takes its receiver apart by unpacking it (as a struct, or by a `match` arm binding the
+// payload of an enum): it then owns every field and disposes of each — here it redeems a linear `Ticket` that is not
+// optional. The destruction finds the destroyed value consumed: nothing is destroyed twice, and the destructor does
+// not run again (review findings: `match self` destroyed the payload twice, moving `self` away recursed).
+use std.io
+
+@affine struct Leaf(i32 id)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
+}
+
+struct Ticket(i32 n)
+
+u0 redeem(Ticket t) {
+    n := t.n
+    Ticket::drop(t)
+    io::println(f"redeemed {n}")
+}
+
+@affine struct Holder(*Leaf l, Leaf inline, Ticket t)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        l, inline, t := self
+        io::println(f"taking holder apart: {l.id} {inline.id}")
+        redeem(t)
+    }
+}
+
+@affine enum E(A(*Leaf l), B)
+
+impl E {
+    @implicit pub u0 drop(Self self) {
+        match self {
+            E::A(l) => io::println(f"drop E::A with leaf {l.id}"),
+            E::B => io::println("drop E::B"),
+        }
+    }
+}
+
+u8 main() {
+    {
+        h := Holder(new Leaf(1), Leaf(2), Ticket(3))
+    }
+    {
+        o := new Holder(new Leaf(4), Leaf(5), Ticket(6))
+    }
+    {
+        e := E::A(new Leaf(7))
+        f := E::B
+    }
+    io::println("end")
+    0
+}

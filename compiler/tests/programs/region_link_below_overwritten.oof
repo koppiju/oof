@@ -1,0 +1,17 @@
+//@ compile-fail: `inner` may still link into it and is used afterwards
+// `inner` links into the node that `h.next = none` destroys. `h` (and the temporary its link is derived from) point
+// at storage that owns the destroyed node, so they do not keep the check; `inner` points into it and does.
+// The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
+use std.io
+@affine struct Node(i32 v, ?*mut Node next)
+@affine struct List(?*mut Node head)
+u8 main() {
+    mut l := new List(some(new Node(1, some(new Node(2, none)))))
+    if some(h) = &mut l.head {
+        if some(inner) = &h.next {
+            h.next = none
+            io::println(f"{inner.v}")
+        }
+    }
+    0
+}

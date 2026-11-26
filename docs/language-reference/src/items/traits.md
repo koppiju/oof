@@ -7,8 +7,7 @@ impl).
 ## `impl` blocks
 
 ```text
-impl_decl   = "impl" [ generic_params ] type "{" { impl_member } "}"
-            | "impl" [ generic_params ] path "for" type "{" { impl_member } "}" ;
+impl_decl   = "impl" [ path "for" ] type "{" { impl_member } "}" ;   // parameters: see Generic impls
 impl_member = { attribute } [ "pub" ] [ "override" ] [ "unsafe" ] type fn_name [ generic_params ]
               "(" [ params ] ")" [ error_clause ] block ;
 fn_name     = identifier                       // associated function
@@ -128,7 +127,7 @@ A member without a body (ended by `;` or a line break) is a *required* function.
 pub trait Shape {
     f64 .area()                                    // required
     f64 .perimeter()                               // required
-    bool .larger_than(&Self other) {               // provided
+    u1 .larger_than(&Self other) {               // provided
         this.area() > other.area()
     }
     Self unit()                                    // required associated function
@@ -160,10 +159,11 @@ pub trait Shape {
 4. The impl must not define functions that are not members of `Tr`. Helpers go into an inherent impl.
 5. `pub` is not allowed on members of a trait impl.
 6. For each pair of trait and type, there is at most one impl in the whole program.
-7. A trait impl may be generic: `impl[T: Eq] Eq for Box[T] { .. }` implements the trait for every instance of `Box`
-   whose type argument implements `Eq`. Every type parameter of the impl must occur in the implementing type. Two
-   impls of a trait conflict if their types could denote a common type, where a type parameter matches any type
-   (so `impl[T] Tr for Box[T]` and `impl Tr for Box[i32]` conflict).
+7. A trait impl may be generic: `impl Eq for Box[T: Eq] { .. }` implements the trait for every instance of `Box`
+   whose type argument implements `Eq` (the parameters are introduced in the header, see
+   [Generic impls](../types/generics.md#generic-impls)). Two impls of a trait conflict if their types could denote a
+   common type, where a type parameter matches any type (so `impl Tr for Box[T]` and `impl Tr for Box[i32]`
+   conflict).
 
 ```oof
 copy struct Square(f64 side)
@@ -187,7 +187,7 @@ impl Shape for Square {
     f64 .area() { this.side * this.side }
     f64 .perimeter() { 4.0 * this.side }
     Self unit() { Square(1.0) }
-    override bool .larger_than(&Self other) { this.side > other.side }   // ok
+    override u1 .larger_than(&Self other) { this.side > other.side }   // ok
 }
 ```
 
@@ -303,12 +303,16 @@ writing the impls by hand:
 2. `@impl(Clone)` on a struct without `copy` synthesizes a field-wise `clone`: `Self(f1.clone(), ..., fn.clone())`. Every field type
    must implement `Clone` (copy types do); otherwise each offending field is reported. A field whose type depends
    on a type parameter is checked per instance: `clone` exists for the instances whose fields are clone types.
-   The struct cannot also have an explicit `impl Clone`.
+   The struct cannot also have an explicit `impl Clone`. *Since 0.0.7* no field may hold a link or a slice, also not
+   inside an optional, an array or an inline struct or enum (a copied link would point into the original value; see
+   [`@impl` on structs](structs.md#impl)).
 3. On a copy struct, `@impl(Clone)` and `@impl(Copy)` are redundant (it is `Copy` and therefore `Clone`); the
    compiler warns. `@impl(Copy)` on a struct without `copy` is a compile error.
-4. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
-   `Clone` is the only trait it can implement; other traits (`Eq`, `Ord`, ...) in `@impl` are compile errors and
-   are implemented with an `impl` block.
+4. `@impl(Fmt)` (*since 0.0.7*) synthesizes a `fmt` that writes `Name(field: value, ..)`, each field by its own
+   formatting; every field type must implement [`Fmt`](../expr/format.md). It is allowed on copy structs too.
+5. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
+   it can implement `Clone` and `Fmt`; other traits (`Eq`, `Ord`, ...) in `@impl` are compile errors and are
+   implemented with an `impl` block.
 
 ## Comparison traits
 
@@ -318,16 +322,16 @@ The traits `Eq` and `Ord` of the module `std.cmp`, which are part of the prelude
 
 ```oof
 pub trait Eq {
-    bool .eq(&Self other)
-    bool .ne(&Self other) { !this.eq(other) }
+    u1 .eq(&Self other)
+    u1 .ne(&Self other) { !this.eq(other) }
 }
 
 pub trait Ord {
     Ordering .cmp(&Self other)
-    bool .lt(&Self other) { this.cmp(other) == Ordering::Less }
-    bool .le(&Self other) { this.cmp(other) != Ordering::Greater }
-    bool .gt(&Self other) { this.cmp(other) == Ordering::Greater }
-    bool .ge(&Self other) { this.cmp(other) != Ordering::Less }
+    u1 .lt(&Self other) { this.cmp(other) == Ordering::Less }
+    u1 .le(&Self other) { this.cmp(other) != Ordering::Greater }
+    u1 .gt(&Self other) { this.cmp(other) == Ordering::Greater }
+    u1 .ge(&Self other) { this.cmp(other) != Ordering::Less }
 }
 ```
 

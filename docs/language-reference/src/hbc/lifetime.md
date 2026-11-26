@@ -7,13 +7,14 @@
 Destroying a storage root means: a local variable going out of scope, a heap allocation being destroyed because its
 owner is destroyed or overwritten, or the buffer of a growable array being freed or replaced.
 
-A program that definitely violates the rule is rejected:
+A program that definitely violates the rule is rejected, and so is a program that uses a link after its target may
+have been destroyed (see [How long a link lives](#how-long-a-link-lives)):
 
 ```oof
 mut ?*Point p = some(new Point(1, 2))
 &Point r = &*p?!
 p = none                // error: the point is destroyed while 'r' still links to it
-io::println("%", r.x)
+io::println(f"{r.x}")
 ```
 
 Where the compiler cannot decide whether links into a storage root may still exist when it is destroyed, it inserts a
@@ -23,6 +24,52 @@ Where the compiler cannot decide whether links into a storage root may still exi
 panic: lifetime check L0007 failed at list.oof:58:5
        destroying a 'Node' that is still linked to by 1 link
 ```
+
+## How long a link lives
+
+*Since 0.0.6.* A link held in a local variable ends after its **last use** on every path, not at the end of the
+variable's scope — as in Rust. Assigning a new link to the variable ends the old one at the latest there. Until 0.0.5
+a link lived until the end of its scope, used or not.
+
+```oof
+mut shapes := new [Shape]
+shapes.push(Shape(1))
+first := &shapes[0]
+io::println(f"{first.id}")              // the last use of `first`: its link ends here
+shapes.push(Shape(2))                   // valid: no link into the elements exists
+```
+
+The same holds for local values whose destruction does nothing but end their links: structs, enums, optionals and
+arrays of links without owners, growable arrays and destructors (`copy struct Cursor([]Token rest, i32 moves)`). A
+link keeps the extent it had before 0.0.6 where its end is part of what the program means:
+
+- links stored in fields of heap objects, in growable arrays and in globals live until they are overwritten or
+  their holder is destroyed; so do links in a local value that has a destructor (the destructor may use them) or
+  owns heap storage;
+- the binding of a `lock` block and an in-place binding of a `match` arm (and the views they hold) last until the
+  end of their block or arm;
+- a link a context uses lives until the context is joined;
+- a link variable that another link points into (`&r`) lives until the end of its scope.
+
+Ending links early only removes failures: a lifetime check fails only while a link into the checked storage exists,
+and a link that has ended can no longer be followed. The other side of the rule is a **static obligation**: a link
+that is used after its target may have been destroyed or moved would dangle at that use, so such a program is
+rejected — where the link is held by a local variable, exactly the programs Rust rejects:
+
+```oof
+mut p := new Point(1, 2)
+q := new Point(0, 0)
+mut &Point r = &*q
+if p.x > 0 { r = &*p }
+p = new Point(3, 4)                     // error: overwriting `p` destroys its old value, but `r` may still link
+io::println(f"{r.x}")                   //        into it and is used afterwards
+```
+
+The error names the destruction (or move), where the link was created and where it is used afterwards. If the
+program knows better than the analysis — the paths that use `r` never link into `p` —, `assume unlinked(p)` before
+the destruction states it, and the lifetime check runs at run time as the check of the assumption (see
+[Assumptions](assume.md)). Links stored in heap objects are not followed by this rule: their checks stay runtime
+checks.
 
 ## Link counts
 
@@ -34,7 +81,7 @@ carries a counter of the links that point into it and that are not covered by a 
 | create a link (`&x`, `&mut x`, implicit conversion) | `+1` |
 | copy a link | `+1` |
 | move a link | none (the contribution is transferred) |
-| overwrite a link, or a link goes out of scope / is destroyed | `-1` on its old target |
+| overwrite a link, or a link ends (after its last use, or with its holder) | `-1` on its old target |
 | destroy the storage root | check: count must be `0` |
 
 The counter never keeps an object alive. It is only inspected when the object is about to be destroyed, and a
@@ -48,12 +95,14 @@ The compiler omits the counting for a link if it proves that the link's target i
 exists. This is the case, for example, when
 
 - the link is a local variable pointing into a local variable of the same or an enclosing scope that is neither
-  moved, overwritten nor destroyed while the link is in scope;
+  moved, overwritten nor destroyed while the link lives;
 - the link is a local variable or parameter, and neither the function nor any function it calls (including the
   destructors run when values are destroyed) destroys, overwrites or relocates an object of the link's target type
   while the link exists — for example the cursor of a traversal that only reads a list;
 - the link points into a global variable;
 - the link points into an object that is only destroyed at the end of a scope enclosing the whole lifetime of the link.
+- the destroyed value is an optional that is known to be `none` (after a failed `some(..)` test, `p == none` or
+  `p = none`; *since 0.0.6*, see [Facts from predicates](assume.md#facts-from-predicates)).
 
 If no link into a storage root needs counting, the storage root carries no counter at all.
 Likewise, destroying (or relocating) an object needs no check if no counted link can point into it: when every link
@@ -66,7 +115,7 @@ target alive if the callee destroys it through another link. In
 ```oof
 u0 f(&mut Node x, &Node y) {
     x.next = none           // may destroy the target of `y`
-    io::println("%", y.value)
+    io::println(f"{y.value}")
 }
 ...
 f(&mut *a, &*a.next?!)
@@ -75,8 +124,120 @@ f(&mut *a, &*a.next?!)
 `f` destroys `Node`s while `y` exists, so `y` is counted on entry to `f` and the overwrite of `x.next` checks the
 count — and fails, as it must.
 
-Links stored in heap objects — such as `prev` links of a doubly linked list or edges of a graph — usually cannot be
-bounded statically and are counted. Each counted link is listed as *bookkeeping* in the
+### Links into owned storage
+
+*Since 0.0.6.* Heap storage that a local variable owns — the object behind an owner, the elements of a growable array, and
+everything those own in turn — is tracked like the variable itself: the variable and all it owns form its *region*.
+A destruction, an overwrite, a `push` or a `pop` inside a region needs no check if no link into the region's heap
+storage can exist at that point:
+
+```oof
+mut shapes := new [Shape]
+shapes.push(Shape(1))
+{
+    first := &shapes[0]                 // a link into storage owned by `shapes`
+    io::println(f"{first.id}")          // the link ends here, at its last use
+}
+shapes.push(Shape(2))                   // no check: no link into the elements exists
+```
+
+The compiler follows the links of a function through its link variables, through the local values that hold links
+([below](#links-in-local-values)), and the links of its callees through their summaries. Owners move while their
+objects stay, so regions between which an owning value moved are treated as one from the move on
+(`b.items.push(a)` joins the region of `a` to that of `b`: a link created into `a` earlier now points into storage
+owned by `b`). If no link into the region of `a` exists when the value moves, there is nothing to join: after
+`rest := list.next`, `rest` and `list` are two lists that a function can be given as two separate arguments.
+
+A region stays tracked as long as the compiler knows where every link into it is. It becomes *open*, and its checks
+stay (with the reason of the report), from the point on where
+
+- a link into it is stored in a global variable or in storage the function reaches only through a link whose
+  origin it does not know, kept by a called function, given to a context that keeps links or creates links into
+  what the storage owns, or returned;
+- an owning value that comes from storage the compiler does not track (a global variable, a place behind a stored
+  link, the value of a context) is stored into it;
+- a function whose effects are not known (a function pointer, an `extern` function) is given access to it.
+
+What a parameter gives access to was built by the callers. The region of an owner parameter, and the region a link
+parameter points into, are tracked only if every call passes a tracked region into which no link variable of the
+caller points during the call (other than the passed link itself and the links it was derived from) and that no
+other argument of the call reaches. Functions that are called through function pointers, run as contexts or are
+destructors never have tracked parameter regions.
+
+A link variable that may still point into a tracked region at a lifetime check is used afterwards (it would have
+ended otherwise), so the program is rejected (see [How long a link lives](#how-long-a-link-lives)). Other checks
+that such a variable makes stay — a relocation check of `push`, which fails only if the array has to grow, or an
+isolation check — and name it:
+
+```text
+R0002  check  relocation  `push` onto `items` may relocate its buffer
+       reason:  path join — `first` may still link into the checked storage here
+```
+
+### Links in local values
+
+*Since 0.0.6.* A link need not be in a link variable to be followed. A local variable whose value holds links — a struct, enum or
+array with link fields, an owner of such an object, a growable array of links — is followed as a whole: the
+compiler knows which storage the links *somewhere in the variable's region* may point into, and forgets them when
+the variable is destroyed, moved away or ends.
+
+```oof
+copy struct Cursor([]Token rest, i32 moves)
+
+mut tokens := new [Token]
+...
+{
+    mut c := Cursor(tokens[..], 0)      // a struct holding a slice of `tokens`
+    mut seen := new [&Token]            // an array of links into `tokens`
+    for t in &tokens { seen.push(t) }
+    ...                                 // `c` ends after its last use, as a link variable does
+}                                       // `seen` owns its array: it ends here, and its links with it
+tokens.push(Token(0, 0))                // no check
+```
+
+- Storing a link into a field, an element or an object of the variable adds to what the variable may link to; only
+  an assignment of the whole variable replaces it. Clearing a single field (`c.best = none`) is not followed: the
+  variable still counts as holding the link.
+- A value that holds links takes them along when it moves or is copied into another local variable. When it is
+  stored where the function cannot follow it (a global variable, storage behind a link of unknown origin), its links
+  escape, as above.
+- A function that stores a link it is given behind another parameter — `u0 put(&mut Shelf s, &Item x)
+  { s.items.push(x) }` — does not keep the link: its summary says that links given as `x` end up in what `s` gives
+  access to, and the caller follows them in the variable it passed. A function that returns a value with links
+  returns links derived from its arguments. Passing a variable that holds links to a function gives the function
+  those links too: a function that stores one of them elsewhere makes them escape.
+- A variable that other code can write to — a link to it was kept by a called function or by a context — may hold
+  any link afterwards, whatever the function itself assigns to it; links stored into it escape. The same holds for
+  a link variable whose address was given away.
+- The user destructor of a value is a function that is given the value, with its links.
+
+Links that point back into the variable's own region are followed the same way:
+
+```oof
+@affine struct Node[T](?*mut Node[T] next, ?&mut Node[T] prev, T value)
+
+mut head := Node(none, none, 0)
+head.next = new Node(none, &mut head, 1)    // a link into `head`, stored in storage that `head` owns
+```
+
+The link lies in the region of `head`, which is destroyed as a whole at the end of its scope: the program needs no
+runtime check and no bookkeeping.
+
+A check that stays because of such a variable names it. If the variable keeps its links in heap storage (an owner,
+a growable array), the reason is a *stored link*, like the links of heap objects in general; a struct, enum or
+array of links in a local variable counts as a link variable (*path join* or *loop*):
+
+```text
+L0002  check  lifetime  overwriting `a` destroys its old value
+       reason:  stored link — 'Shelf.items' links stored in `s` may point into the checked storage here
+```
+
+The isolation check of a context start (see [Concurrency](../concurrency.md)) is discharged the same way: a value
+that lies in a tracked region into which no link points is isolated.
+
+Links stored in heap objects that the function reaches through links — such as the `prev` links of a doubly
+linked list that a function is given a link to, or the edges of a graph — usually cannot be bounded statically and
+are counted. Each counted link is listed as *bookkeeping* in the
 [instrumentation report](report.md); each destruction that must check a count is listed as a *check*.
 
 ## Links to links

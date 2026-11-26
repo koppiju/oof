@@ -15,10 +15,10 @@ u8 main() {
         h.r = some(&s.a)
         if i % 2 == 0 {
             x := s.b
-            io::println("moved %", x.v)
+            io::println(f"moved {x.v}")
         }
         if i < 2 { h.r = none }
-        io::println("end of iteration %", i)
+        io::println(f"end of iteration {i}")
         i += 1
     }
     0

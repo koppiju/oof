@@ -17,8 +17,9 @@
 //!   - **proven** if no lock can be held at it and its function is not called under a lock;
 //!   - **residual** otherwise.
 //!
-//!   A call made while a lock is definitely held to a function that waits on every path to its return (it *must
-//!   wait*) is a compile error as well.
+//!   A call made while a lock is definitely held to a function that *may wait* (Q43: it waits on some path, or
+//!   calls a function that may wait; [`waits`]) is a compile error as well, naming the chain of calls to the wait.
+//!   A wait right after `assume unlocked` (its deadlock check proven by a fact) does not count.
 //! - **Definite conflicts with context views**: an access check on a local while a context started in the same
 //!   body definitely holds a conflicting view on it (between the start and any join; a must analysis) is refuted.
 //!
@@ -27,11 +28,14 @@
 //! The errors name the `lock` blocks held at a wait and the context start an access conflicts with (`sites.rs`).
 
 mod sites;
+mod waits;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use self::sites::{Location, context_start_sites, held_lock_sites};
-use super::dataflow::{forward, same_on_all_edges};
+use super::dataflow::{forward, in_cycle, same_on_all_edges};
+use super::lifetime::regions::{Regions, Tracking};
+use super::lifetime::{INTO_CHECKED_STORAGE, Linking, held_links};
 use super::summaries::{callees, destroyed_places};
 use super::types::{TySet, TypeRel};
 use super::uncounted::address_taken;
@@ -57,8 +61,8 @@ struct Held {
 
 /// What happens at a point of a body while locks may be held.
 enum LockEvent {
-    /// a deadlock check
-    Check { id: InstrId, wait: Wait },
+    /// a deadlock check (`test`: the test of `unlocked`, which is never an error)
+    Check { id: InstrId, wait: Wait, test: bool },
     /// a call (or a destructor run by a destruction; `None`: an unknown callee)
     Call { callee: Option<DefId>, origin_span: Span },
 }
@@ -70,13 +74,16 @@ pub(crate) fn classify(
     bodies: &HashMap<DefId, Body>,
     instrs: &[InstrInfo],
     infeasible: &HashSet<InstrId>,
+    by_facts: &HashSet<InstrId>,
+    regions: &Regions,
 ) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
     let mut verdicts = HashMap::new();
     let mut diags = Vec::new();
     let linkable = lifetime::linkable_roots(rel, bodies.values());
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
-        for bb in &body.blocks {
+        let cyclic = in_cycle(body);
+        for (b, bb) in body.blocks.iter().enumerate() {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), args, .. } = &bb.terminator.kind {
                 for (a, op) in s.args.iter().zip(args) {
                     if let Some(id) = a.view {
@@ -84,7 +91,12 @@ pub(crate) fn classify(
                         verdicts.insert(id, Verdict::Residual(vec![Reason::new(ReasonKind::Threads, detail)]));
                     }
                     if let Some(id) = a.isolation {
-                        verdicts.insert(id, isolation(rel, body, a.mode, op, &linkable));
+                        let tracking = regions.tracking(id, 0);
+                        let held = |holders: &[Local]| {
+                            let linking = Linking { check: id, holders, in_loop: cyclic[b] };
+                            held_links(rel, body, &linking, INTO_CHECKED_STORAGE)
+                        };
+                        verdicts.insert(id, isolation(rel, body, a.mode, op, &linkable, tracking, &held));
                     }
                 }
             }
@@ -98,15 +110,24 @@ pub(crate) fn classify(
             }
         }
     }
-    deadlocks(rel, program, bodies, infeasible, &mut verdicts, &mut diags);
+    deadlocks(rel, program, bodies, (infeasible, by_facts), &mut verdicts, &mut diags);
     for d in sorted_defs(bodies) {
         view_conflicts(program, &bodies[&d], instrs, infeasible, &mut verdicts, &mut diags);
     }
     (verdicts, diags)
 }
 
-/// The verdict of the isolation check of a context argument.
-fn isolation(rel: &TypeRel, body: &Body, mode: CaptureMode, op: &Operand, linkable: &TySet) -> Verdict {
+/// The verdict of the isolation check of a context argument. `tracking`: what the region analysis knows about the
+/// value (`held` turns the holders that may link into it into a reason).
+fn isolation(
+    rel: &TypeRel,
+    body: &Body,
+    mode: CaptureMode,
+    op: &Operand,
+    linkable: &TySet,
+    tracking: &Tracking,
+    held: &dyn Fn(&[Local]) -> Vec<Reason>,
+) -> Verdict {
     let Some(ty) = op.place().and_then(|p| rel.place_ty(&body.locals, p)) else {
         return Verdict::Residual(vec![]);
     };
@@ -124,8 +145,14 @@ fn isolation(rel: &TypeRel, body: &Body, mode: CaptureMode, op: &Operand, linkab
     let mut heap = rel.heap_roots_of_value(ty);
     heap.set.retain(|t| !matches!(rel.kind(*t), TyKind::Smu(_)));
     if heap.intersects(linkable) {
-        let what = format!("objects owned by a '{}' may be linked from elsewhere", rel.name(ty));
-        reasons.push(Reason::new(ReasonKind::HeapTarget, what));
+        match tracking {
+            // every link into the objects the value owns is held by one of these holders
+            Tracking::Tracked(holders) => reasons.extend(held(holders)),
+            Tracking::Untracked => {
+                let what = format!("objects owned by a '{}' may be linked from elsewhere", rel.name(ty));
+                reasons.push(Reason::new(ReasonKind::HeapTarget, what));
+            }
+        }
     }
     if reasons.is_empty() { Verdict::Proven } else { Verdict::Residual(reasons) }
 }
@@ -173,7 +200,7 @@ fn lock_events(rel: &TypeRel, body: &Body) -> Vec<(Held, Location, LockEvent)> {
             if let StatementKind::Rt(op) = &st.kind
                 && let RtOpKind::CheckNoLocksHeld { wait } = op.kind
             {
-                out.push((s, (b, k), LockEvent::Check { id: op.id, wait }));
+                out.push((s, (b, k), LockEvent::Check { id: op.id, wait, test: op.test.is_some() }));
             }
             if let Some((places, _)) = destroyed_places(&st.kind) {
                 for p in places {
@@ -242,70 +269,20 @@ fn called_under_lock(
     out
 }
 
-/// Whether a block waits: it acquires a lock, or ends with a join, a cancellation or a call of a function that
-/// must wait (`must`).
-fn block_waits(body: &Body, b: usize, must: &HashSet<DefId>) -> bool {
-    let bb = &body.blocks[b];
-    let locks = bb.statements.iter().any(|st| {
-        matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }))
-    });
-    locks
-        || match &bb.terminator.kind {
-            TerminatorKind::Call { callee: Callee::Fn(f), .. } => must.contains(f),
-            TerminatorKind::Call { callee: Callee::Intrinsic { kind, .. }, .. } => {
-                matches!(kind, Intrinsic::Join | Intrinsic::Cancel)
-            }
-            _ => false,
-        }
-}
-
-/// Whether `body` waits on every path from its entry to a return (and returns at all), given the functions known
-/// to wait.
-fn always_waits(body: &Body, must: &HashSet<DefId>) -> bool {
-    let join = |acc: &mut bool, new: &bool| {
-        let next = *acc && *new;
-        let changed = next != *acc;
-        *acc = next;
-        changed
-    };
-    let transfer = |b: usize, s: &bool| same_on_all_edges(body, b, Some(*s || block_waits(body, b, must)));
-    let ins = forward(body, false, &join, &transfer);
-    let returns: Vec<(usize, bool)> = ins
-        .iter()
-        .enumerate()
-        .filter(|(b, _)| matches!(body.blocks[*b].terminator.kind, TerminatorKind::Return))
-        .filter_map(|(b, s)| s.map(|s| (b, s)))
-        .collect();
-    !returns.is_empty() && returns.iter().all(|(b, s)| *s || block_waits(body, *b, must))
-}
-
-/// The functions that wait (lock shared-mutable storage, join or cancel a promise) on every path to their return
-/// (least fixpoint over the call graph).
-fn must_wait(bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
-    let mut out: HashSet<DefId> = HashSet::new();
-    loop {
-        let found: Vec<DefId> =
-            sorted_defs(bodies).into_iter().filter(|d| !out.contains(d) && always_waits(&bodies[d], &out)).collect();
-        if found.is_empty() {
-            return out;
-        }
-        out.extend(found);
-    }
-}
-
-/// Verdicts of the deadlock checks, and the errors for definite waits while a lock is held.
+/// Verdicts of the deadlock checks, and the errors for definite waits while a lock is held (`infeasible`: the sites
+/// that no execution reaches, `by_facts`: the checks proven by facts).
 fn deadlocks(
     rel: &TypeRel,
     program: &Program,
     bodies: &HashMap<DefId, Body>,
-    infeasible: &HashSet<InstrId>,
+    (infeasible, by_facts): (&HashSet<InstrId>, &HashSet<InstrId>),
     verdicts: &mut HashMap<InstrId, Verdict>,
     diags: &mut Vec<Diag>,
 ) {
     let events: HashMap<DefId, Vec<(Held, Location, LockEvent)>> =
         sorted_defs(bodies).into_iter().map(|d| (d, lock_events(rel, &bodies[&d]))).collect();
     let under_lock = called_under_lock(rel, bodies, &events);
-    let waits = must_wait(bodies);
+    let may_wait = waits::may_wait(rel, bodies, by_facts);
     for d in sorted_defs(bodies) {
         let (module, body) = (def_module(program, d), &bodies[&d]);
         let deadlock = |span: Span, msg: String, at: Location| {
@@ -320,7 +297,21 @@ fn deadlocks(
         };
         for (s, at, e) in &events[&d] {
             match e {
-                LockEvent::Check { id, wait } => {
+                LockEvent::Check { id, test: true, .. } => {
+                    let v = match s.max > 0 {
+                        true => Verdict::Residual(vec![Reason::new(
+                            ReasonKind::PathJoin,
+                            "a lock on shared-mutable storage may be held here",
+                        )]),
+                        false if under_lock.contains(&d) => Verdict::Residual(vec![Reason::new(
+                            ReasonKind::Parameter,
+                            format!("`{}` may be called while a lock is held", item_path(program, d)),
+                        )]),
+                        false => Verdict::Proven,
+                    };
+                    verdicts.insert(*id, v);
+                }
+                LockEvent::Check { id, wait, test: false } => {
                     let what = match wait {
                         Wait::Lock => "acquiring a lock",
                         Wait::Join => "waiting for a context",
@@ -346,19 +337,17 @@ fn deadlocks(
                     };
                     verdicts.insert(*id, v);
                 }
-                LockEvent::Call { callee: Some(g), origin_span } if s.min > 0 && waits.contains(g) => {
+                LockEvent::Call { callee: Some(g), origin_span } if s.min > 0 && may_wait.contains_key(g) => {
                     let name = item_path(program, *g);
                     let msg = format!(
-                        "deadlock: `{name}` waits (locks or joins) on every path, but it is called while a lock on \
-                         shared-mutable storage is held"
+                        "deadlock: `{name}` may wait (lock or join), but it is called while a lock on shared-mutable \
+                         storage is held"
                     );
-                    let callee = program.def(*g);
-                    let d = deadlock(*origin_span, msg, *at).label(
-                        callee.module,
-                        callee.span,
-                        format!("`{name}` is declared here; it waits on every path"),
-                    );
-                    diags.push(d);
+                    let d = waits::explain(program, &may_wait, *g, deadlock(*origin_span, msg, *at));
+                    diags.push(d.hint(
+                        "move the call after the `lock` block; or, if the wait can never happen while a lock is held, \
+                         state it before the wait with `assume unlocked` (checked at run time)",
+                    ));
                 }
                 LockEvent::Call { .. } => {}
             }
@@ -432,7 +421,8 @@ fn view_conflicts(
         for st in &body.blocks[b].statements {
             let StatementKind::Rt(op) = &st.kind else { continue };
             let RtOpKind::CheckAccess { place, write } = &op.kind else { continue };
-            if place.global.is_some() || place.has_deref() || infeasible.contains(&op.id) {
+            // a test (`unviewed`) is false there, not an error
+            if place.global.is_some() || place.has_deref() || infeasible.contains(&op.id) || op.test.is_some() {
                 continue;
             }
             let Some(exclusive) = s.get(&place.local) else { continue };

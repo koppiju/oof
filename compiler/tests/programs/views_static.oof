@@ -1,0 +1,30 @@
+//@ run
+//@ report: 0 checks
+// Views are attributed to storage roots, not to types: the `lock` block in `scale` holds a view on the `Cell` that
+// `c` links to, but the loop counter, the locals of `main` and the cells no view is held on need no access check
+// (book: hbc/links-views.md, "Which accesses are checked").
+use std.io
+
+@affine struct Cell(i64 v)
+
+i64 scale(&mut Cell c, i64 by) {
+    mut i64 before = c.v                    // not inside the `lock` block, and no caller holds a view
+    lock *c as mut x {
+        for i in 0..by { x.v += before }
+        before = x.v
+    }
+    c.v + before
+}
+
+u8 main() {
+    mut a := Cell(2)
+    mut b := new Cell(3)
+    mut i64 total = 0
+    for i in 0..3 {
+        total += scale(&mut a, i)
+        b.v += 1                            // `b` is never locked
+    }
+    total += scale(&mut *b, 2)
+    io::println(f"{a.v} {b.v} {total}")
+    0
+}

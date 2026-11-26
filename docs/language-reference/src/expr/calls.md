@@ -110,11 +110,51 @@ of an optional or enum variant.
 Methods can also be called like associated functions, passing the receiver link explicitly:
 `Counter::add(&mut c, 5)`.
 
+## Move calls
+
+*Since 0.0.6.*
+
+```text
+move_call = postfix "->" identifier [ type_args ] call_args ;
+```
+
+`e->f(args)` calls the associated function `f` of the type `S` of `e` whose first parameter is `Self` (taken by
+value), passing `e` as that first argument: `e->f(a, b)` means `S::f(e, a, b)`. Like every argument, `e` is moved
+into the call, or copied if `S` is a copy type (see [Argument transfer](#argument-transfer)). Since methods never
+consume their receiver, `->` is the form to call a consuming function with receiver syntax; it makes the transfer
+visible where it happens.
+
+**Lookup.** `f` is looked up among the associated functions of the inherent `impl` blocks of `S`, then of the traits
+in scope implemented for `S`; only functions whose first parameter has type `Self` qualify. The type of `e` is *not*
+dereferenced: `->` consumes the value before it. A promise `p` is consumed by `p->join()` and `p->cancel()` (see
+[Context blocks](../concurrency.md#context-blocks)); explicit destructors are called the same way, `x->drop()`,
+where they are visible (an `@implicit` destructor cannot be called).
+
+**Errors.** `e->f(..)` where `f` is a method is an error with the fix to write `e.f(..)`; `e.f(..)` where `f` is an
+associated function taking `Self` is an error with the fix to write `e->f(..)`. An associated function whose first
+parameter is not `Self` is called as `S::f(..)`.
+
+Move calls chain with other postfix operators, left to right: `b->build()->run().len`.
+
+```oof
+struct Tok(u32 n)
+impl Tok {
+    Tok next(Self self) { .. }
+    u32 .peek() { this.n }
+}
+
+t := Tok(1)
+n := t.peek()              // links: Tok::peek(&t)
+u := t->next()->next()     // moves: Tok::next(Tok::next(t)); t is moved-out afterwards
+w := context { 40 }
+x := w->join()             // Promise::join(w)
+```
+
 ## Associated functions
 
 `T::f(args)` calls the associated function `f` declared in an `impl` block of type `T` (or of a trait implemented
 for `T`, written `Trait::f` if ambiguous; see [Method resolution](../items/traits.md#method-resolution)). Associated functions have no receiver and are otherwise called like free
-functions. Constructors are called as `T(args)`; `new T(args)` constructs on the heap.
+functions; those whose first parameter is `Self` can also be called with `->` (see [Move calls](#move-calls)). Constructors are called as `T(args)`; `new T(args)` constructs on the heap.
 
 ## Overload resolution
 

@@ -1,0 +1,12 @@
+//@ compile-fail: the loop is left here before it has consumed every element
+// A consuming `for` loop over linear elements must reach every element (D94): `break` would destroy the promises
+// not joined yet.
+u8 main() {
+    workers := for i in 0..4 { context { i } }
+    mut total := 0
+    for w in workers {
+        total += w->join()
+        if total > 2 { break }
+    }
+    0
+}

@@ -5,8 +5,9 @@ use super::Checker;
 use super::infer::{BindCheck, InferTable, VarKind};
 use super::place::PlaceMut;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
-use super::numeric_notes::numeric_mismatch_notes;
-use crate::utils::diag::Diag;
+use super::numeric_notes::{inexact_int_literal_notes, numeric_mismatch_notes};
+use crate::datastructures::span::Span;
+use crate::utils::diag::{Diag, Fix};
 use crate::datastructures::types::ty::{ErrsetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
 
 /// identical types (including an untyped literal taking its default type)
@@ -57,16 +58,20 @@ impl<'p> Checker<'p> {
             (TyKind::IntVar(x) | TyKind::FloatVar(x), _) => self.bind_var(x.0, b, commit),
             (_, TyKind::IntVar(y) | TyKind::FloatVar(y)) => self.bind_var(y.0, a, commit),
             (TyKind::Optional(x), TyKind::Optional(y))
-            | (TyKind::Owner(x), TyKind::Owner(y))
             | (TyKind::Buffer(x), TyKind::Buffer(y))
             | (TyKind::Promise(x), TyKind::Promise(y)) => self.eq_infer(*x, *y, commit),
             (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) if lx == ly => {
                 self.eq_infer(*x, *y, commit)
             }
-            (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
+            (TyKind::Owner { mutable: mx, target: x }, TyKind::Owner { mutable: my, target: y })
+            | (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
             | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y })
-            | (TyKind::Raw { mutable: mx, target: x }, TyKind::Raw { mutable: my, target: y })
                 if mx == my =>
+            {
+                self.eq_infer(*x, *y, commit)
+            }
+            (TyKind::Raw { mutable: mx, own: ox, target: x }, TyKind::Raw { mutable: my, own: oy, target: y })
+                if mx == my && ox == oy =>
             {
                 self.eq_infer(*x, *y, commit)
             }
@@ -113,11 +118,28 @@ impl<'p> Checker<'p> {
                     TyKind::Int(it) => it.range(),
                     _ => (0, 0),
                 };
-                self.error_note(
+                self.error_because(
                     span,
                     format!("integer literal `{}` does not fit in `{}`", value, t),
                     format!("the range of `{}` is {}..={}", t, lo, hi),
+                    "use a wider type, or a value in the range",
                 );
+                self.infer.bind(v, ty);
+                Some(RANK_EXACT)
+            }
+            BindCheck::InexactInt { value, span } => {
+                if !commit {
+                    return None;
+                }
+                self.inexact_int_literal(value, span, ty);
+                self.infer.bind(v, ty);
+                Some(RANK_EXACT)
+            }
+            BindCheck::FloatOutOfRange { value, span } => {
+                if !commit {
+                    return None;
+                }
+                self.float_out_of_range(value, span, ty);
                 self.infer.bind(v, ty);
                 Some(RANK_EXACT)
             }
@@ -128,16 +150,76 @@ impl<'p> Checker<'p> {
                 let t = self.ty_str(ty);
                 let span =
                     self.b.exprs.iter().rev().find(|e| InferTable::var_of(&self.types, e.ty).is_some()).map(|e| e.span);
-                self.error(span.unwrap_or_default(), format!("a negative value cannot have the unsigned type `{}`", t));
+                self.error_because(
+                    span.unwrap_or_default(),
+                    format!("a negative value cannot have the unsigned type `{}`", t),
+                    format!("`{t}` has no negative values"),
+                    "use a signed type (e.g. `i64`), or a value of 0 or more",
+                );
                 self.infer.bind(v, ty);
                 Some(RANK_EXACT)
             }
         }
     }
 
+    /// Reports the integer literal `value` at `span`, which is not exactly representable in the float type `ty` it
+    /// takes (D119): it would be rounded silently.
+    fn inexact_int_literal(&mut self, value: i128, span: Span, ty: TyId) {
+        let TyKind::Float(f) = self.kind_of(ty) else { return };
+        let t = self.ty_str(ty);
+        let rounded = match f {
+            FloatTy::F32 => format!("{}", value as f32),
+            FloatTy::F64 => format!("{}", value as f64),
+        };
+        let mut d = self
+            .err(span, format!("integer literal `{value}` is not exactly representable in `{t}`"))
+            .local_label(span, format!("this literal would be rounded to {rounded}"));
+        for note in inexact_int_literal_notes(f) {
+            d = d.note(note);
+        }
+        let text = &self.program.module(self.module).source[span.lo..span.hi];
+        let fix = format!("write the float literal `{text}.0`, which rounds visibly, or convert with `as {t}`");
+        d = match text.chars().all(|c| c.is_ascii_digit() || c == '_') {
+            true => d.fix(Fix::replace(fix, Span::new(span.hi, span.hi), ".0")),
+            false => d.hint(format!("write a float literal, or convert with `as {t}`")),
+        };
+        self.emit(d);
+    }
+
+    /// Reports the float literal `value` at `span`, which lies beyond the range of the float type `ty`.
+    pub(super) fn float_out_of_range(&mut self, value: f64, span: Span, ty: TyId) {
+        let t = self.ty_str(ty);
+        let d = self
+            .err(span, format!("float literal `{value:e}` is out of the range of `{t}`"))
+            .local_label(span, format!("this literal would become infinite in `{t}`"))
+            .note(format!("the largest finite `f32` is about {:e}", f32::MAX))
+            .hint("use `f64`, or a smaller value");
+        self.emit(d);
+    }
+
     /// Whether `&mut` may be taken of the place `e` (values are stored in mutable temporaries).
     pub(super) fn can_link_mut(&mut self, e: ExprId) -> bool {
         !matches!(self.place_mut(e), Some(PlaceMut::Immutable(_)))
+    }
+
+    /// Whether `&mut` may be taken of the target of the owner `e` (a `*mut T` that is not frozen).
+    fn can_link_target_mut(&mut self, e: ExprId) -> bool {
+        self.owner_target_mut(e) == PlaceMut::Mutable
+    }
+
+    /// Whether `from` freezes to `to`: `*mut T` → `*T` and `?*mut T` → `?*T` (`docs/language-reference/src/types/
+    /// conversions.md`). Types around owners are invariant: `[*mut T]` does not convert to `[*T]`, nor
+    /// `&mut *mut T` to `&mut *T` (a `*T` stored through such a link would become mutable again).
+    pub(super) fn freezes(&mut self, from: TyId, to: TyId, commit: bool) -> bool {
+        match (self.kind_of(from), self.kind_of(to)) {
+            (TyKind::Owner { mutable: true, target: x }, TyKind::Owner { mutable: false, target: y }) => {
+                self.eq_infer(x, y, commit).is_some()
+            }
+            (TyKind::Optional(x), TyKind::Optional(y)) => {
+                matches!(self.kind_of(x), TyKind::Owner { mutable: true, .. }) && self.freezes(x, y, commit)
+            }
+            _ => false,
+        }
     }
 
     /// Tries to convert `e` to type `to`. With `commit`, inference variables are bound and `Coerce` nodes are
@@ -170,6 +252,16 @@ impl<'p> Checker<'p> {
             {
                 return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
             }
+            (TyKind::Raw { own: true, target: x, .. }, TyKind::Raw { own: false, mutable, target: y })
+                if (!mutable || self.frozen(e).is_none()) && self.eq_infer(*x, *y, commit).is_some() =>
+            {
+                return Some((mk(self, Coercion::RawAddress, e), RANK_LINK));
+            }
+            (TyKind::Owner { .. } | TyKind::Optional(_), TyKind::Owner { .. } | TyKind::Optional(_))
+                if self.freezes(from, to, commit) =>
+            {
+                return Some((mk(self, Coercion::Freeze, e), RANK_LINK));
+            }
             (TyKind::Errset(_), TyKind::Errset(_)) if self.errset_subset(from, to) => {
                 return Some((mk(self, Coercion::ErrsetSubset, e), RANK_WIDEN));
             }
@@ -185,16 +277,16 @@ impl<'p> Checker<'p> {
                     {
                         return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
                     }
-                    (TyKind::Owner(a), TyKind::Link { mutable, target: b })
-                        if (!mutable || self.can_link_mut(e)) && self.eq_infer(a, b, commit).is_some() =>
+                    (TyKind::Owner { mutable: om, target: a }, TyKind::Link { mutable, target: b })
+                        if (!mutable || om && self.can_link_target_mut(e)) && self.eq_infer(a, b, commit).is_some() =>
                     {
                         return Some((mk(self, Coercion::OptionalOwnerToLink, e), RANK_LINK));
                     }
                     _ => {}
                 }
             }
-            (TyKind::Owner(x), TyKind::Link { mutable, target: y })
-                if (!mutable || self.can_link_mut(e)) && self.eq_infer(*x, *y, commit).is_some() =>
+            (TyKind::Owner { mutable: om, target: x }, TyKind::Link { mutable, target: y })
+                if (!mutable || *om && self.can_link_target_mut(e)) && self.eq_infer(*x, *y, commit).is_some() =>
             {
                 return Some((mk(self, Coercion::OwnerToLink, e), RANK_LINK));
             }
@@ -221,8 +313,9 @@ impl<'p> Checker<'p> {
             }
             _ => {}
         }
+        // `T` → `?T`; a new owner `*mut T` may be frozen on the way (`?*T x = new T(..)`)
         if let TyKind::Optional(inner) = tk
-            && self.eq_infer(from, inner, commit).is_some()
+            && (self.eq_infer(from, inner, commit).is_some() || self.freezes(from, inner, commit))
         {
             return Some((mk(self, Coercion::WrapSome, e), RANK_WRAP));
         }
@@ -267,10 +360,27 @@ impl<'p> Checker<'p> {
         let msg = format!("mismatched types: expected `{}`, found `{}`", ts, fs);
         let (fk, tk) = (self.kind_of(from), self.kind_of(to));
         let note = match (&fk, &tk) {
+            (TyKind::Owner { mutable: false, .. }, TyKind::Link { mutable: true, .. }) => {
+                Some("a read-only owner `*T` gives only immutable links (`&T`) to its target")
+            }
+            (TyKind::Owner { .. }, TyKind::Link { mutable: true, .. }) if !self.can_link_target_mut(e) => {
+                Some("the owner is reached through a read-only owner or an immutable link, which freezes it: it gives \
+                      only immutable links (`&T`) to its target")
+            }
+            (TyKind::Owner { mutable: false, .. }, TyKind::Owner { mutable: true, .. }) => {
+                Some("a read-only owner `*T` never becomes mutable again: everything reached through it stays \
+                      read-only")
+            }
             (
-                TyKind::Owner(_) | TyKind::Array { .. } | TyKind::Buffer(_),
+                TyKind::Array { .. } | TyKind::Buffer(_),
                 TyKind::Link { mutable: true, .. } | TyKind::Slice { mutable: true, .. },
             ) if !self.can_link_mut(e) => Some("a mutable link can only be created from a mutable place"),
+            (TyKind::Link { mutable: false, .. }, TyKind::Link { mutable: true, .. })
+                if self.frozen(e).is_some() || self.is_frozen_link_field(e) =>
+            {
+                Some("the link is read from a frozen value, where a `&mut` field only reads: everything reached from a \
+                      value frozen by a read-only owner `*T` or an immutable link is read-only")
+            }
             (TyKind::Link { mutable: false, .. }, TyKind::Link { mutable: true, .. }) => {
                 Some("an immutable link cannot be converted to a mutable one")
             }
@@ -279,6 +389,11 @@ impl<'p> Checker<'p> {
             }
             (TyKind::Fn(FnTy { errset: None, .. }), TyKind::Fn(FnTy { errset: Some(_), .. })) => {
                 Some("a function without error set clause cannot be used as a fallible function pointer yet")
+            }
+            _ if fs != ts && fs.replace("*mut ", "*") == ts.replace("*mut ", "*") => {
+                Some("only an owner value converts from `*mut T` to `*T` (and `?*mut T` to `?*T`); inside other types \
+                      (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match, since a read-only owner \
+                      stored there could be changed as a mutable one")
             }
             (TyKind::Optional(_), _) if self.ends_with_optional_if(e) => {
                 Some("an `if` without `else` is `none` when its condition does not hold; add an `else` branch")

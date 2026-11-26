@@ -22,10 +22,10 @@ mod terminators;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use super::symbols::ORIGINAL_PARAM;
+use super::symbols::{ORIGINAL_PARAM, UNPACKED_PARAM};
 use super::{Cx, c_str};
 use crate::datastructures::ir::mir::{
-    BasicBlock, Body, Local, Origin, Place, Projection, RETURN_PLACE, RtOpKind, StatementKind,
+    BasicBlock, Body, Local, Operand, Origin, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind,
 };
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -118,6 +118,25 @@ impl Cx<'_> {
         out
     }
 
+    /// The target types of the links that `body` creates into places with a root expression other than `NULL`
+    /// (`link_repr::decide`).
+    pub(crate) fn rooted_link_targets(&mut self, body: &Body) -> Vec<TyId> {
+        let module = items::def_module(self.program, body.owner);
+        let mut f = FnCx { body, module, headered: HashSet::new(), out: String::new(), last_r_site: None };
+        self.find_headered(&mut f);
+        let mut targets = Vec::new();
+        for stmt in body.blocks.iter().flat_map(|b| &b.statements) {
+            if let StatementKind::Assign(dest, Rvalue::Link { place, .. }) = &stmt.kind
+                && self.place(&f, place).root != "NULL"
+                && let dest = self.place(&f, dest)
+                && let Some(ty) = self.place_ty(&dest)
+            {
+                targets.push(self.link_target(ty));
+            }
+        }
+        targets
+    }
+
     /// Locals that are the storage root of a linked place or of a place inspected by a runtime operation.
     fn find_headered(&mut self, f: &mut FnCx) {
         let mut places: Vec<&Place> = Vec::new();
@@ -137,11 +156,13 @@ impl Cx<'_> {
                         | RtOpKind::EnterView { place, .. }
                         | RtOpKind::ExitView { place, .. }
                         | RtOpKind::CheckAccess { place, .. }
-                        | RtOpKind::SetAvailable { place, .. }
-                        | RtOpKind::CheckAvailable { place } => places.push(place),
+                        => places.push(place),
                         RtOpKind::SetParent { parent_place: Some(p), .. } => places.push(p),
                         RtOpKind::AcquireLocks { targets } => places.extend(targets.iter().map(|(p, _)| p)),
-                        RtOpKind::CheckNotAncestor { destination, .. } => places.push(destination),
+                        // a check that only descends the moved value reads no header
+                        RtOpKind::CheckNotAncestor { destination, .. } if self.ownership.reads_forest_words(op.id) => {
+                            places.push(destination)
+                        }
                         _ => {}
                     },
                     _ => {}
@@ -173,6 +194,9 @@ impl Cx<'_> {
                     if !code.is_empty() {
                         let _ = writeln!(f.out, "    {code}");
                     }
+                    if let Some(consumed) = self.receiver_unpacked(f, rv) {
+                        let _ = writeln!(f.out, "    {consumed}");
+                    }
                 }
                 StatementKind::StorageLive(l) => {
                     if f.headered.contains(l) {
@@ -184,7 +208,8 @@ impl Cx<'_> {
                     let args = self.lock_args(f, targets);
                     let _ = writeln!(f.out, "    oofrt_unlock({args});");
                 }
-                StatementKind::StorageDead(_) | StatementKind::Nop => {}
+                // obligations are proven (and removed) by hybrid borrow checking
+                StatementKind::StorageDead(_) | StatementKind::EmptyObligation(_) | StatementKind::Nop => {}
                 StatementKind::SetNone(place) => {
                     let pc = self.place(f, place);
                     if let Some(ty) = self.place_ty(&pc) {
@@ -216,6 +241,18 @@ impl Cx<'_> {
             }
         }
         self.terminator(f, block);
+    }
+
+    /// In an implicit destructor, the C statements after `rv` if it moves the receiver as a whole (which only the
+    /// unpacking of the receiver does, see `mir::Body::unpacked`): the destroyed value is consumed, so it becomes the
+    /// empty value, and the destruction is told not to destroy its parts (see `symbols::UNPACKED_PARAM`).
+    fn receiver_unpacked(&mut self, f: &FnCx, rv: &Rvalue) -> Option<String> {
+        self.typed.implicit_destructor_owner(f.body.owner)?;
+        if *rv != Rvalue::Use(Operand::Move(Place::local(Local(1)))) {
+            return None;
+        }
+        let cty = self.cty(f.body.local(Local(1)).ty);
+        Some(format!("*({cty} *){ORIGINAL_PARAM} = ({cty}){{0}}; *{UNPACKED_PARAM} = true;"))
     }
 
     /// In an implicit destructor, the C lvalue of the field `place` of the receiver (`expr` in the receiver, a copy)

@@ -12,12 +12,12 @@ u0 escape(&mut Holder h) {
     s := S(1, new Node(2))
     h.r = some(&s.a)
     x := s.b            // partially moves `s`
-    io::println("moved %", x.v)
+    io::println(f"moved {x.v}")
 }
 
 u8 main() {
     mut h := new Holder(none)
     escape(h)
-    if some(r) = h.r { io::println("dangling %", *r) }
+    if some(r) = h.r { io::println(f"dangling {*r}") }
     0
 }

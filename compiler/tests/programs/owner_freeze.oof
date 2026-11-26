@@ -1,0 +1,36 @@
+//@ run
+// Owner types carry the mutability of their target: a list is built through `*mut Node` owners, frozen into a
+// `*Node` and read; taking the frozen list apart yields frozen parts, whose nodes are destroyed as usual.
+use std.io
+
+@affine struct Node(i32 v, ?*mut Node next)
+
+impl Node {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.v}") }
+}
+
+*mut Node build(i32 n) {
+    mut head := new Node(n, none)
+    for i in 1..n {
+        head = new Node(n - i, some(head))
+    }
+    head
+}
+
+i32 sum(&Node n) {
+    mut s := n.v
+    if some(next) = &n.next { s += sum(next) }
+    s
+}
+
+u8 main() {
+    *mut Node l = build(3)
+    l.v = 10                               // the target of a `*mut Node` is mutable
+    *Node frozen = l                       // freezing: from now on every node is read-only
+    io::println(f"sum {sum(&*frozen)}")
+    v, rest := *frozen                     // the unique owner may take the frozen value apart
+    if some(second) = rest {               // `rest` is a `?*Node`: still frozen
+        io::println(f"first {v} second {second.v}")
+    }
+    0
+}

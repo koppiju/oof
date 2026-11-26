@@ -3,17 +3,18 @@
 //!
 //! - a place reached through an *immutable* link (or slice, or raw pointer) cannot be moved out of at all;
 //! - an optional (or the payload of one) reached through a mutable link is *taken*: it is left `none`;
-//! - a non-optional field of a struct reached through a mutable link may be moved out; the object's availability is
-//!   then tracked at run time (D34, `i`/`I`);
-//! - any other non-optional value reached through a link cannot be moved out (D14): the place would be left
-//!   moved-out where the compiler cannot see it; `replace`/`swap` exchange it for a new value instead;
+//! - no other value reached through a link can be moved out (D14), a non-optional field of a struct neither (since
+//!   0.0.6; before, its availability was tracked at run time by the checks `I`): the place would be left moved-out
+//!   where the compiler cannot see it; `replace`/`swap` exchange it for a new value instead, and an optional field
+//!   is taken;
 //! - elements cannot be moved out by indexing (unless they are optionals, which are taken), and globals are never
 //!   moved out (book: `items/globals.md`);
-//! - only optional fields are moved (taken) out of the receiver `self` of an `@implicit` destructor: the destructor
-//!   runs on a copy of the destroyed value, whose fields the destruction protocol destroys after it returns, so a
-//!   taken field is also set to `none` in the destroyed value (by code generation);
+//! - the receiver `self` of an `@implicit` destructor is never moved as a whole, and only optional fields are moved
+//!   (taken) out of it: the destructor runs on a copy of the destroyed value, whose fields the destruction protocol
+//!   destroys after it returns, so a taken field is also set to `none` in the destroyed value (by code generation);
 //! - a payload field is moved out of an enum only if the enum itself is tracked (it is then consumed as a whole,
-//!   see `patterns::bind`), not out of an enum nested in another payload.
+//!   see `patterns::bind`), not out of an enum nested in another payload. Consuming an enum this way, like
+//!   unpacking a struct (`a, b := s`), skips its destructor: the code taking it apart owns the fields.
 //!
 //! Places reached from a local through fields and owners only are tracked by drop elaboration, which reports uses
 //! of moved-out places. A tracked place cannot be moved out of inside a `lock` block locking it (or a part of it);
@@ -21,7 +22,8 @@
 
 use super::Builder;
 use super::guards::GuardAccess;
-use crate::datastructures::ir::mir::{Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{Local, Operand, Place, Projection, Rvalue, StatementKind};
+use crate::utils::diag::Diag;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -31,36 +33,59 @@ enum MoveOut {
     Plain,
     /// an optional or the payload of one: the value is taken, leaving `none`
     Take,
-    /// a non-optional field of a struct reached through a mutable link (D34)
-    FieldThroughLink((DefId, u32)),
 }
 
-/// Why a value cannot be moved out of a place: the message, the reason and a proposed fix.
+/// Why a value cannot be moved out of a place: the message, the reason, a proposed fix and the field declaration
+/// the fix concerns (if the place is a struct field).
 struct Forbidden {
     msg: String,
     why: &'static str,
     hint: &'static str,
+    field: Option<(DefId, u32)>,
+}
+
+impl Forbidden {
+    fn new(msg: String, why: &'static str, hint: &'static str) -> Forbidden {
+        Forbidden { msg, why, hint, field: None }
+    }
 }
 
 const WHY_IMMUTABLE: &str = "an immutable link only reads the value it reaches; moving the value out would change it";
 const HINT_IMMUTABLE: &str = "link to the value instead, or move it out through a mutable link (`&mut`); taking an \
                               optional out through a mutable link leaves `none`";
-const WHY_REPLACE: &str = "a value reached through a link cannot be left moved-out: its owner would later find no value \
-                           there";
+const WHY_REPLACE: &str = "a value reached through a link cannot be left moved-out: its owner would later find no \
+                           value there";
 const HINT_REPLACE: &str = "exchange it with `replace(&mut place, new_value)` or `swap(&mut a, &mut b)`, or make the \
                             place optional and take its value (which leaves `none`)";
+const WHY_FIELD: &str = "the object would be left without a value in the field while its owner and other links still \
+                         reach it; only an optional field can be emptied (taking it leaves `none`)";
+const HINT_FIELD: &str = "declare the field optional (`?T`) and take its value, or exchange the value with \
+                          `replace(&mut place, new_value)` or `swap(&mut a, &mut b)`";
 const WHY_INDEX: &str = "elements cannot be left moved-out: the array would hold an element without a value";
 const HINT_INDEX: &str = "exchange the element with `replace(&mut a[i], new_value)` or `swap`, or use optional \
                           elements and take them (which leaves `none`)";
-const WHY_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object owned \
-                           by one (the enum is consumed as a whole)";
+const WHY_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object \
+                           owned by one (the enum is consumed as a whole)";
 const HINT_PAYLOAD: &str = "bind the outer payload first and match it on its own";
 const WHY_LOCKED: &str = "the lock binding links to the locked place until the end of the `lock` block";
 const HINT_LOCKED: &str = "move the value after the block";
 const WHY_RECEIVER: &str = "the destructor runs on the destroyed value, whose remaining fields are destroyed after it \
                             returns";
-const HINT_RECEIVER: &str = "declare the field optional (`?T`) to take its value in the destructor (leaving `none`), or \
-                             remove `@implicit` to make the destructor explicit (it consumes `self`)";
+const HINT_RECEIVER: &str = "declare the field optional (`?T`) to take its value in the destructor (leaving `none`), \
+                             or remove `@implicit` to make the destructor explicit (it consumes `self`)";
+const WHY_WHOLE_RECEIVER: &str = "the destruction that runs the destructor destroys the fields of the value after it \
+                                  returns: moving the value elsewhere would destroy its parts twice, or run the \
+                                  destructor again";
+const HINT_WHOLE_RECEIVER: &str = "use `self` in place: read its fields, link to it (`&self`, `match &self { .. }`), \
+                                   or take its optional fields";
+const WHY_FROZEN_LINKED: &str = "everything reached from a frozen value is read-only, also through its `&mut` links; \
+                                 moving a value out (or taking an optional, which leaves `none`) would change it";
+const HINT_FROZEN_LINKED: &str = "link to the value instead, or reach it through a `*mut T` owner and mutable links";
+const WHY_FROZEN_VALUE: &str = "the parts of a frozen value stay frozen when they leave it, but a value that stores \
+                                a `*mut U` owner or a `&mut U` link would give write access to what it reaches";
+const HINT_FROZEN_VALUE: &str = "take out its parts instead (unpack it, or one field at a time: an owner `*mut U` \
+                                 comes out as `*U`, a link `&mut U` as `&U`), link to it, or declare the owners and \
+                                 links in it read-only";
 const WHY_GLOBAL: &str = "a global variable lives for the whole program and always holds a value";
 const HINT_GLOBAL: &str = "empty an optional global with `replace`";
 
@@ -69,18 +94,25 @@ impl Builder<'_, '_> {
     /// value of a handled call is always moved: the call's result is not used afterwards (and never destroyed), so
     /// its links must transfer their contributions. Forbidden moves are reported (see the module documentation).
     pub(super) fn move_or_copy(&mut self, p: Place, ty: TyId) -> Operand {
+        self.transfer(p, ty, false)
+    }
+
+    /// [`Self::move_or_copy`]; `unpacking`: the value is moved to be taken apart, so a frozen value may store
+    /// mutable owners (its parts are frozen when they are bound).
+    fn transfer(&mut self, p: Place, ty: TyId, unpacking: bool) -> Operand {
         if self.is_call_value(&p) {
             return Operand::Move(p);
         }
         if self.tcx.is_copy(ty) {
+            if let Some(f) = self.frozen_copy(&p, ty) {
+                self.report_forbidden(&p, f);
+            }
             return Operand::Copy(p);
         }
         self.check_guard_access(&p, GuardAccess::Move);
-        match self.move_kind(&p, ty) {
-            Err(Forbidden { msg, why, hint }) => {
-                let d = self.error_here(msg).note(why).hint(hint);
-                let d = self.with_local_declaration(d, p.local);
-                self.emit(d);
+        match self.move_kind(&p, ty, unpacking) {
+            Err(f) => {
+                self.report_forbidden(&p, f);
                 Operand::Move(p)
             }
             Ok(MoveOut::Plain) => {
@@ -97,8 +129,49 @@ impl Builder<'_, '_> {
                 self.push(StatementKind::SetNone(optional));
                 Operand::Move(Place::local(t))
             }
-            Ok(MoveOut::FieldThroughLink(field)) => self.move_field_through_link(p, ty, field),
         }
+    }
+
+    /// Reports the forbidden transfer out of `p`, with the declarations involved.
+    fn report_forbidden(&mut self, p: &Place, Forbidden { msg, why, hint, field }: Forbidden) {
+        let d = self.error_here(msg).note(why).hint(hint);
+        let d = match self.receiver_unpacking(p) {
+            Some(unpack) => d.hint(format!("or take the receiver apart entirely: {unpack}")),
+            None => d,
+        };
+        let d = self.with_local_declaration(d, p.local);
+        let d = match field {
+            Some(field) => self.with_field_declaration(d, field),
+            None => d,
+        };
+        self.emit(d);
+    }
+
+    /// Why the value of the copy type `ty` cannot be copied out of `p`: `p` is frozen and the value stores mutable
+    /// links, which would give write access to what the frozen value reaches.
+    fn frozen_copy(&self, p: &Place, ty: TyId) -> Option<Forbidden> {
+        let frozen = self.tcx.freezing_ty(&self.body.locals, p)?;
+        if !self.tcx.stores_mutable_handles(ty) {
+            return None;
+        }
+        let msg = format!(
+            "cannot copy the value of type `{}` out of `{}`: it is frozen by {} but stores mutable links",
+            self.tcx.ty_str(ty),
+            self.desc(p),
+            self.freezer(frozen)
+        );
+        Some(Forbidden::new(msg, WHY_FROZEN_VALUE, HINT_FROZEN_VALUE))
+    }
+
+    /// `the read-only owner `*T``, `the immutable link `&T``, ...: what freezes a place (see [`TyCx::freezing_ty`]).
+    fn freezer(&self, ty: TyId) -> String {
+        let what = match self.kind(ty) {
+            TyKind::Owner { .. } => "the read-only owner",
+            TyKind::Slice { .. } => "the immutable slice",
+            TyKind::Raw { .. } => "the immutable raw pointer",
+            _ => "the immutable link",
+        };
+        format!("{what} `{}`", self.tcx.ty_str(ty))
     }
 
     /// Reports a move out of a place overlapping a place locked by an enclosing `lock` block: the lock binding links
@@ -122,24 +195,44 @@ impl Builder<'_, '_> {
     }
 
     /// How the value of the move type `ty` is moved out of `p`, or why it cannot be.
-    fn move_kind(&self, p: &Place, ty: TyId) -> Result<MoveOut, Forbidden> {
+    fn move_kind(&self, p: &Place, ty: TyId, unpacking: bool) -> Result<MoveOut, Forbidden> {
         let locals = &self.body.locals;
         let what = || format!("cannot move the value of the move type `{}` out of `{}`", self.tcx.ty_str(ty), self.desc(p));
         if let Some(g) = p.global {
             let name = &self.tcx.program.def(g).name;
             let msg = format!("{}: `{name}` is a global variable", what());
-            return Err(Forbidden { msg, why: WHY_GLOBAL, hint: HINT_GLOBAL });
+            return Err(Forbidden::new(msg, WHY_GLOBAL, HINT_GLOBAL));
         }
         let link = self.tcx.last_link(locals, p);
         if let Some(l) = link
             && !self.is_mutable_link(l)
         {
             let msg = format!("{}: it is reached through the immutable link `{}`", what(), self.tcx.ty_str(l));
-            return Err(Forbidden { msg, why: WHY_IMMUTABLE, hint: HINT_IMMUTABLE });
+            return Err(Forbidden::new(msg, WHY_IMMUTABLE, HINT_IMMUTABLE));
+        }
+        if let Some(frozen) = self.tcx.freezing_ty(locals, p) {
+            let by = self.freezer(frozen);
+            if link.is_some() {
+                let msg = format!("{}: it is reached through a value frozen by {by}", what());
+                return Err(Forbidden::new(msg, WHY_FROZEN_LINKED, HINT_FROZEN_LINKED));
+            }
+            if !unpacking && self.tcx.stores_mutable_handles(ty) {
+                let msg = format!("{}: it is frozen by {by} but stores mutable owners or links", what());
+                return Err(Forbidden::new(msg, WHY_FROZEN_VALUE, HINT_FROZEN_VALUE));
+            }
+        }
+        if link.is_some_and(|l| matches!(self.kind(l), TyKind::Raw { .. })) {
+            // memory behind a raw pointer is not tracked: the move leaves it uninitialized, which the unsafe code
+            // answers for (writing through the pointer does not destroy the old value, D139)
+            return Ok(MoveOut::Plain);
         }
         let optional = matches!(self.kind(ty), TyKind::Optional(_));
         if optional || matches!(p.projection.last(), Some(Projection::Payload)) {
             return Ok(MoveOut::Take);
+        }
+        if link.is_none() && p.local == Local(1) && p.projection.is_empty() && self.is_implicit_destructor() {
+            let msg = format!("{}: it is the receiver of an `@implicit` destructor", what());
+            return Err(Forbidden::new(msg, WHY_WHOLE_RECEIVER, HINT_WHOLE_RECEIVER));
         }
         if link.is_none() && p.local == Local(1) && !p.projection.is_empty() && self.is_implicit_destructor() {
             let msg = format!(
@@ -147,31 +240,56 @@ impl Builder<'_, '_> {
                  optional fields can be taken out",
                 what()
             );
-            return Err(Forbidden { msg, why: WHY_RECEIVER, hint: HINT_RECEIVER });
+            return Err(Forbidden::new(msg, WHY_RECEIVER, HINT_RECEIVER));
         }
         if self.tcx.tracked_prefix_len(locals, p) == p.projection.len() {
             return Ok(MoveOut::Plain);
         }
         if link.is_some() {
-            return match self.tcx.struct_field_of(locals, p) {
-                Some(field) => Ok(MoveOut::FieldThroughLink(field)),
-                None => {
-                    let msg = format!("{}: it is reached through a link", what());
-                    Err(Forbidden { msg, why: WHY_REPLACE, hint: HINT_REPLACE })
+            return Err(match self.tcx.struct_field_of(locals, p) {
+                Some(field) => {
+                    let msg = format!("{}: the field is reached through a link and is not optional", what());
+                    Forbidden { msg, why: WHY_FIELD, hint: HINT_FIELD, field: Some(field) }
                 }
-            };
+                None => Forbidden::new(format!("{}: it is reached through a link", what()), WHY_REPLACE, HINT_REPLACE),
+            });
         }
         if p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_))) {
-            return Err(Forbidden { msg: format!("{} by indexing", what()), why: WHY_INDEX, hint: HINT_INDEX });
+            return Err(Forbidden::new(format!("{} by indexing", what()), WHY_INDEX, HINT_INDEX));
         }
         if let Some(k) = p.projection.iter().position(|x| matches!(x, Projection::Downcast(_))) {
             let e = Place { local: p.local, projection: p.projection[..k].to_vec(), global: None };
             if p.projection.len() != k + 2 || self.tcx.tracked_prefix_len(locals, &e) != k {
                 let msg = format!("{}: the enum holding it is nested in another value's payload", what());
-                return Err(Forbidden { msg, why: WHY_PAYLOAD, hint: HINT_PAYLOAD });
+                return Err(Forbidden::new(msg, WHY_PAYLOAD, HINT_PAYLOAD));
             }
         }
         Ok(MoveOut::Plain)
+    }
+
+    /// Moves the value at `whole`, of the move type `ty`, into a new temporary that the unpacking of the value takes
+    /// apart (see `Body::unpacked`). The receiver of an `@implicit` destructor may be unpacked this way (it cannot be
+    /// moved otherwise): code generation then marks the destroyed value consumed.
+    pub(super) fn unpacked_temp(&mut self, whole: Place, ty: TyId) -> Local {
+        let receiver = whole == Place::local(Local(1)) && self.is_implicit_destructor();
+        let op = if receiver { Operand::Move(whole) } else { self.transfer(whole, ty, true) };
+        let t = self.temp_unscoped(ty);
+        self.assign(Place::local(t), Rvalue::Use(op));
+        self.body.unpacked.insert(t);
+        t
+    }
+
+    /// How the receiver of an `@implicit` destructor is unpacked, if `p` is (a part of) it: `l, t := self` for a
+    /// struct, a `match self` binding the payloads for an enum.
+    fn receiver_unpacking(&self, p: &Place) -> Option<String> {
+        if p.local != Local(1) || p.global.is_some() || !self.is_implicit_destructor() {
+            return None;
+        }
+        match self.kind(self.body.local(Local(1)).ty) {
+            TyKind::Struct { def, .. } => Some(format!("`{}`", self.tcx.unpacking(*def, "self"))),
+            TyKind::Enum { .. } => Some("`match self { .. }` with arms that bind the payloads by value".into()),
+            _ => None,
+        }
     }
 
     /// Whether the body is an `@implicit` destructor (whose receiver `self` is `Local(1)`).
@@ -179,22 +297,11 @@ impl Builder<'_, '_> {
         self.tcx.typed.implicit_destructor_owner(self.owner).is_some()
     }
 
-    /// Moves a non-optional field out of an object reached through a mutable link (D34): the object's availability
-    /// mask records it (`i`), accesses to the field are checked (`I`), and the field is cleared so that destroying
-    /// the object skips it.
-    fn move_field_through_link(&mut self, p: Place, ty: TyId, field: (DefId, u32)) -> Operand {
-        self.moved_fields.insert(field);
-        if !matches!(self.kind(ty), TyKind::Owner(_)) {
-            let msg = "moving a value out of a field reached through a link is only supported for owner fields yet";
-            let d = self.error_here(msg).hint("use an optional field and take its value (which leaves `none`)");
-            self.emit(d);
-            return Operand::Move(p);
-        }
-        let t = self.temp(ty);
-        self.assign(Place::local(t), Rvalue::Use(Operand::Move(p.clone())));
-        let desc = format!("availability update: `{}` is moved out", self.desc(&p));
-        self.rt(RtKind::AvailabilityUpdate, RtOpKind::SetAvailable { place: p.clone(), available: false }, desc);
-        self.push(StatementKind::SetNone(p));
-        Operand::Move(Place::local(t))
+    /// `d` with a label at the declaration of the struct field `field`, proposing to make it optional.
+    fn with_field_declaration(&self, d: Diag, (def, index): (DefId, u32)) -> Diag {
+        let Some(f) = self.tcx.typed.structs.get(&def).and_then(|s| s.fields.get(index as usize)) else { return d };
+        let decl = self.tcx.program.def(f.def);
+        let ts = self.tcx.ty_str(f.ty);
+        d.label(decl.module, decl.span, format!("`{}` is declared here with type `{ts}`; `?{ts}` could be taken", f.name))
     }
 }

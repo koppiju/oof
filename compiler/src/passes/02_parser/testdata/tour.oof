@@ -22,13 +22,13 @@ copy struct Pair[A, B](A first, B second)
 @impl(Clone)
 @affine pub struct Buf[T]([T] items,)
 
-copy enum Color { Red, Green, Blue }
-pub copy enum HttpStatus { Ok = 200, NotFound = 404, Teapot = 418, }
-copy enum Shape { Circle(f32), Rect(f32 w, f32 h), Empty }
-@affine enum List[T] { Cons(T, ?*List[T]), Nil }
+copy enum Color(Red, Green, Blue)
+pub copy enum HttpStatus(Ok = 200, NotFound = 404, Teapot = 418,)
+copy enum Shape(Circle(f32), Rect(f32 w, f32 h), Empty)
+@affine enum List[T](Cons(T, ?*List[T]), Nil)
 
-errset IoErr { NOT_FOUND, DENIED, BROKEN_PIPE }
-errset ParseErr { BAD_TOKEN, UNEXPECTED_EOF, }
+errset IoErr ( NOT_FOUND, DENIED, BROKEN_PIPE )
+errset ParseErr ( BAD_TOKEN, UNEXPECTED_EOF, )
 errset AppErr = IoErr | ParseErr;
 
 u32 MAX_USERS = 1_000;
@@ -47,17 +47,17 @@ extern "C" {
 pub trait Shape2 {
     f64 .area();
     f64 .perimeter() !IoErr;
-    bool .larger_than(&Self other) { this.area() > other.area() }
+    u1 .larger_than(&Self other) { this.area() > other.area() }
 }
 
 @static
 impl Shape2 for Vec2 {
     f64 .area() { 0.0 }
     f64 .perimeter() { 0.0 }
-    override bool .larger_than(&Self other) { false }
+    override u1 .larger_than(&Self other) { false }
 }
 
-impl[T: Ord + Clone] Pair[T, T] {
+impl Pair[T: Ord + Clone, T] {
     pub T .max() { if this.first > this.second { this.first } else { this.second } }
 }
 

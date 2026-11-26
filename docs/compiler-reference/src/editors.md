@@ -18,11 +18,24 @@ While you type, the server checks the open files, including changes that are not
   lists its reasons and the hints how to make it static. A function without such diagnostics performs no runtime
   checks; this is the editor view of driving a program to [static mode](../../language-reference/book/hbc/static-mode.html).
 
-Bookkeeping and blocking operations that remain are shown the same way; `unsafe` assumptions are not shown.
+Bookkeeping and blocking operations that remain are shown the same way; entries of `unsafe` contexts are not shown.
 
 The server runs the pipeline through hybrid borrow checking with the default options of `oofc check` (optimized
-analysis, no `--static`); declared `@static` modes apply, so residual checks they forbid appear as errors. It does
-not generate code.
+analysis, no `--static`); declared `@static` and `@strict` modes apply, so residual checks they forbid appear as
+errors. It does not generate code.
+
+*(since 0.0.6)* An error of strict mode for a check that a memory predicate states (`L`, `R`, `A`, `D`) offers a quick
+fix that inserts the `assume` before the operation, where the operation starts a line (`assume unlocked` before a
+`lock` block, `assume unlinked(buffer)` before a `push`); at the end of a scope the hint names the `assume` instead.
+The warning for an `assume` the compiler proves offers to remove the statement.
+
+*(since 0.0.6)* The pipeline runs in two steps. After an edit, the front end (parsing, name resolution, type
+checking and the definition/reference table) runs first, and all requests below are answered from it; the passes
+up to hybrid borrow checking then run in the background on a copy of the program, and the diagnostics are published
+when they are done. A request never waits for hybrid borrow checking: on a generated program of 15,000 lines, a
+hover or completion right after an edit is answered in about 75 ms (it was 380 ms in 0.0.5, when requests waited
+for the whole pipeline); the diagnostics follow after about 340 ms. The runtime checks shown by hover are those of
+the last completed check.
 
 ### Half-written code
 
@@ -34,6 +47,9 @@ not generate code.
   `impl`, `use`, an attribute, ...) at the indentation of the enclosing item, with the error
   ``expected `}` to close this block before the next item``; the same holds for a field access `p.` that is cut
   off by the next item;
+- *(since 0.0.6)* a block that the end of the file cuts off keeps its function, and a `.` without a name (before
+  `}`, a keyword or a new declaration `y := ..` on the next line) keeps its receiver, so that both are type-checked
+  and completion works in them;
 - the program is then still type-checked: the type errors of the items without syntax errors are shown (those of
   an item with a syntax error are not, since they would mostly follow from the syntax error). If an item could not
   be parsed at all, or a `use` failed, only the syntax errors are shown, because the missing names could cause
@@ -48,7 +64,7 @@ functions and of their instances refer to the generic definitions.
 - **Hover** shows the declaration of the name under the cursor in source syntax: the type of a local or parameter
   (also an inferred one, `mut usize i`), the type of a field, the signature of a function or method
   (`u0 mut.shift(i32 d)`), the kind of a type (`copy struct Point(i32 x, i32 y)`, `affine struct`, `linear struct`,
-  `copy enum Color { Red, Green }`), variants, error sets and error ids, globals and modules, where it is declared
+  `copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
   (*field* in `Point`) and its doc comment (the `///` lines before the declaration). At an operation with a
   remaining runtime check, the hover also shows the entry of the instrumentation report with its reasons and hints.
 - **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, error id, or
@@ -58,8 +74,57 @@ functions and of their instances refer to the generic definitions.
 - **Document symbols** (the outline) lists the items of a file with their members: the fields of structs, the
   variants of enums, the ids of error sets and the functions of impls and traits.
 
-Requests are answered from the last analysis; after an edit, the next request waits until the program is checked
-again.
+After an edit, the next request waits for the front end only (see above).
+
+## Editing
+
+*(since 0.0.6)*
+
+- **Completion** offers, at a name being written, the locals and parameters visible at the cursor (a local of a
+  block that has ended or declared further down is not), the items of the module, its imports and the prelude, the
+  primitive types and the keywords that may start a statement (in a function) or an item (at the top level); after
+  `.` the fields and methods of the receiver (also of `[T]`: `len`, `push`, `pop`), after `::` the items of a
+  module, the variants and associated functions of an enum, the associated functions of a struct or the ids of an
+  error set. Each entry shows the declaration as detail and its doc comment. The receiver of `.` is typed even in
+  half-written code: from its expression if the statement was checked, otherwise from the chain of names `a.b.c`
+  before the `.`, starting with a visible local. Private fields and methods are offered only in their module.
+  After the `.` of a receiver that may be moved (a chain of names from a local that reaches no value through a link,
+  of a type that is not copied), the associated functions taking it by value are offered too, labelled `->name`
+  with the detail "moves `obj`"; accepting one writes the name and replaces the `.` by `->` (a
+  [move call](../../language-reference/book/expr/calls.html#move-calls)). After `->`, only those functions are
+  offered (`join` and `cancel` for a promise); `>` triggers completion. In a pattern of a `match`, the variants of
+  the matched enum (or the ids of a matched error set) come first; they are written without their enum. After
+  `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share
+  a name), each with the declaration of its set. In a `use` or `extend` item, completion offers the roots `std`
+  and `src`, after `std.` the modules of the standard library, after `.` or `src.` (and further components) the
+  modules and directories there, unsaved files included, and after `::` the public items of the module.
+- **Signature help** shows the declaration of the function, method, constructor (`Point(`) or variant called at
+  the cursor and highlights the parameter of the argument being written, counted by the commas before the cursor
+  (nested calls and brackets are skipped). In a move call `x->f(` the receiver is the first argument, so the second
+  parameter is highlighted.
+- **Rename** (with `prepareRename`) changes a local, parameter, item, field, method, variant or error id at its
+  declaration and every use in all modules of the program, including the names of named arguments
+  (`Point(x: 1)`); a trait method is renamed together with the methods implementing it. It is refused, with the
+  reason, for names of the standard library, modules (named by their files), impls and `this`, and when the new
+  name is not an identifier or is a keyword or primitive type. The rename does not check whether the new name
+  collides with another name in scope.
+- **Semantic tokens** classify every name by what it denotes, so that types and values are told apart where the
+  syntax cannot (`f[x]` applies a generic function to the type `x` or indexes the array `f`): structs, enums,
+  traits, type parameters, primitive types, functions, methods, fields, parameters, locals and globals, variants
+  and error ids, modules; besides keywords, the contextual modifier `copy` and attributes (`@affine`). Mutable
+  variables (`mut`, `smu`) carry the modifier `mutable`, declarations `declaration`, names of the standard library
+  `defaultLibrary`. A function called with `->` is a method, like one called with `.`. Only the control-flow
+  keywords (`if`, `match`, `return`, `use`, ...) and `unsafe` (*since 0.0.7*) have the type `keyword`; the others
+  have types of their own that editors can colour separately: `declarationKeyword` (`struct`, `enum`, `trait`,
+  `impl`, `errset`, `extern`, `fn`), `modifierKeyword` (`mut`, `override`, and since 0.0.7 `as` and the `own` of
+  `#own T`), `visibilityModifier` (`pub`, `copy`) and `constantKeyword` (`true`, `false`, `none`, `some`). The
+  operator words (`new`, `typeof`, `sizeof`), `this`, `Self`, `discard` and `ignore` are left to the editor's syntax
+  colouring. Keywords in the holes of f-strings are classified like any others. The VS Code extension maps these
+  types to the scopes its grammar uses for the same words.
+- **Code actions** offer the mechanical fixes of diagnostics as quick fixes: replacing `class` by `struct` (or
+  `@affine struct`), removing `static` from a global, replacing the braces of an enum's variant list by parentheses,
+  removing `@explicit` or a misplaced `@implicit`, replacing `!!` on an optional by `?!`, and removing `!` or `!!`
+  after a value that cannot fail. The same fixes appear as hints in the output of `oofc check`.
 
 ## Which program is checked
 
@@ -74,6 +139,17 @@ relative to its own directory, which may report missing modules that the complet
 The extension in `tools/vsc-extension` colours `.oof` files and starts the language server. The setting
 `oof.server.path` (default `oofc`) names the compiler executable; leave it empty to use only the colouring.
 
+## Vim and Neovim
+
+*(since 0.0.6)* The package in `tools/vim-extension` (installation in its `README.md`) detects `.oof` files, colours
+them, sets the comment string and indents by the nesting of brackets. It starts the language server
+
+- in Neovim with the built-in client: `require("oof").setup({ server_path = "oofc" })` starts `oofc lsp` for every
+  `oof` buffer (`vim.lsp.start`); the workspace root is the nearest directory with a `.git` above the file;
+- in Vim (or Neovim) with [vim-lsp](https://github.com/prabirshrestha/vim-lsp): the server is registered for the
+  filetype `oof`; `g:oof_server_path` (default `oofc`) names the compiler executable.
+
 ## Planned
 
-Further editor features (completion, rename) may follow in later versions.
+Not yet supported: workspace symbols, formatting, inlay hints (e.g. inferred types), a check of the new name of a
+rename against the names in scope, and completion of the methods of a type parameter's trait bounds.

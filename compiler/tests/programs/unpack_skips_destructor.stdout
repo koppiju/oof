@@ -1,0 +1,8 @@
+drop leaf 2
+unpacked 1
+end
+drop pair 3 4
+redeemed 5
+drop leaf 3
+drop leaf 4
+drop leaf 1

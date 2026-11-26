@@ -1,0 +1,5 @@
+//@ compile-fail: field `data`
+// The field-wise destructor the compiler provides cannot free the memory of an owning raw pointer (D128).
+struct Buffer(#own u8 data, usize len)
+
+u8 main() { 0 }

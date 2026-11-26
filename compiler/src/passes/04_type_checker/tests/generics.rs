@@ -22,11 +22,11 @@ fn call_ty_args(t: &Typed, name: &str, program_src: &str) -> Vec<String> {
 
 #[test]
 fn generic_structs_and_type_arguments() {
-    let t = ok(&format!("{PAIR}u8 main() {{ Pair[u8, bool] p = Pair(1, true); q := Pair(2u16, 'c'); x := p.first; 0 }}"));
+    let t = ok(&format!("{PAIR}u8 main() {{ Pair[u8, u1] p = Pair(1, true); q := Pair(2u16, 'c'); x := p.first; 0 }}"));
     assert_eq!(local_ty(&t, "x"), "u8");
     err(&format!("{PAIR}u8 main() {{ Pair[u8] p = Pair(1, true); 0 }}"), "`Pair` takes 2 type arguments but 1 given");
     err("copy struct S(i32 x)\nu8 main() { S[i32] s = S(1); 0 }", "`S` does not take type arguments");
-    err(&format!("{PAIR}u8 main() {{ Pair[u8, bool] p = Pair(true, 1); 0 }}"), "mismatched types");
+    err(&format!("{PAIR}u8 main() {{ Pair[u8, u1] p = Pair(true, 1); 0 }}"), "mismatched types");
 }
 
 #[test]
@@ -34,11 +34,11 @@ fn type_arguments_are_inferred_from_arguments_and_expected_type() {
     let src = "T id[T](T x) { x }\nu8 main() { u16 a = id(3); b := id(true); 0 }";
     let t = ok(src);
     assert_eq!(call_ty_args(&t, "id", src), vec!["u16"]);
-    assert_eq!(local_ty(&t, "b"), "bool");
+    assert_eq!(local_ty(&t, "b"), "u1");
     // only the expected type determines `T`
-    ok("copy struct Box[T](?T v)\nimpl[T] Box[T] { Self empty() { Box(none) } }\nu8 main() { Box[i32] b = Box::empty(); 0 }");
+    ok("copy struct Box[T](?T v)\nimpl Box[T] { Self empty() { Box(none) } }\nu8 main() { Box[i32] b = Box::empty(); 0 }");
     err(
-        "copy struct Box[T](?T v)\nimpl[T] Box[T] { Self empty() { Box(none) } }\nu8 main() { b := Box::empty(); 0 }",
+        "copy struct Box[T](?T v)\nimpl Box[T] { Self empty() { Box(none) } }\nu8 main() { b := Box::empty(); 0 }",
         "cannot infer the type argument `T` of `Box::empty`",
     );
 }
@@ -48,7 +48,7 @@ fn explicit_type_arguments() {
     let src = "T id[T](T x) { x }\nu8 main() { a := id[u8](3); 0 }";
     let t = ok(src);
     assert_eq!(local_ty(&t, "a"), "u8");
-    err("T id[T](T x) { x }\nu8 main() { a := id[u8, bool](3); 0 }", "`id` takes 1 type argument but 2 given");
+    err("T id[T](T x) { x }\nu8 main() { a := id[u8, u1](3); 0 }", "`id` takes 1 type argument but 2 given");
     err("T id[T](T x) { x }\nu8 main() { a := id[u8](true); 0 }", "mismatched types");
     // a generic function as a value
     ok("T id[T](T x) { x }\nu8 main() { fn i32 (i32) f = id; g := id[u8]; 0 }");
@@ -63,7 +63,7 @@ fn brackets_after_a_name_depend_on_what_it_denotes() {
     // a global array is indexed
     ok("[u8; 2] TABLE = [1, 2]\nu8 main() { a := TABLE[1]; 0 }");
     // a generic struct and a payload-free variant of a generic enum take type arguments
-    let generic = "copy struct P[T](T v)\ncopy enum M[T] { Just(T), Nothing }\n";
+    let generic = "copy struct P[T](T v)\ncopy enum M[T](Just(T), Nothing)\n";
     ok(&format!("{generic}u8 main() {{ p := P[u16](1); u16 v = p.v; m := M::Nothing[u32]; 0 }}"));
     err(&format!("{generic}u8 main() {{ p := P[u16](1); u8 v = p.v; 0 }}"), "mismatched types");
     // brackets after a function name must hold a type
@@ -86,7 +86,7 @@ fn type_parameters_are_opaque() {
 
 #[test]
 fn bounds_allow_trait_functions_and_operators() {
-    ok("bool lt[T: Ord](&T a, &T b) { *a < *b }\nbool eq[T: Eq](T a, T b) { a == b }\nu8 main() { x := lt(&1, &2); 0 }");
+    ok("u1 lt[T: Ord](&T a, &T b) { *a < *b }\nu1 eq[T: Eq](T a, T b) { a == b }\nu8 main() { x := lt(&1, &2); 0 }");
     ok("trait Named { u8 .name(); }\nu8 f[T: Named](&T x) { x.name() }\nu8 main() { 0 }");
     // `T: Copy` makes a parameter a copy type; `T: Clone` gives `clone`
     ok("T dup[T: Copy](T x) { y := x; x }\nT c[T: Clone](&T x) { x.clone() }\nu8 main() { 0 }");
@@ -97,35 +97,34 @@ fn bounds_allow_trait_functions_and_operators() {
 #[test]
 fn bounds_are_checked_at_instantiation() {
     err(
-        "copy struct P(i32 x)\nbool lt[T: Ord](&T a, &T b) { *a < *b }\nu8 main() { x := lt(&P(1), &P(2)); 0 }",
+        "copy struct P(i32 x)\nu1 lt[T: Ord](&T a, &T b) { *a < *b }\nu8 main() { x := lt(&P(1), &P(2)); 0 }",
         "the trait bound `P: Ord` is not satisfied",
     );
     // in generic code, a type parameter must carry the bound itself
-    err("bool lt[T: Ord](&T a, &T b) { *a < *b }\nbool f[U](&U a) { lt(a, a) }\nu8 main() { 0 }", "add the bound to the type parameter: `U: Ord`");
+    err("u1 lt[T: Ord](&T a, &T b) { *a < *b }\nu1 f[U](&U a) { lt(a, a) }\nu8 main() { 0 }", "add the bound to the type parameter: `U: Ord`");
     err("copy struct S[T: Ord](T v)\ncopy struct P(i32 x)\nu0 f(S[P] s) { }\nu8 main() { 0 }", "`P: Ord` is not satisfied");
 }
 
 #[test]
 fn generic_enums_and_patterns() {
     let t = ok(
-        "copy enum Opt[T] { No, Yes(T) }\n\
+        "copy enum Opt[T](No, Yes(T))\n\
          T get[T](Opt[T] o, T d) { match o { Opt::Yes(v) => v, Opt::No => d } }\n\
-         u8 main() { a := get(Opt::Yes(3u8), 4); Opt[bool] n = Opt::No; b := get(n, true); 0 }",
+         u8 main() { a := get(Opt::Yes(3u8), 4); Opt[u1] n = Opt::No; b := get(n, true); 0 }",
     );
     assert_eq!(local_ty(&t, "a"), "u8");
-    assert_eq!(local_ty(&t, "b"), "bool");
-    err("copy enum Opt[T] { No, Yes(T) }\nu8 main() { n := Opt::No; 0 }", "cannot infer the type argument `T` of `Opt`");
+    assert_eq!(local_ty(&t, "b"), "u1");
+    err("copy enum Opt[T](No, Yes(T))\nu8 main() { n := Opt::No; 0 }", "cannot infer the type argument `T` of `Opt`");
 }
 
 #[test]
 fn generic_impls() {
-    ok("copy struct S[T](T v)\nimpl[T] S[T] { &T .get() { &this.v } u0 mut.set(T v) { this.v = v } }\n\
+    ok("copy struct S[T](T v)\nimpl S[T] { &T .get() { &this.v } u0 mut.set(T v) { this.v = v } }\n\
         u8 main() { mut s := S(1u8); s.set(2); u8 x = *s.get(); 0 }");
-    err("copy struct S[T](T v)\nimpl S[i32] { }\nu8 main() { 0 }", "must apply the type to the impl's type parameters");
-    err("copy struct S(i32 v)\nimpl[T] S { }\nu8 main() { 0 }", "does not occur in the type of the impl");
+    err("copy struct S(i32 v)\nimpl[T] S { }\nu8 main() { 0 }", "`impl[..]` was removed");
     // a second inherent impl with a bound adds methods only for the instances that satisfy it
     err(
-        "copy struct S[T](T v)\nimpl[T: Ord] S[T] { bool .big(&T o) { this.v > *o } }\ncopy struct P(i32 x)\n\
+        "copy struct S[T](T v)\nimpl S[T: Ord] { u1 .big(&T o) { this.v > *o } }\ncopy struct P(i32 x)\n\
          u8 main() { s := S(P(1)); x := s.big(&P(2)); 0 }",
         "`P: Ord` is not satisfied",
     );
@@ -145,8 +144,66 @@ fn generic_structs_take_copy_types() {
     err("copy struct W[T](*T v)\nu8 main() { 0 }", "field `v` of the copy type `W` has type `*T`, which is not a copy type");
     ok("@affine struct B[T](T v)\nu8 main() { a := B(new 1); b := B(1); 0 }");
     // the bound is implied by struct types in the header of an impl and in function signatures
-    ok("copy struct W[T](T v)\nimpl[T] W[T] { T .get() { this.v } }\nu8 main() { a := W(1); b := a.get(); c := a; 0 }");
+    ok("copy struct W[T](T v)\nimpl W[T] { T .get() { this.v } }\nu8 main() { a := W(1); b := a.get(); c := a; 0 }");
     ok("copy struct W[T](T v)\nT get[T](W[T] w) { x := w; w.v }\nu8 main() { b := get(W(1)); 0 }");
     // ... but not elsewhere
     err("copy struct W[T](T v)\nu0 f[T](T t) { w := W(t) }\nu8 main() { 0 }", "add the bound to the type parameter: `T: Copy`");
+}
+
+#[test]
+fn impl_headers_introduce_type_parameters() {
+    // the names in type-argument positions that do not resolve are parameters (D122)
+    ok("copy struct P[A, B](A a, B b)\nimpl P[B, A] { B .first() { this.a } }\nu8 main() { p := P(1u8, true); u8 x = p.first(); 0 }");
+    ok("copy struct S[T](T v)\nimpl S[T: Ord] { u1 .big(&T o) { this.v > *o } }\nu8 main() { s := S(3); u1 b = s.big(&2); 0 }");
+    // concrete arguments stay concrete
+    ok("trait Tr { }\ncopy struct S[T](T v)\ncopy struct Point(i32 x)\nimpl Tr for S[i32] { }\nimpl Tr for S[Point] { }\nu8 main() { 0 }");
+    // bounds at a visible type
+    err(
+        "copy struct S[T](T v)\ncopy struct Point(i32 x)\nimpl S[Point: Eq] { }\nu8 main() { 0 }",
+        "`Point` is not a type parameter of the impl: the name is visible here",
+    );
+}
+
+#[test]
+fn impl_parameter_close_to_a_type_is_reported() {
+    let src = "copy struct S[T](T v)\ncopy struct Point(i32 x)\nimpl S[Pont] { }\nu8 main() { 0 }";
+    warn(src, "`Pont` is a new type parameter of the impl, but a type `Point` exists");
+    let (_, diags) = check(src);
+    let d = diags.list.iter().find(|d| d.msg.contains("`Pont`")).expect("the warning");
+    assert_eq!(d.fixed(src), src.replace("S[Pont]", "S[Point]"));
+}
+
+#[test]
+fn type_arguments_on_the_type_of_a_path() {
+    let decl = "@affine struct S[T](?T v)\nimpl S[T] { Self empty() { S(none) } S[U] other[U](&Self s) { S(none) } }\n";
+    ok(&format!("{decl}u8 main() {{ a := S[u8]::empty(); b := S[u8]::other[i32](&a); S[i32] c = b; 0 }}"));
+    // the type's arguments given twice: more type arguments than `empty` takes
+    err(&format!("{decl}u8 main() {{ a := S[u8]::empty[u8](); 0 }}"), "`empty` takes 1 type argument but 2 given");
+}
+
+#[test]
+fn impls_for_some_instances() {
+    // functions of an impl of a concrete or partially concrete instance exist only for matching instances (D131)
+    let decl = "copy struct Node[T](T v)\nimpl Node[T] { T .get() { this.v } }\nimpl Node[u32] { u32 .twice() { this.v * 2 } }\n\
+                copy struct Pair[A, B](A a, B b)\nimpl Pair[T, u8] { u8 .small() { this.b } }\n";
+    ok(&format!("{decl}u8 main() {{ n := Node(3u32)\n u32 a = n.get() + n.twice()\n p := Pair(true, 1u8)\n u8 s = p.small()\n 0 }}"));
+    let d = error_with(
+        &format!("{decl}u8 main() {{ n := Node(3i64)\n i64 x = n.twice()\n 0 }}"),
+        "`twice` is not defined for `Node[i64]`",
+    );
+    assert!(d.labels.iter().any(|l| l.msg.contains("defined only for `Node[u32]`")), "{d:#?}");
+    err(&format!("{decl}u8 main() {{ p := Pair(true, 1u16)\n u8 s = p.small()\n 0 }}"), "`small` is not defined for `Pair[u1, u16]`");
+    // the same name in overlapping impls
+    err_labeled(
+        "copy struct Node[T](T v)\nimpl Node[T] { u8 .f() { 1 } }\nimpl Node[u32] { u8 .f() { 2 } }\nu8 main() { 0 }",
+        "`f` is defined twice for the instances that `Node[T]` and `Node[u32]` have in common",
+        &["`f` is defined here, for `Node[T]`"],
+    );
+    // disjoint instances may share names
+    ok("copy struct Node[T](T v)\nimpl Node[u8] { u8 .f() { 1 } }\nimpl Node[u32] { u8 .f() { 2 } }\n\
+        u8 main() { a := Node(1u8)\n b := Node(1u32)\n u8 x = a.f() + b.f()\n 0 }");
+    // associated functions through the instance on the path
+    ok("copy struct Node[T](T v)\nimpl Node[u32] { Self one() { Node(1) } }\nu8 main() { n := Node[u32]::one()\n 0 }");
+    err("copy struct Node[T](T v)\nimpl Node[u32] { Self one() { Node(1) } }\nu8 main() { n := Node[i8]::one()\n 0 }",
+        "`one` is not defined for `Node[i8]`");
 }

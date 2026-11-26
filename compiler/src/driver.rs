@@ -1,7 +1,9 @@
 //! Compiler driver: [`compile`] runs the pipeline load → type check → monomorphization → MIR construction → hybrid
 //! borrow checking → instrumentation report → C code generation → executable; it is reachable from the command line
-//! as `oofc build file.oof -o out` and `oofc check file.oof` ([`main_build`]). [`check`] runs the passes up to hybrid
-//! borrow checking on its own (for the language server, which reads unsaved documents through a [`SourceProvider`]).
+//! as `oofc build file.oof -o out` and `oofc check file.oof` ([`main_build`], which parses the command line into a
+//! [`Job`] and [`run`]s it; the build tool `poof` builds its jobs from `poof.toml`). [`check`] runs the passes up to
+//! hybrid borrow checking on its own, split into the [`front_end`] (through type checking) and the [`back_end`]; the
+//! language server runs them separately and reads unsaved documents through a [`SourceProvider`].
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +17,7 @@ use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::mir_build::{self, MirOutput};
 use crate::passes::monomorphization;
 use crate::passes::report;
-use crate::passes::resolver::{DiskSources, Program, ROOT_MODULE, SourceProvider, load_program_from};
+use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
 use crate::datastructures::symbols::SymbolTable;
 use crate::passes::type_checker::{check_program, collect_symbols};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
@@ -25,9 +27,10 @@ use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
     pub hbc: HbcMode,
-    /// runtime representation of the ownership forest (only affects code generation)
+    /// runtime lowering of the ownership checks and their bookkeeping
     pub ownership_repr: OwnershipRepr,
-    /// static mode for the whole program (`--static`, `--static=bounds`), in addition to the `@static` declarations
+    /// static mode for the whole program (`--strict`, `--static`, `--static=bounds`), in addition to the `@static`
+    /// and `@strict` declarations
     pub static_mode: StaticMode,
     /// `--no-cycle-checks`: remove the ownership cycle checks (ownership cycles then leak)
     pub no_cycle_checks: bool,
@@ -72,54 +75,111 @@ pub struct Rejected {
     pub symbols: SymbolTable,
 }
 
-/// Returns from [`check`] with the program rejected if the passes so far reported errors.
-macro_rules! reject_on_errors {
-    ($program:ident, $diags:ident, $symbols:ident) => {
-        if $diags.has_errors() {
-            return Err(Box::new(Rejected { program: $program, diags: $diags.list, symbols: $symbols }));
-        }
-    };
+/// The output of the front end (loading, resolution and type checking), which the language server answers its
+/// navigation requests from: also produced for programs with errors, as far as the front end got.
+#[derive(Debug)]
+pub struct FrontEnd {
+    pub program: Program,
+    /// the type-checked items and bodies (`None` if the root module could not be read)
+    pub typed: Option<Typed>,
+    /// the declarations and the uses of all names
+    pub symbols: SymbolTable,
+    /// the diagnostics of the front end (errors and warnings)
+    pub diags: Vec<Diag>,
+}
+
+impl FrontEnd {
+    /// Whether the front end rejected the program.
+    pub fn has_errors(&self) -> bool {
+        self.diags.iter().any(|d| d.severity == Severity::Error)
+    }
+}
+
+/// The output of the passes after the front end ([`back_end`]).
+#[derive(Debug)]
+pub struct BackEnd {
+    /// the program after monomorphization and lambda lifting
+    pub typed: Typed,
+    pub mir: MirOutput,
+    pub hbc: HbcOutput,
+    /// the diagnostics of all passes that are not errors (warnings)
+    pub warnings: Vec<Diag>,
 }
 
 /// Runs the pipeline on the program rooted at `path` (module files read through `sources`) from loading through
 /// hybrid borrow checking and static mode, stopping after the first pass that reports errors.
 pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Result<Checked, Box<Rejected>> {
+    let front = front_end(path, sources);
+    let rejected = front.has_errors();
+    let FrontEnd { mut program, typed, symbols, diags } = front;
+    let Some(typed) = typed.filter(|_| !rejected) else {
+        return Err(Box::new(Rejected { program, diags, symbols }));
+    };
+    match back_end(&mut program, typed, diags, options) {
+        Ok(BackEnd { typed, mir, hbc, warnings }) => Ok(Checked { program, typed, symbols, mir, hbc, warnings }),
+        Err(diags) => Err(Box::new(Rejected { program, diags, symbols })),
+    }
+}
+
+/// Loads the program rooted at `path` (module files read through `sources`), type-checks it and builds its symbol
+/// table. A program with syntax errors is type-checked as far as it was loaded (see [`reject_damaged`]).
+pub fn front_end(path: &Path, sources: &dyn SourceProvider) -> FrontEnd {
     let mut diags = Diags::default();
-    let mut program = load_program_from(path, sources, &mut diags);
+    let program = load_program_from(path, sources, &mut diags);
     if diags.has_errors() {
-        return Err(Box::new(reject_damaged(program, diags)));
+        return reject_damaged(program, diags);
     }
     let typed = check_program(&program, &mut diags);
     let symbols = collect_symbols(&program, &typed);
-    reject_on_errors!(program, diags, symbols);
-    let (mut typed, mono_diags) = monomorphization::run(&mut program, typed);
-    diags.list.extend(mono_diags);
-    reject_on_errors!(program, diags, symbols);
-    diags.list.extend(mir_build::lift(&mut program, &mut typed));
-    reject_on_errors!(program, diags, symbols);
-    let mut mir = mir_build::build(&program, &typed);
-    diags.list.append(&mut mir.diags);
-    reject_on_errors!(program, diags, symbols);
-    let settings = hbc::Settings { mode: options.hbc, cycle_checks: !options.no_cycle_checks };
-    let mut hbc = hbc::run(&program, &typed, &mut mir, settings);
-    diags.list.append(&mut hbc.diags);
-    reject_on_errors!(program, diags, symbols);
-    // full instrumentation keeps every check on purpose, so static mode only constrains the optimized analysis
-    if options.hbc == HbcMode::Optimized {
-        diags.list.extend(report::static_mode::violations(&program, &typed, &hbc.table, options.static_mode));
-    }
-    reject_on_errors!(program, diags, symbols);
-    Ok(Checked { program, typed, symbols, mir, hbc, warnings: diags.list })
+    FrontEnd { program, typed: Some(typed), symbols, diags: diags.list }
 }
 
-/// Rejects a program whose loading reported errors (`load_errors`: syntax errors, unreadable modules, conflicting
-/// names), after type-checking what was loaded: the diagnostics of the items that loaded without errors are kept, so
-/// that an error in one function does not hide those of the others. Type errors are dropped if an error lies outside
+/// Returns from [`back_end`] with the diagnostics if the passes so far reported errors.
+macro_rules! return_on_errors {
+    ($diags:ident) => {
+        if $diags.has_errors() {
+            return Err($diags.list);
+        }
+    };
+}
+
+/// Runs the passes after the front end on `program`, type-checked into `typed` without errors: monomorphization,
+/// MIR construction, hybrid borrow checking and static mode. `diags` are the diagnostics of the front end (warnings).
+/// Stops after the first pass that reports errors and returns the diagnostics of all passes then.
+pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: Options) -> Result<BackEnd, Vec<Diag>> {
+    let mut diags = Diags { list: diags };
+    let (mut typed, mono_diags) = monomorphization::run(program, typed);
+    diags.list.extend(mono_diags);
+    return_on_errors!(diags);
+    diags.list.extend(mir_build::lift(program, &mut typed));
+    return_on_errors!(diags);
+    let mut mir = mir_build::build(program, &typed);
+    diags.list.append(&mut mir.diags);
+    return_on_errors!(diags);
+    let settings = hbc::Settings {
+        mode: options.hbc,
+        cycle_checks: !options.no_cycle_checks,
+        ownership_repr: options.ownership_repr,
+    };
+    let mut hbc = hbc::run(program, &typed, &mut mir, settings);
+    diags.list.append(&mut hbc.diags);
+    return_on_errors!(diags);
+    // full instrumentation keeps every check on purpose, so static mode only constrains the optimized analysis
+    if options.hbc == HbcMode::Optimized {
+        diags.list.extend(report::static_mode::violations(program, &typed, &hbc.table, options.static_mode));
+    }
+    return_on_errors!(diags);
+    Ok(BackEnd { typed, mir, hbc, warnings: diags.list })
+}
+
+/// The front end of a program whose loading reported errors (`load_errors`: syntax errors, unreadable modules,
+/// conflicting names): what was loaded is type-checked; the diagnostics of the items that loaded without errors are
+/// kept, so that an error in one function does not hide those of the others. Type errors are dropped if an error lies outside
 /// the items (an item lost to a syntax error, a failed `use`), since the missing items could cause follow-up errors
 /// anywhere.
-fn reject_damaged(program: Program, mut load_errors: Diags) -> Rejected {
-    if program.module_named(ROOT_MODULE).is_none() {
-        return Rejected { program, diags: load_errors.list, symbols: SymbolTable::default() };
+fn reject_damaged(program: Program, mut load_errors: Diags) -> FrontEnd {
+    if !program.has_root() {
+        return FrontEnd { program, typed: None, symbols: SymbolTable::default(), diags: load_errors.list };
     }
     let mut type_diags = Diags::default();
     let typed = check_program(&program, &mut type_diags);
@@ -128,7 +188,7 @@ fn reject_damaged(program: Program, mut load_errors: Diags) -> Rejected {
         let intact = |d: &Diag| !damaged.iter().any(|(m, span)| *m == d.module && span.lo <= d.span.lo && d.span.lo < span.hi);
         load_errors.list.extend(type_diags.list.into_iter().filter(intact));
     }
-    Rejected { program, diags: load_errors.list, symbols }
+    FrontEnd { program, typed: Some(typed), symbols, diags: load_errors.list }
 }
 
 /// The module and span of every top-level item that contains one of the errors among `diags`, or `None` if an error
@@ -151,22 +211,23 @@ fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Spa
 /// compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
     let checked = check(path, &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
-    let report = emit(&checked, out, options).map_err(|e| vec![e])?;
+    let report = emit(&checked, out, &[]).map_err(|e| vec![e])?;
     Ok(Compiled { report, table: checked.hbc.table })
 }
 
 /// The passes after [`check`]: builds the instrumentation report and, if `out` is given, generates the C code and
-/// compiles it into the executable `out`. Returns the report, or the error of the C compiler.
-fn emit(checked: &Checked, out: Option<&Path>, options: Options) -> Result<Report, String> {
+/// compiles it into the executable `out` (with the C compiler flags `cflags`, then those of `OOFC_CFLAGS`). Returns
+/// the report, or the error of the C compiler.
+fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String]) -> Result<Report, String> {
     if std::env::var_os("OOFC_DUMP_MIR").is_some() {
         dump_mir(checked);
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
     let report = report::build(program, typed, &hbc.table);
     if let Some(out) = out {
-        let c = codegen::emit_c(program, typed, &mir.bodies, options.ownership_repr, &hbc.headers);
-        let flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
-        let flags: Vec<&str> = flags.split_whitespace().collect();
+        let c = codegen::emit_c(program, typed, &mir.bodies, &hbc.ownership, &hbc.headers);
+        let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
+        let flags: Vec<&str> = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace()).collect();
         codegen::build_executable_with(&c, out, &flags)?;
     }
     Ok(report)
@@ -200,15 +261,17 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \
-                     [--static[=bounds]] [--no-cycle-checks] [--ownership-repr=parent|label] [--diagnostics=pretty|plain] \
+                     [--strict|--static[=bounds]] [--no-cycle-checks] \
+                     [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
-                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--static[=bounds]] [--no-cycle-checks] \
-                     [--diagnostics=pretty|plain] [--color=auto|always|never]\n       \
+                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--no-cycle-checks] \
+                     [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
+                     [--color=auto|always|never]\n       \
                      oofc lsp";
 
-/// The form in which `oofc build` and `oofc check` print diagnostics and the text report (`--diagnostics=...`).
+/// The form in which diagnostics and the text report are printed (`--diagnostics=...`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum DiagStyle {
+pub enum DiagStyle {
     /// reports with source excerpts ([`crate::utils::diag::pretty`], [`report::pretty`])
     #[default]
     Pretty,
@@ -216,84 +279,128 @@ enum DiagStyle {
     Plain,
 }
 
-/// The command line of `oofc build` and `oofc check`.
-#[derive(Debug)]
-struct BuildArgs {
-    file: PathBuf,
-    /// the executable to write (`None` for `oofc check`)
-    out: Option<PathBuf>,
-    report: Option<report::Format>,
-    options: Options,
-    style: DiagStyle,
-    color: ColorChoice,
+impl DiagStyle {
+    /// The style named `pretty` or `plain`.
+    pub fn from_name(name: &str) -> Option<DiagStyle> {
+        match name {
+            "pretty" => Some(DiagStyle::Pretty),
+            "plain" => Some(DiagStyle::Plain),
+            _ => None,
+        }
+    }
+}
+
+/// One compilation as `oofc build` and `oofc check` run it (and the build tool `poof`): the program, the options of
+/// the pipeline, the flags of the C compiler and how diagnostics and the report are printed.
+#[derive(Debug, Clone)]
+pub struct Job {
+    /// the root module of the program
+    pub file: PathBuf,
+    /// the executable to write (`None`: only check the program)
+    pub out: Option<PathBuf>,
+    pub options: Options,
+    /// the report to print to standard output, if any
+    pub report: Option<report::Format>,
+    pub style: DiagStyle,
+    pub color: ColorChoice,
+    /// extra flags of the C compiler; those of the environment variable `OOFC_CFLAGS` follow them
+    pub cflags: Vec<String>,
+}
+
+impl Job {
+    /// The job compiling `file` into `out` (only checking it if `None`) with the default options.
+    pub fn new(file: PathBuf, out: Option<PathBuf>) -> Job {
+        Job {
+            file,
+            out,
+            options: Options::default(),
+            report: None,
+            style: DiagStyle::default(),
+            color: ColorChoice::default(),
+            cflags: Vec::new(),
+        }
+    }
+
+    /// Applies the command line option `flag`, one of the options of [`USAGE`] except `-o`. Returns `Ok(false)` if
+    /// `flag` is no such option, and the error message if its value is unknown.
+    pub fn apply_flag(&mut self, flag: &str) -> Result<bool, String> {
+        match flag {
+            "--report" | "--report=text" => self.report = Some(report::Format::Text),
+            "--report=json" => self.report = Some(report::Format::Json),
+            "--hbc=full" => self.options.hbc = HbcMode::Full,
+            "--hbc=optimized" | "--hbc=opt" => self.options.hbc = HbcMode::Optimized,
+            "--strict" => self.options.static_mode = StaticMode::Strict,
+            "--static" => self.options.static_mode = StaticMode::Checks,
+            "--static=bounds" => self.options.static_mode = StaticMode::ChecksAndBounds,
+            "--no-cycle-checks" => self.options.no_cycle_checks = true,
+            _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
+                self.style = DiagStyle::from_name(name).ok_or_else(|| {
+                    format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")
+                })?;
+            }
+            _ if let Some(name) = flag.strip_prefix("--color=") => {
+                self.color = ColorChoice::from_name(name).ok_or_else(|| {
+                    format!("error: unknown colour choice in `{flag}` (expected `auto`, `always` or `never`)")
+                })?;
+            }
+            _ if let Some(name) = flag.strip_prefix("--ownership-repr=") => {
+                self.options.ownership_repr = OwnershipRepr::from_name(name).ok_or_else(|| {
+                    let names: Vec<String> = OwnershipRepr::names().map(|n| format!("`{n}`")).collect();
+                    let names = names.join(", ");
+                    format!("error: unknown ownership representation in `{flag}` (expected one of {names})")
+                })?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
 }
 
 /// Parses the arguments of `oofc build` (`check_only`: of `oofc check`); on a usage error, returns the message.
-fn parse_build_args(args: &[String], check_only: bool) -> Result<BuildArgs, String> {
+fn parse_build_args(args: &[String], check_only: bool) -> Result<Job, String> {
     let mut file = None;
     let mut out = None;
-    let mut parsed = BuildArgs {
-        file: PathBuf::new(),
-        out: None,
-        report: None,
-        options: Options::default(),
-        style: DiagStyle::default(),
-        color: ColorChoice::default(),
-    };
+    let mut job = Job::new(PathBuf::new(), None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" if !check_only => out = it.next().cloned(),
-            "--report" | "--report=text" => parsed.report = Some(report::Format::Text),
-            "--report=json" => parsed.report = Some(report::Format::Json),
-            "--hbc=full" => parsed.options.hbc = HbcMode::Full,
-            "--hbc=optimized" | "--hbc=opt" => parsed.options.hbc = HbcMode::Optimized,
-            "--static" => parsed.options.static_mode = StaticMode::Checks,
-            "--static=bounds" => parsed.options.static_mode = StaticMode::ChecksAndBounds,
-            "--no-cycle-checks" => parsed.options.no_cycle_checks = true,
-            "--diagnostics=pretty" => parsed.style = DiagStyle::Pretty,
-            "--diagnostics=plain" => parsed.style = DiagStyle::Plain,
-            _ if let Some(name) = a.strip_prefix("--color=") => {
-                parsed.color = ColorChoice::from_name(name).ok_or_else(|| {
-                    format!("error: unknown colour choice in `{a}` (expected `auto`, `always` or `never`)")
-                })?;
-            }
-            _ if let Some(name) = a.strip_prefix("--ownership-repr=") => {
-                parsed.options.ownership_repr = OwnershipRepr::from_name(name).ok_or_else(|| {
-                    format!("error: unknown ownership representation in `{a}` (expected `parent` or `label`)")
-                })?;
-            }
+            _ if job.apply_flag(a)? => {}
             _ if file.is_none() && !a.starts_with('-') => file = Some(PathBuf::from(a)),
             _ => return Err(format!("error: unexpected argument `{a}`\n{USAGE}")),
         }
     }
-    parsed.file = file.ok_or_else(|| USAGE.to_string())?;
-    parsed.out = (!check_only).then(|| out.map(PathBuf::from).unwrap_or_else(|| parsed.file.with_extension("")));
-    Ok(parsed)
+    job.file = file.ok_or_else(|| USAGE.to_string())?;
+    job.out = (!check_only).then(|| out.map(PathBuf::from).unwrap_or_else(|| job.file.with_extension("")));
+    Ok(job)
 }
 
 /// `oofc build <file> [-o <out>] [--report[=json]] ...` and `oofc check <file> ...` (`check_only`: no executable is
-/// written; see [`USAGE`]). Prints the diagnostics to stderr, the report (if requested) to stdout and a one-line
-/// summary of it to stderr; returns the process exit code.
+/// written; see [`USAGE`]): parses the arguments and [`run`]s the job; returns the process exit code.
 pub fn main_build(args: &[String], check_only: bool) -> i32 {
-    let args = match parse_build_args(args, check_only) {
-        Ok(args) => args,
+    match parse_build_args(args, check_only) {
+        Ok(job) => run(&job),
         Err(msg) => {
             eprintln!("{msg}");
-            return 2;
+            2
         }
-    };
-    let checked = match check(&args.file, &DiskSources, args.options) {
+    }
+}
+
+/// Runs `job`: prints the diagnostics to stderr, the report (if requested) to stdout and a one-line summary of it to
+/// stderr. Returns the exit code: 0 on success, 1 if the program has errors or the C compiler failed.
+pub fn run(job: &Job) -> i32 {
+    let checked = match check(&job.file, &DiskSources, job.options) {
         Ok(checked) => checked,
         Err(rejected) => {
-            print_diags(&rejected.program, &rejected.diags, &args);
+            print_diags(&rejected.program, &rejected.diags, job);
             return 1;
         }
     };
-    print_diags(&checked.program, &checked.warnings, &args);
-    match emit(&checked, args.out.as_deref(), args.options) {
+    print_diags(&checked.program, &checked.warnings, job);
+    match emit(&checked, job.out.as_deref(), &job.cflags) {
         Ok(report) => {
-            print_report(&checked.program, &report, &args);
+            print_report(&checked.program, &report, job);
             0
         }
         Err(e) => {
@@ -303,11 +410,11 @@ pub fn main_build(args: &[String], check_only: bool) -> i32 {
     }
 }
 
-/// Prints `diags` (each once) to stderr in the form chosen on the command line.
-fn print_diags(program: &Program, diags: &[Diag], args: &BuildArgs) {
-    let mut renderer = Renderer::new(program, args.color.colors(&std::io::stderr()));
+/// Prints `diags` (each once) to stderr in the style of `job`.
+fn print_diags(program: &Program, diags: &[Diag], job: &Job) {
+    let mut renderer = Renderer::new(program, job.color.colors(&std::io::stderr()));
     for d in unique(diags) {
-        match args.style {
+        match job.style {
             // a blank line between the reports
             DiagStyle::Pretty => eprintln!("{}", renderer.render(d)),
             DiagStyle::Plain => eprintln!("{}", plain::render(program, d)),
@@ -315,11 +422,11 @@ fn print_diags(program: &Program, diags: &[Diag], args: &BuildArgs) {
     }
 }
 
-/// Prints the report in the format requested on the command line (if any) to stdout and its summary line to stderr.
-fn print_report(program: &Program, instr_report: &Report, args: &BuildArgs) {
-    match (args.report, args.style) {
+/// Prints the report requested by `job` (if any) to stdout and its summary line to stderr.
+fn print_report(program: &Program, instr_report: &Report, job: &Job) {
+    match (job.report, job.style) {
         (Some(report::Format::Text), DiagStyle::Pretty) => {
-            let mut renderer = Renderer::new(program, args.color.colors(&std::io::stdout()));
+            let mut renderer = Renderer::new(program, job.color.colors(&std::io::stdout()));
             print!("{}", report::pretty::render(instr_report, &mut renderer));
         }
         (Some(report::Format::Text), DiagStyle::Plain) => print!("{}", report::text::render(instr_report)),
@@ -346,9 +453,24 @@ mod tests {
     }
 
     #[test]
+    fn flags_set_the_options_of_a_job() {
+        let mut job = Job::new(PathBuf::from("main.oof"), None);
+        for flag in ["--report=json", "--hbc=full", "--static=bounds", "--no-cycle-checks", "--diagnostics=plain"] {
+            assert_eq!(job.apply_flag(flag), Ok(true), "{flag}");
+        }
+        assert_eq!(job.report, Some(report::Format::Json));
+        assert_eq!(job.options.hbc, HbcMode::Full);
+        assert_eq!(job.options.static_mode, StaticMode::ChecksAndBounds);
+        assert!(job.options.no_cycle_checks);
+        assert_eq!(job.style, DiagStyle::Plain);
+        assert_eq!(job.apply_flag("main.oof"), Ok(false));
+        assert!(job.apply_flag("--diagnostics=fancy").unwrap_err().contains("`pretty` or `plain`"));
+    }
+
+    #[test]
     fn syntax_errors_keep_the_type_errors_of_intact_items() {
         let errs = errors("u0 f() {\n    x := (\n}\nu32 g() {\n    return true\n}\nu8 main() { 0 }\n");
-        assert_eq!(errs, vec!["expected expression, found `}`", "mismatched types: expected `u32`, found `bool`"]);
+        assert_eq!(errs, vec!["expected expression, found `}`", "mismatched types: expected `u32`, found `u1`"]);
     }
 
     #[test]

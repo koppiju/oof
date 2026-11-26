@@ -4,11 +4,11 @@ use std.io
 
 copy struct Node(i32 value)
 
-copy enum Ref {
+copy enum Ref(
     One(&Node),
     Two(&Node, &Node),
     Nothing,
-}
+)
 
 i32 sum(Ref r) {
     match r {
@@ -25,17 +25,17 @@ u8 main() {
         r := Ref::Two(&*a, &*b)
         s := r                          // copy: both links are retained again
         t := Ref::One(&*b)
-        io::println("% % % %", sum(r), sum(s), sum(t), sum(Ref::Nothing))
+        io::println(f"{sum(r)} {sum(s)} {sum(t)} {sum(Ref::Nothing)}")
         mut rs := new [Ref]
         rs.push(r)
         rs.push(t)
         mut total := 0
         for i in 0..rs.len { total += sum(rs[i]) }
-        io::println("total %", total)
-        if Ref::Two(x, _) = s { io::println("first %", x.value) }
+        io::println(f"total {total}")
+        if Ref::Two(x, _) = s { io::println(f"first {x.value}") }
     }
     a = new Node(3)                     // no link into the old nodes is left: the counts are balanced
     b = new Node(4)
-    io::println("% %", a.value, b.value)
+    io::println(f"{a.value} {b.value}")
     0
 }

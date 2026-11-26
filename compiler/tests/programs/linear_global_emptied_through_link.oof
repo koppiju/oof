@@ -1,0 +1,18 @@
+//@ run
+// A mutable link into a linear global, used only in the body that created it, empties the global like a direct
+// `replace` does.
+use std.io
+
+struct Conn(i32 id)
+
+@tls mut ?Conn current = none
+
+u8 main() {
+    if some(c) = replace(&mut current, some(Conn(1))) { Conn::drop(c) }
+    r := &mut current
+    if some(c) = replace(r, none) {
+        io::println(f"conn {c.id}")
+        Conn::drop(c)
+    }
+    0
+}

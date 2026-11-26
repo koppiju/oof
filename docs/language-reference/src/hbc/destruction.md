@@ -21,7 +21,9 @@ to a group.
    specified order (variables in reverse declaration order; each object before the objects it owns; owned fields in
    declaration order; elements in index order). All storage of the group remains valid during this phase, so
    destructors may follow links to other members. Destructors may update links, but the ownership structure of the
-   group is frozen: moving an owner into, out of or within the group panics (or is rejected statically).
+   group is frozen: moving an owner into, out of or within the group panics (or is rejected statically). The one
+   exception is a destructor that [unpacks its receiver](#partially-moved-objects): it takes its own value out of
+   the group, under the rule given there.
 2. **Release.** All links stored inside the group (in fields of members, and local link variables leaving the scope) are
    released.
 3. **Check.** Every storage root of the group must now have a link count of zero — any remaining link comes from
@@ -52,7 +54,7 @@ The moved-out field is skipped in step 2 and 4.
 
 impl Pair {
     @implicit pub u0 drop(Self self) {
-        io::println("drop pair % (b = %)", self.id, self.b.id)   // `a` is not accessed
+        io::println(f"drop pair {self.id} (b = {self.b.id})")   // `a` is not accessed
     }
 }
 
@@ -63,33 +65,66 @@ impl Pair {
 ```
 
 This applies to every way a value can be destroyed: at the end of a scope (also when a function fails), when it is
-overwritten, as the target of an owner (the owner is then a shell, see below), and when an object is destroyed after
-one of its fields was moved out through a link. A value that was moved out as a whole is not destroyed at all, and a
-partially moved value of a [linear type](../ownership/lifecycle.md#destructors) with a written destructor must still
+overwritten, and as the target of an owner (the owner is then a shell, see below). A value that was moved out as a
+whole is not destroyed at all, and a partially moved value of a [linear type](../ownership/lifecycle.md#destructors) with a written destructor must still
 be consumed explicitly: destroying what remains of it would run its destructor (the provided field-wise destructor of
 a linear type does not run: its remaining fields are destroyed one by one).
 
-A destructor is compiled once, but it runs on complete objects as well as on partially moved ones. The destroying
-code therefore tells the destructor which fields of its receiver are available: a hidden argument with one bit per
-field, computed from what the destroying code knows — statically, from the flags the compiler keeps for fields
-moved out on some paths only (see [Initialization states](../ownership/init-states.md)), or from the null value left
-behind by a move through a link. In the destructor, every access to a field of `self` that is moved out of values of the type
-*somewhere in the program* first checks its bit. This is an initialization check `I` and appears in the
-[instrumentation report](report.md) with the reason *partially moved*; accesses to fields that are never moved out
-are not checked. Accessing the receiver as a whole (for example linking to `self`, as a method call does) checks all
-such fields. The bookkeeping the destructor itself performs on its receiver uses the bits too: on entry, the owners
-in the receiver become [ownership roots](ownership-forest.md) (`o`), but only those in available fields — a moved-out
-field still holds the owner of an object that lives on elsewhere, or has been destroyed already. Passing the
-availability as an argument, rather than storing it with the object, keeps objects free of
-an extra header word and makes the check independent of where the object lives (on the stack, inline in another
-object or on the heap), and it costs nothing for values that are destroyed completely. To make the check
-disappear, do not access the field in the destructor, or make it optional: moving out of an optional field leaves `none`, an available value.
+A destructor is compiled once, but it runs on complete objects as well as on partially moved ones. A field the
+destructor reads must therefore be there whenever it runs: **moving a field out of a value whose type's destructor
+reads that field is a compile error** (*since 0.0.6*; until 0.0.5 the destructor checked such reads at run time, the
+initialization check `I`). Using the receiver as a whole (for example linking to `self`, as a method call does)
+counts as reading every field. Optional fields are exempt: taking one leaves `none`, an available value.
+
+A value can always be taken apart **entirely** instead: an [unpacking](../expr/blocks.md#unpacking)
+(`id, a := g`) or a `match` arm binding the payload of an enum by value moves every field out at once. The value is
+consumed without its destructor, and the code that unpacks it is responsible for every field (*since 0.0.6*).
+
+```oof
+@affine struct Guarded(i32 id, Leaf a)
+
+impl Guarded {
+    @implicit pub u0 drop(Self self) { io::println(f"{self.id} {self.a.id}") }
+}
+
+g := Guarded(1, Leaf(10))
+x := g.a        // error: cannot move the field `a` out of a `Guarded`: the destructor of `Guarded` reads it
+id, a := g      // fine: unpacks `g` entirely (hint of the error above); the destructor of `g` does not run
+```
+
+The destroying code still tells the destructor which fields of its receiver are available: a hidden argument with one
+bit per field, computed from what the destroying code knows — statically, from the flags the compiler keeps for
+fields moved out on some paths only (see [Initialization states](../ownership/init-states.md)). The bookkeeping the
+destructor itself performs on its receiver uses the bits: on entry, the owners in the receiver become
+[ownership roots](ownership-forest.md) (`o`), but only those in available fields — a moved-out field still holds the
+owner of an object that lives on elsewhere, or has been destroyed already. Passing the availability as an argument,
+rather than storing it with the object, keeps objects free of an extra header word, and it costs nothing for values
+that are destroyed completely.
 
 The receiver of an `@implicit` destructor is a copy of the destroyed value, whose fields are destroyed after the
 destructor returns. The destructor may therefore take only optional fields out of `self` (*since 0.0.5*): a second
 hidden argument, the address of the destroyed value, lets the taken field be set to `none` there too, so that it is
-not destroyed a second time. Moving a non-optional field out of `self`, or declaring the receiver `mut`, is a
-compile error (an explicit destructor consumes its receiver and has neither restriction).
+not destroyed a second time. Moving a non-optional field out of `self`, moving `self` as a whole (*since 0.0.6*:
+its parts would be destroyed twice, or the destructor would run again on the moved value), or declaring the receiver
+`mut`, is a compile error (an explicit destructor consumes its receiver and has none of these restrictions). The
+destructor uses `self` in place — it reads its fields and links to it (`match &self { .. }`) — or takes it apart
+entirely by [unpacking](../expr/blocks.md#unpacking) it (`l, t := self`, or `match self { E::A(l) => .. }`): it then
+owns every field and disposes of each itself (also a non-optional linear field), and the destruction finds the
+destroyed value consumed, so nothing is destroyed twice and the destructor does not run again (*since 0.0.6*).
+
+Unpacking takes the value out of the destruction group while the other destructors of the group still run and may
+follow links into the group. Two rules keep that safe, both without a new runtime check:
+
+- **The value's storage is unreachable.** A destructor may unpack `self` only if no link of the program can point
+  into the storage of a value of its type: no link is created whose target lies in a storage root that can hold
+  such a value and overlaps it (a link to the value, to a part of it, or to something containing it). Otherwise the
+  unpacking is a compile error (``the destructor of `Holder` cannot unpack `self`: values of `Holder` may be
+  linked``), labelling a link that could reach it; the hint proposes taking optional fields instead, or an explicit
+  destructor. So the emptied value is never observed.
+- **The objects it owns keep their checks.** The objects the value owns (through owners) live on in the
+  destructor's bindings, which destroy them, each with its lifetime check, when they end. A link into such an object
+  from another member of the group makes that check fail (a reported runtime check, or a compile error where the
+  analysis proves it), exactly as for any other destruction of a linked object.
 
 An owner whose target has been moved out (completely or in part) still owns the allocation. It joins the group as
 a *shell*: the remaining initialized parts of the target are members as usual, and the shell contributes only the

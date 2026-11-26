@@ -1,0 +1,13 @@
+//@ compile-fail: the payload of a `Lease` cannot be bound by value here: it is declared in another module
+// Binding the payload of an enum with a destructor by value unpacks it and skips the destructor: only the module
+// declaring the enum may do it (review finding: any module could skip a private destructor).
+use src.modules.lease::{ Lease, Token }
+
+u8 main() {
+    l := Lease::Active(new Token(1))
+    match l {
+        Lease::Active(t) => {},
+        Lease::Expired => {},
+    }
+    0
+}

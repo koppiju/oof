@@ -1,0 +1,340 @@
+//! What surrounds a position in a file, for completion and signature help, which are asked for in half-written code:
+//! the text just before the position ([`Trigger`]), the checked body the position lies in ([`BodyAt`]) with the
+//! locals visible there, and the types of expressions in it.
+//!
+//! The parser recovers at statement and item boundaries, so the body being written is usually type-checked up to
+//! the statement at the position. Where the text at the position did not make it into the typed HIR (a statement
+//! the parser dropped), receivers are resolved from their text instead: a chain of names `a.b.c` starting with a
+//! visible local.
+
+use std::collections::HashMap;
+
+use crate::datastructures::ir::ast::{self, ItemKind};
+use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::mir_build::TyCx;
+
+use super::FileView;
+
+/// What the text before a position asks to be completed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Trigger<'s> {
+    /// a member after `receiver.`; the receiver ends at `dot`
+    Member { dot: usize },
+    /// a function after `receiver->` (D101); the receiver ends at `arrow`
+    Move { arrow: usize },
+    /// an item of the path `a::b::` (its segments)
+    Path(Vec<&'s str>),
+    /// a name in scope; `statement`: at the start of a statement or item
+    Name { statement: bool },
+}
+
+/// Whether `c` can be part of a name (names are ASCII).
+pub(super) fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// The start of the name that ends at `offset` (`offset` itself if there is none).
+pub(super) fn name_start(source: &str, offset: usize) -> usize {
+    source[..offset].trim_end_matches(is_name_char).len()
+}
+
+/// `source[..offset]` without the blanks at its end (line breaks included).
+fn trimmed(source: &str, offset: usize) -> &str {
+    source[..offset].trim_end()
+}
+
+/// What the text before `offset` asks to be completed: the name being written starts at the returned offset.
+/// `None` inside a line comment.
+pub(super) fn trigger(source: &str, offset: usize) -> Option<(usize, Trigger<'_>)> {
+    let line_start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+    if source[line_start..offset].contains("//") {
+        return None;
+    }
+    let start = name_start(source, offset);
+    let before = trimmed(source, start);
+    let trigger = if let Some(receiver) = before.strip_suffix('.').filter(|r| !r.ends_with('.')) {
+        Trigger::Member { dot: receiver.trim_end().len() }
+    } else if let Some(receiver) = before.strip_suffix("->") {
+        Trigger::Move { arrow: receiver.trim_end().len() }
+    } else if before.ends_with("::") {
+        Trigger::Path(path_before(source, before.len()))
+    } else {
+        let new_line = source[before.len()..start].contains('\n');
+        let statement = before.is_empty() || before.ends_with(['{', '}', ';']) || new_line;
+        Trigger::Name { statement }
+    };
+    Some((start, trigger))
+}
+
+/// The segments of the path `a::b::` that ends at `end` (just after its last `::`).
+fn path_before(source: &str, mut end: usize) -> Vec<&str> {
+    let mut segments = Vec::new();
+    while source[..end].ends_with("::") {
+        let name_end = trimmed(source, end - 2).len();
+        let start = name_start(source, name_end);
+        if start == name_end {
+            break;
+        }
+        segments.push(&source[start..name_end]);
+        end = trimmed(source, start).len();
+    }
+    segments.reverse();
+    segments
+}
+
+/// The chain of names `a.b.c` that ends at `end`, if the text there is one.
+pub(super) fn name_chain(source: &str, end: usize) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut end = end;
+    loop {
+        let start = name_start(source, end);
+        if start == end {
+            return Vec::new();
+        }
+        names.push(&source[start..end]);
+        match trimmed(source, start).strip_suffix('.') {
+            Some(rest) if !rest.ends_with('.') => end = rest.trim_end().len(),
+            _ => break,
+        }
+    }
+    names.reverse();
+    names
+}
+
+/// The checked body that a position lies in, with where its locals are visible.
+pub(super) struct BodyAt<'a> {
+    pub owner: DefId,
+    pub body: &'a hir::Body,
+    /// the end of the region in which each local declared by a construct of the body is visible (parameters and
+    /// the variables of the outermost block are visible up to the end of the function)
+    scope_ends: HashMap<LocalId, usize>,
+}
+
+impl<'a> BodyAt<'a> {
+    fn new(owner: DefId, body: &'a hir::Body) -> Self {
+        let mut scope_ends = HashMap::new();
+        let outermost = body.expr(body.value).span.hi;
+        for e in &body.exprs {
+            for local in e.kind.declared_locals() {
+                scope_ends.insert(local, e.span.hi);
+            }
+            let mut bound_in = |pat: PatId, end: usize| {
+                for local in bindings(body, pat) {
+                    scope_ends.insert(local, end);
+                }
+            };
+            match &e.kind {
+                hir::ExprKind::Match { arms, .. } => {
+                    arms.iter().for_each(|arm| bound_in(arm.pat, body.expr(arm.body).span.hi));
+                }
+                hir::ExprKind::If { cond: hir::Cond::Pattern { pat, .. }, .. }
+                | hir::ExprKind::While { cond: hir::Cond::Pattern { pat, .. }, .. } => bound_in(*pat, e.span.hi),
+                _ => {}
+            }
+        }
+        // the outermost block may be cut off by a syntax error: its locals stay visible after it
+        scope_ends.retain(|_, end| *end < outermost);
+        BodyAt { owner, body, scope_ends }
+    }
+
+    /// Whether `local` is visible at `offset`: declared before it, in a region that has not ended.
+    fn visible(&self, local: LocalId, offset: usize) -> bool {
+        let decl = self.body.local(local);
+        decl.span.hi <= offset && self.scope_ends.get(&local).is_none_or(|end| offset <= *end)
+    }
+
+    /// The locals visible at `offset`, the innermost one of every name (compiler temporaries excluded).
+    pub fn visible_locals(&self, offset: usize) -> Vec<LocalId> {
+        let mut by_name: HashMap<&str, LocalId> = HashMap::new();
+        for (i, l) in self.body.locals.iter().enumerate() {
+            let id = LocalId(i as u32);
+            let named = !l.name.starts_with('<') && l.name != "_";
+            if named && self.visible(id, offset) {
+                let entry = by_name.entry(l.name.as_str()).or_insert(id);
+                if self.body.local(*entry).span.lo < l.span.lo {
+                    *entry = id;
+                }
+            }
+        }
+        let mut locals: Vec<LocalId> = by_name.into_values().collect();
+        locals.sort();
+        locals
+    }
+
+    /// The visible local named `name` at `offset`.
+    pub fn local_named(&self, name: &str, offset: usize) -> Option<LocalId> {
+        self.visible_locals(offset).into_iter().find(|l| self.body.local(*l).name == name)
+    }
+
+    /// The scrutinee of the innermost `match` whose patterns `offset` lies among: inside the `match`, but not in its
+    /// scrutinee, a guard or the body of an arm.
+    pub fn scrutinee_at(&self, offset: usize) -> Option<ExprId> {
+        let contains = |e: ExprId| {
+            let span = self.body.expr(e).span;
+            span.lo <= offset && offset <= span.hi
+        };
+        let mut found: Option<(ExprId, Span)> = None;
+        for e in &self.body.exprs {
+            let hir::ExprKind::Match { scrutinee, arms } = &e.kind else { continue };
+            let in_arm = arms.iter().any(|a| contains(a.body) || a.guard.is_some_and(contains));
+            let inside = e.span.lo < offset && offset < e.span.hi && !contains(*scrutinee) && !in_arm;
+            if inside && found.is_none_or(|(_, span)| span.lo <= e.span.lo) {
+                found = Some((*scrutinee, e.span));
+            }
+        }
+        found.map(|(s, _)| s)
+    }
+
+    /// The outermost expression that ends at `end` (the receiver before a `.`).
+    pub fn expr_ending_at(&self, end: usize) -> Option<ExprId> {
+        let mut found: Option<(ExprId, Span)> = None;
+        for (i, e) in self.body.exprs.iter().enumerate() {
+            if e.span.hi == end && e.span.lo < end && found.is_none_or(|(_, span)| e.span.lo < span.lo) {
+                found = Some((ExprId(i as u32), e.span));
+            }
+        }
+        found.map(|(e, _)| e)
+    }
+}
+
+/// The locals bound by the pattern `pat` and its sub-patterns.
+fn bindings(body: &hir::Body, pat: PatId) -> Vec<LocalId> {
+    let p = body.pat(pat);
+    match &p.kind {
+        hir::PatKind::Binding { local, .. } => vec![*local],
+        hir::PatKind::Some(inner) => bindings(body, *inner),
+        hir::PatKind::Variant { fields, .. } => fields.iter().flat_map(|f| bindings(body, *f)).collect(),
+        hir::PatKind::Or(alternatives) => alternatives.iter().flat_map(|a| bindings(body, *a)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The type after automatic dereferencing through owners, links and shared-mutable storage, as member access does.
+pub(super) fn dereferenced(typed: &Typed, mut ty: TyId) -> TyId {
+    while let TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Smu(target) = typed.types.kind(ty) {
+        ty = *target;
+    }
+    ty
+}
+
+impl<'a> FileView<'a> {
+    /// The checked body of the function or global that `offset` lies in. Half-written code may cut an item short,
+    /// so an item whose braces are not balanced extends up to the next item.
+    pub(super) fn body_at(&self, offset: usize) -> Option<BodyAt<'a>> {
+        let typed = self.analysis.typed.as_ref()?;
+        let module = self.analysis.program.module(self.module);
+        let mut items: Vec<&ast::Item> = Vec::new();
+        flatten_items(&module.ast.items, &mut items);
+        items.sort_by_key(|i| i.span.lo);
+        let index = items.partition_point(|i| i.span.lo <= offset).checked_sub(1)?;
+        let item = items[index];
+        let text = &module.source[item.span.lo..item.span.hi];
+        let closed = text.matches('{').count() == text.matches('}').count();
+        if !matches!(item.kind, ItemKind::Fn(_) | ItemKind::Static(_)) || (closed && item.span.hi < offset) {
+            return None;
+        }
+        let owner = *self.analysis.program.node_defs.get(&(self.module, item.id))?;
+        let body = typed.bodies.get(&owner).or_else(|| typed.generic.bodies.get(&owner));
+        let body = body.or_else(|| typed.statics.get(&owner).map(|(_, b)| b))?;
+        Some(BodyAt::new(owner, body))
+    }
+
+    /// The type of the receiver that ends at `end` (before a `.`), in `body`: the type of the expression there, or
+    /// the type reached by the chain of names there from a visible local.
+    pub(super) fn receiver_type(&self, body: &BodyAt, end: usize) -> Option<TyId> {
+        if let Some(e) = body.expr_ending_at(end) {
+            return Some(body.body.expr(e).ty);
+        }
+        let source = &self.analysis.program.module(self.module).source;
+        let chain = name_chain(source, end);
+        let (first, fields) = chain.split_first()?;
+        let mut ty = body.body.local(body.local_named(first, end)?).ty;
+        for field in fields {
+            ty = self.field_type(ty, field)?;
+        }
+        Some(ty)
+    }
+
+    /// The receiver that ends at `end` if `->` may move it (D101): a chain of names `a.b.c` from a visible local that
+    /// reaches no value through a link, a raw address or shared-mutable storage (owners are followed: their targets
+    /// are owned), of a type whose values are moved rather than copied. Returns its text and its type.
+    pub(super) fn movable_receiver(&self, body: &BodyAt, end: usize) -> Option<(String, TyId)> {
+        let typed = self.analysis.typed.as_ref()?;
+        let source = &self.analysis.program.module(self.module).source;
+        let chain = name_chain(source, end);
+        let (first, fields) = chain.split_first()?;
+        let mut ty = body.body.local(body.local_named(first, end)?).ty;
+        for field in fields {
+            while let TyKind::Owner { target, .. } = typed.types.kind(ty) {
+                ty = *target;
+            }
+            let TyKind::Struct { def, .. } = typed.types.kind(ty) else { return None };
+            ty = typed.structs.get(def)?.fields.iter().find(|f| f.name == *field)?.ty;
+        }
+        let tcx = TyCx { program: &self.analysis.program, typed };
+        (!tcx.is_copy(ty)).then(|| (chain.join("."), ty))
+    }
+
+    /// The type of the field `name` of a value of type `ty` (after dereferencing).
+    fn field_type(&self, ty: TyId, name: &str) -> Option<TyId> {
+        let typed = self.analysis.typed.as_ref()?;
+        match typed.types.kind(dereferenced(typed, ty)) {
+            TyKind::Struct { def, .. } => {
+                let fields = &typed.structs.get(def)?.fields;
+                fields.iter().find(|f| f.name == name).map(|f| f.ty)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The items with their members (the functions of impls, traits and extern blocks), in no particular order.
+fn flatten_items<'i>(items: &'i [ast::Item], out: &mut Vec<&'i ast::Item>) {
+    for item in items {
+        out.push(item);
+        match &item.kind {
+            ItemKind::Impl(i) => flatten_items(&i.items, out),
+            ItemKind::Trait(t) => flatten_items(&t.items, out),
+            ItemKind::Extern(e) => flatten_items(&e.items, out),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The trigger at the end of `text`.
+    fn at_end(text: &str) -> Option<(usize, Trigger<'_>)> {
+        trigger(text, text.len())
+    }
+
+    #[test]
+    fn triggers_are_read_from_the_text_before_the_position() {
+        assert_eq!(at_end("    p.x"), Some((6, Trigger::Member { dot: 5 })));
+        assert_eq!(at_end("f(a).\n"), Some((6, Trigger::Member { dot: 4 })));
+        assert_eq!(at_end("p->jo"), Some((3, Trigger::Move { arrow: 1 })));
+        assert_eq!(at_end("a.b ->"), Some((6, Trigger::Move { arrow: 3 })));
+        assert_eq!(at_end("x := Color::Re"), Some((12, Trigger::Path(vec!["Color"]))));
+        assert_eq!(at_end("util :: Shape ::"), Some((16, Trigger::Path(vec!["util", "Shape"]))));
+        assert_eq!(at_end("{ re"), Some((2, Trigger::Name { statement: true })));
+        assert_eq!(at_end("x := a\n    re"), Some((11, Trigger::Name { statement: true })));
+        assert_eq!(at_end("x := re"), Some((5, Trigger::Name { statement: false })));
+        // a range is not a member access
+        assert_eq!(at_end("0.."), Some((3, Trigger::Name { statement: false })));
+        assert_eq!(at_end("x := 1 // p."), None);
+    }
+
+    #[test]
+    fn name_chains_end_at_a_position() {
+        assert_eq!(name_chain("q := this.a.b", 13), vec!["this", "a", "b"]);
+        // the receiver of `b` is not a name
+        assert_eq!(name_chain("f(x).b", 6), Vec::<&str>::new());
+        assert_eq!(name_chain("x + ", 4), Vec::<&str>::new());
+    }
+}

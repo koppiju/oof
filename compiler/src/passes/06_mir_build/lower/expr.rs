@@ -19,7 +19,8 @@ impl Builder<'_, '_> {
             ExprKind::Block(b) => self.block_into(dest, b),
             ExprKind::Unsafe(x) => self.expr_into(dest, *x),
             ExprKind::Context(_) => {
-                self.internal_error("a `context` block was not lifted before MIR construction", "run `mir_build::lift` first")
+                let what = "a `context` block was not lifted before MIR construction";
+                self.internal_error(what, "run `mir_build::lift` first")
             }
             ExprKind::Lambda { .. } => {
                 self.internal_error("a lambda was not lifted before MIR construction", "run `mir_build::lift` first")
@@ -33,6 +34,7 @@ impl Builder<'_, '_> {
             ExprKind::With { binding, mutable, place, body } => self.with_into(dest, *binding, *mutable, *place, *body),
             ExprKind::Lock { targets, body } => self.lock_into(dest, targets, *body),
             ExprKind::Return(v) => self.return_from(*v),
+            ExprKind::Assume(c) => self.assume(*c),
             ExprKind::Break { value } => self.break_from(*value),
             ExprKind::Continue => self.continue_in(),
             ExprKind::Handle { call, ok, handler } => self.handle_into(dest, *call, *ok, handler),
@@ -59,8 +61,9 @@ impl Builder<'_, '_> {
                 let op = self.operand(*x);
                 self.assign(dest.clone(), Rvalue::New(op));
             }
-            ExprKind::Discard(x) => {
-                // evaluated into a temporary that is destroyed at the end of the statement
+            ExprKind::Discard(x) | ExprKind::Leak(x) => {
+                // evaluated into a temporary that is destroyed at the end of the statement (the address of a leaked
+                // owning raw pointer needs no destruction)
                 self.eval_to_temp(*x);
             }
             _ => {
@@ -73,7 +76,8 @@ impl Builder<'_, '_> {
     /// `place = value` and `place op= value`. Values that need destruction or hold owners are evaluated into a
     /// temporary first; then the old value is destroyed (`Drop` marker), the ownership check of the install runs,
     /// and the new value is moved in. The check comes after the destruction because a destructor of the old value
-    /// may move owners (through stored links) so that the install would close an ownership cycle.
+    /// may move owners (through stored links) so that the install would close an ownership cycle. A place behind
+    /// a raw pointer is written without destroying its old value (D139).
     fn assign_expr(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) {
         let ty = self.ty(place);
         if let Some(op) = op {
@@ -92,7 +96,9 @@ impl Builder<'_, '_> {
         let src = Place::local(self.temp(ty));
         self.expr_into(&src, value);
         let p = self.place(place);
-        self.push(StatementKind::Drop(p.clone()));
+        if !self.behind_raw_pointer(place) {
+            self.push(StatementKind::Drop(p.clone()));
+        }
         self.ownership_check(&src, ty, &p);
         self.assign(p, Rvalue::Use(Operand::Move(src)));
     }

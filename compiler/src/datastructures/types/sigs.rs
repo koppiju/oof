@@ -99,8 +99,16 @@ pub struct FnSig {
     pub static_mode: StaticDecl,
 }
 
+impl FnSig {
+    /// Whether the function is an associated function whose first parameter is `Self` by value, which
+    /// `x->f(..)` calls with `x` (D101).
+    pub fn takes_self(&self) -> bool {
+        self.receiver.is_none() && self.self_ty.is_some() && self.params.first().map(|p| p.ty) == self.self_ty
+    }
+}
+
 /// The error ids of the program and the contents of the named error sets (`docs/language-reference/src/items/errsets.md`).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ErrorIds {
     /// every error id of the program, in declaration order (= `DefId` order); at run time, `ids[i]` is represented
     /// by the number `i + 1` (0 is the success of a fallible call)
@@ -119,7 +127,7 @@ impl ErrorIds {
 }
 
 /// Output of the front end.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Typed {
     pub types: Types,
     pub common: Common,
@@ -131,6 +139,9 @@ pub struct Typed {
     pub statics: HashMap<DefId, (TyId, hir::Body)>,
     /// the shared-mutable (`smu`) global variables (`docs/language-reference/src/concurrency.md#global-variables`)
     pub smu_statics: HashSet<DefId>,
+    /// the thread-local (`@tls`) global variables: every thread has its own instances, initialized when the thread
+    /// starts and destroyed when it ends (`docs/language-reference/src/items/globals.md#tls`)
+    pub tls_statics: HashSet<DefId>,
     /// the functions lifted from `context` blocks (by `mir_build::contexts`, before MIR construction), with the mode
     /// of each parameter (one per captured local, in order)
     pub contexts: HashMap<DefId, Vec<hir::CaptureMode>>,
@@ -138,6 +149,17 @@ pub struct Typed {
     /// expressions, folded by the type checker (`docs/language-reference/src/items/globals.md`); the code generator emits them as C
     /// constants instead of initializing them at startup
     pub static_consts: HashMap<DefId, i128>,
+    /// the globals of a linear type that can hold nothing (`?T`, `[T]`): they must be empty when their thread ends,
+    /// a static obligation of hybrid borrow checking (`passes::hbc::linear_globals`)
+    pub linear_globals: HashSet<DefId>,
+    /// the globals with initializers, in the order they run (D103): first the globals shared by all threads, before
+    /// `main` — those with constant initializers (each after the globals it reads), then those with run-time
+    /// initializers, module by module (a module after the modules it uses) in declaration order —, then the `@tls`
+    /// globals in the same two groups (on every thread when it starts). The globals are destroyed in the reverse
+    /// order: the shared ones after `main` returns, the `@tls` ones when their thread ends.
+    pub init_order: Vec<DefId>,
+    /// the globals whose initializers are not constant expressions or read such a global (D103)
+    pub runtime_inits: HashSet<DefId>,
     /// type-checked function bodies
     pub bodies: HashMap<DefId, hir::Body>,
     /// the `main` function, if the program has one
@@ -145,6 +167,9 @@ pub struct Typed {
     /// generic items, traits and implementations; emptied by monomorphization, after which `structs`, `enums`,
     /// `fns` and `bodies` describe concrete items only
     pub generic: GenericItems,
+    /// the instances of generic structs and enums → their generic declarations (`Pair[u32, u1]` → `Pair`), filled by
+    /// monomorphization: messages that ask to change a declaration name the declaration, not the instance
+    pub generic_of: HashMap<DefId, DefId>,
 }
 
 impl Typed {

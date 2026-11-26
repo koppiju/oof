@@ -1,9 +1,0 @@
-//@ compile-fail: relocation check R0002 always fails
-// optimized twin of relocation.oof: the push definitely relocates the buffer while 'r' links into it
-u8 main() {
-    mut b := new [i32]
-    b.push(1)
-    &i32 r = &b[0]
-    for i in 0..100 { b.push(i) }
-    0
-}

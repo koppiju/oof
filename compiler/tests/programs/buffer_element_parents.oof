@@ -3,12 +3,12 @@
 copy struct Val(i64 v)
 @affine struct Item(*Val val)
 u0 put(&mut Item it, *Val v) { it.val = v }       // O check: walks the ownership parents of `it`
-u0 move_last_to_front(&mut [*Item] b) {
+u0 move_last_to_front(&mut [*mut Item] b) {
     last := b.pop()?!
     b[0] = last                                    // o: parent of the item := b's element storage
 }
 u8 main() {
-    mut b := new [*Item]
+    mut b := new [*mut Item]
     b.push(new Item(new Val(0)))
     b.push(new Item(new Val(1)))
     move_last_to_front(&mut b)

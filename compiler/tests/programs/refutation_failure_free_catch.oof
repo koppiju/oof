@@ -4,7 +4,7 @@
 // (fuzzer finding of 2026-11-13; book: hbc/report.md, "Refuted checks"). Its twin
 // `refutation_failing_catch_refuted.oof` calls a function that can fail.
 use std.io
-errset Err { BAD }
+errset Err ( BAD )
 @affine struct Inner(i32 v, [i32] items)
 @affine struct Outer(i32 v, Inner inner)
 
@@ -14,7 +14,7 @@ u8 main() {
     mut Outer x = Outer(1, Inner(2, new [i32]))
     &mut i32 r = &mut x.inner.v
     n := measure(&mut x.inner) catch { consume(x.inner) }
-    io::println("% %", n, *r)
+    io::println(f"{n} {*r}")
     0
 }
 

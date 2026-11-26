@@ -6,22 +6,23 @@
 //!
 //! The implicit bounds of the type parameters of a type (`Copy` for copy types, `Affine` for `@affine` types without a
 //! written destructor) are also *implied* where the type is applied to type parameters in the header of an impl
-//! (`impl[T] Pair[T] { .. }`) or in the signature of a function (`T first[T](Pair[T] p)`), so generic code over such
+//! (`impl Pair[T] { .. }`) or in the signature of a function (`T first[T](Pair[T] p)`), so generic code over such
 //! types does not have to repeat them.
 
 use super::Checker;
 use super::affinity::Member;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::{Binding, DROP};
 use crate::utils::diag::Diag;
 
 /// Attributes that no longer exist, with the replacement to suggest.
 const REMOVED_ATTRS: [(&str, &str); 2] = [
-    ("copy", "hint: declare a copy type as `copy struct` or `copy enum`"),
-    ("clone", "hint: write `@impl(Clone)` to let the compiler implement `Clone`"),
+    ("copy", "declare a copy type as `copy struct` or `copy enum`"),
+    ("clone", "write `@impl(Clone)` to let the compiler implement `Clone`"),
 ];
 
 impl<'p> Checker<'p> {
@@ -36,9 +37,19 @@ impl<'p> Checker<'p> {
         let is_type = is_struct || matches!(item.kind, ast::ItemKind::Enum(_));
         for a in &item.attrs {
             if let Some((_, hint)) = REMOVED_ATTRS.iter().find(|(name, _)| *name == a.name.name) {
-                self.error_note(a.span, format!("the attribute `@{}` does not exist", a.name.name), *hint);
+                self.error_because(
+                    a.span,
+                    format!("the attribute `@{}` does not exist", a.name.name),
+                    "it was replaced by a keyword or another attribute (D59)",
+                    hint,
+                );
             } else if a.name.name == "impl" && !is_struct {
-                self.error_note(a.span, "`@impl` is only allowed on structs", "hint: remove `@impl`");
+                self.error_because(
+                    a.span,
+                    "`@impl` is only allowed on structs",
+                    "the compiler implements traits from the fields of a struct",
+                    "remove `@impl`",
+                );
             } else if a.name.name == "affine" && !is_type {
                 self.error_notes(
                     a.span,
@@ -52,15 +63,15 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement. `Clone` is the only trait the
-    /// compiler implements on request; on a struct (and `Copy` on a struct) the request is redundant.
+    /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement: `Clone` and `Fmt` (D115); `Clone`
+    /// (and `Copy`) on a copy struct is redundant.
     pub(super) fn collect_impl_requests(&mut self) {
         let items: Vec<_> = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, *s)).collect();
         for (def, module, item, s) in items {
             self.enter_module(module);
             for a in item.attrs.iter().filter(|a| a.name.name == "impl") {
                 if a.args.is_empty() {
-                    self.error_note(a.span, "`@impl` needs the traits to implement", "write e.g. `@impl(Clone)`");
+                    self.error_hint(a.span, "`@impl` needs the traits to implement", "write e.g. `@impl(Clone)`");
                 }
                 for arg in &a.args {
                     if let Some(tr) = self.requested_trait(arg) {
@@ -76,21 +87,14 @@ impl<'p> Checker<'p> {
         let path = match &arg.kind {
             ast::ExprKind::Path { path, type_args } if type_args.is_empty() => path,
             _ => {
-                self.error(arg.span, "the arguments of `@impl` must be trait names");
+                let d = self
+                    .err(arg.span, "the arguments of `@impl` must be trait names")
+                    .hint("write the traits the compiler implements, e.g. `@impl(Clone, Fmt)`");
+                self.emit(d);
                 return None;
             }
         };
-        match self.program.resolve_path(self.module, path) {
-            Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Trait => Some(d),
-            Some(_) => {
-                self.error(arg.span, format!("`{}` is not a trait", super::path_str(path)));
-                None
-            }
-            None => {
-                self.error(arg.span, format!("cannot find trait `{}` in this scope", super::path_str(path)));
-                None
-            }
-        }
+        self.resolve_trait(path, arg.span)
     }
 
     /// `@impl(tr)` on the struct `def`.
@@ -113,10 +117,13 @@ impl<'p> Checker<'p> {
             self.diags.push(d);
         } else if Some(tr) == self.lang.clone {
             self.derived_clone.insert(def);
+            self.clone_requests.insert(def, arg.span);
+        } else if Some(tr) == self.lang.fmt {
+            self.derived_fmt.insert(def);
         } else {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
-            let note = format!("only `Clone` can be requested with `@impl`; write `impl {} for {} {{ .. }}`", tn, name);
-            self.error_note(arg.span, msg, note);
+            let why = "only `Clone` and `Fmt` can be requested with `@impl`";
+            self.error_because(arg.span, msg, why, format!("write `impl {} for {} {{ .. }}`", tn, name));
         }
     }
 
@@ -217,7 +224,7 @@ impl<'p> Checker<'p> {
             K::Array { elem: t, .. }
             | K::Slice { elem: t, .. }
             | K::Optional(t)
-            | K::Owner(t)
+            | K::Owner { target: t, .. }
             | K::Buffer(t)
             | K::Smu(t)
             | K::Link { target: t, .. }
@@ -267,25 +274,101 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `@impl(Clone)` on a move type (`docs/language-reference/src/items/structs.md#impl`): every field type must implement `Clone`
-    /// (fields whose type depends on a type parameter: for the instances that are clone types).
-    pub(super) fn check_derived_clone(&mut self, def: DefId, s: &ast::StructItem) {
-        let Some(clone) = self.lang.clone else { return };
+    /// `@impl(Tr)` of the trait `tr` (`Clone` or `Fmt`, `docs/language-reference/src/items/structs.md#impl`) on the
+    /// struct `def`: every field type must implement `tr` (fields whose type depends on a type parameter: for the
+    /// instances that do); `does` says what the implementation does with every field.
+    pub(super) fn check_derived_fields(&mut self, def: DefId, s: &ast::StructItem, tr: DefId, does: &str) {
         let sig = self.structs[&def].clone();
+        let tn = self.program.def(tr).name.clone();
         for (f, ast_f) in sig.fields.iter().zip(&s.fields) {
-            if !self.types.has_params(f.ty) && !self.implements(f.ty, clone) {
+            if !self.types.has_params(f.ty) && !self.implements(f.ty, tr) {
                 let ts = self.ty_str(f.ty);
-                let msg = format!("field `{}` of type `{}` does not implement `Clone`", f.name, ts);
-                self.error(ast_f.span, format!("`@impl(Clone)` is not possible for `{}`: {}", s.name.name, msg));
+                let msg = format!("field `{}` of type `{}` does not implement `{tn}`", f.name, ts);
+                self.error_because(
+                    ast_f.span,
+                    format!("`@impl({tn})` is not possible for `{}`: {}", s.name.name, msg),
+                    does,
+                    format!("implement `{tn}` for `{ts}`, or write `impl {tn} for {} {{ .. }}` by hand", s.name.name),
+                );
             }
         }
+    }
+
+    /// `@impl(Clone)` on the struct `def` (D138): no field may hold a link (or slice), also not inside an
+    /// optional, an array or an inline struct or enum. A clone made field by field would link into the original
+    /// value (a cloned list node's `prev` points into the old list), and copying a `&mut` link out of the
+    /// read-only `&Self` would give write access through it. The error is reported at `Clone` in the attribute,
+    /// with a label on every such field. Returns whether it was reported.
+    pub(super) fn check_derived_clone_links(&mut self, def: DefId, s: &ast::StructItem) -> bool {
+        let sig = self.structs[&def].clone();
+        let mut linking = Vec::new();
+        for (f, ast_f) in sig.fields.iter().zip(&s.fields) {
+            if let Some(link) = self.link_stored_inline(f.ty, &mut Vec::new()) {
+                let (ty, link) = (self.ty_str(f.ty), self.ty_str(link));
+                let label = match ty == link {
+                    true => format!("`{}` holds a link (`{ty}`)", f.name),
+                    false => format!("`{}` holds a link: `{ty}` stores `{link}`", f.name),
+                };
+                linking.push((ast_f.span, label));
+            }
+        }
+        if linking.is_empty() {
+            return false;
+        }
+        let name = &s.name.name;
+        let at = self.clone_requests.get(&def).copied().unwrap_or(s.name.span);
+        let msg = format!("`Clone` cannot be implemented for `{name}`: it has fields that hold links");
+        let mut d = self.err(at, msg);
+        for (span, label) in linking {
+            d = d.label(self.module, span, label);
+        }
+        let d = d
+            .note(
+                "the implicit `clone` copies every field: a copied link still points into the original value, and \
+                 copying a `&mut` link out of the read-only `&Self` would give write access to what it links",
+            )
+            .hint(format!("implement `Clone` for `{name}` by hand (`impl Clone for {name} {{ .. }}`), or don't store links in `{name}`"));
+        self.emit(d);
+        true
+    }
+
+    /// The link or slice type a value of type `ty` stores inline: itself, or in an optional, an array, or the fields
+    /// of an inline struct or enum (not in the objects of owners). `visiting` holds the types being visited.
+    fn link_stored_inline(&mut self, ty: TyId, visiting: &mut Vec<TyId>) -> Option<TyId> {
+        if visiting.contains(&ty) {
+            return None;
+        }
+        visiting.push(ty);
+        let (def, args) = match self.types.kind(ty).clone() {
+            TyKind::Link { .. } | TyKind::Slice { .. } => return Some(ty),
+            TyKind::Optional(inner) | TyKind::Array { elem: inner, .. } => return self.link_stored_inline(inner, visiting),
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } => (def, args),
+            _ => return None,
+        };
+        let fields: Vec<TyId> = match (self.structs.get(&def), self.enums.get(&def)) {
+            (Some(s), _) => s.fields.iter().map(|f| f.ty).collect(),
+            (None, Some(e)) => e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect(),
+            (None, None) => Vec::new(),
+        };
+        fields.into_iter().find_map(|f| {
+            let f = self.types.subst(f, &args);
+            self.link_stored_inline(f, visiting)
+        })
     }
 
     /// Reports a private field of struct `def` accessed outside of its module
     /// (`docs/language-reference/src/items/visibility.md`).
     pub(super) fn check_field_visible(&mut self, def: DefId, field: &str, is_pub: bool, span: Span) {
         if !is_pub && self.program.def(def).module != self.module {
-            self.error(span, format!("field `{}` of `{}` is private", field, self.program.def(def).name));
+            let name = self.program.def(def).name.clone();
+            let decl = self.program.children(def).iter().copied().find(|f| self.program.def(*f).name == field);
+            let label = decl.map(|f| self.def_label(f, format!("`{name}.{field}` is declared here without `pub`")));
+            let d = self
+                .err(span, format!("field `{}` of `{}` is private", field, name))
+                .with_label_opt(label)
+                .note("a field without `pub` can only be accessed in the module that declares its struct")
+                .hint(format!("declare the field `pub`, or access it through a public method of `{name}`"));
+            self.emit(d);
         }
     }
 }

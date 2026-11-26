@@ -18,6 +18,6 @@ u8 main() {
     s.items.push(&*a)
     s.put(0, &*b)
     a = new Item(3)                 // no link to the old `a` is left
-    io::println("% %", s.items[0].v, a.v)
+    io::println(f"{s.items[0].v} {a.v}")
     0
 }

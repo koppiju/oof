@@ -2,8 +2,9 @@
 //!
 //! [`MustLinks`] computes the facts "holder `h` definitely contains a counted link to `LocalRoot(x)`, to the heap
 //! object currently owned by the local owner `x` (`Owned(x)`), or into the element buffer of the local buffer `x`
-//! (`BufData(x)`)". A lifetime / relocation check that inspects such a target while the fact holds fails whenever
-//! it is executed (book: `hbc/lifetime.md`, "The rule": a program that definitely violates the rule is rejected).
+//! (`BufData(x)`)". A lifetime check that inspects such a target while the fact holds fails whenever it is executed
+//! (book: `hbc/lifetime.md`, "The rule": a program that definitely violates the rule is rejected). Relocation
+//! checks of `push` are not refuted: they run only when the array has to grow.
 //!
 //! **Empty buffers.** A growable array allocates its element storage on its first `push`; before that it has no
 //! storage, and a link into it carries a null root, which the runtime neither counts nor checks. A link into the
@@ -14,10 +15,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
-    TerminatorKind,
+    Body, Const, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
@@ -63,20 +62,7 @@ type Must = BTreeMap<Local, MustTgt>;
 
 impl<'r> MustLinks<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> MustLinks<'r> {
-        let mut addressed = BTreeSet::new();
-        for bb in &body.blocks {
-            for st in &bb.statements {
-                if let StatementKind::Assign(
-                    _,
-                    Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. },
-                ) = &st.kind
-                    && place.global.is_none()
-                    && rel.first_crossing(&body.locals, place).1 == Crossing::None
-                {
-                    addressed.insert(place.local);
-                }
-            }
-        }
+        let addressed = super::link_flow::addressed_locals(rel, body);
         MustLinks { rel, body, addressed }
     }
 
@@ -127,7 +113,9 @@ impl<'r> MustLinks<'r> {
                     Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => {
                         self.classify(place).filter(|t| !matches!(t, MustTgt::BufData(_)) || proves_storage(rv))
                     }
-                    Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) => q.whole_local().and_then(|h| s.get(&h).copied()),
+                    Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) => {
+                        q.whole_local().and_then(|h| s.get(&h).copied())
+                    }
                     _ => None,
                 };
                 // a whole owner / buffer moved into another local: the facts follow the value
@@ -201,20 +189,16 @@ impl<'r> MustLinks<'r> {
             }
             StatementKind::StorageLive(_)
             | StatementKind::Rt(_)
+            | StatementKind::EmptyObligation(_)
             | StatementKind::ReleaseLocks { .. }
             | StatementKind::Nop => true,
         }
     }
 
-    fn terminator(&self, s: &mut Must, t: &TerminatorKind, refuted: &mut dyn FnMut(Refutation)) -> bool {
-        let TerminatorKind::Call { callee, args, destination, .. } = t else { return true };
-        if let Callee::Intrinsic { kind: Intrinsic::Push, site: Some(id) } = callee
-            && let Some(x) = args.first().and_then(Operand::place).and_then(Place::whole_local)
-            && let Some((h, _)) = s.iter().find(|(_, t)| **t == MustTgt::BufData(x))
-        {
-            refuted(Refutation { check: *id, holder: *h, target: x });
-            return false;
-        }
+    /// The relocation check of a `push` is never refuted: it runs only when the array is full, which the analysis
+    /// does not know, so a `push` under a definite link need not fail.
+    fn terminator(&self, s: &mut Must, t: &TerminatorKind) {
+        let TerminatorKind::Call { args, destination, .. } = t else { return };
         for a in args {
             if let Some(q) = a.place()
                 && q.global.is_none()
@@ -226,7 +210,6 @@ impl<'r> MustLinks<'r> {
             }
         }
         Self::overwritten(s, destination);
-        true
     }
 
     fn block(&self, b: usize, s: &mut Must, refuted: &mut dyn FnMut(Refutation)) -> bool {
@@ -236,7 +219,8 @@ impl<'r> MustLinks<'r> {
                 return false;
             }
         }
-        self.terminator(s, &bb.terminator.kind, refuted)
+        self.terminator(s, &bb.terminator.kind);
+        true
     }
 
     /// All checks that fail whenever they are executed.

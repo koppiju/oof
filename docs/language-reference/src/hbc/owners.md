@@ -8,8 +8,8 @@ comes into existence and ceases to exist as a whole.
 
 ## Ownership
 
-A heap allocation is created by `new` and is owned by exactly one *owning place* of type `*T` (or `?*T`, or a
-growable array element of owner type). The owning place is either
+A heap allocation is created by `new` and is owned by exactly one *owning place* of type `*T` or `*mut T` (or `?*T`, or
+a growable array element of owner type). The owning place is either
 
 - in a local variable — the allocation is an **ownership root**, or
 - in another heap allocation — that allocation is its **ownership parent**.

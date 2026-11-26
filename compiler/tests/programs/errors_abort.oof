@@ -1,6 +1,6 @@
 //@ panic: unhandled error MathErr::DIV_ZERO from call to div
 // `call!!` panics with the error id and the callee if the call fails.
-errset MathErr { DIV_ZERO, OVERFLOW }
+errset MathErr ( DIV_ZERO, OVERFLOW )
 
 u32 div(u32 a, u32 b) !MathErr {
     if b == 0 { oof::DIV_ZERO }

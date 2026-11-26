@@ -13,10 +13,14 @@ neither destroyed nor relocated while the link exists ([Lifetime protection](lif
 [Address stability](address-stability.md)).
 
 Creating a `&mut` link requires a mutable place: a `mut` variable, a field reached through a mutable path, or the
-target of a `&mut` link, or the target of an owner stored in a mutable place.
+target of a `&mut` link or of an owner `*mut T` that is not frozen (see
+[Mutable places](../expr/index.md#mutable-places)).
 
-A link stored in a local variable exists until the end of the variable's scope, until the variable is assigned a
-different link, or until its value is moved away. It does not end at its last use.
+A link stored in a local variable ends after its last use on every path (*since 0.0.6*; before, it lived until the
+end of the variable's scope), at the latest when the variable is assigned a different link or its value is moved
+away. A link stored in a field of a heap object or in a growable array exists until it is overwritten or its holder
+is destroyed. Held views (below) are not links: a `lock` block and an arm with in-place bindings hold their view,
+and their bindings, until the end of their block (see [How long a link lives](lifetime.md#how-long-a-link-lives)).
 
 ## Accesses
 
@@ -62,6 +66,11 @@ lock buffer as mut v {
 }
 ```
 
+A `match` arm (or a pattern condition) that binds a part of a move type through a link holds a view as well, for
+the whole arm: on the storage root of the matched value, shared through a `&` link and exclusive through a `&mut`
+link (*since 0.0.7*). Its bindings denote the parts in place, like the binding of a `lock` block; see
+[Bindings](../expr/match.md#bindings). The rules below apply to it in the same way.
+
 The same construct protects [shared-mutable](../concurrency.md) (`smu`) variables across threads. On ordinary
 storage, which only one thread can access at a time, it makes exclusivity explicit and checkable; on `smu` storage it
 acquires a reader-writer lock.
@@ -75,6 +84,32 @@ While a **held view** is active:
 A conflicting access is a compile error if the compiler can show it definitely happens while the view is held, and
 a runtime check otherwise. Inside the block, accesses through the view need no checks, and the compiler may assume
 the place is not modified by other code — as if no other links to it existed.
+
+### Which accesses are checked
+
+*Since 0.0.6* (before, an access was checked against every view of the program on a root of a matching type). An
+access is checked only if a conflicting view can be held on its storage root while it runs. The views that can be
+held at an access are those of the running function (the `lock` blocks around the access, the contexts it started
+and has not joined) and those its callers hold at the call.
+
+- The frame storage of a local variable can only be viewed by the function it belongs to, unless a link to it is
+  stored somewhere or kept by a called function; the same holds for heap storage the variable owns as long as its
+  [region](lifetime.md#links-into-owned-storage) is tracked and holds no storage that came from a parameter. An
+  access to such a root is checked only against the function's own views *on that root*: a loop counter is not
+  checked because some other integer is locked.
+- An access to any other root (through a link parameter, a stored link) is checked if the function itself or one of
+  its (transitive) callers may hold a conflicting view on a root of a matching type at that point. Functions that
+  are called through function pointers or run as contexts are assumed to run under every view of the program.
+
+```oof
+i64 scale(&mut Cell c, i64 by) {
+    mut i64 before = c.v                // no check: outside the block, and no caller holds a view on a `Cell`
+    lock *c as mut x {
+        for i in 0..by { x.v += before }    // `i` and `before` are private to `scale`
+    }
+    c.v
+}
+```
 
 Held views exist for code that relies on exclusive access across calls, typically container implementations that keep
 raw pointers into their storage, and for performance-critical loops. Ordinary code rarely needs them: link

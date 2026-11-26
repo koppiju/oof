@@ -10,9 +10,9 @@ use std.io
 
 u8 main() {
     values := [4, 8, 15, 16, 23, 42]
-    io::println("% %", find(&values, 15) ?? -1, find(&values, 7) ?? -1)
+    io::println(f"{find(&values, 15) ?? -1} {find(&values, 7) ?? -1}")
     if some(i) = find(&values, 42) {
-        io::println("found at %", i)
+        io::println(f"found at {i}")
     }
     0
 }

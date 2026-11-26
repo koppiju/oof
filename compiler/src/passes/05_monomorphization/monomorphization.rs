@@ -23,6 +23,7 @@
 //! Instantiation must terminate: a generic function that calls itself with ever larger type arguments
 //! (`f[T]` calling `f[*T]`) is reported once the nesting of type arguments exceeds [`MAX_TYPE_DEPTH`].
 
+mod fmt_glue;
 mod glue;
 mod instances;
 mod resolve;
@@ -150,7 +151,8 @@ impl<'a> Mono<'a> {
         }
     }
 
-    fn finish(self) -> (Typed, Vec<Diag>) {
+    fn finish(mut self) -> (Typed, Vec<Diag>) {
+        self.typed.generic_of = self.adt_origin.into_iter().map(|(inst, (generic, _))| (inst, generic)).collect();
         (self.typed, self.diags)
     }
 }

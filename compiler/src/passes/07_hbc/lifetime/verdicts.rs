@@ -1,19 +1,22 @@
 //! Verdicts of lifetime checks (`L`), relocation checks (`R`) and link counts (`l`), from the results of the
 //! analyses of this module.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
-use super::explain;
+use super::explain::{self, moved_from_variable};
 use super::header_free::LocalLinks;
 use super::link_counts::{Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected};
-use super::linkable::heap_reasons;
+use super::linkable::{heap_reasons, owned_link_fields};
 use super::refutation::Refutation;
-use crate::datastructures::instrumentation::{InstrInfo, Reason, Verdict, category};
+use super::regions::{Regions, Tracking};
+use crate::datastructures::instrumentation::{InstrInfo, Reason, ReasonKind, Verdict, category};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Operand, Place, RtOpKind, StatementKind, TerminatorKind,
 };
-use crate::passes::hbc::types::{Crossing, TySet};
+use crate::passes::hbc::assumable;
+use crate::passes::hbc::dataflow::in_cycle;
+use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
 use crate::passes::hbc::{Hbc, sorted_defs};
 use crate::passes::mir_build::{MirOutput, pretty};
 use crate::utils::diag::Diag;
@@ -21,86 +24,251 @@ use crate::utils::items::def_module;
 
 /// A lifetime or relocation check of a body.
 enum CheckSite<'b> {
-    /// the lifetime check of a destruction group, or of one place (`CheckUnlinked`)
-    Lifetime(&'b [Place]),
+    /// the lifetime check of a destruction group, or of one place (`CheckUnlinked`; `test`: the test of a memory
+    /// predicate, which does not fail)
+    Lifetime { places: &'b [Place], test: bool },
     /// the relocation check of a growable array (`CheckBufferUnlinked`, or the check of `push` or `pop`; `None`: the
     /// buffer is not known)
     Relocation(Option<&'b Place>),
 }
 
-/// The lifetime and relocation checks of a body, in block and statement order.
-fn check_sites(body: &Body) -> Vec<(InstrId, CheckSite<'_>)> {
+/// The lifetime and relocation checks of a body with the blocks they are in, in block and statement order.
+fn check_sites(body: &Body) -> Vec<(InstrId, usize, CheckSite<'_>)> {
     let mut out = Vec::new();
-    for bb in &body.blocks {
+    for (b, bb) in body.blocks.iter().enumerate() {
         for st in &bb.statements {
             match &st.kind {
-                StatementKind::DestroyGroup { places, check: Some(id), .. } => out.push((*id, CheckSite::Lifetime(places))),
+                StatementKind::DestroyGroup { places, check: Some(id), .. } => {
+                    out.push((*id, b, CheckSite::Lifetime { places, test: false }))
+                }
                 StatementKind::Rt(op) => match &op.kind {
                     RtOpKind::CheckUnlinked { place } => {
-                        out.push((op.id, CheckSite::Lifetime(std::slice::from_ref(place))))
+                        let site = CheckSite::Lifetime { places: std::slice::from_ref(place), test: op.test.is_some() };
+                        out.push((op.id, b, site))
                     }
-                    RtOpKind::CheckBufferUnlinked { buffer } => out.push((op.id, CheckSite::Relocation(Some(buffer)))),
+                    RtOpKind::CheckBufferUnlinked { buffer } => {
+                        out.push((op.id, b, CheckSite::Relocation(Some(buffer))))
+                    }
                     _ => {}
                 },
                 _ => {}
             }
         }
         if let TerminatorKind::Call {
-            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(id) }, args, ..
+            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(id) },
+            args,
+            ..
         } = &bb.terminator.kind
         {
-            out.push((*id, CheckSite::Relocation(args.first().and_then(Operand::place))));
+            out.push((*id, b, CheckSite::Relocation(args.first().and_then(Operand::place))));
         }
     }
     out
 }
 
+/// The holders and carriers that may still link into the storage a check inspects, with what the check needs to
+/// say why it stays.
+pub(crate) struct Linking<'a> {
+    pub check: InstrId,
+    pub holders: &'a [Local],
+    /// the check lies in a loop
+    pub in_loop: bool,
+}
+
+/// Why a check stays because of `linking`. `into` names the checked storage (`{}` stands for the list of names).
+///
+/// - A carrier that keeps links in heap storage it owns (an owner of an object with link fields, a growable array
+///   of links) is a *stored link*, like the links of heap objects the analysis does not follow.
+/// - Link variables and carriers with all their links in their frame storage (structs, enums and arrays of links)
+///   are local links: a *path join* or *loop*. Most of them end at their last use (D124), so such a holder is
+///   usually used after the check ([`live_local_holders`]).
+pub(crate) fn held_links(rel: &TypeRel, body: &Body, linking: &Linking, into: &str) -> Vec<Reason> {
+    let name = |h: &Local| format!("`{}`", rel.tcx.place_desc(&body.locals, &Place::local(*h)));
+    let names = |hs: &[Local]| hs.iter().map(name).collect::<BTreeSet<String>>().into_iter().collect::<Vec<_>>();
+    let (stored, local): (Vec<Local>, Vec<Local>) =
+        linking.holders.iter().partition(|h| rel.links_in_heap(body.local(**h).ty));
+    let mut reasons = Vec::new();
+    if !local.is_empty() {
+        let kind = if linking.in_loop { ReasonKind::Loop } else { ReasonKind::PathJoin };
+        reasons.push(Reason::new(kind, format!("{} may still link {into}", names(&local).join(", "))));
+    }
+    if !stored.is_empty() {
+        let fields: BTreeSet<_> = stored.iter().flat_map(|h| owned_link_fields(rel, body.local(*h).ty)).collect();
+        let (defs, links): (Vec<_>, Vec<String>) = fields.into_iter().unzip();
+        let links = if links.is_empty() { "links".to_string() } else { format!("{} links", links.join(", ")) };
+        let what = format!("{links} stored in {} may point {into}", names(&stored).join(", "));
+        reasons.push(Reason::new(ReasonKind::StoredLink, what).about(defs));
+    }
+    reasons
+}
+
+/// The local holders of `linking` (link variables and carriers whose links are all in their frame storage) that
+/// are used after the check: the links in them are alive there, so a check that they may make fail is a static
+/// obligation (D124: a link ends at its last use, so destroying or moving its target before a later use is an
+/// error, as in Rust).
+pub(crate) fn live_local_holders(rel: &TypeRel, body: &Body, linking: &Linking) -> Vec<Local> {
+    let local = linking.holders.iter().filter(|h| !rel.links_in_heap(body.local(**h).ty));
+    local.filter(|h| !explain::link_sites(body, linking.check, **h).used.is_empty()).copied().collect()
+}
+
+/// How the reasons of [`held_links`] name heap storage of a tracked region.
+pub(crate) const INTO_CHECKED_STORAGE: &str = "into the checked storage here";
+
+/// A lifetime check that link variables (or local values of links) used after it may make fail: a static
+/// obligation (D124), reported by [`Hbc::live_links_error`] unless a fact proves the check.
+pub(crate) struct LiveLinks {
+    pub check: InstrId,
+    /// the holders used after the check
+    pub holders: Vec<Local>,
+    /// the local whose frame storage the holders may link into (`None`: heap storage of a region)
+    pub target: Option<Local>,
+}
+
+/// What the analyses of this module know at the checks of one body.
+struct Checks<'c, 'r> {
+    rel: &'r TypeRel<'r>,
+    body: &'c Body,
+    links: &'c LocalLinks,
+    counted: &'c TySet,
+    regions: &'c Regions,
+    /// the blocks in a loop
+    cyclic: Vec<bool>,
+}
+
+/// The reasons of one check, and the holders used after it that may make it fail.
+#[derive(Default)]
+struct Found {
+    reasons: Vec<Reason>,
+    live: Vec<Local>,
+    target: Option<Local>,
+}
+
+impl Found {
+    fn held(&mut self, rel: &TypeRel, body: &Body, linking: &Linking, into: &str) {
+        self.reasons.extend(held_links(rel, body, linking, into));
+        self.live_holders(rel, body, linking, None);
+    }
+
+    fn live_holders(&mut self, rel: &TypeRel, body: &Body, linking: &Linking, target: Option<Local>) {
+        for h in live_local_holders(rel, body, linking) {
+            if !self.live.contains(&h) {
+                self.live.push(h);
+                self.target = self.target.or(target);
+            }
+        }
+    }
+}
+
+impl Checks<'_, '_> {
+    /// The reasons of the check `id` (in block `b`) on the heap roots `roots` of its `i`-th place.
+    fn heap(&self, id: InstrId, b: usize, i: usize, roots: &TySet, found: &mut Found) {
+        if !roots.intersects(self.counted) {
+            return;
+        }
+        match self.regions.tracking(id, i) {
+            Tracking::Tracked(holders) => {
+                let linking = Linking { check: id, holders, in_loop: self.cyclic[b] };
+                found.held(self.rel, self.body, &linking, INTO_CHECKED_STORAGE);
+            }
+            Tracking::Untracked => found.reasons.extend(heap_reasons(self.rel, roots, self.counted)),
+        }
+    }
+
+    /// The reasons of the check `id` (in block `b`) on the frame storage of the place `p`, if it is a counted local
+    /// root of the body (by the local-link analysis).
+    fn frame(&self, id: InstrId, b: usize, p: &Place, found: &mut Found) {
+        let links = self.links;
+        if p.global.is_none()
+            && self.rel.last_crossing(&self.body.locals, p) == Crossing::None
+            && links.linked.contains(&p.local)
+            && !links.header_free.contains(&p.local)
+        {
+            found.reasons.extend(links.reasons.get(&p.local).cloned().unwrap_or_default());
+            let holders: Vec<Local> = links.held.get(&(id, p.local)).into_iter().flatten().copied().collect();
+            let linking = Linking { check: id, holders: &holders, in_loop: self.cyclic[b] };
+            found.live_holders(self.rel, self.body, &linking, Some(p.local));
+        }
+    }
+
+    /// The reason of the test of `unlinked(p)` for a place `p` reached through a link (D130): the test asks whether
+    /// links other than that access path point into the root containing `p`, which may be a variable of another
+    /// function (a caller's, through a link parameter) that the analyses of this body do not see.
+    fn through_link(&self, p: &Place, found: &mut Found) {
+        if !matches!(self.rel.last_crossing(&self.body.locals, p), Crossing::Link(_)) {
+            return;
+        }
+        let (kind, why) = match self.body.args().any(|a| a == p.local) {
+            true => (ReasonKind::Parameter, "a variable of a caller"),
+            false => (ReasonKind::StoredLink, "storage"),
+        };
+        let place = self.rel.tcx.place_desc(&self.body.locals, p);
+        let what = format!("`{place}` is reached through a link: it may lie in {why} that other links point into");
+        found.reasons.push(Reason::new(kind, what));
+    }
+}
+
 impl Hbc<'_, '_> {
     /// Verdicts of the lifetime checks of destruction groups and of the relocation checks of one body: proven
     /// unless a checked root may be linked by a counted link (a counted local, or a heap root of one of the
-    /// `counted` heap root types, see the module documentation of `lifetime`).
-    pub(in crate::passes::hbc) fn lifetime_checks(&mut self, body: &Body, links: &LocalLinks, counted: &TySet) {
-        let rel = self.rel;
-        let heap = |roots: &TySet, reasons: &mut Vec<Reason>| {
-            if roots.intersects(counted) {
-                reasons.extend(heap_reasons(rel, roots, counted));
-            }
-        };
-        let place_reasons = |p: &Place, reasons: &mut Vec<Reason>| {
-            // heap roots by type; the counted local roots of this body by the local-link analysis
-            heap(&destruction_roots(rel, body, std::slice::from_ref(p), true, &|_| false), reasons);
-            if p.global.is_none()
-                && rel.last_crossing(&body.locals, p) == Crossing::None
-                && links.linked.contains(&p.local)
-                && !links.header_free.contains(&p.local)
-            {
-                reasons.extend(links.reasons.get(&p.local).cloned().unwrap_or_default());
-            }
-        };
-        for (id, site) in check_sites(body) {
-            let mut reasons = Vec::new();
+    /// `counted` heap root types, see the module documentation of `lifetime`). A check on heap storage of a tracked
+    /// region (`regions`) stays only if a holder may still link into the region. Returns the lifetime checks
+    /// (not tests) that local holders used after them may make fail: their static obligations.
+    pub(in crate::passes::hbc) fn lifetime_checks(
+        &mut self,
+        body: &Body,
+        links: &LocalLinks,
+        counted: &TySet,
+        regions: &Regions,
+    ) -> Vec<LiveLinks> {
+        let cx = Checks { rel: self.rel, body, links, counted, regions, cyclic: in_cycle(body) };
+        let mut obligations = Vec::new();
+        for (id, b, site) in check_sites(body) {
+            let mut found = Found::default();
             match site {
-                CheckSite::Lifetime(places) => places.iter().for_each(|p| place_reasons(p, &mut reasons)),
-                CheckSite::Relocation(buf) => heap(&buffer_roots(rel, body, buf), &mut reasons),
+                CheckSite::Lifetime { places, test } => {
+                    for (i, p) in places.iter().enumerate() {
+                        let roots = destruction_roots(cx.rel, body, std::slice::from_ref(p), true, &|_| false);
+                        cx.heap(id, b, i, &roots, &mut found);
+                        cx.frame(id, b, p, &mut found);
+                        if test {
+                            cx.through_link(p, &mut found);
+                        }
+                    }
+                    if !test && !found.live.is_empty() {
+                        obligations.push(LiveLinks { check: id, holders: found.live.clone(), target: found.target });
+                    }
+                }
+                CheckSite::Relocation(buf) => cx.heap(id, b, 0, &buffer_roots(cx.rel, body, buf), &mut found),
             }
+            let mut reasons = found.reasons;
             reasons.sort();
             reasons.dedup();
             let v = if reasons.is_empty() { Verdict::Proven } else { Verdict::Residual(reasons) };
             self.verdicts.insert(id, v);
         }
+        obligations
+    }
+
+    /// The operation a lifetime check guards, as its description says it (`destroying `x` at the end of the scope`),
+    /// with a temporary holding a value moved out of a variable (`discard x`) named by that variable; and that
+    /// variable.
+    fn checked_operation(&self, body: &Body, info: &InstrInfo, target: Option<Local>) -> (String, Option<Local>) {
+        let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
+        let mut what =
+            info.description.split_once(": ").map(|(_, w)| w.to_string()).unwrap_or_else(|| info.description.clone());
+        let Some(target) = target else { return (what, None) };
+        let source = moved_from_variable(body, target);
+        if let Some(x) = source.filter(|x| *x != target) {
+            what = what.replace(&format!("`{}`", desc(target)), &format!("the value moved out of `{}`", desc(x)));
+        }
+        (what, source)
     }
 
     /// Reports a check that always fails (a compile error) and records it as refuted.
     pub(in crate::passes::hbc) fn refute(&mut self, body: &Body, instrs: &[InstrInfo], r: Refutation) {
         let Some(info) = instrs.iter().find(|i| i.id == r.check) else { return };
         let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
-        let mut what =
-            info.description.split_once(": ").map(|(_, w)| w.to_string()).unwrap_or_else(|| info.description.clone());
-        // a temporary holding a value moved out of a variable (`discard x`) is named by that variable
-        let source = moved_from_variable(body, r.target);
-        if let Some(x) = source.filter(|x| *x != r.target) {
-            what = what.replace(&format!("`{}`", desc(r.target)), &format!("the value moved out of `{}`", desc(x)));
-        }
+        let (what, source) = self.checked_operation(body, info, Some(r.target));
         let msg = format!(
             "{} check {} always fails: {what}, but `{}` still links into it",
             category(r.check.kind),
@@ -113,49 +281,83 @@ impl Hbc<'_, '_> {
             true => format!("the link stored in `{}`", desc(r.holder)),
             false => "the link".to_string(),
         };
-        let (why, hint) = match (r.check.kind, source) {
-            (RtKind::RelocationCheck, _) => (
-                format!("{holder} must end before the growable array may grow: growing may move its elements to new \
-                         storage, and the link would dangle"),
-                "use an index instead of a link, or create the link after the last `push`".to_string(),
-            ),
-            (_, Some(x)) => (
+        let (why, hint) = match source {
+            Some(x) => (
                 format!("{holder} must end before `{}` is destroyed: the link would dangle", desc(x)),
                 format!("use {holder} only before this point, or keep `{}` alive until its last use", desc(x)),
             ),
-            (_, None) => (
+            None => (
                 format!("{holder} must end before the linked object is destroyed: the link would dangle"),
                 format!("use {holder} only before this point"),
             ),
         };
-        let d = Diag::error(module, info.origin.span, msg.clone()).local_label(info.origin.span, what).note(why).hint(hint);
-        let d = self.with_link_sites(d, body, &r, named);
+        let d = Diag::error(module, info.origin.span, msg.clone()).local_label(info.origin.span, what);
+        let d = d.note(why).hint(hint);
+        let d = self.with_link_sites(d, body, r.check, r.holder, Some(r.target));
         self.diags.push(d);
         self.verdicts.insert(r.check, Verdict::Refuted(msg));
     }
 
-    /// `d` with labels where the link of the refutation `r` was created, used after the check, and ended; the
-    /// declaration of the holder stands in for the creation if that is not found. `named`: the holder is a variable.
-    fn with_link_sites(&self, d: Diag, body: &Body, r: &Refutation, named: bool) -> Diag {
+    /// Reports the unmet static obligation `live` (D124): the check guards the destruction or move of storage that
+    /// link variables used afterwards may still link into. Such a program is rejected, as Rust rejects it; the
+    /// check stays in the table (with its reasons), it is not refuted: it does not fail on every execution.
+    pub(in crate::passes::hbc) fn live_links_error(&mut self, body: &Body, instrs: &[InstrInfo], live: &LiveLinks) {
+        let Some(info) = instrs.iter().find(|i| i.id == live.check) else { return };
+        if live.holders.is_empty() {
+            return;
+        }
         let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
-        let h = if named { format!("`{}`", desc(r.holder)) } else { "a temporary link".to_string() };
-        let into = match r.check.kind {
-            RtKind::RelocationCheck => format!("the elements of `{}`", desc(r.target)),
-            _ => format!("`{}`", desc(moved_from_variable(body, r.target).unwrap_or(r.target))),
+        let (what, source) = self.checked_operation(body, info, live.target);
+        let holders: Vec<String> = live.holders.iter().map(|h| format!("`{}`", desc(*h))).collect();
+        let (holders, are) = match holders.len() {
+            1 => (holders[0].clone(), "is"),
+            _ => (holders.join(", "), "are"),
         };
-        let sites = explain::link_sites(body, r.check, r.holder);
+        let msg = format!("{what}, but {holders} may still link into it and {are} used afterwards");
+        let module = def_module(self.program, body.owner);
+        let why = format!(
+            "a link ends at its last use: {holders} {are} used after this point, so the link must still be valid \
+             here, and it would dangle"
+        );
+        let keep = source.map(|x| format!(", or keep `{}` alive until then", desc(x))).unwrap_or_default();
+        let assume = match assumable::of_check(self.rel, body, live.check) {
+            Some(a) => format!("; if no such link can exist here, `assume {}` checks it at run time", a.condition),
+            None => String::new(),
+        };
+        let hint = format!("use {holders} only before this point{keep}{assume}");
+        let mut d = Diag::error(module, info.origin.span, msg).local_label(info.origin.span, what);
+        for h in &live.holders {
+            d = self.with_link_sites(d, body, live.check, *h, live.target);
+        }
+        self.diags.push(d.note(why).hint(hint));
+    }
+
+    /// `d` with labels where the link in `holder` that may make the check `check` fail was created (into the frame
+    /// storage of `target`, if known), used after the check, and ended; the declaration of the holder stands in for
+    /// the creation if that is not found.
+    fn with_link_sites(&self, d: Diag, body: &Body, check: InstrId, holder: Local, target: Option<Local>) -> Diag {
+        let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
+        let named = body.local(holder).name.is_some();
+        let h = if named { format!("`{}`", desc(holder)) } else { "a temporary link".to_string() };
+        let created = match target {
+            Some(t) => format!("{h} links into `{}` here", desc(moved_from_variable(body, t).unwrap_or(t))),
+            None => format!("{h} gets its link here"),
+        };
+        let sites = explain::link_sites(body, check, holder);
         let mut d = d;
         for s in &sites.created {
-            d = d.local_label(*s, format!("{h} links into {into} here"));
+            d = d.local_label(*s, created.clone());
         }
         if sites.created.is_empty() && named {
-            d = d.local_label(body.local(r.holder).span, format!("{h} is declared here"));
+            d = d.local_label(body.local(holder).span, format!("{h} is declared here"));
         }
         for s in &sites.used {
             d = d.local_label(*s, format!("the link in {h} is still used here"));
         }
         match sites.ends {
-            Some(s) if named => d.local_label(s, format!("the link in {h} lives until here")),
+            Some(s) if named && !sites.used.iter().any(|u| u.contains(s) || s.contains(*u)) => {
+                d.local_label(s, format!("the link in {h} lives until here"))
+            }
             _ => d,
         }
     }
@@ -166,9 +368,9 @@ impl Hbc<'_, '_> {
         let mut inspected: Vec<(InstrId, TySet)> = Vec::new();
         for d in sorted_defs(&mir.bodies) {
             let body = &mir.bodies[&d];
-            for (id, site) in check_sites(body) {
+            for (id, _, site) in check_sites(body) {
                 let roots = match site {
-                    CheckSite::Lifetime(places) => group_inspected(rel, body, places),
+                    CheckSite::Lifetime { places, .. } => group_inspected(rel, body, places),
                     CheckSite::Relocation(buf) => buffer_roots(rel, body, buf),
                 };
                 inspected.push((id, roots));
@@ -196,25 +398,4 @@ impl Hbc<'_, '_> {
             }
         }
     }
-}
-
-/// The user variable whose value local `l` holds: `l` itself if it is named, or, for a temporary assigned exactly
-/// once by moving a whole local out (`discard x`, an overwrite of `x`), the variable that local's value came from.
-fn moved_from_variable(body: &Body, l: Local) -> Option<Local> {
-    let mut cur = l;
-    // every step goes to a different local, so the chain is at most as long as the number of locals
-    for _ in 0..body.locals.len() {
-        if body.local(cur).name.is_some() {
-            return Some(cur);
-        }
-        let mut sources = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
-            StatementKind::Assign(dest, rv) if dest.whole_local() == Some(cur) => Some(rv),
-            _ => None,
-        });
-        match (sources.next(), sources.next()) {
-            (Some(Rvalue::Use(Operand::Move(q))), None) => cur = q.whole_local()?,
-            _ => return None,
-        }
-    }
-    None
 }

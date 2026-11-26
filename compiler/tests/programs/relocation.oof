@@ -1,10 +1,10 @@
-//@ hbc: full
 //@ panic: runtime check R
-// a push relocates the buffer while a link into it exists
+// a push relocates the buffer while a link into it exists. The check stays a runtime check: a `push` relocates only
+// when the array is full (see push_under_link_within_capacity.oof), so it is never refuted at compile time.
 u8 main() {
     mut b := new [i32]
     b.push(1)
     &i32 r = &b[0]
     for i in 0..100 { b.push(i) }
-    0
+    *r as u8
 }

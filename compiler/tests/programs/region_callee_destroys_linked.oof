@@ -1,0 +1,14 @@
+//@ panic: runtime check L0001 in reset failed
+// The caller holds a link into the region it passes to `reset`: the region of the parameter is not closed on
+// entry, so the check of the overwritten `b.p` in `reset` stays.
+use std.io
+copy struct N(i32 v)
+@affine struct Box(*mut N p)
+u0 reset(&mut Box b) { b.p = new N(9) }
+u8 main() {
+    mut x := Box(new N(1))
+    r := &*x.p
+    reset(&mut x)
+    io::println(f"{r.v}")
+    0
+}

@@ -3,7 +3,7 @@
 use super::Builder;
 use super::scopes::ScopeKind;
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind, LocalId};
-use crate::datastructures::ir::mir::{Place, Projection, Rvalue};
+use crate::datastructures::ir::mir::{Place, Projection, Rvalue, StatementKind};
 
 impl Builder<'_, '_> {
     pub(super) fn block_into(&mut self, dest: &Place, b: &hir::Block) {
@@ -66,13 +66,21 @@ impl Builder<'_, '_> {
         self.temp_scope(|this| this.expr_into(&Place::local(l), init));
     }
 
-    /// `(a, _, c) := value;`: the fields of a struct value are moved (or copied) into new variables; ignored fields
-    /// are destroyed at the end of the statement.
+    /// `a, _, c := value`: the fields of a struct value are moved (or copied) into new variables; ignored fields are
+    /// destroyed at the end of the statement. A value of a move type is moved into a temporary first, which the
+    /// fields are moved out of and which then ends: the value is consumed as a whole, without its destructor.
     fn unpack_stmt(&mut self, targets: &[Option<LocalId>], value: ExprId) {
         self.with_origin(value, |this| {
             this.temp_scope(|this| {
-                let p = this.place(value);
-                let fields = this.tcx.struct_fields(this.ty(value));
+                let ty = this.ty(value);
+                let p = match this.tcx.is_copy(ty) {
+                    true => this.place(value),
+                    false => {
+                        let whole = this.place(value);
+                        Place::local(this.unpacked_temp(whole, ty))
+                    }
+                };
+                let fields = this.tcx.struct_fields(ty);
                 for (i, t) in targets.iter().enumerate() {
                     let Some(fty) = fields.get(i).copied() else { continue };
                     let fp = p.project(Projection::Field(i as u32));
@@ -81,8 +89,12 @@ impl Builder<'_, '_> {
                         None if !this.tcx.is_copy(fty) => this.temp(fty),
                         None => continue,
                     };
-                    let op = this.move_or_copy(fp, fty);
+                    // the variable's type: parts of a frozen value are frozen
+                    let op = this.move_or_copy(fp, this.body.locals[dest.0 as usize].ty);
                     this.assign(Place::local(dest), Rvalue::Use(op));
+                }
+                if p.projection.is_empty() && this.body.unpacked.contains(&p.local) {
+                    this.push(StatementKind::StorageDead(p.local));
                 }
             })
         });

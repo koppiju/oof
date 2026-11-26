@@ -1,0 +1,19 @@
+//@ compile-fail: strict mode forbids the runtime deadlock check D0001 in `add_one`
+// `@strict` (D104): a runtime check the compiler would insert is a compile error; the program must write it as an
+// `assume` (see `strict_mode_assume.oof`).
+smu i64 total = 0
+
+@strict
+u0 add_one() {
+    lock total as mut t { t += 1 }
+}
+
+u0 apply(fn u0 () f) { f() }
+
+u8 main() {
+    smu i64 other = 0
+    lock other as mut o {
+        if o > 0 { apply(add_one) }
+    }
+    0
+}

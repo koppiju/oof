@@ -3,23 +3,23 @@
 // of the current expression, including operands that were already evaluated.
 use std.io
 
-errset E { BAD }
+errset E ( BAD )
 
 @affine struct Noisy(i32 id)
 
 impl Noisy {
-    @implicit pub u0 drop(Self self) { io::println("drop %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }
 }
 
-u0 check(Noisy n, bool fail) !E {
-    io::println("check %", n.id)
+u0 check(Noisy n, u1 fail) !E {
+    io::println(f"check {n.id}")
     if fail { oof::BAD }
-    io::println("passed %", n.id)
+    io::println(f"passed {n.id}")
 }
 
 u32 add(Noisy a, u32 b) { b + 1 }
 
-u32 level2(bool fail) !E {
+u32 level2(u1 fail) !E {
     a := Noisy(20)
     check(Noisy(21), false)!
     b := new Noisy(22)
@@ -28,12 +28,12 @@ u32 level2(bool fail) !E {
     r
 }
 
-u32 fail_with(bool fail) !E {
+u32 fail_with(u1 fail) !E {
     if fail { oof::BAD }
     1
 }
 
-u32 level1(bool fail) !E {
+u32 level1(u1 fail) !E {
     c := Noisy(10)
     v := level2(fail)!
     v + 1
@@ -41,10 +41,10 @@ u32 level1(bool fail) !E {
 
 u8 main() {
     io::println("-- success")
-    io::println("result %", level1(false)!!)
+    io::println(f"result {level1(false)!!}")
     io::println("-- failure")
     u32 r = level1(true) catch { 0 }
-    io::println("result %", r)
+    io::println(f"result {r}")
     io::println("-- parameter")
     check(Noisy(30), true) catch { io::println("caught") }
     0

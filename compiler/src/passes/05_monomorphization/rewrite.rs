@@ -63,7 +63,7 @@ impl Mono<'_> {
         let mut t = ty;
         loop {
             match self.typed.types.kind(t) {
-                TyKind::Link { target, .. } | TyKind::Owner(target) => t = *target,
+                TyKind::Link { target, .. } | TyKind::Owner { target, .. } => t = *target,
                 TyKind::Enum { def, .. } => {
                     return self.typed.enums.get(def).and_then(|e| e.variants.get(index)).map_or(variant, |v| v.def);
                 }

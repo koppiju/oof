@@ -30,13 +30,16 @@
 //! - `calls.rs`: calls, aggregates of constructors and intrinsics,
 //! - `concurrency.rs`: `lock` blocks, context starts, joins and cancellation,
 //! - `errors.rs`: handled calls of fallible functions, throwing errors and panicking with them,
+//! - `assume.rs`: `assume` statements (the branch to a failed assumption `S`),
+//! - `predicates.rs`: the memory predicates (`unlinked(p)`, ...) as tests of checks,
 //! - `access.rs`: access checks (`A`) for held views (a pass over the lowered body),
-//! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links,
-//! - `receiver_availability.rs`: availability checks (`I`) of the receiver's fields in user destructors (the
-//!   destroyed object may have been partially moved out).
+//! - `receiver_moves.rs`: the rule that fields a user destructor reads are never moved out (the destructor also runs
+//!   on partially moved objects),
+//! - `receiver_unpacking.rs`: the rule that a destructor unpacks its receiver only if values of its type cannot be
+//!   linked.
 
 mod access;
-mod availability;
+mod assume;
 mod buffers;
 mod calls;
 mod collect;
@@ -51,7 +54,9 @@ mod moves;
 mod operands;
 mod patterns;
 mod places;
-mod receiver_availability;
+mod predicates;
+mod receiver_moves;
+mod receiver_unpacking;
 mod rvalues;
 mod scopes;
 mod statements;
@@ -60,7 +65,7 @@ use std::collections::{HashMap, HashSet};
 
 use self::scopes::{LoopCx, Scope, ScopeKind};
 use super::{PTy, Sites, TyCx};
-use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId};
+use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId, PatId};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, Place, Projection, RETURN_PLACE, RtKind, RtOp,
     RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
@@ -69,8 +74,8 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
-pub(crate) use self::availability::availability;
-pub(crate) use self::receiver_availability::{partially_moved_fields, receiver_availability};
+pub(crate) use self::receiver_moves::moved_fields_read_by_destructors;
+pub(crate) use self::receiver_unpacking::unpacked_linked_receivers;
 
 /// Types of places on which views may be held or that are shared-mutable storage ("held-type sets").
 #[derive(Debug, Default)]
@@ -104,8 +109,30 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
                 held.contexts.insert(ty);
             }
         }
+        held.all.extend(in_place_view_types(body));
     }
     held
+}
+
+/// The types of the matched values that the arms with in-place bindings (D121) of `body` may hold views of: of every
+/// pattern that contains such a binding (a superset of the storage roots the views are registered on).
+fn in_place_view_types(body: &hir::Body) -> Vec<TyId> {
+    let contains = |p: &hir::Pat, inner: &dyn Fn(PatId) -> bool| match &p.kind {
+        hir::PatKind::Some(sub) => inner(*sub),
+        hir::PatKind::Variant { fields, .. } => fields.iter().any(|f| inner(*f)),
+        hir::PatKind::Or(alts) => alts.iter().any(|a| inner(*a)),
+        _ => false,
+    };
+    fn has_in_place(body: &hir::Body, p: PatId) -> bool {
+        let pat = body.pat(p);
+        match &pat.kind {
+            hir::PatKind::Binding { mode: hir::BindingMode::Link { in_place: true, .. }, .. } => true,
+            hir::PatKind::Some(sub) => has_in_place(body, *sub),
+            hir::PatKind::Variant { fields, .. } => fields.iter().any(|f| has_in_place(body, *f)),
+            _ => false,
+        }
+    }
+    body.pats.iter().filter(|p| contains(p, &|sub| has_in_place(body, sub))).map(|p| p.ty).collect()
 }
 
 /// The state of lowering one body.
@@ -123,6 +150,9 @@ pub(crate) struct Builder<'a, 'b> {
     origin: Origin,
     sites: &'b mut Sites,
     held: &'b HeldTypes,
+    /// sites whose description names a place in a temporary: completed by [`Self::describe_temporaries`] (the
+    /// description, with `{}` for the place)
+    temp_sites: Vec<(InstrId, Place, String)>,
     /// the bindings of `lock` blocks (accesses through them need no access check)
     lock_bindings: HashSet<Local>,
     /// the by-value bindings of the pattern whose guard is being lowered, with the matched part each denotes in
@@ -137,8 +167,8 @@ pub(crate) struct Builder<'a, 'b> {
     /// the results (of type `Fallible`) of the calls whose handler is being lowered, innermost last: the place of
     /// `CallValue` is the payload of the last one
     call_results: Vec<Local>,
-    /// fields (struct, index) moved out through a link somewhere in the program (availability tracked at run time)
-    moved_fields: &'b mut HashSet<(DefId, u32)>,
+    /// while the condition of an `assume` is lowered: the report categories of the memory predicates it tests
+    assumed_categories: Option<Vec<&'static str>>,
     /// errors: moves the language forbids (`moves.rs`) and constructs that cannot be lowered (yet)
     errors: Vec<Diag>,
 }
@@ -152,7 +182,6 @@ pub(crate) fn lower_body(
     ret: TyId,
     held: &HeldTypes,
     sites: &mut Sites,
-    moved_fields: &mut HashSet<(DefId, u32)>,
 ) -> (Body, Vec<Diag>) {
     let value = hir.expr(hir.value);
     let span = value.span;
@@ -176,6 +205,8 @@ pub(crate) fn lower_body(
         span,
         uncounted_roots: Default::default(),
         uncounted_links: Default::default(),
+            unpacked: Default::default(),
+            in_place: Default::default(),
     };
     let mut b = Builder {
         tcx,
@@ -190,12 +221,13 @@ pub(crate) fn lower_body(
         sites,
         held,
         lock_bindings: HashSet::new(),
+        temp_sites: Vec::new(),
         guard_bindings: HashMap::new(),
         preplaced: HashMap::new(),
         unit_sink: RETURN_PLACE,
         ret_value: Place::local(RETURN_PLACE),
         call_results: Vec::new(),
-        moved_fields,
+        assumed_categories: None,
         errors: Vec::new(),
     };
     b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);
@@ -205,7 +237,7 @@ pub(crate) fn lower_body(
     // consumes its parameter: it is never run by the protocol, which only destroys the fields of such values.
     let is_destructor = tcx.typed.implicit_destructor_owner(owner).is_some();
     let scoped = if is_destructor { vec![] } else { params.clone() };
-    b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped, views: vec![], locks: vec![] });
+    b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped, views: vec![], locks: vec![], consumed: vec![] });
 
     // owners passed in are ownership roots of this frame (the arguments may have been moved out of heap objects,
     // and the receiver of a destructor is a copy of the destroyed object)
@@ -232,6 +264,8 @@ pub(crate) fn lower_body(
     if !b.held.all.is_empty() {
         b.access_checks();
     }
+    super::last_use::end_links_at_last_use(tcx, &mut b.body, &b.lock_bindings, is_destructor);
+    b.describe_temporaries();
     (b.body, b.errors)
 }
 
@@ -261,6 +295,15 @@ impl<'a> Builder<'a, '_> {
         self.tcx.place_desc(&self.body.locals, p)
     }
 
+    /// The descriptions of the sites that name a place in a temporary, completed once the body is lowered: the place
+    /// is described by where the temporary's value goes (`TyCx::place_ref_in`).
+    fn describe_temporaries(&mut self) {
+        for (id, place, template) in std::mem::take(&mut self.temp_sites) {
+            let desc = template.replace("{}", &self.tcx.place_ref_in(&self.body, &place));
+            self.sites.set_description(id, desc);
+        }
+    }
+
     /// An error at the current origin, to be completed with labels and notes and reported with [`Self::emit`].
     fn error_here(&self, msg: impl Into<String>) -> Diag {
         Diag::error(self.tcx.def_module(self.owner), self.origin.span, msg)
@@ -280,7 +323,10 @@ impl<'a> Builder<'a, '_> {
     fn with_local_declaration(&self, d: Diag, l: Local) -> Diag {
         let decl = &self.body.locals[l.0 as usize];
         match &decl.name {
-            Some(name) => d.local_label(decl.span, format!("`{name}` declared here with type `{}`", self.tcx.ty_str(decl.ty))),
+            Some(name) => {
+                let ts = self.tcx.ty_str(decl.ty);
+                d.local_label(decl.span, format!("`{name}` declared here with type `{ts}`"))
+            }
             None => d,
         }
     }
@@ -317,7 +363,7 @@ impl<'a> Builder<'a, '_> {
     /// Emits a runtime operation at a new site.
     fn rt(&mut self, kind: RtKind, op: RtOpKind, desc: String) {
         let id = self.site(kind, desc);
-        self.push(StatementKind::Rt(RtOp { id, kind: op }));
+        self.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
     }
 
     /// Makes `e` the origin of the emitted code; returns the previous origin (to be restored by the caller).

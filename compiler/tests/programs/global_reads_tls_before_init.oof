@@ -1,0 +1,10 @@
+//@ compile-fail: the initializer of `total` reads the `@tls` global `factor`, which is initialized after it
+// The `@tls` globals are initialized after the globals shared by all threads (D103), so a shared global's
+// initializer cannot read them, also not through a function.
+@tls mut u32 factor = 3
+
+u32 scaled(u32 x) { x * factor }
+
+u32 total = scaled(5)
+
+u8 main() { 0 }

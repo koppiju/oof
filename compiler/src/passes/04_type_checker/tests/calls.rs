@@ -26,7 +26,12 @@ fn methods_and_associated_functions() {
         &format!("{}u8 main() {{ Counter a = Counter(1); a.add(1); 0 }}", src),
         "cannot call the mutating method `add`",
     );
-    err(&format!("{}u8 main() {{ k := new Counter(0); k.add(1); 0 }}", src), "cannot call the mutating method");
+    // the target of a read-only owner cannot be changed, while a `*mut T` needs no `mut` place
+    ok(&format!("{}u8 main() {{ k := new Counter(0); k.add(1); 0 }}", src));
+    err(
+        &format!("{}u8 main() {{ *Counter k = new Counter(0); k.add(1); 0 }}", src),
+        "cannot call the mutating method",
+    );
     err(
         &format!("{}u8 main() {{ mut c := Counter(0); &Counter l = &c; l.add(1); 0 }}", src),
         "cannot call the mutating method",
@@ -69,7 +74,22 @@ fn unsafe_and_extern() {
 
 #[test]
 fn raw_pointer_arithmetic() {
-    ok_main("[u8; 4] a = [1, 2, 3, 4]\n#u8 p = &a[0] as #u8\n#u8 q = p + 1\nisize d = q - p\nbool lt = p < q");
+    ok_main("[u8; 4] a = [1, 2, 3, 4]\n#u8 p = &a[0] as #u8\n#u8 q = p + 1\nisize d = q - p\nu1 lt = p < q");
+}
+
+#[test]
+fn raw_pointer_casts_change_pointee_and_mutability() {
+    ok_main("mut i64 x = 1\n#i64 p = &x as #i64\n#mut u8 b = p as #mut u8\n#u32 w = b as #u32\n#i64 back = w as #i64");
+    err_main("mut i64 x = 1\n#i64 p = &x as #i64\n&i64 r = p as &i64", "cannot convert");
+}
+
+#[test]
+fn indexing_a_raw_pointer_gives_an_address() {
+    ok_main("[u8; 4] a = [1, 2, 3, 4]\n#u8 p = &a[0] as #u8\n#u8 q = p[2]\nu8 x = unsafe *p[3]");
+    err_main("[u8; 4] a = [1, 2, 3, 4]\n#u8 p = &a[0] as #u8\nu8 x = p[1]", "mismatched types");
+    let src = "u8 main() {\n mut [u8; 2] a = [1, 2]\n #mut u8 p = &mut a[0] as #mut u8\n unsafe { p[1] = 7 }\n 0\n}\n";
+    let d = error_with(src, "this expression is a raw pointer, not the place it points to");
+    assert!(d.fixed(src).contains("unsafe { *p[1] = 7 }"), "{}", d.fixed(src));
 }
 
 #[test]
@@ -78,7 +98,7 @@ fn casts() {
         "u8 c = 'a' as u8\nchar d = 65 as char\nu64 x = 300u32 as u64\nu8 t = 300u32 as u8\nf32 f = 3 as f32\ni32 i = 2.7 as i32\nu8 b = true as u8",
     );
     err_main("x := 'a' as u32", "`char` converts only to and from `u8`");
-    err_main("x := 1.0 as bool", "cannot convert");
+    err_main("x := 1.0 as u1", "cannot convert");
 }
 
 #[test]
@@ -92,13 +112,21 @@ fn typeof_and_sizeof() {
 #[test]
 fn printing() {
     let src = "use std.io\n";
-    ok(&format!("{}u8 main() {{ io::println(\"% %\", 1, \"x\"); io::print(\"%\", 2.5); 0 }}", src));
-    err(
-        &format!("{}u8 main() {{ io::println(\"% %\", 1); 0 }}", src),
-        "the format string has 2 placeholders but 1 argument was given",
-    );
-    err(&format!("{}u8 main() {{ []char f = \"%\"; io::println(f, 1); 0 }}", src), "must be a string literal");
-    err(&format!("{}copy struct P(i32 x)\nu8 main() {{ io::println(\"%\", P(1)); 0 }}", src), "cannot be printed");
+    ok(&format!("{src}u8 main() {{ io::println(f\"{{1}} x {{2.5:.1}} {{'c':>3}}\"); io::print(7); io::println(\"100%\"); 0 }}"));
+    err(&format!("{src}copy struct P(i32 x)\nu8 main() {{ io::println(f\"{{P(1)}}\"); 0 }}"), "cannot be formatted");
+    ok(&format!("{src}@impl(Fmt) copy struct P(i32 x)\nu8 main() {{ io::println(f\"{{P(1)}}\"); [char] s = P(2).to_str(); 0 }}"));
+    err(&format!("{src}u8 main() {{ io::println(f\"{{1.5:x}}\"); 0 }}"), "does not apply to a value of type `f64`");
+    err(&format!("{src}u8 main() {{ s := f\"a\"; 0 }}"), "an f-string is not a value");
+}
+
+#[test]
+fn the_percent_form_is_replaced_by_f_strings() {
+    let src = "use std.io\nu8 main() {\n x := 1\n io::println(\"x = % and %, {ok}\", x + 1, \"text\")\n 0\n}\n";
+    let d = error_with(src, "`io::println` takes one value or f-string: the `%` form was removed");
+    assert!(d.fixed(src).contains("io::println(f\"x = {x + 1} and text, {{ok}}\")"), "{}", d.fixed(src));
+    // not mechanical: one argument too few
+    let d = error_with("use std.io\nu8 main() { io::println(\"% %\", 1); 0 }", "the `%` form was removed");
+    assert!(d.fixes.is_empty());
 }
 
 #[test]
@@ -108,11 +136,39 @@ fn statics() {
     );
     err("mut u32 counter = 0\nu8 main() { 0 }", "must be `@tls` or `smu`");
     err("u32 C = D\nu32 D = C\nu8 main() { 0 }", "cyclic initialization");
-    err(
-        "u32 compute() { 1 }\nu32 E = compute()\nu8 main() { 0 }",
-        "function calls are not constant expressions",
-    );
     err("u32 X = 1\nu8 main() { X = 2; 0 }", "is not mutable");
+}
+
+/// D103: every global may have a run-time initializer; one that reads such a global runs at run time too. The
+/// globals shared by all threads come first in the initialization order, the `@tls` globals after them, each group
+/// with the constant initializers first.
+#[test]
+fn globals_with_run_time_initializers() {
+    let t = ok("@tls mut u32 t = 1\n@tls mut u32 u = seed()\nu32 A = E + 1\nu32 E = seed()\nu32 K = 3\n\
+                u32 seed() { 1 }\nu8 main() { 0 }");
+    // declared as `t`, `u`, `A`, `E`, `K` (definitions are numbered in declaration order)
+    let [k, a, e, tc, u] = t.init_order[..] else { panic!("expected 5 initializers: {:?}", t.init_order) };
+    assert!(tc < u && u < a && a < e && e < k, "order K, A, E, t, u: {:?}", t.init_order);
+    assert!(!t.runtime_inits.contains(&k) && !t.runtime_inits.contains(&tc), "`K` and `t` are constant");
+    assert!([a, e, u].iter().all(|d| t.runtime_inits.contains(d)), "`A` reads the run-time global `E`");
+    assert!(t.tls_statics.contains(&tc) && t.tls_statics.contains(&u) && !t.tls_statics.contains(&a));
+    // reading a mutable global makes an initializer a run-time one
+    ok("@tls mut u32 t = 1\n@tls mut u32 u = t + 1\nu8 main() { 0 }");
+}
+
+/// The globals are destroyed implicitly (the `@tls` ones when their thread ends), so their types are affine — or
+/// able to hold nothing (`?T`, `[T]`): such a linear global must be empty then (a static obligation, `hbc`).
+#[test]
+fn globals_must_be_destroyable() {
+    let conn = "struct Conn(u32 fd)\n";
+    let t = ok(&format!("{conn}[Conn] conns = new [Conn]\n@tls mut ?Conn c = none\nu8 main() {{ 0 }}"));
+    assert_eq!(t.linear_globals.len(), 2);
+    err_labeled(
+        &format!("{conn}@tls mut Conn c = Conn(1)\nu8 main() {{ 0 }}"),
+        "the `@tls` global `c` of type `Conn` cannot be destroyed when its thread ends",
+        &["`Conn` holds linear values"],
+    );
+    ok("@affine struct Conn(u32 fd)\n@tls mut ?Conn c = none\n[Conn] conns = new [Conn]\nu8 main() { 0 }");
 }
 
 /// Immutable integer and `char` globals with constant initializers are folded (`Typed::static_consts`); mutable
@@ -137,7 +193,7 @@ fn main_signature() {
 /// type (D87).
 #[test]
 fn mismatches_name_the_source_of_the_expected_type() {
-    let src = "copy struct Point(i32 x, i32 y)\nu32 add(u32 a, bool flag) { a }\nu32 ret() {\n true }\n\
+    let src = "copy struct Point(i32 x, i32 y)\nu32 add(u32 a, u1 flag) { a }\nu32 ret() {\n true }\n\
                u8 main() {\n u32 x = true\n y := add(1, 2)\n p := Point(1, false)\n 0 }";
     let found = |line: &str| {
         let (_, diags) = check(src);
@@ -145,9 +201,83 @@ fn mismatches_name_the_source_of_the_expected_type() {
         d.unwrap_or_else(|| panic!("no error with a label on line {line}"))
     };
     let d = found("6: ");
-    assert_eq!(d.labels_by_line(src), vec!["6: this has type `bool`", "6: `x` is declared with type `u32` here"]);
-    assert_eq!(d.hints(), vec!["give the value the type `u32`, or change the declared type to `bool`"]);
-    assert!(found("7: ").labels_by_line(src).contains(&"2: parameter `flag` is declared here with type `bool`".into()));
+    assert_eq!(d.labels_by_line(src), vec!["6: this has type `u1`", "6: `x` is declared with type `u32` here"]);
+    assert_eq!(d.hints(), vec!["give the value the type `u32`, or change the declared type to `u1`"]);
+    assert!(found("7: ").labels_by_line(src).contains(&"2: parameter `flag` is declared here with type `u1`".into()));
     assert!(found("8: ").labels_by_line(src).contains(&"1: field `y` is declared here with type `i32`".into()));
     assert!(found("4: ").labels_by_line(src).contains(&"3: the function returns `u32`, declared here".into()));
+}
+
+/// Call errors name the declaration of the callee and suggest similar names (D87).
+#[test]
+fn call_errors_name_the_callee() {
+    let src = "u32 add(u32 a, u32 b) { a + b }\nu8 main() {\n x := add(1)\n 0 }";
+    let d = error_with(src, "expected 2 arguments, found 1");
+    assert_eq!(d.labels_by_line(src), vec!["1: `add` is declared here: `add(u32 a, u32 b)`"]);
+    assert_eq!(d.hints(), vec!["pass one argument per parameter of `add(u32 a, u32 b)`"]);
+    let src = "u32 length(u32 a) { a }\nu8 main() {\n x := lenght(1)\n 0 }";
+    let d = error_with(src, "cannot find function `lenght`");
+    assert_eq!(d.hints(), vec!["a similar name exists: `length`"]);
+    let src = "u32 f(u32 a) { a }\nu32 f(u1 b) { 1 }\nu8 main() {\n x := f(1.5)\n 0 }";
+    let d = error_with(src, "no overload of `f`");
+    assert_eq!(d.labels_by_line(src).len(), 2, "{:?}", d.labels_by_line(src));
+}
+
+/// D101: `x->f(..)` calls the associated function `f` whose first parameter is `Self`, passing `x` by value (moved,
+/// or copied for copy types); `.` keeps calling methods only, and each operator points to the other where it fits.
+#[test]
+fn move_calls() {
+    let src = "struct Tok(u32 n)\nimpl Tok {\n u32 redeem(Self self, u32 d) { n := self.n\n self->drop()\n n + d }\n \
+               u32 .peek() { this.n }\n Tok make() { Tok(1) }\n Tok next(Self self) { Tok(self.n + 1) }\n u0 drop(Self self) {}\n}\n";
+    let t = ok(&format!(
+        "{src}u8 main() {{\n t := Tok(1)\n u32 a = t.peek()\n u32 b = t->next()->next()->redeem(2)\n 0\n}}"
+    ));
+    let calls = main_body(&t).exprs.iter().filter(|e| matches!(e.kind, ExprKind::Call { .. }));
+    assert_eq!(calls.count(), 4, "`peek` and three move calls");
+    // copy values are copied
+    ok(
+        "copy struct P(u32 x)\nimpl P { u32 twice(Self self) { self.x * 2 } }\nu8 main() { p := P(2)\n u32 a = p->twice() + p.x\n 0 }",
+    );
+    // generic types and trait members
+    ok(
+        "struct Box[T](T v)\nimpl Box[T] { T open(Self self) { self.v } }\nu8 main() { b := Box(3u32)\n u32 v = b->open()\n 0 }",
+    );
+    ok(
+        "trait Eat { u32 eat(Self self) }\ncopy struct A(u32 x)\nimpl Eat for A { u32 eat(Self self) { self.x } }\nu8 main() { a := A(1)\n u32 v = a->eat()\n 0 }",
+    );
+
+    let call = |stmt: &str| format!("{src}u8 main() {{\n t := Tok(1)\n {stmt}\n 0\n}}");
+    let dot = call("u32 v = t.redeem(1)");
+    err_labeled(
+        &dot,
+        "`redeem` takes `Tok` by value and is not a method",
+        &["with `Self` as its first parameter", "`.` passes a link"],
+    );
+    assert_eq!(fixed(&dot, "`redeem` takes"), dot.replace("t.redeem", "t->redeem"));
+    let arrow = call("u32 v = t->peek()\n t->drop()");
+    err_labeled(&arrow, "`->peek` needs a function `peek` that takes `Tok` by value", &["declared here as a method"]);
+    assert_eq!(fixed(&arrow, "`->peek`"), arrow.replace("t->peek", "t.peek"));
+    err(&call("t2 := t->make()\n t2->drop()"), "call it as `Tok::make(..)`");
+    err(&call("l := &t\n l->drop()\n t->drop()"), "`->` does not dereference");
+    err(&call("t->drop(1)"), "expected 0 arguments, found 1");
+}
+
+#[test]
+fn owning_raw_pointers() {
+    let ext = "extern \"C\" {\n #own u8 malloc(usize n)\n u0 free(#own u8 p)\n}\n";
+    // an address copy does not consume the owning pointer
+    ok(&format!("{ext}u8 main() {{ #own u8 p = unsafe malloc(4)\n #mut u8 q = p + 1\n #mut u8 r = p[2]\n usize a = p as usize\n \
+                 #mut u8 s = p\n unsafe free(p)\n 0 }}"));
+    // a plain pointer becomes owning only in an unsafe context
+    err(
+        &format!("{ext}u8 main() {{ mut u8 x = 1\n &mut u8 l = &mut x\n #mut u8 q = l as #mut u8\n #own u8 p = q as #own u8\n ignore p\n 0 }}"),
+        "requires an unsafe context",
+    );
+    err_main("u8 x = 1\nignore x", "only owning raw pointers can be leaked with `ignore`");
+    // through a frozen place the owning pointer only reads
+    err(
+        "struct B(#own u8 data)\nimpl B { u0 .poke() { unsafe *this.data = 1 } u0 drop(Self self) { d := self.data\n ignore d } }\n\
+         u8 main() { 0 }",
+        "cannot assign to this place",
+    );
 }

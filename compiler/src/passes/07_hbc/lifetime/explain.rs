@@ -4,11 +4,9 @@
 //! The must analysis proves that the holder links into the target on every path to the check, so the last
 //! assignments of the holder on the paths to the check are its link creations (directly, or as copies of another
 //! holder). After the check, the first uses of the holder and its end (the end of its scope, or an assignment
-//! replacing the whole link) show how long the link lives.
+//! replacing the whole link, unless it ends right at its last use) show how long the link lives.
 
-use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
-};
+use crate::datastructures::ir::mir::{Body, InstrId, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::span::Span;
 use crate::passes::mir_build::{predecessors, successors};
 
@@ -63,10 +61,9 @@ fn location_of(body: &Body, id: InstrId) -> Option<Location> {
             StatementKind::Rt(op) => op.id == id,
             _ => false,
         });
-        let in_terminator = matches!(
-            &bb.terminator.kind,
-            TerminatorKind::Call { callee: Callee::Intrinsic { site: Some(s), .. }, .. } if *s == id
-        );
+        // the check of an intrinsic, or of a context start
+        let in_terminator =
+            matches!(&bb.terminator.kind, TerminatorKind::Call { callee, .. } if callee.sites().contains(&id));
         in_statement.map(|k| (b, k)).or(in_terminator.then_some((b, bb.statements.len())))
     })
 }
@@ -148,14 +145,19 @@ fn after(body: &Body, holder: Local, at: Location, sites: &mut LinkSites) {
     while let Some((b, start)) = work.pop() {
         let bb = &body.blocks[b];
         let mut ended = false;
+        let mut just_used = false;
         for st in bb.statements.iter().skip(start) {
-            if statement_uses(&st.kind, holder) {
-                add_use(&mut sites.used, st.origin.span);
-            }
             if ends(&st.kind, holder) {
-                sites.ends = sites.ends.or(Some(st.origin.span));
+                // a link that ends right at its last use (D124) is shown by that use
+                if !just_used {
+                    sites.ends = sites.ends.or(Some(st.origin.span));
+                }
                 ended = true;
                 break;
+            }
+            just_used = statement_uses(&st.kind, holder);
+            if just_used {
+                add_use(&mut sites.used, st.origin.span);
             }
         }
         if ended {
@@ -171,4 +173,25 @@ fn after(body: &Body, holder: Local, at: Location, sites: &mut LinkSites) {
         }
     }
     sites.used.sort_by_key(|s| s.lo);
+}
+
+/// The user variable whose value local `l` holds: `l` itself if it is named, or, for a temporary assigned exactly
+/// once by moving a whole local out (`discard x`, an overwrite of `x`), the variable that local's value came from.
+pub(crate) fn moved_from_variable(body: &Body, l: Local) -> Option<Local> {
+    let mut cur = l;
+    // every step goes to a different local, so the chain is at most as long as the number of locals
+    for _ in 0..body.locals.len() {
+        if body.local(cur).name.is_some() {
+            return Some(cur);
+        }
+        let mut sources = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+            StatementKind::Assign(dest, rv) if dest.whole_local() == Some(cur) => Some(rv),
+            _ => None,
+        });
+        match (sources.next(), sources.next()) {
+            (Some(Rvalue::Use(Operand::Move(q))), None) => cur = q.whole_local()?,
+            _ => return None,
+        }
+    }
+    None
 }

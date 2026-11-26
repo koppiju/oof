@@ -23,7 +23,10 @@ extern "C" {
    platform.
 2. Members are declarations without a body. They end with `;` or at the end of the line.
 3. The name of an extern function is its symbol name: it is not mangled. Two extern functions with the same name in
-   one program must have the same signature. Extern functions cannot be overloaded.
+   one program must have the same signature. Extern functions cannot be overloaded. The signature describes the
+   function's ABI in oof types and need not spell its C declaration (`#char malloc(usize)` for C's
+   `void *malloc(size_t)`): the generated C code declares the function under a private name bound to the symbol, so
+   it never conflicts with the declarations of the C headers the runtime includes (*since 0.0.7*).
 4. Extern functions are private unless marked `pub`. `pub` on the `extern` block itself is not allowed.
 5. Extern functions are implicitly [`unsafe`](functions.md#unsafe-functions). Every call needs an unsafe context.
    The compiler cannot verify the foreign implementation, so the caller must uphold its contract.
@@ -37,13 +40,14 @@ The C standard library is always linked. Other libraries are linked as configure
 
 | oof type | C type |
 |---|---|
-| `bool` | `_Bool` |
+| `u1` | `_Bool` |
 | `char` | `char` |
 | `u8`, `u16`, `u32`, `u64` | `uint8_t`, `uint16_t`, `uint32_t`, `uint64_t` |
 | `i8`, `i16`, `i32`, `i64` | `int8_t`, `int16_t`, `int32_t`, `int64_t` |
 | `usize`, `isize` | `size_t`, `ptrdiff_t` |
 | `f32`, `f64` | `float`, `double` |
 | `#T`, `#mut T` (for any `T`) | `const T*`, `T*` |
+| `#own T` (*since 0.0.7*) | `T*`, whose memory the oof side owns: `#own u8 malloc(usize)`, `u0 free(#own u8)` |
 
 All other types are not FFI-safe. This includes links `&T`, owners `*T`, optionals, slices, buffers, arrays,
 structs, enums, function pointers, and error set types. A struct can be passed by raw pointer (`#Point`), since its

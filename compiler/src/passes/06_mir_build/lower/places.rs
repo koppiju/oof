@@ -25,6 +25,21 @@ impl Builder<'_, '_> {
         )
     }
 
+    /// Whether the place expression `e` lies in memory reached through a raw pointer: its last dereference is
+    /// of a raw pointer (raw pointers are only dereferenced explicitly; links and owners also implicitly, by field
+    /// and index projections). Such memory may be uninitialized, so an assignment to the place does not destroy
+    /// the old value (D139).
+    pub(super) fn behind_raw_pointer(&self, e: ExprId) -> bool {
+        match &self.hir.expr(e).kind {
+            ExprKind::Deref(x) => matches!(self.kind(self.ty(*x)), TyKind::Raw { .. }),
+            ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => {
+                !matches!(self.kind(self.ty(*base)), TyKind::Link { .. } | TyKind::Owner { .. })
+                    && self.behind_raw_pointer(*base)
+            }
+            _ => false,
+        }
+    }
+
     /// The place of a place expression; value expressions are evaluated into a temporary.
     pub(super) fn place(&mut self, e: ExprId) -> Place {
         if let Some(t) = self.preplaced.get(&e) {
@@ -66,7 +81,7 @@ impl Builder<'_, '_> {
         t
     }
 
-    /// `bool` operand telling whether the optional place `p` holds `some`.
+    /// `u1` operand telling whether the optional place `p` holds `some`.
     pub(super) fn is_some(&mut self, p: &Place) -> Operand {
         let t = Place::local(self.temp(self.tcx.typed.common.bool));
         self.push(StatementKind::Assign(t.clone(), Rvalue::IsSome(p.clone())));
@@ -125,7 +140,13 @@ impl Builder<'_, '_> {
     pub(super) fn sequence_place(&self, mut p: Place) -> Place {
         while matches!(
             self.place_kind(&p),
-            Some(TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. } | TyKind::Slice { .. } | TyKind::Buffer(_))
+            Some(
+                TyKind::Link { .. }
+                    | TyKind::Owner { .. }
+                    | TyKind::Raw { .. }
+                    | TyKind::Slice { .. }
+                    | TyKind::Buffer(_)
+            )
         ) {
             p = p.project(Projection::Deref);
         }

@@ -175,7 +175,7 @@ of scope, be overwritten or `discard`ed, and be destroyed as part of other value
 
    impl Worker {
        @implicit pub u0 drop(Self self) {
-           if some(p) = self.job { discard Promise::join(p) }   // joined when the worker goes out of scope
+           if some(p) = self.job { discard p->join() }   // joined when the worker goes out of scope
        }
    }
    ```
@@ -194,8 +194,8 @@ value to [extern](extern.md) functions is not supported yet.
 
 ## Field access
 
-`e.f` denotes field `f` of the struct value `e`. If `e` is a link (`&T`, `&mut T`) or an owner (`*T`) to a struct,
-it is dereferenced automatically, repeatedly if necessary. `e.f` is a *place*:
+`e.f` denotes field `f` of the struct value `e`. If `e` is a link (`&T`, `&mut T`) or an owner (`*T`, `*mut T`) to a
+struct, it is dereferenced automatically, repeatedly if necessary. `e.f` is a *place*:
 
 - it can be read (copying a copy-type field, or moving a move-type field out of a tracked place, see
   [Copy, move and clone](../ownership/copy-move.md#transfers)),
@@ -203,7 +203,10 @@ it is dereferenced automatically, repeatedly if necessary. `e.f` is a *place*:
 - it can be linked to (`&e.f`, `&mut e.f`).
 
 A place is *mutable* if it is a variable declared `mut`, a field or element of a mutable place, the target of a
-`&mut` link, or the target of an owner stored in a mutable place.
+`&mut` link, or the target of an owner `*mut T` that is not frozen (see
+[Mutable places](../expr/index.md#mutable-places)).
+If `e` is frozen (reached through a read-only owner `*T` or an immutable link), a link field `f` of type `&mut U` reads
+as `&U`, and through a read-only owner an owner field of type `*mut U` as `*U`.
 
 ```oof
 mut p := Point(1, 2)
@@ -225,7 +228,7 @@ arguments (see [Calls](../expr/calls.md)):
 ```oof
 a := Point(1, 2)
 b := Point(y: 2, x: 1)           // same value
-mut c := new Point(1, 2)         // *Point, constructed in a new heap allocation
+mut c := new Point(1, 2)         // *mut Point, constructed in a new heap allocation
 ```
 
 The field-wise constructor can be called inside the declaring module, and in other modules only if the type and all
@@ -245,11 +248,11 @@ copy struct Point(i32 x, i32 y)
 
 impl Point {
     pub Self init(i32 xy) { Self(xy, xy) }                 // a point on the diagonal
-    pub Self init(bool unit) { if unit { Self(1, 1) } else { Self(0, 0) } }
+    pub Self init(u1 unit) { if unit { Self(1, 1) } else { Self(0, 0) } }
 }
 
 d := Point(7)          // calls init(i32)
-e := Point(true)       // calls init(bool)
+e := Point(true)       // calls init(u1)
 f := Point(1, 2)       // the field-wise constructor
 ```
 
@@ -277,7 +280,7 @@ f := Point(1, 2)       // the field-wise constructor
    [Construction](../ownership/lifecycle.md#construction)).
 
 ```oof
-errset AmountErr { NEGATIVE_CENTS }
+errset AmountErr ( NEGATIVE_CENTS )
 
 @affine pub struct Account(i64 cents)   // private field: only `init` builds an account elsewhere
 
@@ -319,7 +322,8 @@ Celsius t = 36.6      // calls init(f64)
 ### `@impl`
 
 `@impl(Trait, ...)` asks the compiler to implement the listed traits for the struct (see
-[Traits](traits.md#compiler-implemented-traits)). Currently the compiler can implement `Clone`:
+[Traits](traits.md#compiler-implemented-traits)). Currently the compiler can implement `Clone` and (*since 0.0.7*)
+`Fmt`, which formats the struct as `Point(x: 1, y: -2)` (see [Formatting](../expr/format.md)).
 `@impl(Clone)` synthesizes a field-wise clone, `Self .clone()` returning `Self(f1.clone(), ..., fn.clone())`. It is
 allowed only if every field type is a copy type or implements `Clone`; otherwise the compiler reports each
 offending field. An owner `*T` and a growable array `[T]` are `Clone` if `T` is (cloning allocates new storage).
@@ -336,6 +340,17 @@ the compiler warns.
 ```
 
 A struct that declares `@impl(Clone)` cannot also implement `Clone` with an `impl` block.
+
+*Since 0.0.7.* `@impl(Clone)` is an error for a struct with a field that holds a link or a slice (`&T`, `&mut T`,
+`[]T`), also inside an optional, an array or an inline struct or enum. A field-wise copy of a link still points into
+the original value — a cloned list node's `prev` would link into the old list — and copying a `&mut` link out of
+the read-only `&Self` of `clone` would give write access to what it links. The error is reported at `Clone` in the
+attribute and labels every such field; a type that needs `Clone` implements it by hand, rebuilding its links.
+
+```oof
+@impl(Clone)                              // error: `Clone` cannot be implemented for `Node`: it has fields that
+@affine struct Node(u32 value, ?*mut Node next, ?&mut Node prev)   //  hold links (`prev`)
+```
 
 ## Methods and destructors
 

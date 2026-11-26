@@ -1,0 +1,42 @@
+//@ run
+// `smu` globals with run-time initializers (D103): they run before `main`, the globals of a used module first, then
+// those of this module in declaration order; an initializer may call functions and allocate. After `main` returns,
+// the `smu` globals are destroyed in the reverse order. The workers pattern: tasks are queued in a global and taken by
+// contexts in `lock` blocks.
+use std.io
+use src.modules.registry::slots
+
+@affine struct Task(u32 id)
+
+impl Task {
+    @implicit pub u0 drop(Self self) { io::println(f"drop task {self.id}") }
+}
+
+[Task] initial_tasks() {
+    n := lock slots as s { s.len as u32 }
+    io::println(f"tasks: {n} slots")
+    for i in 0..n { Task(i) }
+}
+
+smu [Task] tasks = initial_tasks()
+smu u32 done = 0
+
+u32 run_one() {
+    lock tasks as mut t, done as mut d {
+        if some(task) = t.pop() {
+            d += 1
+            return task.id
+        }
+    }
+    0
+}
+
+u8 main() {
+    io::println("main starts")
+    mut sum := 0u32
+    // one worker after the other, so that the output is deterministic
+    for i in 0..2 { sum += context { run_one() }->join() }
+    lock tasks as mut t { t.push(Task(7)) }
+    lock done as d { io::println(f"ran {d} tasks, ids sum {sum}") }
+    0
+}

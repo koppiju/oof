@@ -11,10 +11,10 @@ use std.io
 @affine struct S0(i32 v, *Leaf a, [*Leaf] b, *Leaf c)
 
 impl S0 {
-    @implicit pub u0 drop(Self self) { io::println("drop S0 % (c = %)", self.v, self.c.v) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop S0 {self.v} (c = {self.c.v})") }
 }
 
-u0 consume([*Leaf] b) { io::println("consumed % leaves", b.len) }
+u0 consume([*Leaf] b) { io::println(f"consumed {b.len} leaves") }
 
 u8 main() {
     mut x := S0(1, new Leaf(2, new [i32]), new [*Leaf], new Leaf(3, new [i32]))

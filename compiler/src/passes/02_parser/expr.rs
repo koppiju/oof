@@ -6,10 +6,11 @@
 //! error when two operators of the same level are chained without parentheses.
 
 use super::types::looks_like_type;
-use super::{Fatal, PResult, Parser, DUMMY_ID};
+use super::{describe, Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
-use crate::passes::lexer::{Keyword, Punct, TokenKind};
+use crate::passes::lexer::{FPart, Keyword, Punct, TokenKind};
 use crate::datastructures::span::Span;
+use crate::utils::diag::{Edit, Fix};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Assoc {
@@ -24,7 +25,13 @@ enum Infix {
     Assign(Option<BinOp>),
     Range { inclusive: bool },
     Cast,
+    /// `in` / `!in` (D129), at the level of the ordering operators
+    In { negated: bool },
 }
+
+/// The binding power of `in`: that of the ordering operators (non-associative), so that `x in a && y in b` needs no
+/// parentheses. A range after `in` is its right operand (`x in 0..10`), although ranges bind more loosely.
+const BP_IN: u8 = 7;
 
 const BP_ASSIGN: u8 = 1;
 const BP_RANGE: u8 = 2;
@@ -44,6 +51,10 @@ impl Parser {
         use Punct::*;
         let op = match self.peek() {
             TokenKind::Keyword(Keyword::As) => return Some((Infix::Cast, 14, Assoc::Left)),
+            TokenKind::Keyword(Keyword::In) => return Some((Infix::In { negated: false }, BP_IN, Assoc::Non)),
+            TokenKind::Punct(Punct::Bang) if self.nth_is_kw(1, Keyword::In) => {
+                return Some((Infix::In { negated: true }, BP_IN, Assoc::Non));
+            }
             TokenKind::Punct(p) => *p,
             _ => return None,
         };
@@ -122,10 +133,18 @@ impl Parser {
             self.deepen()?;
             let op_span = self.span();
             if last_non_assoc == Some(bp) {
-                self.error(chain_message(bp), op_span);
+                let (msg, hint) = chain_message(bp);
+                self.error_hint(msg, op_span, hint);
             }
             self.bump();
             let kind = match op {
+                Infix::In { negated } => {
+                    if negated {
+                        self.bump();
+                    }
+                    let seq = self.in_operand()?;
+                    ExprKind::In { negated, elem: Box::new(lhs), seq: Box::new(seq) }
+                }
                 Infix::Cast => {
                     let ty = self.ty()?;
                     ExprKind::Cast { expr: Box::new(lhs), ty }
@@ -150,6 +169,21 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// The right operand of `in`: an operand of the next level, or a range of such operands (`0..10`, `..=n`).
+    fn in_operand(&mut self) -> PResult<Expr> {
+        let lo = self.span().lo;
+        let at_range = |p: &Parser| (p.at(Punct::DotDot) || p.at(Punct::DotDotEq)) && !p.at_line_break();
+        let first = if at_range(self) { None } else { Some(self.expr_bp(BP_IN + 1)?) };
+        match first {
+            Some(operand) if !at_range(self) => return Ok(operand),
+            _ => {}
+        }
+        let inclusive = self.at(Punct::DotDotEq);
+        self.bump();
+        let hi = if self.at_range_end_start() { Some(Box::new(self.expr_bp(BP_IN + 1)?)) } else { None };
+        Ok(mk(ExprKind::Range { lo: first.map(Box::new), hi, inclusive }, self.span_from(lo)))
+    }
+
     /// True if the current token can start an expression.
     pub(super) fn at_expr_start(&self) -> bool {
         use Keyword::*;
@@ -158,12 +192,15 @@ impl Parser {
             | TokenKind::Int { .. }
             | TokenKind::Float { .. }
             | TokenKind::Char(_)
-            | TokenKind::Str(_) => true,
+            | TokenKind::Str(_)
+            | TokenKind::FStr(_) => true,
             TokenKind::Keyword(k) => matches!(
                 k,
-                Break
+                Assume
+                    | Break
                     | Continue
                     | Discard
+                    | Ignore
                     | False
                     | Fn
                     | For
@@ -257,14 +294,21 @@ impl Parser {
             }
             TokenKind::Keyword(Keyword::New) => self.new_expr(),
             TokenKind::Keyword(Keyword::Unsafe) if !self.nth_is(1, Punct::LBrace) => {
+                // the prefix form covers the whole following expression, assignments included (D126):
+                // `unsafe *p = v` is `unsafe { *p = v }`
                 self.bump();
-                let operand = self.prefix()?;
+                let operand = self.expr()?;
                 Ok(mk(ExprKind::Unsafe(Box::new(operand)), self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Discard) => {
                 self.bump();
                 let operand = self.prefix()?;
                 Ok(mk(ExprKind::Discard(Box::new(operand)), self.span_from(lo)))
+            }
+            TokenKind::Keyword(Keyword::Ignore) => {
+                self.bump();
+                let operand = self.prefix()?;
+                Ok(mk(ExprKind::Ignore(Box::new(operand)), self.span_from(lo)))
             }
             _ => {
                 let e = self.primary()?;
@@ -318,7 +362,11 @@ impl Parser {
                 }
                 TokenKind::Punct(Punct::LBracket) => {
                     let args = self.bracket_args()?;
-                    self.apply_bracket(e, args)
+                    if self.at(Punct::ColonColon) && matches!(self.peek_at(1), TokenKind::Ident(_)) {
+                        self.type_path(e, args)?
+                    } else {
+                        self.apply_bracket(e, args)
+                    }
                 }
                 TokenKind::Punct(Punct::Dot) => {
                     let dot = self.bump();
@@ -327,6 +375,18 @@ impl Parser {
                         let msg = "expected a field or method name after `.`, found the next item";
                         self.error_hint(msg, dot, "write the name of a field or method after `.`");
                         return Err(Fatal);
+                    }
+                    if self.missing_member_name() {
+                        // half-written `x.`: the receiver is kept, so that it is checked (and its members can be
+                        // completed)
+                        let found = if self.at_ident() { "the next statement".into() } else { describe(self.peek()) };
+                        let notes = vec![
+                            "`.` accesses a field or calls a method of the value before it".into(),
+                            "hint: write the name of a field or method after `.`, or remove the `.`".into(),
+                        ];
+                        let msg = format!("expected the name of a field or method after `.`, found {found}");
+                        self.push_error(ParseError { notes, ..ParseError::new(msg, dot) });
+                        continue;
                     }
                     let name = self.expect_ident()?;
                     self.reject_turbofish();
@@ -342,7 +402,8 @@ impl Parser {
                             None => vec![],
                         };
                         let args = self.call_args()?;
-                        ExprKind::MethodCall { receiver: Box::new(e), name, type_args, args }
+                        let op = CallOp { moves: false, span: dot };
+                        ExprKind::MethodCall { receiver: Box::new(e), op, name, type_args, args }
                     } else {
                         let field = mk(ExprKind::Field { base: Box::new(e), name }, self.span_from(lo));
                         match brackets {
@@ -354,6 +415,7 @@ impl Parser {
                         }
                     }
                 }
+                TokenKind::Punct(Punct::Arrow) => self.move_call(e)?,
                 TokenKind::Punct(Punct::Bang) => {
                     self.bump();
                     ExprKind::Forward(Box::new(e))
@@ -383,12 +445,50 @@ impl Parser {
     }
 
     fn at_postfix_op(&self) -> bool {
+        // `x !in c` (D129): the `!` belongs to the operator `!in`, it does not forward an error of `x`
+        if self.at(Punct::Bang) && self.nth_is_kw(1, Keyword::In) {
+            return false;
+        }
         matches!(
             self.peek(),
             TokenKind::Punct(
-                Punct::LParen | Punct::LBracket | Punct::Dot | Punct::Bang | Punct::BangBang | Punct::QuestionBang
+                Punct::LParen
+                    | Punct::LBracket
+                    | Punct::Dot
+                    | Punct::Arrow
+                    | Punct::Bang
+                    | Punct::BangBang
+                    | Punct::QuestionBang
             ) | TokenKind::Keyword(Keyword::Catch)
         )
+    }
+
+    /// `receiver->name[T](args)` after `receiver`: a call of an associated function that takes the receiver
+    /// itself as its first parameter (D101). Unlike `.`, `->` is always followed by a call.
+    fn move_call(&mut self, receiver: Expr) -> PResult<ExprKind> {
+        let arrow = self.bump();
+        if !self.at_ident() {
+            let msg = format!("expected the name of a function after `->`, found {}", describe(self.peek()));
+            self.error_hint(msg, arrow, "`->` moves the value into a function: write `x->f(..)`");
+            return Err(Fatal);
+        }
+        let name = self.expect_ident()?;
+        let type_args = match self.at(Punct::LBracket) && !self.at_line_break() {
+            true => {
+                let args = self.bracket_args()?;
+                self.type_args_of(args)
+            }
+            false => vec![],
+        };
+        if !self.at(Punct::LParen) {
+            let msg = format!("expected the arguments of `{}` after `->{}`", name.name, name.name);
+            let hint = format!("`->` calls a function and has no field access: write `x->{}(..)`", name.name);
+            self.error_hint(msg, name.span, &hint);
+            return Err(Fatal);
+        }
+        let args = self.call_args()?;
+        let op = CallOp { moves: true, span: arrow };
+        Ok(ExprKind::MethodCall { receiver: Box::new(receiver), op, name, type_args, args })
     }
 
     /// `( [ [name :] e {, [name :] e} [,] ] )`
@@ -431,17 +531,23 @@ impl Parser {
         Ok(mk(ExprKind::Path { path, type_args: vec![] }, self.span_from(lo)))
     }
 
+    /// Whether the name after a `.` is missing: the next token is not a name, or it is a name at the start of the
+    /// next line that declares a variable (`x.` above `y := ..`).
+    fn missing_member_name(&self) -> bool {
+        !self.at_ident() || self.at_line_break() && self.nth_is(1, Punct::ColonEq)
+    }
+
     /// `::[T]` is not the syntax of type arguments (D70): they follow the name directly, `max[u32](..)`. The `::`
     /// is reported and skipped, so that the brackets are parsed as usual.
     fn reject_turbofish(&mut self) {
         if self.at(Punct::ColonColon) && self.nth_is(1, Punct::LBracket) {
             let span = self.bump();
-            self.error("type arguments follow the name directly: write `f[T]`, not `f::[T]`", span);
+            self.error_hint("type arguments follow the name directly: write `f[T]`, not `f::[T]`", span, "remove `::`");
         }
     }
 
     /// `[ a {, a} [,] ]` after an expression: type arguments or an index. An argument that can only be a type
-    /// (`[]T`, `?T`, `#T`, `fn ..`, `smu T`) is parsed as a type, everything else as an expression, which
+    /// (`[]T`, `?T`, `#T`, `*mut T`, `fn ..`, `smu T`) is parsed as a type, everything else as an expression, which
     /// [`Expr::as_type`] reads as a type if the brackets turn out to be type arguments.
     fn bracket_args(&mut self) -> PResult<Vec<BracketArg>> {
         self.delimited(false, |p| {
@@ -463,6 +569,7 @@ impl Parser {
         match self.peek() {
             TokenKind::Punct(Punct::Question | Punct::Hash) => true,
             TokenKind::Punct(Punct::LBracket) => self.nth_is(1, Punct::RBracket),
+            TokenKind::Punct(Punct::Star) => self.nth_is_kw(1, Keyword::Mut),
             TokenKind::Keyword(Keyword::Fn) => true,
             TokenKind::Keyword(Keyword::Unsafe) => self.nth_is_kw(1, Keyword::Fn),
             _ => self.at_smu_qualifier(),
@@ -471,21 +578,52 @@ impl Parser {
 
     /// Brackets after `base`. A single expression is an index, which the type checker may still read as a type
     /// argument (`max[u32]`: that depends on what `max` denotes). Several arguments or a type are type arguments
-    /// of a path (`Pair[u8, bool]`, `f[?u32]`).
+    /// of a path (`Pair[u8, bool]`, `f[?u32]`). After a path that has type arguments already (`Vector[u8]::make`,
+    /// see [`Self::type_path`]) the brackets always add type arguments.
     fn apply_bracket(&mut self, base: Expr, mut args: Vec<BracketArg>) -> ExprKind {
-        if let [BracketArg::Expr(_)] = args.as_slice()
+        let after_type_args = matches!(&base.kind, ExprKind::Path { type_args, .. } if !type_args.is_empty());
+        if !after_type_args
+            && let [BracketArg::Expr(_)] = args.as_slice()
             && let Some(BracketArg::Expr(index)) = args.pop()
         {
             return ExprKind::Index { base: Box::new(base), index: Box::new(index) };
         }
-        let type_args = self.type_args_of(args);
+        let mut type_args = self.type_args_of(args);
         match base.kind {
-            ExprKind::Path { path, type_args: none } if none.is_empty() => ExprKind::Path { path, type_args },
+            ExprKind::Path { path, type_args: leading } => {
+                type_args.splice(0..0, leading);
+                ExprKind::Path { path, type_args }
+            }
             kind => {
-                self.error("type arguments must follow the name of a generic function or type", base.span);
+                self.error_hint(
+                    "type arguments must follow the name of a generic function or type",
+                    base.span,
+                    "write the brackets right after the name: `f[T](..)`",
+                );
                 kind
             }
         }
+    }
+
+    /// `T[A, B]::name` after `T` and its brackets (D127): an associated item named through an instantiated type.
+    /// The type's arguments become the leading type arguments of the path, so `Vector[u8]::empty()` is
+    /// `Vector::empty[u8]()`; brackets after the last segment add the function's own (`Vector[u8]::map[i32](..)`).
+    fn type_path(&mut self, base: Expr, args: Vec<BracketArg>) -> PResult<ExprKind> {
+        let type_args = self.type_args_of(args);
+        let ExprKind::Path { mut path, type_args: none } = base.kind else {
+            let msg = "type arguments before `::` must follow the name of a generic type";
+            self.error_hint(msg, base.span, "write the brackets right after the type's name: `Vector[u8]::empty()`");
+            return Err(Fatal);
+        };
+        if !none.is_empty() {
+            self.error_hint("the type arguments are given twice", base.span, "remove one of the bracket lists");
+        }
+        while self.at(Punct::ColonColon) && matches!(self.peek_at(1), TokenKind::Ident(_)) {
+            self.bump();
+            path.segments.push(self.expect_ident()?);
+        }
+        path.span = self.span_from(path.span.lo);
+        Ok(ExprKind::Path { path, type_args })
     }
 
     /// The bracket arguments as types. The first expression that cannot be a type is reported (an index is a
@@ -498,7 +636,11 @@ impl Parser {
                 BracketArg::Expr(e) => match e.as_type() {
                     Some(t) => types.push(t),
                     None => {
-                        self.error("expected a type argument (an index is a single expression)", e.span);
+                        self.error_hint(
+                            "expected a type argument (an index is a single expression)",
+                            e.span,
+                            "write types between the brackets, or index with a single expression",
+                        );
                         break;
                     }
                 },
@@ -518,6 +660,10 @@ impl Parser {
             TokenKind::Float { value, suffix } => lit(self, Lit::Float { value, suffix }),
             TokenKind::Char(c) => lit(self, Lit::Char(c)),
             TokenKind::Str(s) => lit(self, Lit::Str(s)),
+            TokenKind::FStr(parts) => {
+                let span = self.bump();
+                Ok(mk(ExprKind::FStr(self.fstring_parts(parts)), span))
+            }
             TokenKind::Keyword(Keyword::True) => lit(self, Lit::Bool(true)),
             TokenKind::Keyword(Keyword::False) => lit(self, Lit::Bool(false)),
             TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => self.path_expr(lo),
@@ -558,6 +704,11 @@ impl Parser {
                 Ok(mk(ExprKind::Sizeof(ty), self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Fn) => Err(self.reject_fn_lambda()),
+            TokenKind::Keyword(Keyword::Assume) => {
+                self.bump();
+                let cond = self.expr()?;
+                Ok(mk(ExprKind::Assume(Box::new(cond)), self.span_from(lo)))
+            }
             TokenKind::Keyword(Keyword::Return) => {
                 self.bump();
                 let value = if self.at_operand_start() { Some(Box::new(self.expr()?)) } else { None };
@@ -579,6 +730,25 @@ impl Parser {
     }
 
     /// `( e )` with line breaks insignificant inside.
+    /// The parts of an f-string: the tokens of every hole are parsed as an expression of their own.
+    fn fstring_parts(&mut self, parts: Vec<FPart>) -> Vec<FStrPart> {
+        let mut out = Vec::new();
+        for part in parts {
+            match part {
+                FPart::Text(t) => out.push(FStrPart::Text(t)),
+                FPart::Hole(hole) => {
+                    let outer = (std::mem::replace(&mut self.tokens, hole.tokens), std::mem::replace(&mut self.pos, 0));
+                    let expr = self.delimited(false, |p| p.expr().and_then(|e| p.expect_eof().map(|_| e)));
+                    (self.tokens, self.pos) = outer;
+                    if let Ok(expr) = expr {
+                        out.push(FStrPart::Hole { expr: Box::new(expr), spec: hole.spec });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn paren_expr(&mut self) -> PResult<Expr> {
         self.delimited(false, |p| {
             p.expect(Punct::LParen)?;
@@ -677,7 +847,11 @@ impl Parser {
     /// `(params) => body`.
     fn reject_fn_lambda(&mut self) -> Fatal {
         let span = self.span();
-        self.error("expected expression, found `fn`; lambdas are written `(params) => body`", span);
+        self.error_hint(
+            "expected expression, found `fn`; lambdas are written `(params) => body`",
+            span,
+            "write the lambda as `(T x) => body`",
+        );
         Fatal
     }
 
@@ -788,19 +962,49 @@ impl Parser {
         Ok(Cond::Expr(self.expr()?))
     }
 
-    /// `for [mut] [T] x in e { }`
+    /// `for [mut | & | &mut] [T] x in e { }`. A `&` starts the binder `&x` / `&mut x` only if the name and `in`
+    /// follow; otherwise it starts the type of the loop variable (`for &mut Node n in ..`).
     fn for_expr(&mut self) -> PResult<ExprKind> {
         self.expect_kw(Keyword::For)?;
-        let is_mut = self.eat_kw(Keyword::Mut);
+        let binder = if self.at(Punct::And) && self.at_link_binder() {
+            let lo = self.bump().lo;
+            let mutable = self.eat_kw(Keyword::Mut);
+            ForBinder::Link { mutable, span: self.span_from(lo) }
+        } else {
+            ForBinder::Value { mutable: self.eat_kw(Keyword::Mut) }
+        };
         let ty = if self.at_ident() && self.nth_is_kw(1, Keyword::In) { None } else { Some(self.ty()?) };
         let binding = self.expect_ident()?;
         self.expect_kw(Keyword::In)?;
         let iter = self.expr()?;
+        if let ExprKind::In { .. } = iter.kind {
+            self.report_membership_as_sequence(iter.span);
+        }
         let body = self.block()?;
-        Ok(ExprKind::For { is_mut, ty, binding, iter: Box::new(iter), body })
+        Ok(ExprKind::For { binder, ty, binding, iter: Box::new(iter), body })
+    }
+
+    /// At `&` of `&x in` or `&mut x in`.
+    fn at_link_binder(&self) -> bool {
+        let name = if self.nth_is_kw(1, Keyword::Mut) { 2 } else { 1 };
+        matches!(self.token(name).kind, TokenKind::Ident(_)) && self.nth_is_kw(name + 1, Keyword::In)
     }
 
     /// `match e { arms }`
+    /// `for v in x in a`: the first `in` belongs to the loop, so a membership test as the sequence needs
+    /// parentheses (it would be a `u1`, which cannot be iterated anyway).
+    fn report_membership_as_sequence(&mut self, span: Span) {
+        let edits = vec![
+            Edit { span: Span::new(span.lo, span.lo), text: "(".into() },
+            Edit { span: Span::new(span.hi, span.hi), text: ")".into() },
+        ];
+        self.push_error(ParseError {
+            notes: vec!["the first `in` after the loop variable is the loop's; the second one tests membership".into()],
+            fixes: vec![Fix { title: "put the membership test in parentheses".into(), edits }],
+            ..ParseError::new("a membership test as the sequence of `for` needs parentheses", span)
+        });
+    }
+
     fn match_expr(&mut self) -> PResult<ExprKind> {
         self.expect_kw(Keyword::Match)?;
         let scrutinee = self.expr()?;
@@ -873,12 +1077,12 @@ impl Parser {
     }
 }
 
-fn chain_message(bp: u8) -> &'static str {
+fn chain_message(bp: u8) -> (&'static str, &'static str) {
     match bp {
-        BP_ASSIGN => "assignments cannot be chained; use separate statements",
-        BP_RANGE => "range operators cannot be chained; use parentheses",
-        6 => "equality operators cannot be chained; use parentheses",
-        _ => "comparison operators cannot be chained; use parentheses",
+        BP_ASSIGN => ("assignments cannot be chained; use separate statements", "write `a = x` and `b = x` separately"),
+        BP_RANGE => ("range operators cannot be chained; use parentheses", "group the ranges with parentheses"),
+        6 => ("equality operators cannot be chained; use parentheses", "write `a == b && b == c`"),
+        _ => ("comparison operators cannot be chained; use parentheses", "write `a < b && b < c`"),
     }
 }
 
@@ -927,6 +1131,10 @@ fn peel_trailing_unwrap(e: Expr, end: usize) -> (Expr, bool) {
         ExprKind::Discard(operand) => {
             let (operand, hi, found) = peel(operand);
             (ExprKind::Discard(operand), hi, found)
+        }
+        ExprKind::Ignore(operand) => {
+            let (operand, hi, found) = peel(operand);
+            (ExprKind::Ignore(operand), hi, found)
         }
         kind => (kind, span.hi, false),
     };

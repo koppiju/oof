@@ -54,10 +54,7 @@ impl Cx<'_> {
                     (UnOp::Neg, _) => format!("{dst} = ({cty})(-{v});"),
                     (UnOp::Not, TyKind::Bool) => format!("{dst} = !{v};"),
                     (UnOp::Not | UnOp::BitNot, _) => format!("{dst} = ({cty})(~{v});"),
-                    (UnOp::Deref, _) => {
-                        let t = self.as_link(ty, &v);
-                        format!("{dst} = *({cty} *)({t}).ptr;")
-                    }
+                    (UnOp::Deref, _) => format!("{dst} = *({cty} *){};", self.link_address(ty, &v)),
                 }
             }
             Rvalue::Binary(op, a, b) => self.binary(f, Dest { expr: &dst, ty: dty }, *op, a, b, origin),
@@ -92,9 +89,9 @@ impl Cx<'_> {
             }
             Rvalue::New(op) => {
                 let target = match self.kind(dty).clone() {
-                    TyKind::Owner(t) => t,
+                    TyKind::Owner { target: t, .. } => t,
                     TyKind::Optional(i) => match self.kind(i) {
-                        TyKind::Owner(t) => *t,
+                        TyKind::Owner { target: t, .. } => *t,
                         _ => return "/* new into a non-owner */".to_string(),
                     },
                     _ => return "/* new into a non-owner */".to_string(),
@@ -195,9 +192,11 @@ impl Cx<'_> {
                 }
             }
             _ => match &pc.ty {
-                PlaceTy::Ty(_) | PlaceTy::Variant { .. } => format!("oof_mklink((void *)&{}, {root})", pc.expr),
-                PlaceTy::SliceTarget { fat, .. } => format!("oof_mklink((void *)({fat}).ptr, ({fat}).root)"),
-                PlaceTy::BufferTarget { buf, .. } => format!("oof_mklink((void *)&{buf}, {root})"),
+                PlaceTy::Ty(_) | PlaceTy::Variant { .. } => self.new_link(dty, &format!("&{}", pc.expr), &root),
+                PlaceTy::SliceTarget { fat, .. } => {
+                    self.new_link(dty, &format!("({fat}).ptr"), &format!("({fat}).root"))
+                }
+                PlaceTy::BufferTarget { buf, .. } => self.new_link(dty, &format!("&{buf}"), &root),
             },
         }
     }

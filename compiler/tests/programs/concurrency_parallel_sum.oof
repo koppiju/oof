@@ -22,6 +22,6 @@ u8 main() {
     }
     i64 right = sum_range(&data, 2 * n / 3, n)
     i64 total = Promise::join(left) + Promise::join(middle) + right
-    io::println("sum %", total)
+    io::println(f"sum {total}")
     0
 }

@@ -1,7 +1,6 @@
-//@ panic: the field has been moved out
-//@ report: `self.a` may have been moved out of the destroyed object
-// The destructor of a partially moved object runs, and its access to the moved-out field is checked at run time
-// (`I`): the destructor is compiled once for all destructions, and values of `Guarded` are partially moved here.
+//@ compile-fail: cannot move the field `a` out of a `Guarded`: the destructor of `Guarded` reads it
+// The destructor of a partially moved object runs, so a field it reads must never be moved out of a value of its
+// type (since 0.0.6; until 0.0.5 the destructor checked the field at run time, `I`).
 use std.io
 
 @affine struct Leaf(i32 id)
@@ -9,12 +8,12 @@ use std.io
 @affine struct Guarded(i32 id, Leaf a)
 
 impl Guarded {
-    @implicit pub u0 drop(Self self) { io::println("drop guarded % (a = %)", self.id, self.a.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop guarded {self.id} (a = {self.a.id})") }
 }
 
 u8 main() {
     g := Guarded(1, Leaf(10))
     x := g.a
-    io::println("took %", x.id)
+    io::println(f"took {x.id}")
     0
 }

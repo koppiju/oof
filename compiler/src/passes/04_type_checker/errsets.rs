@@ -1,7 +1,7 @@
 //! Error sets (`docs/language-reference/src/items/errsets.md`): the contents of the declared sets and the numbering of the error
 //! ids (phase 2), error set types and their subset relation, error set clauses, and the lookup of error ids by name.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Checker, path_str};
 use crate::datastructures::ir::ast;
@@ -75,7 +75,12 @@ impl<'p> Checker<'p> {
         let Some(&(module, item, e)) = self.errset_items.get(&def) else { return BTreeSet::new() };
         self.enter_module(module);
         if visiting.contains(&def) {
-            self.error(e.name.span, format!("the error set `{}` contains itself", e.name.name));
+            self.error_because(
+                e.name.span,
+                format!("the error set `{}` contains itself", e.name.name),
+                "a union of error sets is the set of the error ids of its operands, which must not lead back to it",
+                "remove the operand that leads back to the set",
+            );
             return BTreeSet::new();
         }
         visiting.push(def);
@@ -87,13 +92,18 @@ impl<'p> Checker<'p> {
                     self.enter_module(module);
                     let Some(d) = self.union_operand(op) else { continue };
                     if item.is_pub && !self.program.def(d).is_pub {
-                        self.error(
-                            op.span,
-                            format!(
-                                "the public error set `{}` cannot contain the private error set `{}`",
-                                e.name.name,
-                                path_str(op)
-                            ),
+                        let msg = format!(
+                            "the public error set `{}` cannot contain the private error set `{}`",
+                            e.name.name,
+                            path_str(op)
+                        );
+                        let label = self.def_label(d, format!("`{}` is declared here without `pub`", path_str(op)));
+                        let diag = self
+                            .err(op.span, msg)
+                            .with_label(label)
+                            .note("other modules could not name the error ids of the private set")
+                            .hint(format!("declare `{}` `pub`", path_str(op)));
+                        self.emit(diag
                         );
                     }
                     ids.extend(self.errset_contents(d, visiting));
@@ -109,12 +119,20 @@ impl<'p> Checker<'p> {
     /// The ids declared by an enumeration, which must be at least one and unique.
     fn enumeration_ids(&mut self, def: DefId, names: &[ast::Ident], set: &str) -> BTreeSet<DefId> {
         if names.is_empty() {
-            self.error(self.program.def(def).span, format!("the error set `{}` needs at least one error id", set));
+            self.error_hint(
+                self.program.def(def).span,
+                format!("the error set `{}` needs at least one error id", set),
+                format!("list its error ids: `errset {set} {{ A, B }}`, or use the built-in `empty`"),
+            );
         }
-        let mut seen = BTreeSet::new();
+        let mut seen: BTreeMap<&str, Span> = BTreeMap::new();
         for n in names {
-            if !seen.insert(n.name.as_str()) {
-                self.error(n.span, format!("the error id `{}` is declared twice in `{}`", n.name, set));
+            if let Some(first) = seen.insert(n.name.as_str(), n.span) {
+                let d = self
+                    .err(n.span, format!("the error id `{}` is declared twice in `{}`", n.name, set))
+                    .local_label(first, format!("`{}` is first declared here", n.name))
+                    .hint("remove one of them");
+                self.emit(d);
             }
         }
         self.program.children(def).iter().copied().collect()
@@ -125,10 +143,11 @@ impl<'p> Checker<'p> {
         match self.errset_ref(path)? {
             ErrsetRef::Named(d) => Some(d),
             ErrsetRef::All | ErrsetRef::Empty => {
-                self.error_note(
+                self.error_because(
                     path.span,
                     format!("`{}` cannot be an operand of an error set union", path_str(path)),
                     "`all` absorbs every other set, and `empty` has no effect",
+                    "remove the operand (or use `all` on its own)",
                 );
                 None
             }
@@ -141,11 +160,16 @@ impl<'p> Checker<'p> {
         if let Some(r) = ErrsetRef::of(path, binding.as_ref(), self.program) {
             return Some(r);
         }
-        let msg = match binding {
-            Some(_) => format!("`{}` is not an error set", path_str(path)),
-            None => format!("cannot find error set `{}` in this scope", path_str(path)),
+        let name = path_str(path);
+        let d = match binding {
+            Some(_) => self.err(path.span, format!("`{}` is not an error set", name)).hint("name an error set"),
+            None => {
+                let last = &path.segments[path.segments.len() - 1].name;
+                let d = self.err(path.span, format!("cannot find error set `{}` in this scope", name));
+                self.unknown_name_hint(d, last, "declare the error set with `errset`, or import its module with `use`")
+            }
         };
-        self.error(path.span, msg);
+        self.emit(d);
         None
     }
 
@@ -283,6 +307,11 @@ impl<'p> Checker<'p> {
     /// Reports that error id `id` (named at `span`) is not in the error set type `set` (`what` describes the set).
     pub(super) fn report_id_not_in_set(&mut self, id: DefId, set: TyId, what: &str, span: Span) {
         let (id, set) = (self.error_id_str(id), self.ty_str(set));
-        self.error(span, format!("`{}` is not an error id of `{}`{}", id, set, what));
+        let clause = if what.is_empty() { None } else { self.errset_clause_label() };
+        let d = self
+            .err(span, format!("`{}` is not an error id of `{}`{}", id, set, what))
+            .with_label_opt(clause)
+            .hint(format!("add `{id}` to the error set `{set}`, or handle the error here"));
+        self.emit(d);
     }
 }

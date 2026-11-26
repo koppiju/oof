@@ -3,13 +3,25 @@
 
 use super::Builder;
 use super::collect::ForBody;
-use super::scopes::{LoopCx, ScopeKind};
+use super::scopes::{ConsumedSeq, LoopCx, ScopeKind};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{Collect, ExprId, ForIter, Intrinsic, LocalId};
+use crate::datastructures::ir::hir::{Collect, ElemAccess, ExprId, ForIter, Intrinsic, LocalId};
 use crate::datastructures::ir::mir::{
     BlockId, Callee, Const, Local, Operand, Place, Projection, Rvalue, StatementKind,
 };
 use crate::datastructures::types::ty::TyKind;
+use crate::passes::mir_build::successors;
+
+/// How the variable of a loop over the elements of a place gets each element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ElemMode {
+    /// a link to the element
+    Link { mutable: bool },
+    /// a copy of the element (the container stays usable)
+    Copy,
+    /// the element, moved out of the consumed container
+    Move,
+}
 
 /// The blocks of a `for` loop: the condition (`header`), the increment (`latch`, target of `continue`) and the
 /// block after the loop (`exit`).
@@ -21,7 +33,7 @@ struct LoopBlocks {
 }
 
 impl Builder<'_, '_> {
-    /// `bool` operand holding `a op b`.
+    /// `u1` operand holding `a op b`.
     pub(super) fn compare(&mut self, op: BinOp, a: Operand, b: Operand) -> Operand {
         let t = Place::local(self.temp(self.tcx.typed.common.bool));
         self.push(StatementKind::Assign(t.clone(), Rvalue::Binary(op, a, b)));
@@ -49,12 +61,16 @@ impl Builder<'_, '_> {
         let blocks = LoopBlocks { header: self.new_block(), latch: self.new_block(), exit: self.new_block() };
         match iter {
             ForIter::Range { lo, hi, inclusive } => self.range_loop(binding, *lo, *hi, *inclusive, body, blocks),
-            ForIter::Elements { seq, mutable } => {
+            ForIter::Elements { seq, access } => {
                 let mut base = self.place(*seq);
-                if matches!(self.place_kind(&base), Some(TyKind::Link { .. } | TyKind::Owner(_))) {
+                if matches!(self.place_kind(&base), Some(TyKind::Link { .. } | TyKind::Owner { .. })) {
                     base = base.project(Projection::Deref);
                 }
-                self.elements_loop(base, binding, Some(*mutable), body, blocks);
+                let mode = match access {
+                    ElemAccess::Link { mutable } => ElemMode::Link { mutable: *mutable },
+                    ElemAccess::Copy => ElemMode::Copy,
+                };
+                self.elements_loop(base, binding, mode, body, blocks);
             }
             ForIter::Consume { seq } => {
                 // the sequence is moved into an unscoped temporary; its elements are moved out one by one, the
@@ -65,7 +81,7 @@ impl Builder<'_, '_> {
                 let s =
                     if matches!(self.kind(sty), TyKind::Buffer(_)) { self.temp(sty) } else { self.temp_unscoped(sty) };
                 self.temp_scope(|this| this.expr_into(&Place::local(s), *seq));
-                self.elements_loop(Place::local(s), binding, None, body, blocks);
+                self.elements_loop(Place::local(s), binding, ElemMode::Move, body, blocks);
             }
         }
         self.cur = blocks.exit;
@@ -120,22 +136,26 @@ impl Builder<'_, '_> {
         self.goto(blocks.header);
     }
 
-    /// `for x in base` over the elements of an array, slice or buffer place: `x` links to the element
-    /// (`link == Some(mutable)`) or receives it by move (a consuming loop).
-    fn elements_loop(&mut self, base: Place, binding: LocalId, link: Option<bool>, body: &ForBody, blocks: LoopBlocks) {
+    /// `for x in base` over the elements of an array, slice or buffer place; `mode` says how `x` gets each element.
+    fn elements_loop(&mut self, base: Place, binding: LocalId, mode: ElemMode, body: &ForBody, blocks: LoopBlocks) {
         let usize = self.tcx.typed.common.usize;
         let idx = self.temp(usize);
         self.push(StatementKind::Assign(Place::local(idx), Rvalue::Use(self.usize_const(0))));
+        // a copying loop reads the length once: no link keeps the body from changing the container
+        let fixed_len = (mode == ElemMode::Copy).then(|| self.len_of(&base));
         self.goto(blocks.header);
         self.cur = blocks.header;
-        let len = self.temp(usize);
-        self.push(StatementKind::Assign(Place::local(len), Rvalue::Len(base.clone())));
+        let len = fixed_len.unwrap_or_else(|| self.len_of(&base));
+        if mode == ElemMode::Move {
+            let seq = ConsumedSeq { base: base.clone(), idx, len };
+            self.scopes.last_mut().expect("the loop's scope").consumed.push(seq);
+        }
         let c = self.compare(BinOp::Lt, Operand::Copy(Place::local(idx)), Operand::Copy(Place::local(len)));
         let body_bb = self.new_block();
-        // consuming loops: on `break`, skip the current (moved) element and destroy the rest
-        let (done, brk) = match link {
-            Some(_) => (blocks.exit, blocks.exit),
-            None => (self.new_block(), self.new_block()),
+        // consuming loops: the rest of the elements is destroyed after `break`
+        let (done, brk) = match mode {
+            ElemMode::Move => (self.new_block(), self.new_block()),
+            _ => (blocks.exit, blocks.exit),
         };
         self.branch(c, body_bb, done);
         self.cur = body_bb;
@@ -144,19 +164,23 @@ impl Builder<'_, '_> {
         self.in_loop(lp, |this| {
             this.push_scope(ScopeKind::Block);
             let l = this.declare(binding);
-            match link {
-                Some(mutable) => {
-                    let desc = format!("bounds check: element of `{}`", this.desc(&base));
-                    this.bounds_check(idx, len, desc);
-                    this.assign(Place::local(l), Rvalue::Link { mutable, place: elem.clone() });
+            let value = match mode {
+                ElemMode::Link { mutable } => {
+                    this.element_bounds_check(&base, idx, len);
+                    Rvalue::Link { mutable, place: elem.clone() }
                 }
-                None => {
+                ElemMode::Copy => {
+                    let current = this.len_of(&base);
+                    this.element_bounds_check(&base, idx, current);
+                    Rvalue::Use(Operand::Copy(elem.clone()))
+                }
+                ElemMode::Move => {
                     let ty = this.body.locals[l.0 as usize].ty;
-                    let op =
-                        if this.tcx.is_copy(ty) { Operand::Copy(elem.clone()) } else { Operand::Move(elem.clone()) };
-                    this.assign(Place::local(l), Rvalue::Use(op));
+                    let copy = this.tcx.is_copy(ty);
+                    Rvalue::Use(if copy { Operand::Copy(elem.clone()) } else { Operand::Move(elem.clone()) })
                 }
-            }
+            };
+            this.assign(Place::local(l), value);
             this.for_body(body);
             this.pop_scope();
         });
@@ -164,46 +188,90 @@ impl Builder<'_, '_> {
         self.cur = blocks.latch;
         self.increment(idx, self.usize_const(1));
         self.goto(blocks.header);
-        if link.is_none() {
-            self.cur = brk;
-            self.increment(idx, self.usize_const(1));
-            self.goto(done);
-            self.drain_rest(&base, &elem, idx, len, done, blocks.exit);
+        if mode == ElemMode::Move {
+            self.scopes.last_mut().expect("the loop's scope").consumed.pop();
+            self.finish_consumed(&ConsumedSeq { base, idx, len }, done, brk, blocks.exit);
         }
     }
 
-    /// After a consuming loop (from `done`): destroys the elements `idx..len` that were not moved out, then, for a
-    /// growable array, forgets all elements (`pop` into a zero-sized destination only shortens the buffer).
-    fn drain_rest(&mut self, base: &Place, elem: &Place, idx: Local, len: Local, done: BlockId, exit: BlockId) {
-        let usize = self.tcx.typed.common.usize;
-        let ety = self.place_ty_id(elem);
+    /// A temporary holding the length of the sequence at `base`.
+    fn len_of(&mut self, base: &Place) -> Local {
+        let len = self.temp(self.tcx.typed.common.usize);
+        self.push(StatementKind::Assign(Place::local(len), Rvalue::Len(base.clone())));
+        len
+    }
+
+    /// The bounds check of the access to the element `idx` of `base`, whose length is in `len`.
+    fn element_bounds_check(&mut self, base: &Place, idx: Local, len: Local) {
+        let desc = format!("bounds check: element of `{}`", self.desc(base));
+        self.bounds_check(idx, len, desc);
+    }
+
+    /// After a consuming loop over `seq`: it ends at `done` when every element has been moved out, and at `brk`
+    /// when `break` leaves it in the element `seq.idx`; then the elements after it are destroyed (no code is
+    /// emitted for that if the loop has no `break`: linear elements cannot be destroyed). A growable array then
+    /// forgets its (moved-out) elements, so that destroying it only frees its storage: it is known to be empty.
+    fn finish_consumed(&mut self, seq: &ConsumedSeq, done: BlockId, brk: BlockId, exit: BlockId) {
+        let forget = self.new_block();
         self.cur = done;
-        let more = self.compare(BinOp::Lt, Operand::Copy(Place::local(idx)), Operand::Copy(Place::local(len)));
-        let drop_bb = self.new_block();
-        let is_buffer = matches!(self.place_kind(base), Some(TyKind::Buffer(_)));
-        let after = if is_buffer { self.new_block() } else { exit };
-        self.branch(more, drop_bb, after);
-        if is_buffer {
-            self.cur = after;
-            let n = self.temp(usize);
-            self.push(StatementKind::Assign(Place::local(n), Rvalue::Len(base.clone())));
-            let nonempty = self.compare(BinOp::Lt, self.usize_const(0), Operand::Copy(Place::local(n)));
-            let pop_bb = self.new_block();
-            self.branch(nonempty, pop_bb, exit);
-            self.cur = pop_bb;
-            let sink = Place::local(self.unit_sink);
-            let pop = Callee::Intrinsic { kind: Intrinsic::Pop, site: None };
-            self.emit_call(&sink, pop, vec![Operand::Copy(base.clone())]);
-            self.goto(after);
+        self.goto(forget);
+        self.cur = brk;
+        if self.body.blocks.iter().any(|bb| successors(&bb.terminator.kind).contains(&brk)) {
+            self.destroy_unreached(seq);
         }
+        self.goto(forget);
+        self.forget_elements(&seq.base, forget, exit);
+    }
+
+    /// Leaving the scope of a consuming loop over `seq` from inside its body (`return`, a thrown or forwarded
+    /// error): destroys the elements not reached, and a growable array forgets its elements before it is destroyed.
+    pub(super) fn leave_consumed(&mut self, seq: &ConsumedSeq) {
+        self.destroy_unreached(seq);
+        let (forget, next) = (self.new_block(), self.new_block());
+        self.goto(forget);
+        self.forget_elements(&seq.base, forget, next);
+        self.cur = next;
+    }
+
+    /// From the current block, where the element `seq.idx` has been moved out: destroys the elements after it, up
+    /// to `seq.len`; continues in a new current block.
+    fn destroy_unreached(&mut self, seq: &ConsumedSeq) {
+        let elem = seq.base.project(Projection::Index(seq.idx));
+        let ety = self.place_ty_id(&elem);
+        self.increment(seq.idx, self.usize_const(1));
+        let (test, drop_bb, next) = (self.new_block(), self.new_block(), self.new_block());
+        self.goto(test);
+        self.cur = test;
+        let more = self.compare(BinOp::Lt, Operand::Copy(Place::local(seq.idx)), Operand::Copy(Place::local(seq.len)));
+        self.branch(more, drop_bb, next);
         self.cur = drop_bb;
         if !self.tcx.is_copy(ety) {
             self.temp_scope(|this| {
                 let t = this.temp(ety);
-                this.push(StatementKind::Assign(Place::local(t), Rvalue::Use(Operand::Move(elem.clone()))));
+                this.push(StatementKind::Assign(Place::local(t), Rvalue::Use(Operand::Move(elem))));
             });
         }
-        self.increment(idx, self.usize_const(1));
-        self.goto(done);
+        self.increment(seq.idx, self.usize_const(1));
+        self.goto(test);
+        self.cur = next;
+    }
+
+    /// At `at`: a growable array at `base` forgets all its elements (`pop` into a zero-sized destination only
+    /// shortens it) until its length is 0, then continues at `exit`; for an array, nothing is to be done.
+    fn forget_elements(&mut self, base: &Place, at: BlockId, exit: BlockId) {
+        self.cur = at;
+        if !matches!(self.place_kind(base), Some(TyKind::Buffer(_))) {
+            self.goto(exit);
+            return;
+        }
+        let n = self.len_of(base);
+        let nonempty = self.compare(BinOp::Lt, self.usize_const(0), Operand::Copy(Place::local(n)));
+        let pop_bb = self.new_block();
+        self.branch(nonempty, pop_bb, exit);
+        self.cur = pop_bb;
+        let sink = Place::local(self.unit_sink);
+        let pop = Callee::Intrinsic { kind: Intrinsic::Pop, site: None };
+        self.emit_call(&sink, pop, vec![Operand::Copy(base.clone())]);
+        self.goto(at);
     }
 }

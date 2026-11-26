@@ -2,7 +2,7 @@
 //! owners and links until a type is reached that has a method `m`, first among its inherent methods, then among the
 //! methods of the traits in scope implemented for it (`docs/language-reference/src/items/traits.md#method-resolution`; for a type
 //! parameter, the traits of its bounds). The receiver is passed as a link. Growable arrays have the built-in methods
-//! `push` and `pop`; promises have none (they are consumed by `Promise::join(p)`).
+//! `push` and `pop`; promises have none (they are consumed by `p->join()`, see `move_calls.rs`).
 
 use super::Expect;
 use super::concurrency::is_promise_fn;
@@ -14,6 +14,12 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::ctors::CTOR_NAME;
+use crate::utils::diag::Fix;
+
+/// The fix that replaces the `.` at `dot` of a call of the consuming function `name` by `->` (D101).
+fn move_call_fix(dot: Span, name: &str) -> Fix {
+    Fix::replace(format!("replace `.` by `->`: `x->{name}(..)` moves `x` into `{name}`"), dot, "->")
+}
 
 /// The receiver of a method call after dereferencing: a place.
 struct Receiver {
@@ -43,37 +49,70 @@ enum MethodLookup {
     None,
 }
 
+/// A method-call expression as written: `receiver.name[T](args)` or `receiver->name[T](args)` (D101).
+pub(super) struct MemberCall<'a> {
+    pub(super) receiver: &'a ast::Expr,
+    pub(super) op: ast::CallOp,
+    pub(super) name: &'a ast::Ident,
+    pub(super) type_args: &'a [ast::Type],
+    pub(super) args: &'a [ast::Arg],
+}
+
 impl<'p> Checker<'p> {
-    // the parameters describe the call
-    #[allow(clippy::too_many_arguments)]
+    /// A method call `receiver.name(args)`, or a move call `receiver->name(args)` (`move_calls.rs`).
     pub(super) fn check_method_call(
         &mut self,
-        receiver: &ast::Expr,
-        name: &ast::Ident,
-        type_args: &[ast::Type],
-        args: &[ast::Arg],
+        call: MemberCall,
         ex: Expect,
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        if call.op.moves {
+            return self.check_move_call(call, ex, span, origin);
+        }
+        if let ast::ExprKind::FStr(parts) = &super::unparen(call.receiver).kind
+            && call.name.name == "to_str"
+            && call.args.is_empty()
+        {
+            return self.fstring_to_str(parts, span, origin);
+        }
+        let place = self.check_expr(call.receiver, Expect::None);
+        self.method_call_on(place, call, ex, span, origin)
+    }
+
+    /// The method call `call` on the checked receiver `place` (of the expression `call.receiver`): the receiver is
+    /// dereferenced until a type with the method is reached.
+    pub(super) fn method_call_on(
+        &mut self,
+        mut place: ExprId,
+        call: MemberCall,
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let MemberCall { receiver, op, name, type_args, args } = call;
         let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
         let m = MethodName { name, explicit };
-        let mut place = self.check_expr(receiver, Expect::None);
         loop {
             let ty = self.ety_default(place);
             let recv = Receiver { place, ty, span: receiver.span };
             let kind = self.kind_of(ty);
             match kind {
                 TyKind::Error => return self.reject_call(args, span, origin),
+                TyKind::Struct { def, .. } if name.name == "write" && Some(def) == self.lang.formatter => {
+                    return self.formatter_write(place, args, span, origin);
+                }
                 TyKind::Buffer(elem) if name.name == "push" || name.name == "pop" => {
                     return self.call_buffer_method(recv, elem, name, args, span, origin);
                 }
                 TyKind::Promise(_) if is_promise_fn(&name.name) => {
-                    self.error_note(
-                        name.span,
-                        format!("`{}` is not a method: methods never consume their receiver", name.name),
-                        format!("use `Promise::{}(p)`", name.name),
-                    );
+                    let msg = format!("`{}` is not a method: methods never consume their receiver", name.name);
+                    let d = self
+                        .err(name.span, msg)
+                        .local_label(op.span, "`.` passes a link to the promise")
+                        .note(format!("`{}` consumes the promise, so it takes the promise itself", name.name))
+                        .fix(move_call_fix(op.span, &name.name));
+                    self.emit(d);
                     return self.reject_call(args, span, origin);
                 }
                 _ => {}
@@ -86,45 +125,73 @@ impl<'p> Checker<'p> {
                     return self.reject_call(args, span, origin);
                 }
                 MethodLookup::AssocOnly => {
-                    self.report_assoc_fn_as_method(ty, name);
+                    self.report_assoc_fn_as_method(ty, name, op.span);
                     return self.reject_call(args, span, origin);
                 }
                 MethodLookup::None => {}
             }
             match kind {
-                TyKind::Owner(target) | TyKind::Link { target, .. } => place = self.deref_expr(place, target),
+                TyKind::Owner { target, .. } | TyKind::Link { target, .. } => place = self.deref_expr(place, target),
                 k => {
                     let ts = self.ty_str(ty);
                     let msg = format!("no method `{}` on type `{}`", name.name, ts);
-                    if name.name == "len" && matches!(k, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_)) {
-                        self.error_note(name.span, msg, "`len` is a field: write `x.len`");
+                    let declared = match k {
+                        TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                            Some(self.def_label(def, format!("`{ts}` is declared here")))
+                        }
+                        _ => None,
+                    };
+                    let d = self.err(name.span, msg).with_label_opt(declared);
+                    let d = if name.name == "len"
+                        && matches!(k, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_))
+                    {
+                        d.hint("`len` is a field: write `x.len`")
                     } else {
-                        self.error(name.span, msg);
-                    }
+                        d.note(format!("the methods of `{ts}` are declared in its `impl` blocks and in the traits it \
+                                        implements"))
+                            .hint(format!("check the spelling, or declare the method in an `impl {ts}` block"))
+                    };
+                    self.emit(d);
                     return self.reject_call(args, span, origin);
                 }
             }
         }
     }
 
-    /// Reports the call of the associated function `name` of `ty` as a method; a constructor (`init`) is called as
-    /// `T(..)`, other associated functions as `T::f(..)`.
-    fn report_assoc_fn_as_method(&mut self, ty: TyId, name: &ast::Ident) {
+    /// Reports the call of the associated function `name` of `ty` as a method (with `.` at `dot`). One that takes
+    /// `Self` by value is called with `->` (D101); a constructor (`init`) is called as `T(..)`, other associated
+    /// functions as `T::f(..)`.
+    fn report_assoc_fn_as_method(&mut self, ty: TyId, name: &ast::Ident, dot: Span) {
         let type_name = self.ty_str(ty);
+        if let Some(f) = self.self_taking_fns(ty, &name.name).first() {
+            let msg = format!(
+                "`{}` takes `{}` by value and is not a method: methods never consume their receiver",
+                name.name, type_name
+            );
+            let label =
+                self.def_label(*f, format!("`{}` is declared here with `Self` as its first parameter", name.name));
+            let d = self
+                .err(name.span, msg)
+                .with_label(label)
+                .local_label(dot, "`.` passes a link to the value, but `->` moves it into the function")
+                .fix(move_call_fix(dot, &name.name));
+            self.emit(d);
+            return;
+        }
         let call = if name.name == CTOR_NAME {
             format!("{}(..)", type_name)
         } else {
             format!("{}::{}(..)", type_name, name.name)
         };
-        self.error_note(
-            name.span,
-            format!("`{}` is an associated function of `{}`, not a method", name.name, type_name),
-            format!("call it as `{}`", call),
-        );
+        let d = self
+            .err(name.span, format!("`{}` is an associated function of `{}`, not a method", name.name, type_name))
+            .note("only functions declared with a receiver (`.name(..)` or `mut.name(..)`) are methods")
+            .hint(format!("call it as `{}`", call));
+        self.emit(d);
     }
 
-    /// A method of the inherent impls of the receiver's struct or enum. The type arguments of a generic type are
-    /// the leading type arguments of its methods.
+    /// A method of the inherent impls of the receiver's struct or enum: of those whose impl covers the receiver's
+    /// instance (D131). The type arguments of the impl, found from the instance, lead the type arguments.
     // the parameters describe the call
     #[allow(clippy::too_many_arguments)]
     fn call_inherent_method(
@@ -138,9 +205,17 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         let methods = self.check_visible_fns(&m.name.name, &methods, m.name.span);
-        let mut known = self.type_args_of(recv.ty);
-        known.extend(m.explicit.iter().copied());
-        let cands: Vec<Cand> = methods.iter().map(|f| self.cand_of(*f, false, &known, ex)).collect();
+        let mut cands: Vec<Cand> = Vec::new();
+        for f in &methods {
+            if let Some(mut known) = self.impl_args_for(*f, recv.ty) {
+                known.extend(m.explicit.iter().copied());
+                cands.push(self.cand_of(*f, false, &known, ex));
+            }
+        }
+        if cands.is_empty() && !methods.is_empty() {
+            self.report_uncovered_instance(&m.name.name, recv.ty, &methods, m.name.span);
+            return self.reject_call(args, span, origin);
+        }
         self.finish_method_call(&cands, recv, m, args, span, origin)
     }
 
@@ -159,7 +234,12 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         if !m.explicit.is_empty() {
-            self.error(span, format!("the trait method `{}` has no type parameters", m.name.name));
+            let label = self.def_label(member, format!("`{}` is declared here without type parameters", m.name.name));
+            let d = self
+                .err(span, format!("the trait method `{}` has no type parameters", m.name.name))
+                .with_label(label)
+                .hint("remove the type arguments");
+            self.emit(d);
         }
         let cand = self.cand_of(member, false, &[recv.ty], ex);
         self.finish_method_call(&[cand], recv, m, args, span, origin)
@@ -186,11 +266,11 @@ impl<'p> Checker<'p> {
             self.require_mutable_place(recv.place, recv.span, &what);
         }
         if self.points_into_inline_payload(recv.place) {
-            self.error_note(
-                recv.span,
-                "a method receiver cannot be linked inside the inline payload of an optional",
-                "store the payload behind an owner (`?*T`)",
-            );
+            let d = self
+                .err(recv.span, "a method receiver cannot be linked inside the inline payload of an optional")
+                .note("the payload of `?T` lives inside the optional and goes away when it is set to `none`")
+                .hint("store the payload behind an owner (`?*T`)");
+            self.emit(d);
         }
         self.check_unsafe_call(def, name, span);
         let link = self.link_to(recv.place, recv.ty, mutable);
@@ -221,7 +301,11 @@ impl<'p> Checker<'p> {
             return self.wrap_prelude(resolved.prelude, call);
         }
         if !args.is_empty() {
-            self.error(span, "`pop` takes no arguments");
+            let d = self
+                .err(span, "`pop` takes no arguments")
+                .note("`pop` removes and returns the last element")
+                .hint("write `a.pop()`");
+            self.emit(d);
             self.check_args_unhinted(args);
         }
         let ot = self.types.optional(elem);
@@ -230,6 +314,11 @@ impl<'p> Checker<'p> {
 
     /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the
     /// inherent methods first, then the methods of the traits (`docs/language-reference/src/items/traits.md#method-resolution`).
+    /// Whether a receiver of type `ty` has a method `name` (without dereferencing).
+    pub(super) fn has_method(&mut self, ty: TyId, name: &str) -> bool {
+        !matches!(self.lookup_method(ty, name), MethodLookup::None | MethodLookup::AssocOnly)
+    }
+
     fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
         let mut assoc_only = false;
         if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = self.kind_of(ty) {
@@ -244,7 +333,7 @@ impl<'p> Checker<'p> {
         let members = self.trait_members_named(ty, name, true);
         match members.as_slice() {
             [m] => MethodLookup::Trait(*m),
-            [] if assoc_only => MethodLookup::AssocOnly,
+            [] if assoc_only || !self.trait_members_named(ty, name, false).is_empty() => MethodLookup::AssocOnly,
             [] => MethodLookup::None,
             _ => MethodLookup::Ambiguous(members),
         }

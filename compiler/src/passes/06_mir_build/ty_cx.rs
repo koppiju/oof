@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::datastructures::ir::mir::{self, Place, Projection};
+use crate::datastructures::ir::mir::{self, Local, Operand, Place, Projection, Rvalue};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::sigs::{Typed, VariantSig};
@@ -28,7 +28,7 @@ pub(crate) enum PTy {
 
 /// Whether values of the kind are dereferenced implicitly by field, index and downcast projections.
 fn is_pointer(k: &TyKind) -> bool {
-    matches!(k, TyKind::Link { .. } | TyKind::Owner(_) | TyKind::Raw { .. })
+    matches!(k, TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. })
 }
 
 impl<'a> TyCx<'a> {
@@ -59,12 +59,17 @@ impl<'a> TyCx<'a> {
         match self.kind(ty) {
             TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::Errset(_) => true,
-            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
+            TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem, .. } => self.is_copy(*elem),
             TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(*inner),
             TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
             TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
-            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) | TyKind::Param { .. } => false,
+            TyKind::Owner { .. }
+            | TyKind::Buffer(_)
+            | TyKind::Promise(_)
+            | TyKind::Smu(_)
+            | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
         }
     }
@@ -75,6 +80,17 @@ impl<'a> TyCx<'a> {
             TyKind::Struct { def, .. } => self.struct_def_fields(*def),
             _ => vec![],
         }
+    }
+
+    /// The unpacking statement that takes a value `value` of the struct `def` apart entirely (`a, b := value`; a
+    /// struct with one field needs `..`, since an unpacking has several targets).
+    pub fn unpacking(&self, def: DefId, value: &str) -> String {
+        let mut names: Vec<String> =
+            self.typed.structs.get(&def).map(|s| s.fields.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
+        if names.len() < 2 {
+            names.push("..".into());
+        }
+        format!("{} := {value}", names.join(", "))
     }
 
     /// Types of the fields of the struct `def`.
@@ -95,7 +111,7 @@ impl<'a> TyCx<'a> {
                 .unwrap_or_default(),
             TyKind::Array { elem, len } if *len > 0 => vec![*elem],
             TyKind::Optional(t) | TyKind::Fallible { value: t, .. } | TyKind::Smu(t) => vec![*t],
-            TyKind::Owner(t) | TyKind::Buffer(t) if through_owners => vec![*t],
+            TyKind::Owner { target: t, .. } | TyKind::Buffer(t) if through_owners => vec![*t],
             _ => vec![],
         }
     }
@@ -128,11 +144,16 @@ impl<'a> TyCx<'a> {
     }
 
     /// Whether destroying a value of the type does anything at all (destructors, links to release, heap storage
-    /// to check and free), or is subject to the rules for linear types (promises; drop elaboration reports their
-    /// implicit destruction).
+    /// to check and free), or is subject to the rules for linear types (promises and owning raw pointers; drop
+    /// elaboration reports their implicit destruction).
     pub fn needs_destroy(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| match k {
-            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Promise(_) => {
+            TyKind::Owner { .. }
+            | TyKind::Buffer(_)
+            | TyKind::Link { .. }
+            | TyKind::Slice { .. }
+            | TyKind::Promise(_)
+            | TyKind::Raw { own: true, .. } => {
                 true
             }
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.destructor(*def).is_some(),
@@ -167,7 +188,84 @@ impl<'a> TyCx<'a> {
 
     /// Whether destroying a value of the type destroys heap storage (which needs a lifetime check).
     pub fn needs_check(&self, ty: TyId) -> bool {
-        self.reaches(ty, true, &|k| matches!(k, TyKind::Owner(_) | TyKind::Buffer(_)))
+        self.reaches(ty, true, &|k| matches!(k, TyKind::Owner { .. } | TyKind::Buffer(_)))
+    }
+
+    /// Whether a value of the type stores, outside of read-only owners, a mutable owner `*mut U` or a mutable link
+    /// or slice (except links to shared-mutable storage): inline or in the elements of growable arrays. Such a
+    /// value cannot be moved or copied out of a frozen place, as it would give write access to what the frozen
+    /// value reaches (book: `types/indirection.md`, "Frozen values").
+    pub fn stores_mutable_handles(&self, ty: TyId) -> bool {
+        fn go(cx: &TyCx, ty: TyId, seen: &mut HashSet<TyId>) -> bool {
+            if !seen.insert(ty) {
+                return false;
+            }
+            match cx.kind(ty) {
+                TyKind::Owner { mutable, .. } => *mutable,
+                TyKind::Link { mutable, target } => *mutable && !matches!(cx.kind(*target), TyKind::Smu(_)),
+                TyKind::Slice { mutable, .. } => *mutable,
+                TyKind::Buffer(elem) => go(cx, *elem, seen),
+                _ => cx.children(ty, false).into_iter().any(|c| go(cx, c, seen)),
+            }
+        }
+        go(self, ty, &mut HashSet::new())
+    }
+
+    /// Whether `a` and `b` are equal except that owners, links or slices in `b` may be read-only where they are
+    /// mutable in `a` (the type checker gives the parts of frozen values their frozen types).
+    pub fn same_but_frozen(&self, a: TyId, b: TyId) -> bool {
+        if a == b {
+            return true;
+        }
+        match (self.kind(a), self.kind(b)) {
+            (TyKind::Owner { mutable: ma, target: x }, TyKind::Owner { mutable: mb, target: y })
+            | (TyKind::Link { mutable: ma, target: x }, TyKind::Link { mutable: mb, target: y })
+            | (TyKind::Slice { mutable: ma, elem: x }, TyKind::Slice { mutable: mb, elem: y }) => {
+                (ma == mb || *ma) && x == y
+            }
+            (TyKind::Optional(x), TyKind::Optional(y)) => self.same_but_frozen(*x, *y),
+            _ => false,
+        }
+    }
+
+    /// The read-only owner or immutable link (or slice, or raw pointer) type that freezes `place` (book:
+    /// `types/indirection.md`, "Frozen values"): the last one dereferenced on its path. Freezing is deep, also
+    /// through mutable links; only links to shared-mutable storage and mutable raw pointers (`unsafe`) end it.
+    pub fn freezing_ty(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<TyId> {
+        let p = self.explicit_derefs(locals, place);
+        let mut t = PTy::Ty(self.base_ty(locals, &p));
+        let mut frozen = None;
+        for proj in &p.projection {
+            if let (Projection::Deref, PTy::Ty(ty)) = (proj, t) {
+                match self.kind(ty) {
+                    TyKind::Owner { target, .. } | TyKind::Link { target, .. }
+                        if matches!(self.kind(*target), TyKind::Smu(_)) =>
+                    {
+                        frozen = None
+                    }
+                    TyKind::Owner { mutable: false, .. }
+                    | TyKind::Link { mutable: false, .. }
+                    | TyKind::Slice { mutable: false, .. }
+                    | TyKind::Raw { mutable: false, .. } => frozen = Some(ty),
+                    TyKind::Raw { mutable: true, .. } => frozen = None,
+                    _ => {}
+                }
+            }
+            t = self.project_ty(t, proj);
+        }
+        frozen
+    }
+
+    /// Whether destroying a value of the type does nothing but release links: it stores links (inline), but no
+    /// owners, growable arrays, promises, and no struct or enum with a destructor. Local variables of such types end
+    /// at their last use (D124, `mir_build::last_use`).
+    pub fn destroys_only_links(&self, ty: TyId) -> bool {
+        self.has_link(ty)
+            && !self.reaches(ty, true, &|k| match k {
+                TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Promise(_) => true,
+                TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.destructor(*def).is_some(),
+                _ => false,
+            })
     }
 
     /// Whether a value of the type stores a link (by value, not behind owners).
@@ -185,7 +283,7 @@ impl<'a> TyCx<'a> {
                 return false;
             }
             match cx.kind(ty) {
-                TyKind::Owner(_) => true,
+                TyKind::Owner { .. } => true,
                 TyKind::Buffer(elem) => {
                     cx.reaches(*elem, false, &|k| matches!(k, TyKind::Buffer(_))) || go(cx, *elem, seen)
                 }
@@ -252,7 +350,9 @@ impl<'a> TyCx<'a> {
             },
             (Projection::Index(_) | Projection::ConstIndex(_), PTy::Unsized { elem }) => PTy::Ty(elem),
             (Projection::Deref, PTy::Ty(ty)) => match self.kind(ty) {
-                TyKind::Owner(t) | TyKind::Link { target: t, .. } | TyKind::Raw { target: t, .. } => PTy::Ty(*t),
+                TyKind::Owner { target: t, .. }
+                | TyKind::Link { target: t, .. }
+                | TyKind::Raw { target: t, .. } => PTy::Ty(*t),
                 TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => PTy::Unsized { elem: *elem },
                 TyKind::Optional(inner) => self.project_ty(PTy::Ty(*inner), p),
                 _ => err,
@@ -299,7 +399,7 @@ impl<'a> TyCx<'a> {
         for (i, p) in place.projection.iter().enumerate() {
             let tracked = match (p, t) {
                 (Projection::Field(_), PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Struct { .. }),
-                (Projection::Deref, PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Owner(_)),
+                (Projection::Deref, PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Owner { .. }),
                 _ => false,
             };
             if !tracked {
@@ -396,7 +496,7 @@ impl<'a> TyCx<'a> {
     /// Name of field `i` of a value of type `ty`: a struct, or a link or owner to one.
     fn field_name(&self, ty: TyId, i: u32) -> Option<String> {
         let ty = match self.kind(ty) {
-            TyKind::Link { target, .. } | TyKind::Owner(target) => *target,
+            TyKind::Link { target, .. } | TyKind::Owner { target, .. } => *target,
             _ => ty,
         };
         match self.kind(ty) {
@@ -462,4 +562,60 @@ impl<'a> TyCx<'a> {
         }
         s
     }
+
+    /// A reference to `place` for messages: `` `head.next` ``, or for a place in a temporary of `body` where its
+    /// value goes: "the new `Node[i32]` in `head.next`" for a value moved into a new object that is stored in
+    /// `head.next`, "`prev` of" it for a field.
+    pub fn place_ref_in(&self, body: &mir::Body, place: &Place) -> String {
+        let decl = &body.locals[place.local.0 as usize];
+        let quoted = || format!("`{}`", self.place_desc(&body.locals, place));
+        if place.global.is_some() || decl.name.is_some() || place.local == mir::RETURN_PLACE {
+            return quoted();
+        }
+        let Some(whole) = self.temp_destination(body, place.local) else { return quoted() };
+        let fields = self.place_desc(&body.locals, place);
+        match fields.strip_prefix("a temporary").map(|f| f.trim_start_matches('.')) {
+            Some("") | None => whole,
+            Some(path) => format!("`{path}` of {whole}"),
+        }
+    }
+
+    /// Where the value of the temporary `t` goes: moved into a new object (followed to the place the owner is stored
+    /// in) or into a named place.
+    fn temp_destination(&self, body: &mir::Body, t: Local) -> Option<String> {
+        let mut cur = t;
+        let mut new_object: Option<TyId> = None;
+        for _ in 0..8 {
+            let (dest, rv) = moved_into(body, cur)?;
+            if let Rvalue::New(_) = rv {
+                new_object = new_object.or(Some(body.locals[cur.0 as usize].ty));
+            }
+            let named = dest.global.is_some() || body.locals[dest.local.0 as usize].name.is_some();
+            if named || dest.local == mir::RETURN_PLACE {
+                let at = self.place_desc(&body.locals, dest);
+                return Some(match new_object {
+                    Some(ty) => format!("the new `{}` in `{at}`", self.ty_str(ty)),
+                    None => format!("`{at}`"),
+                });
+            }
+            if !dest.projection.is_empty() {
+                break;
+            }
+            cur = dest.local;
+        }
+        new_object.map(|ty| format!("the new `{}`", self.ty_str(ty)))
+    }
+}
+
+/// The assignment that moves the whole temporary `t` (as an operand of its right-hand side): its destination and
+/// right-hand side.
+fn moved_into(body: &mir::Body, t: Local) -> Option<(&Place, &Rvalue)> {
+    body.blocks.iter().flat_map(|b| &b.statements).find_map(|st| match &st.kind {
+        mir::StatementKind::Assign(dest, rv)
+            if rv.operands().iter().any(|o| matches!(o, Operand::Move(p) if p.local == t && p.projection.is_empty() && p.global.is_none())) =>
+        {
+            Some((dest, rv))
+        }
+        _ => None,
+    })
 }

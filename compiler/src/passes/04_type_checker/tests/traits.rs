@@ -2,7 +2,7 @@
 
 use super::*;
 
-const SHAPE: &str = "trait Shape { f64 .area(); Self unit(); bool .big() { this.area() > 10.0 } }\n\
+const SHAPE: &str = "trait Shape { f64 .area(); Self unit(); u1 .big() { this.area() > 10.0 } }\n\
                      copy struct Sq(f64 s)\n";
 
 #[test]
@@ -12,7 +12,7 @@ fn trait_impls_and_method_calls() {
          u8 main() {{ q := Sq(2.0); a := q.area(); b := q.big(); u := Sq::unit(); c := Shape::area(&q); 0 }}"
     ));
     assert_eq!(local_ty(&t, "a"), "f64");
-    assert_eq!(local_ty(&t, "b"), "bool");
+    assert_eq!(local_ty(&t, "b"), "u1");
     // trait calls are calls of the trait member with `Self` as type argument
     let calls = main_body(&t).exprs.iter().filter(|e| matches!(&e.kind, ExprKind::Call { ty_args, .. } if ty_args.len() == 1)).count();
     assert!(calls >= 4, "{calls}");
@@ -42,10 +42,10 @@ fn impl_members_must_match_the_trait() {
 #[test]
 fn override_of_provided_functions() {
     ok(&format!(
-        "{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} override bool .big() {{ true }} }}\nu8 main() {{ 0 }}"
+        "{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} override u1 .big() {{ true }} }}\nu8 main() {{ 0 }}"
     ));
     err(
-        &format!("{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} bool .big() {{ true }} }}\nu8 main() {{ 0 }}"),
+        &format!("{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} u1 .big() {{ true }} }}\nu8 main() {{ 0 }}"),
         "mark the redefinition `override`",
     );
     err(
@@ -85,24 +85,24 @@ fn associated_trait_functions_through_types_and_parameters() {
 fn orphan_rule_and_conflicting_impls() {
     err("trait T { }\ncopy struct S()\nimpl T for S { }\nimpl T for S { }\nu8 main() { 0 }", "conflicting implementations of `T` for `S`");
     err(
-        "trait T { }\ncopy struct B[X](X v)\nimpl[X] T for B[X] { }\nimpl T for B[i32] { }\nu8 main() { 0 }",
+        "trait T { }\ncopy struct B[X](X v)\nimpl T for B[X] { }\nimpl T for B[i32] { }\nu8 main() { 0 }",
         "conflicting implementations",
     );
     err("impl Ord for i32 { Ordering .cmp(&i32 o) { Ordering::Equal } }\nu8 main() { 0 }", "foreign trait `Ord` for the foreign type `i32`");
     // a local trait may be implemented for any type
-    ok("trait T { u8 .v(); }\nimpl T for i32 { u8 .v() { 1 } }\nimpl T for *bool { u8 .v() { 2 } }\nu8 main() { 3.v() }");
+    ok("trait T { u8 .v(); }\nimpl T for i32 { u8 .v() { 1 } }\nimpl T for *u1 { u8 .v() { 2 } }\nu8 main() { 3.v() }");
 }
 
 #[test]
 fn comparison_operators_use_eq_and_ord() {
     let src = "copy struct P(i32 x)\n\
-               impl Eq for P { bool .eq(&P o) { this.x == o.x } }\n\
+               impl Eq for P { u1 .eq(&P o) { this.x == o.x } }\n\
                impl Ord for P { Ordering .cmp(&P o) { if this.x < o.x { Ordering::Less } else { Ordering::Greater } } }\n\
                u8 main() { a := P(1) == P(2); b := P(1) < P(2); c := P(1) != P(2); 0 }";
     let t = ok(src);
-    assert_eq!(local_ty(&t, "a"), "bool");
+    assert_eq!(local_ty(&t, "a"), "u1");
     err("copy struct P(i32 x)\nu8 main() { a := P(1) == P(2); 0 }", "operator `==` cannot be applied");
-    err("copy enum C { A, B }\nimpl Eq for C { bool .eq(&C o) { true } }\nu8 main() { 0 }", "implements `Eq` already");
+    err("copy enum C(A, B)\nimpl Eq for C { u1 .eq(&C o) { true } }\nu8 main() { 0 }", "implements `Eq` already");
 }
 
 #[test]
@@ -143,10 +143,48 @@ fn impl_requests() {
         u8 main() { c := C(N(new 1)); d := c.clone(); 0 }");
 }
 
+/// `@impl(Clone)` is an error for a type with a field that holds a link (D138), also inside optionals, arrays and
+/// inline structs: the error is at the attribute and labels every such field.
+#[test]
+fn derived_clone_rejects_link_fields() {
+    let node = "@impl(Clone)\n@affine struct Node(u32 value, ?*mut Node next, ?&mut Node prev)\nu8 main() { 0 }";
+    let d = error_with(node, "`Clone` cannot be implemented for `Node`: it has fields that hold links");
+    assert_eq!((d.span.lo, d.span.hi), (6, 11), "the error is at `Clone` in the attribute");
+    assert!(d.hints().iter().any(|h| h.contains("implement `Clone` for `Node` by hand")), "{d:#?}");
+    err_labeled(node, "it has fields that hold links", &["`prev` holds a link: `?&mut Node` stores `&mut Node`"]);
+    err_labeled(
+        "@affine struct H(&i32 r)\n@impl(Clone)\n@affine struct O(i32 x, [H; 2] hs, []u8 bytes)\nu8 main() { 0 }",
+        "`Clone` cannot be implemented for `O`",
+        &["`hs` holds a link: `[H; 2]` stores `&i32`", "`bytes` holds a link (`[]u8`)"],
+    );
+    err("@impl(Clone)\n@affine struct R(&i32 r)\nu8 main() { 0 }", "`Clone` cannot be implemented for `R`");
+    // owned objects are cloned by their own `Clone`
+    ok("@impl(Clone)\n@affine struct L(i32 v, ?*L next)\nu8 main() { 0 }");
+}
+
 #[test]
 fn replace_and_swap() {
     let t = ok("u8 main() { mut a := 1; mut b := 2; old := replace(&mut a, 5); swap(&mut a, &mut b); 0 }");
     assert_eq!(local_ty(&t, "old"), "i32");
     err_main("a := 1\nx := replace(&a, 2)", "must be a mutable link");
     err_main("mut a := 1\nx := replace(&mut a, true)", "mismatched types");
+}
+
+/// Trait and item errors name the declarations involved (D87).
+#[test]
+fn trait_and_item_errors_name_the_declarations() {
+    let src = "trait Show {\n []char name(); }\ncopy struct P(i32 x)\nimpl Show for P {\n []char nmae() { \"p\" } }\n\
+               u8 main() { 0 }";
+    let d = error_with(src, "`nmae` is not a member of the trait `Show`");
+    assert_eq!(d.labels_by_line(src), vec!["1: the trait `Show` is declared here"]);
+    assert_eq!(d.hints(), vec!["a similar name exists: `name`"]);
+    let src = "u32 f(u32 a, u1 a) { a }\nu8 main() { 0 }";
+    let d = error_with(src, "duplicate parameter name `a`");
+    assert_eq!(d.labels_by_line(src), vec!["1: `a` is first declared here"]);
+    let src = "u8 main() {\n x := Shwo(1)\n 0 }\ncopy struct Show(i32 v)";
+    let d = error_with(src, "cannot find function `Shwo`");
+    assert_eq!(d.hints(), vec!["a similar name exists: `Show`"]);
+    let src = "copy struct Node(i32 v, Node next)\nu8 main() { 0 }";
+    let d = error_with(src, "`Node` contains itself");
+    assert!(d.hints()[0].contains("`*Node`"), "{:?}", d.hints());
 }

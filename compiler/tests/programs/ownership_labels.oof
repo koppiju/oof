@@ -4,11 +4,11 @@
 // subtree: a stale label would make one of the (legal) appends below fail its ownership check.
 use std.io
 
-@affine struct Node(i32 v, ?*Node next)
-@affine struct Holder([?*Node] items)
+@affine struct Node(i32 v, ?*mut Node next)
+@affine struct Holder([?*mut Node] items)
 
-*Node chain(i32 from, i32 to) {
-    mut ?*Node head = none
+*mut Node chain(i32 from, i32 to) {
+    mut ?*mut Node head = none
     mut i32 i = to
     while i >= from {
         head = some(new Node(i, head))
@@ -18,7 +18,7 @@ use std.io
 }
 
 // installs `tail` behind the last node of the list starting at `n` (ownership check: `tail` must not own `n`)
-u0 append(&mut Node n, *Node tail) {
+u0 append(&mut Node n, *mut Node tail) {
     if some(nx) = &mut n.next {
         append(nx, tail)
     } else {
@@ -38,9 +38,9 @@ i64 digits(&Node n) {
 }
 
 // moves the first node behind the last one: the rest is cut off (a root of its own), then the old head is appended
-*Node rotate(*Node l) {
+*mut Node rotate(*mut Node l) {
     mut h := l
-    ?*Node rest = h.next
+    ?*mut Node rest = h.next
     mut r := rest?!
     append(&mut *r, h)
     r
@@ -49,23 +49,23 @@ i64 digits(&Node n) {
 u8 main() {
     // a tail cut out through a link becomes a root; the rest of its old tree is appended to it
     mut a := chain(1, 4)
-    mut ?*Node rest = none
+    mut ?*mut Node rest = none
     if some(second) = &mut a.next {
         rest = second.next
     }
     mut r := rest?!
     append(&mut *r, a)
-    io::println("cut and append: %", digits(&*r))
+    io::println(f"cut and append: {digits(&*r)}")
 
     // a subtree pushed straight out of another tree into a growable array held by a third one
     mut d := chain(1, 3)
-    mut e := new Holder(new [?*Node])
+    mut e := new Holder(new [?*mut Node])
     e.items.push(d.next)
     if some(first) = &mut e.items[0] {
         append(first, d)
     }
     if some(first) = &e.items[0] {
-        io::println("push and append: %", digits(first))
+        io::println(f"push and append: {digits(first)}")
     }
 
     // repeated cuts and appends on one list
@@ -73,6 +73,6 @@ u8 main() {
     for i in 0..4 {
         l = rotate(l)
     }
-    io::println("rotated: %", digits(&*l))
+    io::println(f"rotated: {digits(&*l)}")
     0
 }

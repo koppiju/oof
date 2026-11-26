@@ -4,7 +4,7 @@ use std.io
 copy struct Point(i32 x, i32 y)
 @affine struct Node(i32 v, ?*Node next)
 
-&Point pick(&Point a, &Point b, bool first) { if first { a } else { b } }
+&Point pick(&Point a, &Point b, u1 first) { if first { a } else { b } }
 
 i32 search(&Node head, i32 want) {
     mut ?&Node cur = some(head)
@@ -33,19 +33,19 @@ u8 main() {
         io::println("first")
     }
     list := build(5)
-    io::println("found at %", search(&*list, 4))
-    io::println("missing %", search(&*list, 42))
+    io::println(f"found at {search(&*list, 4)}")
+    io::println(f"missing {search(&*list, 42)}")
     mut total := 0
     for i in 0..3 {
         o := new Point(i, i)
         if i == 1 { continue }
         total += o.x
     }
-    io::println("total %", total)
+    io::println(f"total {total}")
     x := {
         t := new Point(7, 8)
         t.x + t.y
     }
-    io::println("x %", x)
+    io::println(f"x {x}")
     0
 }

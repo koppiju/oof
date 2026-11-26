@@ -22,9 +22,9 @@ pub(super) struct Action {
     /// the path whose drop flag the destruction is conditional on
     pub flag: Option<usize>,
     pub role: Role,
-    /// the value is a growable array of linear elements: it must be empty when it is destroyed (check `E`, set by
-    /// the [linearity](super::linearity) check)
-    pub check_empty: bool,
+    /// the value is a growable array of linear elements: it must be empty when it is destroyed (a static obligation,
+    /// D100, set by the [linearity](super::linearity) check)
+    pub must_be_empty: bool,
 }
 
 /// What an action destroys of the value at its place.
@@ -52,7 +52,7 @@ pub(super) enum Availability {
 
 impl Action {
     fn new(place: Place, flag: Option<usize>, role: Role) -> Action {
-        Action { place, flag, role, check_empty: false }
+        Action { place, flag, role, must_be_empty: false }
     }
 
     fn value(place: Place, flag: Option<usize>) -> Action {
@@ -179,7 +179,7 @@ impl Analysis<'_, '_> {
                     }
                 }
             }
-            TyKind::Owner(_) => {
+            TyKind::Owner { .. } => {
                 // the only child of an owner is its target: destroy what remains of it, then free its storage if
                 // the owner itself (not only its target) holds a value
                 if let Some(c) = self.paths.child(p, &Projection::Deref) {

@@ -3,8 +3,8 @@
 //!
 //! **Input:** the program, its types and the MIR bodies after hybrid borrow checking (pass 7): the runtime
 //! operations that remain, the decisions recorded in the bodies (`Body::uncounted_roots`: locals that need
-//! no header; `Body::uncounted_links`: link holders whose links are not counted), and the header layouts of the heap
-//! root types ([`RootHeaders`]).
+//! no header; `Body::uncounted_links`: link holders whose links are not counted), the header layouts of the heap
+//! root types ([`RootHeaders`]) and the lowering of the ownership checks ([`OwnershipPlan`]).
 //!
 //! **Output:** the C source ([`emit_c`]); [`build_executable`] compiles it with the system C compiler.
 //!
@@ -13,7 +13,7 @@
 //! | oof type | C type |
 //! |---|---|
 //! | `u8`..`u64`, `i8`..`i64`, `usize`, `isize` | `<stdint.h>` types (pointer-sized integers are 64 bit) |
-//! | `bool` / `char` | `bool` / `uint8_t` |
+//! | `u1` / `char` | `bool` / `uint8_t` |
 //! | `f32` / `f64` | `float` / `double` |
 //! | `u0`, never | erased: no locals, fields or parameters; functions returning it are `void` |
 //! | struct `S` | `struct oof_S_<def>` (fields `f<index>`) |
@@ -22,7 +22,7 @@
 //! | result of a fallible call (`Fallible`) | `struct oof_F_<value ty> { uint32_t err; T val; }` (`err` 0 = success) |
 //! | `[T; N]` | `struct oof_T_<ty> { T a[N]; }` (assignable) |
 //! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (in front: the header `T` needs) |
-//! | `&T` | `oofrt_link { ptr, root }` |
+//! | `&T` | `oofrt_link { ptr, root }`; `T*` if no link of target type `T` is counted (`link_repr.rs`) |
 //! | `[]T` | `struct oof_slice_<elem> { T* ptr; oofrt_header* root; uint64_t len; }` |
 //! | `[T]` | `oofrt_buffer` |
 //! | `Promise[T]` | `oofrt_task *` (the context's thread; its value is stored in the context's environment) |
@@ -46,9 +46,12 @@
 //! - `types.rs`: C types and type definitions,
 //! - `destruction.rs`: destroy glue and the glue of the destruction-group phases,
 //! - `headers.rs`: header expressions and allocation functions of heap roots, by root type,
-//! - `ownership.rs`: ownership glue (`o`, `O`) for both representations of the ownership forest,
+//! - `ownership.rs`: ownership glue (`o`, `O`) for the ownership parents and root labels,
+//! - `descent.rs`: the glue of the ownership checks lowered as a descent of the moved value,
 //! - `link_glue.rs`: retain glue for copies of values whose links depend on the variant held (enum payloads),
+//! - `link_repr.rs`: the decision which link types are thin (plain pointers) and the C code of link values,
 //! - `concurrency.rs`: atomic bookkeeping (shared types), context environments, isolation glue,
+//! - `globals.rs`: global variables, their initialization and destruction, the C `main`,
 //! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
 //! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
 //! - `c_compiler.rs`: compiling the C code and the runtime into an executable.
@@ -56,10 +59,13 @@
 mod body;
 mod c_compiler;
 mod concurrency;
+mod descent;
 mod destruction;
+mod globals;
 mod glue;
 mod headers;
 mod link_glue;
+mod link_repr;
 mod ownership;
 mod symbols;
 mod types;
@@ -67,9 +73,8 @@ mod types;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{self, InstrId};
-use crate::datastructures::layout::RootHeaders;
+use crate::datastructures::layout::{DescentScope, OwnershipPlan, RootHeaders};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
@@ -79,16 +84,18 @@ use crate::passes::resolver::Program;
 pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with};
 pub(crate) use self::symbols::c_str;
 
-/// Generates one C11 translation unit for the program, with the ownership forest represented as `repr` and the
-/// heap roots laid out as `headers` says.
+/// Generates one C11 translation unit for the program, with the ownership checks lowered as `ownership` says and
+/// the heap roots laid out as `headers` says.
 pub fn emit_c(
     program: &Program,
     typed: &Typed,
     bodies: &HashMap<DefId, mir::Body>,
-    repr: OwnershipRepr,
+    ownership: &OwnershipPlan,
     headers: &RootHeaders,
 ) -> String {
-    let mut cx = Cx::new(program, typed, bodies, repr, headers);
+    let link_repr = link_repr::decide(&mut Cx::new(program, typed, bodies, ownership, headers));
+    let mut cx = Cx::new(program, typed, bodies, ownership, headers);
+    cx.link_repr = link_repr;
     cx.run()
 }
 
@@ -101,10 +108,14 @@ pub(crate) struct Cx<'a> {
     pub(crate) program: &'a Program,
     pub(crate) typed: &'a Typed,
     pub(crate) bodies: &'a HashMap<DefId, mir::Body>,
-    /// runtime representation of the ownership forest (`ownership.rs`)
-    pub(crate) ownership_repr: OwnershipRepr,
+    /// the lowering of the ownership checks (`ownership.rs`, `descent.rs`)
+    pub(crate) ownership: &'a OwnershipPlan,
     /// header layouts of the heap root types (`headers.rs`)
     pub(crate) headers: &'a RootHeaders,
+    /// which link types are thin (`link_repr.rs`)
+    pub(crate) link_repr: link_repr::LinkRepr,
+    /// whether the generated code uses the helper `oof_mklink`
+    uses_mklink: bool,
 
     /// forward declarations of struct tags
     fwd: String,
@@ -128,6 +139,10 @@ pub(crate) struct Cx<'a> {
     /// ownership glue (`ownership.rs`)
     pub(crate) owner_walk_names: HashMap<(ownership::OwnerWalk, TyId), String>,
     pub(crate) owner_walk_queue: Vec<(ownership::OwnerWalk, TyId)>,
+    /// descent glue (`descent.rs`) and the scopes it has been requested for
+    pub(crate) descent_scopes: Vec<DescentScope>,
+    pub(crate) descent_names: HashMap<descent::DescentGlue, String>,
+    pub(crate) descent_queue: Vec<descent::DescentGlue>,
     /// retain glue (`link_glue.rs`)
     retain_names: HashMap<TyId, String>,
     retain_queue: Vec<TyId>,
@@ -161,15 +176,17 @@ impl<'a> Cx<'a> {
         program: &'a Program,
         typed: &'a Typed,
         bodies: &'a HashMap<DefId, mir::Body>,
-        ownership_repr: OwnershipRepr,
+        ownership: &'a OwnershipPlan,
         headers: &'a RootHeaders,
     ) -> Cx<'a> {
         Cx {
             program,
             typed,
             bodies,
-            ownership_repr,
+            ownership,
             headers,
+            link_repr: link_repr::LinkRepr::all_fat(),
+            uses_mklink: false,
             fwd: String::new(),
             fwd_done: HashSet::new(),
             defs: String::new(),
@@ -185,6 +202,9 @@ impl<'a> Cx<'a> {
             phase_queue: Vec::new(),
             owner_walk_names: HashMap::new(),
             owner_walk_queue: Vec::new(),
+            descent_scopes: Vec::new(),
+            descent_names: HashMap::new(),
+            descent_queue: Vec::new(),
             retain_names: HashMap::new(),
             retain_queue: Vec::new(),
             iso_names: HashMap::new(),
@@ -230,59 +250,19 @@ impl<'a> Cx<'a> {
             functions.push('\n');
         }
 
-        // globals: constants are emitted as C constants (which the C compiler folds into their uses); the others
-        // are initialized by their initializer bodies (if present) before `main`
-        let mut statics: Vec<DefId> = self.typed.statics.keys().copied().collect();
-        statics.sort();
-        let mut init = String::from("static void oof_init_globals(void) {\n");
-        for def in statics {
-            let ty = self.typed.statics[&def].0;
-            if let Some(&value) = self.typed.static_consts.get(&def) {
-                let cty = self.cty(ty);
-                let c = self.constant(&mir::Const::Int { value: value as u128, ty }, None);
-                let _ = writeln!(self.globals, "static const {cty} oof_g_{} = {c};", def.0);
-                continue;
-            }
-            let smu = self.typed.smu_statics.contains(&def);
-            if !self.is_zst(ty) {
-                let cty = self.cty(ty);
-                if smu {
-                    // shared-mutable storage is a root of its own: its header holds the lock
-                    let _ = writeln!(
-                        self.globals,
-                        "static struct {{ oofrt_frame_header h; {cty} v; }} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};",
-                        def.0
-                    );
-                } else {
-                    let _ = writeln!(self.globals, "static {cty} oof_g_{};", def.0);
-                }
-            }
-            if self.bodies.contains_key(&def) {
-                let f = self.fn_name(def);
-                if self.is_zst(ty) {
-                    let _ = writeln!(init, "    {f}();");
-                } else {
-                    let field = if smu { ".v" } else { "" };
-                    let _ = writeln!(init, "    oof_g_{}{field} = {f}();", def.0);
-                }
-            }
-        }
-        init.push_str("}\n\n");
-        functions.push_str(&init);
+        functions.push_str(&self.globals_and_lifecycle());
 
-        let mut main = String::new();
-        if let Some(m) = self.typed.main {
-            let name = self.fn_name(m);
-            let returns_value = match self.bodies.get(&m) {
-                Some(b) => !self.is_zst(b.local(mir::RETURN_PLACE).ty),
-                None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
-            };
-            if returns_value {
-                let _ = writeln!(main, "int main(void) {{\n    oof_init_globals();\n    return (int){name}();\n}}");
-            } else {
-                let _ = writeln!(main, "int main(void) {{\n    oof_init_globals();\n    {name}();\n    return 0;\n}}");
+        let main = match self.typed.main {
+            Some(m) => {
+                let returns_value = match self.bodies.get(&m) {
+                    Some(b) => !self.is_zst(b.local(mir::RETURN_PLACE).ty),
+                    None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
+                };
+                let name = self.fn_name(m);
+                self.c_main(&name, returns_value)
             }
-        }
+            None => String::new(),
+        };
 
         // glue may define more types and request more glue
         self.drain();
@@ -290,6 +270,9 @@ impl<'a> Cx<'a> {
         let mut out = String::new();
         out.push_str("/* generated by oofc */\n#include \"oofrt.h\"\n\n");
         out.push_str(PRELUDE);
+        if self.uses_mklink {
+            out.push_str(MKLINK);
+        }
         out.push_str("\n/* forward declarations */\n");
         out.push_str(&self.fwd);
         out.push_str("\n/* types */\n");
@@ -321,6 +304,10 @@ impl<'a> Cx<'a> {
                 self.gen_owner_walk_glue(walk, ty);
                 continue;
             }
+            if let Some(glue) = self.descent_queue.pop() {
+                self.gen_descent_glue(glue);
+                continue;
+            }
             if let Some(ty) = self.retain_queue.pop() {
                 self.gen_retain_glue(ty);
                 continue;
@@ -346,12 +333,11 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// Helpers used by the generated code: null-safe header access, link construction and saturating float to
-/// integer conversions (`as` casts).
+/// Helpers used by the generated code: null-safe header access and saturating float to integer conversions (`as`
+/// casts).
 const PRELUDE: &str = r#"static inline oofrt_header *oof_hdr(void *p, unsigned words) {
     return p ? oofrt_header_at(p, words) : NULL;
 }
-static inline oofrt_link oof_mklink(void *ptr, oofrt_header *root) { oofrt_link l = {ptr, root}; return l; }
 #define OOF_SAT(name, T, MIN, MAX) \
     static inline T oof_sat_##name(double x) { \
         if (x != x) return 0; \
@@ -370,3 +356,7 @@ OOF_SAT(i32, int32_t, INT32_MIN, INT32_MAX)
 OOF_SAT(i64, int64_t, INT64_MIN, INT64_MAX)
 OOF_SAT(isize, int64_t, INT64_MIN, INT64_MAX)
 "#;
+
+/// The construction of fat links, emitted if the generated code builds one ([`Cx::fat_link`]).
+const MKLINK: &str =
+    "static inline oofrt_link oof_mklink(void *ptr, oofrt_header *root) { oofrt_link l = {ptr, root}; return l; }\n";

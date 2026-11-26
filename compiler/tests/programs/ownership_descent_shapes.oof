@@ -1,0 +1,72 @@
+//@ run
+// Ownership checks whose moved value owns roots of every shape: objects behind owners in fields, in enum payloads,
+// in fixed arrays, in optional structs and in the elements of growable arrays. With `--ownership-repr=descent` the
+// check descends all of them looking for the destination; every install here is legal, in every lowering.
+use std.io
+
+@affine enum Kid(One(*Tree), Pair(*Tree, *Tree), Empty)
+@affine struct Slot(i32 tag, ?*Tree held)
+@affine struct Tree(
+    i32 v,
+    Kid kid,
+    [?*Tree; 2] fixed,
+    ?Slot slot,
+    [Slot] slots,
+)
+
+*mut Tree leaf(i32 v) {
+    new Tree(v, Kid::Empty, [none, none], none, new [Slot])
+}
+
+// a tree that owns `depth` levels through every kind of place
+*mut Tree build(i32 v, i32 depth) {
+    mut t := leaf(v)
+    if depth > 0 {
+        t.kid = Kid::Pair(build(v * 10 + 1, depth - 1), leaf(v * 10 + 2))
+        t.fixed[1] = some(build(v * 10 + 3, depth - 1))
+        t.slot = some(Slot(v, some(leaf(v * 10 + 4))))
+        t.slots.push(Slot(v + 1, some(build(v * 10 + 5, depth - 1))))
+        t.slots.push(Slot(v + 2, none))
+    }
+    t
+}
+
+i64 sum(&Tree t) {
+    mut i64 s = t.v as i64
+    match &t.kid {
+        Kid::One(a) => { s += sum(a) }
+        Kid::Pair(a, b) => { s += sum(a) + sum(b) }
+        Kid::Empty => {}
+    }
+    for i in 0..2 {
+        if some(c) = &t.fixed[i] { s += sum(c) }
+    }
+    for i in 0..t.slots.len {
+        if some(h) = &t.slots[i].held { s += sum(h) }
+    }
+    s
+}
+
+// installs through links: the destination root is not known statically
+u0 put_kid(&mut Tree t, *Tree k) { t.kid = Kid::One(k) }
+u0 put_fixed(&mut Tree t, *Tree k) { t.fixed[0] = some(k) }
+u0 put_slot(&mut Slot s, *Tree k) { s.held = some(k) }
+u0 put_pushed(&mut Tree t, *Tree k) { t.slots.push(Slot(0, some(k))) }
+
+u8 main() {
+    mut a := build(1, 2)
+    mut b := build(2, 2)
+    mut c := build(3, 1)
+    mut d := build(4, 1)
+    mut e := build(5, 2)
+    io::println(f"{sum(&*a)} {sum(&*b)} {sum(&*c)} {sum(&*d)} {sum(&*e)}")
+    put_kid(&mut *a, b)
+    io::println(f"{sum(&*a)}")
+    put_fixed(&mut *a, c)
+    io::println(f"{sum(&*a)}")
+    put_slot(&mut a.slots[1], d)                // a link into the element storage of `a.slots`
+    io::println(f"{sum(&*a)}")
+    put_pushed(&mut *a, e)
+    io::println(f"{sum(&*a)}")
+    0
+}

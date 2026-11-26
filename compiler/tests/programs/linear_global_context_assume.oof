@@ -1,0 +1,21 @@
+//@ run
+// After the contexts that may write a linear global have been joined, `assume` states that it is empty (checked
+// at run time); the compiler does not follow the joins itself.
+use std.io
+
+struct Conn(i32 id)
+
+smu [Conn] pool = new [Conn]
+
+u8 main() {
+    p := context { lock pool as mut v { v.push(Conn(1)) } }
+    Promise::join(p)
+    lock pool as mut v {
+        while some(c) = v.pop() {
+            io::println(f"conn {c.id}")
+            Conn::drop(c)
+        }
+        assume v.len == 0
+    }
+    0
+}

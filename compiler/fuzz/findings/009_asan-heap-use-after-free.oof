@@ -12,7 +12,7 @@ use std.io
 @affine struct S0(i32 v, *S1 f1, *S1 f2, ?&S1 f3, ?&mut S0 f4)
 @affine struct S1(i32 v, [*S1] f1, i32 f2, i32 f3, ?*S1 f4)
 impl S0 {
-    @implicit pub u0 drop(Self self) { io::println("drop S0 %", self.v) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop S0 {self.v}") }
 }
 ?*S0 f2(mut *S0 p1) {
     discard p1.f1

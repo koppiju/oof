@@ -1,0 +1,62 @@
+//@ run
+//@ report: 0 entries (0 checks, 0 bookkeeping, 0 unsafe)
+// Links kept in local structs, enums and arrays, and in heap storage that a local owns, are followed like link
+// variables (book: hbc/lifetime.md, "Links in local values"): every destruction, `push` and `pop` below happens
+// when the values that hold links into the affected storage are gone.
+use std.io
+
+copy struct Token(i32 kind, i32 value)
+copy struct Cursor([]Token rest, i32 moves)
+copy enum Pick(One(&Token), Two(&Token, &Token), Nothing)
+@affine struct Index([&Token] found, ?&Token best)
+
+i32 weigh(Pick p) {
+    match p {
+        Pick::One(a) => a.value,
+        Pick::Two(a, b) => a.value + b.value,
+        Pick::Nothing => 0,
+    }
+}
+
+// a struct of links built from a parameter and returned: the links are the caller's
+Cursor start([]Token tokens) { Cursor(tokens, 0) }
+
+// stores a link it is given behind another parameter: the caller follows it there
+u0 seek(&mut Cursor c, []Token to) {
+    c.rest = to
+    c.moves += 1
+}
+
+u0 note(&mut Index index, &Token t) {
+    index.found.push(t)
+    index.best = some(t)
+}
+
+u8 main() {
+    mut tokens := new [Token]
+    for i in 0..4 { tokens.push(Token(i % 2, i * 10)) }
+    mut first := new Token(7, 1)
+    mut last := new Token(8, 2)
+    {
+        mut c := start(tokens[..])              // a struct holding a slice of `tokens`
+        seek(&mut c, tokens[..])
+        pair := [&*first, &*last]               // an array of links
+        p := Pick::Two(pair[0], pair[1])        // an enum holding links
+        mut picks := new [Pick]                 // links in heap storage owned by a local
+        picks.push(p)
+        picks.push(Pick::One(&*last))
+        mut total := 0
+        for q in &picks { total += weigh(*q) }
+        mut index := new Index(new [&Token], none)
+        note(&mut *index, &*first)
+        for t in &tokens { note(&mut *index, t) }
+        io::println(f"{c.rest.len} {c.moves} {total} {index.found.len} {weigh(Pick::Nothing)}")
+    }
+    tokens.push(Token(9, 9))                    // nothing links into `tokens` any more
+    discard tokens.pop()
+    tokens = new [Token]
+    first = new Token(0, 0)
+    last = new Token(0, 0)
+    io::println(f"{tokens.len} {first.kind} {last.kind}")
+    0
+}

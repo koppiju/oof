@@ -1,15 +1,15 @@
 //! The human-readable form of diagnostics, printed by `oofc build` and `oofc check`: an [`ariadne`] report per
 //! diagnostic with the severity and message as header, the file, line and column of the primary location, and source
 //! excerpts with the labelled locations underlined. Notes follow the excerpt; notes starting with `hint: ` are shown
-//! as help.
+//! as help. Diagnostics point into the modules of a program or into a [`SingleFile`] (such as `poof.toml`).
 //!
 //! ```text
-//! Error: mismatched types: expected `u32`, found `bool`
+//! Error: mismatched types: expected `u32`, found `u1`
 //!    ╭─[ main.oof:2:13 ]
 //!    │
 //!  2 │     u32 x = true
 //!    │             ──┬─
-//!    │               ╰─── mismatched types: expected `u32`, found `bool`
+//!    │               ╰─── mismatched types: expected `u32`, found `u1`
 //! ───╯
 //! ```
 
@@ -57,6 +57,50 @@ impl ColorChoice {
     }
 }
 
+/// The files that diagnostics point into: the modules of a [`Program`], or a [`SingleFile`] outside any program.
+pub trait SourceFiles {
+    /// The name (path) and the text of the file of `module`.
+    fn file(&self, module: ModuleId) -> Option<(String, &str)>;
+
+    /// The one-line form of `d`: the fallback if the excerpt cannot be written.
+    fn plain(&self, d: &Diag) -> String;
+}
+
+impl SourceFiles for Program {
+    fn file(&self, module: ModuleId) -> Option<(String, &str)> {
+        let m = self.modules.get(module.0 as usize)?;
+        Some((file_name(self, module), m.source.as_str()))
+    }
+
+    fn plain(&self, d: &Diag) -> String {
+        super::plain::render(self, d)
+    }
+}
+
+/// A file that is no module of a program, such as the project file `poof.toml` of the build tool: diagnostics about
+/// it use the module [`SingleFile::MODULE`].
+#[derive(Debug, Clone, Copy)]
+pub struct SingleFile<'a> {
+    pub name: &'a str,
+    pub text: &'a str,
+}
+
+impl SingleFile<'_> {
+    /// The module of the diagnostics about a single file.
+    pub const MODULE: ModuleId = ModuleId(0);
+}
+
+impl SourceFiles for SingleFile<'_> {
+    fn file(&self, module: ModuleId) -> Option<(String, &str)> {
+        (module == Self::MODULE).then(|| (self.name.to_string(), self.text))
+    }
+
+    fn plain(&self, d: &Diag) -> String {
+        let notes: String = d.notes.iter().map(|n| format!("\n  note: {n}")).collect();
+        format!("{}: {}: {}{notes}", self.name, d.severity.name(), d.msg)
+    }
+}
+
 /// A location as ariadne sees it: a byte range in the source of a module.
 type Site = (ModuleId, Range<usize>);
 
@@ -67,10 +111,10 @@ pub struct Renderer<'p> {
 }
 
 impl<'p> Renderer<'p> {
-    /// A renderer for the diagnostics of `program`, with ANSI colours if `color`.
-    pub fn new(program: &'p Program, color: bool) -> Renderer<'p> {
+    /// A renderer for the diagnostics about `files` (usually a [`Program`]), with ANSI colours if `color`.
+    pub fn new(files: &'p dyn SourceFiles, color: bool) -> Renderer<'p> {
         let config = Config::default().with_color(color).with_index_type(IndexType::Byte);
-        Renderer { sources: Sources { program, loaded: HashMap::new() }, config }
+        Renderer { sources: Sources { files, loaded: HashMap::new() }, config }
     }
 
     /// The report of `d`, ending with a newline.
@@ -90,7 +134,7 @@ impl<'p> Renderer<'p> {
         // can; the plain form is the fallback all the same
         match report.finish().write(&mut self.sources, &mut out) {
             Ok(()) => String::from_utf8_lossy(&out).into_owned(),
-            Err(_) => format!("{}\n", super::plain::render(self.sources.program, d)),
+            Err(_) => format!("{}\n", self.sources.files.plain(d)),
         }
     }
 }
@@ -136,9 +180,9 @@ fn color(severity: Severity) -> Color {
     }
 }
 
-/// The sources of the modules of a program for ariadne, split into lines on first use.
+/// The source files for ariadne, split into lines on first use.
 struct Sources<'p> {
-    program: &'p Program,
+    files: &'p dyn SourceFiles,
     loaded: HashMap<ModuleId, Source<&'p str>>,
 }
 
@@ -148,15 +192,15 @@ impl<'p> Cache<ModuleId> for Sources<'p> {
     fn fetch(&mut self, id: &ModuleId) -> Result<&Source<&'p str>, impl std::fmt::Debug> {
         match self.loaded.entry(*id) {
             Entry::Occupied(e) => Ok(e.into_mut()),
-            Entry::Vacant(e) => match self.program.modules.get(id.0 as usize) {
-                Some(m) => Ok(e.insert(Source::from(m.source.as_str()))),
+            Entry::Vacant(e) => match self.files.file(*id) {
+                Some((_, text)) => Ok(e.insert(Source::from(text))),
                 None => Err(format!("unknown module {}", id.0)),
             },
         }
     }
 
     fn display<'a>(&self, id: &'a ModuleId) -> Option<impl std::fmt::Display + 'a> {
-        Some(file_name(self.program, *id))
+        Some(self.files.file(*id).map_or_else(|| "<unknown>".to_string(), |(name, _)| name))
     }
 }
 
@@ -215,6 +259,16 @@ mod tests {
         assert!(out.starts_with("Advice: runtime check remains\n"), "{out}");
         assert_eq!(out.matches("runtime check remains").count(), 1, "{out}");
         assert!(out.contains("─ check"), "{out}");
+    }
+
+    #[test]
+    fn renders_diagnostics_about_a_single_file() {
+        let file = SingleFile { name: "poof.toml", text: "[settings]\nhcb = 1\n" };
+        let d = Diag::error(SingleFile::MODULE, Span::new(11, 14), "unknown key `hcb`").hint("did you mean `hbc`?");
+        let out = Renderer::new(&file, false).render(&d);
+        assert!(out.starts_with("Error: unknown key `hcb`\n"), "{out}");
+        assert!(out.contains("poof.toml:2:1") && out.contains(" 2 │ hcb = 1\n"), "{out}");
+        assert!(out.contains("Help: did you mean `hbc`?"), "{out}");
     }
 
     #[test]

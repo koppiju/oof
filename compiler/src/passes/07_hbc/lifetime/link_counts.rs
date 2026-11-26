@@ -71,7 +71,7 @@ pub(crate) fn retain_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Op
                     Tgt::Local(l) => {
                         out.set.insert(body.local(*l).ty);
                     }
-                    Tgt::Param(_) | Tgt::Other => out.extend(&any()),
+                    _ => out.extend(&any()),
                 }
             }
             out

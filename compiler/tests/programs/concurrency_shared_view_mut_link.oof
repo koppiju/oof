@@ -8,7 +8,7 @@
 )
 
 @affine struct List(
-    ?*Node head,
+    ?*mut Node head,
     ?&mut Node tail,
 )
 

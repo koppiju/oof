@@ -1,0 +1,20 @@
+//@ compile-fail: `Clone` cannot be implemented for `Node`: it has fields that hold links
+// The owner's list node (D138): a clone made field by field would keep `prev` pointing into the original list, and
+// copying the `&mut` link out of the read-only `&Self` would give write access through it. The error is at the
+// attribute and labels the field.
+use std.io::println
+
+@impl(Clone)
+@affine
+pub struct Node (
+    u32 value,
+    ?*mut Node next,
+    ?&mut Node prev,
+)
+
+u8 main() {
+    n := Node(1, none, none)
+    copy := n.clone()
+    println(f"{copy.value}")
+    0
+}

@@ -1,0 +1,10 @@
+//@ compile-fail: cannot assign to this place: it is owned by a value reached through the read-only owner `*Node`
+// Freezing is deep: the successor of a frozen node is read-only too, although the field has the type `?*mut Node`.
+@affine struct Node(i32 v, ?*mut Node next)
+
+u8 main() {
+    *Node l = new Node(1, some(new Node(2, none)))
+    if some(n) = &l.next { }
+    l.next?!.v = 3
+    0
+}

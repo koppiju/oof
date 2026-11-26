@@ -11,12 +11,12 @@ type           = path [ type_args ]                 // named type (incl. primiti
                | "*" "[" type "]"                    // growable array (owned buffer)
                | "&" [ "mut" ] type                  // link
                | "&" [ "mut" ] "[" type "]"          // slice link
-               | "#" [ "mut" ] type                  // raw pointer
+               | "#" [ "mut" | "own" ] type          // raw pointer (`#own T`: owning, since 0.0.7)
                | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
                                                     // function pointer
                | "smu" type ;                       // shared-mutable storage, see Concurrency
 type_args      = "[" type { "," type } [ "," ] "]" ;
-primitive_type = "u0" | "bool" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
+primitive_type = "u0" | "u1" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
                | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" ;
 ```
 
@@ -30,7 +30,7 @@ Types are grouped into the following kinds:
 
 | Kind | Types | Described in |
 |---|---|---|
-| primitive | `u0`, `bool`, `char`, integers, floats | [Primitive types](primitive.md) |
+| primitive | `u0`, `u1`, `char`, integers, floats | [Primitive types](primitive.md) |
 | aggregate | structs, arrays `[T; N]` | [Structs](../items/structs.md), [Arrays and slices](arrays.md) |
 | enumeration | `enum` types | [Enums](../items/enums.md) |
 | optional | `?T` | [Optionals](optionals.md) |

@@ -1,0 +1,7 @@
+//@ compile-fail: cannot move the elements of type `Promise[i32]` out of `[]Promise[i32]`
+// A slice links to elements it does not own: its move elements can only be linked (`for &p in s`, D94).
+u0 wait_all([]Promise[i32] s) {
+    for p in s { }
+}
+
+u8 main() { 0 }

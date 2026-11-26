@@ -68,7 +68,7 @@ fn declares_drop(imp: &ImplItem) -> bool {
     imp.items.iter().any(|m| matches!(&m.kind, ItemKind::Fn(f) if f.sig.name.name == DROP))
 }
 
-/// `impl[T, ..] Name[T, ..] { u0 drop(Self self) {} }`, located at the type's name.
+/// `impl Name[T, ..] { u0 drop(Self self) {} }`, located at the type's name.
 fn provided_destructor(name: &ast::Ident, generics: &[ast::GenericParam]) -> Item {
     let span = name.span;
     let ident = |s: &str| ast::Ident { name: s.to_string(), span };
@@ -100,6 +100,7 @@ fn provided_destructor(name: &ast::Ident, generics: &[ast::GenericParam]) -> Ite
     let imp = ImplItem {
         provided: true,
         generics: generics.to_vec(),
+        header_bounds: vec![],
         trait_: None,
         self_ty: path_ty(name, args),
         items: vec![drop],
@@ -144,7 +145,7 @@ mod tests {
 
     #[test]
     fn linear_types_without_destructor_get_one() {
-        let p = load("struct L(i32 v)\nenum E { A, B }\nstruct G[T, U: Eq](T t, U u)\nimpl L { u0 f() {} }\n");
+        let p = load("struct L(i32 v)\nenum E(A, B)\nstruct G[T, U: Eq](T t, U u)\nimpl L { u0 f() {} }\n");
         assert_eq!(drops(&p, "L"), [true]);
         assert_eq!(drops(&p, "E"), [true]);
         assert_eq!(drops(&p, "G"), [true]);
@@ -153,8 +154,8 @@ mod tests {
     #[test]
     fn copy_affine_and_written_destructors_get_none() {
         let p = load(
-            "copy struct C(i32 v)\n@affine struct A(i32 v)\ncopy enum K { X }\nstruct W(i32 v)\n\
-             impl W { u0 drop(Self self) {} }\nstruct V[T](T v)\nimpl[T] V[T] { @implicit pub u0 drop(Self self) {} }\n",
+            "copy struct C(i32 v)\n@affine struct A(i32 v)\ncopy enum K(X)\nstruct W(i32 v)\n\
+             impl W { u0 drop(Self self) {} }\nstruct V[T](T v)\nimpl V[T] { @implicit pub u0 drop(Self self) {} }\n",
         );
         assert!(drops(&p, "C").is_empty());
         assert!(drops(&p, "A").is_empty());

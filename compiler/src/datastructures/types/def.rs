@@ -25,8 +25,29 @@ pub enum DefKind {
     Impl,
     /// a type created by `extend`
     Extension,
-    /// a primitive type (`u8`, `bool`, ...)
+    /// a primitive type (`u8`, `u1`, ...)
     Primitive,
+}
+
+impl DefKind {
+    /// The kind with an article, as diagnostics name it: `a struct`, `an error id`, ...
+    pub fn described(self) -> &'static str {
+        match self {
+            DefKind::Module => "a module",
+            DefKind::Struct => "a struct",
+            DefKind::Field => "a field",
+            DefKind::Enum => "an enum",
+            DefKind::Variant => "an enum variant",
+            DefKind::Errset => "an error set",
+            DefKind::ErrorId => "an error id",
+            DefKind::Fn | DefKind::AssocFn => "a function",
+            DefKind::Static => "a global variable",
+            DefKind::Trait => "a trait",
+            DefKind::Impl => "an impl",
+            DefKind::Extension => "an extension type",
+            DefKind::Primitive => "a primitive type",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -41,7 +62,7 @@ pub struct Def {
 }
 
 /// All definitions of a program, indexed by `DefId`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Defs {
     defs: Vec<Def>,
 }

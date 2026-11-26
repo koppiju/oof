@@ -100,8 +100,8 @@ impl Builder<'_, '_> {
         for proj in &e.projection {
             if matches!(proj, Projection::Deref) {
                 match self.place_kind(&cur) {
-                    Some(TyKind::Owner(_) | TyKind::Buffer(_)) => through_owner = true,
-                    Some(TyKind::Optional(t)) if matches!(self.kind(*t), TyKind::Owner(_)) => through_owner = true,
+                    Some(TyKind::Owner { .. } | TyKind::Buffer(_)) => through_owner = true,
+                    Some(TyKind::Optional(t)) if matches!(self.kind(*t), TyKind::Owner { .. }) => through_owner = true,
                     _ => {
                         owning = cur.project(Projection::Deref);
                         through_owner = false;
@@ -126,7 +126,7 @@ impl Builder<'_, '_> {
         let what = if write { "write to" } else { "read of" };
         let desc = format!("access check: {what} `{}` while a view may be held", self.desc(&p));
         let id = self.site(RtKind::AccessCheck, desc);
-        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write } }), origin })
+        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write }, test: None }), origin })
     }
 
     /// The checks of an access to `p`: of its root and of its owning root (see the module documentation).

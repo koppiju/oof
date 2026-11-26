@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::link_flow::{Escape, Event, LinkFlow, Tgt};
+use super::verdicts::{Linking, held_links};
 use crate::datastructures::instrumentation::{Reason, ReasonKind};
 use crate::datastructures::ir::mir::{InstrId, Local, Place, StatementKind};
 use crate::datastructures::types::def::DefId;
@@ -21,6 +22,8 @@ pub(crate) struct LocalLinks {
     pub reasons: HashMap<Local, Vec<Reason>>,
     /// targets of whole-holder retains
     pub retains: HashMap<InstrId, Option<BTreeSet<Tgt>>>,
+    /// the holders that may link into a linked local at a lifetime check that inspects it
+    pub held: HashMap<(InstrId, Local), BTreeSet<Local>>,
 }
 
 /// Runs the local-link analysis on one body (`names`: item paths of functions, for reasons).
@@ -49,6 +52,14 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                         Escape::Stored(w) => {
                             Reason::new(ReasonKind::StoredLink, format!("a link to `{}` is stored in {w}", name(l)))
                         }
+                        Escape::IntoParam => Reason::new(
+                            ReasonKind::StoredLink,
+                            format!("a link to `{}` is stored in storage that a parameter gives access to", name(l)),
+                        ),
+                        Escape::Context { .. } => Reason::new(
+                            ReasonKind::StoredLink,
+                            format!("a link to `{}` is stored in a context", name(l)),
+                        ),
                         Escape::Returned => {
                             Reason::new(ReasonKind::StoredLink, format!("a link to `{}` is returned", name(l)))
                         }
@@ -75,15 +86,14 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                 }
             }
         }
-        Event::Inspect { root, holders, .. } => {
-            if !holders.is_empty() {
-                let hs: Vec<String> = holders.iter().map(|h| format!("`{}`", name(*h))).collect();
-                let kind = if cyclic[b] { ReasonKind::Loop } else { ReasonKind::PathJoin };
-                reasons.entry(root).or_default().insert(Reason::new(
-                    kind,
-                    format!("{} may still link to `{}` when it is destroyed", hs.join(", "), name(root)),
-                ));
+        Event::Inspect { check, root, holders } => {
+            let linking = Linking { check, holders: &holders, in_loop: cyclic[b] };
+            let into = format!("to `{}` when it is destroyed", name(root));
+            let held = held_links(flow.rel, body, &linking, &into);
+            if !held.is_empty() {
+                reasons.entry(root).or_default().extend(held);
             }
+            out.held.entry((check, root)).or_default().extend(holders);
         }
         Event::Retain(id, t) => {
             let e = out.retains.entry(id).or_insert_with(|| t.clone());
@@ -92,6 +102,17 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                 *e = None;
             }
         }
+        // for the summaries, and the events of the region analysis (`regions`)
+        Event::StoresInto(_)
+        | Event::Mixes { .. }
+        | Event::Departs
+        | Event::HeapLink(_)
+        | Event::Owners { .. }
+        | Event::Opens(_)
+        | Event::RegionCheck(_)
+        | Event::CallSite(_)
+        | Event::Fresh(_)
+        | Event::ViewPlace { .. } => {}
     });
     // shared-mutable variables carry their lock in the header
     for l in out.linked.iter().filter(|l| body.local(**l).smu) {

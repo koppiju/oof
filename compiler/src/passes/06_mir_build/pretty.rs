@@ -26,7 +26,7 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
     let n = |t: TyId| ty_name(typed, t);
     match typed.types.kind(t) {
         TyKind::Unit => "u0".into(),
-        TyKind::Bool => "bool".into(),
+        TyKind::Bool => "u1".into(),
         TyKind::Char => "char".into(),
         TyKind::Int(i) => i.name().into(),
         TyKind::Float(FloatTy::F32) => "f32".into(),
@@ -41,11 +41,12 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
         TyKind::Fallible { value, errset } => format!("fallible({} !{})", n(*value), n(*errset)),
         TyKind::Array { elem, len } => format!("[{}; {len}]", n(*elem)),
         TyKind::Optional(i) => format!("?{}", n(*i)),
-        TyKind::Owner(i) => format!("*{}", n(*i)),
+        TyKind::Owner { target: i, .. } => format!("*{}", n(*i)),
         TyKind::Buffer(i) => format!("[{}]", n(*i)),
         TyKind::Link { mutable, target } => format!("&{}{}", mut_prefix(*mutable), n(*target)),
         TyKind::Slice { mutable, elem } => format!("[]{}{}", mut_prefix(*mutable), n(*elem)),
-        TyKind::Raw { mutable, target } => format!("#{}{}", mut_prefix(*mutable), n(*target)),
+        TyKind::Raw { own: true, target, .. } => format!("#own {}", n(*target)),
+        TyKind::Raw { mutable, target, .. } => format!("#{}{}", mut_prefix(*mutable), n(*target)),
         TyKind::Fn(_) => "fn".into(),
         TyKind::Promise(i) => format!("Promise[{}]", n(*i)),
         TyKind::Smu(i) => format!("smu {}", n(*i)),
@@ -199,13 +200,10 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         RtOpKind::CheckNotAncestor { owner, destination } => {
             format!("check_not_ancestor({}, {})", place(owner), place(destination))
         }
-        RtOpKind::SetAvailable { place: p, available } => format!("set_available({}, {available})", place(p)),
-        RtOpKind::CheckAvailable { place: p } => format!("check_available({})", place(p)),
-        RtOpKind::CheckReceiverAvailable { place: p } => format!("check_receiver_available({})", place(p)),
         RtOpKind::CheckBounds { index, len } => format!("check_bounds({}, {})", operand(index, ty), operand(len, ty)),
         RtOpKind::AcquireLocks { targets } => format!("acquire_locks({})", lock_targets(targets)),
         RtOpKind::CheckNoLocksHeld { wait } => format!("check_no_locks_held({wait:?})"),
-        RtOpKind::CheckEmpty { buffer } => format!("check_empty({})", place(buffer)),
+        RtOpKind::FailAssumption { cond, .. } => format!("fail_assumption(_{})", cond.0),
     };
     format!("rt {} {k}", instr_id(&op.id))
 }
@@ -234,6 +232,7 @@ fn statement(s: &StatementKind, ty: &dyn Fn(TyId) -> String) -> String {
             }
         }
         StatementKind::Rt(op) => rt(op, ty),
+        StatementKind::EmptyObligation(p) => format!("EmptyObligation({})", place(p)),
         StatementKind::ReleaseLocks { targets } => format!("ReleaseLocks({})", lock_targets(targets)),
         StatementKind::Nop => "nop".into(),
     }

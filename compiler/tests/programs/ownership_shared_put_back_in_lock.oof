@@ -1,0 +1,25 @@
+//@ report: moving an owner into `v.a`
+// Taking a value out of shared storage and putting it back inside one lock block is not proven when the value
+// owns shared storage of its own (S4) that may own the destination's storage: while this thread holds the lock of
+// S2, another context may move the owner of S2 into S4 under the lock of S4, and the put-back would close the
+// cycle X -> S4 -> S2 -> X. The check stays. (The verdict depends on the types only; the context here installs
+// an unrelated object, so that the outcome does not depend on the timing.)
+@affine struct Inner(?*Node a)
+@affine struct Hold(?*smu Inner held)
+@affine struct Node(i32 v, *smu Hold s)
+
+u8 main() {
+    *smu Hold s4 = new Hold(none)
+    &smu Hold l4 = &*s4
+    *smu Inner s2 = new Inner(some(new Node(1, s4)))
+    &smu Inner l = &*s2
+    p := context {
+        lock *l4 as mut h { h.held = some(new Inner(none)) }
+    }
+    lock *l as mut v {
+        mut ?*Node x = v.a
+        v.a = x
+    }
+    Promise::join(p)
+    0
+}

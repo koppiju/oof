@@ -28,12 +28,12 @@ impl Signatures<'_> {
         format!("{kind} struct {}{}({}){note}", s.name.name, generics(&s.generics), fields.join(", "))
     }
 
-    /// `copy enum Color { Red, Green }`.
+    /// `copy enum Color(Red, Green)`.
     pub fn enum_(&self, def: DefId, e: &ast::EnumItem) -> String {
         let Some(sig) = self.typed.enums.get(&def) else { return format!("enum {}", e.name.name) };
         let variants: Vec<&str> = sig.variants.iter().map(|v| v.name.as_str()).collect();
         let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
-        format!("{kind} enum {}{} {{ {} }}{note}", e.name.name, generics(&e.generics), variants.join(", "))
+        format!("{kind} enum {}{}({}){note}", e.name.name, generics(&e.generics), variants.join(", "))
     }
 
     /// The kind of a struct or enum (`copy`, `affine` or `linear`, decided like `type_checker::affinity`) and a note
@@ -98,12 +98,12 @@ impl Signatures<'_> {
     }
 }
 
-/// `errset IoErr { NOT_FOUND, DENIED }`, `errset Any = IoErr | ParseErr`.
+/// `errset IoErr ( NOT_FOUND, DENIED )`, `errset Any = IoErr | ParseErr`.
 pub(super) fn errset(e: &ast::ErrsetItem) -> String {
     match &e.body {
         ast::ErrsetBody::Enumeration(ids) => {
             let ids: Vec<&str> = ids.iter().map(|i| i.name.as_str()).collect();
-            format!("errset {} {{ {} }}", e.name.name, ids.join(", "))
+            format!("errset {} ( {} )", e.name.name, ids.join(", "))
         }
         ast::ErrsetBody::Union(paths) => {
             format!("errset {} = {}", e.name.name, paths.iter().map(path_str).collect::<Vec<_>>().join(" | "))
@@ -116,13 +116,13 @@ pub(super) fn trait_(t: &ast::TraitItem) -> String {
     format!("trait {}{}", t.name.name, generics(&t.generics))
 }
 
-/// `impl List[T]`, `impl Ord for Point` (types as written in `source`).
+/// `impl List[T]`, `impl Ord for Point` (types as written in `source`, so with the bounds written in the header).
 pub(super) fn impl_(source: &str, imp: &ast::ImplItem) -> String {
     let text = |span: Span| source.get(span.lo..span.hi).unwrap_or("?");
     let self_ty = text(imp.self_ty.span);
     match &imp.trait_ {
-        Some(t) => format!("impl{} {} for {self_ty}", generics(&imp.generics), text(t.span)),
-        None => format!("impl{} {self_ty}", generics(&imp.generics)),
+        Some(t) => format!("impl {} for {self_ty}", text(t.span)),
+        None => format!("impl {self_ty}"),
     }
 }
 

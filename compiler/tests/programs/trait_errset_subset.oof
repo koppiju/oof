@@ -1,7 +1,7 @@
 //@ run
 // An implementing function may fail with fewer errors than the trait function (or not at all).
 use std.io
-errset E { BAD, WORSE }
+errset E ( BAD, WORSE )
 trait Parse { i32 .get() !E }
 copy struct A(i32 v)
 copy struct B(i32 v)
@@ -12,6 +12,6 @@ u8 main() {
     a := A(1).get() catch { 0 }
     b := B(-1).get() catch e { 7 }
     c := total(&A(5)) catch { 0 }
-    io::println("% % %", a, b, c)
+    io::println(f"{a} {b} {c}")
     0
 }

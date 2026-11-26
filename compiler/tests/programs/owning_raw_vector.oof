@@ -1,0 +1,43 @@
+//@ run
+//@ report: deliberate leak (`ignore`) of the owning raw pointer `kept`
+// The owner's `Vector` with an owning raw pointer (D128): `malloc`/`free` externs, `push` through the address
+// `this.data[this.len]`, and a destructor that unpacks the vector and frees the buffer.
+use std.io
+
+extern "C" {
+    #own u8 malloc(usize bytes)
+    u0 free(#own u8 p)
+}
+
+struct Vector[T](#own T data, usize len, usize cap)
+
+impl Vector[T] {
+    Self with_capacity(usize cap) { Vector(unsafe malloc(cap * sizeof(T)) as #own T, 0, cap) }
+
+    u0 mut.push(T value) {
+        assume this.len < this.cap
+        #mut T slot = this.data[this.len]       // an address: no unsafe context needed
+        unsafe *slot = value
+        this.len += 1
+    }
+
+    T .get(usize i) {
+        assume i < this.len
+        unsafe *this.data[i]
+    }
+
+    u0 drop(Self self) {
+        data, _, _ := self
+        unsafe free(data as #own u8)
+    }
+}
+
+u8 main() {
+    mut v := Vector[i64]::with_capacity(16)
+    for i in 0..10 { v.push(i * i) }
+    io::println(f"{v.len} {v.get(3)} {v.get(9)}")
+    v->drop()
+    #own u8 kept = unsafe malloc(8)
+    ignore kept                                 // a deliberate leak, listed in the report
+    0
+}

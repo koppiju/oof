@@ -14,7 +14,7 @@
 
 ```oof
 if some(x) = b {             // binds x if b is some(..)
-    io::println("%", x)
+    io::println(f"{x}")
 }
 
 u32 v = b ?? 0               // b if b is some, otherwise the right operand
@@ -49,4 +49,6 @@ null pointer. They are the building blocks of linked data structures.
 
 A [link](indirection.md) must not point into the payload of an optional stored inline (for example `&x?!` where `x`
 has type `?Point`), because assigning `none` to the optional would invalidate it. Links to the optional itself
-(`&x`, type `&?Point`) and links to the target of an optional owner (`&*p?!` where `p` has type `?*Point`) are allowed.
+(`&x`, type `&?Point`) and links to the target of an optional owner (`&*p?!` where `p` has type `?*Point`) are allowed. The
+exception is a payload matched through a link and bound in place (`if some(p) = &x { .. }`, *since 0.0.7*): the
+arm holds a view of `x`, and links into `p` must not outlive the arm (see [Bindings](../expr/match.md#bindings)).

@@ -11,6 +11,6 @@ u8 main() {
     &mut i32 r = &mut a.v
     leaf := a.f
     *r = 3
-    io::println("% %", a.v, leaf.v)
+    io::println(f"{a.v} {leaf.v}")
     0
 }

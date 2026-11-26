@@ -89,16 +89,19 @@ pub enum TyKind {
     Fallible { value: TyId, errset: TyId },
     Array { elem: TyId, len: u64 },
     Optional(TyId),
-    /// `*T`
-    Owner(TyId),
+    /// `*T` (`mutable: false`, the target is read-only and everything reached through it is frozen) and `*mut T`
+    /// (`mutable: true`). The mutability is a property of the type, not of the place holding the owner; it only
+    /// matters to the type checker: later passes treat both alike (same representation).
+    Owner { mutable: bool, target: TyId },
     /// `[T]`
     Buffer(TyId),
     /// `&T`, `&mut T`
     Link { mutable: bool, target: TyId },
     /// `[]T`, `[]mut T`
     Slice { mutable: bool, elem: TyId },
-    /// `#T`, `#mut T`
-    Raw { mutable: bool, target: TyId },
+    /// `#T`, `#mut T`, and the owning raw pointer `#own T` (`own`, always `mutable`; D128): linear, while the
+    /// others are copy types
+    Raw { mutable: bool, own: bool, target: TyId },
     Fn(FnTy),
     /// `Promise[T]`: the result of a `context { .. }` block (see `docs/language-reference/src/concurrency.md`); a move type
     Promise(TyId),
@@ -138,7 +141,7 @@ pub enum ErrsetTy {
 }
 
 /// Interns types so that structurally equal types have equal ids.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Types {
     kinds: Vec<TyKind>,
     map: HashMap<TyKind, TyId>,
@@ -230,8 +233,8 @@ impl Types {
         self.intern(TyKind::Optional(inner))
     }
 
-    pub fn owner(&mut self, target: TyId) -> TyId {
-        self.intern(TyKind::Owner(target))
+    pub fn owner(&mut self, mutable: bool, target: TyId) -> TyId {
+        self.intern(TyKind::Owner { mutable, target })
     }
 }
 
@@ -246,6 +249,7 @@ mod tests {
         let b = t.intern(TyKind::Link { mutable: true, target: c.i32 });
         assert_eq!(a, b);
         assert_ne!(a, t.link(false, c.i32));
+        assert_ne!(t.owner(true, c.i32), t.owner(false, c.i32));
         assert_eq!(t.intern(TyKind::Int(IntTy::U8)), c.u8);
     }
 

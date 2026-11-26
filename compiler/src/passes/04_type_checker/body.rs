@@ -8,7 +8,7 @@ use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
-use crate::utils::diag::Label;
+use crate::utils::diag::{Diag, Label};
 
 /// Facts about a local that only the type checker needs.
 #[derive(Debug, Default)]
@@ -31,11 +31,14 @@ pub(super) struct LoopCx {
     pub has_break: bool,
     /// the loop is the target of a `continue` (a collecting `for` then may skip elements, D65)
     pub has_continue: bool,
+    /// where the loop may be left before its end: the `break`s leaving it, the `return`s, error forwards (`!`) and
+    /// throws (`oof`) inside it (a consuming `for` loop then destroys the remaining elements, D94)
+    pub early_exits: Vec<Span>,
 }
 
 impl LoopCx {
     pub(super) fn new(is_loop: bool, coerce_to: Option<TyId>) -> LoopCx {
-        LoopCx { is_loop, break_ty: None, coerce_to, has_break: false, has_continue: false }
+        LoopCx { is_loop, break_ty: None, coerce_to, has_break: false, has_continue: false, early_exits: Vec::new() }
     }
 }
 
@@ -61,6 +64,8 @@ pub(super) struct BodyCx {
     pub local_info: Vec<LocalInfo>,
     pub exprs: Vec<hir::Expr>,
     pub pats: Vec<hir::Pat>,
+    /// see [`hir::Body::unresolved_names`]
+    pub unresolved_names: Vec<(Span, TyId)>,
     pub params: Vec<LocalId>,
     pub scopes: Vec<HashMap<String, LocalId>>,
     pub loops: Vec<LoopCx>,
@@ -188,21 +193,10 @@ impl<'p> Checker<'p> {
         self.add_expr(hir::ExprKind::Error, e, span, origin)
     }
 
-    /// Reports `msg` and returns an error expression.
-    pub(super) fn invalid_expr(&mut self, span: Span, origin: NodeId, msg: impl Into<String>) -> ExprId {
-        self.error(span, msg);
-        self.error_expr(span, origin)
-    }
-
-    /// Reports `msg` with a note and returns an error expression.
-    pub(super) fn invalid_expr_note(
-        &mut self,
-        span: Span,
-        origin: NodeId,
-        msg: impl Into<String>,
-        note: impl Into<String>,
-    ) -> ExprId {
-        self.error_note(span, msg, note);
+    /// Reports `d` and returns an error expression at its location.
+    pub(super) fn reject(&mut self, d: Diag, origin: NodeId) -> ExprId {
+        let span = d.span;
+        self.emit(d);
         self.error_expr(span, origin)
     }
 
@@ -220,13 +214,26 @@ impl<'p> Checker<'p> {
         }
         let depth = self.b.scopes.len();
         if let Some(scope) = self.b.scopes.last() {
-            if scope.contains_key(name) {
-                self.error(span, format!("`{}` is already declared in this scope", name));
+            if let Some(first) = scope.get(name) {
+                let first = self.b.local(*first).span;
+                let d = self
+                    .err(span, format!("`{}` is already declared in this scope", name))
+                    .local_label(first, format!("`{name}` is first declared here"))
+                    .note("a name is declared once per block; an inner block may declare it again")
+                    .hint(format!(
+                        "assign the existing variable (`{name} = ..`, if it is `mut`), or choose another name"
+                    ));
+                self.emit(d);
             } else if depth == 2 && !self.b.params.is_empty() {
-                let is_param =
-                    self.b.scopes[0].get(name).is_some_and(|l| self.b.local(*l).kind != hir::LocalKind::This);
-                if is_param {
-                    self.error(span, format!("`{}` is a parameter of this function", name));
+                let is_param = |l: &LocalId| self.b.local(*l).kind != hir::LocalKind::This;
+                let param = self.b.scopes[0].get(name).copied().filter(is_param);
+                if let Some(p) = param {
+                    let d = self
+                        .err(span, format!("`{}` is a parameter of this function", name))
+                        .local_label(self.b.local(p).span, format!("the parameter `{name}` is declared here"))
+                        .note("the outermost block of a function cannot redeclare a parameter")
+                        .hint("choose another name, or declare the parameter `mut` and assign it");
+                    self.emit(d);
                 }
             }
         }
@@ -256,13 +263,13 @@ impl<'p> Checker<'p> {
                 return d;
             }
             TyKind::Optional(t) => TyKind::Optional(self.resolve_inner(t, default)),
-            TyKind::Owner(t) => TyKind::Owner(self.resolve_inner(t, default)),
+            TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: self.resolve_inner(target, default) },
             TyKind::Buffer(t) => TyKind::Buffer(self.resolve_inner(t, default)),
             TyKind::Promise(t) => TyKind::Promise(self.resolve_inner(t, default)),
             TyKind::Array { elem, len } => TyKind::Array { elem: self.resolve_inner(elem, default), len },
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.resolve_inner(target, default) },
             TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: self.resolve_inner(elem, default) },
-            TyKind::Raw { mutable, target } => TyKind::Raw { mutable, target: self.resolve_inner(target, default) },
+            TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: self.resolve_inner(target, default) },
             TyKind::Fn(f) => {
                 let params = f.params.iter().map(|p| self.resolve_inner(*p, default)).collect();
                 let ret = self.resolve_inner(f.ret, default);
@@ -320,6 +327,7 @@ impl<'p> Checker<'p> {
             exprs: b.exprs,
             pats: b.pats,
             value,
+            unresolved_names: b.unresolved_names.into_iter().map(|(s, t)| (s, self.resolve_default(t))).collect(),
         }
     }
 }

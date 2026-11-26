@@ -1,7 +1,7 @@
 //! Patterns (`expr/match.md`).
 
 use super::{PResult, Parser, DUMMY_ID};
-use crate::datastructures::ir::ast::{Lit, Pat, PatKind};
+use crate::datastructures::ir::ast::{self, Lit, Pat, PatKind};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::span::Span;
 
@@ -44,19 +44,11 @@ impl Parser {
                 let path = self.path()?;
                 if path.segments.len() < 2 {
                     let span = path.span;
-                    self.error("a variant pattern must be a path with `::`", span);
+                    self.error_hint("a variant pattern must be a path with `::`", span, "write `Enum::Variant(..)`");
                     return Err(super::Fatal);
                 }
                 if self.at(Punct::LParen) {
-                    self.bump();
-                    let mut fields = Vec::new();
-                    while !self.at(Punct::RParen) {
-                        fields.push(self.pattern()?);
-                        if !self.eat(Punct::Comma) {
-                            break;
-                        }
-                    }
-                    self.expect(Punct::RParen)?;
+                    let fields = self.variant_sub_patterns()?;
                     Ok(mk(PatKind::Variant { path, fields }, self.span_from(lo)))
                 } else {
                     Ok(mk(PatKind::Path(path), self.span_from(lo)))
@@ -65,9 +57,10 @@ impl Parser {
             TokenKind::Ident(_) => {
                 let name = self.expect_ident()?;
                 if self.at(Punct::LParen) {
-                    let span = name.span;
-                    self.error("a variant pattern must be a path with `::` (a single name is a binding)", span);
-                    return Err(super::Fatal);
+                    // a variant of the matched enum named without its enum (D116), resolved by the type checker
+                    let path = ast::Path { span: name.span, segments: vec![name] };
+                    let fields = self.variant_sub_patterns()?;
+                    return Ok(mk(PatKind::Variant { path, fields }, self.span_from(lo)));
                 }
                 Ok(mk(PatKind::Binding { is_mut: false, name }, self.span_from(lo)))
             }
@@ -104,6 +97,20 @@ impl Parser {
     }
 
     /// `[-] int | char | true | false`
+    /// The sub-patterns of a variant pattern: `( p, q, .. )`.
+    fn variant_sub_patterns(&mut self) -> PResult<Vec<Pat>> {
+        self.expect(Punct::LParen)?;
+        let mut fields = Vec::new();
+        while !self.at(Punct::RParen) {
+            fields.push(self.pattern()?);
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RParen)?;
+        Ok(fields)
+    }
+
     fn literal_pat(&mut self) -> PResult<Pat> {
         let lo = self.span().lo;
         let negative = self.eat(Punct::Minus);

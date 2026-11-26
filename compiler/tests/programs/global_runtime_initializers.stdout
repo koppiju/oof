@@ -1,0 +1,6 @@
+registry: defaults
+make table 1
+make table 2
+main: 2 3 4 20
+drop table 2 with 4 rows
+drop table 1 with 2 rows

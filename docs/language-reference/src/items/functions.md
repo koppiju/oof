@@ -18,7 +18,7 @@ u32 add(u32 a, u32 b) {
 
 pub f64 mean([]f64 xs) {
     mut sum := 0.0
-    for x in xs { sum += *x }   // x: &f64
+    for x in xs { sum += x }    // x: f64, a copy of each element
     sum / (xs.len as f64)
 }
 ```
@@ -67,7 +67,7 @@ i32 sign(i32 x) {
     if x > 0 { 1 } else { 0 }
 }
 
-u32 broken(bool c) {
+u32 broken(u1 c) {
     if c { return 1 }
 }                       // error: missing return value on the path where `c` is false
 ```
@@ -78,7 +78,7 @@ A function that can fail declares the errors it returns after the parameter list
 error sets, and the function may return any id of their union:
 
 ```oof
-errset MathErr { DIV_ZERO, OVERFLOW }
+errset MathErr ( DIV_ZERO, OVERFLOW )
 
 u32 div(u32 a, u32 b) !MathErr {
     if b == 0 { oof::DIV_ZERO }

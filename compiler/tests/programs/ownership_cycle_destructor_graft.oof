@@ -3,7 +3,7 @@
 // object under `x`'s object: putting `x` back would make the two objects own each other.
 use std.io
 
-@affine struct Node(i32 v, ?*Node next)
+@affine struct Node(i32 v, ?*mut Node next)
 @affine struct Grafter(&mut Node into, &mut Node from)
 
 impl Grafter {

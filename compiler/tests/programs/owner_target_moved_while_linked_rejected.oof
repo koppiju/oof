@@ -1,0 +1,15 @@
+//@ compile-fail: `r` may still link into it and is used afterwards
+// optimized twin of owner_target_moved_while_linked.oof: the link is used after the move, so the program is
+// rejected at compile time (D124), as Rust rejects it
+use std.io
+
+@affine struct N(i32 v, ?*N next, [i32] items)
+
+u8 main() {
+    mut o := new N(1, some(new N(2, none, new [i32])), new [i32])
+    &mut N r = &mut *o
+    N moved = *o
+    *r = N(5, none, new [i32])
+    io::println(f"{moved.v} {r.v}")
+    0
+}

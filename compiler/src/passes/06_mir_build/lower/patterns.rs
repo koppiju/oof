@@ -3,9 +3,14 @@
 use super::Builder;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{BindingMode, LocalId, PatId, PatKind};
-use crate::datastructures::ir::mir::{BlockId, Const, Local, Operand, Origin, Place, Projection, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{
+    BlockId, Const, Local, Operand, Origin, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
+};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
+use crate::datastructures::span::Span;
+use crate::utils::diag::Diag;
+use super::scopes::HeldView;
 
 /// A variable bound by a pattern: bound after all tests of the pattern (and its guard, see `guards`) succeeded.
 pub(super) struct Bind {
@@ -54,8 +59,9 @@ impl Builder<'_, '_> {
     fn adjust(&self, mut p: Place, want: TyId) -> Place {
         for _ in 0..MAX_PATTERN_DEREFS {
             match self.place_ty(&p) {
-                PTy::Ty(t) if t == want => break,
-                PTy::Ty(t) if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner(_)) => {
+                // a pattern on a part of a frozen value has its frozen type
+                PTy::Ty(t) if self.tcx.same_but_frozen(t, want) => break,
+                PTy::Ty(t) if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner { .. }) => {
                     p = p.project(Projection::Deref)
                 }
                 _ => break,
@@ -140,6 +146,7 @@ impl Builder<'_, '_> {
             .filter(|b| b.mode == BindingMode::Value && !self.tcx.is_copy(self.place_ty_id(&b.place)))
             .map(|b| b.place.clone())
             .collect();
+        self.hold_in_place_views(&binds);
         for b in binds {
             let l = self.declare(b.local);
             let ty = self.body.locals[l.0 as usize].ty;
@@ -148,9 +155,13 @@ impl Builder<'_, '_> {
                     let op = self.move_or_copy(b.place, ty);
                     self.assign(Place::local(l), Rvalue::Use(op));
                 }
-                BindingMode::Link { mutable } => {
+                BindingMode::Link { mutable, in_place } => {
                     let mut p = b.place;
-                    if matches!(self.place_kind(&p), Some(TyKind::Owner(_))) {
+                    if in_place {
+                        // accesses through the binding are made through the arm's view
+                        self.lock_bindings.insert(l);
+                        self.body.in_place.insert(l);
+                    } else if matches!(self.place_kind(&p), Some(TyKind::Owner { .. })) {
                         p = p.project(Projection::Deref);
                     }
                     self.assign(Place::local(l), Rvalue::Link { mutable, place: p });
@@ -163,6 +174,53 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// The held views of the arm whose bindings are `binds` (D121): one per storage root of its in-place bindings,
+    /// shared or (if one of them is mutable) exclusive, released when the arm's scope ends. While the arm runs, the
+    /// matched value keeps its variant.
+    fn hold_in_place_views(&mut self, binds: &[Bind]) {
+        let mut roots: Vec<(Place, bool, Span)> = Vec::new();
+        for b in binds {
+            let BindingMode::Link { mutable, in_place: true } = b.mode else { continue };
+            // the storage root lies behind the last link the place crosses
+            let last_deref = b.place.projection.iter().rposition(|p| matches!(p, Projection::Deref)).map_or(0, |i| i + 1);
+            let root = Place { projection: b.place.projection[..last_deref].to_vec(), ..b.place.clone() };
+            match roots.iter_mut().find(|(r, _, _)| *r == root) {
+                Some((_, m, _)) => *m |= mutable,
+                None => roots.push((root, mutable, self.hir.local(b.local).span)),
+            }
+        }
+        let depth = self.scopes.len() - 1;
+        for (place, mutable, span) in roots {
+            let desc = format!("held view: register the view of a match arm on `{}`", self.desc(&place));
+            self.rt(RtKind::ViewRegistration, RtOpKind::EnterView { place: place.clone(), mutable }, desc);
+            self.scopes[depth].views.push(HeldView { place, mutable, span, arm: true });
+        }
+    }
+
+    /// An arm of a by-value `match` whose pattern is a variant without payload (`None =>`) unpacks the enum at
+    /// `scrutinee` like an arm binding a payload (D117): the enum is consumed (an empty payload is unpacked entirely,
+    /// D111) and needs no destruction, so a linear enum is consumed on that path too. Only enums whose destructor is
+    /// provided by the compiler are unpacked: that destructor does nothing for an empty payload, so skipping it is
+    /// not observable. Like binding a payload, this skips an explicit destructor, so a linear enum is unpacked only in
+    /// the module that declares it (elsewhere its values are consumed by its functions).
+    pub(super) fn unpack_empty_variant(&mut self, pat: PatId, scrutinee: &Place) {
+        let pt = self.hir.pat(pat);
+        let PatKind::Const(def) = pt.kind else { return };
+        if self.variant_info(def).is_none() || self.tcx.is_copy(pt.ty) {
+            return;
+        }
+        let e = self.adjust(scrutinee.clone(), pt.ty);
+        let Some(TyKind::Enum { def: enum_def, .. }) = self.place_kind(&e) else { return };
+        let here = self.tcx.def_module(*enum_def) == self.tcx.def_module(self.owner);
+        let dtor = self.tcx.typed.destructor(*enum_def);
+        let provided = dtor.is_none_or(|d| d.provided && (d.implicit || here));
+        let tracked = e.global.is_none() && self.tcx.tracked_prefix_len(&self.body.locals, &e) == e.projection.len();
+        if provided && tracked {
+            let t = self.unpacked_temp(e.clone(), self.place_ty_id(&e));
+            self.push(StatementKind::StorageDead(t));
+        }
+    }
+
     /// Moves every enum that a binding moves a payload field out of into a temporary of its own and redirects the
     /// bindings of its payload there. Returns the variant place in each temporary and the temporary.
     fn consume_enums(&mut self, binds: &mut [Bind]) -> Vec<(Place, Local)> {
@@ -171,8 +229,8 @@ impl Builder<'_, '_> {
             if let Some((e, vi)) = self.moved_payload(b)
                 && !consumed.iter().any(|(c, _, _)| *c == e)
             {
-                let t = self.temp_unscoped(self.place_ty_id(&e));
-                self.assign(Place::local(t), Rvalue::Use(Operand::Move(e.clone())));
+                self.check_unpackable_here(&e, b.local);
+                let t = self.unpacked_temp(e.clone(), self.place_ty_id(&e));
                 consumed.push((e, vi, t));
             }
         }
@@ -182,6 +240,36 @@ impl Builder<'_, '_> {
             }
         }
         consumed.into_iter().map(|(_, vi, t)| (Place::local(t).project(Projection::Downcast(vi)), t)).collect()
+    }
+
+    /// Reports the by-value binding `binding` of a payload field of the enum at `e` if the enum is declared in another
+    /// module and has a destructor of its own (written, or the private one of a linear type): binding its payload by
+    /// value unpacks the enum and skips the destructor, which only the declaring module may do (an `extend` of the
+    /// type elsewhere does not count).
+    fn check_unpackable_here(&mut self, e: &Place, binding: LocalId) {
+        let Some(TyKind::Enum { def, .. }) = self.place_kind(e) else { return };
+        let def = *def;
+        let Some(dtor) = self.tcx.typed.destructor(def).filter(|d| !(d.provided && d.implicit)) else { return };
+        let decl = self.tcx.program.def(def);
+        if decl.module == self.tcx.def_module(self.owner) {
+            return;
+        }
+        let dtor_decl = self.tcx.program.def(dtor.def);
+        let span = self.hir.local(binding).span;
+        let d = Diag::error(
+            self.tcx.def_module(self.owner),
+            span,
+            format!("the payload of a `{}` cannot be bound by value here: it is declared in another module", decl.name),
+        )
+        .label(decl.module, decl.span, format!("`{}` is declared here", decl.name))
+        .label(dtor_decl.module, dtor_decl.span, format!("the destructor of `{}` is declared here", decl.name))
+        .note(format!(
+            "binding a payload by value unpacks the enum and skips its destructor, which only the module declaring \
+             `{}` may do",
+            decl.name
+        ))
+        .hint(format!("match a link to the value (`match &e {{ .. }}`), or use the functions of `{}`", decl.name));
+        self.emit(d);
     }
 
     /// Destroys the payload fields of `variant` (a consumed enum viewed as its variant) that are not `taken`.

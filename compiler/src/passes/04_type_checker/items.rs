@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 
 use super::body::BodyCx;
+use super::consts::{ConstScan, InitDeps};
+use super::init_order::runtime_inits;
 use super::{Checker, FnInfo, ImplInfo};
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::{ast, hir};
@@ -47,11 +49,11 @@ impl<'p> Checker<'p> {
                 if let Some(d) = self.def_of(module, item.id) {
                     self.declare_generics(d, &Generics::default(), &s.generics);
                     if let Some(a) = item.attrs.iter().find(|a| a.name.name == "pub_init") {
-                        self.error_note(
+                        self.error_because(
                             a.name.span,
                             "`@pub_init` no longer exists",
-                            "the field-wise constructor is public if the type and all its fields are `pub`; \
-                             otherwise declare a constructor `pub Self init(..)`",
+                            "the field-wise constructor is public if the type and all its fields are `pub`",
+                            "remove `@pub_init`; declare the fields `pub`, or a constructor `pub Self init(..)`",
                         );
                     }
                     self.struct_items.insert(d, (module, item, s));
@@ -71,7 +73,12 @@ impl<'p> Checker<'p> {
             ast::ItemKind::Fn(f) => {
                 if let Some(d) = self.def_of(module, item.id) {
                     if in_extern && !f.sig.generics.is_empty() {
-                        self.error(f.sig.name.span, "functions in an `extern` block cannot be generic");
+                        self.error_because(
+                            f.sig.name.span,
+                            "functions in an `extern` block cannot be generic",
+                            "a C function has one signature",
+                            "declare one extern function per type",
+                        );
                     }
                     self.declare_generics(d, &Generics::default(), &f.sig.generics);
                     let info = FnInfo {
@@ -93,13 +100,18 @@ impl<'p> Checker<'p> {
                 for member in &ext.items {
                     match &member.kind {
                         ast::ItemKind::Fn(_) => self.collect_item(module, member, true),
-                        _ => self.error(member.span, "only functions can be declared in an `extern` block"),
+                        _ => self.error_hint(
+                            member.span,
+                            "only functions can be declared in an `extern` block",
+                            "move the item out of the `extern` block",
+                        ),
                     }
                 }
             }
             ast::ItemKind::Impl(imp) => {
                 if let Some(def) = self.def_of(module, item.id) {
-                    self.declare_generics(def, &Generics::default(), &imp.generics);
+                    let params = self.impl_params(imp);
+                    self.declare_generics(def, &Generics::default(), &params);
                     self.impl_items.push(ImplInfo { module, item, imp, def });
                 }
             }
@@ -201,38 +213,35 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// An inherent impl must be in the module that declares its struct or enum; the self type of a generic one
-    /// is the type applied to the impl's type parameters in order (`impl[A, B] Pair[A, B]`).
+    /// An inherent impl must be in the module that declares its struct or enum. Its type may be any instance of a
+    /// generic one, also a concrete or partially concrete one (`impl Node[u32]`, `impl Pair[T, u8]`, D131).
     fn check_inherent_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId, self_def: Option<DefId>) -> bool {
         let Some(self_def) = self_def else {
             if !self.is_error_or_never(self_ty) {
-                self.error_note(
+                self.error_because(
                     imp.self_ty.span,
                     "the type of an inherent `impl` must be a struct or an enum",
                     "only traits can be implemented for other types",
+                    "implement a trait for the type (`impl Trait for T`), or wrap it in a struct",
                 );
             }
             return false;
         };
         if self.program.def(self_def).module != module {
-            self.error(imp.self_ty.span, "an inherent `impl` must be in the module that declares its type");
-        }
-        let args = self.type_args_of(self_ty);
-        let identity = self.identity_args(&self.generics.clone());
-        if args != identity {
             let name = self.program.def(self_def).name.clone();
-            let params: Vec<String> = self.generics_of(self_def).params.iter().map(|p| p.name.clone()).collect();
-            self.error_note(
-                imp.self_ty.span,
-                "an inherent `impl` of a generic type must apply the type to the impl's type parameters",
-                format!("write `impl[{0}] {1}[{0}]`", params.join(", "), name),
-            );
-            return false;
+            let label = self.def_label(self_def, format!("`{name}` is declared here, in another module"));
+            let d = self
+                .err(imp.self_ty.span, "an inherent `impl` must be in the module that declares its type")
+                .with_label(label)
+                .note("the methods of a type are found in its module")
+                .hint("move the impl into the module of the type, or declare a trait for the methods");
+            self.emit(d);
         }
         true
     }
 
-    /// Every type parameter of an impl must occur in its self type (otherwise calls could not determine it).
+    /// Every type parameter of an impl must occur in its self type (otherwise calls could not determine it). The
+    /// parameters introduced in the header occur there by definition; those of a list (`impl[T]`) may not.
     fn check_impl_params(&mut self, imp: &ast::ImplItem, self_ty: TyId) -> bool {
         let mut used = vec![false; self.generics.len()];
         self.types.visit_ty(self_ty, &mut |k| {
@@ -241,9 +250,15 @@ impl<'p> Checker<'p> {
             }
         });
         let mut ok = true;
-        for (p, used) in imp.generics.iter().zip(used) {
-            if !used {
-                self.error(p.name.span, format!("the type parameter `{}` does not occur in the type of the impl", p.name.name));
+        for p in &imp.generics {
+            let index = self.generics.params.iter().position(|g| g.name == p.name.name);
+            if index.is_some_and(|i| !used[i]) {
+                self.error_because(
+                    p.name.span,
+                    format!("the type parameter `{}` does not occur in the type of the impl", p.name.name),
+                    "a call of a method could not determine it",
+                    "remove the type parameter, or use it in the type of the impl",
+                );
                 ok = false;
             }
         }
@@ -254,24 +269,31 @@ impl<'p> Checker<'p> {
     // bodies
     // --------------------------------------------------------------------------------------------
 
-    /// Checks the initializers of the global variables (`docs/language-reference/src/items/globals.md`): their types, that
-    /// they are constant expressions, and that they do not depend on each other cyclically.
+    /// Checks the initializers of the global variables (`docs/language-reference/src/items/globals.md`): their
+    /// types, which of them are constant expressions and which run at run time (D103), that the constant ones do not
+    /// depend on each other cyclically, and that every global can be destroyed implicitly.
     pub(super) fn check_statics(&mut self) {
-        let items: Vec<_> = self.static_items.iter().map(|(d, (m, _, s))| (*d, *m, *s)).collect();
-        let mut deps = BTreeMap::new();
-        for (def, module, s) in items {
+        let items: Vec<_> = self.static_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, *s)).collect();
+        let mut scans = BTreeMap::new();
+        for (def, module, item, s) in items {
             self.enter_module(module);
             let ty = self.static_tys[&def];
-            let mut reads = Vec::new();
-            self.validate_const(&s.value, &mut reads);
-            deps.insert(def, reads);
+            let mut scan = ConstScan::default();
+            self.scan_const(&s.value, &mut scan);
+            scans.insert(def, scan);
+            self.require_destroyable_global(def, ty, item, s);
             self.b = BodyCx::new(def, self.common.unit);
             let value = self.check_coerce(&s.value, ty);
             let body = self.finish_body(value);
             self.statics.insert(def, (ty, body));
         }
+        let runtime = runtime_inits(&scans);
+        let deps: InitDeps =
+            scans.into_iter().filter(|(d, _)| !runtime.contains(d)).map(|(d, scan)| (d, scan.reads)).collect();
         self.report_init_cycles(&deps);
         self.fold_static_consts();
+        self.init_order = self.init_order(&deps, &runtime);
+        self.runtime_inits = runtime;
     }
 
     pub(super) fn check_fn_bodies(&mut self) {
@@ -333,23 +355,32 @@ impl<'p> Checker<'p> {
             && f.sig.generics.is_empty();
         let fallible = sig.errset.is_some();
         if !ok {
-            self.error_note(
+            self.error_because(
                 f.sig.span,
                 "invalid signature of `main`",
-                "`main` must be declared as `u8 main()` (not `pub`, not `unsafe`)",
+                "`main` is called by the runtime, which passes no arguments and takes the exit status",
+                "declare it as `u8 main()` (not `pub`, not `unsafe`)",
             );
         }
         if fallible {
-            self.error_note(
+            self.error_because(
                 f.sig.span,
                 "`main` cannot have an error set clause",
+                "no caller could handle the errors of `main`",
                 "handle the errors in `main`, e.g. panic on them with `!!`",
             );
         }
         if let Some(Binding::Fns(fs)) = self.program.lookup(module, "main")
             && fs.len() > 1
         {
-            self.error(f.sig.name.span, "`main` cannot be overloaded");
+            let other = fs.iter().copied().find(|d| self.program.def(*d).span != f.sig.name.span);
+            let label = other.map(|o| self.def_label(o, "another `main` is declared here"));
+            let d = self
+                .err(f.sig.name.span, "`main` cannot be overloaded")
+                .with_label_opt(label)
+                .note("the program starts at the one function `main`")
+                .hint("rename the other functions");
+            self.emit(d);
         }
     }
 }

@@ -3,8 +3,8 @@
 // `catch` typed like `if`/`else`, forwarding through several levels, rethrowing, function pointers and methods.
 use std.io
 
-errset ParseErr { EMPTY, BAD_DIGIT }
-errset RangeErr { TOO_BIG }
+errset ParseErr ( EMPTY, BAD_DIGIT )
+errset RangeErr ( TOO_BIG )
 errset NumErr = ParseErr | RangeErr
 
 u32 parse([]char s) !ParseErr {
@@ -65,29 +65,29 @@ impl Store {
 }
 
 u8 main() {
-    io::println("%", doubled("21")!!)
+    io::println(f"{doubled("21")!!}")
     [[]char; 4] inputs = ["7", "", "x1", "500"]
     for i in 0..4 {
         u32 v = doubled(inputs[i]) catch e {
-            io::println("% -> %", inputs[i], describe(e))
+            io::println(f"{inputs[i]} -> {describe(e)}")
             continue
         }
-        io::println("% -> %", inputs[i], v)
+        io::println(f"{inputs[i]} -> {v}")
     }
-    io::println("or_zero: %", or_zero("")!!)
+    io::println(f"or_zero: {or_zero("")!!}")
     u32 r = or_zero("12x") catch e { if e == ParseErr::BAD_DIGIT { 99 } else { 98 } }
-    io::println("rethrown: %", r)
+    io::println(f"rethrown: {r}")
     ?u32 none_on_error = parse("?") catch { none }
-    io::println("none: %", none_on_error == none)
-    io::println("sum: %", sum_valid(["1", "a", "20", ""]))
+    io::println(f"none: {none_on_error == none}")
+    io::println(f"sum: {sum_valid(["1", "a", "20", ""])}")
 
     fn u32 ([]char) !ParseErr p = parse
     fn u32 ([]char) !all q = parse
-    io::println("pointers: % %", p("5")!!, q("6") catch { 0 })
+    io::println(f"pointers: {p("5")!!} {q("6") catch { 0 }}")
 
     s := Store([10, 20, 30])
     &i32 x = s.get(1)!!
     i32 y = *s.get(7) catch { &s.items[2] }
-    io::println("store: % %", *x, y)
+    io::println(f"store: {*x} {y}")
     0
 }

@@ -1,0 +1,22 @@
+//@ run
+// `extern "C"` functions may be declared with their oof types even where a system header the runtime includes
+// declares them differently (`malloc` returns `void *` in C): they are declared under a private C name.
+use std.io
+
+extern "C" {
+    #char malloc(usize bytes)
+    u0 free(#mut char p)
+    i32 abs(i32 x)
+}
+
+u8 main() {
+    #char t = unsafe malloc(8usize)
+    #mut i64 q = (t as usize) as #mut i64
+    #mut char back = (q as usize) as #mut char
+    unsafe {
+        *q = 42
+        io::println(f"{*q} {abs(-3)}")
+        free(back)
+    }
+    0
+}

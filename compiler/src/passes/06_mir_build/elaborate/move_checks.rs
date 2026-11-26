@@ -19,7 +19,7 @@
 //! The check of a heap object is coarse: a link to another part of the object fails it as well. Hybrid borrow checking
 //! removes the check where it proves that no counted link can point into the root; otherwise it is reported like any
 //! other lifetime check. Optional places are not affected (moving out of them leaves `none`), and nor are places
-//! reached through links (moving a field out through a link marks it unavailable instead, D34).
+//! reached through links (nothing but optionals can be moved out of them).
 
 use super::rewrite::Rewriter;
 use crate::datastructures::ir::mir::{
@@ -75,7 +75,7 @@ impl Rewriter<'_, '_, '_> {
         for proj in &p.projection {
             if *proj == Projection::Deref {
                 match tcx.place_kind(&self.locals, &prefix) {
-                    Some(TyKind::Owner(_)) => roots.push(prefix.project(Projection::Deref)),
+                    Some(TyKind::Owner { .. }) => roots.push(prefix.project(Projection::Deref)),
                     // reached through a link: not tracked statically
                     _ => return vec![],
                 }

@@ -1,12 +1,12 @@
 //@ run
 use std.io
 
-copy enum Shape {
+copy enum Shape(
     Circle(f64),
     Rect(f64 w, f64 h),
     Square(f64),
     Empty,
-}
+)
 
 f64 area(&Shape s) {
     match *s {
@@ -31,12 +31,12 @@ u8 main() {
     c := Shape::Rect(4.0, 0.5)
     d := Shape::Empty
     e := b                              // copy type: all payloads are copy types
-    io::println("% % % % %", area(&a), area(&b), area(&c), area(&d), area(&e))
-    io::println("% % %", name(a), name(Shape::Square(1.0)), name(d))
-    if Shape::Rect(w, _) = c { io::println("width %", w) }
+    io::println(f"{area(&a)} {area(&b)} {area(&c)} {area(&d)} {area(&e)}")
+    io::println(f"{name(a)} {name(Shape::Square(1.0))} {name(d)}")
+    if Shape::Rect(w, _) = c { io::println(f"width {w}") }
     mut total := 0.0
     shapes := [a, b, c, d]
     for i in 0..4 { total += area(&shapes[i]) }
-    io::println("total %", total)
+    io::println(f"total {total}")
     0
 }

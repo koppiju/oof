@@ -1,11 +1,15 @@
-//! Storage layout decisions made by hybrid borrow checking (`passes::hbc`) and applied by code generation.
+//! Storage layout and lowering decisions made by hybrid borrow checking (`passes::hbc`) and applied by code
+//! generation: the metadata header of each heap root type ([`RootHeaders`]) and the lowering of each ownership
+//! check ([`OwnershipPlan`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::instrumentation::OwnershipRepr;
+use super::ir::mir::InstrId;
 use super::types::ty::TyId;
 
 /// The metadata header of the heap roots of one type (book: `hbc/runtime-checks.md`, "Header elision"): the
-/// fields of the full header — link count, view state, ownership parent, availability mask, in this order — up
+/// fields of the full header — link count, view state, ownership parent, in this order — up
 /// to the last one a remaining runtime operation may use on a root of the type. The fields have the same offsets
 /// in every layout, so an operation that reaches a root through a link needs not know the root's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -16,9 +20,7 @@ pub enum HeaderLayout {
     Count,
     /// ... and the view state
     Views,
-    /// ... and the ownership parent (or root label)
-    Parent,
-    /// all fields, including the availability mask
+    /// all fields: also the ownership parent (or root label)
     Full,
 }
 
@@ -30,7 +32,7 @@ impl HeaderLayout {
 
     /// Whether the header holds the ownership parent.
     pub fn has_parent(self) -> bool {
-        self >= HeaderLayout::Parent
+        self >= HeaderLayout::Full
     }
 
     /// A short name for dumps and tests.
@@ -39,7 +41,6 @@ impl HeaderLayout {
             HeaderLayout::None => "none",
             HeaderLayout::Count => "count",
             HeaderLayout::Views => "views",
-            HeaderLayout::Parent => "parent",
             HeaderLayout::Full => "full",
         }
     }
@@ -94,5 +95,71 @@ fn set(layouts: &mut BTreeMap<TyId, HeaderLayout>, ty: TyId, layout: HeaderLayou
         layouts.remove(&ty);
     } else {
         layouts.insert(ty, layout);
+    }
+}
+
+/// What the descent of one ownership check (`O`) looks at (book: `hbc/ownership-forest.md`, "Representations"):
+/// the check descends the heap roots owned by the moved value and fails if the destination lies inside one of
+/// them. Root types are named as in the analyses: `T` for the heap objects owners `*T` point to, `[E]` for the
+/// element storage of growable arrays.
+///
+/// The descent is pruned by type: it only enters roots that can own a root the destination may lie in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct DescentScope {
+    /// the root types are not known (generic code): every owned root is compared and entered
+    pub any: bool,
+    /// the possible root types of the root containing the destination: roots of these types are compared with
+    /// the destination
+    pub destinations: BTreeSet<TyId>,
+    /// the root types that can own, directly or indirectly, a root of a destination type, and the destination
+    /// types themselves: roots of these types are visited
+    pub ancestors: BTreeSet<TyId>,
+}
+
+impl DescentScope {
+    /// Whether the destination may lie inside a root of type `root`.
+    pub fn compares(&self, root: TyId) -> bool {
+        self.any || self.destinations.contains(&root)
+    }
+
+    /// Whether the destination may lie inside a root of type `root` or inside a root owned by one.
+    pub fn visits(&self, root: TyId) -> bool {
+        self.any || self.ancestors.contains(&root)
+    }
+}
+
+/// How each ownership check (`O`) of the program is lowered (decided by `passes::hbc::ownership::descent`).
+///
+/// With the representations that keep nothing but ownership parents or root labels every check reads them. With
+/// [`OwnershipRepr::Descent`] and [`OwnershipRepr::Interleaved`] the checks listed here descend the moved value
+/// (in the scope given; the interleaved walk also reads the parents); a check that is not listed walks the
+/// ownership parents, as with [`OwnershipRepr::Parent`].
+#[derive(Debug, Clone, Default)]
+pub struct OwnershipPlan {
+    repr: OwnershipRepr,
+    descents: HashMap<InstrId, DescentScope>,
+}
+
+impl OwnershipPlan {
+    /// The plan of a program compiled with `repr` whose checks `descents` descend.
+    pub fn new(repr: OwnershipRepr, descents: HashMap<InstrId, DescentScope>) -> OwnershipPlan {
+        debug_assert!(repr.descends() || descents.is_empty());
+        OwnershipPlan { repr, descents }
+    }
+
+    /// The representation the program is compiled with.
+    pub fn repr(&self) -> OwnershipRepr {
+        self.repr
+    }
+
+    /// The scope of the descent of the ownership check `check`, or `None` if the check does not descend.
+    pub fn descent(&self, check: InstrId) -> Option<&DescentScope> {
+        self.descents.get(&check)
+    }
+
+    /// Whether the ownership check `check` reads the ownership parents (or root labels) of heap roots, so that
+    /// the bookkeeping (`o`) of the roots it may read has to stay.
+    pub fn reads_forest_words(&self, check: InstrId) -> bool {
+        self.repr != OwnershipRepr::Descent || !self.descents.contains_key(&check)
     }
 }

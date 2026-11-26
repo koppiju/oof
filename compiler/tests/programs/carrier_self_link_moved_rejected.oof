@@ -1,0 +1,11 @@
+//@ compile-fail: `a` may still link into it and is used afterwards
+// optimized twin of carrier_self_link_moved.oof: the link is used after the move, so the program is
+// rejected at compile time (D124), as Rust rejects it
+@affine struct Inner(i32 v, ?&Outer back)
+@affine struct Outer(i32 v, Inner inner)
+u8 main() {
+    mut Outer a = Outer(0, Inner(1, none))
+    a.inner.back = some(&a)
+    Outer b = a
+    0
+}

@@ -1,0 +1,42 @@
+//@ run
+//@ report: moving an owner into `s.left`
+// The `subtree_move` benchmark at a small size, the worst case of the descent: a complete binary tree is installed
+// below a root node through a link and taken out again, over and over. The ownership check in `put` stays; the
+// parent walk looks at the slot's object only, the descent visits the whole moved tree, and the interleaved walk
+// stops after the parent walk has finished.
+use std.io
+
+i64 DEPTH = 8             // the moved tree has 2^DEPTH - 1 nodes
+i64 MOVES = 2000
+
+@affine struct Tree(i64 v, ?*Tree left, ?*Tree right)
+
+*Tree build(i64 depth, i64 v) {
+    if depth <= 1 { return new Tree(v, none, none) }
+    new Tree(v, some(build(depth - 1, 2 * v)), some(build(depth - 1, 2 * v + 1)))
+}
+
+u0 put(&mut Tree s, *Tree t) {
+    s.left = some(t)                    // O: `t` comes from the caller, `s` is a link
+}
+
+?*Tree take(&mut Tree s) {
+    mut ?*Tree t = s.left
+    t
+}
+
+u8 main() {
+    mut a := new Tree(-1, none, none)
+    mut b := new Tree(-2, none, none)
+    mut ?*Tree t = some(build(DEPTH, 1))
+    mut i64 check = 0
+    for i in 0..MOVES {
+        if some(x) = t {
+            if i % 2 == 0 { put(&mut *a, x) } else { put(&mut *b, x) }
+        }
+        if i % 2 == 0 { t = take(&mut *a) } else { t = take(&mut *b) }
+        check = (check + i) % 1000003
+    }
+    io::println(f"subtree_move {check}")
+    0
+}

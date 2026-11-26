@@ -41,12 +41,5 @@ drop leaf 60
 drop pair 8 (b = 81)
 drop leaf 80
 drop leaf 81
--- through a link
-stole 90
-drop leaf 90
-drop holder 9
--- destructor reading a field that stays
-drop guarded 7 (a = 70)
-drop leaf 70
 end of main
 drop leaf 20

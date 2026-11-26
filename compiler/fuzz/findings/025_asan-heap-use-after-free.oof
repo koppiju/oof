@@ -17,6 +17,6 @@ u8 main() {
     discard x21.f3
     lock *x22 as v29 {
     }
-    io::println("t31 %", ((1) % 1000 * (x22.f3.f3.len as i32) % 1000) % 1000)
+    io::println(f"t31 {((1) % 1000 * (x22.f3.f3.len as i32) % 1000) % 1000}")
     0
 }

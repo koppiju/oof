@@ -1,7 +1,7 @@
 //! Header layouts: the metadata fields the header of the heap roots of each type holds.
 
 use super::*;
-use crate::datastructures::layout::HeaderLayout::{self, Count, Full, Parent, Views};
+use crate::datastructures::layout::HeaderLayout::{self, Count, Full, Views};
 
 /// The heap root types with less than the full header and their layouts: `T` for objects, `[E]` for element
 /// storage.
@@ -23,8 +23,8 @@ fn has(o: &Out, name: &str) -> bool {
 }
 
 /// A tree that is built and destroyed without any link into it.
-const TREE: &str = "@affine struct Tree(?*Tree l, ?*Tree r)\n\
-    *Tree build(u32 d) { if d == 0 { return new Tree(none, none) }\n\
+const TREE: &str = "@affine struct Tree(?*mut Tree l, ?*mut Tree r)\n\
+    *mut Tree build(u32 d) { if d == 0 { return new Tree(none, none) }\n\
     new Tree(some(build(d - 1)), some(build(d - 1))) }\n";
 
 #[test]
@@ -63,16 +63,6 @@ fn views_through_links_keep_the_view_state() {
 }
 
 #[test]
-fn fields_moved_out_through_links_keep_the_full_header() {
-    let o = run("copy struct Leaf(i32 x)\n@affine struct Box(*Leaf leaf)\n\
-         *Leaf steal(&mut Box b) { b.leaf }\nu0 give(&mut Box b, *Leaf l) { b.leaf = l }\n\
-         u8 main() { mut b := new Box(new Leaf(1))\n l := steal(&mut *b)\n give(&mut *b, l)\n 0 }");
-    assert!(!o.all_proven("steal", RtKind::AvailabilityUpdate));
-    assert_eq!(layout(&o, "Box"), Full, "{:?}", layouts(&o));
-    assert!(has(&o, "Leaf"), "{:?}", layouts(&o));
-}
-
-#[test]
 fn uncounted_roots_of_a_checked_group_lose_their_header() {
     // the group destroyed in `f` also owns a `Leaf`, but no link ever points into a `Leaf`
     let o = run("copy struct Leaf(i32 x)\n@affine struct N(i32 v, ?*N next, ?*Leaf leaf)\n\
@@ -87,13 +77,13 @@ fn ownership_operations_keep_the_headers_of_the_whole_tree() {
     // the `O` check in `link` walks the ancestors of `from`: `Node`, and `List`, which can own a `Node`; the
     // unrelated `Leaf` is in no ownership tree with them
     let o = run(&format!(
-        "{NODE}@affine struct List(?*Node head)\ncopy struct Leaf(i32 x)\n\
-         u0 link(&mut Node from, *Node to) {{ from.next = some(to) }}\n\
+        "{NODE}@affine struct List(?*mut Node head)\ncopy struct Leaf(i32 x)\n\
+         u0 link(&mut Node from, *mut Node to) {{ from.next = some(to) }}\n\
          u8 main() {{ mut l := new List(some(new Node(1, none)))\n link(&mut *l.head?!, new Node(2, none))\n\
          leaf := new Leaf(1)\n 0 }}"
     ));
     assert!(!o.all_proven("link", RtKind::OwnershipCheck));
-    assert_eq!((layout(&o, "Node"), layout(&o, "List")), (Parent, Parent), "{:?}", layouts(&o));
+    assert_eq!((layout(&o, "Node"), layout(&o, "List")), (Full, Full), "{:?}", layouts(&o));
     assert!(has(&o, "Leaf"), "{:?}", layouts(&o));
 }
 
@@ -113,7 +103,7 @@ fn instances_of_generic_types_are_decided_separately() {
     let o = run_monomorphized(&format!(
         "@affine struct Box[T](T v)\n{NODE}u0 f(&mut Node x, &Node y) {{ x.next = none\n i32 k = y.v }}\n\
          u8 main() {{ a := new Box[i32](1)\n mut n := new Node(1, some(new Node(2, none)))\n\
-         b := new Box[*Node](new Node(3, none))\n f(&mut *n, &*n.next?!)\n 0 }}"
+         b := new Box[*mut Node](new Node(3, none))\n f(&mut *n, &*n.next?!)\n 0 }}"
     ));
     assert!(has(&o, "Box[i32]"), "{:?}", layouts(&o));
     assert_eq!(layout(&o, "Node"), Count, "{:?}", layouts(&o));
@@ -131,5 +121,6 @@ fn shared_mutable_objects_keep_the_full_header() {
         "{TREE}copy struct Counter(i64 n)\n\
          u8 main() {{ t := build(1)\n *smu Counter c = new Counter(0)\n lock *c as mut v {{ v.n += 1 }}\n 0 }}"
     ));
-    assert_eq!(layouts(&o), [("Tree".to_string(), HeaderLayout::None)]);
+    assert_eq!(layout(&o, "Tree"), HeaderLayout::None, "{:?}", layouts(&o));
+    assert_eq!(layout(&o, "Counter"), Full, "{:?}", layouts(&o));
 }

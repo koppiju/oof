@@ -18,8 +18,34 @@ pub struct Var {
     pub moved: Vec<Path>,
     /// loop nesting depth at the declaration: tracked moves are only generated at the same depth
     pub loop_depth: usize,
-    /// `false` for bindings that denote another place (lock bindings): nothing may be moved out of them
+    /// nothing may be moved out of bindings, of global and shared-mutable variables, and of any variable inside
+    /// a context block
     pub movable: bool,
+    /// the binding of an immutable `lock` (a link `&T`): everything reached through it is frozen
+    pub frozen: bool,
+    pub kind: VarKind,
+    /// not usable at the moment (inside a context block, or while a context uses the variable)
+    pub hidden: bool,
+    /// a variable of the code around the context block being generated
+    captured: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VarKind {
+    Local,
+    /// the name denotes a place locked by an enclosing `lock` block
+    Binding,
+    /// a global or shared-mutable variable: every context may use it
+    Shared,
+}
+
+/// What a context block changes about a variable of the enclosing code, saved by [`Scope::enter_context`].
+#[derive(Debug, Clone, Copy)]
+pub struct Visibility {
+    mutable: bool,
+    movable: bool,
+    hidden: bool,
+    captured: bool,
 }
 
 /// A place expression reachable from a variable.
@@ -40,6 +66,11 @@ pub struct Place {
     pub is_target: bool,
     /// the place is (inside) an element of a growable array or slice: nothing can be moved out of it
     pub is_elem: bool,
+    /// the place is reached through an immutable link: everything it reaches is read-only (deep freeze), its
+    /// mutable links and slices only read (the owners in generated programs are always `*mut T`)
+    pub frozen: bool,
+    /// the place lies in heap storage reached from the variable through owners and growable arrays only
+    pub in_heap: bool,
 }
 
 /// Saved move states of the variables in scope (for merging control-flow paths).
@@ -71,12 +102,79 @@ impl Scope {
     }
 
     pub fn declare(&mut self, name: String, ty: Ty, mutable: bool) {
-        self.vars.push(Var { name, ty, mutable, moved: Vec::new(), loop_depth: self.loop_depth, movable: true });
+        self.vars.push(Var {
+            name,
+            ty,
+            mutable,
+            moved: Vec::new(),
+            loop_depth: self.loop_depth,
+            movable: true,
+            kind: VarKind::Local,
+            hidden: false,
+            captured: false,
+            frozen: false,
+        });
     }
 
+    /// Declares the binding of a `lock` block.
     pub fn declare_binding(&mut self, name: String, ty: Ty, mutable: bool) {
+        self.declare_fixed(name, ty, mutable, VarKind::Binding);
+    }
+
+    /// Declares a global or shared-mutable variable.
+    pub fn declare_shared(&mut self, name: String, ty: Ty, mutable: bool) {
+        self.declare_fixed(name, ty, mutable, VarKind::Shared);
+    }
+
+    fn declare_fixed(&mut self, name: String, ty: Ty, mutable: bool, kind: VarKind) {
         self.declare(name, ty, mutable);
-        self.vars.last_mut().unwrap().movable = false;
+        let var = self.vars.last_mut().expect("just declared");
+        (var.movable, var.kind) = (false, kind);
+        var.frozen = kind == VarKind::Binding && !mutable;
+    }
+
+    /// Restricts the variables in scope to what a context block may do with them (book: concurrency.md, "What a
+    /// context may use"): link variables and lock bindings cannot be used at all, and neither can partially moved
+    /// variables or those the enclosing code captured itself (inside a context they are links); copy values are
+    /// captured by value and cannot be written; nothing is moved out of a variable piecewise. Returns the previous
+    /// state for [`Scope::restore_visibility`].
+    pub fn enter_context(&mut self) -> Vec<Visibility> {
+        let saved = self.visibility();
+        for v in self.vars.iter_mut().filter(|v| v.kind != VarKind::Shared) {
+            let holds_link = match &v.ty {
+                Ty::Link(..) | Ty::Slice(..) => true,
+                Ty::Opt(inner) => matches!(**inner, Ty::Link(..)),
+                _ => false,
+            };
+            v.hidden |= holds_link || v.kind == VarKind::Binding || v.captured || !v.moved.is_empty();
+            v.mutable &= !v.ty.is_copy();
+            v.movable = false;
+            v.captured = true;
+        }
+        saved
+    }
+
+    /// Hides the variables with the given names (the ones a running context uses). Returns the previous state for
+    /// [`Scope::restore_visibility`].
+    pub fn hide(&mut self, names: &[String]) -> Vec<Visibility> {
+        let saved = self.visibility();
+        for v in &mut self.vars {
+            v.hidden |= names.contains(&v.name);
+        }
+        saved
+    }
+
+    fn visibility(&self) -> Vec<Visibility> {
+        let state =
+            |v: &Var| Visibility { mutable: v.mutable, movable: v.movable, hidden: v.hidden, captured: v.captured };
+        self.vars.iter().map(state).collect()
+    }
+
+    /// Undoes [`Scope::enter_context`] / [`Scope::hide`] for the variables that existed then.
+    pub fn restore_visibility(&mut self, saved: &[Visibility]) {
+        for (v, s) in self.vars.iter_mut().zip(saved) {
+            (v.mutable, v.movable, v.hidden, v.captured) = (s.mutable, s.movable, s.hidden, s.captured);
+        }
     }
 
     pub fn push_guard(&mut self, buffer_access: String, index: usize) {
@@ -85,6 +183,11 @@ impl Scope {
 
     pub fn pop_guard(&mut self) {
         self.guards.pop();
+    }
+
+    /// The variable `name` is in scope and usable.
+    pub fn visible(&self, name: &str) -> bool {
+        self.vars.iter().any(|v| v.name == name && !v.hidden)
     }
 
     pub fn snapshot(&self) -> MoveSnapshot {
@@ -151,13 +254,9 @@ impl Scope {
         if matches!(p.ty, Ty::Opt(_)) {
             return p.mutable;
         }
-        if p.tracked {
-            let locked = self.locked.iter().any(|(v, path)| *v == p.var && overlaps(path, &p.path));
-            var.loop_depth == self.loop_depth && !locked
-        } else {
-            // a non-optional owner field reached through a mutable link (availability tracked at run time)
-            p.mutable && !p.is_target && matches!(p.ty, Ty::Owner(_))
-        }
+        // a non-optional value reached through a link is never moved out (the field would be left without a value)
+        let locked = self.locked.iter().any(|(v, path)| *v == p.var && overlaps(path, &p.path));
+        p.tracked && var.loop_depth == self.loop_depth && !locked
     }
 
     /// Records that the value of the place was moved out.
@@ -170,7 +269,7 @@ impl Scope {
     /// Every place reachable from the variables in scope (up to a small depth).
     pub fn places(&self, structs: &[StructDef]) -> Vec<Place> {
         let mut out = Vec::new();
-        for (i, v) in self.vars.iter().enumerate() {
+        for (i, v) in self.vars.iter().enumerate().filter(|(_, v)| !v.hidden) {
             let root = Place {
                 text: v.name.clone(),
                 access: v.name.clone(),
@@ -181,6 +280,8 @@ impl Scope {
                 tracked: true,
                 is_target: false,
                 is_elem: false,
+                frozen: v.frozen,
+                in_heap: false,
             };
             self.expand(root, structs, 0, &mut out);
         }
@@ -196,7 +297,14 @@ impl Scope {
     }
 
     fn children(&self, p: &Place, structs: &[StructDef]) -> Vec<Place> {
+        let frozen = p.frozen;
+        let in_heap = match &p.ty {
+            Ty::Owner(_) | Ty::Buf(_) => p.tracked || p.in_heap,
+            Ty::Link(..) | Ty::Slice(..) => false,
+            _ => p.in_heap,
+        };
         let child = |text: String, access: String, ty: Ty, mutable: bool, field: Option<usize>, through_link: bool| {
+            let ty = if frozen { ty.frozen() } else { ty };
             let mut path = p.path.clone();
             if let Some(f) = field
                 && p.tracked
@@ -214,6 +322,9 @@ impl Scope {
                 tracked: p.tracked && !through_link,
                 is_target: field.is_none(),
                 is_elem: p.is_elem,
+                // the target of an immutable link is frozen
+                frozen: frozen || through_link && !mutable && field.is_none(),
+                in_heap,
             }
         };
         match &p.ty {
@@ -226,11 +337,12 @@ impl Scope {
                     child(text.clone(), text, t.clone(), p.mutable, Some(i), false)
                 })
                 .collect(),
+            // the target of a `*mut T` is mutable unless the owner is frozen
             Ty::Owner(t) => {
-                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), p.mutable, None, false)]
+                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), !frozen, None, false)]
             }
             Ty::Link(m, t) => {
-                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), *m, None, true)]
+                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), *m && !frozen, None, true)]
             }
             Ty::Buf(t) | Ty::Slice(_, t) => self
                 .guards
@@ -239,12 +351,15 @@ impl Scope {
                 .map(|(_, k)| {
                     let text = format!("{}[{k}]", p.access);
                     let mutable = match &p.ty {
-                        Ty::Slice(m, _) => *m,
+                        Ty::Slice(m, _) => *m && !frozen,
                         _ => p.mutable,
                     };
                     let mut c = child(text.clone(), text, (**t).clone(), mutable, None, true);
                     c.is_target = false;
                     c.is_elem = true;
+                    // the elements of a growable array are frozen only with the array, those of a slice also by an
+                    // immutable slice
+                    c.frozen = frozen || matches!(p.ty, Ty::Slice(false, _));
                     c
                 })
                 .collect(),

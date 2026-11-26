@@ -58,6 +58,20 @@ pub(crate) fn stored_link_fields(rel: &TypeRel, roots: &TySet) -> Vec<(DefId, St
     out
 }
 
+/// The struct fields storing links in the heap objects that a value of type `ty` owns, with their names.
+pub(crate) fn owned_link_fields(rel: &TypeRel, ty: TyId) -> Vec<(DefId, String)> {
+    let mut out = Vec::new();
+    for t in rel.stored_in_heap(ty) {
+        let TyKind::Struct { def, .. } = rel.kind(t) else { continue };
+        let Some(s) = rel.tcx.typed.structs.get(def) else { continue };
+        let links = s.fields.iter().filter(|f| link_target(rel, f.ty).is_some());
+        out.extend(links.map(|f| (f.def, format!("'{}.{}'", rel.tcx.program.def(*def).name, f.name))));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Reasons why a heap root of one of the types `roots` may be linked (`counted`: the counted heap root types).
 pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet, counted: &TySet) -> Vec<Reason> {
     let mut hit = TySet { all: false, set: BTreeSet::new() };

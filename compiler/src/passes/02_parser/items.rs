@@ -1,10 +1,11 @@
 //! Items (`items/*.md`): modules, attributes, `use`, `extend`, structs, enums, error sets, functions, statics,
 //! traits, impls and extern blocks.
 
-use super::{Fatal, PResult, Parser, DUMMY_ID};
+use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
 use crate::datastructures::span::Span;
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
+use crate::utils::diag::{Edit, Fix};
 
 /// Where an item appears; impl, trait and extern blocks contain only functions.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,7 +79,11 @@ impl Parser {
             let inner = self.nth_is(1, Punct::Bang);
             let attr = self.attribute()?;
             if inner {
-                self.error("inner attributes `@!` are only allowed at the start of a module", attr.span);
+                self.error_hint(
+                    "inner attributes `@!` are only allowed at the start of a module",
+                    attr.span,
+                    "move the attribute to the top of the file, or write `@` to attribute the next item",
+                );
             } else {
                 attrs.push(attr);
             }
@@ -89,7 +94,7 @@ impl Parser {
     /// Attributes where none are allowed (struct fields, enum variants): parsed and reported.
     fn no_attrs(&mut self, what: &str) -> PResult<()> {
         for attr in self.outer_attrs()? {
-            self.error(format!("attributes are not allowed on {}", what), attr.span);
+            self.error_hint(format!("attributes are not allowed on {}", what), attr.span, "remove the attribute");
         }
         Ok(())
     }
@@ -114,14 +119,16 @@ impl Parser {
             TokenKind::Keyword(Keyword::Extend) => ItemKind::Extend(self.extend_item()?),
             _ if self.at_copy_modifier() => {
                 let copy = Some(self.bump());
-                self.type_item(copy)?
+                self.type_item(lo, copy)?
             }
-            TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => self.type_item(None)?,
+            TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => self.type_item(lo, None)?,
             TokenKind::Keyword(Keyword::Errset) => ItemKind::Errset(self.errset_item()?),
             TokenKind::Keyword(Keyword::Static) => {
                 let span = self.span();
                 self.bump();
-                self.error("global variables are declared without `static`: write `u32 MAX = 10`", span);
+                let removal = Edit { span: Span::new(span.lo, self.span().lo), text: String::new() };
+                let fix = Fix { title: "remove `static`".into(), edits: vec![removal] };
+                self.error_fixes("global variables are declared without `static`: write `u32 MAX = 10`", span, vec![fix]);
                 ItemKind::Static(self.global_item()?)
             }
             _ if self.at_kw(Keyword::Mut) || self.at_smu_qualifier() => ItemKind::Static(self.global_item()?),
@@ -129,7 +136,11 @@ impl Parser {
             TokenKind::Keyword(kw @ (Keyword::Impl | Keyword::Extern)) => {
                 let kw = *kw;
                 if is_pub {
-                    self.error("`pub` is not permitted on `impl` and `extern` blocks", pub_span);
+                    self.error_hint(
+                        "`pub` is not permitted on `impl` and `extern` blocks",
+                        pub_span,
+                        "remove `pub` here and mark the members `pub` instead",
+                    );
                 }
                 if kw == Keyword::Impl { ItemKind::Impl(self.impl_item()?) } else { ItemKind::Extern(self.extern_item()?) }
             }
@@ -260,20 +271,25 @@ impl Parser {
             && matches!(self.peek_at(1), TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum))
     }
 
-    /// A struct or enum declaration after its `copy` modifier (if any). The removed `class` is reported and parsed
-    /// as `struct`, so that checking continues.
-    fn type_item(&mut self, copy: Option<Span>) -> PResult<ItemKind> {
+    /// A struct or enum declaration (of the item starting at `item_lo`) after its `copy` modifier (if any). The
+    /// removed `class` is reported and parsed as `struct`, so that checking continues.
+    fn type_item(&mut self, item_lo: usize, copy: Option<Span>) -> PResult<ItemKind> {
         if self.at_kw(Keyword::Enum) {
             return Ok(ItemKind::Enum(self.enum_item(copy)?));
         }
         if self.at_kw(Keyword::Class) {
             let span = self.span();
-            self.error_hint(
-                "`class` is gone: write `struct` (a move type that must be destroyed explicitly) and add `@affine` \
-                 to destroy its values implicitly",
-                span,
-                "replace `class` by `struct`, or by `@affine struct` if values may go out of scope",
-            );
+            let to_struct = Edit { span, text: "struct".into() };
+            let mut fixes = vec![Fix { title: "replace `class` by `struct`".into(), edits: vec![to_struct.clone()] }];
+            // a copy type cannot be affine
+            if copy.is_none() {
+                let affine = Edit { span: Span::new(item_lo, item_lo), text: "@affine ".into() };
+                let title = "replace `class` by `struct` and add `@affine` if values may go out of scope".into();
+                fixes.push(Fix { title, edits: vec![affine, to_struct] });
+            }
+            let msg = "`class` is gone: write `struct` (a move type that must be destroyed explicitly) and add \
+                       `@affine` to destroy its values implicitly";
+            self.error_fixes(msg, span, fixes);
         }
         Ok(ItemKind::Struct(self.struct_item(copy)?))
     }
@@ -292,7 +308,11 @@ impl Parser {
     fn field_defs(&mut self) -> PResult<Vec<FieldDef>> {
         if self.at(Punct::LBrace) {
             let span = self.span();
-            self.error("the fields of a struct are written in parentheses: `struct Point(u32 x, u32 y)`", span);
+            self.error_hint(
+                "the fields of a struct are written in parentheses: `struct Point(u32 x, u32 y)`",
+                span,
+                "replace `{ .. }` by `( .. )` and separate the fields with `,`",
+            );
             return Err(Fatal);
         }
         self.delimited(false, |p| p.field_defs_inner())
@@ -316,7 +336,8 @@ impl Parser {
         Ok(fields)
     }
 
-    /// `[copy] enum E [generics] { variant {, variant} [,] }`; the modifier has been parsed already
+    /// `[copy] enum E [generics] ( variant {, variant} [,] )` (D96: listed like the fields of a struct); the
+    /// modifier has been parsed already. The old form with braces is reported and parsed, so that checking continues.
     fn enum_item(&mut self, copy: Option<Span>) -> PResult<EnumItem> {
         self.delimited(false, |p| p.enum_item_inner(copy))
     }
@@ -325,30 +346,61 @@ impl Parser {
         self.expect_kw(Keyword::Enum)?;
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
-        self.expect(Punct::LBrace)?;
+        let braces = self.at(Punct::LBrace);
+        let open = self.span();
+        let close = if braces { Punct::RBrace } else { Punct::RParen };
+        self.expect(if braces { Punct::LBrace } else { Punct::LParen })?;
         let mut variants = Vec::new();
-        while !self.at(Punct::RBrace) {
-            self.no_attrs("enum variants")?;
-            let lo = self.span().lo;
-            let name = self.expect_ident()?;
-            let kind = if self.eat(Punct::Eq) {
-                VariantKind::Unit { discriminant: Some(Box::new(self.expr()?)) }
-            } else if self.at(Punct::LParen) {
-                self.variant_payload()?
-            } else if self.at(Punct::LBrace) {
-                let span = self.span();
-                self.error("the fields of a record variant are written in parentheses: `Rect(f32 w, f32 h)`", span);
-                return Err(Fatal);
-            } else {
-                VariantKind::Unit { discriminant: None }
-            };
-            variants.push(Variant { id: DUMMY_ID, name, kind, span: self.span_from(lo) });
+        while !self.at(close) {
+            variants.push(self.variant()?);
             if !self.eat(Punct::Comma) {
                 break;
             }
         }
-        self.expect(Punct::RBrace)?;
+        let close_span = self.span();
+        self.expect(close)?;
+        if braces {
+            self.braced_list_error("enum variants", "enum Foo(A, B)", open, close_span);
+        }
         Ok(EnumItem { copy, name, generics, variants })
+    }
+
+    /// One variant of an enum: `Name [= discriminant]`, `Name(T, ..)` or `Name(T name, ..)`.
+    fn variant(&mut self) -> PResult<Variant> {
+        self.no_attrs("enum variants")?;
+        let lo = self.span().lo;
+        let name = self.expect_ident()?;
+        let kind = if self.eat(Punct::Eq) {
+            VariantKind::Unit { discriminant: Some(Box::new(self.expr()?)) }
+        } else if self.at(Punct::LParen) {
+            self.variant_payload()?
+        } else if self.at(Punct::LBrace) {
+            let span = self.span();
+            self.error_hint(
+                "the fields of a record variant are written in parentheses: `Rect(f32 w, f32 h)`",
+                span,
+                "replace `{ .. }` by `( .. )` and separate the fields with `,`",
+            );
+            return Err(Fatal);
+        } else {
+            VariantKind::Unit { discriminant: None }
+        };
+        Ok(Variant { id: DUMMY_ID, name, kind, span: self.span_from(lo) })
+    }
+
+    /// Reports the list of `what` (enum variants, error ids) written in braces, the form before D96 and D118, at
+    /// both braces; `example` shows the declaration with parentheses.
+    fn braced_list_error(&mut self, what: &str, example: &str, open: Span, close: Span) {
+        let edits = vec![Edit { span: open, text: "(".into() }, Edit { span: close, text: ")".into() }];
+        self.push_error(ParseError {
+            notes: vec![format!(
+                "the {what} are written like the fields of a struct (`struct Point(u32 x, u32 y)`); braces enclose \
+                 blocks and bodies only"
+            )],
+            labels: vec![(close, "... and this `}` by `)`".into())],
+            fixes: vec![Fix { title: "replace `{` by `(` and `}` by `)`".into(), edits }],
+            ..ParseError::new(format!("{what} are listed in parentheses: `{example}`"), open)
+        });
     }
 
     /// `( T {, T} [,] )` (a tuple variant) or `( T name {, T name} [,] )` (a record variant, D68): either every
@@ -383,13 +435,17 @@ impl Parser {
             (true, false) => Ok(VariantKind::Record(fields)),
             (false, false) => {
                 let span = self.span_from(lo);
-                self.error("either all payload fields of a variant have names or none has", span);
+                self.error_hint(
+                    "either all payload fields of a variant have names or none has",
+                    span,
+                    "name every field (`Rect(f32 w, f32 h)`) or none (`Rect(f32, f32)`)",
+                );
                 Err(Fatal)
             }
         }
     }
 
-    /// `errset E { A, B }` or `errset S = E1 | E2;`
+    /// `errset E(A, B)` or `errset S = E1 | E2;`
     fn errset_item(&mut self) -> PResult<ErrsetItem> {
         self.expect_kw(Keyword::Errset)?;
         let name = self.expect_ident()?;
@@ -398,20 +454,31 @@ impl Parser {
             let paths = self.errset_paths()?;
             if paths.len() < 2 {
                 let span = self.span_from(lo);
-                self.error("an error set union needs at least two operands: `errset S = A | B`", span);
+                self.error_hint(
+                    "an error set union needs at least two operands: `errset S = A | B`",
+                    span,
+                    "add another operand, or use the set itself instead of the union",
+                );
             }
             self.end_stmt()?;
             ErrsetBody::Union(paths)
         } else {
-            self.expect(Punct::LBrace)?;
+            let braces = self.at(Punct::LBrace);
+            let open = self.span();
+            let close = if braces { Punct::RBrace } else { Punct::RParen };
+            self.expect(if braces { Punct::LBrace } else { Punct::LParen })?;
             let mut ids = Vec::new();
-            while !self.at(Punct::RBrace) {
+            while !self.at(close) {
                 ids.push(self.expect_ident()?);
                 if !self.eat(Punct::Comma) {
                     break;
                 }
             }
-            self.expect(Punct::RBrace)?;
+            let close_span = self.span();
+            self.expect(close)?;
+            if braces {
+                self.braced_list_error("error ids", "errset IoErr(NOT_FOUND, DENIED)", open, close_span);
+            }
             ErrsetBody::Enumeration(ids)
         };
         Ok(ErrsetItem { name, body })
@@ -469,34 +536,88 @@ impl Parser {
     /// an array type (`impl [u8; 4] { }`).
     fn impl_item(&mut self) -> PResult<ImplItem> {
         self.expect_kw(Keyword::Impl)?;
-        let generics = if self.at(Punct::LBracket)
+        let legacy = if self.at(Punct::LBracket)
             && matches!(self.peek_at(1), TokenKind::Ident(_))
             && (self.nth_is(2, Punct::Comma) || self.nth_is(2, Punct::RBracket) || self.nth_is(2, Punct::Colon))
         {
-            self.generic_params()?
+            let lo = self.span().lo;
+            let params = self.generic_params()?;
+            Some((self.span_from(lo), params))
         } else {
-            vec![]
+            None
         };
-        let first = self.ty()?;
-        let (trait_, self_ty) = if self.eat_kw(Keyword::For) {
-            let self_ty = self.ty()?;
-            match first.kind {
-                TypeKind::Path { path, args } => {
-                    if !args.is_empty() {
-                        self.error("type arguments of traits are not supported in `impl`", first.span);
-                    }
-                    (Some(path), self_ty)
-                }
-                _ => {
-                    self.error("expected a trait name before `for`", first.span);
-                    return Err(Fatal);
-                }
+        let outer = self.header_bounds.replace(Vec::new());
+        let header = self.impl_header();
+        let header_bounds = std::mem::replace(&mut self.header_bounds, outer).unwrap_or_default();
+        let (trait_, self_ty) = header?;
+        let generics = match legacy {
+            Some((span, params)) => {
+                self.report_impl_param_list(span, &params, &self_ty);
+                params
             }
-        } else {
-            (None, first)
+            None => vec![],
         };
         let items = self.members()?;
-        Ok(ImplItem { provided: false, generics, trait_, self_ty, items })
+        Ok(ImplItem { provided: false, generics, header_bounds, trait_, self_ty, items })
+    }
+
+    /// `[Trait for] Type` of an impl header.
+    fn impl_header(&mut self) -> PResult<(Option<Path>, Type)> {
+        let first = self.ty()?;
+        if !self.eat_kw(Keyword::For) {
+            return Ok((None, first));
+        }
+        let self_ty = self.ty()?;
+        match first.kind {
+            TypeKind::Path { path, args } => {
+                if !args.is_empty() {
+                    self.error_hint(
+                        "type arguments of traits are not supported in `impl`",
+                        first.span,
+                        "remove the type arguments; generic traits are planned for a later version",
+                    );
+                }
+                Ok((Some(path), self_ty))
+            }
+            _ => {
+                self.error_hint(
+                    "expected a trait name before `for`",
+                    first.span,
+                    "write `impl Trait for T { .. }`, or `impl T { .. }` for an inherent impl",
+                );
+                Err(Fatal)
+            }
+        }
+    }
+
+    /// Reports the removed parameter list `impl[T, U: B] ..` (at `span`, the brackets), with a fix that
+    /// removes it and writes the bounds at the first occurrence of each parameter in the self type (D122). Without
+    /// an occurrence of every parameter there is no mechanical fix.
+    fn report_impl_param_list(&mut self, span: Span, params: &[GenericParam], self_ty: &Type) {
+        let mut edits = vec![Edit { span, text: String::new() }];
+        let mut fixable = true;
+        for p in params {
+            match first_occurrence(self_ty, &p.name.name) {
+                Some(at) if !p.bounds.is_empty() => {
+                    let bounds: Vec<String> = p.bounds.iter().map(path_text).collect();
+                    edits.push(Edit { span: Span::new(at.hi, at.hi), text: format!(": {}", bounds.join(" + ")) });
+                }
+                Some(_) => {}
+                None => fixable = false,
+            }
+        }
+        let fixes = match fixable {
+            true => vec![Fix { title: "remove the list and write the bounds at the parameters".into(), edits }],
+            false => vec![],
+        };
+        self.push_error(ParseError {
+            notes: vec![
+                "the names in the impl's header that are not types are its type parameters: `impl Stack[T]`".into(),
+                "bounds are written where the parameter first occurs: `impl Stack[T: Copy]`".into(),
+            ],
+            fixes,
+            ..ParseError::new("`impl[..]` was removed: an impl introduces its type parameters in its header", span)
+        });
     }
 
     /// `extern "C" { members }`
@@ -580,4 +701,40 @@ impl Parser {
         self.end_stmt()?;
         Ok(item)
     }
+}
+
+/// The span of the first plain name `name` inside the type arguments of `ty` (where an impl header declares its type
+/// parameters, D122).
+fn first_occurrence(ty: &Type, name: &str) -> Option<Span> {
+    match &ty.kind {
+        TypeKind::Path { args, .. } => args.iter().find_map(|a| first_occurrence_in(a, name)),
+        _ => None,
+    }
+}
+
+/// [`first_occurrence`] for a type nested in type arguments: every plain name counts.
+fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
+    match &ty.kind {
+        TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 && path.segments[0].name == name => {
+            Some(ty.span)
+        }
+        TypeKind::Path { args, .. } => args.iter().find_map(|a| first_occurrence_in(a, name)),
+        TypeKind::Array { elem: t, .. }
+        | TypeKind::Optional(t)
+        | TypeKind::Owner { target: t, .. }
+        | TypeKind::Buffer(t)
+        | TypeKind::Link { target: t, .. }
+        | TypeKind::Slice { elem: t, .. }
+        | TypeKind::Smu(t)
+        | TypeKind::Raw { target: t, .. } => first_occurrence_in(t, name),
+        TypeKind::Fn { ret, params, .. } => {
+            std::iter::once(&**ret).chain(params).find_map(|t| first_occurrence_in(t, name))
+        }
+        TypeKind::SelfType => None,
+    }
+}
+
+/// The source form of a path (`a::B`).
+fn path_text(p: &Path) -> String {
+    p.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
 }

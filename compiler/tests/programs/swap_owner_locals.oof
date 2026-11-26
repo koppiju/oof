@@ -9,8 +9,8 @@ u8 main() {
     mut a := new Box(1)
     mut b := new Box(2)
     swap(&mut a, &mut b)
-    io::println("% %", a.v, b.v)
+    io::println(f"{a.v} {b.v}")
     a.v = 10
-    io::println("% %", a.v, b.v)
+    io::println(f"{a.v} {b.v}")
     0
 }

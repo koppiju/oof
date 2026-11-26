@@ -108,6 +108,9 @@ impl Builder<'_, '_> {
             }
             Intrinsic::Join | Intrinsic::Cancel => self.join_into(dest, kind, args[0]),
             Intrinsic::Cancelled => self.emit_call(dest, callee(None), vec![]),
+            Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked => {
+                self.predicate_into(dest, kind, args)
+            }
         }
     }
 

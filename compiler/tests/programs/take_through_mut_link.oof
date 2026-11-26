@@ -9,7 +9,7 @@ use std.io
 u8 main() {
     mut head := new Node(1, some(new Node(2, none)))
     second := take_next(head)
-    io::println("% %", head.next == none, second != none)
-    if some(s) = second { io::println("%", s.value) }
+    io::println(f"{head.next == none} {second != none}")
+    if some(s) = second { io::println(f"{s.value}") }
     0
 }

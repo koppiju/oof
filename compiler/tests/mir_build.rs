@@ -128,16 +128,16 @@ fn#4() -> u0 {
 #[test]
 fn conditional_move_uses_a_drop_flag() {
     snapshot(
-        &format!("{POINT}u0 cond(bool c) {{\n p := new Point(1, 2)\n if c {{ consume(p) }}\n}}\nu8 main() {{ 0 }}"),
+        &format!("{POINT}u0 cond(u1 c) {{\n p := new Point(1, 2)\n if c {{ consume(p) }}\n}}\nu8 main() {{ 0 }}"),
         "cond",
         r#"
-fn#4(_1: bool) -> u0 {
+fn#4(_1: u1) -> u0 {
     let _0: u0;
     let _2: u0;
     let _3: *struct#0; // p
     let _4: struct#0;
-    let _5: bool;
-    let _6: bool;
+    let _5: u1;
+    let _6: u1;
     bb0: {
         _6 = const false;
         StorageLive(_3);
@@ -225,6 +225,7 @@ fn#0(_1: [i32; 4]) -> i32 {
     );
 }
 
+/// The link in `r` ends right after its last use (D124), before the checked destruction of `x` at the scope exit.
 #[test]
 fn linked_local_is_checked_at_scope_exit() {
     snapshot(
@@ -243,13 +244,107 @@ fn#0() -> i32 {
         _3 = &_2;
         rt l0001 retain(_3);
         _0 = copy (*_3);
-        DestroyGroup([_3, _2], check L0001);
+        DestroyGroup([_3]);
+        DestroyGroup([_2], check L0001);
         StorageDead(_3);
         StorageDead(_2);
         return;
     }
 }
 "#,
+    );
+}
+
+/// D124: a link ends after its last use on every path — in the branch that uses it after that use, at the start of
+/// the branch that does not.
+#[test]
+fn link_ends_after_its_last_use_on_every_path() {
+    snapshot(
+        "i32 pick(u1 c) {\n x := 5\n &i32 r = &x\n if c { *r } else { 0 }\n}\nu8 main() { 0 }",
+        "pick",
+        r#"
+fn#0(_1: u1) -> i32 {
+    let _0: i32;
+    let _2: u0;
+    let _3: i32; // x
+    let _4: &i32; // r
+    let _5: u1;
+    bb0: {
+        StorageLive(_3);
+        _3 = const 5_i32;
+        StorageLive(_4);
+        _4 = &_3;
+        rt l0001 retain(_4);
+        StorageLive(_5);
+        _5 = copy _1;
+        if copy _5 -> [true: bb2, false: bb3];
+    }
+    bb1: {
+        StorageDead(_5);
+        DestroyGroup([_3], check L0001);
+        StorageDead(_4);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+    bb2: {
+        _0 = copy (*_4);
+        DestroyGroup([_4]);
+        goto bb1;
+    }
+    bb3: {
+        DestroyGroup([_4]);
+        _0 = const 0_i32;
+        goto bb1;
+    }
+}"#,
+    );
+}
+
+/// D124: a link used in a loop lives as long as the loop and ends where the loop is left.
+#[test]
+fn link_used_in_a_loop_ends_at_the_loop_exit() {
+    snapshot(
+        "i32 sum() {\n x := 5\n &i32 r = &x\n mut i32 s = 0\n while s < 3 { s += *r }\n s\n}\nu8 main() { 0 }",
+        "sum",
+        r#"
+fn#0() -> i32 {
+    let _0: i32;
+    let _1: u0;
+    let _2: i32; // x
+    let _3: &i32; // r
+    let mut _4: i32; // s
+    let _5: u1;
+    bb0: {
+        StorageLive(_2);
+        _2 = const 5_i32;
+        StorageLive(_3);
+        _3 = &_2;
+        rt l0001 retain(_3);
+        StorageLive(_4);
+        _4 = const 0_i32;
+        goto bb1;
+    }
+    bb1: {
+        StorageLive(_5);
+        _5 = Lt(copy _4, const 3_i32);
+        if copy _5 -> [true: bb3, false: bb2];
+    }
+    bb2: {
+        DestroyGroup([_3]);
+        StorageDead(_5);
+        _0 = copy _4;
+        DestroyGroup([_2], check L0001);
+        StorageDead(_4);
+        StorageDead(_3);
+        StorageDead(_2);
+        return;
+    }
+    bb3: {
+        _4 = Add(copy _4, copy (*_3));
+        goto bb1;
+    }
+}"#,
     );
 }
 
@@ -357,7 +452,7 @@ fn forbidden_moves_name_the_declaration_and_the_lock() {
 #[test]
 fn guard_errors_name_the_binding() {
     let (labels, _) = labels_and_hints(&format!(
-        "{NODE}bool eat(*Node n) {{ true }}\nu8 main() {{\n ?*Node o = none\n match o {{\n some(l) if eat(l) => 1,\n _ => 0 }}\n}}"
+        "{NODE}u1 eat(*Node n) {{ true }}\nu8 main() {{\n ?*Node o = none\n match o {{\n some(l) if eat(l) => 1,\n _ => 0 }}\n}}"
     ));
     assert!(labels[0].starts_with("7: `l` is bound here"), "{labels:?}");
 }
@@ -444,22 +539,60 @@ fn moving_through_an_immutable_link_is_an_error() {
     assert!(e.contains("cannot move the value of the move type `?*Node` out of `*s`: it is reached through the immutable link `&?*Node`"), "{e}");
     let e = single_error(&format!("{NODE}u0 f(&Holder r) {{ x := r.n }}\nu8 main() {{ 0 }}"));
     assert!(e.contains("out of `r.n`: it is reached through the immutable link `&Holder`"), "{e}");
-    // also through an owner reached through the link (owners pass on the mutability of their place)
+    // also through an owner reached through the link (everything reached through an immutable link is frozen)
     let e = single_error(&format!("{NODE}u0 f(&Holder r) {{ x := r.n.next }}\nu8 main() {{ 0 }}"));
     assert!(e.contains("out of `r.n.next`: it is reached through the immutable link `&Holder`"), "{e}");
 }
 
-/// D14: a whole non-optional value cannot be moved out through a link, not even a mutable one; optionals are taken
-/// (leaving `none`), non-optional fields follow D34.
+/// Parts moved out of a value frozen by a read-only owner stay frozen; a value that stores mutable owners cannot be
+/// moved out of it as a whole (its type cannot say that it is frozen), and nothing is moved out of a frozen value
+/// reached through a link (taking an optional would change it).
 #[test]
-fn moving_a_whole_value_through_a_link_is_an_error() {
+fn moving_out_of_frozen_values() {
+    let pair = "@affine struct Leaf(i32 v)\n@affine struct Pair(*mut Leaf a, ?*mut Leaf b)\n\
+                @affine struct Box(*Pair p)\n";
+    let e = single_error(&format!("{pair}u0 f(*Pair p) {{ Pair q = *p }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("cannot move the value of the move type `Pair` out of `*p`: it is frozen by the read-only owner `*Pair` but stores mutable owners"), "{e}");
+    assert!(e.contains("hint: take out its parts instead"), "{e}");
+    let e = single_error(&format!("{pair}u0 f(&mut Box x) {{ ?*Leaf b = x.p.b }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("out of `x.p.b`: it is reached through a value frozen by the read-only owner `*Pair`"), "{e}");
+    // the unique owner takes the frozen value apart: the parts come out frozen
+    let ok = build(&format!(
+        "{pair}u0 f(*Pair p) {{ a, b := *p }}\nu0 g(*Pair p) {{ *Leaf a = p.a\n ?*Leaf b = p.b }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    // the freeze is deep through links: values storing mutable links are not copied out of a frozen place, and
+    // nothing is taken out of a place reached through a `&mut` link of a frozen value
+    let links = "@affine struct Leaf(i32 v)\ncopy struct H(&mut i32 r)\n\
+                 @affine struct T(?*mut Leaf o)\n@affine struct L(&mut T t)\n";
+    let e = single_error(&format!("{links}u0 f(&H h) {{ H c = *h }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("cannot copy the value of type `H` out of `*h`: it is frozen by the immutable link `&H` but stores mutable links"), "{e}");
+    let e = single_error(&format!("{links}u0 f(*L l) {{ ?*Leaf o = l.t.o }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("out of `l.t.o`: it is reached through a value frozen by the read-only owner `*L`"), "{e}");
+    // the link field itself is read as `&i32`
+    let ok = build(&format!("{links}u0 f(&H h) {{ &i32 r = h.r }}\nu0 g(*H h) {{ r := h.r }}\nu8 main() {{ 0 }}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    // a value without owners is an ordinary value once it is moved out
+    let ok = build(&format!("{pair}u0 f(*Leaf l) {{ mut Leaf m = *l\n m.v = 2 }}\nu8 main() {{ 0 }}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+}
+
+/// D14: a non-optional value cannot be moved out through a link, not even a mutable one, and neither can a
+/// non-optional field (since 0.0.6, Q35); optionals are taken (leaving `none`).
+#[test]
+fn moving_a_non_optional_value_through_a_link_is_an_error() {
     let e = single_error(&format!("{NODE}u0 f(&mut Holder r) {{ Holder h = *r }}\nu8 main() {{ 0 }}"));
     assert!(e.contains("cannot move the value of the move type `Holder` out of `*r`: it is reached through a link"), "{e}");
     assert!(e.contains("replace(&mut place, new_value)"), "{e}");
-    let ok = build(&format!("{NODE}u0 f(&mut ?*Node s, &mut Holder r) {{ ?*Node t = *s\n ?*Node u = r.o\n *Node n = r.n }}\nu8 main() {{ 0 }}"));
+    let field = build(&format!("{NODE}u0 f(&mut Holder r) {{ *Node n = r.n }}\nu8 main() {{ 0 }}"));
+    let [d] = field.mir.diags.as_slice() else { panic!("expected one error, got {:#?}", field.mir.diags) };
+    assert!(d.msg.contains("out of `r.n`: the field is reached through a link and is not optional"), "{}", d.msg);
+    assert!(d.labels.iter().any(|l| l.msg == "`n` is declared here with type `*Node`; `?*Node` could be taken"));
+    assert!(d.notes.iter().any(|n| n.starts_with("hint: declare the field optional (`?T`)")), "{:?}", d.notes);
+    let ok = build(&format!("{NODE}u0 f(&mut ?*Node s, &mut Holder r) {{ ?*Node t = *s\n ?*Node u = r.o }}\nu8 main() {{ 0 }}"));
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     let f = ok.pretty("f");
-    assert_eq!(f.matches("SetNone(").count(), 3, "{f}");
+    assert_eq!(f.matches("SetNone(").count(), 2, "{f}");
 }
 
 /// Elements are never moved out by indexing (unless they are optionals, which are taken); globals are never moved out.
@@ -497,13 +630,40 @@ fn implicit_destruction_of_linear_values_is_an_error() {
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
-/// Growable arrays of linear elements may be destroyed: their destruction is preceded by an emptiness check `E`.
+/// The error for an instance of a generic linear type names the generic declaration where a fix changes it, and the
+/// variable to consume.
+#[test]
+fn linear_instance_errors_name_the_declaration_and_the_variable() {
+    let src = "@affine struct P(i32 x)\nenum Opt[T](Some(T v), Nothing)\nu8 main() {\n v := Opt::Some(P(1))\n 0\n}\n";
+    let e = single_error(src);
+    assert!(e.starts_with("value of linear type `Opt[P]` must be consumed: call `Opt::drop`"), "{e}");
+    let (labels, hints) = labels_and_hints(src);
+    assert_eq!(labels, ["2: `Opt` is declared here"]);
+    assert_eq!(hints, ["consume `v` (e.g. `v->drop()`), or declare `Opt` `@affine` to destroy its values implicitly"]);
+}
+
+/// D117: the arm of a variant without payload unpacks a linear enum matched by value, so it is consumed on that path;
+/// an arm that does not unpack (`_`) leaves it to be destroyed implicitly.
+#[test]
+fn empty_variant_arms_consume_linear_enums() {
+    let opt = "@affine struct P(i32 x)\nenum Opt(Some(P v), Nothing)\n";
+    let ok = build(&format!("{opt}u0 f(Opt o) {{ match o {{ Some(p) => {{}}, Nothing => {{}} }} }}\nu8 main() {{ 0 }}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    let e = single_error(&format!("{opt}u0 f(Opt o) {{ match o {{ Some(p) => {{}}, _ => {{}} }} }}\nu8 main() {{ 0 }}"));
+    assert!(e.contains("consumed on some paths only"), "{e}");
+    // through a link nothing is consumed
+    let ok = build(&format!("{opt}u0 f(&Opt o) {{ match o {{ Some(_) => {{}}, Nothing => {{}} }} }}\nu8 main() {{ 0 }}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+}
+
+/// Growable arrays of linear elements may be destroyed: their destruction is preceded by an emptiness obligation
+/// (D100), which hybrid borrow checking proves or rejects.
 /// Optionals whose payload a pattern took out (or that are `none` on the failing branch) hold no linear value.
 #[test]
 fn linear_elements_and_payloads_need_no_implicit_destruction() {
     let b = build("u8 main() { mut ps := new [Promise[i32]]\n ps.push(context { 1 })\n while some(p) = ps.pop() { i32 r = Promise::join(p) }\n 0 }");
     assert!(b.errors().is_empty(), "{:?}", b.errors());
-    assert!(b.pretty("main").contains("check_empty(_"), "{}", b.pretty("main"));
+    assert!(b.pretty("main").contains("EmptyObligation(_"), "{}", b.pretty("main"));
     let ok = build("?Promise[i32] f() { none }\nu8 main() { o := f()\n if some(p) = o { i32 r = Promise::join(p) }\n 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     let e = single_error("?Promise[i32] f() { none }\nu8 main() { o := f()\n if false { if some(p) = o { Promise::cancel(p) } }\n 0 }");
@@ -557,7 +717,7 @@ fn#0() -> u0 {
     let _4: usize;
     let _5: i32;
     let _6: i32;
-    let _7: bool;
+    let _7: u1;
     let _8: i32; // i
     bb0: {
         StorageLive(_2);
@@ -616,12 +776,12 @@ fn#0(_1: i32) -> u0 {
     let _3: [i32]; // v
     let _4: i32;
     let _5: i32;
-    let _6: bool;
+    let _6: u1;
     let _7: i32; // i
     let _8: ?i32;
-    let _9: bool;
+    let _9: u1;
     let _10: i32;
-    let _11: bool;
+    let _11: u1;
     bb0: {
         StorageLive(_3);
         _3 = new_buffer;
@@ -709,7 +869,7 @@ fn failing_destroys_the_locals_like_return() {
     // success, the value is moved into the payload of the return place (`as some` prints any payload projection)
     snapshot(
         &format!(
-            "{POINT}errset E {{ BAD }}\nu32 g(u32 x) !E {{\n if x == 0 {{ oof::BAD }}\n x\n}}\n\
+            "{POINT}errset E ( BAD )\nu32 g(u32 x) !E {{\n if x == 0 {{ oof::BAD }}\n x\n}}\n\
              u32 f(u32 x) !E {{\n p := new Point(1, 2)\n g(x)!\n}}\nu8 main() {{ 0 }}"
         ),
         "f",
@@ -760,7 +920,7 @@ fn#7(_1: u32) -> fallible(u32 !errset(#4)) {
 }
 
 
-const ITEM: &str = "@affine struct Res(*i32 p)\n@affine enum Item { Pair(Res, Res), Nothing }\n";
+const ITEM: &str = "@affine struct Res(*i32 p)\n@affine enum Item(Pair(Res, Res), Nothing)\n";
 
 /// Moving a payload field out of an enum consumes the enum: it is moved into a temporary, the bindings take their
 /// fields from there, and the payload fields not moved out are destroyed right away (book: `expr/match.md`).
@@ -775,14 +935,14 @@ fn moving_a_payload_consumes_the_enum() {
     let bad = build(&format!("{ITEM}u0 f(Item it) {{ if Item::Pair(a, _) = it {{ }}\n x := it }}\nu8 main() {{ 0 }}"));
     assert_eq!(bad.errors(), vec!["use of moved value `it`"]);
     // copies leave the enum intact
-    let ok = build("copy enum Pt { P(i32, i32) }\nu0 f(Pt p) { if Pt::P(x, _) = p { }\n q := p }\nu8 main() { 0 }");
+    let ok = build("copy enum Pt(P(i32, i32))\nu0 f(Pt p) { if Pt::P(x, _) = p { }\n q := p }\nu8 main() { 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
 /// A copy of an enum holding links retains the links of the variant held: the retain names the whole value.
 #[test]
 fn copying_an_enum_with_links_retains_them() {
-    let b = build("copy struct N(i32 v)\ncopy enum R { One(&N), Nothing }\nu0 f(&N n) { r := R::One(n)\n s := r }\nu8 main() { 0 }");
+    let b = build("copy struct N(i32 v)\ncopy enum R(One(&N), Nothing)\nu0 f(&N n) { r := R::One(n)\n s := r }\nu8 main() { 0 }");
     let f = b.body("f");
     let retains: Vec<String> = f
         .blocks
@@ -834,8 +994,8 @@ fn guard_reads_bindings_in_place_and_moves_after_success() {
 fn#2(_1: ?*struct#0) -> i32 {
     let _0: i32;
     let _2: u0;
-    let _3: bool;
-    let _4: bool;
+    let _3: u1;
+    let _4: u1;
     let _5: *struct#0; // b
     let _6: *struct#0;
     bb0: {
@@ -882,14 +1042,14 @@ fn#2(_1: ?*struct#0) -> i32 {
 
 #[test]
 fn bindings_cannot_be_moved_or_changed_in_a_guard() {
-    let leaf = "copy struct L(i32 v)\nbool eat(*L l) { true }\nu0 bump(&mut L l) { }\n";
+    let leaf = "copy struct L(i32 v)\nu1 eat(*mut L l) { true }\nu0 bump(&mut L l) { }\n";
     let cases = [
         ("some(l) if eat(l) => {}", "cannot move out of the binding `l` in a guard"),
         ("some(mut l) if { l.v = 1; true } => {}", "cannot assign to a part of the binding `l` in a guard"),
         ("some(mut l) if { bump(&mut *l); true } => {}", "cannot link mutably to a part of the binding `l` in a guard"),
     ];
     for (arm, msg) in cases {
-        let src = format!("{leaf}u0 f(?*L o) {{ match o {{ {arm}, _ => {{}} }} }}\nu8 main() {{ 0 }}");
+        let src = format!("{leaf}u0 f(?*mut L o) {{ match o {{ {arm}, _ => {{}} }} }}\nu8 main() {{ 0 }}");
         let e = single_error(&src);
         assert!(e.starts_with(msg), "{arm}: {e}");
     }
@@ -898,7 +1058,7 @@ fn bindings_cannot_be_moved_or_changed_in_a_guard() {
 /// The drop flags of a parameter's paths start set: the parameter is initialized on entry.
 #[test]
 fn drop_flags_of_parameters_start_initialized() {
-    let b = build("@affine struct P(*i32 a, *i32 b)\nu0 f(*P p, bool c) { if c { x := p.a } }\nu8 main() { 0 }");
+    let b = build("@affine struct P(*i32 a, *i32 b)\nu0 f(*P p, u1 c) { if c { x := p.a } }\nu8 main() { 0 }");
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     let f = b.pretty("f");
     let entry = f.split("bb0: {").nth(1).and_then(|s| s.lines().nth(1)).unwrap_or_default();
@@ -907,7 +1067,7 @@ fn drop_flags_of_parameters_start_initialized() {
 }
 
 const PAIR_WITH_DESTRUCTOR: &str =
-    "@affine struct P(*i32 a, *i32 b)\nimpl P {\n    @implicit pub u0 drop(Self self) { x := *self.a + *self.b }\n}\n";
+    "@affine struct P(*i32 a, *i32 b)\nimpl P {\n    @implicit pub u0 drop(Self self) { x := *self.b }\n}\n";
 
 /// A partially moved struct with a destructor still runs it, told which fields are available; its remaining fields
 /// are destroyed after it (book: `hbc/destruction.md`, "Partially moved objects").
@@ -935,7 +1095,7 @@ fn#5(_1: struct#0) -> *i32 {
 /// A field moved out on some paths only is available to the destructor if its drop flag is set.
 #[test]
 fn destructor_availability_follows_drop_flags() {
-    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}u0 g(P p, bool c) {{ if c {{ x := p.a }} }}\nu8 main() {{ 0 }}"));
+    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}u0 g(P p, u1 c) {{ if c {{ x := p.a }} }}\nu8 main() {{ 0 }}"));
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     let g = b.pretty("g");
     let group = g.lines().find(|l| l.contains("destructor(_1")).unwrap_or_default();
@@ -950,7 +1110,7 @@ fn destructor_availability_follows_drop_flags() {
 fn struct_built_field_by_field_runs_its_destructor() {
     let b = build(&format!(
         "{PAIR_WITH_DESTRUCTOR}u0 f() {{ mut P p\n p.a = new 1\n p.b = new 2\n x := p.a }}\n\
-         u0 g(bool c) {{ mut P p\n p.a = new 1\n if c {{ p.b = new 2 }} }}\nu8 main() {{ 0 }}"
+         u0 g(u1 c) {{ mut P p\n p.a = new 1\n if c {{ p.b = new 2 }} }}\nu8 main() {{ 0 }}"
     ));
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     let f = b.pretty("f");
@@ -971,16 +1131,33 @@ fn partially_moved_local_with_header_checks_its_storage() {
     assert!(group.contains("check L"), "the storage of `s` is checked:\n{f}");
 }
 
-/// The destructor checks its accesses to the receiver's fields that are moved out of values of the struct somewhere
-/// in the program (`I`), and only those.
+/// A field that a destructor reads cannot be moved out of a value of the struct (the destructor also runs on partially
+/// moved values); fields it does not read can.
 #[test]
-fn destructor_checks_fields_moved_out_elsewhere() {
-    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}*i32 f(P p) {{ p.a }}\nu8 main() {{ 0 }}"));
-    let d = b.pretty("drop");
-    assert!(d.contains("check_receiver_available(_1.0)"), "`self.a` is checked:\n{d}");
-    assert!(!d.contains("check_receiver_available(_1.1)"), "`self.b` is never moved out:\n{d}");
-    let without_moves = build(&format!("{PAIR_WITH_DESTRUCTOR}u8 main() {{ 0 }}"));
-    assert!(!without_moves.pretty("drop").contains("check_receiver_available"));
+fn moving_a_field_the_destructor_reads_is_an_error() {
+    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}*i32 f(P p) {{ p.b }}\nu8 main() {{ 0 }}"));
+    let [d] = b.mir.diags.as_slice() else { panic!("expected one error, got {:#?}", b.mir.diags) };
+    assert_eq!(d.msg, "cannot move the field `b` out of a `P`: the destructor of `P` reads it");
+    assert!(d.labels.iter().any(|l| l.msg == "the destructor reads `self.b` here"), "{:?}", d.labels);
+    assert!(d.labels.iter().any(|l| l.msg == "`P.b` is declared here"), "{:?}", d.labels);
+    assert!(d.notes.iter().any(|n| n.starts_with("hint: do not read `b` in the destructor")), "{:?}", d.notes);
+    assert!(d.notes.contains(&"hint: or unpack the whole value instead, which skips the destructor: `a, b := p`".to_string()), "{:?}", d.notes);
+    let ok = build(&format!("{PAIR_WITH_DESTRUCTOR}*i32 f(P p) {{ p.a }}\nu8 main() {{ 0 }}"));
+    assert!(ok.mir.diags.is_empty(), "{:?}", ok.mir.diags);
+}
+
+/// The errors for moves out of the receiver of an `@implicit` destructor propose to unpack it entirely, which is
+/// allowed.
+#[test]
+fn moves_out_of_a_destructor_receiver_propose_unpacking_it() {
+    let src = |body: &str| format!("@affine struct R(*i32 a, *i32 b)\nimpl R {{\n    @implicit pub u0 drop(Self self) {{ {body} }}\n}}\nu8 main() {{ 0 }}");
+    for body in ["x := self.a", "r := self"] {
+        let b = build(&src(body));
+        let [d] = b.mir.diags.as_slice() else { panic!("expected one error for `{body}`, got {:#?}", b.mir.diags) };
+        assert!(d.notes.contains(&"hint: or take the receiver apart entirely: `a, b := self`".to_string()), "{:?}", d.notes);
+    }
+    let ok = build(&src("a, b := self"));
+    assert!(ok.mir.diags.is_empty(), "{:?}", ok.mir.diags);
 }
 
 /// Context lifting: how a context uses each local of the enclosing body (`docs/language-reference/src/concurrency.md`, "What a
@@ -1000,19 +1177,23 @@ fn context_captures_follow_the_uses() {
     assert_eq!(lifted.arg_count, 5);
 }
 
+/// The errors of context lifting for `src`, which must type-check.
+fn lift_contexts(src: &str) -> Vec<Diag> {
+    let mut diags = Diags::default();
+    let mut program = load_source(src, &mut diags);
+    let mut typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors(), "{:?}", diags.list);
+    mir_build::lift(&mut program, &mut typed)
+}
+
 /// Structured contexts: a promise whose context uses locals by link must be consumed in their scope; links cannot
 /// be copied into a context.
 #[test]
 fn context_lifting_rejects_unstructured_uses() {
-    let lift = |src: &str| {
-        let mut diags = Diags::default();
-        let mut program = load_source(src, &mut diags);
-        let mut typed = check_program(&program, &mut diags);
-        assert!(!diags.has_errors(), "{:?}", diags.list);
-        mir_build::lift(&mut program, &mut typed)
-    };
+    let lift = lift_contexts;
     let msgs = |src: &str| lift(src).into_iter().map(|d| d.msg).collect::<Vec<_>>();
-    let src = "copy struct B(i32 v)\nu8 main() { mut Promise[i32] p = context { 0 }\n {\n b := B(1)\n p = context { b.v } }\n \
+    let src = "copy struct B(i32 v)\nu8 main() { mut Promise[i32] p = context { 0 }\n {\n b := B(1)\n \
+               p = context { &B l = &b\n l.v } }\n \
                i32 r = Promise::join(p)\n 0 }";
     let (labels, hints) = labels_of(src, &lift(src)[0]);
     assert_eq!(labels, vec![
@@ -1021,10 +1202,11 @@ fn context_lifting_rejects_unstructured_uses() {
     ]);
     assert!(hints[0].starts_with("consume its promise with `Promise::join`"), "{hints:?}");
     let lift = msgs;
-    let errs = lift("copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { b.v } }\nu8 main() { i32 r = Promise::join(f())\n 0 }");
+    let errs = lift("copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { &B l = &b\n l.v } }\n\
+                     u8 main() { i32 r = Promise::join(f())\n 0 }");
     assert!(errs.iter().any(|e| e.contains("must be stored in a local variable or joined right away")), "{errs:?}");
     let errs = lift("copy struct B(i32 v)\nu0 g(Promise[i32] p) { i32 r = Promise::join(p) }\n\
-                     u8 main() { b := B(1)\n p := context { b.v }\n g(p)\n 0 }");
+                     u8 main() { b := B(1)\n p := context { &B l = &b\n l.v }\n g(p)\n 0 }");
     assert!(errs.iter().any(|e| e.contains("can only be joined or cancelled")), "{errs:?}");
     // copies and moves only: the promise may go anywhere
     let errs = lift("copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { c := b\n c.v } }\n\
@@ -1032,4 +1214,95 @@ fn context_lifting_rejects_unstructured_uses() {
     assert!(errs.is_empty(), "{errs:?}");
     let errs = lift("u8 main() { x := 1\n &i32 l = &x\n p := context { *l }\n i32 r = Promise::join(p)\n 0 }");
     assert!(errs.iter().any(|e| e.contains("cannot use a copy of the link `l`")), "{errs:?}");
+}
+
+/// D95: a context captures the copy values it reads in place (printed, fields read, receivers) by value, so its
+/// promise may leave the scope; writing such a copy is an error. Move types are still moved, and explicit links
+/// keep the structured rule (see `context_lifting_rejects_unstructured_uses`).
+#[test]
+fn contexts_capture_copy_values_by_value() {
+    use oof::datastructures::ir::hir::CaptureMode::*;
+    let b = build(
+        "use std.io\ncopy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\n@affine struct M(i32 x)\n\
+         Promise[i32] worker(u8 id) {\n b := B(2)\n m := M(3)\n \
+         context {\n  io::print(f\"{id}\")\n  n := m\n  b.get() + n.x\n }\n}\n\
+         u8 main() { i32 r = Promise::join(worker(1))\n 0 }",
+    );
+    let modes: Vec<_> = b.typed.contexts.values().cloned().collect();
+    assert_eq!(modes, vec![vec![Copy, Copy, Move]], "`id` (printed) and `b` (a receiver) are copied, `m` is moved");
+    // a write in place to a copied value is an error; through an explicit mutable link it is a capture by link
+    let src = "u8 main() {\n mut n := 1\n p := context {\n  n += 1\n  n\n }\n i32 r = Promise::join(p)\n 0\n}";
+    let errs = lift_contexts(src);
+    let msg = "`n` is a copy captured by the context: writes inside the context would not be seen outside";
+    assert_eq!(errs[0].msg, msg);
+    let (labels, hints) = labels_of(src, &errs[0]);
+    assert_eq!(labels, vec!["2: `n` is declared here; the context gets its own copy when it starts"]);
+    assert_eq!(src[errs[0].span.lo..errs[0].span.hi].trim(), "n");
+    assert!(hints[0].starts_with("to change the value only inside the context"), "{hints:?}");
+    let errs = lift_contexts(
+        "u8 main() {\n mut n := 1\n p := context {\n  &mut i32 l = &mut n\n  n += 1\n  *l\n }\n \
+         i32 r = Promise::join(p)\n 0\n}",
+    );
+    assert!(errs.is_empty(), "{errs:?}");
+}
+
+/// D103: the `@tls` globals are initialized after the shared ones, on every thread when it starts. A shared
+/// initializer cannot read them; a context started by an initializer can (its thread initializes its own).
+#[test]
+fn initializers_read_tls_globals_only_on_their_threads() {
+    let src = "@tls mut u32 factor = 3\nu32 scaled(u32 x) { x * factor }\nu32 total = scaled(5)\nu8 main() { 0 }";
+    let errs = lift_contexts(src);
+    let msg = "the initializer of `total` reads the `@tls` global `factor`, which is initialized after it";
+    assert_eq!(errs[0].msg, msg);
+    let (labels, hints) = labels_of(src, &errs[0]);
+    assert_eq!(
+        labels,
+        vec![
+            "3: `total` is initialized 1st among the run-time initializers",
+            "1: `factor` is initialized on every thread when the thread starts",
+            "2: `factor` is read here, in `scaled`",
+        ]
+    );
+    assert!(hints[0].starts_with("read `factor` in `main`"), "{hints:?}");
+    // a context's thread has its own, initialized instance; a `@tls` initializer reads the `@tls` globals before it
+    let ok = "@tls mut u32 factor = 3\n@tls mut u32 twice = factor * 2\n\
+              u32 scaled() { x := context { factor }->join()\n x }\nu32 total = scaled()\nu8 main() { 0 }";
+    assert!(lift_contexts(ok).is_empty());
+    let later = "@tls mut u32 twice = factor * 2\n@tls mut u32 factor = f()\nu32 f() { 3 }\nu8 main() { 0 }";
+    let errs = lift_contexts(later);
+    assert_eq!(errs[0].msg, "the initializer of `twice` reads `factor`, which is initialized after it");
+}
+
+/// D103: a context started by a `@tls` initializer would run the initializer again on its own thread.
+#[test]
+fn tls_initializers_cannot_start_contexts() {
+    let src = "u32 fresh() {\n id := context { 7u32 }->join()\n id\n}\n@tls mut u32 worker = fresh()\nu8 main() { 0 }";
+    let errs = lift_contexts(src);
+    assert_eq!(errs[0].msg, "the initializer of the `@tls` global `worker` starts a context");
+    let (labels, hints) = labels_of(src, &errs[0]);
+    assert_eq!(
+        labels,
+        vec![
+            "5: `worker` is initialized on every thread when the thread starts",
+            "2: the context is started here, in `fresh`",
+        ]
+    );
+    assert!(hints[0].starts_with("start the context in `main`"), "{hints:?}");
+    // shared initializers may start contexts; the context cannot read the global being initialized
+    let src = "[u32] build() {\n n := context { table.len }->join()\n new [n as u32]\n}\n[u32] table = build()\n\
+               u8 main() { 0 }";
+    let errs = lift_contexts(src);
+    assert_eq!(errs[0].msg, "the initializer of `table` reads `table` itself before it is initialized");
+    assert!(errs[0].notes.iter().any(|n| n.contains("made by a context")), "{:?}", errs[0].notes);
+}
+
+/// D124: the binding of a `lock` block is not a link that ends at its last use: it lives, with the held view, until
+/// the end of the block.
+#[test]
+fn lock_binding_lives_until_the_end_of_the_block() {
+    let b = build("u8 main() {\n mut x := 1\n lock x as mut v {\n v += 1\n i32 y = 2\n }\n 0\n}");
+    let f = b.pretty("main");
+    let view_ends = f.find("exit_view(_2").expect("the view ends");
+    let binding_ends = f.find("DestroyGroup([_3])").expect("the binding ends");
+    assert!(view_ends < binding_ends && f.find("_4 = const 2_i32").unwrap() < binding_ends, "{f}");
 }

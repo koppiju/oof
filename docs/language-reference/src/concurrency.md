@@ -29,11 +29,11 @@ A context block starts the evaluation of its block concurrently with the code th
 ```oof
 Promise[i64] sum = context {
     mut total := 0i64
-    for x in &left { total += *x }
+    for x in left { total += x }
     total
 }
 i64 right_sum = sum_of(&right)                  // runs concurrently with the context
-i64 all = Promise::join(sum) + right_sum        // waits for the context and takes its result
+i64 all = sum->join() + right_sum              // waits for the context and takes its result
 ```
 
 `Promise[T]` is a *linear* type of the standard library, so a promise cannot be destroyed
@@ -44,10 +44,14 @@ pub T  Promise::join(Promise[T] p)      // waits for the context and returns its
 pub u0 Promise::cancel(Promise[T] p)    // requests cancellation, waits for the context to stop, discards the value
 ```
 
+usually called with the [move-call operator](expr/calls.md#move-calls) (*since 0.0.6*): `p->join()` is
+`Promise::join(p)`, `p->cancel()` is `Promise::cancel(p)`. Methods never consume their receiver, so `p.join()` is an
+error with the fix to write `p->join()`.
+
 Forgetting to join or cancel a promise is a compile error. Promises can be collected in a growable array; an array of
-promises may be destroyed once it is empty, which is checked at run time (`E`) unless the compiler proves it — as it
-does when the promises are popped until `pop` returns `none`
-([emptiness](hbc/runtime-checks.md#emptiness)):
+promises may be destroyed only where the compiler proves it empty — as it does after a consuming `for` loop or when
+the promises are popped until `pop` returns `none`
+([arrays of linear elements](ownership/lifecycle.md#arrays-of-linear-elements)):
 
 ```oof
 mut workers := new [Promise[i64]]
@@ -56,10 +60,10 @@ for i in 0..8 {
     workers.push(context { work(k) })
 }
 mut total := 0i64
-while some(w) = workers.pop() { total += Promise::join(w) }
+for w in workers { total += w->join() }        // consumes `workers`: every promise is joined
 ```
 
-Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `bool`, `false`
+Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `u1`, `false`
 outside of contexts and in contexts that have not been cancelled); `cancel` returns only after the context has
 finished, and destroys its value.
 
@@ -69,7 +73,7 @@ p := context {
     while !context::cancelled() { rounds += 1 }
     rounds
 }
-Promise::cancel(p)
+p->cancel()
 ```
 
 Contexts are therefore *structured*: a promise whose context uses variables of the enclosing function by link cannot be
@@ -86,7 +90,7 @@ of the function may do with it while the context runs:
 
 | Use inside the context | Requirement | While the context runs |
 |---|---|---|
-| copy of a value of a copy type | — | nothing |
+| any use of a copy value (copy type without links), except `&x` / `&mut x` | `x` is not written | nothing |
 | move of a value (incl. owners) | the value must be **isolated** (see below) | the variable is moved-out |
 | read through `x` or `&x` | — | the enclosing code may read `x` but not write it |
 | write through `x` or `&mut x` | `x` is a mutable place | the enclosing code may not access `x` |
@@ -105,15 +109,42 @@ code may not read it until the promise is joined.
 
 ```oof
 mut acc := Acc(5)
-p := context { acc.total * 2 }    // reads `acc`: a shared view on it
+p := context {
+    &Acc a = &acc                 // links to `acc`: a shared view on it
+    a.total * 2
+}
 acc.total = 7                     // error: `acc` cannot be written here: a running context reads it
-i32 r = Promise::join(p)
+i32 r = p->join()
 acc.total = 7                     // fine: the context has finished
 ```
 
-How a variable is used is decided by its uses in the block: a value of a copy type that is only used as a value is
-copied; a value that is moved (or a part of it) is moved; a variable that is assigned to or linked mutably is used for
-writing; any other use (reading a field, linking immutably, iterating over it) is a read.
+How a variable is used is decided by its uses in the block: a value that is moved (or a part of it) is moved; a
+variable that is assigned to or linked mutably is used for writing; any other use (reading a field, linking
+immutably, iterating over it) is a read.
+
+*Copy values are captured by value* (*since 0.0.5*): a context gets its own copy of every variable of a copy type
+without links that it uses, taken when it starts, also where the block reads it in place (prints it, reads a field,
+calls a method on it). Such a context does not depend on the scope of the variable, so its promise may be returned:
+
+```oof
+Promise[u0] worker(u8 id) {
+    context { io::println(f"worker {id}") }    // `id` is copied into the context
+}
+```
+
+Writing a copied variable inside the context is an error, since the enclosing code would not see the write:
+
+```oof
+mut count := 0
+p := context { count += 1 }    // error: `count` is a copy captured by the context: writes inside the context
+                               // would not be seen outside
+```
+
+A local copy (`mut c := count`) changes a value inside the context only; state shared with the enclosing code is
+declared `smu` and written in `lock` blocks. A context uses a copy value by link only where it links to it
+explicitly (`&x`, `&mut x`, `with`, `for v in &x`); the enclosing code is then restricted as for any other variable
+used by link, and the promise is structured. The links the compiler inserts for method receivers and comparisons
+do not count as explicit.
 
 A context's view covers the whole storage the variable owns, not only its own storage root: while a context uses a
 variable, accesses to objects it owns (through owners and growable arrays) are checked against the view on the
@@ -156,9 +187,10 @@ smu stats := Stats(0, 0)
 ```
 
 The modifier `smu` declares a *shared-mutable* variable. Its storage carries a reader-writer lock and may be used by
-several contexts at the same time. `smu` is also part of types: a link to shared-mutable storage has type `&smu T`,
-an owner of a shared-mutable heap object `*smu T`, and fields of structs without `copy` can be declared `smu`. A `smu` place can only be
-accessed inside a `lock` block; a plain link `&T` to it cannot be formed.
+several contexts at the same time. `smu` is also part of types: a link to shared-mutable storage has type `&smu T`, an
+owner of a shared-mutable heap object `*smu T` (never `*mut smu T`: the lock, not the owner, gives write access; a
+`*smu T` inside a frozen value stays lockable for writing), and fields of structs without `copy` can be declared `smu`.
+A `smu` place can only be accessed inside a `lock` block; a plain link `&T` to it cannot be formed.
 
 ```oof
 smu i64 counter = 0
@@ -183,7 +215,7 @@ lock counter as mut c {
     c += 1
 }
 lock stats as s {
-    io::println("% hits", s.hits)
+    io::println(f"{s.hits} hits")
 }
 lock from as mut a, to as mut b {       // both locks are acquired together
     a.balance -= amount
@@ -254,8 +286,23 @@ The compiler checks the rule statically. Every wait gets a deadlock check `D`, w
   other functions, or — for functions whose address is taken — through a function pointer);
 - kept otherwise: it panics if the thread is about to wait while holding a lock.
 
-A call made inside a `lock` block on `smu` storage to a function that waits on every path is a compile error as
-well. Like every other runtime check, `D` turns a potential deadlock into a reported, reproducible failure at the
+A call made inside a `lock` block on `smu` storage to a function that **may wait** is a compile error as well
+(*since 0.0.6*, Q43; until 0.0.5 only a function that waits on every path was an error, others kept a check). A
+function may wait if it contains a wait on *some* path, or calls a function that may wait — directly or through a
+destructor that a destruction in it runs. The error shows the chain of calls down to the wait:
+
+```text
+error: deadlock: `outer` may wait (lock or join), but it is called while a lock on shared-mutable storage is held
+note: this `lock` block holds a lock on shared-mutable storage until its end
+note: `outer` calls `maybe` here, which may wait
+note: `maybe` waits here (it locks shared-mutable storage or joins)
+hint: move the call after the `lock` block; or, if the wait can never happen while a lock is held, state it before
+      the wait with `assume unlocked` (checked at run time)
+```
+
+A wait directly preceded by `assume unlocked` (see [Assumptions](hbc/assume.md)) does not count: the program states
+there that no caller holds a lock, and the assumption is checked at run time. Calls through function pointers are not
+followed; the waits of the functions whose address is taken keep their runtime check `D`. Like every other runtime check, `D` turns a potential deadlock into a reported, reproducible failure at the
 point of the mistake, instead of a hang. Acquiring a lock that the same thread already holds is covered by the same
 check.
 
@@ -265,7 +312,7 @@ u0 add_one() { lock total as mut t { t += 1 } }
 u0 apply(fn u0 () f) { f() }
 
 lock other as mut o {
-    add_one()              // error: `add_one` waits (locks or joins) on every path
+    add_one()              // error: `add_one` may wait (lock or join)
     apply(add_one)         // the wait in `add_one` keeps its check `D`, which panics here
 }
 ```
@@ -276,8 +323,10 @@ for the lock, as it would without locks.
 ## Global variables
 
 A mutable global variable must be either thread-local (`@tls`, each thread has its own copy) or `smu`. No global
-variable may hold a promise (see [Deadlock freedom](#deadlock-freedom)).
-See [Global variables](items/globals.md).
+variable may hold a promise (see [Deadlock freedom](#deadlock-freedom)). Globals may be initialized at run time
+(*since 0.0.6*): the shared ones before `main`, destroyed after `main` returns; the `@tls` ones on every thread —
+also the thread of each context — when it starts, destroyed when it ends. The initializer of a `@tls` global cannot
+start a context. See [Global variables](items/globals.md#run-time-initializers).
 
 ## Atomic bookkeeping
 

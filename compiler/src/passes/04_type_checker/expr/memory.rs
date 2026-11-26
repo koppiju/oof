@@ -4,13 +4,13 @@
 
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic, Lit};
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic, Lit};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 
 /// Whether a value of this kind can be indexed and sliced.
-fn is_sequence(k: &TyKind) -> bool {
+pub(super) fn is_sequence(k: &TyKind) -> bool {
     matches!(k, TyKind::Array { .. } | TyKind::Buffer(_) | TyKind::Slice { .. })
 }
 
@@ -24,24 +24,64 @@ impl<'p> Checker<'p> {
         let v = self.check_expr(operand, Expect::None);
         let t = self.ety(v);
         match self.kind_of(t) {
-            TyKind::Owner(target) | TyKind::Link { target, .. } => {
+            TyKind::Owner { target, .. } | TyKind::Link { target, .. } => {
                 self.check_smu_access(target, span);
                 self.add_expr(ExprKind::Deref(v), target, span, origin)
             }
             TyKind::Raw { target, .. } => {
                 if self.b.unsafe_depth == 0 {
-                    self.error_note(
-                        span,
-                        "dereferencing a raw pointer requires an unsafe context",
-                        "wrap the expression in `unsafe`",
-                    );
+                    let d = self
+                        .err(span, "dereferencing a raw pointer requires an unsafe context")
+                        .note("a raw pointer may dangle or be null; the compiler cannot check it")
+                        .hint("wrap the expression in `unsafe` after checking that the pointer is valid");
+                    self.emit(d);
                 }
                 self.add_expr(ExprKind::Deref(v), target, span, origin)
             }
             TyKind::Error => self.error_expr(span, origin),
             _ => {
                 let ts = self.ty_str(t);
-                self.invalid_expr(span, origin, format!("cannot dereference a value of type `{}`", ts))
+                let d = self
+                    .err(span, format!("cannot dereference a value of type `{}`", ts))
+                    .local_label(operand.span, format!("this has type `{ts}`"))
+                    .note("`*` reaches the target of an owner, a link or a raw pointer")
+                    .hint("remove the `*`");
+                self.reject(d, origin)
+            }
+        }
+    }
+
+    /// The address held by `v` as a plain raw pointer: an owning raw pointer `#own T` gives a copy of its address,
+    /// `#mut T` (or `#T` through a frozen place), without being consumed (D128); other values are unchanged. Used
+    /// where an owning pointer is only read: arithmetic, indexing, comparisons and conversions to other types.
+    pub(super) fn raw_address(&mut self, v: ExprId) -> ExprId {
+        let TyKind::Raw { own: true, target, .. } = self.kind_of(self.ety(v)) else { return v };
+        let mutable = self.frozen(v).is_none();
+        let plain = self.types.intern(TyKind::Raw { mutable, own: false, target });
+        self.add_derived_expr(ExprKind::Coerce { kind: Coercion::RawAddress, expr: v }, plain, v)
+    }
+
+    /// `ignore e` (D128): the owning raw pointer `e` is consumed without freeing its memory, a deliberate leak that
+    /// the instrumentation report lists. Other values are destroyed or consumed as their type says.
+    pub(super) fn check_ignore(&mut self, inner: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
+        let v = self.check_expr(inner, Expect::None);
+        let t = self.ety_default(v);
+        let unit = self.common.unit;
+        match self.kind_of(t) {
+            TyKind::Raw { own: true, .. } => {
+                let usize = self.common.usize;
+                let address = self.add_derived_expr(ExprKind::Cast(v), usize, v);
+                self.add_expr(ExprKind::Leak(address), unit, span, origin)
+            }
+            TyKind::Error => self.add_expr(ExprKind::Discard(v), unit, span, origin),
+            _ => {
+                let ts = self.ty_str(t);
+                let d = self
+                    .err(span, format!("only owning raw pointers can be leaked with `ignore`, found `{ts}`"))
+                    .local_label(inner.span, format!("this has type `{ts}`"))
+                    .note("`ignore p` gives up an owning raw pointer `#own T` without freeing its memory")
+                    .hint("destroy the value with `discard`, or consume it with its destructor");
+                self.reject(d, origin)
             }
         }
     }
@@ -49,11 +89,11 @@ impl<'p> Checker<'p> {
     /// Reports an access to shared-mutable storage (a place of type `smu T`) outside of a `lock` target or link.
     pub(super) fn check_smu_access(&mut self, target: TyId, span: Span) {
         if !self.b.allow_smu && matches!(self.kind_of(target), TyKind::Smu(_)) {
-            self.error_note(
-                span,
-                "shared-mutable storage can only be accessed in a `lock` block",
-                "write `lock *p as v { .. }` (or `as mut v` to modify it)",
-            );
+            let d = self
+                .err(span, "shared-mutable storage can only be accessed in a `lock` block")
+                .note("other threads may change shared-mutable storage at any time; the lock excludes them")
+                .hint("write `lock *p as v { .. }` (or `as mut v` to modify it)");
+            self.emit(d);
         }
     }
 
@@ -66,7 +106,7 @@ impl<'p> Checker<'p> {
                 return v;
             }
             match k {
-                TyKind::Owner(target) | TyKind::Link { target, .. } => v = self.deref_expr(v, target),
+                TyKind::Owner { target, .. } | TyKind::Link { target, .. } => v = self.deref_expr(v, target),
                 _ => return v,
             }
         }
@@ -77,12 +117,11 @@ impl<'p> Checker<'p> {
         if let ast::ExprKind::Index { index, .. } = &unparen(operand).kind
             && let ast::ExprKind::Range { .. } = &unparen(index).kind
         {
-            return self.invalid_expr_note(
-                span,
-                origin,
-                "a slice is not created with `&`",
-                "write `a[lo..hi]`; it is a mutable slice `[]mut T` where one is expected",
-            );
+            let d = self
+                .err(span, "a slice is not created with `&`")
+                .note("`a[lo..hi]` already is a slice; it is a mutable slice `[]mut T` where one is expected")
+                .hint("write `a[lo..hi]`");
+            return self.reject(d, origin);
         }
         // a link to shared-mutable storage (`&counter`, `&*owner`) has type `&smu T`
         let saved = self.b.allow_smu;
@@ -93,11 +132,11 @@ impl<'p> Checker<'p> {
         let t = self.ety_default(v);
         if self.is_smu_place(v) {
             if mutable {
-                self.error_note(
-                    span,
-                    "a link to shared-mutable storage is written `&x`, of type `&smu T`",
-                    "whether the storage is read or written is decided by the `lock` block that accesses it",
-                );
+                let d = self
+                    .err(span, "a link to shared-mutable storage is written `&x`, of type `&smu T`")
+                    .note("whether the storage is read or written is decided by the `lock` block that accesses it")
+                    .hint("write `&x`, and `lock *l as mut v { .. }` to modify the storage");
+                self.emit(d);
             }
             let target = match self.kind_of(t) {
                 TyKind::Smu(_) => t,
@@ -118,11 +157,11 @@ impl<'p> Checker<'p> {
 
     /// D33 (book: `hbc/address-stability.md`): links into the inline payload of an optional are not allowed.
     fn report_link_into_payload(&mut self, span: Span) {
-        self.error_note(
-            span,
-            "a link cannot point into the inline payload of an optional",
-            "store the payload behind an owner (`?*T`) and link to the owner's target",
-        );
+        let d = self
+            .err(span, "a link cannot point into the inline payload of an optional")
+            .note("the payload of `?T` lives inside the optional and goes away when it is set to `none`")
+            .hint("store the payload behind an owner (`?*T`) and link to the owner's target");
+        self.emit(d);
     }
 
     /// A link to the place `place` (as the receiver of a method), with the span of `place`.
@@ -151,7 +190,10 @@ impl<'p> Checker<'p> {
         let lo = lo.map(|e| self.check_coerce(e, usize));
         let hi = hi.map(|e| self.check_coerce(e, usize));
         if inclusive && hi.is_none() {
-            self.error(span, "an inclusive range needs an upper bound");
+            let d = self
+                .err(span, "an inclusive range needs an upper bound")
+                .hint("write the upper bound (`a[lo..=hi]`), or use `a[lo..]` to slice to the end");
+            self.emit(d);
         }
         let bt = self.ety(b);
         let elem = match self.kind_of(bt) {
@@ -166,14 +208,22 @@ impl<'p> Checker<'p> {
             }
             TyKind::Slice { mutable: sm, elem } => {
                 if mutable && !sm {
-                    self.error(span, "cannot create a mutable slice from an immutable slice");
+                    let d = self
+                        .err(span, "cannot create a mutable slice from an immutable slice")
+                        .local_label(base.span, format!("this is the immutable slice `{}`", self.ty_str(bt)))
+                        .hint("slice a mutable slice (`[]mut T`) or a mutable array");
+                    self.emit(d);
                 }
                 elem
             }
             TyKind::Error => return self.error_expr(span, origin),
             _ => {
                 let ts = self.ty_str(bt);
-                return self.invalid_expr(span, origin, format!("cannot slice a value of type `{}`", ts));
+                let d = self
+                    .err(span, format!("cannot slice a value of type `{}`", ts))
+                    .note("arrays, growable arrays and slices can be sliced")
+                    .hint("slice an array, a growable array or a slice");
+                return self.reject(d, origin);
             }
         };
         let ty = self.types.intern(TyKind::Slice { mutable, elem });
@@ -207,7 +257,11 @@ impl<'p> Checker<'p> {
                     _ => self.common.error,
                 };
                 let elem = if elem == self.common.never {
-                    self.error(span, "cannot infer the element type of an empty growable array; use `new [T]`");
+                    let d = self
+                        .err(span, "cannot infer the element type of an empty growable array; use `new [T]`")
+                        .note("an empty list has no element to take the type from")
+                        .hint("write `new [T]`, or declare the type of the variable: `[T] a = new []`");
+                    self.emit(d);
                     self.common.error
                 } else {
                     elem
@@ -218,7 +272,7 @@ impl<'p> Checker<'p> {
             _ => {
                 // `new` expected to be a `*smu T` allocates shared-mutable storage (the new object is not linked yet)
                 let expected = ex.ty().and_then(|t| match self.kind_of(t) {
-                    TyKind::Owner(s) => Some(s),
+                    TyKind::Owner { target: s, .. } => Some(s),
                     _ => None,
                 });
                 let smu_inner = expected.and_then(|s| match self.kind_of(s) {
@@ -233,13 +287,20 @@ impl<'p> Checker<'p> {
                 let t = self.ety(v);
                 if self.is_zero_sized_value_ty(t) {
                     let ts = self.ty_str(t);
-                    self.error(span, format!("cannot allocate a value of type `{}`", ts));
+                    let d = self
+                        .err(span, format!("cannot allocate a value of type `{}`", ts))
+                        .note(format!("a value of type `{ts}` has no size, so there is nothing to allocate"))
+                        .hint("allocate a value with contents, or use the value without `new`");
+                    self.emit(d);
                 }
                 let target = match (smu_inner, expected) {
                     (Some(c), Some(s)) if c == t => s,
                     _ => t,
                 };
-                let ty = self.types.owner(target);
+                // a new object is mutable (`*mut T`, which freezes to `*T` where that is expected); shared-mutable
+                // storage is written through its lock instead (`*smu T`)
+                let mutable = !matches!(self.kind_of(target), TyKind::Smu(_));
+                let ty = self.types.owner(mutable, target);
                 self.add_expr(ExprKind::New(v), ty, span, origin)
             }
         }
@@ -292,7 +353,11 @@ impl<'p> Checker<'p> {
             TyKind::Error => self.error_expr(span, origin),
             _ => {
                 let ts = self.ty_str(t);
-                self.invalid_expr(span, origin, format!("`?!` can only be applied to an optional, found `{}`", ts))
+                let d = self
+                    .err(span, format!("`?!` can only be applied to an optional, found `{}`", ts))
+                    .note("`x?!` is the payload of the optional `x` and panics if it is `none`")
+                    .hint("remove `?!`: the value is not optional");
+                self.reject(d, origin)
             }
         }
     }
@@ -310,18 +375,28 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         let b = self.check_expr(base, Expect::None);
-        let b = self.autoderef(b, |k| !matches!(k, TyKind::Owner(_) | TyKind::Link { .. }));
+        let b = self.autoderef(b, |k| !matches!(k, TyKind::Owner { .. } | TyKind::Link { .. }));
         let bt = self.ety(b);
         match self.kind_of(bt) {
             TyKind::Struct { def, args } => {
                 let sig = &self.structs[&def];
                 let Some((idx, f)) = sig.fields.iter().enumerate().find(|(_, f)| f.name == name.name) else {
-                    let msg = format!("no field `{}` on type `{}`", name.name, self.program.def(def).name);
-                    self.error(name.span, msg);
-                    return self.error_expr(span, origin);
+                    let ts = self.program.def(def).name.clone();
+                    let fields: Vec<String> = sig.fields.iter().map(|f| f.name.clone()).collect();
+                    let label = self.def_label(def, format!("`{ts}` is declared here"));
+                    let d = self.err(name.span, format!("no field `{}` on type `{}`", name.name, ts)).with_label(label);
+                    let names = match fields.is_empty() {
+                        true => "none".to_string(),
+                        false => format!("`{}`", fields.join("`, `")),
+                    };
+                    let d = d.note(format!("the fields of `{ts}` are {names}"));
+                    let candidates = fields.iter().map(String::as_str);
+                    let d = self.suggestion_hint(d, &name.name, candidates, "name one of its fields");
+                    return self.reject(d, origin);
                 };
                 let (fd, fty, is_pub) = (f.def, f.ty, f.is_pub);
                 let fty = self.types.subst(fty, &args);
+                let fty = self.part_ty(b, fty);
                 self.check_field_visible(def, &name.name, is_pub, name.span);
                 self.add_expr(ExprKind::Field { base: b, field: fd, index: idx as u32 }, fty, span, origin)
             }
@@ -332,17 +407,21 @@ impl<'p> Checker<'p> {
             TyKind::Error => self.error_expr(span, origin),
             TyKind::Raw { .. } => {
                 let ts = self.ty_str(bt);
-                self.error_note(
-                    name.span,
-                    format!("no field `{}` on the raw pointer type `{}`", name.name, ts),
-                    "raw pointers are not dereferenced automatically; write `(*p).f` in an unsafe context",
-                );
+                let d = self
+                    .err(name.span, format!("no field `{}` on the raw pointer type `{}`", name.name, ts))
+                    .note("raw pointers are not dereferenced automatically")
+                    .hint("write `(*p).f` in an unsafe context");
+                self.emit(d);
                 self.error_expr(span, origin)
             }
             _ => {
                 let ts = self.ty_str(bt);
-                self.error(name.span, format!("no field `{}` on type `{}`", name.name, ts));
-                self.error_expr(span, origin)
+                let d = self
+                    .err(name.span, format!("no field `{}` on type `{}`", name.name, ts))
+                    .local_label(base.span, format!("this has type `{ts}`"))
+                    .note("only structs have fields (and arrays, growable arrays and slices have `len`)")
+                    .hint("access a field of a struct value");
+                self.reject(d, origin)
             }
         }
     }
@@ -366,7 +445,10 @@ impl<'p> Checker<'p> {
             return self.check_path_expr(&path, &type_args, ex, span, origin);
         }
         let b = self.check_expr(base, Expect::None);
-        let b = self.autoderef(b, is_sequence);
+        let b = self.autoderef(b, |k| is_sequence(k) || matches!(k, TyKind::Raw { .. }));
+        if matches!(self.kind_of(self.ety(b)), TyKind::Raw { .. }) {
+            return self.check_raw_index(b, index, span, origin);
+        }
         let usize = self.common.usize;
         let i = self.check_coerce(index, usize);
         let bt = self.ety(b);
@@ -375,18 +457,27 @@ impl<'p> Checker<'p> {
                 if let ExprKind::Lit(Lit::Int(v)) = self.ex(i).kind
                     && v >= len as u128
                 {
-                    self.error(
-                        index.span,
-                        format!("index out of bounds: the length is {} but the index is {}", len, v),
-                    );
+                    let ts = self.ty_str(bt);
+                    let d = self
+                        .err(index.span, format!("index out of bounds: the length is {} but the index is {}", len, v))
+                        .local_label(base.span, format!("this array has type `{ts}`"))
+                        .note(format!("the indexes of an array of length {len} are 0 to {}", len.saturating_sub(1)))
+                        .hint("use an index smaller than the length");
+                    self.emit(d);
                 }
-                elem
+                self.part_ty(b, elem)
             }
-            TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => elem,
+            TyKind::Buffer(elem) => self.part_ty(b, elem),
+            TyKind::Slice { elem, .. } => elem,
             TyKind::Error => return self.error_expr(span, origin),
             _ => {
                 let ts = self.ty_str(bt);
-                return self.invalid_expr(span, origin, format!("cannot index a value of type `{}`", ts));
+                let d = self
+                    .err(span, format!("cannot index a value of type `{}`", ts))
+                    .local_label(base.span, format!("this has type `{ts}`"))
+                    .note("arrays, growable arrays and slices can be indexed, and raw pointers (giving an address)")
+                    .hint("index an array, a growable array or a slice; access a struct's parts as fields (`x.f`)");
+                return self.reject(d, origin);
             }
         };
         self.add_expr(ExprKind::Index { base: b, index: i }, elem, span, origin)

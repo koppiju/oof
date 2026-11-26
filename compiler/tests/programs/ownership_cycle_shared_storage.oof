@@ -1,0 +1,20 @@
+//@ panic: runtime check O
+// The moved object owns the destination through shared-mutable storage. A descent must not read such storage (other
+// threads may change it under its lock), so with `--ownership-repr=descent` this check keeps the walk over the
+// ownership parents; it fails in every lowering.
+@affine struct Inner(i32 v, ?*Outer back)
+@affine struct Outer(i32 v, *smu Inner shared)
+
+u0 put(&smu Inner i, *Outer o) {
+    lock *i as mut v {
+        v.back = some(o)
+    }
+}
+
+u8 main() {
+    *smu Inner shared = new Inner(1, none)
+    &smu Inner link = &*shared
+    mut outer := new Outer(2, shared)
+    put(link, outer)                            // `outer` owns the storage behind `link`
+    0
+}

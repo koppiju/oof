@@ -3,6 +3,11 @@
 All notable changes to oof and its compiler. The project follows [semantic versioning](https://semver.org); while
 the version is 0.x, the language may change incompatibly between versions.
 
+## Preview (unreleased, branch `preview`)
+
+A snapshot of the work towards 0.0.5–0.0.7 for trying it out; see the language reference for the details marked
+"since 0.0.5" to "since 0.0.7". Install with `tools/install/install.sh`.
+
 ## 0.0.4 — 2026-11-26
 
 Editor support and readable diagnostics: a language server shows errors and every remaining runtime check while

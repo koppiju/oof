@@ -72,15 +72,16 @@ impl Mono<'_> {
                 origin == pd && pa.iter().zip(aa).all(|(p, a)| self.match_concrete(*p, *a, subst))
             }
             (TyKind::Optional(p), TyKind::Optional(a))
-            | (TyKind::Owner(p), TyKind::Owner(a))
             | (TyKind::Buffer(p), TyKind::Buffer(a))
             | (TyKind::Promise(p), TyKind::Promise(a)) => self.match_concrete(*p, *a, subst),
             (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => {
                 lp == la && self.match_concrete(*p, *a, subst)
             }
-            (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
+            (TyKind::Owner { mutable: mp, target: p }, TyKind::Owner { mutable: ma, target: a })
+            | (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
             | (TyKind::Slice { mutable: mp, elem: p }, TyKind::Slice { mutable: ma, elem: a })
-            | (TyKind::Raw { mutable: mp, target: p }, TyKind::Raw { mutable: ma, target: a }) => {
+            | (TyKind::Raw { mutable: mp, own: false, target: p }, TyKind::Raw { mutable: ma, own: false, target: a })
+            | (TyKind::Raw { mutable: mp, own: true, target: p }, TyKind::Raw { mutable: ma, own: true, target: a }) => {
                 mp == ma && self.match_concrete(*p, *a, subst)
             }
             _ => pattern == actual,

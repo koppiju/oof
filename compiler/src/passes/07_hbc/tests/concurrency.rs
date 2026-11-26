@@ -34,7 +34,8 @@ fn waits_while_holding_a_lock_are_refuted() {
 
 #[test]
 fn view_conflicts_name_the_context_start() {
-    let src = "copy struct Acc(i64 total)\nu8 main() { mut acc := Acc(1)\n p := context { acc.total * 2 }\n \
+    let src = "copy struct Acc(i64 total)\nu8 main() { mut acc := Acc(1)\n \
+               p := context { &Acc l = &acc\n l.total * 2 }\n \
                acc.total = 7\n i64 r = Promise::join(p)\n 0 }";
     let d = &run(src).hbc.diags[0];
     assert_eq!(d.labels_by_line(src), vec!["3: the context started here reads `acc` by link"]);
@@ -49,15 +50,38 @@ fn calls_under_locks_make_callee_waits_residual_or_errors() {
     let o = run(src);
     assert!(o.reasons("add", RtKind::DeadlockCheck).contains(&ReasonKind::Parameter));
     assert!(errors(&o).is_empty(), "{:?}", errors(&o));
-    // a direct call of a function that always waits is an error
+    // a direct call of a function that waits is an error
     let o = run("smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
                  u8 main() { smu i64 o = 0\n lock o as mut v { add() }\n 0 }");
-    assert!(errors(&o).iter().any(|e| e.contains("`add` waits (locks or joins) on every path")));
-    // a function that waits on some paths only: its check stays
-    let o = run("smu i64 t = 0\nu0 maybe(bool b) { if b { lock t as mut v { v += 1 } } }\n\
-                 u8 main() { smu i64 o = 0\n lock o as mut v { maybe(false) }\n 0 }");
+    assert!(errors(&o).iter().any(|e| e.contains("deadlock: `add` may wait (lock or join)")));
+}
+
+/// Q43 of D104: a function that may wait on some path, or through a call, must not be called inside a `lock` block;
+/// the error shows the chain of calls to the wait. `assume unlocked` before the wait is the escape.
+#[test]
+fn calls_of_functions_that_may_wait_inside_locks_are_errors() {
+    let src = |assume: &str| {
+        format!(
+            "smu i64 t = 0\nu0 maybe(u1 b) {{ if b {{ {assume}\n lock t as mut v {{ v += 1 }} }} }}\n\
+             u0 outer(u1 b) {{ maybe(b) }}\n\
+             u8 main() {{ smu i64 o = 0\n lock o as mut v {{ outer(false) }}\n 0 }}"
+        )
+    };
+    let text = src("");
+    let o = run(&text);
+    let [d] = o.hbc.diags.as_slice() else { panic!("one error expected: {:?}", errors(&o)) };
+    assert!(d.msg.starts_with("deadlock: `outer` may wait (lock or join)"), "{}", d.msg);
+    let labels = d.labels_by_line(&text);
+    assert_eq!(labels, vec![
+        "6: this `lock` block holds a lock on shared-mutable storage until its end",
+        "4: `outer` calls `maybe` here, which may wait",
+        "3: `maybe` waits here (it locks shared-mutable storage or joins)",
+    ]);
+    assert!(d.hints().iter().any(|h| h.contains("`assume unlocked`")), "{:?}", d.hints());
+    let o = run(&src("assume unlocked"));
     assert!(errors(&o).is_empty(), "{:?}", errors(&o));
-    assert!(!o.reasons("maybe", RtKind::DeadlockCheck).is_empty());
+    // the test of the assumption stays, the check of the wait is proven
+    assert!(matches!(o.verdicts("maybe", RtKind::DeadlockCheck)[..], [Verdict::Residual(_), Verdict::Proven]));
 }
 
 #[test]
@@ -65,19 +89,32 @@ fn isolation_of_values_without_links_is_proven() {
     let o = run("@affine struct P(i32 x, *i32 y)\nu8 main() { v := P(1, new 2)\n p := context { w := v\n w.x }\n \
                  i32 r = Promise::join(p)\n 0 }");
     assert!(o.all_proven("main", RtKind::IsolationCheck));
-    // objects of a type the program links to may have links from outside
+    // a link of the starting function still points into the moved object: the check stays, naming the holder
     let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n i32 a = l.x\n \
                  p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
-    assert!(o.reasons("main", RtKind::IsolationCheck).contains(&ReasonKind::HeapTarget));
+    assert!(o.all_proven("main", RtKind::IsolationCheck), "`l` is not used again: it ends at its last use");
+    let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n &N l = &*n\n \
+                 p := context { m := n\n m.x }\n i32 r = Promise::join(p) + l.x\n 0 }");
+    assert_eq!(o.reasons("main", RtKind::IsolationCheck), vec![ReasonKind::PathJoin], "`l` is used afterwards");
+    // the link ends before the context starts: no link of the program points into the moved object
+    let o = run("copy struct N(i32 x)\nu8 main() { n := new N(1)\n { &N l = &*n\n i32 a = l.x }\n \
+                 p := context { m := n\n m.x }\n i32 r = Promise::join(p)\n 0 }");
+    assert!(o.all_proven("main", RtKind::IsolationCheck));
+    // an owner parameter whose object a caller still links into: the region is not closed on entry
+    let o = run("use std.io\ncopy struct N(i32 x)\n\
+                 i32 start(*mut N n) { p := context { m := n\n m.x }\n Promise::join(p) }\n\
+                 u8 main() { n := new N(1)\n &N l = &*n\n i32 r = start(n)\n io::println(f\"{l.x}\")\n 0 }");
+    assert!(o.reasons("start", RtKind::IsolationCheck).contains(&ReasonKind::HeapTarget));
 }
 
 #[test]
 fn context_views_stay_and_definite_conflicts_are_refuted() {
-    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { a.t }\n i32 b = a.t\n \
+    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { &A l = &a\n l.t }\n i32 b = a.t\n \
                  i32 r = Promise::join(p)\n a.t = 2\n 0 }");
     assert!(o.reasons("main", RtKind::ViewRegistration).contains(&ReasonKind::Threads));
     assert!(errors(&o).is_empty(), "reads and accesses after the join are fine: {:?}", errors(&o));
-    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { a.t = 3 }\n i32 b = a.t\n \
+    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n \
+                 p := context { &mut A l = &mut a\n l.t = 3 }\n i32 b = a.t\n \
                  Promise::join(p)\n 0 }");
     assert!(errors(&o).iter().any(|e| e.contains("`a` cannot be read here: a running context uses it")));
 }

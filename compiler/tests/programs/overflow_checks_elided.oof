@@ -21,7 +21,7 @@ u64 lcg(usize n) {
     seed
 }
 
-bool is_space(u8 c) { c == 32 }
+u1 is_space(u8 c) { c == 32 }
 
 // counters below a bound, a short-circuit loop condition and the difference of ordered indices
 usize longest_word([]u8 text) {
@@ -62,7 +62,7 @@ u8 count_to_max() {
     if i == last { i } else { 0 }
 }
 
-i32 scaled(u8 a, i8 b, bool c) {
+i32 scaled(u8 a, i8 b, u1 c) {
     a as i32 * 1000 - b as i32 * 1000 + c as i32
 }
 
@@ -72,13 +72,13 @@ u32 low_bits(u32 x) {
 
 u8 main() {
     mut text := [104u8, 101, 108, 108, 111, 32, 32, 119, 111, 114, 108, 100, 115, 32, 33]
-    io::println("hash %", hash(&text))
-    io::println("lcg %", lcg(1000))
-    io::println("longest %", longest_word(&text))
+    io::println(f"hash {hash(&text)}")
+    io::println(f"lcg {lcg(1000)}")
+    io::println(f"longest {longest_word(&text)}")
     reverse(&mut text)
-    io::println("reversed % %", text[0], hash(&text))
-    io::println("max %", count_to_max())
-    io::println("scaled % %", scaled(255, -128, true), scaled(0, 127, false))
-    io::println("bits % %", low_bits(4294967295), low_bits(511))
+    io::println(f"reversed {text[0]} {hash(&text)}")
+    io::println(f"max {count_to_max()}")
+    io::println(f"scaled {scaled(255, -128, true)} {scaled(0, 127, false)}")
+    io::println(f"bits {low_bits(4294967295)} {low_bits(511)}")
     0
 }

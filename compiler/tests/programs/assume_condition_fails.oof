@@ -1,0 +1,8 @@
+//@ panic: runtime check S0001 in main failed: the assumed condition `xs.len > 1` does not hold
+// A false assumption panics, naming the condition.
+u8 main() {
+    mut xs := new [i32]
+    xs.push(4)
+    assume xs.len > 1
+    0
+}

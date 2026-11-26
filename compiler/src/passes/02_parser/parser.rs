@@ -40,6 +40,7 @@ pub use self::ids::renumber_module;
 use crate::datastructures::ir::ast;
 use crate::passes::lexer::{lex, Keyword, Punct, Token, TokenKind};
 use crate::datastructures::span::Span;
+use crate::utils::diag::Fix;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
@@ -49,6 +50,20 @@ pub struct ParseError {
     pub notes: Vec<String>,
     /// secondary locations with their messages
     pub labels: Vec<(Span, String)>,
+    /// mechanical fixes, shown as hints after the notes
+    pub fixes: Vec<Fix>,
+}
+
+impl ParseError {
+    /// An error without notes, labels and fixes.
+    pub fn new(msg: impl Into<String>, span: Span) -> Self {
+        ParseError { msg: msg.into(), span, notes: vec![], labels: vec![], fixes: vec![] }
+    }
+
+    /// An error with a hint that tells how to fix it.
+    pub fn with_hint(msg: impl Into<String>, span: Span, hint: &str) -> Self {
+        ParseError { notes: vec![format!("hint: {hint}")], ..ParseError::new(msg, span) }
+    }
 }
 
 /// Parses a whole module. Lexer errors are included in the returned errors.
@@ -156,6 +171,8 @@ pub(super) struct Parser {
     line_starts: Vec<usize>,
     /// the columns of the items being parsed, innermost last (see `at_item_after_unclosed_block`)
     pub(super) item_columns: Vec<usize>,
+    /// while the header of an impl is parsed: the bounds written at the type parameters (`Vector[T: Copy]`, D122)
+    pub(super) header_bounds: Option<Vec<ast::GenericParam>>,
 }
 
 impl Parser {
@@ -170,10 +187,13 @@ impl Parser {
             pos: 0,
             errors: lex_errors
                 .into_iter()
-                .map(|e| ParseError { msg: e.msg, span: e.loc, notes: vec![], labels: vec![] })
+                .map(|e| {
+                    ParseError::with_hint(e.msg, e.loc, e.hint)
+                })
                 .collect(),
             line_starts: std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect(),
             item_columns: Vec::new(),
+            header_bounds: None,
             depth: 0,
             newlines: true,
             in_guard: false,
@@ -330,13 +350,19 @@ impl Parser {
     // Errors, backtracking, recovery
     // --------------------------------------------------------------------------------------------
 
-    pub(super) fn error(&mut self, msg: impl Into<String>, span: Span) {
-        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![], labels: vec![] });
-    }
-
     /// An error with a hint that tells how to fix it.
     pub(super) fn error_hint(&mut self, msg: impl Into<String>, span: Span, hint: &str) {
-        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![format!("hint: {hint}")], labels: vec![] });
+        self.errors.push(ParseError::with_hint(msg, span, hint));
+    }
+
+    /// An error with the mechanical fixes that resolve it.
+    pub(super) fn error_fixes(&mut self, msg: impl Into<String>, span: Span, fixes: Vec<Fix>) {
+        self.errors.push(ParseError { fixes, ..ParseError::new(msg, span) });
+    }
+
+    /// Whether an error has been recorded at `span`.
+    pub(super) fn reported_at(&self, span: Span) -> bool {
+        self.errors.iter().any(|e| e.span == span)
     }
 
     /// Records a complete error: message, notes (hints prefixed with `hint: `) and labelled secondary locations.
@@ -354,11 +380,35 @@ impl Parser {
     /// token, because the lexer has reported it already.
     pub(super) fn unexpected(&mut self, what: &str) -> Fatal {
         if *self.peek() != TokenKind::Error {
-            let msg = format!("expected {}, found {}", what, describe(self.peek()));
+            let found = describe(self.peek());
+            let msg = format!("expected {}, found {}", what, found);
             let span = self.span();
-            self.error(msg, span);
+            let hint = match self.peek() {
+                TokenKind::Eof => format!("the input ends too early: add {what}"),
+                _ => format!("write {what} here, or remove the {found}"),
+            };
+            let labels = self.unclosed_delimiter().into_iter().collect();
+            self.push_error(ParseError { labels, ..ParseError::with_hint(msg, span, &hint) });
         }
         Fatal
+    }
+
+    /// The innermost delimiter (`(`, `[` or `{`) before the current token that is not closed yet, labelled.
+    fn unclosed_delimiter(&self) -> Option<(Span, String)> {
+        let mut depth = 0usize;
+        for t in self.tokens[..self.pos].iter().rev() {
+            match t.kind {
+                TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => depth += 1,
+                TokenKind::Punct(p @ (Punct::LParen | Punct::LBracket | Punct::LBrace)) => {
+                    if depth == 0 {
+                        return Some((t.loc, format!("the `{}` opened here is not closed yet", punct_str(p))));
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {
@@ -380,7 +430,7 @@ impl Parser {
     pub(super) fn nested<T>(&mut self, f: impl FnOnce(&mut Parser) -> PResult<T>) -> PResult<T> {
         if self.depth >= MAX_DEPTH {
             let span = self.span();
-            self.error("input is nested too deeply", span);
+            self.error_hint("input is nested too deeply", span, "split the nested parts into functions or variables");
             return Err(Fatal);
         }
         let saved = self.depth;
@@ -395,7 +445,8 @@ impl Parser {
     pub(super) fn deepen(&mut self) -> PResult<()> {
         if self.depth >= MAX_DEPTH {
             let span = self.span();
-            self.error("expression is too deeply nested", span);
+            let hint = "split the expression with intermediate variables";
+            self.error_hint("expression is too deeply nested", span, hint);
             return Err(Fatal);
         }
         self.depth += 1;
@@ -463,6 +514,7 @@ impl Parser {
                 "hint: add the missing `}` before the item, or indent the line if it belongs to the block".into(),
             ],
             labels: vec![(self.span(), "the next item starts here, at the indentation of the enclosing item".into())],
+            fixes: vec![],
         });
         true
     }
@@ -533,6 +585,7 @@ pub(super) fn punct_str(p: Punct) -> &'static str {
         ColonEq => ":=",
         DotDot => "..",
         FatArrow => "=>",
+        Arrow => "->",
         BangBang => "!!",
         QuestionBang => "?!",
         QuestionQuestion => "??",
@@ -580,6 +633,7 @@ pub(super) fn describe(kind: &TokenKind) -> String {
         TokenKind::Float { .. } => "floating point literal".to_string(),
         TokenKind::Char(_) => "character literal".to_string(),
         TokenKind::Str(_) => "string literal".to_string(),
+        TokenKind::FStr(_) => "f-string".to_string(),
         TokenKind::Punct(p) => format!("`{}`", punct_str(*p)),
         TokenKind::Error => "invalid token".to_string(),
         TokenKind::Eof => "end of input".to_string(),

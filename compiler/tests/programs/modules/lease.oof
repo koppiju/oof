@@ -1,0 +1,16 @@
+// Enums with destructors of their own, for `enum_payload_bound_in_other_module.oof`: binding their payload by value
+// skips the destructor, so only this module may do it.
+use std.io
+
+@affine pub struct Token(pub i32 id)
+
+@affine pub enum Lease(Active(*Token t), Expired)
+
+impl Lease {
+    @implicit pub u0 drop(Self self) {
+        match &self {
+            Lease::Active(t) => io::println(f"returning token {t.id}"),
+            Lease::Expired => io::println("expired"),
+        }
+    }
+}

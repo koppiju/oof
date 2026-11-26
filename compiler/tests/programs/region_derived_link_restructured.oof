@@ -1,0 +1,22 @@
+//@ compile-fail: `h` may still link into it and is used afterwards
+// The link in `k` is derived from the link in `h` (first node owns second node). Moving owners behind owners
+// changes the shape of the ownership forest: afterwards the first node is owned by the second one, and `h` points
+// into what `k.next = none` destroys. Derived-link facts end at such moves, so the check stays.
+// The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
+use std.io
+@affine struct Node(i32 v, ?*mut Node next)
+@affine struct List(?*mut Node head)
+u8 main() {
+    mut l := new List(some(new Node(1, some(new Node(2, none)))))
+    if some(h) = &mut l.head {
+        if some(k) = &mut h.next {
+            mut ?*mut Node b = h.next
+            mut ?*mut Node a = l.head
+            k.next = a
+            k.next = none
+            io::println(f"{h.v} {k.v}")
+            discard b
+        }
+    }
+    0
+}

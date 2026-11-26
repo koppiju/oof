@@ -1,0 +1,17 @@
+//@ run
+// `p[i]` of a raw pointer is the address `p + i` (D125): computing it is safe, accessing the element needs `unsafe`.
+use std.io
+
+u8 main() {
+    mut [i32; 4] a = [10, 20, 30, 40]
+    &mut i32 first = &mut a[0]
+    #mut i32 p = first as #mut i32
+    #mut i32 third = p[2]                 // no dereference, no unsafe context
+    unsafe {
+        *p[1] = 21
+        *third += 1
+        io::println(f"{*p[0]} {*p[1]} {*third}")
+    }
+    io::println(f"{a[1]} {third - p}")
+    0
+}

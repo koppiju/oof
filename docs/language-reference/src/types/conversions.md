@@ -9,7 +9,7 @@ exist; they are never chained.
 
 | From | To | Note |
 |---|---|---|
-| untyped integer literal | any integer or floating point type | value must be representable |
+| untyped integer literal | any integer or floating point type | value must be representable (exactly, for floating point types) |
 | untyped float literal | `f32`, `f64` | |
 | `u8`/`u16`/`u32` | any wider unsigned type, any signed type that is wider | lossless widening |
 | `i8`/`i16`/`i32` | any wider signed type | lossless widening |
@@ -18,15 +18,26 @@ exist; they are never chained.
 | `f32` | `f64` | |
 | `&mut T` | `&T` | |
 | `?&mut T` | `?&T` | |
-| `*T` | `&T` | link to the owner's target |
-| mutable `*T` place | `&mut T` | |
+| `*mut T` | `*T` | freezes the target (*since 0.0.7*; see [Frozen values](indirection.md#frozen-values)) |
+| `?*mut T` | `?*T` | |
+| `*T`, `*mut T` | `&T` | link to the owner's target |
+| `*mut T` that is not frozen | `&mut T` | |
 | `[T; N]`, `[T]` | `[]T` (and `[]mut T` from mutable places) | slice of all elements |
 | `&[T; N]`, `&[T]` | `[]T` | slice of all elements of the linked array or buffer |
 | `&mut [T; N]`, `&mut [T]` | `[]mut T` (or `[]T`) | |
-| `?*T` place | `?&T` (`?&mut T` from mutable places) | optional link to the owner's target |
-| `T` | `?T` | wraps in `some` |
+| `?*T`, `?*mut T` | `?&T` (`?&mut T` from a `?*mut T` that is not frozen) | optional link to the owner's target |
+| `T` | `?T` | wraps in `some`; a `*mut T` may freeze on the way (`?*T x = new T(..)`) |
 | `none` | `?T` | |
 | `S` | `T` | where `T` has an `@implicit` constructor taking an `S` (planned, not supported yet) |
+
+Owner mutability converts only at the top of a type. Inside other types the owner types must match exactly
+(*invariance*): `[*mut T]` does not convert to `[*T]`, `&mut *mut T` not to `&mut *T`, `Box[*mut T]` not to
+`Box[*T]`. Through a mutable link it would be unsound: with `&mut *T r = &mut m` for `m: *mut T`, `*r = frozen` would
+make a frozen object mutable through `m`. Under an immutable link, or for a container value that is moved as a whole,
+it would be sound, but oof keeps the rule uniform (move the elements one by one to freeze them).
+
+When the type arguments of a generic call are inferred, an argument `*mut T` takes the type `*T` that the expected
+type asks for: `Pair[u8, *i32] p = Pair(7, new 40)` is a `Pair[u8, *i32]`.
 
 The conversions from an owner to a link and from an array or growable array to a slice link apply to places and to
 value expressions. A value expression is first stored in a temporary, which lives until the end of the enclosing
@@ -62,7 +73,10 @@ expression is ill-typed.
 
 - integer ↔ integer: truncation or extension (two's complement); never panics,
 - integer ↔ floating point: rounding toward zero, saturating at the bounds, `NaN` becomes `0`,
-- `char` ↔ `u8`, `bool` → integer (`false` = 0, `true` = 1),
+- `char` ↔ `u8`, `u1` → integer (`false` = 0, `true` = 1),
 - enum without payload → integer (its discriminant),
 - link → raw pointer of the same mutability, raw pointer ↔ `usize`,
+- raw pointer → raw pointer of any pointee and mutability: `p as #u8`, `p as #mut Header` (*since 0.0.7*; like
+  pointer casts in C, only the type changes, the address stays). Writing through a `#mut` pointer derived from an
+  immutable source remains undefined behavior ([Unsafe code](../unsafe.md#undefined-behavior)),
 - between a type created with [`extend`](../items/extend.md) and its source type, if the extension allows it.

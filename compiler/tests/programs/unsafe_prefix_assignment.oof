@@ -1,0 +1,14 @@
+//@ run
+// The prefix form `unsafe e` covers the whole following expression, assignments included (D126).
+use std.io
+
+u8 main() {
+    mut i32 x = 5
+    &mut i32 r = &mut x
+    #mut i32 q = r as #mut i32
+    unsafe *q = 7                   // `unsafe { *q = 7 }`
+    unsafe *q += 1
+    i32 y = unsafe *q * 2 + 1       // the whole initializer is in the unsafe context
+    io::println(f"{x} {y}")
+    0
+}

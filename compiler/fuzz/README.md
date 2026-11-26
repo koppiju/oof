@@ -41,7 +41,8 @@ generator), every violation signature with the seeds that showed it, and the sav
 
 Every program is compiled in four configurations — `--hbc=full` and `--hbc=optimized`, each with
 `--ownership-repr=parent` and `--ownership-repr=label` — with `OOFC_CFLAGS="-fsanitize=address,undefined ..."`,
-and run with `ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=1`. The compiler itself runs in a child
+and run with `ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=1` (on macOS without `detect_leaks`: there is
+no LeakSanitizer there, so leaks are not found). The compiler itself runs in a child
 process (the hidden `compile-worker` subcommand), so crashes and hangs are observed, not suffered.
 
 A program violates the guarantee if
@@ -54,38 +55,56 @@ A program violates the guarantee if
 | `missed-check` | the optimized program runs on where the fully instrumented one fails a check |
 | `mode-divergence` | full and optimized instrumentation differ in stdout, exit status or the failing check |
 | `repr-divergence` | the two ownership representations differ |
-| `spurious-refutation` | the optimized analysis rejects the program (`check ... always fails`), but the full instrumentation runs the refuted statement without failing (confirmed by re-running with a marker printed before it; a refuted check that may lie in a `catch` fallback, or after a possible early exit from its block, is not confirmed this way and not reported) |
+| `spurious-refutation` | the optimized analysis rejects the program (`check ... always fails`, or an access that conflicts with a running context), but the full instrumentation runs the refuted statement without failing (confirmed by re-running with a marker printed before it; a refuted check that may lie in a `catch` fallback, or after a possible early exit from its block, is not confirmed this way and not reported) |
 | `optimized-only-rejection`, `full-only-rejection` | the modes disagree on whether the program is valid for another reason |
 
 The optimized analysis may legitimately reject what the full instrumentation only detects at run time; that is not
-a violation.
+a violation. Neither is a rejection for a static obligation that only the optimized analysis checks (D104: a function
+that may wait is called while a lock is held; D124: a link variable that may link into storage that is destroyed or
+moved is used afterwards), even if the program runs without failing.
 
-Violations are deduplicated by a *signature*: the kind, refined by the failing check (`L`, `R`, `O`, `I`, `A`, ...),
+Violations are deduplicated by a *signature*: the kind, refined by the failing check (`L`, `R`, `O`, `A`, ...),
 the crashing compiler location, the C error, or the configuration of a sanitizer report.
 
 ## Generator
 
 `src/generator/` builds programs by construction from a small typed grammar, so that nearly all of them type-check:
 
-- `items.rs`: two or three structs with `i32`, optional owner (`?*S`), owner (`*S`), inline struct, optional
-  link (`?&S`, `?&mut S`, `?&i32`) and buffer (`[i32]`, `[*S]`, `[&S]`) fields, destructors that print, an enum
-  `A(i32) | B(*S) | C`, an error set, and functions and methods with link, owner, optional, buffer-link and struct
+- `items.rs`: two or three structs with `i32`, optional owner (`?*mut S`), owner (`*mut S`), inline struct, optional
+  link (`?&S`, `?&mut S`, `?&i32`) and buffer (`[i32]`, `[*mut S]`, `[&S]`) fields, destructors that print, an enum
+  `A(i32) | B(*mut S) | C | D(&S)` (owners always have mutable targets; the last variant in some programs), an error
+  set, and functions and methods with link, owner, optional, buffer-link and struct
   parameters and returned links/owners (calls only go to earlier functions, so nothing recurses).
-- `stmt.rs`: declarations, overwrites (which destroy the old value), stores of links into heap objects, buffer
-  `push`/`pop`/growth loops/element accesses (guarded by `if b.len > K`), calls, `if`/`while`/`for`, blocks,
+- `stmt.rs`: declarations, overwrites (which destroy the old value), stores of links into heap objects, arrays of
+  links in locals (`a := [&p, &q]`), buffer
+  `push`/`pop`/growth loops/element accesses (guarded by `if b.len > K`), loops over the elements of growable arrays
+  (consuming `for x in b`, copying, and linking `for &x` / `for &mut x`), calls, `if`/`while`/`for`, blocks,
   `if some(..) =` (by value or as a link), `lock` blocks, `match`, early `return`, `oof::E` failures,
-  `break`/`continue` and `discard`.
+  `break`/`continue`, `discard`, and `assume unlinked(..)` / `assume unviewed(..)` / `assume unlocked` (a runtime
+  test in both modes, a fact for the optimized analysis afterwards).
 - `expr.rs`: expressions of a required type: literals, reads of places, arithmetic kept below 1000 (no overflow),
-  constructors, links `&p`/`&mut p`/sub-slices, `?!`, and calls with `!`, `!!` or `catch`.
+  constructors, links `&p`/`&mut p`/sub-slices (half of them into heap storage owned by a variable), `?!`, and calls with `!`, `!!` or `catch`.
 - `indexing.rs`: reads with a variable `usize` index compared with the length of an integer array (a fixed-size
   array literal or an array or slice in scope) and then changed directly, through a link to it, by a function given
   a link to it (`fz_bump`) or by the destructor of a value storing such a link (`FzBump`), before the access: facts
   of the bounds analysis about locals whose address is taken must not survive these changes.
+- `exchange.rs`: `replace(&mut place, value)` (the old value lives on in a new local) and `swap(&mut a, &mut b)` of
+  owners, optional owners, whole structs, arrays and links; `fz_relinkN(&mut h, link)`, a callee that replaces the
+  link in a link variable through a link to the variable.
+- `concurrency.rs`: context blocks — with statements, with a value moved in (which must be isolated), or *quiet*
+  ones that only compute an integer from what they read — a few statements of the enclosing code while the context
+  is not joined, and the join; shared-mutable integers (`smu i32`, local and global) and `lock` blocks on them.
+  **Contexts are deterministic:** the two sides never run at the same time. They hand over through a shared-mutable
+  flag (`fz_wait`/`fz_signal`): either the context runs first and the enclosing code continues while its views are
+  still held, or the context starts only when the enclosing code has reached the join — and then uses whatever the
+  enclosing code wrongly relocated or destroyed. Data races are therefore not what this fuzzer looks for (the test
+  suite runs the concurrent programs under ThreadSanitizer); the checks that prevent them are.
+- global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i32 fz_shared`, and a
+  thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
   in loops, merges after branches), and the places reachable from them, so that moved values are not used again.
 
-Dynamic violations — dangling links, relocation of linked buffers, ownership cycles, conflicts with held views,
-fields moved out through links — are *not* avoided: the runtime checks have to catch them, identically in all
+Dynamic violations — dangling links, relocation of linked buffers, ownership cycles, conflicts with held views — are *not* avoided: the runtime checks have to catch them, identically in all
 configurations. Programs are deterministic and print their values (and a checksum `cs`).
 
 ## Reducer
@@ -93,6 +112,7 @@ configurations. Programs are deterministic and print their values (and a checksu
 `src/reduce.rs` minimizes a violating program line by line (the generator prints one statement per line): it deletes
 blocks and lines, replaces blocks by their bodies (or by one branch of an `if`/`else`), and replaces conditions by
 `true`/`false` and literals by `0`/`1`, keeping every change for which a violation with the same signature persists
-in the configurations that showed it. The result is saved as `findings/NNN_<kind>.oof` with a header comment
+in the configurations that showed it. The hand-overs of contexts (`fz_wait`, `fz_signal` and their definitions) are
+never removed, so a reduced program still behaves the same on every run. The result is saved as `findings/NNN_<kind>.oof` with a header comment
 describing the violation and the outcomes in all configurations (source locations in the header refer to the program
 without the header).

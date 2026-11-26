@@ -7,7 +7,7 @@ use std.io
 u0 rows(usize base, usize width, usize count) {
     for j in 0..count {
         index := base * width + j
-        io::println("row % at %", j, index)
+        io::println(f"row {j} at {index}")
     }
 }
 

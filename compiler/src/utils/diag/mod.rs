@@ -35,6 +35,43 @@ pub struct Label {
     pub msg: String,
 }
 
+/// A replacement of the text at `span` by `text`, in the module of the diagnostic it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    pub span: Span,
+    pub text: String,
+}
+
+impl Edit {
+    /// The removal of `span` from `source` with the blanks after it; a line that becomes blank is removed whole.
+    pub fn removal(source: &str, span: Span) -> Edit {
+        let rest = source.get(span.hi..).unwrap_or_default();
+        let hi = span.hi + (rest.len() - rest.trim_start_matches([' ', '\t']).len());
+        let line_start = source[..span.lo].rfind('\n').map_or(0, |i| i + 1);
+        let blank_before = source[line_start..span.lo].trim().is_empty();
+        let span = match source[hi..].starts_with('\n') && blank_before {
+            true => Span::new(line_start, hi + 1),
+            false => Span::new(span.lo, hi),
+        };
+        Edit { span, text: String::new() }
+    }
+}
+
+/// A mechanical fix of a diagnostic: edits applied together, which editors offer as a code action. In text it is
+/// shown as the hint `hint: <title>` among the notes ([`Diag::fix`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fix {
+    pub title: String,
+    pub edits: Vec<Edit>,
+}
+
+impl Fix {
+    /// The fix that replaces the text at `span` by `text`.
+    pub fn replace(title: impl Into<String>, span: Span, text: impl Into<String>) -> Fix {
+        Fix { title: title.into(), edits: vec![Edit { span, text: text.into() }] }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diag {
     pub severity: Severity,
@@ -45,12 +82,14 @@ pub struct Diag {
     pub labels: Vec<Label>,
     /// free-form notes and hints printed after the source excerpt
     pub notes: Vec<String>,
+    /// the mechanical fixes among the hints
+    pub fixes: Vec<Fix>,
 }
 
 impl Diag {
     /// A diagnostic without labels and notes.
     pub fn new(severity: Severity, module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
-        Diag { severity, module, span, msg: msg.into(), labels: Vec::new(), notes: Vec::new() }
+        Diag { severity, module, span, msg: msg.into(), labels: Vec::new(), notes: Vec::new(), fixes: Vec::new() }
     }
 
     pub fn error(module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
@@ -74,6 +113,18 @@ impl Diag {
     /// Adds a note proposing a fix: `hint: ..`, rendered as help.
     pub fn hint(self, hint: impl AsRef<str>) -> Diag {
         self.note(format!("hint: {}", hint.as_ref()))
+    }
+
+    /// The hints (the notes starting with `hint: `), without the prefix.
+    pub fn hints(&self) -> Vec<&str> {
+        self.notes.iter().filter_map(|n| n.strip_prefix("hint: ")).collect()
+    }
+
+    /// Adds a hint that a mechanical fix performs, with the fix.
+    pub fn fix(self, fix: Fix) -> Diag {
+        let mut d = self.hint(&fix.title);
+        d.fixes.push(fix);
+        d
     }
 
     /// Adds the secondary location `l`.
@@ -105,9 +156,9 @@ impl Diag {
         self.labels.iter().map(|l| format!("{}: {}", line(l.span.lo), l.msg)).collect()
     }
 
-    /// The hints (the notes starting with `hint: `), without the prefix.
-    pub fn hints(&self) -> Vec<&str> {
-        self.notes.iter().filter_map(|n| n.strip_prefix("hint: ")).collect()
+    /// The source of the module of the diagnostic, `source`, after applying its first fix.
+    pub fn fixed(&self, source: &str) -> String {
+        self.fixes.first().expect("a diagnostic with a fix").apply(source)
     }
 }
 
@@ -141,4 +192,38 @@ pub fn unique<'d>(diags: impl IntoIterator<Item = &'d Diag>) -> Vec<&'d Diag> {
         }
     }
     out
+}
+
+#[cfg(test)]
+impl Fix {
+    /// `source` after the edits of the fix.
+    pub fn apply(&self, source: &str) -> String {
+        let mut edits: Vec<&Edit> = self.edits.iter().collect();
+        edits.sort_by_key(|e| std::cmp::Reverse(e.span.lo));
+        let mut out = source.to_string();
+        for e in edits {
+            out.replace_range(e.span.lo..e.span.hi, &e.text);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn apply(source: &str, edit: &Edit) -> String {
+        Fix { title: String::new(), edits: vec![edit.clone()] }.apply(source)
+    }
+
+    #[test]
+    fn removals_take_the_blanks_after_the_text_and_blank_lines() {
+        let source = "impl T {\n    @explicit\n    u0 drop(Self self) {}\n}\n@explicit  u0 f() {}\n";
+        let first = source.find("@explicit").unwrap();
+        let removal = Edit::removal(source, Span::new(first, first + "@explicit".len()));
+        assert_eq!(apply(source, &removal), "impl T {\n    u0 drop(Self self) {}\n}\n@explicit  u0 f() {}\n");
+        let second = source.rfind("@explicit").unwrap();
+        let removal = Edit::removal(source, Span::new(second, second + "@explicit".len()));
+        assert!(apply(source, &removal).ends_with("}\nu0 f() {}\n"));
+    }
 }

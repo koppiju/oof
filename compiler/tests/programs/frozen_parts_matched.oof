@@ -1,0 +1,22 @@
+//@ run
+// Parts of frozen values have their frozen types (`?*mut Node` reads as `?*Node`, `?&mut i32` as `?&i32`); matching
+// them reads the same storage as matching the declared types would.
+use std.io
+
+@affine struct Node(i32 v, ?*mut Node next, ?&mut i32 count)
+
+i32 second(&Node n) {
+    if some(c) = n.count { io::println(f"count {*c}") }     // c: &i32
+    if some(s) = &n.next { s.v } else { 0 }                  // s: &Node
+}
+
+u8 main() {
+    mut i32 counter = 7
+    *Node l = new Node(1, some(new Node(2, none, none)), some(&mut counter))
+    io::println(f"second {second(&*l)}")
+    if some(c) = l.count { io::println(f"again {*c}") }
+    *Node m = new Node(3, some(new Node(4, none, none)), none)
+    v, next, _ := *m                                          // next: ?*Node
+    if some(n) = next { io::println(f"first {v} then {n.v}") }
+    0
+}

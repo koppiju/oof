@@ -13,18 +13,18 @@ identifier     = ( letter | "_" ) { letter | digit | "_" } ;       // not a keyw
 letter         = "a" .. "z" | "A" .. "Z" ;
 digit          = "0" .. "9" ;
 
-keyword        = "as" | "break" | "catch" | "class" | "context" | "continue" | "discard" | "else" | "enum"
-               | "errset" | "extend" | "extern" | "false" | "fn" | "for" | "if" | "impl"
+keyword        = "as" | "assume" | "break" | "catch" | "class" | "context" | "continue" | "discard" | "else" | "enum"
+               | "errset" | "extend" | "extern" | "false" | "fn" | "for" | "if" | "ignore" | "impl"
                | "in" | "lock" | "loop" | "match" | "mut" | "new" | "none" | "oof"
                | "override" | "pub" | "return" | "Self" | "sizeof" | "some" | "static" | "struct"
                | "this" | "trait" | "true" | "typeof" | "unsafe" | "use" | "while" ;
-               // contextual: "smu", "empty", "all", "copy" (before "struct" / "enum");
+               // contextual: "smu", "empty", "all", "copy" (before "struct" / "enum"), "own" (after "#");
                // "class" is reserved: it is no longer part of the language (0.0.5)
 
 line_comment   = "//" { any character except line feed } ;
 block_comment  = "/*" { any character } "*/" ;                    // nests
 
-literal        = int_literal | float_literal | char_literal | string_literal | "true" | "false" ;
+literal        = int_literal | float_literal | char_literal | string_literal | f_string | "true" | "false" ;
 int_literal    = ( dec_digits | "0x" hex_digits | "0b" bin_digits | "0o" oct_digits ) [ int_suffix ] ;
 dec_digits     = digit { digit | "_" } ;
 hex_digits     = hex_digit { hex_digit | "_" } ;
@@ -38,6 +38,10 @@ exponent       = ( "e" | "E" ) [ "+" | "-" ] dec_digits ;
 float_suffix   = "f32" | "f64" ;
 char_literal   = "'" ( ascii character except "'", "\" and line feed | escape ) "'" ;
 string_literal = '"' { utf-8 character except '"', "\" and line feed | escape } '"' ;
+f_string       = 'f"' { utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}"
+                 | "{" expression [ ":" format_spec ] "}" } '"' ;      // since 0.0.7, see Formatting
+format_spec    = [ [ ascii character ] ( "<" | ">" | "^" ) ] [ "0" ] [ dec_digits ] [ "." dec_digits ]
+                 [ "x" | "X" | "o" | "b" ] ;
 escape         = "\n" | "\r" | "\t" | "\0" | "\\" | "\'" | "\"" | "\x" hex_digit hex_digit ;
 
 terminator     = ";" | line break ;
@@ -92,12 +96,12 @@ extend_entry    = { attribute } identifier [ "as" identifier ] ;
 // type declarations                                          (Structs, Enums, Error sets)
 struct_decl     = [ "copy" ] "struct" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;
 field           = [ "pub" ] type identifier ;
-enum_decl       = [ "copy" ] "enum" identifier [ generic_params ] "{" variant { "," variant } [ "," ] "}" ;
+enum_decl       = [ "copy" ] "enum" identifier [ generic_params ] "(" variant { "," variant } [ "," ] ")" ;
 variant         = identifier [ "=" const_expr ]                       // unit variant
                 | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
                 | identifier "(" field { "," field } [ "," ] ")" ;     // record variant
 errset_decl     = "errset" identifier
-                  ( "{" identifier { "," identifier } [ "," ] "}"
+                  ( "(" identifier { "," identifier } [ "," ] ")"
                   | "=" errset_ref "|" errset_ref { "|" errset_ref } terminator ) ;
 errset_ref      = path ;                                              // includes "empty" and "all"
 
@@ -118,8 +122,7 @@ const_expr      = expression ;                                        // restric
 trait_decl      = "trait" identifier [ generic_params ] "{" { trait_member } "}" ;
 trait_member    = { attribute } [ "unsafe" ] type fn_name [ generic_params ]
                   "(" [ params ] ")" [ error_clause ] ( terminator | block ) ;
-impl_decl       = "impl" [ generic_params ] type "{" { impl_member } "}"
-                | "impl" [ generic_params ] path "for" type "{" { impl_member } "}" ;
+impl_decl       = "impl" [ path "for" ] type "{" { impl_member } "}" ;   // parameters: see Generic impls
 impl_member     = { attribute } [ "pub" ] [ "override" ] [ "unsafe" ] type fn_name [ generic_params ]
                   "(" [ params ] ")" [ error_clause ] block ;
 fn_name         = identifier                                          // associated function
@@ -160,7 +163,8 @@ coalesce        = or_expr [ "??" coalesce ] ;
 or_expr         = and_expr { "||" and_expr } ;
 and_expr        = eq_expr { "&&" eq_expr } ;
 eq_expr         = ord_expr [ ( "==" | "!=" ) ord_expr ] ;
-ord_expr        = bitor [ ( "<" | "<=" | ">" | ">=" ) bitor ] ;
+ord_expr        = bitor [ ( "<" | "<=" | ">" | ">=" ) bitor | ( "in" | "!" "in" ) in_operand ] ;
+in_operand      = bitor | [ bitor ] ( ".." | "..=" ) [ bitor ] ;
 bitor           = bitxor { "|" bitxor } ;
 bitxor          = bitand { "^" bitand } ;
 bitand          = shift { "&" shift } ;
@@ -168,12 +172,14 @@ shift           = additive { ( "<<" | ">>" ) additive } ;
 additive        = mult { ( "+" | "-" ) mult } ;
 mult            = cast { ( "*" | "/" | "%" ) cast } ;
 cast            = prefix { "as" type } ;
-prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "unsafe" | "discard" ) prefix
+prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" | "ignore" ) prefix
+                | "unsafe" expression
                 | "new" "[" type "]"                                  // empty growable array
                 | postfix ;
 postfix         = primary_expr { call_args
                                | "[" bracket_arg { "," bracket_arg } [ "," ] "]"   // index or type arguments
                                | "." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]
+                               | "->" identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] call_args  // move call (since 0.0.6)
                                | "!"                                  // forward error
                                | "!!"                                 // panic on error
                                | "?!"                                 // unwrap or panic (since 0.0.2)
@@ -200,7 +206,8 @@ lambda          = "(" [ lambda_param { "," lambda_param } [ "," ] ] ")" "=>" exp
 lambda_param    = [ "mut" ] [ type ] identifier ;
 oof_expr        = "oof" "::" path [ "!!" ]
                 | "oof" expression [ "!!" ] ;
-jump_expr       = "return" [ expression ]
+jump_expr       = "assume" expression                // since 0.0.6
+                | "return" [ expression ]
                 | "break" [ expression ]
                 | "continue" ;
 
@@ -216,7 +223,7 @@ condition       = expression
                 | pattern "=" expression ;
 loop_expr       = "loop" block ;
 while_expr      = "while" condition block ;
-for_expr        = "for" [ "mut" ] [ type ] identifier "in" expression block ;
+for_expr        = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression block ;  // "&" binders since 0.0.6
 match_expr      = "match" expression "{" { match_arm } "}" ;
 match_arm       = pattern [ "if" expression ] "=>" ( expression "," | block_like [ "," ] ) ;  // last "," optional
 lock_block      = "lock" lock_target { "," lock_target } block ;
@@ -240,7 +247,7 @@ alternative     = "_"
                 | literal_pat [ ( ".." | "..=" ) literal_pat ]        // constant or range
                 | "none"
                 | "some" "(" pattern ")"
-                | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // variant; path has at least one "::"
+                | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // variant (a single name: of the matched enum)
                 | "(" pattern ")" ;
 literal_pat     = [ "-" ] int_literal | char_literal | "true" | "false" ;
 ```
@@ -256,13 +263,13 @@ type            = path [ type_args ]                       // named type, incl. 
                 | "?" type                                 // optional
                 | "[" type "]"                             // growable array
                 | "[" "]" [ "mut" ] type                   // slice
-                | "*" type                                 // owner
+                | "*" [ "mut" ] type                       // owner
                 | "&" [ "mut" ] type                       // link
-                | "#" [ "mut" ] type                       // raw pointer
+                | "#" [ "mut" | "own" ] type               // raw pointer, owning raw pointer (since 0.0.7)
                 | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
                                                            // function pointer
                 | "smu" type ;                             // shared-mutable storage (Concurrency)
 type_args       = "[" type { "," type } [ "," ] "]" ;
-primitive_type  = "u0" | "bool" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
+primitive_type  = "u0" | "u1" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
                 | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" ;
 ```

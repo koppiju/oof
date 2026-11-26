@@ -1,0 +1,28 @@
+//@ panic: runtime check L0002 in main failed
+// A link variable whose address was given away (`stash` keeps a link to `h`) can be changed by code that the
+// analysis of `main` does not see: `poke` makes `h` point at the node owned by `st.spare`, after `main` assigned
+// a link into `b` to it. The overwrite through `h` then destroys the node `inner` links to; its check must stay,
+// whatever `main` last assigned to `h`. (The region analysis used to prove it: `b` is linked by nothing else.)
+use std.io
+@affine struct Node(i32 v, ?*mut Node next)
+@affine struct Stash(?&mut &mut Node slot, ?*mut Node spare)
+u0 stash(&mut Stash st, &mut &mut Node r) { st.slot = some(r) }
+u0 poke(&mut Stash st) {
+    if some(r) = st.slot {
+        if some(n) = &mut st.spare { *r = n }
+    }
+}
+&Node child(&Stash st) { &*(st.spare?!).next?! }
+u8 main() {
+    mut st := Stash(none, some(new Node(1, some(new Node(2, none)))))
+    mut a := new Node(3, none)
+    mut b := new Node(4, some(new Node(5, none)))
+    mut &mut Node h = &mut *a
+    stash(&mut st, &mut h)
+    h = &mut *b
+    &Node inner = child(&st)
+    poke(&mut st)
+    h.next = none
+    io::println(f"{h.v} {inner.v}")
+    0
+}

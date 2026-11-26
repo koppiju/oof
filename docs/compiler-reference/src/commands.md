@@ -22,8 +22,9 @@ compiler (see [Environment variables](environment.md)).
 ## `oofc check`
 
 Runs the same passes as `build` up to and including the instrumentation report, but generates no C code and writes
-no file. It accepts the options of `build` except `-o` and `--ownership-repr`. Use it to see the errors and the
-report quickly, e.g. in scripts or before committing.
+no file. It accepts the options of `build` except `-o` (*since 0.0.6* also `--ownership-repr`: the lowering of the
+ownership checks decides which ownership bookkeeping the report lists). Use it to see the errors and the report
+quickly, e.g. in scripts or before committing.
 
 ## `oofc lsp`
 

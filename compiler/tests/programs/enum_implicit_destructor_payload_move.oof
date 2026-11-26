@@ -1,0 +1,34 @@
+//@ run
+// A `match` arm that binds the payload of a variant by value unpacks the enum as a whole: its destructor does not
+// run, and the arm owns the payload (`sink` destroys the leaf). An enum that is not unpacked runs its destructor.
+use std.io
+
+@affine struct Leaf(i32 id)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
+}
+
+@affine enum E(A(*Leaf l), B)
+
+impl E {
+    @implicit pub u0 drop(Self self) {
+        match &self {
+            E::A(l) => io::println(f"drop E::A with leaf {l.id}"),
+            E::B => io::println("drop E::B"),
+        }
+    }
+}
+
+u0 sink(*Leaf l) { io::println(f"sink {l.id}") }
+
+u8 main() {
+    e := E::A(new Leaf(7))
+    match e {
+        E::A(l) => sink(l),
+        E::B => io::println("b"),
+    }
+    kept := E::A(new Leaf(8))
+    io::println("end")
+    0
+}

@@ -1,0 +1,9 @@
+// A module whose `smu` global is initialized at run time (used by `smu_runtime_globals.oof`).
+use std.io
+
+pub [u32] defaults() {
+    io::println("registry: defaults")
+    new [10u32, 20]
+}
+
+pub smu [u32] slots = defaults()

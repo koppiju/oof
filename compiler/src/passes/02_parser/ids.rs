@@ -129,7 +129,10 @@ impl Renumber {
                 self.ty(elem);
                 self.expr(len);
             }
-            TypeKind::Optional(t) | TypeKind::Owner(t) | TypeKind::Buffer(t) | TypeKind::Smu(t) => self.ty(t),
+            TypeKind::Optional(t)
+            | TypeKind::Owner { target: t, .. }
+            | TypeKind::Buffer(t)
+            | TypeKind::Smu(t) => self.ty(t),
             TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => self.ty(target),
             TypeKind::Slice { elem, .. } => self.ty(elem),
             TypeKind::Fn { ret, params, .. } => {
@@ -191,6 +194,13 @@ impl Renumber {
         expr.id = self.id();
         match &mut expr.kind {
             ExprKind::Lit(_) | ExprKind::This | ExprKind::None | ExprKind::Continue => {}
+            ExprKind::FStr(parts) => {
+                for part in parts {
+                    if let FStrPart::Hole { expr, .. } = part {
+                        self.expr(expr);
+                    }
+                }
+            }
             ExprKind::Path { type_args, .. } => self.types(type_args),
             ExprKind::Some(e)
             | ExprKind::Paren(e)
@@ -199,6 +209,8 @@ impl Renumber {
             | ExprKind::Link { operand: e, .. }
             | ExprKind::New(e)
             | ExprKind::Discard(e)
+            | ExprKind::Ignore(e)
+            | ExprKind::Assume(e)
             | ExprKind::Unwrap(e)
             | ExprKind::Abort(e)
             | ExprKind::Forward(e)
@@ -214,7 +226,7 @@ impl Renumber {
             }
             ExprKind::Block(b) => self.block(b),
             ExprKind::NewBuffer(t) | ExprKind::Sizeof(t) => self.ty(t),
-            ExprKind::Binary { lhs, rhs, .. } => {
+            ExprKind::Binary { lhs, rhs, .. } | ExprKind::In { elem: lhs, seq: rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
             }

@@ -1,0 +1,180 @@
+//! Regions: links into heap storage owned by locals (`lifetime::regions`), their summaries and parameter facts.
+
+use super::*;
+use crate::passes::hbc::lifetime::regions;
+
+/// A box type and a heap object that stores a link to a `N`: links into `N` objects are counted by type.
+const BOX: &str = "copy struct N(i32 v)\n@affine struct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
+                   u0 stored(&mut Keep k) { n := new N(0)\n k.l = some(&*n)\n k.l = none }\n";
+
+#[test]
+fn checks_on_unlinked_regions_are_proven() {
+    // `stored` keeps links into `N` objects counted; the region of `x` is closed and no holder links into it
+    let o = run(&format!(
+        "{BOX}u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut x := Box(new N(1))\n \
+         {{ r := &*x.p\n i32 a = r.v }}\n x.p = new N(2)\n 0 }}"
+    ));
+    assert!(!o.all_proven("stored", RtKind::LifetimeCheck), "the type is counted");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn a_holder_that_may_link_into_the_region_keeps_the_check() {
+    let o = run(&format!(
+        "{BOX}u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut x := Box(new N(1))\n mut ?&N r = none\n \
+         if x.p.v > 0 {{ r = some(&*x.p) }}\n x.p = new N(2)\n i32 seen = if some(l) = r {{ l.v }} else {{ 0 }}\n 0 }}"
+    ));
+    let reasons = o.reasons("main", RtKind::LifetimeCheck);
+    assert!(reasons.contains(&ReasonKind::PathJoin), "{reasons:?}");
+    assert!(!reasons.contains(&ReasonKind::HeapTarget), "the region is tracked: {reasons:?}");
+}
+
+/// A link variable that is not used after the check has ended at its last use (D124): the check is proven.
+#[test]
+fn a_holder_not_used_after_the_check_has_ended() {
+    let o =
+        run(&format!("{BOX}u8 main() {{ mut x := Box(new N(1))\n &N r = &*x.p\n i32 v = r.v\n x.p = new N(2)\n 0 }}"));
+    assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn relocation_checks_follow_the_array_not_its_type() {
+    // a slice of one `[i32]` is stored in a heap object; the other array is never linked
+    let o = run("copy struct View([]i32 s)\n\
+         u8 main() { mut a := new [i32]\n a.push(1)\n v := new View(a[..])\n mut b := new [i32]\n b.push(2)\n \
+         a.push(3)\n 0 }");
+    let v = o.verdicts("main", RtKind::RelocationCheck);
+    assert_eq!(v[0], Verdict::Proven, "before the slice exists");
+    assert_eq!(v[1], Verdict::Proven, "`b` is never linked");
+    assert!(matches!(v[2], Verdict::Residual(_) | Verdict::Refuted(_)), "the stored slice opens the region of `a`");
+}
+
+/// A link stored in a heap object that a local owns is followed with that local (a carrier): the analysis does not
+/// see that the field was cleared, so the object keeps the check until it is gone.
+#[test]
+fn a_link_stored_in_an_owned_object_keeps_the_check_while_the_object_lives() {
+    let main = |end: &str| {
+        format!(
+            "{BOX}u8 main() {{ mut x := Box(new N(1))\n x.p = new N(2)\n {{ mut k := new Keep(none)\n \
+             k.l = some(&*x.p)\n k.l = none\n {end}\n 0 }}"
+        )
+    };
+    let o = run(&main("x.p = new N(3) }"));
+    let v = o.verdicts("main", RtKind::LifetimeCheck);
+    assert!(v.iter().any(|v| matches!(v, Verdict::Residual(_))), "`k` is alive at the overwrite: {v:?}");
+    assert_eq!(o.reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::StoredLink]);
+    let o = run(&main("}\n x.p = new N(3)"));
+    assert!(o.all_proven("main", RtKind::LifetimeCheck), "`k` is gone at the overwrite");
+}
+
+/// A link stored where the function cannot follow it (behind a link parameter) opens the region from there on.
+#[test]
+fn storing_a_link_opens_the_region_from_there_on() {
+    let o = run(&format!(
+        "{BOX}u0 f(&mut Keep k) {{ mut x := Box(new N(1))\n x.p = new N(2)\n k.l = some(&*x.p)\n k.l = none\n \
+         x.p = new N(3) }}\nu8 main() {{ mut k := new Keep(none)\n f(&mut *k)\n 0 }}"
+    ));
+    let v = o.verdicts("f", RtKind::LifetimeCheck);
+    assert_eq!(v.iter().filter(|v| **v == Verdict::Proven).count(), 1, "only the overwrite before the store: {v:?}");
+    assert!(o.reasons("f", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
+}
+
+#[test]
+fn owners_from_untracked_storage_open_the_region() {
+    let o = run(&format!(
+        "{BOX}@tls\nmut ?*mut N G = none\n\
+         u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut x := Box(new N(1))\n \
+         if some(n) = replace(&mut G, none) {{ x.p = n }}\n x.p = new N(2)\n 0 }}"
+    ));
+    assert!(!o.all_proven("main", RtKind::LifetimeCheck), "the object from the global may be linked");
+}
+
+/// The region summaries of the functions of `src`, by name.
+fn summaries_of(src: &str, check: impl FnOnce(&dyn Fn(&str) -> regions::RegionSummary)) {
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let mir = mir_build::build(&program, &typed);
+    let tcx = TyCx { program: &program, typed: &typed };
+    let rel = TypeRel::new(&tcx);
+    let mut s = summaries::compute(&rel, &mir.bodies);
+    regions::analyze(&rel, &mir.bodies, &mut s);
+    let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name && d.kind == DefKind::Fn).unwrap().0;
+    check(&|name| s.regions[&def(name)].clone());
+}
+
+#[test]
+fn region_summaries_describe_merges_openings_and_links() {
+    let src = "copy struct N(i32 v)\n@affine struct Box(*mut N p)\ncopy struct Keep(?&N l)\n\
+               u0 set(&mut Box b, *mut N n) { b.p = n }\n\
+               i32 read(&Box b) { b.p.v }\n\
+               &N get(&Box b) { &*b.p }\n\
+               u0 keep(&Box b, &mut Keep k) { k.l = some(&*b.p) }\n\
+               @tls\nmut ?&N G = none\nu0 stash(&Box b) { G = some(&*b.p) }\n\
+               *mut N fresh(i32 v) { new N(v) }\n\
+               *mut N same(*mut N n) { n }\n\
+               u0 forward(&mut Box b, *mut N n) { set(b, n) }\n\
+               u8 main() { 0 }";
+    summaries_of(src, |s| {
+        assert_eq!(s("set").class, vec![0, 0, 2], "the installed object joins the region of the box");
+        assert!(s("read").untouched(0));
+        assert!(s("get").links[0] && !s("get").open[0], "a returned link is the caller's");
+        assert!(!s("keep").open[0] && s("keep").links[0], "a link stored behind a parameter is the caller's");
+        assert!(s("stash").open[0], "the link stored in a global opens the region");
+        assert!(!s("fresh").open[1], "the result is a new object");
+        assert_eq!(s("same").class, vec![0, 0], "the result is the parameter");
+        assert_eq!(s("forward").class, vec![0, 0, 2], "effects of callees are included");
+    });
+}
+
+#[test]
+fn parameter_regions_are_closed_if_every_call_passes_a_closed_region() {
+    let reset = "u0 reset(&mut Box b) { b.p = new N(9) }\n";
+    let o = run(&format!(
+        "{BOX}{reset}u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut x := Box(new N(1))\n reset(&mut x)\n \
+         mut y := new Box(new N(2))\n reset(&mut *y)\n 0 }}"
+    ));
+    assert!(o.all_proven("reset", RtKind::LifetimeCheck));
+    // one caller holds a link into the region it passes
+    let o = run(&format!(
+        "use std.io\n{BOX}{reset}u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut x := Box(new N(1))\n \
+         reset(&mut x)\n mut y := Box(new N(2))\n r := &*y.p\n reset(&mut y)\n io::println(f\"{{r.v}}\")\n 0 }}"
+    ));
+    assert!(o.reasons("reset", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink), "untracked: by type");
+}
+
+#[test]
+fn the_holder_of_the_passed_link_does_not_open_the_parameter() {
+    let o = run(&format!(
+        "{BOX}u0 reset(&mut Box b) {{ b.p = new N(9) }}\n\
+         u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n mut y := new Box(new N(2))\n b := &mut *y\n \
+         reset(b)\n reset(b)\n 0 }}"
+    ));
+    assert!(o.all_proven("reset", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn functions_called_through_pointers_have_open_parameters() {
+    let o = run(&format!(
+        "{BOX}u0 reset(&mut Box b) {{ b.p = new N(9) }}\n\
+         u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n f := reset\n mut x := Box(new N(1))\n \
+         f(&mut x)\n 0 }}"
+    ));
+    assert!(!o.all_proven("reset", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn isolation_of_storage_lent_to_quiet_contexts_is_proven() {
+    let sum = "i64 sum(&[i64] v) { mut s := 0i64\n for i in 0..v.len { s += v[i] }\n s }\n";
+    let main = "u8 main() { mut data := new [i64]\n data.push(1)\n keep := new View(data[..])\n discard keep\n \
+                mut d := new [i64]\n d.push(2)\n p := context { F(&d) }\n q := context { F(&d) }\n \
+                i64 r = Promise::join(p) + Promise::join(q)\n 0 }";
+    let o = run(&format!("copy struct View([]i64 s)\n{sum}{}", main.replace('F', "sum")));
+    assert!(o.all_proven("main", RtKind::IsolationCheck));
+    // a context that takes a slice of the array is not quiet: while it runs, the count of the array is not zero
+    let first = "i64 first(&[i64] v) { s := v[..]\n s[0] }\n";
+    let o = run(&format!("copy struct View([]i64 s)\n{first}{}", main.replace('F', "first")));
+    let v = o.verdicts("main", RtKind::IsolationCheck);
+    assert_eq!(v[0], Verdict::Proven, "no context runs yet");
+    assert!(matches!(v[1], Verdict::Residual(_)), "the first context may hold a slice: {v:?}");
+}

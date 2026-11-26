@@ -31,12 +31,12 @@ impl Mono<'_> {
             TyKind::Fallible { value, errset } => TyKind::Fallible { value: self.instantiate_types(value), errset },
             TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
             TyKind::Optional(t) => TyKind::Optional(self.instantiate_types(t)),
-            TyKind::Owner(t) => TyKind::Owner(self.instantiate_types(t)),
+            TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: self.instantiate_types(target) },
             TyKind::Buffer(t) => TyKind::Buffer(self.instantiate_types(t)),
             TyKind::Promise(t) => TyKind::Promise(self.instantiate_types(t)),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.instantiate_types(target) },
             TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: self.instantiate_types(elem) },
-            TyKind::Raw { mutable, target } => TyKind::Raw { mutable, target: self.instantiate_types(target) },
+            TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: self.instantiate_types(target) },
             TyKind::Fn(f) => {
                 let params = f.params.iter().map(|p| self.instantiate_types(*p)).collect();
                 let ret = self.instantiate_types(f.ret);
@@ -74,7 +74,7 @@ impl Mono<'_> {
             }
             TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)
-            | TyKind::Owner(t)
+            | TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
             | TyKind::Promise(t)
             | TyKind::Link { target: t, .. }
@@ -95,11 +95,13 @@ impl Mono<'_> {
         let (module, span, name) = (d.module, d.span, d.name.clone());
         if !self.diags.iter().any(|x| x.span == span && x.module == module) {
             self.diags.push(
-                Diag::error(module, span, format!("instantiating `{}` does not terminate", name)).note(format!(
-                    "its type arguments grow without bound (nesting deeper than {}); a generic function must not \
-                     call itself with ever larger type arguments",
-                    MAX_TYPE_DEPTH
-                )),
+                Diag::error(module, span, format!("instantiating `{}` does not terminate", name))
+                    .note(format!(
+                        "its type arguments grow without bound (nesting deeper than {}); a generic function must not \
+                         call itself with ever larger type arguments",
+                        MAX_TYPE_DEPTH
+                    ))
+                    .hint("call the function recursively with the same type arguments, or use a non-generic helper"),
             );
         }
         true
@@ -246,11 +248,16 @@ impl Mono<'_> {
     pub(super) fn is_copy(&self, ty: TyId) -> bool {
         match self.typed.types.kind(ty) {
             TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => true,
-            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
+            TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => self.is_copy(*t),
             TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
             TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
-            TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) | TyKind::Param { .. } => false,
+            TyKind::Owner { .. }
+            | TyKind::Buffer(_)
+            | TyKind::Promise(_)
+            | TyKind::Smu(_)
+            | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
         }
     }

@@ -1,0 +1,164 @@
+# Assumptions: `assume`
+
+*Since 0.0.6*. Hybrid borrow checking turns some properties into **static obligations**: the compiler must
+prove them, or the program is rejected (the emptiness of an array of linear elements, see
+[Arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements), and of a
+[linear global](../items/globals.md#linear-globals) when its thread ends). Other properties are checked at
+run time where the compiler cannot prove them. The `assume` statement is the program's way to say "I know this
+holds; check it at run time, and rely on it":
+
+```oof
+drain(&mut workers)
+assume workers.len == 0     // checked at run time; afterwards a fact for the compiler
+```
+
+## Semantics
+
+```text
+assume <condition>
+```
+
+1. The condition is a `u1` expression **without side effects**. It is evaluated at run time.
+2. If it is false, the program panics, naming the condition:
+   `panic: runtime check S0001 in main failed: the assumed condition `workers.len == 0` does not hold`.
+3. Afterwards the condition is a **fact** for the static analyses: they treat the code after the `assume` like the
+   `true` branch of `if condition { .. }`. The fact holds until the first action that *might* invalidate it — an
+   assignment to a variable it uses, a write through a link that may reach one, a call that may change what it
+   reads.
+
+A condition `a && b` is assumed conjunct by conjunct: `assume a && b` is `assume a` followed by `assume b` (the same
+checks in the same order, with short-circuit evaluation). Each conjunct is a fact of its own and has its own check;
+a failing assumption names the conjunct that is false.
+
+An `assume` is the dynamic counterpart of a test: `if c { .. }` establishes the same fact statically on the branch
+where it holds, and handles the other case; `assume c` establishes it for the rest of the code and panics otherwise.
+
+### The condition
+
+The condition may read variables, fields, elements (`a[i]`) and lengths (`a.len`), test optionals (`o == none`,
+`o != none`), compare and combine values with
+the operators (`&&`, `||`, `!`, comparisons, arithmetic) and use the [memory predicates](#memory-predicates). It
+must not
+
+- call a function (the compiler cannot know that it has no side effects; call it before the `assume` and assume a
+  condition on its result),
+- assign, create a link, allocate,
+- contain control flow other than `&&` and `||` (`if`, `match`, blocks, loops),
+- move a value: a variable of a move type can only be used as a place (`x.len`, `x.field`).
+
+```text
+error: the condition of `assume` must be free of side effects, but it calls a function, which may have side effects
+note: `assume` checks its condition at run time and the compiler relies on it afterwards; evaluating it must not
+      change the program
+hint: call the function before the `assume`, store its result in a variable and assume a condition on the variable
+```
+
+## Memory predicates
+
+Four built-in predicates ask whether a check of hybrid borrow checking would succeed *now*. They are ordinary `u1`
+expressions: they can be used in `assume`, in `if` and `while`, anywhere. Their arguments are **places** (variables,
+fields, elements, dereferences), which they inspect without moving or linking them.
+
+| predicate | holds iff | the check it asks |
+|---|---|---|
+| `unlinked(p)` | no counted link points into the storage that destroying the value at `p` would free or check: the heap objects and element storage the value owns (transitively), and the storage root containing `p` (for a variable: its frame storage) | the lifetime check `L` of destroying `p` (for a growable array it includes its element storage, so it also implies the relocation check `R` of `p`) |
+| `owns(p, q)` | an object (or element storage) the value at `p` owns, transitively, is the storage root containing `q`; `p` holds owners | the ownership check `O` of installing `p` into `q` would **fail** |
+| `unviewed(p)` | no held view (a `lock` block, a running context) conflicts with a write to the root containing `p` | the access check `A` of a write to `p` |
+| `unlocked` | the thread holds no lock on shared-mutable storage | the deadlock check `D` (written without parentheses; `unlocked()` is accepted too) |
+
+```oof
+if unlinked(old) {
+    cache.evict(old)        // nothing links to `old` (or anything it owns)
+} else {
+    defer(old)              // handle the failing check instead of panicking
+}
+assume unlocked             // this function may wait: no caller may hold a lock here
+p->join()
+```
+
+For a place reached through a link, `unlinked(*n)` (or `unlinked(n.field)`) does not count the link it is reached
+through: the link in `n` is the access path itself, so the predicate asks whether links *other* than `n` point into
+the storage (*since 0.0.6*). A link derived from `n` that is still alive counts like any other link. Whether `n`
+points into a variable of a caller that other links point into is not known inside the function, so such a test
+stays a runtime test.
+
+A predicate is evaluated by running its check in *test* form: the same metadata is read (link counts, view states,
+the ownership forest, the thread's lock count), and the result is `false` where the check would fail. Because they
+read that metadata, the compiler keeps maintaining it where a predicate may observe it. Where the analysis proves
+the check, the predicate is the constant `true` (for `owns`: `false`) and costs nothing.
+
+`owns` is answered by walking the objects the value at `p` owns, in every lowering of the ownership check
+(O(size of the value)); it changes nothing.
+
+### Facts from predicates
+
+An `assume` (or an `if`) on a predicate is a fact for the analyses, which they use to prove the check it stands for
+later in the code (*since 0.0.6*):
+
+- after `assume unlinked(x)`, the lifetime check of destroying, overwriting or moving `x` (and the relocation check
+  of `x`) is proven until the next action that might create a link into it: a link creation, a call, an assignment
+  through a link, another assignment to or move out of `x` (an overwrite `x = ..` destroys the old value, which the
+  fact still covers);
+- after `assume unlocked`, the deadlock check of a wait (a `lock` on shared-mutable storage, `Promise::join`,
+  `Promise::cancel`) is proven until the next `lock` block on shared-mutable storage is entered;
+- after `assume unviewed(p)`, the access checks on the root of `p` are proven until the next view is registered (a
+  `lock` block, a call).
+
+The same analysis knows where an optional is `none` (*since 0.0.6*): after a failed `some(..)` test (`while some(n) =
+&mut p.next { .. }`, `if some(v) = p { .. } else { .. }`), after `p == none` and after `p = none`. Destroying or
+overwriting such an optional destroys nothing, so it needs no lifetime check, and the link counts only that check
+would read are not kept either. The fact ends where `p` may be written: an assignment to or move out of its
+variable, any assignment through a link (which may point to `p`), a call, or a lock. A list `append` that walks to the
+last node and stores the new node into its `next` thus needs no runtime operation at all:
+
+```oof
+mut &mut Node curr = this
+while some(next) = &mut curr.next { curr = next }
+curr.next = new Node(value, none, curr)      // `curr.next` is `none` here: nothing is destroyed
+```
+
+The check behind the predicate runs once, at the `assume`; the later checks it proves disappear from the report. An
+`assume` moved before a loop thus replaces one check per iteration by one check per loop.
+
+Facts are tracked through branches directly on a predicate (`if unlinked(x) { .. }`, `assume unlinked(x)`); a
+condition `unlinked(x) && c` in an `if` is first combined into one value, which loses the fact (nest the `if`s; in
+an `assume` the conjuncts are facts of their own). A lifetime check that an earlier `assume` proves is not reported as failing always: the
+assumption fails first.
+
+## In the report
+
+An `assume` whose condition the compiler cannot prove is a runtime check: it appears in the
+[instrumentation report](report.md) as an entry of kind **check (assumed)** with the code `S`, the category of what
+it assumes (`condition` for a plain condition) and the reason *assumed*:
+
+```text
+main (workers.oof:12)
+  S0001  check (assumed) condition       workers.oof:15:5
+         `workers.len == 0`
+         reason:  assumed — the program assumes `workers.len == 0`
+```
+
+The summary counts these checks among all checks: `3 entries (3 checks (1 assumed), 0 bookkeeping, 0 unsafe)`. An
+`assume a && b` has one entry per conjunct.
+Every runtime check of a program is therefore either inserted by the compiler (and reported with the reason why it
+could not be proven) or written in the source as an `assume` (and reported as assumed).
+
+An `assume` whose condition the compiler proves generates no check, and a warning asks to remove it, so that a
+program does not keep assumptions the compiler has learned to prove:
+
+```text
+warning: this `assume` always holds: `true`
+note: the compiler proves the condition, so the `assume` generates no check
+hint: remove the `assume`
+```
+
+Editors offer the removal as a quick fix (for a proven conjunct of `a && b`, the hint asks to remove the conjunct).
+
+The compiler proves an assumption if its condition is a constant `true` after its analyses (for the memory
+predicates: if the analysis proves the check the predicate stands for, or the predicate is already a fact).
+
+The category of an assumption is that of the first memory predicate in its condition (`lifetime` for `unlinked`,
+`ownership` for `owns`, `access` for `unviewed`, `deadlock` for `unlocked`), `condition` otherwise. The predicates in
+an `assume` have no entries of their own. A predicate used elsewhere (`if unlinked(x)`) that the compiler cannot
+prove is an entry of kind **test** with the code of its check (`L0002  test  lifetime`): it cannot fail, but it is
+runtime work and keeps the metadata it reads maintained.

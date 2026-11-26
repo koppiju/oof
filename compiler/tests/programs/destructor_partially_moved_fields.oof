@@ -7,13 +7,13 @@ use std.io
 @affine struct Leaf(i32 id)
 
 impl Leaf {
-    @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 
 @affine struct Pair(i32 id, *Leaf a, *Leaf b)
 
 impl Pair {
-    @implicit pub u0 drop(Self self) { io::println("drop pair % (b = %)", self.id, self.b.id) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop pair {self.id} (b = {self.b.id})") }
 }
 
 *Leaf leaf(i32 id) { new Leaf(id) }
@@ -24,10 +24,10 @@ u0 built_then_moved() {
     p.b = new Leaf(11)
     p.a = leaf(10)          // the last field (assigned by a call) completes `p`
     x := p.a
-    io::println("took %", x.id)
+    io::println(f"took {x.id}")
 }
 
-u0 maybe_completed(bool complete) {
+u0 maybe_completed(u1 complete) {
     mut Pair p
     p.id = 2
     p.b = new Leaf(21)
@@ -43,7 +43,7 @@ u0 completed_in_loop() {
         p.a = new Leaf(30 + i)
         p.b = new Leaf(40 + i)
         x := p.a
-        io::println("loop took %", x.id)
+        io::println(f"loop took {x.id}")
         i += 1
     }
 }

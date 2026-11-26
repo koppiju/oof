@@ -1,0 +1,18 @@
+//@ compile-fail: a link into the payload bound in place by `p` outlives its arm: it is kept in `k`, which outlives the arm
+// D121: a callee that stores a link it is given behind another argument (`k`) keeps a link into the payload beyond
+// the arm.
+@affine struct P(i32 x)
+@affine enum Opt(Some(P v), Nothing)
+@affine struct Keeper(?&P kept)
+
+u0 keep(&mut Keeper k, &P p) { k.kept = some(p) }
+
+u8 main() {
+    mut k := Keeper(none)
+    o := Opt::Some(P(1))
+    match &o {
+        Some(p) => keep(&mut k, &p),
+        Nothing => {}
+    }
+    0
+}

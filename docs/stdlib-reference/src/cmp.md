@@ -6,19 +6,19 @@ implementing `Ord` call `lt`, `le`, `gt` and `ge`
 where the operators are built in.
 
 ```oof
-pub copy enum Ordering { Less, Equal, Greater }
+pub copy enum Ordering(Less, Equal, Greater)
 
 pub trait Eq {
-    bool .eq(&Self other)
-    bool .ne(&Self other) { !this.eq(other) }
+    u1 .eq(&Self other)
+    u1 .ne(&Self other) { !this.eq(other) }
 }
 
 pub trait Ord {
     Ordering .cmp(&Self other)
-    bool .lt(&Self other) { this.cmp(other) == Ordering::Less }
-    bool .le(&Self other) { this.cmp(other) != Ordering::Greater }
-    bool .gt(&Self other) { this.cmp(other) == Ordering::Greater }
-    bool .ge(&Self other) { this.cmp(other) != Ordering::Less }
+    u1 .lt(&Self other) { this.cmp(other) == Ordering::Less }
+    u1 .le(&Self other) { this.cmp(other) != Ordering::Greater }
+    u1 .gt(&Self other) { this.cmp(other) == Ordering::Greater }
+    u1 .ge(&Self other) { this.cmp(other) != Ordering::Less }
 }
 
 pub T max[T: Ord](T a, T b)    // the larger value; `b` if they are equal

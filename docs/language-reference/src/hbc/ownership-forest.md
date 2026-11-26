@@ -20,32 +20,67 @@ would ever destroy them.
 
 The last line of the example violates the rule: the destination `r.next` lies in `b`, and `b` is owned by `a`.
 
+When the move overwrites a place, the old value is destroyed first and the rule is checked afterwards, against the
+ownership forest as the destructors of the old value left it (*since 0.0.6*; before, the check came first, and a
+destructor that moved owners through stored links could make the install close a cycle).
+
 The compiler proves the rule where it can. It always succeeds when
 
 - the type of X cannot own anything of the type of Y's root (for example, X is a leaf type with no owner fields), or
 - X was allocated in the current function and no link into X or its subtree was created since — then Y, being
   reachable by the code, cannot lie in X's subtree, or
 - Y and X are held by different local variables (distinct ownership roots), or
-- X is put back where it came from: it was moved out of a place inside Y (or another place of the same object), and
-  since then nothing has been moved into a heap object and no function has been called — before the move, Y owned X,
-  so Y is not in X's subtree, and taking owners out of objects cannot change that:
+- X is installed *above or beside the place it was taken from* (*since 0.0.6*; until 0.0.5 only "put back where it
+  came from"): X was moved out of a place below the target of a local link or owner `b` (reached from it through
+  fields and owners only), and Y is reached from the target of `b` through fields and owners only, or through a
+  link that was made from such a place. Before the move, X lay strictly below the target of `b`, so it does not own
+  it; and Y lies in or below that target, while X, held by a local, is an ownership root. Three common shapes:
 
   ```oof
-  mut ?*Node l = n.next
+  // put back: the value returns to the place it came from
+  mut ?*mut Node l = n.next
   if some(mut x) = l {
       x.count += 1
-      n.next = some(x)          // proven: `x` came out of `n.next`
+      n.next = some(x)
+  }
+
+  // ancestor: the value moves up, e.g. unlinking the node behind `p`
+  mut ?*mut Node victim = p.next
+  if some(mut v) = victim {
+      p.next = v.next
+  }
+
+  // sibling: the value moves to another field of the same object, or below it
+  mut ?*mut Tree l = t.left
+  if some(x) = l {
+      if some(r) = &mut t.right {
+          r.left = some(x)
+      }
   }
   ```
 
-Otherwise the move is preceded by an **ownership check**: starting from Y, the chain of ownership parents is
-followed until an ownership root is reached; if X is encountered, the program panics. Allocations that may take part in
-such a check store their ownership parent, and moving an owner updates it.
+  The proof is kept across the statements in between as long as they cannot make X own the target of `b`:
 
-With the default representation of the ownership forest (below), the check costs time proportional to the depth of Y
-in its ownership tree. It appears in the
-[instrumentation report](report.md) together with the reason why it could not be proven, typically that the
-destination was reached through a link.
+  - owners installed into X (or, through a link, anywhere) must themselves have been taken from below `b`;
+  - no function is called and no user destructor runs (they could install anything);
+  - X does not own shared-mutable storage (`smu`) that could own Y's storage: another thread could install
+    below X at any time, also while this thread holds a lock;
+  - `b` is not reassigned, and neither `b` nor the local holding X is linked itself;
+  - a link made from a place below `b` (`r` above) stops counting as "below `b`" as soon as an owner is moved out
+    of a heap object: the object it points into might be the one that was moved out. Take the value first, then
+    make the link.
+
+  Rotations written through a cursor link (`&mut ?*Tree`) are covered by the same rule: every install is above or
+  beside the place its value was taken from.
+
+Otherwise the move is preceded by an **ownership check**. How it is carried out depends on the
+[lowering](#representations) of the check. With the default one, the chain of ownership parents is followed from Y
+until an ownership root is reached; if X is encountered, the program panics. Allocations that may take part in such
+a check store their ownership parent, and moving an owner updates it. The check then costs time proportional to the
+depth of Y in its ownership tree.
+
+The check appears in the [instrumentation report](report.md) together with the reason why it could not be proven,
+typically that the destination was reached through a link and the moved owner did not come from below it.
 
 The checks are on by default. The compiler option `--no-cycle-checks` removes them (*since 0.0.4*): a program then
 never panics for an ownership cycle, and a cycle it creates is leaked — its objects are never destroyed, so their
@@ -95,24 +130,62 @@ allocation are subject to the ownership check like assignments.
 
 ## Representations
 
-At the moment X is installed it is always an ownership root: its owner has just been moved out of its previous place
-into a local variable or temporary. So "Y is not owned by X" means "the root of Y's ownership tree is not X". The
-compiler offers two runtime representations of the forest for answering this question, selected with
-`--ownership-repr` (both use the same header word and the same instrumentation sites; the report does not change):
+At the moment X is installed it is an ownership root in almost all cases: its owner has just been moved out of its
+previous place into a local variable or temporary. The rule can be decided from either side: from Y upwards ("is X
+an ancestor of Y?") or from X downwards ("does Y lie in the subtree of X?"). The compiler offers four lowerings of
+the check, selected with `--ownership-repr` (`descent` and `interleaved` *since 0.0.6*). They use the same
+instrumentation sites and decide every check the same way; they differ in what is stored per object and in what a
+check and a move of an owner cost:
 
 | `--ownership-repr` | Each object stores | Moving an owner | Ownership check |
 |---|---|---|---|
 | `parent` (default) | its ownership parent | O(1): set the parent | O(depth of Y): walk the parents up from Y |
 | `label` | the root of its ownership tree | O(size of the moved subtree): relabel it, unless its root stays the same | O(1): compare Y's root with X |
+| `descent` | nothing | nothing | O(size of the subtree of X): visit what X owns, compare with the destination |
+| `interleaved` | its ownership parent | O(1): set the parent | O(min(depth of Y, size of the subtree of X)): both walks in turn |
+
+### Root labels
 
 With root labels, every move that changes the root of a subtree relabels the whole subtree: installing X relabels X's
 subtree with Y's root, and moving an owner out of a heap object into a local relabels the moved subtree with its new
 root. Moves between frames, and moves within one tree, change no root and cost nothing. Labels therefore pay off for
 deep structures that grow by small pieces (appending a node to a long list), and lose badly where large subtrees are
 taken out and put back (recursive tree updates such as `n.left = insert(n.left, key)`, which relabel the subtree at
-every level) or built bottom-up (`new Node(left, right)` relabels both subtrees). The parent representation is the
-default because its worst case is bounded by the depth of the checked destination, while the label representation's
-worst case is in the bookkeeping of every move — including moves in code without any remaining check.
+every level) or built bottom-up (`new Node(left, right)` relabels both subtrees).
 
 If an operation installs an owner straight out of another heap object (without a temporary in between), the label
 check first relabels it as the root it is about to become.
+
+### Descent
+
+*Since 0.0.6.* The descent needs no ownership parent and no bookkeeping: the `o` operations disappear from the
+program and from the report, and the header of the objects loses the parent field (see
+[header elision](runtime-checks.md)) unless another check needs it. The check visits every heap object and every
+element storage that X owns, directly or indirectly, and panics if the address of the destination lies inside one
+of them. It reads only the owners stored in these objects.
+
+- The work is bounded by the size of the moved value, that is, by the work of destroying it. Subtrees whose type
+  cannot own an object of the destination's type are not entered.
+- It is cheap where the parent walk is expensive (a short chain appended to a long list: the walk visits the list,
+  the descent the chain) and expensive where the parent walk is cheap (a large tree installed into a shallow
+  place).
+- Shared-mutable storage (`smu`) is never read by a descent, because another thread may change it under its lock.
+  A check that would have to look for the destination below shared-mutable storage owned by X keeps the parent walk,
+  and the objects it may visit keep their ownership parent and its bookkeeping.
+- The test of [`owns`](assume.md) is not affected: it compares the objects X owns with the root of the destination
+  and keeps the header of these objects.
+
+### Interleaved
+
+*Since 0.0.6.* `interleaved` keeps the ownership parents of `parent` and runs both walks in turn, with doubling
+budgets; the first one that finishes decides. It never does more than a small constant times the work of the
+cheaper walk, at the price of the parent word and its bookkeeping. It applies to moved values that are a single
+owner (`*T`, `?*T`); other values use the parent walk.
+
+### Which one
+
+`parent` is the default: its worst case is bounded by the depth of the checked destination, while the label
+representation's worst case is in the bookkeeping of every move — including moves in code without any remaining
+check. `descent` removes the bookkeeping of every owner move and one header word; its worst case is the size of the
+moved value. The report does not change between `parent`, `label` and `interleaved`; with `descent` it lists no
+ownership bookkeeping except for checks below shared-mutable storage and for the test of `owns`.

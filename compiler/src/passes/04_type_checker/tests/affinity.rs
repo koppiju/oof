@@ -6,7 +6,7 @@ use super::*;
 /// A struct or enum without `copy` and `@affine` gets an explicit, private, field-wise destructor.
 #[test]
 fn linear_types_get_a_provided_explicit_destructor() {
-    let t = ok("struct H(i32 fd, *i32 buf)\nenum M { A, B(*i32) }\nu8 main() { H::drop(H(1, new 2)); M::drop(M::A); 0 }");
+    let t = ok("struct H(i32 fd, *i32 buf)\nenum M(A, B(*i32))\nu8 main() { H::drop(H(1, new 2)); M::drop(M::A); 0 }");
     let provided: Vec<_> = t.structs.values().filter_map(|s| s.destructor).collect();
     assert!(provided.iter().all(|d| d.provided && !d.implicit), "{provided:?}");
     assert!(t.enums.values().filter_map(|e| e.destructor).any(|d| d.provided && !d.implicit));
@@ -28,7 +28,7 @@ fn provided_destructors_need_affine_fields() {
         &["field `a` has type `Inner`, which is linear"],
     );
     err("struct P(Promise[i32] p)\nu8 main() { 0 }", "the provided destructor of `P` cannot destroy field `p`");
-    err("enum E { A(Promise[i32]) }\nu8 main() { 0 }", "the provided destructor of `E` cannot destroy payload 1 of variant `A`");
+    err("enum E(A(Promise[i32]))\nu8 main() { 0 }", "the provided destructor of `E` cannot destroy payload 1 of variant `A`");
     // fields affine in the module (a private `@implicit` destructor) are fine
     ok("struct Inner(i32 v)\nimpl Inner { @implicit u0 drop(Self self) {} }\nstruct Outer(Inner a)\nu8 main() { 0 }");
     // a written destructor consumes the linear fields itself
@@ -39,7 +39,7 @@ fn provided_destructors_need_affine_fields() {
 /// `@affine` without a written destructor: every field (payload) must be affine everywhere.
 #[test]
 fn affine_types_without_destructor_need_affine_fields() {
-    ok("@affine struct N(i32 v, ?*N next, [*N] kids, &N l)\n@affine enum T { Leaf, Node(*T, *T) }\nu8 main() { 0 }");
+    ok("@affine struct N(i32 v, ?*N next, [*N] kids, &N l)\n@affine enum T(Leaf, Node(*T, *T))\nu8 main() { 0 }");
     err_labeled(
         "struct L(i32 v)\n@affine struct A(i32 x, L l, ?Promise[u8] p)\nu8 main() { 0 }",
         "the `@affine` type `A` has members that cannot be destroyed implicitly: field `l`, field `p` [the compiler \
@@ -54,9 +54,9 @@ fn affine_types_without_destructor_need_affine_fields() {
     err_labeled(
         "struct L(i32 v)\nimpl L { @implicit u0 drop(Self self) {} }\n@affine struct A(*L l)\nu8 main() { 0 }",
         "the `@affine` type `A` has members that cannot be destroyed implicitly: field `l`",
-        &["field `l` has type `*L`, which is affine only inside module `src`"],
+        &["field `l` has type `*L`, which is affine only inside module `main`"],
     );
-    err("struct L(i32 v)\n@affine enum E { A(L), B }\nu8 main() { 0 }", "members that cannot be destroyed implicitly: payload 1 of variant `A`");
+    err("struct L(i32 v)\n@affine enum E(A(L), B)\nu8 main() { 0 }", "members that cannot be destroyed implicitly: payload 1 of variant `A`");
 }
 
 /// `@affine` with a written destructor: it must be `@implicit pub`.
@@ -82,7 +82,7 @@ fn affine_types_with_destructor_need_an_implicit_pub_one() {
 /// bound is implied in impl headers and function signatures.
 #[test]
 fn affine_type_parameters_are_bounded_by_affine() {
-    ok("@affine struct Box[T](T v)\nimpl[T] Box[T] { T get(Self b) { b.v } }\nT open[T](Box[T] b) { b.v }\n\
+    ok("@affine struct Box[T](T v)\nimpl Box[T] { T get(Self b) { b.v } }\nT open[T](Box[T] b) { b.v }\n\
         u8 main() { b := Box(new 1); c := Box(Box(2)); 0 }");
     err(
         "@affine struct Box[T](T v)\nu8 main() { b := Box(context { 1 }); 0 }",
@@ -91,7 +91,7 @@ fn affine_type_parameters_are_bounded_by_affine() {
     );
     err("struct L(i32 v)\n@affine struct Box[T](T v)\nu8 main() { b := Box(L(1)); 0 }", "the trait bound `L: Affine`");
     // with a written destructor, there is no implicit bound
-    ok("@affine struct Box[T](?T v)\nimpl[T] Box[T] { @implicit pub u0 drop(Self self) {} }\n\
+    ok("@affine struct Box[T](?T v)\nimpl Box[T] { @implicit pub u0 drop(Self self) {} }\n\
         u8 main() { b := Box(some(context { 1 })); 0 }");
 }
 

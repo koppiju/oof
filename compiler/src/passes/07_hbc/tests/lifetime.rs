@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn local_link_is_uncounted() {
-    let o = run("use std.io\nu8 main() { x := 5\n &i32 r = &x\n io::println(\"%\", *r)\n 0 }");
+    let o = run("use std.io\nu8 main() { x := 5\n &i32 r = &x\n io::println(f\"{*r}\")\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
     assert!(o.all_proven("main", RtKind::LinkCount));
     let body = &o.mir.bodies[&o.def("main")];
@@ -20,9 +20,23 @@ fn local_link_passed_to_reader_is_uncounted() {
 
 #[test]
 fn local_link_stored_in_heap_is_counted() {
-    let o = run("copy struct P(i32 x)\ncopy struct H(&P p)\nu0 keep(&P p) { h := new H(p) }\n\
-         u8 main() { p := P(1)\n keep(&p)\n 0 }");
-    assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
+    let o = run("copy struct P(i32 x)\ncopy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
+         u8 main() { mut h := new H(none)\n { p := P(1)\n keep(&p, &mut *h) }\n 0 }");
+    assert_eq!(o.reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::StoredLink], "`h` outlives `p`");
+    // the link is put behind a parameter: the caller follows it there, and both die together
+    let o = run("copy struct P(i32 x)\ncopy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
+         u8 main() { mut h := new H(none)\n p := P(1)\n keep(&p, &mut *h)\n 0 }");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+/// A link put into a heap object that a local of the same function owns is followed like a link variable: when the
+/// object is gone, so is the link.
+#[test]
+fn local_link_stored_in_an_owned_object_is_followed() {
+    let o = run("copy struct P(i32 x)\ncopy struct H(&P p)\nu0 hold(&P p) { h := new H(p) }\n\
+         u8 main() { p := P(1)\n hold(&p)\n 0 }");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+    assert!(o.all_proven("hold", RtKind::LinkCount));
 }
 
 /// The frame storage of a partially moved local is checked at the end of its scope (`storage(_)` member): with a
@@ -41,15 +55,21 @@ fn partially_moved_local_keeps_its_storage_check() {
 #[test]
 fn partially_moved_local_with_local_link_is_proven() {
     let o = run("use std.io\ncopy struct N(i32 v)\n@affine struct S(i32 a, *N b)\n\
-         u8 main() { s := S(1, new N(2))\n { r := &s.a\n io::println(\"%\", *r) }\n x := s.b\n 0 }");
+         u8 main() { s := S(1, new N(2))\n { r := &s.a\n io::println(f\"{*r}\") }\n x := s.b\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
 
+/// A link that ends at its last use (D124) holds nothing after it, even in a loop: storing a link to a variable of
+/// the loop body is fine while the link is not used in the next iteration, and an error if it is.
 #[test]
-fn link_outliving_its_target_in_a_loop_is_counted() {
+fn link_outliving_its_target_in_a_loop() {
     let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 { x := i\n r = some(&x) }\n 0 }");
-    let reasons = o.reasons("main", RtKind::LifetimeCheck);
-    assert!(reasons.contains(&ReasonKind::Loop), "{reasons:?}");
+    assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
+    let o = run("use std.io\nu8 main() { mut ?&i32 r = none\n for i in 0..3 {\n if some(v) = r { io::println(f\"{*v}\") }\n \
+                 x := i\n r = some(&x) }\n 0 }");
+    let errors: Vec<&str> = o.hbc.diags.iter().map(|d| d.msg.as_str()).collect();
+    assert_eq!(errors, ["destroying `x` at the end of the scope, but `r` may still link into it and is used afterwards"]);
+    assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::Loop));
 }
 
 #[test]
@@ -84,32 +104,44 @@ fn links_to_buffer_handles_do_not_keep_relocation_checks() {
 #[test]
 fn stored_links_keep_heap_checks() {
     let o = run("@affine struct N(i32 v, ?*N next, ?&N prev)\n\
-         u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n 0 }");
+         u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n \
+         a = new N(3, none, none)\n 0 }");
     assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
 }
 
+/// Two objects that link to each other and die in one destruction group need no check: the links of the group are
+/// released before its check.
 #[test]
-fn refuted_relocation_names_the_link_and_its_later_use() {
-    let src = "u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n b.push(2)\n i32 x = *r\n 0 }";
-    let d = &run(src).hbc.diags[0];
-    let labels = d.labels_by_line(src);
-    assert!(labels.contains(&"3: `r` links into the elements of `b` here".to_string()), "{labels:?}");
-    assert!(labels.contains(&"5: the link in `r` is still used here".to_string()), "{labels:?}");
-    assert_eq!(d.hints(), vec!["use an index instead of a link, or create the link after the last `push`"]);
+fn links_between_objects_of_one_group_need_no_check() {
+    let o = run("@affine struct N(i32 v, ?*N next, ?&N prev)\n\
+         u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n 0 }");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+/// A `push` relocates the array only when it is full, which the analysis does not know: its relocation check is
+/// never refuted, although a link definitely points into the elements.
+#[test]
+fn relocation_under_a_definite_link_is_not_refuted() {
+    let o = run("u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n b.push(2)\n i32 x = *r\n 0 }");
+    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+    assert!(matches!(o.verdicts("main", RtKind::RelocationCheck)[1], Verdict::Residual(_)));
 }
 
 #[test]
 fn definite_violation_is_refuted() {
-    let src = "copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n 0 }";
+    let src = "copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n r.x as u8 }";
     let o = run(src);
     assert_eq!(o.hbc.diags.len(), 1);
     let d = &o.hbc.diags[0];
     assert!(d.msg.contains("always fails"), "{}", d.msg);
-    assert_eq!(d.labels_by_line(src), vec![
-        "4: overwriting `p` destroys its old value",
-        "3: `r` links into `p` here",
-        "5: the link in `r` lives until here",
-    ]);
+    assert_eq!(
+        d.labels_by_line(src),
+        vec![
+            "4: overwriting `p` destroys its old value",
+            "3: `r` links into `p` here",
+            "5: the link in `r` is still used here",
+        ]
+    );
     assert!(d.hints()[0].starts_with("use the link stored in `r` only before this point"), "{:?}", d.hints());
 }
 
@@ -123,7 +155,7 @@ fn conditional_violation_is_not_refuted() {
 #[test]
 fn links_returned_by_fallible_calls_are_tracked() {
     // the result of a fallible call is a holder: moving its value out on success, and failing, end its links
-    let o = run("errset E { NO }\n&i32 pick(&i32 a, bool ok) !E {\n if !ok { oof::NO }\n a\n}\n\
+    let o = run("errset E ( NO )\n&i32 pick(&i32 a, u1 ok) !E {\n if !ok { oof::NO }\n a\n}\n\
          u8 main() {\n x := 5\n &i32 r = pick(&x, true) catch { return 1 }\n &i32 s = pick(&x, false)!!\n 0\n}");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
     assert!(o.all_proven("main", RtKind::LinkCount));
@@ -132,8 +164,8 @@ fn links_returned_by_fallible_calls_are_tracked() {
 #[test]
 fn lifetime_check_on_an_error_path_is_kept() {
     // throwing destroys `n` while the caller's holder links to it: the check of that exit stays
-    let o = run("errset E { FAIL }\ncopy struct Node(i32 v)\ncopy struct Holder(?&Node link)\n\
-         u0 attach(&mut Holder h, bool fail) !E {\n n := new Node(7)\n h.link = some(&*n)\n if fail { oof::FAIL }\n h.link = none\n}\n\
+    let o = run("errset E ( FAIL )\ncopy struct Node(i32 v)\ncopy struct Holder(?&Node link)\n\
+         u0 attach(&mut Holder h, u1 fail) !E {\n n := new Node(7)\n h.link = some(&*n)\n if fail { oof::FAIL }\n h.link = none\n}\n\
          u8 main() { 0 }");
     let v = o.verdicts("attach", RtKind::LifetimeCheck);
     assert_eq!(v.len(), 2, "one check on the normal exit, one on the error path: {v:?}");
@@ -145,7 +177,7 @@ fn lifetime_check_on_an_error_path_is_kept() {
 #[test]
 fn local_linked_to_a_callee_using_its_metadata_keeps_its_header() {
     let o = run("use std.io\ncopy struct I(i32 v)\ncopy struct O(i32 id, I inner)\n\
-         u0 touch(&mut I p) { lock *p as mut v { io::println(\"%\", p.v) } }\n\
+         u0 touch(&mut I p) { lock *p as mut v { io::println(f\"{p.v}\") } }\n\
          copy struct Q(i32 v)\ni32 read(&Q q) { q.v }\n\
          u8 main() { mut o := O(1, I(2))\n touch(&mut o.inner)\n q := Q(3)\n k := read(&q)\n 0 }");
     let main = &o.mir.bodies[&o.def("main")];
@@ -160,18 +192,62 @@ fn local_linked_to_a_callee_using_its_metadata_keeps_its_header() {
 #[test]
 fn links_into_possibly_empty_buffers_are_not_refuted() {
     let o = run("u8 main() { mut a := new [i32]\n []i32 s = &a\n discard a\n\
-         mut b := new [i32]\n []mut i32 t = b[0..0]\n b = new [i32]\n 0 }");
-    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+         mut b := new [i32]\n []mut i32 t = b[0..0]\n b = new [i32]\n (s.len + t.len) as u8 }");
+    let errors: Vec<&String> = o.hbc.diags.iter().map(|d| &d.msg).collect();
+    // the links are used afterwards (an error, D124), but the checks do not fail on every execution
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors.iter().all(|e| !e.contains("always fails")), "{errors:?}");
 }
 
 #[test]
 fn links_proving_buffer_storage_are_refuted() {
     // the element link and the slice with a positive constant bound prove that the storage exists
-    for link in ["&i32 r = &b[0]", "[]i32 r = b[0..1]"] {
-        let o = run(&format!("u8 main() {{ mut b := new [i32]\n b.push(1)\n {link}\n discard b\n 0 }}"));
+    for (link, read) in [("&i32 r = &b[0]", "*r"), ("[]i32 r = b[0..1]", "r[0]")] {
+        let o = run(&format!("u8 main() {{ mut b := new [i32]\n b.push(1)\n {link}\n discard b\n i32 v = {read}\n 0 }}"));
         assert_eq!(o.hbc.diags.len(), 1, "{link}");
         let d = &o.hbc.diags[0];
         assert!(d.msg.contains("destroying the value moved out of `b`"), "the variable is named: {}", d.msg);
         assert!(d.notes.iter().any(|n| n.contains("before `b` is destroyed")), "{:?}", d.notes);
     }
+}
+
+/// D124: a link used after the destruction of what it links to is an error that names the destruction, where the
+/// link was created and where it is used, and offers `assume unlinked(..)` as the runtime alternative.
+#[test]
+fn a_link_used_after_its_target_is_destroyed_is_an_error() {
+    let src = "copy struct P(i32 x)\nu8 main() { mut p := new P(1)\n mut q := new P(2)\n mut &P r = &*q\n \
+               if p.x > 0 { r = &*p }\n p = new P(3)\n r.x as u8 }";
+    let o = run(src);
+    assert_eq!(o.hbc.diags.len(), 1);
+    let d = &o.hbc.diags[0];
+    assert_eq!(d.msg, "overwriting `p` destroys its old value, but `r` may still link into it and is used afterwards");
+    assert_eq!(
+        d.labels_by_line(src),
+        vec![
+            "6: overwriting `p` destroys its old value",
+            "4: `r` gets its link here",
+            "5: `r` gets its link here",
+            "7: the link in `r` is still used here",
+        ]
+    );
+    assert!(d.hints()[0].contains("`assume unlinked(p)` checks it at run time"), "{:?}", d.hints());
+    // the assumption is the escape: the check stays at run time, as the check of the `assume`
+    let o = run(&src.replace(" p = new P(3)", " assume unlinked(p)\n p = new P(3)"));
+    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+}
+
+/// D124: links that are not used after a destruction have ended: the check is proven, as Rust accepts such code.
+#[test]
+fn a_link_not_used_after_its_target_is_destroyed_has_ended() {
+    let o = run("copy struct P(i32 x)\nu8 main() { mut p := new P(1)\n &P r = &*p\n i32 v = r.x\n p = new P(3)\n 0 }");
+    assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+/// D130: `unlinked(*n)` through a link parameter asks about the links other than `n`, which a caller may hold: the
+/// test is not proven (it was, by the types of heap objects alone, although the target is a caller's variable).
+#[test]
+fn a_test_through_a_link_parameter_is_not_proven() {
+    let o = run("copy struct N(i32 v)\nu1 f(&N n) { unlinked(*n) }\n\
+                 u8 main() { x := N(1)\n a := &x\n u1 b = f(&x)\n a.v as u8 }");
+    assert_eq!(o.reasons("f", RtKind::LifetimeCheck), vec![ReasonKind::Parameter]);
 }

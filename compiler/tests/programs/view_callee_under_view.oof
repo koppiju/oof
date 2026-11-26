@@ -1,0 +1,15 @@
+//@ panic: runtime check A0001 in touch failed
+// `touch` is called while `main` holds a view on a `Cell`: it runs under that view, so its check stays.
+use std.io
+@affine struct Cell(i32 v)
+u0 touch(&mut Cell c) { c.v += 1 }
+u8 main() {
+    mut x := Cell(1)
+    h := &mut x
+    lock *h as mut v {
+        touch(&mut x)
+        v.v += 1
+    }
+    io::println(f"{x.v}")
+    0
+}

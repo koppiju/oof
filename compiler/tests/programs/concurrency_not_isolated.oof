@@ -18,6 +18,6 @@ u8 main() {
         }
         s
     }
-    io::println("% %", first.value, Promise::join(p))
+    io::println(f"{first.value} {Promise::join(p)}")
     0
 }

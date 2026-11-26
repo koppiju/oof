@@ -61,7 +61,7 @@ Let `N` be the type created by extending `S`. Then:
    function must not have the same name and parameter types as an inherited one. A trait impl for `N` of a trait
    that `S` already implements replaces the inherited implementation of that trait for `N` as a whole.
 8. **Primitive types.** The extension of a primitive type supports the operators of the primitive type when both
-   operands have type `N`. The result has type `N`, except for comparisons, which yield `bool`. Untyped literals
+   operands have type `N`. The result has type `N`, except for comparisons, which yield `u1`. Untyped literals
    convert to `N` as they would convert to the primitive type.
 
 ```oof

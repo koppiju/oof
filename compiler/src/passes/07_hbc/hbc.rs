@@ -4,10 +4,12 @@
 //! `mir_build`), and the mode: [`HbcMode::Full`] keeps every operation, [`HbcMode::Optimized`] runs the analyses.
 //!
 //! **Output:** [`HbcOutput`]: the classified instrumentation table ([`InstrTable`]) and the diagnostics of refuted
-//! checks; in optimized mode the bodies are changed in place: every proven operation is erased, the decisions
-//! that change the code generator's output are recorded (`Body::uncounted_roots`, `Body::uncounted_links`), and
+//! checks and of unmet static obligations ([`emptiness`], checked in both modes); in optimized mode the bodies are
+//! changed in place: every proven operation is erased, the decisions that change the code generator's output are
+//! recorded (`Body::uncounted_roots`, `Body::uncounted_links`), and
 //! integer arithmetic proven not to overflow becomes unchecked (`Rvalue::UncheckedBinary`). The output also names
-//! the metadata header each heap root type needs ([`HbcOutput::headers`]).
+//! the metadata header each heap root type needs ([`HbcOutput::headers`]) and how each ownership check is lowered
+//! ([`HbcOutput::ownership`]).
 //!
 //! Every runtime operation is classified as
 //!
@@ -20,12 +22,16 @@
 //!
 //! | Module | Operations |
 //! |---|---|
-//! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
-//! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types, refutation), `l` |
-//! | [`access`] | `A` (root-type filter), `a`, `i` |
+//! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, origin), `o`, lowering of `O` |
+//! | [`lifetime`] | `L`, `R` (links into locals, regions of owned heap storage, counted heap root types, refutation), `l` |
+//! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
-//! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
+//! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
+//! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
+//! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
+//! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
+//! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
@@ -33,13 +39,13 @@
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
-//! bookkeeping they alone observe (`o`, `a`, `i`) is erased (Observation 2 of the design notes: bookkeeping only
+//! bookkeeping they alone observe (`o`, `a`) is erased (Observation 2 of the design notes: bookkeeping only
 //! serves checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
 //! still read the metadata of a local; its type-level filter uses the result of the uncounted-holder analysis,
 //! which does not depend on `L`/`R` verdicts), then link counts (`l`) are erased where no remaining
-//! lifetime or relocation check can observe them. Finally the arithmetic proven not to overflow loses its overflow
-//! check, and loops whose index arithmetic grows with the loop counter are versioned. Header elision looks at the
-//! final bodies.
+//! lifetime or relocation check can observe them, and the checks of `assume` statements are classified. Finally
+//! the arithmetic proven not to overflow loses its overflow check, and loops whose index arithmetic grows with the
+//! loop counter are versioned. Header elision looks at the final bodies.
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
 //! runtime failures do not depend on the precision of the analysis.
@@ -50,14 +56,20 @@
 //! fail, where nothing is refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
 
 pub(crate) mod access;
+pub(crate) mod assumable;
+pub(crate) mod assumptions;
 pub(crate) mod bounds;
 pub(crate) mod concurrency;
 pub(crate) mod dataflow;
 pub(crate) mod emptiness;
 pub(crate) mod erase;
+pub(crate) mod facts;
 pub(crate) mod feasibility;
 pub(crate) mod headers;
+pub(crate) mod in_place;
+pub(crate) mod global_writes;
 pub(crate) mod lifetime;
+pub(crate) mod linear_globals;
 pub(crate) mod ownership;
 pub(crate) mod ranges;
 pub(crate) mod summaries;
@@ -67,9 +79,11 @@ pub(crate) mod versioning;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::datastructures::instrumentation::{Classified, HbcMode, InstrTable, Reason, ReasonKind, Verdict};
-use crate::datastructures::ir::mir::{Body, InstrId, RtKind, RtOpKind, StatementKind};
-use crate::datastructures::layout::RootHeaders;
+use crate::datastructures::instrumentation::{
+    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict,
+};
+use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
+use crate::datastructures::layout::{OwnershipPlan, RootHeaders};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{MirOutput, TyCx, pretty};
@@ -77,7 +91,7 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 
-use self::lifetime::{LinkFlow, LocalLinks, MustLinks, Retains};
+use self::lifetime::{LinkFlow, LiveLinks, LocalLinks, MustLinks, Retains};
 use self::types::{TySet, TypeRel};
 
 /// Result of hybrid borrow checking.
@@ -88,6 +102,8 @@ pub struct HbcOutput {
     pub diags: Vec<Diag>,
     /// the header layouts of the heap root types (all full in full mode)
     pub headers: RootHeaders,
+    /// the lowering of the ownership checks (the same in both modes)
+    pub ownership: OwnershipPlan,
 }
 
 /// How hybrid borrow checking runs.
@@ -96,11 +112,14 @@ pub struct Settings {
     pub mode: HbcMode,
     /// whether ownership cycle checks are kept (`--no-cycle-checks` turns them off: ownership cycles then leak)
     pub cycle_checks: bool,
+    /// the runtime lowering of the ownership checks: it decides which bookkeeping (`o`) and which header fields
+    /// the remaining checks need
+    pub ownership_repr: OwnershipRepr,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { mode: HbcMode::default(), cycle_checks: true }
+        Settings { mode: HbcMode::default(), cycle_checks: true, ownership_repr: OwnershipRepr::default() }
     }
 }
 
@@ -114,15 +133,21 @@ impl From<HbcMode> for Settings {
 /// Without cycle checks, the ownership checks are removed in both modes.
 pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Settings) -> HbcOutput {
     let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
-    let mut diags = Vec::new();
+    let tcx = TyCx { program, typed };
+    let rel = TypeRel::new(&tcx);
+    // static obligations hold in every mode
+    let failure_free = feasibility::failure_free(&rel, &mir.bodies);
+    let mut diags = emptiness::check(&rel, program, &mir.bodies, &failure_free);
+    diags.extend(linear_globals::check(&rel, program, &mir.bodies));
+    diags.extend(in_place::check(&rel, program, &mir.bodies));
+    emptiness::remove_obligations(&mut mir.bodies);
     let mut root_headers = RootHeaders::default();
     let mut disabled = HashSet::new();
+    let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);
     if settings.mode == HbcMode::Optimized {
-        let tcx = TyCx { program, typed };
-        let rel = TypeRel::new(&tcx);
-        let mut hbc = Hbc { program, rel: &rel, verdicts: &mut verdicts, diags: &mut diags };
-        let counted = hbc.optimize(mir, settings.cycle_checks, &mut disabled);
-        root_headers = headers::root_headers(&rel, &mir.bodies, &counted);
+        let mut hbc = Hbc { program, rel: &rel, plan: &plan, verdicts: &mut verdicts, diags: &mut diags };
+        let counted = hbc.optimize(mir, &failure_free, settings.cycle_checks, &mut disabled);
+        root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
     } else if !settings.cycle_checks {
         disabled = cycle_checks(mir);
         for body in mir.bodies.values_mut() {
@@ -132,15 +157,34 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     for id in &disabled {
         verdicts.insert(*id, Verdict::Proven);
     }
+    let mut assumable = assumable::predicates(&rel, &mir.bodies);
     let entries = mir
         .instrs
         .iter()
         .map(|i| Classified {
             info: i.clone(),
             verdict: verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new())),
+            assumable: assumable.remove(&i.id),
         })
         .collect();
-    HbcOutput { table: InstrTable { mode: settings.mode, entries, disabled }, diags, headers: root_headers }
+    HbcOutput {
+        table: InstrTable { mode: settings.mode, entries, disabled },
+        diags,
+        headers: root_headers,
+        ownership: plan,
+    }
+}
+
+/// The lowering of the ownership checks in `bodies` for the representation `repr`, as [`run`] decides it (for
+/// callers that generate code without running hybrid borrow checking).
+pub fn ownership_plan(
+    program: &Program,
+    typed: &Typed,
+    bodies: &HashMap<DefId, Body>,
+    repr: OwnershipRepr,
+) -> OwnershipPlan {
+    let tcx = TyCx { program, typed };
+    ownership::descent::plan(&TypeRel::new(&tcx), bodies, repr)
 }
 
 /// The ownership (cycle) checks of `mir`: the ones `--no-cycle-checks` removes. (The ownership analysis never
@@ -153,6 +197,8 @@ fn cycle_checks(mir: &MirOutput) -> HashSet<InstrId> {
 struct Hbc<'h, 'r> {
     program: &'h Program,
     rel: &'r TypeRel<'r>,
+    /// the lowering of the ownership checks
+    plan: &'h OwnershipPlan,
     verdicts: &'h mut HashMap<InstrId, Verdict>,
     diags: &'h mut Vec<Diag>,
 }
@@ -175,6 +221,15 @@ impl Hbc<'_, '_> {
         let ids = self.proven();
         for body in mir.bodies.values_mut() {
             erase::remove(body, &ids);
+        }
+    }
+
+    /// Marks the checks of the given kinds that facts prove (`facts`) as proven, unless they are refuted.
+    fn prove_by_facts(&mut self, by_facts: &HashSet<InstrId>, kinds: &[RtKind]) {
+        for id in by_facts.iter().filter(|id| kinds.contains(&id.kind)) {
+            if !matches!(self.verdicts.get(id), Some(Verdict::Refuted(_))) {
+                self.verdicts.insert(*id, Verdict::Proven);
+            }
         }
     }
 
@@ -201,14 +256,23 @@ impl Hbc<'_, '_> {
     /// Returns the counted heap root types (`lifetime`, "Links into heap objects").
     /// Without `cycle_checks`, the ownership checks are removed right after their classification (so that the
     /// parent updates only they observe are erased too) and collected in `disabled`.
-    fn optimize(&mut self, mir: &mut MirOutput, cycle_checks: bool, disabled: &mut HashSet<InstrId>) -> TySet {
+    /// `failure_free`: the functions that cannot fail (`feasibility`).
+    fn optimize(
+        &mut self,
+        mir: &mut MirOutput,
+        failure_free: &HashSet<DefId>,
+        cycle_checks: bool,
+        disabled: &mut HashSet<InstrId>,
+    ) -> TySet {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = summaries::compute(rel, &mir.bodies);
+        let regions = lifetime::regions::analyze(rel, &mir.bodies, &mut summaries);
         // refutations only in blocks that some execution may reach (ids are stable across erasure)
-        let failure_free = feasibility::failure_free(rel, &mir.bodies);
         let infeasible: HashSet<InstrId> =
-            defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], &failure_free)).collect();
+            defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect();
+        // on the full instrumentation: every retain and view registration that may kill a fact is still there
+        let by_facts = facts::proven(rel, &mir.bodies);
 
         // 1. checks other than lifetime and relocation
         for d in &defs {
@@ -216,31 +280,16 @@ impl Hbc<'_, '_> {
             self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
             self.verdicts.extend(bounds::Bounds::new(rel, body).run());
         }
-        self.verdicts.extend(access::classify(rel, &mir.bodies));
-        let (verdicts, diags) = concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible);
+        self.verdicts.extend(access::classify(rel, &mir.bodies, &regions));
+        let (verdicts, diags) =
+            concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible, &by_facts, &regions);
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);
-        let (verdicts, diags) = emptiness::classify(rel, self.program, &mir.bodies, &infeasible);
-        self.verdicts.extend(verdicts);
-        self.diags.extend(diags);
+        self.prove_by_facts(&by_facts, &[RtKind::AccessCheck, RtKind::DeadlockCheck]);
         if !cycle_checks {
             *disabled = self::cycle_checks(mir);
             for id in disabled.iter() {
                 self.verdicts.insert(*id, Verdict::Proven);
-            }
-        }
-        let receiver_checks = receiver_checks(&mir.bodies);
-        for i in &mir.instrs {
-            if i.id.kind == RtKind::InitCheck {
-                let r = match receiver_checks.contains(&i.id) {
-                    true => Reason::new(
-                        ReasonKind::PartiallyMoved,
-                        "the field is moved out of values of this type elsewhere, and the destructor runs on \
-                         partially moved values too",
-                    ),
-                    false => Reason::new(ReasonKind::MovedField, "the field may be moved out through a link elsewhere"),
-                };
-                self.verdicts.insert(i.id, Verdict::Residual(vec![r]));
             }
         }
         self.erase(mir);
@@ -251,11 +300,7 @@ impl Hbc<'_, '_> {
         for id in views {
             self.verdicts.insert(id, Verdict::Proven);
         }
-        let (avail, kept_i) = access::erasable_availability(rel, &mir.bodies);
-        for id in avail {
-            self.verdicts.insert(id, Verdict::Proven);
-        }
-        for (id, o) in kept.into_iter().chain(kept_i) {
+        for (id, o) in kept {
             self.observed_by(id, o);
         }
         self.erase(mir);
@@ -267,7 +312,7 @@ impl Hbc<'_, '_> {
         let mut refutations = Vec::new();
         for d in &defs {
             let body = &mir.bodies[d];
-            let flow = LinkFlow { rel, body, summaries: &summaries };
+            let flow = LinkFlow { rel, body, summaries: &summaries, pin_in_place: false };
             links.insert(*d, lifetime::local_links(&flow, &names));
             let refuted = MustLinks::new(rel, body).refutations().into_iter();
             refutations.extend(refuted.filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));
@@ -282,11 +327,22 @@ impl Hbc<'_, '_> {
         let retains = Retains::classify(rel, &mir.bodies, &links);
         let linkable = lifetime::linkable_roots(rel, defs.iter().map(|d| &mir.bodies[d]));
         let counted = linkable.intersection(&retains.counted_heap);
+        let mut obligations = Vec::new();
         for d in &defs {
-            self.lifetime_checks(&mir.bodies[d], &links[d], &counted);
+            let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, &regions);
+            obligations.extend(live.into_iter().map(|l| (*d, l)));
         }
-        for (d, r) in refutations {
+        self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);
+        // a check that an earlier test proves never fails: the test fails first
+        let mut refuted = HashSet::new();
+        for (d, r) in refutations.into_iter().filter(|(_, r)| !by_facts.contains(&r.check)) {
+            refuted.insert(r.check);
             self.refute(&mir.bodies[&d], &mir.instrs, r);
+        }
+        // local links used after a check that they may make fail (D124), unless refuted already or assumed away
+        let unmet = |l: &LiveLinks| ![&refuted, &by_facts, &infeasible].iter().any(|s| s.contains(&l.check));
+        for (d, live) in obligations.iter().filter(|(_, l)| unmet(l)) {
+            self.live_links_error(&mir.bodies[d], &mir.instrs, live);
         }
         self.erase(mir);
 
@@ -294,10 +350,16 @@ impl Hbc<'_, '_> {
         self.link_counts(mir, &retains);
         self.erase(mir);
 
-        // 5. overflow checks (not instrumentation sites: they have no verdicts and are not reported)
+        // 5. assumptions (after the tests of memory predicates they may use have been decided)
+        let (verdicts, warnings) = assumptions::classify(self.program, &mir.bodies);
+        self.verdicts.extend(verdicts);
+        self.diags.extend(warnings);
+        self.erase(mir);
+
+        // 6. overflow checks (not instrumentation sites: they have no verdicts and are not reported)
         ranges::elide_overflow_checks(rel, &mut mir.bodies);
 
-        // 6. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
+        // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
         versioning::version_loops(rel, &mut mir.bodies);
         counted
     }
@@ -305,14 +367,3 @@ impl Hbc<'_, '_> {
 
 #[cfg(test)]
 mod tests;
-
-/// The availability checks of receiver fields in user destructors.
-fn receiver_checks(bodies: &HashMap<DefId, Body>) -> HashSet<InstrId> {
-    let stmts = bodies.values().flat_map(|b| b.blocks.iter()).flat_map(|bb| bb.statements.iter());
-    stmts
-        .filter_map(|st| match &st.kind {
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckReceiverAvailable { .. }) => Some(op.id),
-            _ => None,
-        })
-        .collect()
-}

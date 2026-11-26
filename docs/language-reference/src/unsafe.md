@@ -9,7 +9,7 @@ They are allowed only in an *unsafe context*, and the programmer is responsible 
 
 ```text
 unsafe_block = "unsafe" block ;
-unsafe_expr  = "unsafe" prefix ;            // prefix operator, see Operators
+unsafe_expr  = "unsafe" expression ;        // extends to the end of the expression, see Operators
 ```
 
 An unsafe context is
@@ -18,7 +18,9 @@ An unsafe context is
 - the operand of the prefix operator `unsafe e`.
 
 `unsafe { }` is a block-like expression; its value is the value of the block. `unsafe e` has the type and value of
-`e`. The unsafe context covers the operand only: in `unsafe f() + g()` only the call of `f` is in it.
+`e`. The operand extends as far to the right as possible, like the operand of `return` (*since 0.0.7*): in
+`unsafe f() + g()` both calls are in the unsafe context, and `unsafe *addr = value` is `unsafe { *addr = value }`.
+`x := unsafe malloc(n)` covers the call only, since the declaration is not an expression.
 
 The body of a function declared `unsafe` is *not* automatically an unsafe context; unsafe operations in it must be
 wrapped as well. `unsafe` on a function declaration states that *callers* must uphold conditions that the compiler
@@ -38,14 +40,16 @@ u8 c = read_byte(ptr)       // error: call of an unsafe function outside an unsa
 The following operations require an unsafe context:
 
 1. dereferencing a raw pointer: `*p` for `p` of type `#T` or `#mut T`, as a read, a write, or as the base of a field
-   access or index (`(*p).x`, `(*p)[i]`); raw pointers are never dereferenced automatically,
+   access or index (`(*p).x`, `(*p)[i]`, `*p[i]`); raw pointers are never dereferenced automatically (`p[i]` alone
+   is the address `p + i`, *since 0.0.7*),
 2. calling a function declared `unsafe`, including every function declared in an `extern` block,
 3. calling through a function pointer of type `unsafe fn R (…)`,
 4. calling standard library functions that are declared `unsafe` (for example those creating owners from raw
    pointers or reading uninitialized memory).
 
 All other operations are safe, including creating raw pointers (`&x as #T`, `&mut x as #mut T`), converting them
-to and from `usize`, comparing them and computing addresses with `p + n` (see [Operators](expr/operators.md)).
+to and from `usize` and to other raw pointer types (`p as #mut u8`, *since 0.0.7*), comparing them and computing
+addresses with `p + n` (see [Operators](expr/operators.md)).
 
 An unsafe context does not switch off any check: bounds checks, overflow checks and the checks inserted for
 hybrid borrow checking are performed as everywhere else. Every unsafe context is listed in the
@@ -61,6 +65,27 @@ target from destruction nor is it invalidated when its target is destroyed or re
 `*p` is a place of type `T`. Reading it, writing it and creating a link from it (`&*p`, `&mut *p`) are the ways in which
 raw pointers interact with safe code.
 
+*Since 0.0.7.* The memory behind a raw pointer is often uninitialized (fresh from `malloc`, the free capacity of a
+buffer), so the compiler cannot know whether `*p` holds a value. Therefore:
+
+- **an assignment through a raw pointer does not destroy the old value**: `*p = v` (also `(*p).x = v`) only writes
+  `v`; for a place reached through a link or an owner, an assignment destroys the old value first, as everywhere;
+- **a value can be moved out** of `*p` (`old := *p`, for `p` of type `#mut T` or `#own T`): afterwards the memory
+  counts as uninitialized again, and the program must not read it before it is written. Moving out is how an
+  initialized old value is destroyed: `old` destroys it at the end of its scope.
+
+```oof
+#own Noisy slot = unsafe malloc(sizeof(Noisy)) as #own Noisy
+unsafe *slot = Noisy(1)                 // nothing destroyed: the block is uninitialized
+{
+    old := unsafe *slot                 // moves the value out; `old` destroys it at the end of the block
+    unsafe *slot = Noisy(2)
+}
+```
+
+Overwriting an initialized value of a type with a destructor without moving it out first leaks the old value (its
+destructor never runs); a warning for this case where the compiler can tell is planned.
+
 ## Undefined behavior
 
 A program whose execution performs one of the following has *undefined behavior*: the language makes no promise
@@ -71,7 +96,7 @@ about what it does, before or after that point. Undefined behavior can be caused
   type `T` (or into the elements of an array or buffer of `T`),
 - writing through a raw pointer derived from an immutable link `&T`, from an immutable owner `*T`, or into the static
   storage of a string literal,
-- reading a value that is not valid for its type: uninitialized memory; a `bool` other than 0 or 1; an enum
+- reading a value that is not valid for its type: uninitialized memory; a `u1` other than 0 or 1; an enum
   discriminant that names no variant; a link, owner or function pointer that is null or does not point to a valid
   object of its type,
 - violating one of the obligations below,
@@ -135,13 +160,13 @@ u8 main() {
 
 - Foreign functions are implicitly `unsafe`. They have no body, use the C calling convention of the target, and their
   names are not mangled. The C standard library is always linked.
-- Their parameter and return types must be *C-compatible*: integer and floating point types, `bool`, `char`, raw
+- Their parameter and return types must be *C-compatible*: integer and floating point types, `u1`, `char`, raw
   pointers, and `u0` as return type. They correspond to C types as follows:
 
   | oof | C |
   |---|---|
   | `u0` (return type) | `void` |
-  | `bool` | `_Bool` |
+  | `u1` | `_Bool` |
   | `char` | `char` |
   | `u8` … `u64`, `i8` … `i64` | `uint8_t` … `uint64_t`, `int8_t` … `int64_t` |
   | `usize`, `isize` | `size_t`, `ptrdiff_t` |

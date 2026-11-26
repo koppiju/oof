@@ -7,7 +7,7 @@ use std.io
 
 impl Leaf {
     @implicit pub u0 drop(Self self) {
-        io::println("drop leaf %", self.id)
+        io::println(f"drop leaf {self.id}")
     }
 }
 
@@ -19,7 +19,7 @@ impl Leaf {
 
 impl Tree {
     @implicit pub u0 drop(Self self) {
-        io::println("drop tree %", self.id)
+        io::println(f"drop tree {self.id}")
     }
 }
 

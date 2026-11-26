@@ -1,0 +1,40 @@
+//@ run
+// The move-call operator `->` (D101): `x->f(..)` calls the associated function `f` whose first parameter is `Self`,
+// moving `x` into it (`Tok::next(t)`); values of copy types are copied. Calls chain, and promises are joined with
+// `p->join()`. Explicit destructors are called the same way: `t->drop()`.
+use std.io
+
+struct Tok(u32 n)
+
+impl Tok {
+    Tok next(Self self) {
+        n := self.n
+        self->drop()
+        Tok(n + 1)
+    }
+    u32 redeem(Self self, u32 bonus) {
+        n := self.n
+        self->drop()
+        n + bonus
+    }
+    u32 .peek() { this.n }
+    u0 drop(Self self) { io::println(f"drop {self.n}") }
+}
+
+copy struct P(u32 x)
+
+impl P {
+    u32 twice(Self self) { self.x * 2 }
+}
+
+u8 main() {
+    t := Tok(1)
+    io::println(f"peek {t.peek()}")
+    io::println(f"redeemed {t->next()->next()->redeem(10)}")
+    p := P(4)
+    io::println(f"twice {p->twice()} (p.x = {p.x} still)")
+    w := context { 40 }
+    io::println(f"joined {w->join() + 2}")
+    Tok(7)->drop()
+    0
+}

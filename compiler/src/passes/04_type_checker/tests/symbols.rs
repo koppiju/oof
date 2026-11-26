@@ -55,13 +55,13 @@ impl Symbols {
 #[test]
 fn shadowed_locals_resolve_to_the_innermost_declaration() {
     let s = symbols("u32 f(u32 a) {\n    x := a\n    {\n        x := true\n        b := x\n    }\n    return x + a\n}\n");
-    assert_eq!(s.resolves("x", 2, 1).signature, "bool x");
+    assert_eq!(s.resolves("x", 2, 1).signature, "u1 x");
     assert_eq!(s.resolves("x", 3, 0).signature, "u32 x");
     let a = s.resolves("a", 2, 0);
     assert_eq!((a.kind, a.signature.as_str()), (SymbolKind::Param, "u32 a"));
     assert_eq!(s.uses("a", 0), 2);
     // the declaration itself is a name of the symbol too
-    assert_eq!(s.at("b", 0).signature, "bool b");
+    assert_eq!(s.at("b", 0).signature, "u1 b");
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn methods_overloads_and_named_arguments() {
 fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
     let s = symbols(
         "struct Box[T](T value)\nT unbox[T](Box[T] b) { return b.value }\n\
-         u8 main() {\n    x := unbox(Box(5u8))\n    y := unbox[bool](Box(true))\n    Box[i32] z = Box(value: 3)\n    return x + z.value as u8\n}\n",
+         u8 main() {\n    x := unbox(Box(5u8))\n    y := unbox[u1](Box(true))\n    Box[i32] z = Box(value: 3)\n    return x + z.value as u8\n}\n",
     );
     let unbox = s.resolves("unbox", 1, 0);
     assert_eq!(unbox.signature, "T unbox[T](Box[T] b)");
@@ -126,14 +126,14 @@ fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
 #[test]
 fn variants_error_ids_modules_and_globals() {
     let s = symbols(
-        "use std.io\ncopy enum Color { Red, Rgb(u8 r, u8 g, u8 b) }\nerrset IoErr { NOT_FOUND }\nmut u32 COUNT = 0\n\
-         u32 f(Color c) !IoErr {\n    match c {\n        Color::Rgb(r, _, _) => io::println(\"%\", r),\n        Color::Red => oof::NOT_FOUND,\n    }\n    COUNT += 1\n    return COUNT\n}\n",
+        "use std.io\ncopy enum Color(Red, Rgb(u8 r, u8 g, u8 b))\nerrset IoErr ( NOT_FOUND )\nmut u32 COUNT = 0\n\
+         u32 f(Color c) !IoErr {\n    match c {\n        Color::Rgb(r, _, _) => io::println(f\"{r}\"),\n        Color::Red => oof::NOT_FOUND,\n    }\n    COUNT += 1\n    return COUNT\n}\n",
     );
     assert_eq!(s.resolves("Rgb", 1, 0).signature, "Color::Rgb(u8 r, u8 g, u8 b)");
     assert_eq!(s.resolves("Red", 1, 0).signature, "Color::Red");
     s.resolves("Color", 2, 0);
-    assert_eq!(s.at("Color", 0).signature, "copy enum Color { Red, Rgb }");
-    assert_eq!(s.at("IoErr", 1).signature, "errset IoErr { NOT_FOUND }");
+    assert_eq!(s.at("Color", 0).signature, "copy enum Color(Red, Rgb)");
+    assert_eq!(s.at("IoErr", 1).signature, "errset IoErr ( NOT_FOUND )");
     assert_eq!(s.resolves("NOT_FOUND", 1, 0).signature, "IoErr::NOT_FOUND");
     assert_eq!(s.resolves("COUNT", 2, 0).signature, "mut u32 COUNT");
     let io = s.at("io", 1);
@@ -165,4 +165,19 @@ fn programs_with_errors_keep_their_symbols() {
     s.resolves("a", 2, 0);
     assert_eq!(s.resolves("b", 1, 0).name, "b");
     assert!(s.table.at(s.program.root, s.offset("missing", 0)).is_none());
+}
+
+/// Variants named without their enum (D116, D120) resolve to the variants, in patterns and in expressions; a name
+/// that is also an item resolves to the variant the type checker took.
+#[test]
+fn bare_variant_names_resolve_to_the_variants() {
+    let s = symbols(
+        "copy enum Res(OK(u32 v), ERR, NONE)\nu32 OK(u32 x) { x }\nRes f() { OK(1) }\nRes g() { NONE }\n\
+         u32 h(Res r) {\n    match r {\n        OK(v) => v,\n        ERR => 0,\n        NONE => 1,\n    }\n}\n",
+    );
+    assert_eq!(s.resolves("OK", 2, 0).kind, SymbolKind::Variant);
+    assert_eq!(s.resolves("NONE", 1, 0).kind, SymbolKind::Variant);
+    assert_eq!(s.resolves("OK", 3, 0).kind, SymbolKind::Variant);
+    assert_eq!(s.resolves("ERR", 1, 0).kind, SymbolKind::Variant);
+    assert_eq!(s.resolves("NONE", 2, 0).kind, SymbolKind::Variant);
 }

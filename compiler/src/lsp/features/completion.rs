@@ -1,0 +1,439 @@
+//! Completion: the names in scope at the position (visible locals, the items of the module, its imports and the
+//! prelude, primitive types and the keywords that may start a statement or item there), the fields and methods of the
+//! receiver after `.`, the functions taking the receiver by value after `->` (also offered after the `.` of a receiver
+//! that may be moved, as `->name`, D101), and the items of the module, enum, struct or error set before `::`.
+//!
+//! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
+//! comment. The client filters the items by the name being written.
+
+use std::collections::BTreeSet;
+
+use lsp_types::{CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind, Position, TextEdit};
+
+use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
+use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::sigs::{FnSig, Typed};
+use crate::datastructures::types::ty::{ErrsetTy, TyId, TyKind};
+use crate::passes::resolver::{Binding, ImplInfo};
+
+use super::FileView;
+use super::context::{BodyAt, Trigger, dereferenced, trigger};
+
+mod use_paths;
+
+/// The keywords that start a statement (besides expressions).
+const STATEMENT_KEYWORDS: [&str; 16] = [
+    "if", "while", "for", "loop", "match", "return", "break", "continue", "mut", "smu", "lock", "context", "unsafe",
+    "discard", "oof", "assume",
+];
+
+/// The keywords that start an expression.
+const EXPRESSION_KEYWORDS: [&str; 8] = ["true", "false", "none", "some", "this", "new", "typeof", "sizeof"];
+
+/// The keywords and contextual keywords that start an item.
+const ITEM_KEYWORDS: [&str; 12] =
+    ["struct", "copy", "enum", "errset", "trait", "impl", "extern", "use", "extend", "pub", "mut", "smu"];
+
+/// The primitive types.
+const PRIMITIVE_TYPES: [&str; 15] =
+    ["u0", "u1", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64"];
+
+/// The functions consuming a promise, `p->join()` and `p->cancel()`, with their details.
+const PROMISE_FNS: [(&str, &str); 2] =
+    [("join", "T Promise::join(Promise[T] p)"), ("cancel", "u0 Promise::cancel(Promise[T] p)")];
+
+/// How the items are ordered when the client does not reorder them: locals first, keywords last.
+#[derive(Debug, Clone, Copy)]
+enum Rank {
+    Local,
+    Member,
+    Item,
+    Primitive,
+    Keyword,
+}
+
+impl FileView<'_> {
+    /// The completions at `position`.
+    pub fn completion(&self, position: Position) -> Vec<CompletionItem> {
+        let Some(offset) = self.offset(position) else { return Vec::new() };
+        let source = &self.analysis.program.module(self.module).source;
+        let Some((start, trigger)) = trigger(source, offset) else { return Vec::new() };
+        if let Some(path) = use_paths::use_path(source, start) {
+            return self.use_path_items(&path);
+        }
+        let body = self.body_at(start);
+        match trigger {
+            Trigger::Member { dot } => {
+                let Some(body) = body else { return Vec::new() };
+                let mut items = self.receiver_type(&body, dot).map(|ty| self.member_items(ty)).unwrap_or_default();
+                if let Some((receiver, ty)) = self.movable_receiver(&body, dot) {
+                    let dot = dot + source[dot..start].find('.').expect("the `.` of the trigger");
+                    items.extend(self.move_items(ty, &receiver, Span::new(dot, dot + 1)));
+                }
+                items
+            }
+            Trigger::Move { arrow } => {
+                let ty = body.as_ref().and_then(|b| self.receiver_type(b, arrow));
+                ty.map(|ty| self.consuming_items(ty)).unwrap_or_default()
+            }
+            // `oof::E` raises an error of the enclosing function
+            Trigger::Path(segments) if segments == ["oof"] => self.raised_error_items(body.as_ref()),
+            Trigger::Path(segments) => self.path_items(&segments),
+            Trigger::Name { statement } => self.scope_items(body.as_ref(), start, statement),
+        }
+    }
+
+    /// The names in scope at `offset` (in `body`, if it lies in one) and the keywords that may follow.
+    fn scope_items(&self, body: Option<&BodyAt>, offset: usize, statement: bool) -> Vec<CompletionItem> {
+        let mut items = Vec::new();
+        if let Some(body) = body {
+            // in a pattern: the variants (or error ids) of the matched value, which bare names match (D116)
+            if let Some(scrutinee) = body.scrutinee_at(offset) {
+                items.extend(self.pattern_items(body.body.expr(scrutinee).ty));
+            }
+            // where a value of an enum is expected: its variants, which may be written without the enum (D120)
+            let unresolved = body.body.unresolved_names.iter().find(|(span, _)| span.lo <= offset && offset <= span.hi);
+            if let Some((_, expected)) = unresolved {
+                items.extend(self.expected_variant_items(*expected));
+            }
+            for local in body.visible_locals(offset) {
+                let entity = Entity::Local { owner: body.owner, local };
+                items.extend(self.table().of(entity).map(|id| self.symbol_item(id, Rank::Local)));
+            }
+        }
+        let program = &self.analysis.program;
+        for name in program.visible_names(self.module) {
+            if let Some(binding) = program.lookup(self.module, name) {
+                items.extend(self.binding_items(&binding));
+            }
+        }
+        let primitive = |t: &&str| plain_item(t, CompletionItemKind::STRUCT, "primitive type", Rank::Primitive);
+        items.extend(PRIMITIVE_TYPES.iter().map(primitive));
+        let keywords: Vec<&str> = match (body.is_some(), statement) {
+            (true, true) => STATEMENT_KEYWORDS.iter().chain(&EXPRESSION_KEYWORDS).copied().collect(),
+            (true, false) => EXPRESSION_KEYWORDS.to_vec(),
+            (false, true) => ITEM_KEYWORDS.to_vec(),
+            (false, false) => Vec::new(),
+        };
+        let keyword = |k: &str| plain_item(k, CompletionItemKind::KEYWORD, "keyword", Rank::Keyword);
+        items.extend(keywords.into_iter().map(keyword));
+        items
+    }
+
+    /// The variants of the enum, or the error ids of the error set, that a matched value of type `ty` holds (after
+    /// automatic dereferencing).
+    fn pattern_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let ty = dereferenced(typed, ty);
+        match typed.types.kind(ty) {
+            TyKind::Enum { def, .. } => {
+                let variants = self.analysis.program.children(*def).iter().copied();
+                self.def_items(variants.filter(|v| self.accessible(*v)), Rank::Local)
+            }
+            TyKind::Errset(_) => self.error_id_items(ty),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The variants of the enum that the expected type `ty` is (or holds as an optional).
+    fn expected_variant_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let ty = match typed.types.kind(ty) {
+            TyKind::Optional(inner) => *inner,
+            _ => ty,
+        };
+        match typed.types.kind(ty) {
+            TyKind::Enum { .. } => self.pattern_items(ty),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The error ids that `oof::` may raise in the function the position lies in: those of its error set.
+    fn raised_error_items(&self, body: Option<&BodyAt>) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let errset = body.and_then(|b| fn_sig(typed, b.owner)).and_then(|s| s.errset);
+        errset.map(|e| self.error_id_items(e)).unwrap_or_default()
+    }
+
+    /// The error ids of the error set type `ty`, each with the declaration of its set as documentation; an id whose
+    /// name occurs in several of the sets is offered qualified (`Set::ID`), as it must be written.
+    fn error_id_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let program = &self.analysis.program;
+        let ids: Vec<DefId> = match typed.types.kind(ty) {
+            TyKind::Errset(ErrsetTy::All) => typed.errors.ids.clone(),
+            TyKind::Errset(ErrsetTy::Union(sets)) => {
+                let ids = sets.iter().filter_map(|s| typed.errors.sets.get(s)).flatten().copied();
+                ids.collect::<BTreeSet<DefId>>().into_iter().collect()
+            }
+            _ => Vec::new(),
+        };
+        let name = |d: &DefId| program.def(*d).name.as_str();
+        let ambiguous = |d: &DefId| ids.iter().filter(|e| name(e) == name(d)).count() > 1;
+        let mut items = Vec::new();
+        for id in ids.iter().filter(|d| self.accessible(**d)) {
+            let Some(mut item) = self.def_items(std::iter::once(*id), Rank::Member).pop() else { continue };
+            let set = program.def(*id).parent.and_then(|s| self.table().of(Entity::Def(s)));
+            if let Some(set) = set.map(|s| self.table().symbol(s)) {
+                if ambiguous(id) {
+                    item.label = format!("{}::{}", set.name, item.label);
+                }
+                let docs = set.docs.as_deref().map(|d| format!("\n\n{d}")).unwrap_or_default();
+                let value = format!("```oof\n{}\n```{docs}", set.signature);
+                item.documentation =
+                    item.documentation.or(Some(Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value })));
+            }
+            items.push(item);
+        }
+        items
+    }
+
+    /// The fields and methods of a receiver of type `ty`, after automatic dereferencing; private members only in
+    /// the module that declares them.
+    fn member_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let (field, method) = (CompletionItemKind::FIELD, CompletionItemKind::METHOD);
+        let builtin = |members: &[(&str, CompletionItemKind, &str)]| -> Vec<CompletionItem> {
+            members.iter().map(|(name, kind, detail)| plain_item(name, *kind, detail, Rank::Member)).collect()
+        };
+        match typed.types.kind(dereferenced(typed, ty)) {
+            TyKind::Buffer(_) => builtin(&[
+                ("len", field, "usize len"),
+                ("push", method, "u0 .push(T value)"),
+                ("pop", method, "?T .pop()"),
+            ]),
+            TyKind::Array { .. } | TyKind::Slice { .. } => builtin(&[("len", field, "usize len")]),
+            _ => self.def_items(self.members_of(ty).into_iter(), Rank::Member),
+        }
+    }
+
+    /// The functions that `x->f(..)` may call for a receiver of type `ty` (no dereferencing, D101): the associated
+    /// functions taking `Self` by value, `join` and `cancel` of a promise.
+    fn consuming_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        match typed.types.kind(ty) {
+            TyKind::Promise(_) => PROMISE_FNS
+                .iter()
+                .map(|(name, detail)| plain_item(name, CompletionItemKind::METHOD, detail, Rank::Member))
+                .collect(),
+            _ => {
+                let items = self.def_items(self.consuming_fns(ty).into_iter(), Rank::Member);
+                items.into_iter().map(|i| CompletionItem { kind: Some(CompletionItemKind::METHOD), ..i }).collect()
+            }
+        }
+    }
+
+    /// The associated functions taking a value of type `ty` (a struct or enum) by value that may be named in this
+    /// file.
+    pub(super) fn consuming_fns(&self, ty: TyId) -> Vec<DefId> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        match typed.types.kind(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                let fns = self.fns_of(typed, *def, FnSig::takes_self);
+                fns.into_iter().filter(|d| self.accessible(*d)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The consuming functions of the movable `receiver` of type `ty` offered after its `.` (at `dot`): labelled
+    /// `->name`, filtered by the name, and accepting one replaces the `.` by `->` (D101).
+    fn move_items(&self, ty: TyId, receiver: &str, dot: Span) -> Vec<CompletionItem> {
+        let Some(range) = self.range(dot) else { return Vec::new() };
+        let arrow = TextEdit { range, new_text: "->".to_string() };
+        let moving = |item: CompletionItem| CompletionItem {
+            label: format!("->{}", item.label),
+            detail: Some(format!("moves `{receiver}`")),
+            filter_text: Some(item.label.clone()),
+            insert_text: Some(item.label.clone()),
+            additional_text_edits: Some(vec![arrow.clone()]),
+            ..item
+        };
+        self.consuming_items(ty).into_iter().map(moving).collect()
+    }
+
+    /// The fields and methods declared for a receiver of type `ty`, after automatic dereferencing, that may be named
+    /// in this file.
+    pub(super) fn members_of(&self, ty: TyId) -> Vec<DefId> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let ty = dereferenced(typed, ty);
+        let members = match typed.types.kind(ty) {
+            TyKind::Struct { def, .. } => {
+                let fields = typed.structs.get(def).into_iter().flat_map(|s| s.fields.iter().map(|f| f.def));
+                fields.chain(self.methods(typed, *def)).collect()
+            }
+            TyKind::Enum { def, .. } => self.methods(typed, *def),
+            _ => Vec::new(),
+        };
+        // the functions of an impl of other instances (`impl Node[u32]` for a `Node[i64]`, D131) do not apply
+        let covers = |f: &DefId| match fn_sig(typed, *f).and_then(|s| s.self_ty) {
+            Some(pattern) => typed.types.instance_args(pattern, ty).is_some(),
+            None => true,
+        };
+        members.into_iter().filter(|d| self.accessible(*d) && covers(d)).collect()
+    }
+
+    /// The methods of the struct or enum `def`.
+    fn methods(&self, typed: &Typed, def: DefId) -> Vec<DefId> {
+        self.fns_of(typed, def, |s| s.receiver.is_some())
+    }
+
+    /// The functions of the struct or enum `def` whose signature `pick` selects: those of its inherent impls, then
+    /// those of the traits it implements (once per name).
+    fn fns_of(&self, typed: &Typed, def: DefId, pick: impl Fn(&FnSig) -> bool) -> Vec<DefId> {
+        let program = &self.analysis.program;
+        let inherent = self.inherent_fns(def);
+        let implemented = typed.generic.impls.iter().filter(|imp| match typed.types.kind(imp.self_ty) {
+            TyKind::Struct { def: d, .. } | TyKind::Enum { def: d, .. } => *d == def,
+            _ => false,
+        });
+        let traits = implemented.filter_map(|imp| typed.generic.traits.get(&imp.trait_));
+        let traits = traits.flat_map(|t| t.members.iter().copied());
+        let mut out: Vec<DefId> = Vec::new();
+        for f in inherent.chain(traits) {
+            if fn_sig(typed, f).is_some_and(&pick) && !out.iter().any(|g| program.def(*g).name == program.def(f).name) {
+                out.push(f);
+            }
+        }
+        out
+    }
+
+    /// The functions of the inherent impls of the struct or enum `def`.
+    fn inherent_fns(&self, def: DefId) -> impl Iterator<Item = DefId> + '_ {
+        let program = &self.analysis.program;
+        let names_def = move |imp: &&ImplInfo| match &imp.self_ty.kind {
+            ast::TypeKind::Path { path, .. } => program.resolve_path(imp.module, path) == Some(Binding::Def(def)),
+            _ => false,
+        };
+        let inherent = program.impls.iter().filter(|imp| imp.trait_.is_none()).filter(names_def);
+        inherent.flat_map(|imp| imp.fns.iter().copied())
+    }
+
+    /// Whether the definition `def` may be named in this file: public, or declared in its module.
+    fn accessible(&self, def: DefId) -> bool {
+        let d = self.analysis.program.def(def);
+        d.is_pub || d.module == self.module
+    }
+
+    /// The items of the path `segments` (`a::b::`): the items of a module, the variants and associated functions of
+    /// an enum, the associated functions of a struct, the error ids of an error set.
+    fn path_items(&self, segments: &[&str]) -> Vec<CompletionItem> {
+        let program = &self.analysis.program;
+        let idents = segments.iter().map(|s| ast::Ident { name: s.to_string(), span: Span::new(0, 0) }).collect();
+        let path = ast::Path { segments: idents, span: Span::new(0, 0) };
+        match program.resolve_path(self.module, &path) {
+            Some(Binding::Module(m)) => self.module_items(m),
+            Some(Binding::Def(d)) => {
+                // the fields of a struct are not named by paths
+                let children = program.children(d).iter().copied().filter(|c| program.def(*c).kind != DefKind::Field);
+                let typed = self.analysis.typed.as_ref();
+                let is_assoc = |f: &DefId| typed.and_then(|t| fn_sig(t, *f)).is_some_and(|s| s.receiver.is_none());
+                let fns = self.inherent_fns(d).filter(is_assoc);
+                let members: Vec<DefId> = children.chain(fns).filter(|d| self.accessible(*d)).collect();
+                self.def_items(members.into_iter(), Rank::Member)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The items of the module `m` that may be named here: all of this module's, the public ones of others.
+    fn module_items(&self, m: ModuleId) -> Vec<CompletionItem> {
+        let names = &self.analysis.program.module(m).names;
+        let visible = names.values().filter(|b| m == self.module || self.public_binding(b));
+        visible.flat_map(|b| self.binding_items(b)).collect()
+    }
+
+    fn public_binding(&self, b: &Binding) -> bool {
+        match b {
+            Binding::Def(d) => self.accessible(*d),
+            Binding::Fns(fs) => fs.iter().any(|f| self.accessible(*f)),
+            Binding::Module(_) => false,
+        }
+    }
+
+    /// The items for what a name of a namespace is bound to (one per overload of a function).
+    fn binding_items(&self, binding: &Binding) -> Vec<CompletionItem> {
+        match binding {
+            Binding::Def(d) => self.def_items(std::iter::once(*d), Rank::Item),
+            Binding::Fns(fs) => self.def_items(fs.iter().copied(), Rank::Item),
+            Binding::Module(m) => {
+                let symbol = self.table().of(Entity::Module(*m));
+                symbol.map(|id| self.symbol_item(id, Rank::Item)).into_iter().collect()
+            }
+        }
+    }
+
+    /// The items for the definitions `defs`: from their symbols, or from the definitions for those without one
+    /// (the functions the compiler implements, primitive types).
+    fn def_items(&self, defs: impl Iterator<Item = DefId>, rank: Rank) -> Vec<CompletionItem> {
+        let program = &self.analysis.program;
+        let item = |d: DefId| match self.table().of(Entity::Def(d)) {
+            Some(id) => Some(self.symbol_item(id, rank)),
+            None => {
+                let def = program.def(d);
+                let (kind, detail) = def_kind(def.kind)?;
+                Some(plain_item(&def.name, kind, detail, rank))
+            }
+        };
+        defs.filter_map(item).collect()
+    }
+
+    /// The item for the symbol `id`: its name, its declaration as detail, its doc comment.
+    fn symbol_item(&self, id: SymbolId, rank: Rank) -> CompletionItem {
+        let s = self.table().symbol(id);
+        let documentation = s.docs.as_ref().map(|docs| {
+            Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value: docs.clone() })
+        });
+        CompletionItem { documentation, ..plain_item(&s.name, completion_kind(s.kind), &s.signature, rank) }
+    }
+}
+
+/// The signature of the function `f`, generic or not.
+fn fn_sig(typed: &Typed, f: DefId) -> Option<&FnSig> {
+    typed.fns.get(&f).or_else(|| typed.generic.fns.get(&f))
+}
+
+/// An item with a label, a kind and a detail.
+fn plain_item(label: &str, kind: CompletionItemKind, detail: &str, rank: Rank) -> CompletionItem {
+    CompletionItem {
+        label: label.to_string(),
+        kind: Some(kind),
+        detail: Some(detail.to_string()),
+        sort_text: Some(format!("{}{label}", rank as u8)),
+        ..CompletionItem::default()
+    }
+}
+
+fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
+    match kind {
+        SymbolKind::Module => CompletionItemKind::MODULE,
+        SymbolKind::Struct | SymbolKind::Extension => CompletionItemKind::STRUCT,
+        SymbolKind::Enum | SymbolKind::Errset => CompletionItemKind::ENUM,
+        SymbolKind::Variant | SymbolKind::ErrorId => CompletionItemKind::ENUM_MEMBER,
+        SymbolKind::Field => CompletionItemKind::FIELD,
+        SymbolKind::Function | SymbolKind::AssocFn => CompletionItemKind::FUNCTION,
+        SymbolKind::Method => CompletionItemKind::METHOD,
+        SymbolKind::Trait => CompletionItemKind::INTERFACE,
+        SymbolKind::Impl => CompletionItemKind::MODULE,
+        SymbolKind::Global | SymbolKind::Param | SymbolKind::Local => CompletionItemKind::VARIABLE,
+    }
+}
+
+/// The kind and the detail of the item for a definition without a symbol; `None` for those that are not named in
+/// source (impls).
+fn def_kind(kind: DefKind) -> Option<(CompletionItemKind, &'static str)> {
+    Some(match kind {
+        DefKind::Module => (CompletionItemKind::MODULE, "module"),
+        DefKind::Struct | DefKind::Extension => (CompletionItemKind::STRUCT, "struct"),
+        DefKind::Primitive => (CompletionItemKind::STRUCT, "primitive type"),
+        DefKind::Enum | DefKind::Errset => (CompletionItemKind::ENUM, "enum"),
+        DefKind::Variant | DefKind::ErrorId => (CompletionItemKind::ENUM_MEMBER, "variant"),
+        DefKind::Field => (CompletionItemKind::FIELD, "field"),
+        DefKind::Fn | DefKind::AssocFn => (CompletionItemKind::FUNCTION, "function (implemented by the compiler)"),
+        DefKind::Static => (CompletionItemKind::VARIABLE, "global variable"),
+        DefKind::Trait => (CompletionItemKind::INTERFACE, "trait"),
+        DefKind::Impl => return None,
+    })
+}

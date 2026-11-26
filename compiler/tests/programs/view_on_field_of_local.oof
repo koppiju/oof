@@ -7,7 +7,7 @@ use std.io
 @affine struct Outer(i32 id, Inner inner)
 u0 touch(&mut Inner p) {
     lock *p as mut v {
-        io::println("%", p.v)
+        io::println(f"{p.v}")
     }
 }
 u8 main() {

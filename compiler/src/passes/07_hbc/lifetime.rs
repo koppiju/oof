@@ -15,9 +15,10 @@
 //!    or passed to functions whose summary says that they do not retain that parameter (see `summaries`); it is
 //!    never stored into a field, a heap object, a global, an aggregate, the return place, a raw pointer, and no
 //!    link to a holder that may contain it is created;
-//! 2. no other runtime operation (access, ownership, availability checks and bookkeeping, checked destructions of
-//!    places reached through a link) inspects the metadata of `x`: neither one of this function on a place that
-//!    may lie in `x`, nor one of a callee a link into `x` is passed to (its `uses_metadata` summary);
+//! 2. no other runtime operation (access and ownership checks and their bookkeeping, tests of memory predicates,
+//!    checked destructions of places reached through a link) inspects the metadata of `x`: neither one of this
+//!    function on a place that may lie in `x`, nor one of a callee a link into `x` is passed to (its
+//!    `uses_metadata` summary);
 //! 3. at every lifetime check that inspects the header of `x` (the destruction group of `x`), after the links of
 //!    the group itself have been released, no holder may still contain a link into `x`.
 //!
@@ -35,10 +36,17 @@
 //!
 //! (Implemented in [`header_free`].)
 //!
+//! # Links into heap storage owned by locals (regions)
+//!
+//! A link into heap storage reached from a local through owners and growable arrays is labelled with that local
+//! (`Tgt::Owned`). The region analysis ([`regions`]) decides at which points all links into the heap storage a local
+//! owns are held by holders of the running function; a check there is proven if no holder may contain such a link,
+//! whatever the type-level filter below says, and otherwise names the holders. Soundness: see `regions`.
+//!
 //! # Links into heap objects (type-level filter)
 //!
-//! A lifetime check on a group whose heap objects all have root types into which no *counted* link may point
-//! cannot fail; the same holds for a relocation check on such an element buffer type. The *counted heap root
+//! For storage that is not in a tracked region the analysis argues by type. A lifetime check on a group whose heap
+//! objects all have root types into which no *counted* link may point cannot fail; the same holds for a relocation check on such an element buffer type. The *counted heap root
 //! types* are the intersection of
 //!
 //! - the *linkable root types*: the root types into which some link creation of the program (`&place`, slices)
@@ -77,8 +85,9 @@
 //!
 //! [`MustLinks`] is a *must* analysis: holder `h` definitely contains a counted link to `LocalRoot(x)`, to the heap
 //! object currently owned by the local owner `x` (`Owned(x)`), or into the element buffer of the local buffer `x`
-//! (`BufData(x)`). A lifetime / relocation check that inspects such a target while the fact holds fails whenever it
-//! is executed; it is reported as a compile error in optimized mode ([`refutation`]).
+//! (`BufData(x)`). A lifetime check that inspects such a target while the fact holds fails whenever it is executed;
+//! it is reported as a compile error in optimized mode ([`refutation`]). The relocation check of a `push` runs only
+//! when the array has to grow and is therefore never refuted.
 //!
 //! # Link counting (`l`)
 //!
@@ -89,6 +98,9 @@
 //!
 //! - `link_flow.rs`: the link-flow analysis (holders and the targets of their links),
 //! - `header_free.rs`: header-free locals,
+//! - `derived.rs`: holders whose links are derived from one another (which cannot point below one another),
+//! - `region_flow.rs`, `regions.rs`: links into heap storage owned by locals (regions), their summaries and the
+//!   tracking of the places inspected by checks,
 //! - `linkable.rs`: linkable root types and the reasons for checks on heap roots,
 //! - `refutation.rs`: the must analysis finding checks that always fail,
 //! - `explain.rs`: the source locations that explain a refuted check (link creation, later uses, end of the link),
@@ -96,16 +108,22 @@
 //!   counts,
 //! - `verdicts.rs`: the verdicts of `L`, `R` and `l` from the results of the analyses.
 
+mod derived;
 mod explain;
 mod header_free;
 mod link_counts;
 mod link_flow;
 mod linkable;
+mod places;
 mod refutation;
+mod region_flow;
+pub(crate) mod regions;
 mod verdicts;
 
+pub(crate) use self::explain::moved_from_variable;
 pub(crate) use self::header_free::{LocalLinks, local_links};
 pub(crate) use self::link_counts::{Retains, buffer_roots, destruction_roots, link_target_roots};
-pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Tgt};
+pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Location, Tgt};
 pub(crate) use self::linkable::linkable_roots;
 pub(crate) use self::refutation::MustLinks;
+pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, LiveLinks, held_links};

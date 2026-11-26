@@ -46,7 +46,10 @@ fn struct_of(rel: &TypeRel, mut ty: TyId) -> Option<DefId> {
     loop {
         match rel.kind(ty) {
             TyKind::Struct { def, .. } => return Some(*def),
-            TyKind::Smu(t) | TyKind::Owner(t) | TyKind::Link { target: t, .. } | TyKind::Raw { target: t, .. } => {
+            TyKind::Smu(t)
+            | TyKind::Owner { target: t, .. }
+            | TyKind::Link { target: t, .. }
+            | TyKind::Raw { target: t, .. } => {
                 ty = *t;
             }
             _ => return None,
@@ -153,7 +156,7 @@ impl Unanalysed {
                 TyKind::Fallible { value, .. } => reached.push(*value),
                 TyKind::Array { elem: t, .. }
                 | TyKind::Optional(t)
-                | TyKind::Owner(t)
+                | TyKind::Owner { target: t, .. }
                 | TyKind::Buffer(t)
                 | TyKind::Link { target: t, .. }
                 | TyKind::Slice { elem: t, .. }

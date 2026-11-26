@@ -1,0 +1,5 @@
+//@ compile-fail: an immutable global cannot be emptied
+// An immutable linear global keeps the value of its initializer, so it must be initialized empty.
+struct Conn(i32 id)
+?Conn conn = some(Conn(1))
+u8 main() { 0 }

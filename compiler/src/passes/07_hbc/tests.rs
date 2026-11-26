@@ -3,14 +3,18 @@
 
 mod access;
 mod bounds;
+mod carriers;
 mod concurrency;
+mod descent;
 mod emptiness;
+mod facts;
 mod full_mode;
 mod function_summaries;
 mod headers;
 mod lifetime;
 mod ownership;
 mod ranges;
+mod regions;
 mod uncounted;
 mod versioning;
 
@@ -126,4 +130,4 @@ impl Out {
 }
 
 /// A list node type used by several tests.
-const NODE: &str = "@affine struct Node(i32 v, ?*Node next)\n";
+const NODE: &str = "@affine struct Node(i32 v, ?*mut Node next)\n";

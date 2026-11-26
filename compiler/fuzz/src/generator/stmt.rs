@@ -1,8 +1,9 @@
 //! Statements: declarations, assignments (overwrites), buffer operations, calls, control flow, `lock` blocks,
-//! `match`, early exits and failures.
+//! `match`, early exits and failures. The statements of [`super::exchange`] and [`super::concurrency`] are chosen
+//! here too.
 
 use super::Gen;
-use super::scope::Place;
+use super::scope::{Place, Scope};
 use super::types::{Ty, enum_name};
 
 /// The kinds of statements, chosen by weight.
@@ -21,6 +22,7 @@ enum Kind {
     If,
     While,
     For,
+    Elements,
     Block,
     IfLet,
     Lock,
@@ -29,7 +31,15 @@ enum Kind {
     Fail,
     Break,
     Discard,
+    Assume,
     IndexedRead,
+    LinkArray,
+    Replace,
+    Swap,
+    Relink,
+    Context,
+    SmuLet,
+    SmuLock,
 }
 
 impl Gen {
@@ -46,8 +56,9 @@ impl Gen {
     fn stmt(&mut self) {
         use Kind::*;
         let nest = self.cur.blocks < self.limits.block_depth;
-        let in_loop = self.cur.loops > 0;
-        let table: [(Kind, usize); 22] = [
+        let in_loop = self.cur.loops > self.cur.break_floor;
+        let may_exit = !self.cur.no_exit;
+        let table: [(Kind, usize); 31] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -61,15 +72,24 @@ impl Gen {
             (If, if nest { 6 } else { 0 }),
             (While, if nest { 3 } else { 0 }),
             (For, if nest { 3 } else { 0 }),
+            (Elements, if nest { 4 } else { 0 }),
             (Block, if nest { 3 } else { 0 }),
             (IfLet, if nest { 7 } else { 0 }),
             (Lock, if nest { 3 } else { 0 }),
             (Match, if nest { 6 } else { 0 }),
-            (Return, if self.cur.blocks > 0 { 1 } else { 0 }),
+            (Return, if self.cur.blocks > 0 && may_exit { 1 } else { 0 }),
             (Fail, if self.cur.fallible { 3 } else { 0 }),
             (Break, if in_loop { 2 } else { 0 }),
             (Discard, 4),
+            (Assume, 2),
             (IndexedRead, if nest { 5 } else { 0 }),
+            (LinkArray, 3),
+            (Replace, 6),
+            (Swap, 6),
+            (Relink, 8),
+            (Context, if nest { 5 } else { 0 }),
+            (SmuLet, 1),
+            (SmuLock, 4),
         ];
         let mut weights: Vec<usize> = table.iter().map(|t| t.1).collect();
         while let Some(i) = self.rng.weighted(&weights) {
@@ -89,6 +109,7 @@ impl Gen {
                 If => self.if_stmt(),
                 While => self.while_stmt(),
                 For => self.for_stmt(),
+                Elements => self.elements_stmt(),
                 Block => self.block_stmt(),
                 IfLet => self.if_let(),
                 Lock => self.lock(),
@@ -97,7 +118,15 @@ impl Gen {
                 Fail => self.fail(),
                 Break => self.break_stmt(),
                 Discard => self.discard(),
+                Assume => self.assume(),
                 IndexedRead => self.indexed_read(),
+                LinkArray => self.link_array(),
+                Replace => self.replace(),
+                Swap => self.swap(),
+                Relink => self.relink(),
+                Context => self.context_stmt(),
+                SmuLet => self.smu_let(),
+                SmuLock => self.smu_lock(),
             };
             if ok {
                 self.emitted += 1;
@@ -180,6 +209,17 @@ impl Gen {
         true
     }
 
+    /// `a := [&p, &q]`: links held in a fixed-size array local, and a read through one of them.
+    fn link_array(&mut self) -> bool {
+        let Some(p) = self.pick_place(|s, p| matches!(p.ty, Ty::Struct(_)) && s.readable(p)) else { return false };
+        let q = self.pick_place(|s, q| q.ty == p.ty && s.readable(q)).unwrap_or_else(|| p.clone());
+        let (a, tag) = (self.fresh("a"), self.fresh("t"));
+        let k = self.rng.below(2);
+        self.line(format!("{a} := [&{}, &{}]", p.text, q.text));
+        self.line(format!("io::println(f\"{tag} {{{a}[{k}].v}}\")"));
+        true
+    }
+
     fn update(&mut self) -> bool {
         let Some(p) = self.pick_place(|s, p| p.ty == Ty::Int && s.assignable(p) && s.readable(p)) else {
             return false;
@@ -192,10 +232,10 @@ impl Gen {
     fn print(&mut self) -> bool {
         let Some(e) = self.expr(&Ty::Int, 0) else { return false };
         let tag = self.fresh("t");
-        if self.cur.is_main && self.rng.chance(50) {
+        if self.cur.is_main && self.scope.visible("cs") && self.rng.chance(50) {
             self.line(format!("cs = (cs * 31 + {e}) % 100003"));
         } else {
-            self.line(format!("io::println(\"{tag} %\", {e})"));
+            self.line(format!("io::println(f\"{tag} {{{e}}}\")"));
         }
         true
     }
@@ -347,6 +387,45 @@ impl Gen {
         true
     }
 
+    /// `for x in b` over a growable array: consuming it (move elements, the array is moved-out afterwards), copying
+    /// its copy elements, or linking to them (`for &x in b`, `for &mut x in b`). The body may leave a consuming
+    /// loop early, which destroys the elements not reached (D94).
+    fn elements_stmt(&mut self) -> bool {
+        let Some(b) = self.pick_place(|s, p| matches!(p.ty, Ty::Buf(_)) && s.readable(p)) else { return false };
+        let Ty::Buf(elem) = &b.ty else { unreachable!() };
+        let elem = (**elem).clone();
+        let consuming = !elem.is_copy() && b.tracked && self.scope.movable(&b) && self.rng.chance(60);
+        // links to links or owners are not generated (the expressions would need explicit dereferences)
+        let linkable = !matches!(elem, Ty::Link(..) | Ty::Owner(_));
+        if !consuming && !elem.is_copy() && !linkable {
+            return false;
+        }
+        let by_value = consuming || (elem.is_copy() && (!linkable || self.rng.chance(50)));
+        let mutable = !by_value && b.mutable && self.rng.chance(40);
+        let (binder, ty) = match (by_value, mutable) {
+            (true, _) => ("", elem),
+            (false, false) => ("&", Ty::link(false, elem)),
+            (false, true) => ("&mut ", Ty::link(true, elem)),
+        };
+        if consuming {
+            self.scope.moved(&b);
+        }
+        let x = self.fresh("x");
+        self.scope.loop_depth += 1;
+        self.cur.loops += 1;
+        self.conditional(&format!("for {binder}{x} in {}", b.text), |g| {
+            match by_value {
+                true => g.scope.declare(x, ty, false),
+                false => g.scope.declare_binding(x, ty, false),
+            }
+            let n = g.rng.range(1, 4);
+            g.stmts(n);
+        });
+        self.cur.loops -= 1;
+        self.scope.loop_depth -= 1;
+        true
+    }
+
     fn block_stmt(&mut self) -> bool {
         self.block("", "", |g| {
             let n = g.rng.range(1, 4);
@@ -421,9 +500,15 @@ impl Gen {
         self.indent += 1;
         let before = self.scope.snapshot();
         let mut ends = Vec::new();
-        for (pat, binding) in
-            [(format!("{name}::A"), Some(Ty::Int)), (format!("{name}::B"), Some(payload)), (format!("{name}::C"), None)]
-        {
+        let mut arms = vec![
+            (format!("{name}::A"), Some(Ty::Int)),
+            (format!("{name}::B"), Some(payload)),
+            (format!("{name}::C"), None),
+        ];
+        if let Some(linked) = self.enums[e].linked {
+            arms.push((format!("{name}::D"), Some(Ty::link(false, Ty::Struct(linked)))));
+        }
+        for (pat, binding) in arms {
             self.scope.restore(&before);
             let x = self.fresh("x");
             let header = match &binding {
@@ -481,6 +566,21 @@ impl Gen {
     }
 
     /// `discard value`: destroys a moved value right away.
+    /// `assume unlinked(p)`, `assume unviewed(p)` or `assume unlocked` (D104): a runtime test that panics if it fails
+    /// (in both modes), and a fact for the optimized analysis afterwards; one that the analysis proves is a warning.
+    fn assume(&mut self) -> bool {
+        if self.rng.chance(20) {
+            self.line("assume unlocked");
+            return true;
+        }
+        // shared-mutable storage can only be named inside a `lock` block
+        let asked = |s: &Scope, p: &Place| !p.ty.is_copy() && !matches!(p.ty, Ty::Smu) && s.readable(p);
+        let Some(p) = self.pick_place(asked) else { return false };
+        let predicate = if self.rng.chance(70) { "unlinked" } else { "unviewed" };
+        self.line(format!("assume {predicate}({})", p.text));
+        true
+    }
+
     fn discard(&mut self) -> bool {
         let Some(p) = self.pick_place(|s, p| !p.ty.is_copy() && s.movable(p)) else { return false };
         self.scope.moved(&p);

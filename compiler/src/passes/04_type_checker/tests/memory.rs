@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn optionals() {
     let t = ok_main(
-        "?u32 a = none\n?u32 b = some(5)\n?u32 c = 5\nu32 v = b ?? 0\nu32 w = b?!\n?u32 x = a ?? b ?? none\nbool e = a == none\nbool f = a == some(3)",
+        "?u32 a = none\n?u32 b = some(5)\n?u32 c = 5\nu32 v = b ?? 0\nu32 w = b?!\n?u32 x = a ?? b ?? none\nu1 e = a == none\nu1 f = a == some(3)",
     );
     assert!(has_coercion(&t, Coercion::WrapSome));
     assert_eq!(local_ty(&t, "x"), "?u32");
@@ -51,9 +51,13 @@ fn owner_to_link_coercions() {
         POINT
     ));
     assert!(has_coercion(&t, Coercion::OwnerToLink));
+    ok(&format!("{}u0 set(&mut Point p) {{ p.x = 1 }}\nu8 main() {{ a := new Point(1, 2); set(a); 0 }}", POINT));
     err(
-        &format!("{}u0 set(&mut Point p) {{ p.x = 1 }}\nu8 main() {{ a := new Point(1, 2); set(a); 0 }}", POINT),
-        "mutable link can only be created from a mutable place",
+        &format!(
+            "{}u0 set(&mut Point p) {{ p.x = 1 }}\nu8 main() {{ mut *Point a = new Point(1, 2); set(a); 0 }}",
+            POINT
+        ),
+        "a read-only owner `*T` gives only immutable links",
     );
     ok(&format!("{}u8 main() {{ mut Point a = Point(1, 2); &mut Point w = &mut a; &Point r = w; 0 }}", POINT));
     err(
@@ -112,20 +116,37 @@ fn buffer_literal_takes_expected_element_type() {
 
 #[test]
 fn optional_link_weakening() {
-    let t = ok("copy struct N(i32 v, ?&mut N prev)\ni32 f(&N n) { ?&N p = n.prev; 0 }\nu8 main() { 0 }");
+    let t = ok("copy struct N(i32 v, ?&mut N prev)\ni32 f(&mut N n) { ?&N p = n.prev; 0 }\nu8 main() { 0 }");
     assert!(has_coercion(&t, Coercion::LinkWeaken));
 }
 
 #[test]
 fn new_forms() {
     let t = ok_main("p := new 5u32\nq := new ([0u8; 4])\nr := new u32(7)");
-    assert_eq!(local_ty(&t, "p"), "*u32");
-    assert_eq!(local_ty(&t, "q"), "*[u8; 4]");
-    assert_eq!(local_ty(&t, "r"), "*u32");
+    assert_eq!(local_ty(&t, "p"), "*mut u32");
+    assert_eq!(local_ty(&t, "q"), "*mut [u8; 4]");
+    assert_eq!(local_ty(&t, "r"), "*mut u32");
 }
 
 #[test]
 fn dereference() {
     ok_main("mut i32 a = 1\n&mut i32 r = &mut a\n*r = 2\ni32 b = *r + 1\np := new 5\ni32 c = *p");
     err_main("i32 a = 1\nb := *a", "cannot dereference a value of type `i32`");
+}
+
+/// Errors on places and fields name the declarations involved and suggest fixes (D87).
+#[test]
+fn place_and_field_errors_name_the_declarations() {
+    let src = "u8 main() {\n x := 1\n x = 2\n 0 }";
+    let d = error_with(src, "cannot assign to this place");
+    assert_eq!(d.labels_by_line(src), vec!["2: `x` is declared here without `mut`"]);
+    assert_eq!(d.hints(), vec!["declare the variable `mut`: `mut x`"]);
+    let src = "copy struct Point(i32 x, i32 y)\nu8 main() {\n p := Point(1, 2)\n i32 v = p.z\n 0 }";
+    let d = error_with(src, "no field `z` on type `Point`");
+    assert_eq!(d.labels_by_line(src), vec!["1: `Point` is declared here"]);
+    assert!(d.notes.contains(&"the fields of `Point` are `x`, `y`".to_string()), "{:?}", d.notes);
+    let src = "copy struct Point(i32 width, i32 y)\nu8 main() {\n p := Point(1, 2)\n i32 v = p.widht\n 0 }";
+    assert_eq!(error_with(src, "no field `widht`").hints(), vec!["a similar name exists: `width`"]);
+    let src = "u8 main() {\n count := 1\n y := cuont + 1\n 0 }";
+    assert_eq!(error_with(src, "cannot find value `cuont`").hints(), vec!["a similar name exists: `count`"]);
 }

@@ -10,7 +10,7 @@ use std.io
 )
 
 impl Node {
-    @implicit pub u0 drop(Self self) { io::println("drop node %", self.value) }
+    @implicit pub u0 drop(Self self) { io::println(f"drop node {self.value}") }
 }
 
 @affine struct Holder(i32 id, ?*Node head)

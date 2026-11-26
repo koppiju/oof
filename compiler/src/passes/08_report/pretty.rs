@@ -14,7 +14,7 @@
 //!     │ Note: reason: dynamic index — the index is computed at run time and not known to be smaller than the length
 //! ────╯
 //!
-//! 1 entry (1 check, 0 bookkeeping, 0 assumptions) in 1 function
+//! 1 entry (1 check, 0 bookkeeping, 0 unsafe) in 1 function
 //! ```
 
 use super::{entry_note, text};

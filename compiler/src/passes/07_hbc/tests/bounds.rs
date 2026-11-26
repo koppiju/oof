@@ -10,7 +10,12 @@ fn bounds_loop_over_length() {
 
 #[test]
 fn bounds_element_loop() {
-    let o = run("i32 sum([]i32 a) { mut s := 0\n for x in a { s += *x }\n s }\nu8 main() { 0 }");
+    let o = run("i32 sum([]i32 a) { mut s := 0\n for &x in a { s += *x }\n s }\nu8 main() { 0 }");
+    assert!(o.all_proven("sum", RtKind::BoundsCheck));
+    // copies of the elements (D94): the length is read once, each access checks the current length
+    let o = run("i32 sum([]i32 a) { mut s := 0\n for x in a { s += x }\n s }\nu8 main() { 0 }");
+    assert!(o.all_proven("sum", RtKind::BoundsCheck));
+    let o = run("i32 sum([i32] a) { mut s := 0\n for x in a { s += x }\n s }\nu8 main() { 0 }");
     assert!(o.all_proven("sum", RtKind::BoundsCheck));
 }
 
@@ -65,7 +70,8 @@ fn bounds_index_changed_by_a_destructor_stays() {
 #[test]
 fn bounds_while_loop_over_field_length() {
     let o = run("copy struct O(i64 id)\n@affine struct S([O] v)\n\
-                 impl S { bool .has(i64 id) { mut usize i = 0\n while i < this.v.len { if this.v[i].id == id { return true }\n i += 1 }\n false } }\n\
+                 impl S { u1 .has(i64 id) { mut usize i = 0\n while i < this.v.len { if this.v[i].id == id { return true }\n i += 1 }\n false } }\n\
                  u8 main() { 0 }");
     assert!(o.all_proven("has", RtKind::BoundsCheck));
 }
+

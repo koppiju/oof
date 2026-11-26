@@ -15,10 +15,9 @@
 use super::Checker;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericParam, Generics};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::resolver::Binding;
 use crate::utils::diag::Diag;
 
 /// A bound that a type must satisfy, recorded while signatures are lowered and checked once all impls and the
@@ -47,7 +46,11 @@ impl<'p> Checker<'p> {
         out.inherited = inherited.len();
         for p in params {
             if out.params.iter().any(|q| q.name == p.name.name) {
-                self.error(p.name.span, format!("the type parameter `{}` is declared more than once", p.name.name));
+                self.error_hint(
+                    p.name.span,
+                    format!("the type parameter `{}` is declared more than once", p.name.name),
+                    "rename one of the type parameters",
+                );
             }
             let bounds = p.bounds.iter().filter_map(|b| self.lower_bound(b)).collect();
             out.params.push(GenericParam { name: p.name.name.clone(), bounds });
@@ -57,17 +60,7 @@ impl<'p> Checker<'p> {
 
     /// The trait named by a bound.
     fn lower_bound(&mut self, path: &ast::Path) -> Option<DefId> {
-        match self.program.resolve_path(self.module, path) {
-            Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Trait => Some(d),
-            Some(_) => {
-                self.error(path.span, format!("`{}` is not a trait", super::path_str(path)));
-                None
-            }
-            None => {
-                self.error(path.span, format!("cannot find trait `{}` in this scope", super::path_str(path)));
-                None
-            }
-        }
+        self.resolve_trait(path, path.span)
     }
 
     /// The type parameters of `def` (empty for non-generic items).
@@ -107,16 +100,23 @@ impl<'p> Checker<'p> {
         let tys: Vec<TyId> = args.iter().map(|a| self.lower_ty(a)).collect();
         let name = self.program.def(def).name.clone();
         if g.is_empty() && !tys.is_empty() {
-            self.error(span, format!("`{}` does not take type arguments", name));
+            let label = self.def_label(def, format!("`{name}` is declared here without type parameters"));
+            let d = self
+                .err(span, format!("`{}` does not take type arguments", name))
+                .with_label(label)
+                .hint(format!("write `{name}` without brackets"));
+            self.emit(d);
             return vec![];
         }
         if tys.len() != g.len() {
             let params: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
-            self.error_note(
-                span,
-                format!("`{}` takes {} but {} given", name, super::plural(g.len(), "type argument"), tys.len()),
-                format!("write `{}[{}]`", name, params.join(", ")),
-            );
+            let label = self.def_label(def, format!("`{name}[{}]` is declared here", params.join(", ")));
+            let msg = format!("`{name}` takes {} but {} given", super::plural(g.len(), "type argument"), tys.len());
+            let d = self
+                .err(span, msg)
+                .with_label(label)
+                .hint(format!("write `{}[{}]`", name, params.join(", ")));
+            self.emit(d);
             return vec![self.common.error; g.len()];
         }
         self.require_bounds(def, &g, &tys, span);
@@ -171,11 +171,11 @@ impl<'p> Checker<'p> {
                 }
             }
             (TyKind::Optional(p), TyKind::Optional(a))
-            | (TyKind::Owner(p), TyKind::Owner(a))
+            | (TyKind::Owner { target: p, .. }, TyKind::Owner { target: a, .. })
             | (TyKind::Buffer(p), TyKind::Buffer(a))
             | (TyKind::Promise(p), TyKind::Promise(a))
             | (TyKind::Array { elem: p, .. }, TyKind::Array { elem: a, .. })
-            | (TyKind::Link { target: p, .. }, TyKind::Link { target: a, .. } | TyKind::Owner(a))
+            | (TyKind::Link { target: p, .. }, TyKind::Link { target: a, .. } | TyKind::Owner { target: a, .. })
             | (TyKind::Slice { elem: p, .. }, TyKind::Slice { elem: a, .. } | TyKind::Array { elem: a, .. })
             | (TyKind::Slice { elem: p, .. }, TyKind::Buffer(a))
             | (TyKind::Raw { target: p, .. }, TyKind::Raw { target: a, .. }) => self.match_ty(p, a, subst),
@@ -228,12 +228,15 @@ impl<'p> Checker<'p> {
                 None => self.program.def(def).name.clone(),
             };
             let all: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
-            self.error_note(
-                span,
-                format!("cannot infer the type argument{} `{}` of `{}`", if unknown.len() == 1 { "" } else { "s" },
-                    unknown.join("`, `"), name),
-                format!("give the type arguments explicitly: `{}[{}]`", name, all.join(", ")),
-            );
+            let s = if unknown.len() == 1 { "" } else { "s" };
+            let msg = format!("cannot infer the type argument{s} `{}` of `{}`", unknown.join("`, `"), name);
+            let label = self.def_label(def, format!("`{name}` is declared here"));
+            let d = self
+                .err(span, msg)
+                .with_label(label)
+                .note(format!("neither the arguments nor the expected type determine the type argument{s}"))
+                .hint(format!("give the type arguments explicitly: `{}[{}]`", name, all.join(", ")));
+            self.emit(d);
         }
         let error = self.common.error;
         subst.into_iter().map(|s| s.unwrap_or(error)).collect()
@@ -362,6 +365,9 @@ impl<'p> Checker<'p> {
         if (Some(tr) == lang.eq && self.supports_eq(ty)) || (Some(tr) == lang.ord && self.supports_ord(ty)) {
             return true;
         }
+        if Some(tr) == lang.fmt && self.is_intrinsic_fmt(ty) {
+            return true;
+        }
         self.find_impl(ty, tr).is_some()
     }
 
@@ -399,15 +405,32 @@ impl<'p> Checker<'p> {
     /// and growable arrays of clone types, arrays of clone types, optionals of copy types and of owners of clone types
     /// (an inline payload cannot be linked, so other optionals cannot be cloned), and move types declared `@impl(Clone)`
     /// whose fields are clone types.
+    /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, strings (`[]char`, `[N]char`,
+    /// `[char]`), and the structs declared `@impl(Fmt)` whose fields implement it.
+    pub(super) fn is_intrinsic_fmt(&mut self, ty: TyId) -> bool {
+        let Some(fmt) = self.lang.fmt else { return false };
+        match self.kind_of(ty) {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
+            TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => elem == self.common.char,
+            TyKind::Struct { def, args } if self.derived_fmt.contains(&def) => {
+                let fields = self.struct_field_tys(def, &args);
+                fields.into_iter().all(|f| self.implements(f, fmt))
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn is_intrinsic_clone(&mut self, ty: TyId) -> bool {
         if self.is_copy(ty) {
             return true;
         }
         let Some(clone) = self.lang.clone else { return false };
         match self.kind_of(ty) {
-            TyKind::Owner(t) | TyKind::Buffer(t) | TyKind::Array { elem: t, .. } => self.implements(t, clone),
+            TyKind::Owner { target: t, .. }
+            | TyKind::Buffer(t)
+            | TyKind::Array { elem: t, .. } => self.implements(t, clone),
             TyKind::Optional(t) => match self.kind_of(t) {
-                TyKind::Owner(target) => self.implements(target, clone),
+                TyKind::Owner { target, .. } => self.implements(target, clone),
                 _ => false,
             },
             TyKind::Struct { def, args } if self.derived_clone.contains(&def) => {

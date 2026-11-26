@@ -26,11 +26,12 @@ reached from a local variable through fields and owners. The aggregate is then *
 be used until it is assigned again, and the aggregate as a whole cannot be used, but its other fields can.
 
 Moving out of the target of an owner (`T x = *o`, `T x = o.f`, or a `match *o` whose bindings move payload fields)
-works the same way: the target is (partially) moved-out, and so is the owner as a whole. When the owner is
-destroyed — at the end of its scope or when it is overwritten — the parts of the target that are still initialized
-are destroyed, and the allocation itself is freed. Freeing it is subject to the [lifetime check](../hbc/lifetime.md)
-like any destruction: a link into the allocation that is still alive at that point is an error (see
-[Destruction](../hbc/destruction.md#partially-moved-objects)).
+works the same way, also for a read-only owner `*T`, whose parts stay frozen when they are moved out (see
+[Frozen values](../types/indirection.md#frozen-values)): the target is (partially) moved-out, and so is the owner as a
+whole. When the owner is destroyed — at the end of its scope or when it is overwritten — the parts of the target that
+are still initialized are destroyed, and the allocation itself is freed. Freeing it is subject to the
+[lifetime check](../hbc/lifetime.md) like any destruction: a link into the allocation that is still alive at that
+point is an error (see [Destruction](../hbc/destruction.md#partially-moved-objects)).
 
 ### Moves out of linked places
 
@@ -48,14 +49,17 @@ therefore requires that no link can reach the place:
   another field of the same object fails it as well.
 
 The check is the lifetime check `L` of a destruction (the storage is not destroyed, but it must not be linked to): it
-is a compile error where the compiler can show that a link definitely still points into the storage, it is
-eliminated where hybrid borrow checking proves that no link can, and a reported runtime check otherwise.
+is a compile error where the compiler can show that a link definitely still points into the storage, or where a
+link variable that may point into it is used after the move (*since 0.0.6*, see
+[How long a link lives](../hbc/lifetime.md#how-long-a-link-lives)); it is eliminated where hybrid borrow checking
+proves that no link can, and a reported runtime check otherwise. A link variable that is not used after the move
+has ended at its last use and does not count.
 
 ```oof
 mut s := S(1, new Leaf(2))
 &mut S r = &mut s
 x := s.leaf             // error: lifetime check always fails, 'r' still links into 's'
-io::println("%", r.leaf.v)
+io::println(f"{r.leaf.v}")
 ```
 
 A `lock` block links its binding to the locked place, so moving the locked place (or a part of it) inside the block
@@ -65,15 +69,19 @@ Places reached through a link are not tracked statically, so moving out of them 
 
 - Nothing can be moved out of a place reached through an **immutable** link (`&T`, `[]T`), not even an optional:
   `?*Node t = *s` with `s: &?*Node` and `x := r.f` with `r: &T` and a move-type field `f` are compile errors. Link
-  to the value instead. Owners pass on the mutability of the place holding them, so this also applies to places
-  reached through owners behind an immutable link (`r.child.f`).
+  to the value instead. Everything reached through an immutable link is frozen, so this also applies to places
+  reached through owners behind an immutable link (`r.child.f`), to places reached through a read-only owner `*U`
+  behind any link (`m.child.f` with `m: &mut T` and `child: *U`), and to places behind a `&mut` link stored in a
+  frozen value (`r.cursor.f` with `r: &T` and `cursor: &mut U`; *since 0.0.7*).
 - An **optional** place reached through a mutable link can be moved out of; it is left holding `none`.
 - A **whole non-optional value** cannot be moved out through a link at all (`T x = *r` with `r: &mut T`): the place
   would be left moved-out where the compiler cannot see it. Use `replace` or `swap` (below) to exchange it for a
   new value.
-- A **non-optional field** of an object reached through a mutable link can be moved out, but the object's
-  initialization state then has to be tracked at run time (see [Runtime checks](../hbc/runtime-checks.md)); moving
-  out of an optional field (which leaves `none`) is the preferred alternative.
+- Neither can a **non-optional field** of an object reached through a link (`*Leaf l = r.leaf` with
+  `r: &mut Box`): the object would be left without a value in the field while its owner and other links still reach
+  it. Declare the field optional (`?*Leaf`) and take its value, which leaves `none`, or exchange it with `replace`
+  or `swap`. *Since 0.0.6*; until 0.0.5 such a move was allowed, and the field's availability was tracked at run
+  time by the initialization checks `I`.
 
 Elements of arrays and buffers cannot be moved out by indexing (`a[i]` is a place that can only be copied, linked to
 or assigned), except that optional elements can be moved out (leaving `none`). Use `swap`, `replace` or a consuming loop

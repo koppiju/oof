@@ -3,7 +3,7 @@
 // discards its value. The shared-mutable flag tells the main thread that the context is running.
 use std.io
 
-smu bool started = false
+smu u1 started = false
 
 u8 main() {
     p := context {
@@ -21,6 +21,6 @@ u8 main() {
     Promise::cancel(p)
     io::println("cancelled")
     q := context { context::cancelled() }
-    io::println("not cancelled: %", !Promise::join(q))
+    io::println(f"not cancelled: {!Promise::join(q)}")
     0
 }

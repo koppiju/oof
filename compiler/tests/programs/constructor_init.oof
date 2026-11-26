@@ -11,7 +11,7 @@ impl Point {
     Self init(i32 v) { Self(v, v) }
 
     // the unit point or the origin
-    Self init(bool unit) { if unit { Point(1, 1) } else { Point(0, 0) } }
+    Self init(u1 unit) { if unit { Point(1, 1) } else { Point(0, 0) } }
 }
 
 @affine struct Node(i32 value, ?*Node next)
@@ -28,7 +28,7 @@ impl Node {
     }
 }
 
-u0 print_point(Point p) { io::println("(%, %)", p.x, p.y) }
+u0 print_point(Point p) { io::println(f"({p.x}, {p.y})") }
 
 i64 balance(i64 euros, i64 cents) !AmountErr {
     a := Account(euros, cents)!
@@ -43,13 +43,13 @@ u8 main() {
 
     tail := new Node(2)
     head := new Node(1, some(tail))
-    io::println("sum %", head.sum())
+    io::println(f"sum {head.sum()}")
 
-    io::println("balance %", balance(12, 34)!!)
-    io::println("balance %", balance(1, 100) catch { -1 })
+    io::println(f"balance {balance(12, 34)!!}")
+    io::println(f"balance {balance(1, 100) catch { -1 }}")
     shared := new Account(3, 5)!!
-    io::println("allocated %", shared.total())
+    io::println(f"allocated {shared.total()}")
 
-    io::println("pin %", PinCode::random().digits())
+    io::println(f"pin {PinCode::random().digits()}")
     0
 }

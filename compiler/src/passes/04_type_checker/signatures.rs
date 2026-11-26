@@ -1,7 +1,7 @@
 //! Signatures (phase 2): struct fields, enum discriminants, function signatures and overload sets, the types
 //! of global variables, and the struct rules that need all signatures.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use super::Checker;
 use crate::datastructures::ir::ast;
@@ -17,8 +17,8 @@ use crate::utils::diag::Diag;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct OverloadKey {
     self_def: Option<DefId>,
-    /// the trait (for trait members) or the trait impl (for its members): their functions do not overload the
-    /// inherent ones
+    /// the trait (for trait members) or the impl (for its members): the functions of different impls do not
+    /// overload each other
     scope: Option<DefId>,
     module: ModuleId,
     name: String,
@@ -33,7 +33,11 @@ impl<'p> Checker<'p> {
     pub(super) fn check_value_ty(&mut self, ty: TyId, span: Span, what: &str) {
         if self.is_zero_sized_value_ty(ty) {
             let ts = self.ty_str(ty);
-            self.error(span, format!("{} cannot have type `{}`", what, ts));
+            let d = self
+                .err(span, format!("{} cannot have type `{}`", what, ts))
+                .note(format!("`{ts}` has no values to store"))
+                .hint("remove it, or give it a type with values");
+            self.emit(d);
         }
     }
 
@@ -61,7 +65,11 @@ impl<'p> Checker<'p> {
         for (def, module, e) in items {
             self.enter_generic_item(module, def);
             if e.variants.is_empty() {
-                self.error(e.name.span, format!("enum `{}` needs at least one variant", e.name.name));
+                let d = self
+                    .err(e.name.span, format!("enum `{}` needs at least one variant", e.name.name))
+                    .note("an enum without variants has no values")
+                    .hint(format!("add a variant: `enum {}(A)`", e.name.name));
+                self.emit(d);
             }
             let variants = self.enum_variants(module, e);
             let repr = self.enum_repr(e, &variants);
@@ -81,15 +89,18 @@ impl<'p> Checker<'p> {
             let (fields, field_names) = match &v.kind {
                 ast::VariantKind::Unit { discriminant: Some(expr) } => {
                     if sum_type {
-                        self.error_note(
-                            expr.span,
-                            "discriminants are only allowed on C-like enums",
-                            "the representation of an enum with payloads is unspecified",
-                        );
+                        let d = self
+                            .err(expr.span, "discriminants are only allowed on C-like enums")
+                            .note("the representation of an enum with payloads is unspecified")
+                            .hint("remove the discriminant, or the payloads of the other variants");
+                        self.emit(d);
                     } else {
                         match self.const_int(module, expr) {
                             Ok(value) => disc = value,
-                            Err(msg) => self.error(expr.span, msg),
+                            Err(msg) => {
+                                let d = self.err(expr.span, msg).hint("write a constant integer expression");
+                                self.emit(d);
+                            }
                         }
                     }
                     (vec![], vec![])
@@ -101,7 +112,13 @@ impl<'p> Checker<'p> {
             if let Some(other) = variants.iter().find(|o| o.discriminant == disc) {
                 let msg =
                     format!("variants `{}` and `{}` have the same discriminant {}", other.name, v.name.name, disc);
-                self.error(v.span, msg);
+                let label = self.def_label(other.def, format!("`{}` has the discriminant {disc}", other.name));
+                let d = self
+                    .err(v.span, msg)
+                    .with_label(label)
+                    .note("the discriminant identifies the variant of a value, so it must be unique")
+                    .hint("give one of the variants another discriminant");
+                self.emit(d);
             }
             variants.push(VariantSig { def: vd, name: v.name.name.clone(), fields, field_names, discriminant: disc });
             next = disc + 1;
@@ -121,17 +138,24 @@ impl<'p> Checker<'p> {
 
     /// The field names of a record variant: unique, without `pub` (they have the visibility of the enum).
     fn record_fields(&mut self, fs: &[ast::FieldDef]) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
+        let mut names: Vec<(String, Span)> = Vec::new();
         for f in fs {
             if f.is_pub {
-                self.error(f.span, "fields of enum variants cannot be `pub` (they have the visibility of the enum)");
+                let d = self
+                    .err(f.span, "fields of enum variants cannot be `pub` (they have the visibility of the enum)")
+                    .hint("remove `pub`");
+                self.emit(d);
             }
-            if names.contains(&f.name.name) {
-                self.error(f.name.span, format!("duplicate field name `{}`", f.name.name));
+            if let Some((_, first)) = names.iter().find(|(n, _)| *n == f.name.name) {
+                let d = self
+                    .err(f.name.span, format!("duplicate field name `{}`", f.name.name))
+                    .local_label(*first, format!("`{}` is first declared here", f.name.name))
+                    .hint("rename one of the fields");
+                self.emit(d);
             }
-            names.push(f.name.name.clone());
+            names.push((f.name.name.clone(), f.name.span));
         }
-        names
+        names.into_iter().map(|(n, _)| n).collect()
     }
 
     /// The smallest integer type that holds all discriminants (unsigned unless one is negative).
@@ -146,7 +170,11 @@ impl<'p> Checker<'p> {
         match candidates.iter().copied().find(|it| it.range().0 <= min && max <= it.range().1) {
             Some(it) => self.types.int(it),
             None => {
-                self.error(e.name.span, "the discriminants of this enum do not fit in a 64-bit integer");
+                let d = self
+                    .err(e.name.span, "the discriminants of this enum do not fit in a 64-bit integer")
+                    .note(format!("the discriminants range from {min} to {max}"))
+                    .hint("use discriminants between the bounds of `i64` (or of `u64` if none is negative)");
+                self.emit(d);
                 self.common.i64
             }
         }
@@ -185,7 +213,11 @@ impl<'p> Checker<'p> {
         let errset = self.lower_errset_clause(&sig.errset);
         if is_extern {
             if errset.is_some() {
-                self.error(sig.span, "functions in an `extern` block cannot have an error set clause");
+                let d = self
+                    .err(sig.span, "functions in an `extern` block cannot have an error set clause")
+                    .note("C functions report errors through their return values")
+                    .hint("remove the error set clause and check the result after the call");
+                self.emit(d);
             }
             for (p, ast_p) in params.iter().zip(&sig.params) {
                 self.check_ffi_safe(p.ty, ast_p.ty.span);
@@ -194,21 +226,33 @@ impl<'p> Checker<'p> {
                 self.check_ffi_safe(ret, sig.ret.span);
             }
             if f.body.is_some() {
-                self.error(sig.span, "functions in an `extern` block cannot have a body");
+                let d = self
+                    .err(sig.span, "functions in an `extern` block cannot have a body")
+                    .note("an `extern` block declares functions that are defined elsewhere (in C)")
+                    .hint("remove the body, or move the function out of the `extern` block");
+                self.emit(d);
             }
         } else if f.body.is_none() && !in_trait {
-            self.error(sig.span, format!("function `{}` has no body", sig.name.name));
+            let d = self
+                .err(sig.span, format!("function `{}` has no body", sig.name.name))
+                .note("only trait functions and functions in `extern` blocks are declared without a body")
+                .hint("add a body: `{ .. }`");
+            self.emit(d);
         }
         if sig.is_override && !in_trait_impl {
-            self.error_note(
-                sig.span,
-                "`override` is only allowed in trait impls",
-                "it redefines a provided function of the trait; the field-wise constructor cannot be replaced",
-            );
+            let d = self
+                .err(sig.span, "`override` is only allowed in trait impls")
+                .note("it redefines a provided function of the trait; the field-wise constructor cannot be replaced")
+                .hint("remove `override`");
+            self.emit(d);
         }
         let receiver = sig.receiver.map(|r| r.mutable);
         if self_ty.is_none() && receiver.is_some() {
-            self.error(sig.name.span, "methods can only be declared in an `impl` block");
+            let d = self
+                .err(sig.name.span, "methods can only be declared in an `impl` block")
+                .note("a method has a receiver (`.name(..)`), which is a value of the type of its `impl` block")
+                .hint("move the method into an `impl T { .. }` block, or remove the receiver");
+            self.emit(d);
         }
         let is_destructor = self_def.is_some() && !in_trait && !in_trait_impl && sig.name.name == DROP;
         self.check_destructor_attrs(&item.attrs, is_destructor || sig.name.name == super::ctors::CTOR_NAME);
@@ -247,23 +291,17 @@ impl<'p> Checker<'p> {
     /// `@implicit` is checked by `check_ctor_sig`).
     fn check_destructor_attrs(&mut self, attrs: &[ast::Attribute], may_be_implicit: bool) {
         if let Some(a) = attrs.iter().find(|a| a.name.name == "explicit") {
-            self.error_notes(
-                a.span,
-                "the attribute `@explicit` does not exist",
-                vec![
-                    "destructors are explicit by default now: they run only where `T::drop(x)` is called (since \
-                     0.0.5)"
-                        .into(),
-                    "hint: remove `@explicit`".into(),
-                ],
-            );
+            let d = self
+                .err(a.span, "the attribute `@explicit` does not exist")
+                .note("destructors are explicit by default now: they run only where `T::drop(x)` is called (since 0.0.5)")
+                .fix(self.removal("remove `@explicit`", a.span));
+            self.emit(d);
         }
         if let Some(a) = attrs.iter().find(|a| a.name.name == "implicit").filter(|_| !may_be_implicit) {
-            self.error_notes(
-                a.span,
-                "`@implicit` can only be used on destructors (`u0 drop(Self self)`)",
-                vec!["hint: remove `@implicit`".into()],
-            );
+            let d = self
+                .err(a.span, "`@implicit` can only be used on destructors (`u0 drop(Self self)`)")
+                .fix(self.removal("remove `@implicit`", a.span));
+            self.emit(d);
         }
     }
 
@@ -284,28 +322,40 @@ impl<'p> Checker<'p> {
     /// tells whether it is declared as `u0 drop(Self self)`. Returns whether it is a valid destructor.
     fn check_destructor_sig(&mut self, sig: &ast::FnSig, well_formed: bool, has_errset: bool) -> bool {
         if !well_formed {
-            self.error(sig.span, "a destructor must be declared as `u0 drop(Self self)`");
+            let d = self
+                .err(sig.span, "a destructor must be declared as `u0 drop(Self self)`")
+                .note("a function named `drop` in an inherent impl is the destructor of the type")
+                .hint("declare it as `u0 drop(Self self)`, or rename the function");
+            self.emit(d);
         } else if has_errset {
-            self.error_note(
-                sig.span,
-                "a destructor cannot have an error set clause",
-                "destructors are called implicitly, so there is no call site that could handle an error",
-            );
+            let d = self
+                .err(sig.span, "a destructor cannot have an error set clause")
+                .note("destructors are called implicitly, so there is no call site that could handle an error")
+                .hint("handle the errors inside the destructor (`catch`), or panic with `!!`");
+            self.emit(d);
         }
         well_formed && !has_errset
     }
 
     fn param_sigs(&mut self, sig: &ast::FnSig, is_extern: bool) -> Vec<ParamSig> {
         let mut params = Vec::new();
-        let mut names: HashSet<&str> = HashSet::new();
+        let mut names: HashMap<&str, Span> = HashMap::new();
         for p in &sig.params {
             let ty = self.lower_ty(&p.ty);
             self.check_value_ty(ty, p.ty.span, "a parameter");
-            if !names.insert(p.name.name.as_str()) {
-                self.error(p.name.span, format!("duplicate parameter name `{}`", p.name.name));
+            if let Some(first) = names.insert(p.name.name.as_str(), p.name.span) {
+                let d = self
+                    .err(p.name.span, format!("duplicate parameter name `{}`", p.name.name))
+                    .local_label(first, format!("`{}` is first declared here", p.name.name))
+                    .hint("rename one of the parameters");
+                self.emit(d);
             }
             if is_extern && p.is_mut {
-                self.error(p.span, "parameters of extern functions cannot be `mut`");
+                let d = self
+                    .err(p.span, "parameters of extern functions cannot be `mut`")
+                    .note("an extern function is defined elsewhere, so its parameters are not variables of this code")
+                    .hint("remove `mut`");
+                self.emit(d);
             }
             params.push(ParamSig { name: p.name.name.clone(), ty, mutable: p.is_mut });
         }
@@ -315,7 +365,11 @@ impl<'p> Checker<'p> {
     fn check_ffi_safe(&mut self, ty: TyId, span: Span) {
         if !self.is_ffi_safe(ty) {
             let msg = format!("type `{}` is not FFI-safe", self.ty_str(ty));
-            self.error_note(span, msg, "use a raw pointer (`#T`) or a primitive type");
+            let d = self
+                .err(span, msg)
+                .note("C code can only exchange values whose layout it knows")
+                .hint("use a raw pointer (`#T`) or a primitive type");
+            self.emit(d);
         }
     }
 
@@ -326,7 +380,7 @@ impl<'p> Checker<'p> {
         let (module, item, sig, is_extern) = (info.module, info.item, &info.f.sig, info.is_extern);
         let key = OverloadKey {
             self_def: info.self_def,
-            scope: info.trait_decl.or(info.trait_impl.and(self.program.def(def).parent)),
+            scope: info.trait_decl.or(self.program.def(def).parent),
             module,
             name: sig.name.name.clone(),
             is_method: fsig.receiver.is_some(),
@@ -336,16 +390,31 @@ impl<'p> Checker<'p> {
         if let Some((other, _)) = set.iter().find(|(_, tys)| *tys == ptys) {
             let other_span = self.program.def(*other).span;
             let msg = format!("`{}` is already declared with these parameter types", sig.name.name);
-            let d = Diag::error(module, sig.name.span, msg).label(module, other_span, "previous declaration");
+            let d = Diag::error(module, sig.name.span, msg)
+                .label(module, other_span, "previous declaration")
+                .note("overloads are told apart by their parameter types")
+                .hint("rename one of the functions, or change its parameter types");
             self.diags.push(d);
         } else if let Some((other, _)) = set.first() {
             let o = &self.fn_items[other];
             let (o_pub, o_unsafe, o_extern) = (o.item.is_pub, o.f.sig.is_unsafe, o.is_extern);
+            let other = *other;
             if o_pub != item.is_pub || o_unsafe != sig.is_unsafe {
-                self.error(sig.name.span, "all overloads of a function must have the same visibility and unsafety");
+                let label = self.def_label(other, "the first overload is declared here");
+                let d = Diag::error(module, sig.name.span, "all overloads of a function must have the same visibility \
+                                                           and unsafety")
+                    .with_label(label)
+                    .note("a call chooses among the overloads by the argument types only")
+                    .hint("declare all overloads `pub` (and `unsafe`) alike");
+                self.diags.push(d);
             }
             if is_extern || o_extern {
-                self.error(sig.name.span, "extern functions cannot be overloaded");
+                let label = self.def_label(other, "the other function is declared here");
+                let d = Diag::error(module, sig.name.span, "extern functions cannot be overloaded")
+                    .with_label(label)
+                    .note("C has no overloading: the name of an extern function is its symbol")
+                    .hint("give the functions different names");
+                self.diags.push(d);
             }
         }
         set.push((def, ptys));
@@ -361,7 +430,15 @@ impl<'p> Checker<'p> {
             if sets.contains_key(&assoc) {
                 self.module = key.module;
                 let span = self.program.def(methods[0].0).span;
-                self.error(span, format!("`{}` is declared both as a method and as an associated function", key.name));
+                let assoc_def = sets[&assoc][0].0;
+                let declared = format!("the associated function `{}` is declared here", key.name);
+                let label = self.def_label(assoc_def, declared);
+                let d = self
+                    .err(span, format!("`{}` is declared both as a method and as an associated function", key.name))
+                    .with_label(label)
+                    .note("`T::name(..)` would not tell which one is meant")
+                    .hint("rename one of them");
+                self.emit(d);
             }
         }
     }
@@ -377,12 +454,13 @@ impl<'p> Checker<'p> {
             let ty = self.lower_ty(&s.ty);
             self.check_value_ty(ty, s.ty.span, "a global variable");
             if s.modifier == ast::DeclModifier::Mut && !Self::has_attr(&item.attrs, "tls") {
-                self.error_note(
-                    s.name.span,
-                    "a mutable global variable must be `@tls` or `smu`",
-                    "a global shared by all threads is declared `static smu T name = ..` and accessed in `lock` \
-                     blocks; a global with one copy per thread is declared `@tls static mut`",
-                );
+                let d = self
+                    .err(s.name.span, "a mutable global variable must be `@tls` or `smu`")
+                    .note("a mutable global shared by all threads without a lock could be changed by two threads at \
+                           once")
+                    .hint("share it with `smu T name = ..` and access it in `lock` blocks, or give each thread its own \
+                           copy with `@tls mut T name = ..`");
+                self.emit(d);
             }
             self.static_tys.insert(def, ty);
         }
@@ -392,6 +470,15 @@ impl<'p> Checker<'p> {
     // struct and enum rules
     // --------------------------------------------------------------------------------------------
 
+    /// Reports the type `name` (declared at `span`) that contains itself without an owner in between.
+    fn report_infinite_size(&mut self, span: Span, name: &str) {
+        let d = self
+            .err(span, format!("`{}` contains itself (infinite size)", name))
+            .note("a value stored inline contains all of its parts, so a type cannot contain itself")
+            .hint(format!("store the inner value behind an owner: `*{name}` (or `?*{name}` to end the chain)"));
+        self.emit(d);
+    }
+
     /// Enum rules that need all signatures: self-containment, the rules of copy types and of affinity
     /// (`docs/language-reference/src/items/enums.md`).
     pub(super) fn enum_rules(&mut self) {
@@ -400,7 +487,7 @@ impl<'p> Checker<'p> {
             let (module, item, e) = self.enum_items[&def];
             self.enter_module(module);
             if self.contains_inline(def, &mut vec![def]) {
-                self.error(e.name.span, format!("`{}` contains itself (infinite size)", e.name.name));
+                self.report_infinite_size(e.name.span, &e.name.name);
             }
             self.enter_generic_item(module, def);
             let members = self.enum_members(def, e);
@@ -416,13 +503,18 @@ impl<'p> Checker<'p> {
             let (module, item, s) = self.struct_items[&def];
             self.enter_module(module);
             if self.contains_inline(def, &mut vec![def]) {
-                self.error(s.name.span, format!("`{}` contains itself (infinite size)", s.name.name));
+                self.report_infinite_size(s.name.span, &s.name.name);
             }
             self.enter_generic_item(module, def);
             let members = self.struct_members(def, s);
             self.check_type_kind_rules(def, item, &members);
-            if self.derived_clone.contains(&def) {
-                self.check_derived_clone(def, s);
+            if let Some(clone) = self.lang.clone.filter(|_| self.derived_clone.contains(&def))
+                && !self.check_derived_clone_links(def, s)
+            {
+                self.check_derived_fields(def, s, clone, "the implicit `clone` clones every field");
+            }
+            if let Some(fmt) = self.lang.fmt.filter(|_| self.derived_fmt.contains(&def)) {
+                self.check_derived_fields(def, s, fmt, "the implicit `fmt` writes every field");
             }
         }
     }

@@ -5,12 +5,12 @@ use std.io
 
 @affine struct Node(
     i32 value,
-    ?*Node next,
+    ?*mut Node next,
     ?&mut Node prev,
 )
 
 // the `push_front` example of docs/language-reference/src/hbc/overview.md
-u0 push_front(&mut ?*Node head, i32 value) {
+u0 push_front(&mut ?*mut Node head, i32 value) {
     mut node := new Node(value, none, none)
     if some(mut old) = *head {        // moves the old first node out of head (head is none now)
         old.prev = some(&mut *node)
@@ -20,27 +20,27 @@ u0 push_front(&mut ?*Node head, i32 value) {
 }
 
 // a link to an optional binds a link to the owner's target; nothing is moved
-i32 first(&?*Node head) {
+i32 first(&?*mut Node head) {
     if some(n) = head { n.value } else { -1 }
 }
 
 // through a mutable link, the bound link is mutable
-u0 bump_first(&mut ?*Node head) {
+u0 bump_first(&mut ?*mut Node head) {
     if some(n) = head { n.value += 100 }
 }
 
-i32 sum(&?*Node list) {
+i32 sum(&?*mut Node list) {
     if some(n) = list { n.value + sum(&n.next) } else { 0 }
 }
 
 u8 main() {
-    mut ?*Node h = none
-    io::println("% %", first(&h), sum(&h))
+    mut ?*mut Node h = none
+    io::println(f"{first(&h)} {sum(&h)}")
     push_front(&mut h, 1)
     push_front(&mut h, 2)
     push_front(&mut h, 3)
-    io::println("% %", first(&h), sum(&h))
+    io::println(f"{first(&h)} {sum(&h)}")
     bump_first(&mut h)
-    io::println("% %", first(&h), sum(&h))
+    io::println(f"{first(&h)} {sum(&h)}")
     0
 }

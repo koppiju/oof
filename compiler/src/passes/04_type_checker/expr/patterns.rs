@@ -11,7 +11,7 @@ use crate::passes::resolver::Binding;
 use crate::passes::type_checker::place::PlaceMut;
 use crate::passes::type_checker::types::int_suffix_ty;
 use crate::passes::type_checker::{Checker, path_str, plural};
-use crate::utils::diag::{Diag, Label};
+use crate::utils::diag::{Diag, Fix, Label};
 
 /// How the scrutinee of a pattern is reached; determines the binding modes
 /// (`docs/language-reference/src/expr/match.md#bindings`).
@@ -24,6 +24,10 @@ pub(super) struct PatCtx {
     pub mutable: bool,
     /// why move-type parts cannot be moved out of the scrutinee: it is an immutable place reached through a link
     pub immovable: Option<String>,
+    /// the scrutinee is frozen: mutable links bound by value only read (`&mut U` binds as `&U`)
+    pub frozen: bool,
+    /// the scrutinee is frozen by a read-only owner: owners bound by value are frozen too (`*mut U` binds as `*U`)
+    pub frozen_owners: bool,
 }
 
 impl<'p> Checker<'p> {
@@ -41,7 +45,9 @@ impl<'p> Checker<'p> {
             && matches!(self.kind_of(target), TyKind::Optional(_))
         {
             let d = self.deref_expr(s, target);
-            return (d, PatCtx { binds_links: true, mutable, immovable: None }, target);
+            let frozen = self.frozen(d).is_some();
+            let cx = PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false };
+            return (d, cx, target);
         }
         let through_link = self.through_link(s);
         let place_mut = self.place_mut(s);
@@ -51,7 +57,8 @@ impl<'p> Checker<'p> {
             Some(PlaceMut::Immutable(why)) if through_link && optional => Some(why),
             _ => None,
         };
-        (s, PatCtx { binds_links: through_link && !optional, mutable, immovable }, t)
+        let (frozen, frozen_owners) = (self.frozen(s).is_some(), self.frozen_by_owner(s));
+        (s, PatCtx { binds_links: through_link && !optional, mutable, immovable, frozen, frozen_owners }, t)
     }
 
     /// Checks pattern `p` against a scrutinee of type `ty`; the names bound so far in the whole pattern are
@@ -64,6 +71,19 @@ impl<'p> Checker<'p> {
         }
         let kind = self.kind_of(ty);
         let is_err = kind == TyKind::Error;
+        if let ast::PatKind::Binding { is_mut, name } = &p.kind
+            && self.scrutinee_variant(&name.name, ty).is_some()
+        {
+            if *is_mut {
+                let d = self
+                    .err(p.span, format!("`mut` cannot be applied to the variant `{}`", name.name))
+                    .note(format!("`{}` names a variant of the matched enum, not a new variable", name.name))
+                    .fix(Fix::replace("remove `mut`", Span::new(p.span.lo, name.span.lo), ""));
+                self.emit(d);
+            }
+            let path = ast::Path { segments: vec![name.clone()], span: name.span };
+            return self.check_pat(&ast::Pat { kind: ast::PatKind::Path(path), ..p.clone() }, ty, cx, bound);
+        }
         let pk = match &p.kind {
             ast::PatKind::Wild => PatKind::Wild,
             ast::PatKind::Binding { is_mut, name } => {
@@ -77,6 +97,10 @@ impl<'p> Checker<'p> {
                 bound.push((name.name.clone(), name.span));
                 let (mode, lty) = self.binding_mode(name, ty, cx);
                 let l = self.b.add_local(&name.name, lty, *is_mut, LocalKind::Binding, name.span);
+                if let BindingMode::Link { in_place: true, .. } = mode {
+                    // the binding denotes the matched part itself
+                    self.b.info_mut(l).lock_alias = true;
+                }
                 self.declare_local(&name.name, l, name.span);
                 PatKind::Binding { local: l, mode }
             }
@@ -91,7 +115,11 @@ impl<'p> Checker<'p> {
                         ast::PatKind::Lit { negative, lit } => match this.lit_pat_value(*negative, lit, ty, q.span) {
                             Some(Ok(v)) => Some(v),
                             Some(Err(_)) => {
-                                this.error(q.span, "range patterns are not allowed for `bool`");
+                                this.error_hint(
+                                    q.span,
+                                    "range patterns are not allowed for `u1`",
+                                    "match `true` and `false` separately",
+                                );
                                 None
                             }
                             None => None,
@@ -156,7 +184,7 @@ impl<'p> Checker<'p> {
                         let n = vec!["_"; v.fields.len()].join(", ");
                         let d = self
                             .err(span, format!("the variant `{}` has a payload", name))
-                            .with_label_opt(self.variant_label(path))
+                            .with_label_opt(self.variant_label(path, ty))
                             .note("a variant with a payload is matched with one pattern per payload field")
                             .hint(format!("list one pattern per payload field: `{}({})`", name, n));
                         self.emit(d);
@@ -171,7 +199,7 @@ impl<'p> Checker<'p> {
                     if v.fields.is_empty() {
                         let d = self
                             .err(span, format!("the variant `{}` has no payload", path_str(path)))
-                            .with_label_opt(self.variant_label(path))
+                            .with_label_opt(self.variant_label(path, ty))
                             .hint(format!("match it without parentheses: `{}`", path_str(path)));
                         self.emit(d);
                     } else if v.fields.len() != fields.len() {
@@ -183,7 +211,7 @@ impl<'p> Checker<'p> {
                         );
                         let d = self
                             .err(span, msg)
-                            .with_label_opt(self.variant_label(path))
+                            .with_label_opt(self.variant_label(path, ty))
                             .hint("write one sub-pattern per payload field (`_` for the fields you do not need)");
                         self.emit(d);
                     }
@@ -223,6 +251,27 @@ impl<'p> Checker<'p> {
         self.add_pat(pk, ty, span, origin)
     }
 
+    /// The variant named `name` of the enum that a scrutinee of type `ty` holds (directly, or through an owner or a
+    /// link): a bare name in a pattern names it (D116).
+    fn scrutinee_variant(&mut self, name: &str, ty: TyId) -> Option<DefId> {
+        let target = match self.kind_of(ty) {
+            TyKind::Owner { target, .. } | TyKind::Link { target, .. } => target,
+            _ => ty,
+        };
+        let TyKind::Enum { def, .. } = self.kind_of(target) else { return None };
+        self.enums.get(&def)?.variants.iter().map(|v| v.def).find(|v| self.program.def(*v).name == name)
+    }
+
+    /// The variant named by `path` in a pattern matching a value of type `ty`: a single name is looked up among the
+    /// variants of the scrutinee first (D116), then in scope like any other path.
+    fn pat_path_target(&mut self, path: &ast::Path, ty: TyId) -> Option<Binding> {
+        let bare = match path.segments.as_slice() {
+            [name] => self.scrutinee_variant(&name.name, ty),
+            _ => None,
+        };
+        bare.map(Binding::Def).or_else(|| self.lookup_path(path))
+    }
+
     /// A variant pattern matching an owner or a link to an enum (a nested pattern on a payload such as `*Expr`)
     /// matches the enum it points to: its type and the context for its sub-patterns. Through a link, owners are
     /// bound as links and other move types cannot be bound (D12).
@@ -231,8 +280,15 @@ impl<'p> Checker<'p> {
             return None;
         }
         let (target, cx) = match self.kind_of(ty) {
-            TyKind::Owner(t) => (t, cx.clone()),
-            TyKind::Link { mutable, target } => (target, PatCtx { binds_links: true, mutable, immovable: None }),
+            TyKind::Owner { mutable, target: t } => {
+                let (frozen, frozen_owners) = (cx.frozen || !mutable, cx.frozen_owners || !mutable);
+                (t, PatCtx { frozen, frozen_owners, ..cx.clone() })
+            }
+            TyKind::Link { mutable, target } => {
+                let frozen = cx.frozen || !mutable;
+                let mutable = mutable && !cx.frozen;
+                (target, PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false })
+            }
             _ => return None,
         };
         matches!(self.kind_of(target), TyKind::Enum { .. }).then_some((target, cx))
@@ -242,7 +298,7 @@ impl<'p> Checker<'p> {
     /// `None` after reporting why the path is not a variant of that type.
     fn pat_variant(&mut self, path: &ast::Path, ty: TyId, span: Span) -> Option<(DefId, VariantSig)> {
         let name = path_str(path);
-        let d = match self.lookup_path(path) {
+        let d = match self.pat_path_target(path, ty) {
             Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Variant => d,
             Some(_) => {
                 let d = self
@@ -300,21 +356,22 @@ impl<'p> Checker<'p> {
     /// How the binding `name` of a part of type `ty` obtains its value, and the type of the bound variable.
     fn binding_mode(&mut self, name: &ast::Ident, ty: TyId, cx: &PatCtx) -> (BindingMode, TyId) {
         if self.is_copy(ty) {
+            // a mutable link copied out of a frozen value only reads
+            let ty = if cx.frozen { self.freeze_ty(ty, false) } else { ty };
             return (BindingMode::Value, ty);
         }
         if cx.binds_links {
-            if let TyKind::Owner(target) = self.kind_of(ty) {
-                let lt = self.types.link(cx.mutable, target);
-                return (BindingMode::Link { mutable: cx.mutable }, lt);
+            if let TyKind::Owner { mutable, target } = self.kind_of(ty) {
+                // the target of a read-only owner is only linked to for reading
+                let mutable = cx.mutable && mutable && !cx.frozen;
+                let lt = self.types.link(mutable, target);
+                return (BindingMode::Link { mutable, in_place: false }, lt);
             }
-            let ts = self.ty_str(ty);
-            let d = self
-                .err(name.span, format!("cannot bind a value of the move type `{}` through a link", ts))
-                .note("only copy types and owners (bound as links to their targets) can be bound through a link: \
-                       binding moves the value, which would leave the linked place without one")
-                .hint("match the value itself instead of a link to it, or bind the part with `_` and link to it");
-            self.emit(d);
-        } else if let Some(why) = &cx.immovable {
+            // other move types are bound in place, like a `lock` binding (D121)
+            let mutable = cx.mutable && !cx.frozen;
+            return (BindingMode::Link { mutable, in_place: true }, self.types.link(mutable, ty));
+        }
+        if let Some(why) = &cx.immovable {
             let ts = self.ty_str(ty);
             let d = self
                 .err(name.span, format!("cannot move the value of the move type `{}` out of this place: {}", ts, why))
@@ -322,6 +379,8 @@ impl<'p> Checker<'p> {
                 .hint("match a link to the optional instead (`if some(x) = &place`); it binds owners as links");
             self.emit(d);
         }
+        // parts moved out of a frozen value stay frozen
+        let ty = if cx.frozen { self.freeze_ty(ty, cx.frozen_owners) } else { ty };
         (BindingMode::Value, ty)
     }
 
@@ -340,8 +399,8 @@ impl<'p> Checker<'p> {
     }
 
     /// A label at the declaration of the variant `path` names, if it names one.
-    fn variant_label(&mut self, path: &ast::Path) -> Option<Label> {
-        let Some(Binding::Def(d)) = self.lookup_path(path) else { return None };
+    fn variant_label(&mut self, path: &ast::Path, ty: TyId) -> Option<Label> {
+        let Some(Binding::Def(d)) = self.pat_path_target(path, ty) else { return None };
         let n = self.variant_sig(d)?.1.fields.len();
         Some(self.def_label(d, format!("`{}` is declared here with {}", path_str(path), plural(n, "payload field"))))
     }
@@ -386,7 +445,7 @@ impl<'p> Checker<'p> {
             }
             ast::Lit::Bool(b) if !negative => {
                 if kind != TyKind::Bool {
-                    self.pattern_mismatch(span, &ts, "`bool`");
+                    self.pattern_mismatch(span, &ts, "`u1`");
                     return None;
                 }
                 Some(Err(*b))

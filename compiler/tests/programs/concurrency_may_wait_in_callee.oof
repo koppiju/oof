@@ -1,0 +1,18 @@
+//@ compile-fail: deadlock: `outer` may wait (lock or join), but it is called while a lock on shared-mutable storage is held
+// Q43 (D104): a function that may wait — on some path only, or through another function — must not be called inside
+// a `lock` block. The error shows the calls down to the wait (`outer` calls `maybe`, which locks).
+smu i64 total = 0
+
+u0 maybe(u1 add) {
+    if add { lock total as mut t { t += 1 } }
+}
+
+u0 outer(u1 add) { maybe(add) }
+
+u8 main() {
+    smu i64 other = 0
+    lock other as mut o {
+        outer(false)
+    }
+    0
+}

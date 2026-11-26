@@ -1,7 +1,7 @@
 //@ run
 // Spawning N contexts into a growable array of promises and joining them all: an array of linear elements may be
-// destroyed once it is empty. Its emptiness check `E` is proven statically here (`pop` returned `none` right before
-// the end of its scope), and so is that of the array that is cancelled element by element with `match`.
+// destroyed once it is empty. Its emptiness is proven statically here (`pop` returned `none` right before the end of
+// its scope), and so is that of the array that is cancelled element by element with `match`.
 use std.io
 
 i64 work(i64 k) {
@@ -16,12 +16,12 @@ u8 main() {
         k := i as i64
         ps.push(context { work(k) })
     }
-    io::println("spawned %", ps.len)
+    io::println(f"spawned {ps.len}")
     mut total := 0i64
     while some(p) = ps.pop() {
         total += Promise::join(p)
     }
-    io::println("total %", total)
+    io::println(f"total {total}")
 
     mut idle := new [context { 1i64 }, context { 2i64 }]
     mut cancelled := 0
@@ -34,6 +34,6 @@ u8 main() {
             none => break,
         }
     }
-    io::println("cancelled %", cancelled)
+    io::println(f"cancelled {cancelled}")
     0
 }

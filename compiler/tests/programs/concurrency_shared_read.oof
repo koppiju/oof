@@ -15,6 +15,6 @@ u8 main() {
     }
     i32 also = config.base + config.step
     [i32] values = Promise::join(p)
-    io::println("% % % % %", values[0], values[1], values[2], values[3], also)
+    io::println(f"{values[0]} {values[1]} {values[2]} {values[3]} {also}")
     0
 }

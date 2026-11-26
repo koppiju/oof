@@ -1,6 +1,6 @@
-//@ panic: a growable array of linear elements is destroyed while it still holds elements
-// Destroying a growable array of promises that still holds one: the emptiness check `E` (not decidable statically
-// here: how many promises are popped depends on the loop) fails at the end of the array's scope.
+//@ compile-fail: `ps` holds linear elements and may not be empty when it is destroyed
+// Destroying a growable array of promises that may still hold one is a compile error (D100): how many promises are
+// popped depends on the loop, so the array is not known to be empty at the end of its scope.
 use std.io
 
 u8 main() {
@@ -11,7 +11,7 @@ u8 main() {
     }
     mut joined := 0
     while joined < 2 {
-        if some(p) = ps.pop() { io::println("joined %", Promise::join(p)) }
+        if some(p) = ps.pop() { io::println(f"joined {p->join()}") }
         joined += 1
     }
     0

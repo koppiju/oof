@@ -1,6 +1,6 @@
 // Types for `constructor_init*.oof`: types with private fields that other modules build through their constructors
 // `Self init(..)` (docs/language-reference/src/items/structs.md#constructors).
-pub errset AmountErr { NEGATIVE_CENTS, TOO_MANY_CENTS }
+pub errset AmountErr ( NEGATIVE_CENTS, TOO_MANY_CENTS )
 
 // built outside this module only through `init`, which validates the amount
 @affine pub struct Account(i64 cents)

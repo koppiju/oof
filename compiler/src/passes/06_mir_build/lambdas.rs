@@ -3,36 +3,51 @@
 //! function pointer [`ExprKind::FnRef`] to it. A lambda captures nothing (the type checker rejects uses of the
 //! enclosing code's locals), so the lifted function is just the lambda's body with its parameters.
 //!
-//! The lifted functions are named `<function>::lambda#<n>` (in the report and in runtime failures).
+//! The lifted functions are named `<function>::lambda#<n>` (in the report and in runtime failures); the lambdas of
+//! a global's initializer `<global>::lambda#<n>`.
 //!
 //! **Order:** outermost lambdas first; a nested lambda is lifted out of the function its enclosing lambda became.
 //! Runs after monomorphization (bodies are concrete).
 
 use std::collections::VecDeque;
 
-use crate::datastructures::ir::hir::{ExprId, ExprKind};
+use crate::datastructures::ir::hir::{Body, ExprId, ExprKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::{ParamSig, Typed};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
 
-/// Lifts every lambda of the program into a function of its own (see the module documentation).
+/// Lifts every lambda of the program — in function bodies and in global initializers — into a function of its own
+/// (see the module documentation).
 pub(super) fn lift(program: &mut Program, typed: &mut Typed) {
-    let mut defs: Vec<DefId> = typed.bodies.keys().copied().collect();
+    let mut defs: Vec<DefId> = typed.bodies.keys().chain(typed.statics.keys()).copied().collect();
     defs.sort();
     let mut queue: VecDeque<DefId> = defs.into();
     while let Some(def) = queue.pop_front() {
         let mut count = 0;
-        while let Some(lambda) = typed.bodies[&def].find_outermost(|k| matches!(k, ExprKind::Lambda { .. })) {
+        while let Some(lambda) = body(typed, def).find_outermost(|k| matches!(k, ExprKind::Lambda { .. })) {
             count += 1;
             queue.push_back(lift_one(program, typed, def, lambda, count));
         }
     }
 }
 
+/// The body of the function or the initializer of the global `def`.
+fn body(typed: &Typed, def: DefId) -> &Body {
+    typed.bodies.get(&def).unwrap_or_else(|| &typed.statics[&def].1)
+}
+
+/// The body of the function or the initializer of the global `def`, to change.
+fn body_mut(typed: &mut Typed, def: DefId) -> &mut Body {
+    match typed.bodies.get_mut(&def) {
+        Some(b) => b,
+        None => &mut typed.statics.get_mut(&def).expect("a function or global").1,
+    }
+}
+
 /// Lifts the lambda `lambda` (the `n`-th of its body) out of the body of `def`; returns the lifted function.
 fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId, n: usize) -> DefId {
-    let body = &typed.bodies[&def];
+    let body = body(typed, def);
     let expr = body.expr(lambda);
     let ExprKind::Lambda { params, body: value } = &expr.kind else { unreachable!("not a lambda") };
     let TyKind::Fn(fn_ty) = typed.types.kind(expr.ty) else { unreachable!("a lambda has a function type") };
@@ -52,7 +67,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
     typed.bodies.insert(lifted, lifted_body);
 
     // the enclosing body refers to the lifted function instead
-    let body = typed.bodies.get_mut(&def).expect("body");
+    let body = body_mut(typed, def);
     body.exprs[lambda.0 as usize].kind = ExprKind::FnRef { def: lifted, ty_args: vec![] };
     *body = body.extract(body.value);
     lifted

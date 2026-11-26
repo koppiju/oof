@@ -4,16 +4,16 @@
 // representation differs from that of `?never`.
 use std.io
 
-errset Err { BAD }
+errset Err ( BAD )
 
 copy struct S(i32 v)
 
-?*S make(bool fail) !Err {
+?*S make(u1 fail) !Err {
     if fail { oof::BAD }
     some(new S(4))
 }
 
-?&mut i32 pick(bool fail, &mut i32 x) !Err {
+?&mut i32 pick(u1 fail, &mut i32 x) !Err {
     if fail { oof::BAD }
     some(x)
 }
@@ -22,6 +22,6 @@ u8 main() {
     mut i32 x = 1
     discard (make(true) catch { io::println("caught"); none })
     discard (pick(false, &mut x) catch { none })
-    io::println("% %", (make(false) catch { none })?!.v, (if x > 0 { make(false) catch { none } } else { none })?!.v)
+    io::println(f"{(make(false) catch { none })?!.v} {(if x > 0 { make(false) catch { none } } else { none })?!.v}")
     0
 }

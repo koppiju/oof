@@ -18,20 +18,24 @@ This appendix lists the differences for readers who know mini-oof.
 | `class C ( fields )` | `@affine struct C(fields)` | moved and may own memory; without `@affine` a struct is linear: its values must be destroyed explicitly ([Structs](../items/structs.md)) |
 | `with drop(C c) { ... }` / `__drop__(C c)` | `impl C { @implicit pub u0 drop(Self self) { ... } }` | destructors are explicit unless `@implicit`, see [Object lifecycle](../ownership/lifecycle.md) |
 | `extern { ... }` | `extern "C" { ... }` | the ABI is named |
-| `bool(e)`, `char(e)`, `int(e)` | `e as bool` is not allowed; `e != 0`, `e as char`, `e as i64` | explicit conversions use `as` |
+| `bool` | `u1` | the boolean type is spelled `u1`, the one-bit type next to `u0` (*since 0.0.7*) |
+| `bool(e)`, `char(e)`, `int(e)` | `e as u1` is not allowed; `e != 0`, `e as char`, `e as i64` | explicit conversions use `as` |
 | `&[T]` (slice) | `[]T`, `[]mut T` | `&[T]` is a link to a growable array; slices are created by range indexing `a[lo..hi]` |
 | `-3` (signed literal) | unary minus applied to `3` | `[-1; 3]` is valid in oof |
 
-The memory type constructors keep their mini-oof meaning: `*T` owner (with inherited mutability; mini-oof's `*mut T`
-is gone), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]` array. Slices are written `[]T` /
-`[]mut T` instead of `&[T]`. oof adds `#mut T`.
+The memory type constructors keep their mini-oof meaning: `*T` owner of a read-only target and `*mut T` owner of a
+mutable target (*since 0.0.7*; from 0.0.1 to 0.0.6 oof had only `*T`, whose target was mutable iff the place holding
+it was), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]` array. `new` creates a `*mut T`. In
+oof, freezing is deep and permanent: everything reached through a `*T` is read-only, and a `*T` never converts back
+to `*mut T` ([Frozen values](../types/indirection.md#frozen-values)). Slices are written `[]T` / `[]mut T` instead of
+`&[T]`. oof adds `#mut T`.
 
 ## Changed semantics
 
 | Topic | mini-oof | oof |
 |---|---|---|
 | Implicit conversions | `bool → char → int → float`, chains of up to three conversions, `&T → #T`, `[T; N] → [T]` | only lossless numeric widening, never chained; raw pointers and buffers need explicit operations ([Conversions](../types/conversions.md)) |
-| `if`/`while` conditions | may be implicitly converted to `bool` | must have type `bool` |
+| `if`/`while` conditions | may be implicitly converted to `bool` | must have type `u1` |
 | `if` | not usable as a value in the compiler | an expression with a value ([Control flow](../expr/control-flow.md)) |
 | Shadowing | not allowed | allowed in nested scopes, not in the same scope ([Blocks](../expr/blocks.md#shadowing)) |
 | Indexing | `a[i]` yields a link `&T`; reads are written `*a[i]` | `a[i]` is a place of type `T` ([Arrays](../types/arrays.md)) |
@@ -45,7 +49,7 @@ is gone), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]`
 
 ## Constructs new in oof
 
-- primitive types `bool`, `char` as distinct types, all sized integers, `f32`
+- primitive types `u1` (boolean), `char` as distinct types, all sized integers, `f32`
 - enums with and without payloads, `match` with exhaustiveness checking
 - error sets, `!ErrSet` in signatures, `oof::E`, postfix `!` and `!!`, `catch` ([Error handling](../errors.md))
 - traits, `impl` blocks, methods (`.m`, `mut.m`), associated functions, `this`, `Self`

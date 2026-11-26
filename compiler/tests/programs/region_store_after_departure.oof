@@ -1,0 +1,26 @@
+//@ panic: runtime check L
+// A link stored through a link into heap storage, after the object behind it has left the regions of the
+// function's locals (moved into a global), is not in any local of the function: the link to `b` escapes, and the
+// destruction of `b` keeps its check. (Without that, the global's node would keep a dangling link to `b`, which its
+// destructor reads after `main`.)
+use std.io
+
+@affine struct Node(i32 v, ?&Node peer)
+
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.peer { io::println(f"{self.v} links to {p.v}") }
+    }
+}
+
+@tls
+mut ?*mut Node SLOT = none
+
+u8 main() {
+    mut a := new Node(1, none)
+    b := new Node(2, none)
+    &mut Node h = &mut *a
+    SLOT = some(a)
+    h.peer = some(&*b)
+    0
+}

@@ -1,0 +1,190 @@
+// A tour of oof's syntax, used to check the syntax colouring of the editor extensions.
+// `oofc check tools/vsc-extension/samples/showcase.oof` accepts it.
+/* Block comments /* nest */ like this. TODO: nothing */
+use std.io
+use std.cmp::{max, min as smallest}
+
+/// A point on the grid (a doc comment).
+copy struct Point(i32 x, i32 y)
+
+@impl(Clone)
+@affine struct Node(
+    i64 value,
+    ?*mut Node next,
+    [*mut Node] kids,
+)
+
+copy enum Shape(
+    Circle(f64 r),
+    Rect(f64 w, f64 h),
+    Dot,
+)
+
+copy enum Level(Low = 1, High = 2)
+
+errset ParseErr ( EMPTY, BAD_DIGIT )
+errset RangeErr ( TOO_BIG )
+errset NumErr = ParseErr | RangeErr
+
+trait Area {
+    f64 .area()
+    u1 .larger_than(&Self other) { this.area() > other.area() }
+}
+
+impl Area for Shape {
+    f64 .area() {
+        match *this {
+            Shape::Circle(r) => 3.14159 * r * r,
+            Shape::Rect(w, h) => w * h,
+            Shape::Dot => 0.0,
+        }
+    }
+    override u1 .larger_than(&Self other) { this.area() >= other.area() }
+}
+
+@affine struct Log(u32 id)
+
+impl Log {
+    @implicit pub u0 drop(Self self) { io::println(f"drop log {self.id}") }
+}
+
+@affine struct Stack[T](
+    [T] items,
+)
+
+impl Stack[T] {
+    Self empty() { Stack(new [T]) }
+    u0 mut.push(T x) { this.items.push(x) }
+    usize .len() { this.items.len }
+}
+
+extern "C" {
+    i32 puts(#char s)
+}
+
+smu i64 HITS = 0
+@tls mut u32 calls = 0
+[]char GREETING = "hello\tworld\n"
+
+u32 parse([]char s) !ParseErr {
+    if s.len == 0 { oof::EMPTY }
+    mut u32 v = 0
+    for i in 0..s.len {
+        u8 c = s[i] as u8
+        if c < '0' as u8 || c > '9' as u8 { oof::ParseErr::BAD_DIGIT }
+        v = v * 10 + (c - '0' as u8) as u32
+    }
+    v
+}
+
+u32 bounded([]char s, u32 limit) !NumErr {
+    u32 v = parse(s)!
+    if v > limit { oof::TOO_BIG }
+    v
+}
+
+T largest[T: Ord](T a, T b) { max(a, b) }
+
+@static
+i32 sum3([i32; 3] xs) { xs[0] + xs[1] + xs[2] }
+
+unsafe u8 first_byte(#u8 p) { unsafe *p }
+
+fn i32 (i32, i32) op_for(char c) {
+    match c {
+        '+' => (a, b) => a + b,
+        '-' => (a, b) => a - b,
+        _ => (i32 a, i32 b) => a * b,
+    }
+}
+
+u0 count(&smu i64 counter, i64 n) {
+    for i in 0..n {
+        lock *counter as mut v { v += 1 }
+    }
+    assume n >= 0
+    lock HITS as mut h { h += 1 }
+}
+
+u8 main() {
+    // numbers: suffixes, separators, radixes, floats
+    x := 0usize + 1_000 + 0xff_ffusize
+    y := 3i64 + 0b1010i64 + 0o17
+    f32 z = 1.5e-3f32
+    f64 w = 2.0 + 1e9
+    calls += 1
+    io::println(f"{x} {y} {z} {w} {calls}")
+    io::println(f"{GREETING.len}")
+
+    // characters with escapes
+    chars := ['a', '\n', '\x41', '\'', '\\']
+    io::println(f"{chars.len}")
+
+    // links, owners and slices
+    mut p := Point(1, 2)
+    &mut Point lp = &mut p
+    lp.x += 10
+    q := Point(p.x, p.y)
+    io::println(f"point {q.x} {q.y}")
+    mut nums := new [i32]
+    nums.push(4)
+    nums.push(9)
+    []mut i32 view = nums[..]
+    view[0] = 5
+    []i32 tail = nums[1..]
+    io::println(f"{tail.len} {nums[0..=1].len}")
+
+    // owners with `*mut T`, optionals and the error operators
+    root := new Node(1, none, new [*mut Node])
+    mut ?*mut Node maybe = some(root)
+    if some(n) = maybe { io::println(f"node {n.value}") }
+    maybe = none
+    io::println(f"{maybe == none}")
+    ?u32 got = parse("42") catch { none }
+    io::println(f"{got?!} {bounded("7", 10)!!}")
+    u32 safe = bounded("500", 10) catch e {
+        match e {
+            RangeErr::TOO_BIG => 10,
+            _ => 0,
+        }
+    }
+    io::println(f"safe {safe}")
+
+    // generics, traits, lambdas and function pointers
+    mut Stack[i32] st = Stack::empty()
+    st.push(1)
+    io::println(f"{st.len()} {largest(3, 9)}")
+    s := Shape::Rect(2.0, 3.0)
+    io::println(f"{s.area()} {s.larger_than(&Shape::Dot)}")
+    add := op_for('+')
+    fn u32 ([]char) !ParseErr parser = parse
+    io::println(f"{add(2, 3)} {parser("5")!!}")
+    io::println(f"{sum3([1, 2, 3])} {smallest(4, 2)}")
+    l := Level::High
+    io::println(f"{l as u8}")
+
+    // structured concurrency: contexts, `smu` storage, locks, promises (moved by `->`)
+    smu i64 counter = 0
+    a := context { count(&counter, 100) }
+    b := context { count(&counter, 100) }
+    a->join()
+    Promise::join(b)
+    lock counter as v, HITS as h { io::println(f"counter {v} hits {h}") }
+
+    // loops, `discard`, `typeof` / `sizeof`
+    mut k := 0
+    while k < 3 { k += 1 }
+    loop {
+        k -= 1
+        if k == 0 { break }
+        continue
+    }
+    discard sizeof(Point)
+    discard typeof(k)
+    k2 := k
+    log := Log(k2 as u32)
+    io::println(f"{log.id} {unlinked(log)}")
+    flag := !(k != 0) && true || false
+    io::println(f"{flag} {(k << 2) | (7 & 3) ^ ~0}")
+    0
+}

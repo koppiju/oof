@@ -1,54 +1,187 @@
-//! The link-flow analysis (may analysis): which link values each holder local may contain.
+//! The link-flow analysis (may analysis): which link values each holder and carrier local may contain.
 //!
-//! A *holder* is a local variable (or temporary) whose type is a link, a slice, or an optional of those. The
-//! analysis computes, flow-sensitively, the set of targets of the links each holder may contain: `Local(x)` (a link
-//! into the storage of local `x` of this function), `Param(i)` (derived from link parameter `i`) or `Other`
-//! (anything else: links loaded from heap objects, struct fields, call results). On the way it reports [`Event`]s:
-//! escapes of links, inspections of headers by lifetime checks, other uses of headers, and retains.
+//! A *holder* is a local variable (or temporary) whose type is a link, a slice, or an optional of those. A *carrier*
+//! is a local whose region — its frame storage and the heap storage it owns through owners and growable arrays —
+//! may contain links: a struct, enum or array with link fields, an owner of one, a growable array of links. The
+//! analysis computes, flow-sensitively, the set of targets of the links each of them may contain (for a carrier:
+//! one set for all links anywhere in its region): `Local(x)` (a link into the frame storage of local `x` of this
+//! function), `Owned(x)` (a link into heap storage reached from `x` through owners and growable arrays only:
+//! `&*x`, `&x.items[i]`, `x.items[..]`), `Param(i)` (derived from link parameter `i`, into the same storage root),
+//! `ParamOwned(i)` (into heap storage owned by the storage parameter `i` points into), `Carried(i)` (a link the
+//! callers stored in what parameter `i` gives access to) or `Other` (anything else: links loaded from globals and
+//! from storage reached through raw pointers, call results). On the way it reports [`Event`]s: escapes of links,
+//! inspections of headers by lifetime checks, other uses of headers, retains, and the events of the region
+//! analysis (`regions`, generated in `region_flow.rs`).
+//!
+//! The labels `Owned(x)` and `ParamOwned(i)` name where the target was owned *when the link was created*; owners
+//! move while their objects stay, so the object may be owned by another variable later. The region analysis
+//! accounts for that by merging the regions of variables between which owning values move.
+//!
+//! # Links in carriers
+//!
+//! Storing a link into a place of the region of a local (`c.f = l`, `c.items.push(l)`, `c = Pair(l, m)`, also
+//! through a link to the frame storage of `c`) adds its targets to the set of `c`; reading a link from there
+//! yields that set ([`places`](super::places)). A value that carries links takes them along when it moves: into
+//! another local (the sets follow), or out of the analysis' sight (an escape). Only an assignment of the whole
+//! local replaces the set of a carrier.
+//!
+//! *Invariant.* Every link value stored in the region of a local `c` of the running function points to one of the
+//! targets in the set of `c` — unless a link to `c` or into its region has escaped: then `c` is marked
+//! [`Tgt::Exposed`] for good, code the analysis does not see may store into it any link that exists outside the
+//! tracked regions (reads from it yield `Other` as well), and every link stored into it escapes too.
+//!
+//! *Escapes are transitive.* Whoever is given a link can read the links stored in its target, and so on
+//! ([`LinkFlow::reachable`]): an escape reports all of them, a callee may return any of them, and a callee that
+//! uses the metadata of what it is given may use the metadata of all the roots reached.
+//!
+//! *Calls.* Inside a callee a link read from the storage of a parameter is `Carried(i)`: it points into storage
+//! of the callers that the callee never treats as tracked, and its escape is an escape of parameter `i` (the
+//! `retains` summary). A callee that stores links into what a parameter gives access to has the `stores_into`
+//! summary; the caller then adds `Other` to the carriers reachable through the argument (what was stored is a link
+//! that escaped, or one into an opened region). The user destructors run by a destruction are calls given the
+//! destroyed value.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::places::Pos;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind,
-    TerminatorKind,
+    BasicBlock, Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind,
+    Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
-use crate::passes::hbc::summaries::Summaries;
+use crate::passes::hbc::summaries::{Summaries, destroyed_places};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 
 /// The target of a link value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Tgt {
-    /// into the storage of a local of this function
+    /// into the frame storage of a local of this function
     Local(Local),
-    /// derived from link parameter `i` (0-based)
+    /// into heap storage that the local owned (transitively, through owners and growable arrays) when the link was
+    /// created
+    Owned(Local),
+    /// derived from link parameter `i` (0-based): into the storage root the parameter points into
     Param(u32),
+    /// into heap storage owned (transitively) by the storage link parameter `i` points into
+    ParamOwned(u32),
+    /// a link that the callers stored in the storage parameter `i` gives access to (the region of a value
+    /// parameter, the storage a link parameter points into, or storage reached from there by reading links), or a
+    /// link derived from one: it points into storage of the callers that this function does not track
+    Carried(u32),
     Other,
+    /// not a target: marks a holder or carrier that code outside of the analysis may write to (a link to it or
+    /// into its region has escaped). It may contain any link that exists outside the tracked regions, whatever is
+    /// assigned to it later
+    Exposed,
 }
 
-/// The possible targets of the links in every holder (holders without an entry hold no link).
+impl Tgt {
+    /// The target of a link to storage owned by the storage this target names (one or more owners or growable
+    /// arrays further down).
+    pub(super) fn owned(self) -> Tgt {
+        match self {
+            Tgt::Local(x) | Tgt::Owned(x) => Tgt::Owned(x),
+            Tgt::Param(i) | Tgt::ParamOwned(i) => Tgt::ParamOwned(i),
+            Tgt::Carried(i) => Tgt::Carried(i),
+            Tgt::Other | Tgt::Exposed => Tgt::Other,
+        }
+    }
+
+    /// The parameter the target names: an escape of the link is an escape of what that parameter gives access to.
+    pub(crate) fn param(self) -> Option<u32> {
+        match self {
+            Tgt::Param(i) | Tgt::ParamOwned(i) | Tgt::Carried(i) => Some(i),
+            Tgt::Local(_) | Tgt::Owned(_) | Tgt::Other | Tgt::Exposed => None,
+        }
+    }
+
+    /// The region the target lies in (`None`: storage the analysis does not track).
+    pub(crate) fn root(self) -> Option<Root> {
+        match self {
+            Tgt::Local(x) | Tgt::Owned(x) => Some(Root::Local(x)),
+            Tgt::Param(i) | Tgt::ParamOwned(i) => Some(Root::Param(i)),
+            Tgt::Carried(_) | Tgt::Other | Tgt::Exposed => None,
+        }
+    }
+
+    /// Whether the target is heap storage of a region (the storage whose link counts the checks of destructions and
+    /// relocations inside the region read).
+    pub(crate) fn in_heap(self) -> bool {
+        matches!(self, Tgt::Owned(_) | Tgt::ParamOwned(_))
+    }
+}
+
+/// The root of a *region*: the storage of a variable together with all heap storage it owns transitively (through
+/// owners and growable arrays).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Root {
+    /// the region of a local of this function (a parameter that is not a link holder is a local, too)
+    Local(Local),
+    /// the region of the storage link parameter `i` (0-based) points into
+    Param(u32),
+}
+
+/// The regions a place may lie in, or a value may come from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Reach {
+    pub roots: BTreeSet<Root>,
+    /// the place may also lie in storage that belongs to no region of this function (a global, a heap object reached
+    /// through a stored link, a raw pointer, the result of a call)
+    pub foreign: bool,
+}
+
+impl Reach {
+    pub(crate) fn foreign() -> Reach {
+        Reach { roots: BTreeSet::new(), foreign: true }
+    }
+
+    /// The regions of the targets of a link.
+    pub(crate) fn of_targets(targets: &BTreeSet<Tgt>) -> Reach {
+        let roots = targets.iter().filter_map(|t| t.root()).collect();
+        Reach { roots, foreign: targets.iter().any(|t| t.root().is_none()) }
+    }
+
+    pub(crate) fn extend(&mut self, o: &Reach) {
+        self.roots.extend(o.roots.iter().copied());
+        self.foreign |= o.foreign;
+    }
+}
+
+/// A program point of a body: the block and the position in it (the statement index, or the number of statements
+/// for the terminator).
+pub(crate) type Location = (usize, usize);
+
+/// The possible targets of the links in every holder and carrier (those without an entry contain no link).
 pub(crate) type Pts = BTreeMap<Local, BTreeSet<Tgt>>;
 
-/// How a link escapes the holders of its function.
+/// How a link escapes the holders and carriers of its function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Escape {
-    /// stored into a place that is not a holder local (field, heap object, global, aggregate, raw pointer)
+    /// stored into storage that belongs to no local of the function (a global, storage behind a parameter or a
+    /// link of unknown origin), into a local that other code may read, or made a raw pointer
     Stored(String),
+    /// stored into storage that a parameter gives access to (`p.f = l`, `p.items.push(l)`): the callers find it
+    /// there, and the function's summary says which parameters' links end up behind which (`mixes`)
+    IntoParam,
     /// stored into the return place
     Returned,
     /// passed to a function that may retain it (`None`: unknown callee)
     Callee(Option<DefId>),
+    /// given to a context, which holds it until its promise is joined. `quiet`: the context neither keeps the link
+    /// beyond that, nor creates links into heap storage owned by the target, nor opens its region
+    Context { quiet: bool },
 }
 
 /// What the analysis reports while it runs over the converged states.
 #[derive(Debug, Clone)]
 pub(crate) enum Event {
     Escape(BTreeSet<Tgt>, Escape),
-    /// a lifetime check (of a destruction, or before a move) reads the header of local `root`; `holders` may still
-    /// contain links into it
+    /// the lifetime check `check` (of a destruction, or before a move) reads the header of local `root`; `holders`
+    /// may still contain links into it
     Inspect {
+        check: InstrId,
         root: Local,
         holders: Vec<Local>,
     },
@@ -57,6 +190,89 @@ pub(crate) enum Event {
     Uses(BTreeSet<Tgt>),
     /// a retain of the link stored in a place; `Some(targets)` if the place is a whole holder
     Retain(InstrId, Option<BTreeSet<Tgt>>),
+    /// a link value is stored into storage that links with these targets point into, or into storage reached from
+    /// there (for the `stores_into` summary)
+    StoresInto(BTreeSet<Tgt>),
+    /// links with the targets `from` are stored into storage that parameters give access to (`into`: targets
+    /// naming those parameters), for the `mixes` summary
+    Mixes {
+        from: BTreeSet<Tgt>,
+        into: BTreeSet<Tgt>,
+    },
+    /// a value that owns heap storage leaves the regions of the function's locals (for the `departs` summary)
+    Departs,
+    /// a holder receives a link into heap storage of these regions (or a callee given a link into them may create
+    /// one)
+    HeapLink(BTreeSet<Root>),
+    /// a value that owns heap storage moves from the regions `from` into storage of the regions `into` (region
+    /// analysis: the regions merge; a foreign source opens the regions written to)
+    ///
+    /// `labelled`: the regions that some holder or carrier is labelled with at that point (it may contain a link
+    /// into heap storage that the region owned when the link was created); `None` if the value is moved by a
+    /// callee, which may hold such links itself
+    Owners {
+        into: BTreeSet<Root>,
+        from: Reach,
+        labelled: Option<BTreeSet<Root>>,
+    },
+    /// storage of these regions may become linked or changed in ways the analysis does not see (an unknown callee
+    /// or a user destructor is given access to it, a value produced by another thread is stored into it)
+    Opens(BTreeSet<Root>),
+    /// a lifetime, relocation or isolation check reads the link counts of heap storage
+    RegionCheck(RegionCheck),
+    /// a call of a known function, for the facts about its parameters
+    CallSite(CallSite),
+    /// the region of a local is empty again (its storage is dead) and no holder is labelled with it
+    Fresh(Root),
+    /// the storage root a view registration, an access check or the view of a context start concerns, as the
+    /// targets of a link to the place (or of the link given to the context)
+    ViewPlace {
+        op: InstrId,
+        targets: BTreeSet<Tgt>,
+    },
+}
+
+/// What a check that reads link counts of heap storage inspects, for the region analysis.
+#[derive(Debug, Clone)]
+pub(crate) struct RegionCheck {
+    pub check: InstrId,
+    /// per inspected place (the members of a destruction group; the growable array of a relocation; the value given
+    /// to a context): the regions whose heap storage the check may inspect
+    pub places: Vec<Reach>,
+    /// the holders that may contain a link into heap storage of a region when the check runs, with that region
+    pub holders: Vec<(Local, Root)>,
+    /// the holder the checked storage is reached through, and the point at which it was: its link points at storage
+    /// that contains or owns the checked storage, so it cannot point into it; the same holds for the holders its
+    /// link is derived from at that point (`derived`)
+    pub through: Option<(Local, Location)>,
+    /// the check runs after other effects of its statement (a destruction runs the user destructors first);
+    /// otherwise it is the first thing its statement or call does
+    pub after_effects: bool,
+}
+
+/// One argument of a call, for the region analysis.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ArgReach {
+    /// the regions the callee can reach through the argument (empty for plain data)
+    pub reach: Reach,
+    /// the argument is a link (the callee can write into the storage it points into); otherwise an owning value
+    pub link: bool,
+    /// whether `reach` names the regions the argument lies in *now*: a link to the frame storage of a local, or an
+    /// owning value moved out of a place of a local. Otherwise (a link into heap storage) the object may have moved
+    /// into any region merged with the named one
+    pub exact: bool,
+    /// the holder a link argument was copied from for the call, if it still contains that link: it points at the
+    /// storage the parameter points at, not into what that storage owns
+    pub copied_from: Option<Local>,
+}
+
+/// A call of a function with a body.
+#[derive(Debug, Clone)]
+pub(crate) struct CallSite {
+    pub callee: DefId,
+    pub args: Vec<ArgReach>,
+    /// the holders of the caller that may contain a link into heap storage of a region during the call
+    pub holders: Vec<(Local, Root)>,
 }
 
 /// The link-flow analysis of one body.
@@ -65,8 +281,11 @@ pub(crate) struct LinkFlow<'r> {
     pub body: &'r Body,
     /// the effects of callees on their link parameters (`retains`, `uses_metadata`)
     pub summaries: &'r Summaries,
+    /// links derived from an in-place binding (`Body::in_place`) are tracked as links into the binding itself
+    /// (`Tgt::Local` of the binding), for the escape check of `passes::hbc::in_place`; other analyses track them like
+    /// any link into the matched value
+    pub pin_in_place: bool,
 }
-
 
 /// Places named by a runtime operation (whose roots' metadata it may read or write).
 pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
@@ -75,10 +294,8 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         RtOpKind::CheckUnlinked { place }
         | RtOpKind::EnterView { place, .. }
         | RtOpKind::ExitView { place, .. }
-        | RtOpKind::CheckAccess { place, .. }
-        | RtOpKind::SetAvailable { place, .. }
-        | RtOpKind::CheckAvailable { place } => vec![place],
-        RtOpKind::CheckBufferUnlinked { buffer } | RtOpKind::CheckEmpty { buffer } => vec![buffer],
+        | RtOpKind::CheckAccess { place, .. } => vec![place],
+        RtOpKind::CheckBufferUnlinked { buffer } => vec![buffer],
         RtOpKind::SetParent { owner, parent_place } => {
             let mut v = vec![owner];
             v.extend(parent_place.iter());
@@ -87,137 +304,342 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         RtOpKind::CheckNotAncestor { owner, destination } => vec![owner, destination],
         RtOpKind::AcquireLocks { targets } => targets.iter().map(|(p, _)| p).collect(),
         // the receiver check of a destructor reads the mask passed to it, not the metadata of a root
-        RtOpKind::CheckBounds { .. } | RtOpKind::CheckReceiverAvailable { .. } | RtOpKind::CheckNoLocksHeld { .. } => {
+        RtOpKind::CheckBounds { .. } | RtOpKind::CheckNoLocksHeld { .. } | RtOpKind::FailAssumption { .. } => {
             vec![]
         }
     }
 }
 
 impl<'r> LinkFlow<'r> {
+    /// Whether `p` lies in the part an in-place binding denotes (in [`Self::pin_in_place`] mode).
+    pub(super) fn pinned(&self, p: &Place) -> bool {
+        self.pin_in_place
+            && p.global.is_none()
+            && self.body.in_place.contains(&p.local)
+            && matches!(p.projection.first(), Some(Projection::Deref))
+    }
+
+    /// Calls `f` with the state before every statement of the converged solution.
+    pub fn before_statements(&self, f: &mut dyn FnMut(&Pts, &StatementKind)) {
+        for (b, s) in self.solve().into_iter().enumerate() {
+            let Some(mut s) = s else { continue };
+            for st in &self.body.blocks[b].statements {
+                f(&s, &st.kind);
+                self.statement(&mut s, &st.kind, &mut |_| {});
+            }
+        }
+    }
+
     /// Whether the local is a holder.
     pub fn holder(&self, l: Local) -> bool {
         l != RETURN_PLACE && self.rel.is_linkish(self.body.local(l).ty)
     }
 
-    /// Possible targets of a link to `p`.
-    pub fn link_root(&self, s: &Pts, p: &Place) -> BTreeSet<Tgt> {
-        if p.global.is_some() {
-            return [Tgt::Other].into();
-        }
-        let crossings = self.rel.crossings(&self.body.locals, p);
-        match crossings.first() {
-            None => [Tgt::Local(p.local)].into(),
-            Some((k, Crossing::Link(_))) if crossings.len() == 1 && self.holder(p.local) => {
-                if p.projection[..*k].iter().all(|x| matches!(x, Projection::Payload)) {
-                    s.get(&p.local).cloned().unwrap_or_default()
-                } else {
-                    [Tgt::Other].into()
-                }
-            }
-            _ => [Tgt::Other].into(),
-        }
+    /// Whether the first `k` projections of `p` read the link in the holder `p.local` (they only unwrap payloads).
+    fn through_holder(&self, p: &Place, k: usize) -> bool {
+        self.holder(p.local) && p.projection[..k].iter().all(|x| matches!(x, Projection::Payload))
     }
 
-    /// Targets of the links in an operand's value (`None` if the value contains no link).
-    pub fn operand_targets(&self, s: &Pts, op: &Operand) -> Option<BTreeSet<Tgt>> {
-        let p = op.place()?;
-        let ty = self.rel.place_ty(&self.body.locals, p)?;
-        if !self.rel.has_links(ty) {
-            return None;
-        }
-        if p.global.is_none() && self.holder(p.local) && p.projection.iter().all(|x| matches!(x, Projection::Payload)) {
-            return Some(s.get(&p.local).cloned().unwrap_or_default());
-        }
-        Some([Tgt::Other].into())
-    }
-
-    fn rvalue_targets(&self, s: &Pts, rv: &Rvalue) -> Option<BTreeSet<Tgt>> {
-        match rv {
-            Rvalue::Use(o) | Rvalue::Some(o) | Rvalue::Cast(o, _) => self.operand_targets(s, o),
-            Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => Some(self.link_root(s, place)),
+    /// The holder a place is reached through, if it leaves its local through the link in it.
+    pub fn via_holder(&self, p: &Place) -> Option<Local> {
+        match self.rel.first_crossing(&self.body.locals, p) {
+            (k, Crossing::Link(_)) if p.global.is_none() && self.through_holder(p, k) => Some(p.local),
             _ => None,
         }
     }
 
-    /// Links into the contents of a holder escape when the holder's own address is taken.
-    fn address_taken(&self, s: &Pts, p: &Place, ev: &mut dyn FnMut(Event)) {
-        if let Some(h) = self.local_root(p).filter(|h| self.holder(*h))
-            && let Some(t) = s.get(&h)
-        {
-            ev(Event::Escape(t.clone(), Escape::Stored(format!("a link to `{}`", self.desc(p)))));
+    /// The holders and carriers that may contain a link into heap storage of a region, with that region.
+    pub fn heap_holders(&self, s: &Pts) -> Vec<(Local, Root)> {
+        let heap = |t: &Tgt| t.in_heap().then(|| t.root()).flatten();
+        s.iter().flat_map(|(h, ts)| ts.iter().filter_map(heap).map(|r| (*h, r))).collect()
+    }
+
+    /// The holder whose link the place reads: the holder itself, or its payload.
+    pub fn held_link(&self, p: &Place) -> Option<Local> {
+        (p.global.is_none() && self.through_holder(p, p.projection.len())).then_some(p.local)
+    }
+
+    fn rvalue_targets(&self, s: &Pts, rv: &Rvalue) -> BTreeSet<Tgt> {
+        let of = |o: &Operand| self.operand_targets(s, o).unwrap_or_default();
+        match rv {
+            Rvalue::Use(o) | Rvalue::Some(o) | Rvalue::Cast(o, _) | Rvalue::New(o) | Rvalue::Repeat(o, _) => of(o),
+            Rvalue::Aggregate(_, ops) => ops.iter().flat_map(of).collect(),
+            Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => self.link_root(s, place),
+            _ => BTreeSet::new(),
         }
+    }
+
+    /// A reference to `p` for messages, naming where a temporary's value goes (`TyCx::place_ref_in`).
+    fn reference(&self, p: &Place) -> String {
+        self.rel.tcx.place_ref_in(self.body, p)
     }
 
     pub fn desc(&self, p: &Place) -> String {
         self.rel.tcx.place_desc(&self.body.locals, p)
     }
 
-    fn assign_to(&self, s: &mut Pts, dest: &Place, tg: Option<BTreeSet<Tgt>>, ev: &mut dyn FnMut(Event)) {
-        match dest.whole_local() {
-            Some(d) if self.holder(d) => {
-                s.insert(d, tg.unwrap_or_default());
+    /// The holders and carriers that code given links with the targets `reached` can store links into: the ones
+    /// it has a link to and, with a link into heap storage (which may lie in the region of any local by now), every
+    /// carrier that keeps links in heap storage and holds a value (it has an entry in the state from its first
+    /// assignment until it is moved out, destroyed or dead).
+    fn writable(&self, s: &Pts, reached: &BTreeSet<Tgt>) -> BTreeSet<Local> {
+        let linked = reached.iter().filter_map(|t| match t {
+            Tgt::Local(x) if self.tracks(*x) => Some(*x),
+            _ => None,
+        });
+        let into_heap = reached.iter().any(|t| matches!(t, Tgt::Owned(_)) && self.may_store_links(*t));
+        linked.chain(s.keys().copied().filter(|x| into_heap && self.heap_carrier(*x))).collect()
+    }
+
+    /// Links with the `targets` leave the holders and carriers of the function. Whoever has them can read the
+    /// links stored in what they point to, so everything [`reachable`](Self::reachable) escapes with them (a quiet
+    /// context is only quiet about the link it is given), and can write to it afterwards ([`Tgt::Exposed`]).
+    fn escape(&self, s: &mut Pts, targets: &BTreeSet<Tgt>, kind: Escape, ev: &mut dyn FnMut(Event)) {
+        if targets.is_empty() {
+            return;
+        }
+        let reached = self.reachable(s, targets);
+        if kind != Escape::Returned {
+            for x in self.writable(s, &reached) {
+                s.entry(x).or_default().insert(Tgt::Exposed);
+            }
+        }
+        if kind == (Escape::Context { quiet: true }) {
+            let beyond: BTreeSet<Tgt> = reached.difference(targets).copied().collect();
+            ev(Event::Escape(targets.clone(), kind));
+            if !beyond.is_empty() {
+                ev(Event::Escape(beyond, Escape::Context { quiet: false }));
+            }
+        } else {
+            ev(Event::Escape(reached, kind));
+        }
+    }
+
+    /// Link values with the targets `tg` are stored into the tracked local `x` (`whole`: by an assignment of the
+    /// whole local, which replaces what it contained).
+    fn store_in(&self, s: &mut Pts, x: Local, tg: BTreeSet<Tgt>, whole: bool, ev: &mut dyn FnMut(Event)) {
+        let name = self.reference(&Place::local(x));
+        if !self.tracks(x) {
+            // by its type the local contains no link: the type is not known
+            return self.escape(s, &tg, Escape::Stored(name), ev);
+        }
+        let heap: BTreeSet<Root> = tg.iter().filter(|t| t.in_heap()).filter_map(|t| t.root()).collect();
+        if !heap.is_empty() {
+            ev(Event::HeapLink(heap));
+        }
+        if s.get(&x).is_some_and(|t| t.contains(&Tgt::Exposed)) {
+            self.escape(s, &tg, Escape::Stored(format!("{name}, which other code may read")), ev);
+            s.entry(x).or_default().extend(tg);
+        } else if whole {
+            s.insert(x, tg);
+        } else {
+            // from its first assignment on the local has an entry, even while it contains no link
+            s.entry(x).or_default().extend(tg);
+        }
+    }
+
+    /// Link values with the targets `tg` are stored into the storage at `pos`: the region of a local of the
+    /// function, or storage a link points into. Storage that belongs to no local of the function makes them
+    /// escape (as `outside` says). `owning`: the links are part of a value that owns heap storage, which other code
+    /// may still reach if it reached the place the value comes from.
+    fn store(&self, s: &mut Pts, pos: Pos, mut tg: BTreeSet<Tgt>, into: &Stored, ev: &mut dyn FnMut(Event)) {
+        if !into.owning {
+            tg.remove(&Tgt::Exposed);
+        }
+        match pos {
+            Pos::In { local, .. } if local == RETURN_PLACE => self.escape(s, &tg, Escape::Returned, ev),
+            Pos::In { local, .. } => self.store_in(s, local, tg, into.whole, ev),
+            Pos::At(at) => {
+                // an object in heap storage lies in the region of some carrier, as long as none has left
+                let anywhere = !Self::departed(s);
+                let heap = |t: &Tgt| anywhere && matches!(t, Tgt::Owned(_));
+                let (inside, outside): (BTreeSet<Tgt>, BTreeSet<Tgt>) =
+                    at.into_iter().partition(|t| matches!(t, Tgt::Local(x) if self.tracks(*x)) || heap(t));
+                if into.owning && !outside.is_empty() {
+                    Self::depart(s, ev);
+                }
+                if tg.is_empty() {
+                    return;
+                }
+                for x in self.writable(s, &inside) {
+                    self.store_in(s, x, tg.clone(), false, ev);
+                }
+                if !outside.is_empty() {
+                    ev(Event::StoresInto(outside.clone()));
+                    if outside.iter().all(|t| t.param().is_some()) {
+                        ev(Event::Mixes { from: tg.clone(), into: outside });
+                        self.escape(s, &tg, Escape::IntoParam, ev);
+                    } else {
+                        self.escape(s, &tg, into.outside.clone(), ev);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether a value that owns heap storage may have left the regions of the function's locals (it was stored
+    /// into storage that belongs to none of them, or given to a callee that may have done so). A link into heap
+    /// storage may then point into an object that no local owns any more.
+    fn departed(s: &Pts) -> bool {
+        s.contains_key(&RETURN_PLACE)
+    }
+
+    /// Records that a value that owns heap storage leaves the regions of the function's locals (see
+    /// [`departed`](Self::departed); the mark is kept under the return place, which holds no links otherwise).
+    fn depart(s: &mut Pts, ev: &mut dyn FnMut(Event)) {
+        s.entry(RETURN_PLACE).or_default().insert(Tgt::Exposed);
+        ev(Event::Departs);
+    }
+
+    /// The value of `rv` is stored into `dest`.
+    fn assign(&self, s: &mut Pts, dest: &Place, tg: BTreeSet<Tgt>, ev: &mut dyn FnMut(Event)) {
+        let into = Stored {
+            whole: dest.whole_local().is_some(),
+            owning: self.owns(dest),
+            outside: Escape::Stored(self.reference(dest)),
+        };
+        self.store(s, self.locate(s, dest), tg, &into, ev);
+    }
+
+    /// The local no longer holds its value (it was moved out, destroyed, or its storage is dead). A local that
+    /// other code may write to stays marked.
+    fn clear(s: &mut Pts, x: Local) {
+        match s.get(&x) {
+            Some(t) if t.contains(&Tgt::Exposed) => {
+                s.insert(x, [Tgt::Exposed].into());
             }
             _ => {
-                if let Some(t) = tg.filter(|t| !t.is_empty()) {
-                    // also the payload of the return place of a fallible function
-                    let kind = if dest.global.is_none() && dest.local == RETURN_PLACE {
-                        Escape::Returned
-                    } else {
-                        Escape::Stored(format!("`{}`", self.desc(dest)))
-                    };
-                    ev(Event::Escape(t, kind));
+                s.remove(&x);
+            }
+        }
+    }
+
+    /// What a callee (`None`: an unknown one) may do with the links that argument `i` of `given` gives it, by its
+    /// summaries: use the metadata of the roots it reaches, store links into what it reaches (among them the links
+    /// of this argument behind other arguments), keep the argument's links, or keep only the links it finds
+    /// there.
+    fn callee_effects(&self, s: &mut Pts, f: Option<DefId>, i: usize, given: &[Arg], ev: &mut dyn FnMut(Event)) {
+        let (arg, sums) = (&given[i], self.summaries);
+        let t = &arg.targets;
+        if t.is_empty() {
+            return;
+        }
+        if f.and_then(|f| sums.uses_metadata(f, i)) != Some(false) {
+            ev(Event::Uses(self.reachable(s, t)));
+        }
+        if f.and_then(|f| sums.stores_into(f, i)) != Some(false) {
+            self.foreign_stores(s, t, ev);
+        }
+        let Some(f) = f.filter(|f| sums.retains(*f, i).is_some()) else {
+            return self.escape(s, t, Escape::Callee(None), ev);
+        };
+        let kept = Escape::Callee(Some(f));
+        // the links stored in what the argument points to, or the argument's own links if it is a value
+        let found = if arg.link { self.contents(s, &Pos::At(t.clone())) } else { t.clone() };
+        let own = if arg.link { t.clone() } else { BTreeSet::new() };
+        for mix in sums.mixes(f, i) {
+            let Some(other) = given.get(mix.behind) else { continue };
+            // what the callee may store behind the other argument: the argument's link or a link it finds in what
+            // the argument gives access to, or a link into what such a link's target owns
+            let links = if mix.found { self.reachable(s, &found) } else { own.clone() };
+            let stored = links.into_iter().flat_map(|t| [t, t.owned()]).collect();
+            // where: in what the other argument points to (or owns), or in what the links found there reach
+            let mut dest = other.targets.clone();
+            if mix.reached {
+                dest = self.reachable(s, &self.contents(s, &Pos::At(dest)));
+                dest.retain(|t| self.may_store_links(*t));
+            }
+            let into = Stored { whole: false, owning: false, outside: kept.clone() };
+            self.store(s, Pos::At(dest), stored, &into, ev);
+        }
+        if arg.link && sums.retains(f, i) == Some(true) {
+            self.escape(s, t, kept, ev);
+        } else if sums.leaks(f, i) != Some(false) {
+            self.escape(s, &found, kept, ev);
+        }
+    }
+
+    /// The links an operand gives a callee.
+    fn arg(&self, s: &Pts, op: &Operand) -> Arg {
+        let ty = op.place().and_then(|p| self.rel.place_ty(&self.body.locals, p));
+        Arg {
+            targets: self.operand_targets(s, op).unwrap_or_default(),
+            link: ty.is_some_and(|t| self.rel.is_linkish(t)),
+        }
+    }
+
+    /// A callee given links with the `targets` may store links into the storage it reaches. What it stores is a
+    /// link that has escaped, or one into a region that the callee's region summary opens.
+    fn foreign_stores(&self, s: &mut Pts, targets: &BTreeSet<Tgt>, ev: &mut dyn FnMut(Event)) {
+        let mut reached = self.reachable(s, targets);
+        reached.retain(|t| self.may_store_links(*t));
+        for x in self.writable(s, &reached) {
+            s.entry(x).or_default().insert(Tgt::Other);
+        }
+        ev(Event::StoresInto(reached));
+    }
+
+    /// A call of `f` (`None`: an unknown function), which may take owned storage out of the regions of the locals
+    /// it reaches.
+    fn called(&self, s: &mut Pts, f: Option<DefId>, ev: &mut dyn FnMut(Event)) {
+        if f.and_then(|f| self.summaries.departs(f)) != Some(false) {
+            Self::depart(s, ev);
+        }
+    }
+
+    /// The user destructors run by a destruction are calls that are given the destroyed value, with the links it
+    /// carries.
+    fn destructor_effects(&self, s: &mut Pts, st: &StatementKind, ev: &mut dyn FnMut(Event)) {
+        let Some((places, _)) = destroyed_places(st) else { return };
+        for p in places {
+            match self.rel.place_ty(&self.body.locals, p) {
+                Some(ty) => self.rel.destructors(ty).into_iter().for_each(|d| self.called(s, Some(d), ev)),
+                None => self.called(s, None, ev),
+            }
+            let Some(targets) = self.operand_targets(s, &Operand::Copy(p.clone())) else { continue };
+            let carried = [Arg { targets, link: false }];
+            match self.rel.place_ty(&self.body.locals, p) {
+                Some(ty) => {
+                    for d in self.rel.destructors(ty) {
+                        self.callee_effects(s, Some(d), 0, &carried, ev);
+                    }
                 }
+                None => self.callee_effects(s, None, 0, &carried, ev),
             }
         }
     }
 
     /// Transfer function of a statement; reports its events to `ev`.
     pub fn statement(&self, s: &mut Pts, st: &StatementKind, ev: &mut dyn FnMut(Event)) {
+        self.destructor_effects(s, st, ev);
         match st {
             StatementKind::Assign(dest, rv) => {
                 let tg = self.rvalue_targets(s, rv);
-                match rv {
-                    Rvalue::Aggregate(_, ops) => {
-                        for o in ops {
-                            if let Some(t) = self.operand_targets(s, o).filter(|t| !t.is_empty()) {
-                                ev(Event::Escape(
-                                    t,
-                                    Escape::Stored(format!("an aggregate stored in `{}`", self.desc(dest))),
-                                ));
-                            }
-                        }
-                    }
-                    Rvalue::New(o) | Rvalue::Repeat(o, _) => {
-                        if let Some(t) = self.operand_targets(s, o).filter(|t| !t.is_empty()) {
-                            ev(Event::Escape(t, Escape::Stored("a heap object".into())));
-                        }
-                    }
-                    Rvalue::RawAddr { place, .. } => {
-                        ev(Event::Escape(self.link_root(s, place), Escape::Stored("a raw pointer".into())));
-                        self.address_taken(s, place, ev);
-                    }
-                    Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => self.address_taken(s, place, ev),
-                    _ => {}
+                if let Rvalue::RawAddr { place, .. } = rv {
+                    self.escape(s, &self.link_root(s, place), Escape::Stored("a raw pointer".into()), ev);
                 }
                 for o in rv.operands() {
                     if let Operand::Move(p) = o
                         && let Some(h) = moved_holder(p)
                     {
-                        s.remove(&h);
+                        Self::clear(s, h);
                     }
                 }
-                self.assign_to(s, dest, tg, ev);
+                self.assign(s, dest, tg, ev);
             }
-            StatementKind::DestroyGroup { places, check, .. } => {
-                for p in places {
+            StatementKind::DestroyGroup { places, partial, check } => {
+                // a member that only takes part with its storage (the check before a move out of it) keeps its
+                // value, with the links in it
+                let destroyed = |i: &usize| !partial.iter().any(|(k, m)| k == i && *m == PartialMember::Storage);
+                for (_, p) in places.iter().enumerate().filter(|(i, _)| destroyed(i)) {
                     if let Some(h) = p.whole_local() {
-                        s.remove(&h);
+                        Self::clear(s, h);
                     }
                 }
-                if check.is_some() {
+                if let Some(check) = *check {
                     for p in places {
                         if let Some(root) = self.local_root(p) {
-                            ev(Event::Inspect { root, holders: self.holders_of(s, root) });
+                            ev(Event::Inspect { check, root, holders: self.holders_of(s, root) });
                         } else {
                             // the check reads the header of the root the place lies in (through a link, possibly
                             // into a local of this function or of a caller)
@@ -228,7 +650,7 @@ impl<'r> LinkFlow<'r> {
             }
             StatementKind::Drop(p) => {
                 if let Some(h) = p.whole_local() {
-                    s.remove(&h);
+                    Self::clear(s, h);
                 }
                 if let Some(x) = self.local_root(p) {
                     // a remaining unelaborated drop is treated as a use of the header
@@ -246,7 +668,7 @@ impl<'r> LinkFlow<'r> {
                 // destruction of the local
                 RtOpKind::CheckUnlinked { place } if self.local_root(place).is_some() => {
                     let root = place.local;
-                    ev(Event::Inspect { root, holders: self.holders_of(s, root) });
+                    ev(Event::Inspect { check: op.id, root, holders: self.holders_of(s, root) });
                 }
                 k => {
                     for p in rt_places(k) {
@@ -254,15 +676,16 @@ impl<'r> LinkFlow<'r> {
                     }
                 }
             },
-            // a dead holder holds nothing: its value was destroyed or moved out before (or, for the result of a failed
+            // a dead local holds nothing: its value was destroyed or moved out before (or, for the result of a failed
             // call, it never held one)
-            StatementKind::StorageDead(l) => {
-                s.remove(l);
-            }
+            StatementKind::StorageDead(l) => Self::clear(s, *l),
             StatementKind::ReleaseLocks { targets } => {
                 ev(Event::Uses(targets.iter().flat_map(|(p, _)| self.link_root(s, p)).collect()));
             }
-            StatementKind::StorageLive(_) | StatementKind::SetNone(_) | StatementKind::Nop => {}
+            StatementKind::StorageLive(_)
+            | StatementKind::SetNone(_)
+            | StatementKind::EmptyObligation(_)
+            | StatementKind::Nop => {}
         }
     }
 
@@ -275,56 +698,111 @@ impl<'r> LinkFlow<'r> {
         s.iter().filter(|(_, t)| t.contains(&Tgt::Local(root))).map(|(h, _)| *h).collect()
     }
 
+    /// The effects of an intrinsic on the links: `push`, `replace` and `swap` store the values they are given
+    /// into the places their first arguments name; `pop` and `replace` return what was stored there. Returns the
+    /// targets of the links in the result.
+    fn intrinsic(&self, s: &mut Pts, kind: Intrinsic, args: &[Operand], ev: &mut dyn FnMut(Event)) -> BTreeSet<Tgt> {
+        let place = |i: usize| args.get(i).and_then(Operand::place);
+        let given = |s: &Pts, i: usize| args.get(i).and_then(|a| self.operand_targets(s, a)).unwrap_or_default();
+        // the place a link argument points at
+        let pointee = |i: usize| place(i).map(|p| p.project(Projection::Deref));
+        let into = |p: &Place, what: &str| Stored {
+            whole: false,
+            owning: self.owns(p),
+            outside: Escape::Stored(format!("the argument of `{what}`")),
+        };
+        match kind {
+            Intrinsic::Push => {
+                if let Some(buffer) = place(0) {
+                    let (elements, value) = (self.elements(s, buffer), given(s, 1));
+                    let owning = place(1).is_some_and(|p| self.owns(p));
+                    self.store(s, elements, value, &Stored { owning, ..into(buffer, "push") }, ev);
+                }
+                BTreeSet::new()
+            }
+            Intrinsic::Pop => match place(0) {
+                Some(buffer) => self.contents(s, &self.elements(s, buffer)),
+                None => [Tgt::Other].into(),
+            },
+            Intrinsic::Replace => {
+                let Some(target) = pointee(0) else { return [Tgt::Other].into() };
+                let pos = self.locate(s, &target);
+                let (old, new) = (self.contents(s, &pos), given(s, 1));
+                self.store(s, pos, new, &into(&target, "replace"), ev);
+                old
+            }
+            Intrinsic::Swap => {
+                if let (Some(a), Some(b)) = (pointee(0), pointee(1)) {
+                    let (at_a, at_b) = (self.locate(s, &a), self.locate(s, &b));
+                    let (in_a, in_b) = (self.contents(s, &at_a), self.contents(s, &at_b));
+                    self.store(s, at_a, in_b, &into(&a, "swap"), ev);
+                    self.store(s, at_b, in_a, &into(&b, "swap"), ev);
+                }
+                BTreeSet::new()
+            }
+            Intrinsic::Join | Intrinsic::Cancel => [Tgt::Other].into(),
+            // memory predicates are lowered to tests, never called
+            Intrinsic::Println
+            | Intrinsic::Print
+            | Intrinsic::Len
+            | Intrinsic::Cancelled
+            | Intrinsic::Unlinked
+            | Intrinsic::Owns
+            | Intrinsic::Unviewed
+            | Intrinsic::Unlocked => BTreeSet::new(),
+        }
+    }
+
     /// Transfer function of a terminator (calls); reports its events to `ev`.
     pub fn terminator(&self, s: &mut Pts, t: &TerminatorKind, ev: &mut dyn FnMut(Event)) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
-        let targets: Vec<Option<BTreeSet<Tgt>>> = args.iter().map(|a| self.operand_targets(s, a)).collect();
-        for (i, t) in targets.iter().enumerate() {
-            let Some(t) = t.as_ref().filter(|t| !t.is_empty()) else { continue };
-            let uses = match callee {
-                Callee::Fn(def) => self.summaries.uses_metadata(*def, i) != Some(false),
-                // views and isolation checks of the context read the headers of the roots passed by link
-                Callee::Spawn(_) => true,
-                _ => false,
-            };
-            if uses {
-                ev(Event::Uses(t.clone()));
+        let given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
+        // a function may return a link it is given, one it reads from what it is given, or one into storage owned
+        // by what it reaches
+        let mut result: BTreeSet<Tgt> = [Tgt::Other].into();
+        for a in &given {
+            result.extend(self.reachable(s, &a.targets).into_iter().flat_map(|t| [t, t.owned()]));
+        }
+        match callee {
+            Callee::Fn(f) => {
+                self.called(s, Some(*f), ev);
+                for i in 0..given.len() {
+                    self.callee_effects(s, Some(*f), i, &given, ev);
+                }
             }
-            let escape = match callee {
-                Callee::Fn(def) => match self.summaries.retains(*def, i) {
-                    Some(false) => None,
-                    Some(true) => Some(Escape::Callee(Some(*def))),
-                    None => Some(Escape::Callee(None)),
-                },
-                Callee::Indirect(_) => Some(Escape::Callee(None)),
-                Callee::Spawn(_) => Some(Escape::Stored("a context".into())),
-                Callee::Intrinsic { kind, .. } => match kind {
-                    Intrinsic::Println | Intrinsic::Print | Intrinsic::Len | Intrinsic::Pop => None,
-                    _ => Some(Escape::Stored(format!("the argument of `{}`", intrinsic_name(*kind)))),
-                },
-            };
-            if let Some(e) = escape {
-                ev(Event::Escape(t.clone(), e));
+            Callee::Indirect(_) => {
+                self.called(s, None, ev);
+                for a in &given {
+                    self.escape(s, &a.targets, Escape::Callee(None), ev);
+                }
             }
+            Callee::Spawn(sp) => {
+                self.called(s, Some(sp.func), ev);
+                for (i, a) in given.iter().enumerate().filter(|(_, a)| !a.targets.is_empty()) {
+                    // views and isolation checks of the context read the headers of the roots passed by link
+                    ev(Event::Uses(self.reachable(s, &a.targets)));
+                    if self.summaries.stores_into(sp.func, i) != Some(false) {
+                        self.foreign_stores(s, &a.targets, ev);
+                    }
+                    let quiet = self.summaries.quiet_context(sp.func, i);
+                    self.escape(s, &a.targets, Escape::Context { quiet }, ev);
+                }
+            }
+            Callee::Intrinsic { kind, .. } => result = self.intrinsic(s, *kind, args, ev),
         }
         for a in args {
             if let Operand::Move(p) = a
                 && let Some(h) = p.whole_local()
             {
-                s.remove(&h);
+                Self::clear(s, h);
             }
         }
-        let dty = self.rel.place_ty(&self.body.locals, destination);
-        let tg = dty.filter(|t| self.rel.has_links(*t)).map(|_| {
-            let mut u: BTreeSet<Tgt> = [Tgt::Other].into();
-            if !matches!(callee, Callee::Intrinsic { .. }) {
-                for t in targets.iter().flatten() {
-                    u.extend(t.iter().copied());
-                }
-            }
-            u
-        });
-        self.assign_to(s, destination, tg, ev);
+        let leaves = |a: &Operand| matches!(a, Operand::Move(p) if self.owns(p));
+        if !matches!(callee, Callee::Intrinsic { .. }) && args.iter().any(leaves) {
+            Self::depart(s, ev);
+        }
+        let carries = self.rel.place_ty(&self.body.locals, destination).is_some_and(|t| self.rel.carries_links(t));
+        self.assign(s, destination, if carries { result } else { BTreeSet::new() }, ev);
     }
 
     fn entry(&self) -> Pts {
@@ -332,6 +810,8 @@ impl<'r> LinkFlow<'r> {
         for (i, p) in self.body.args().enumerate() {
             if self.holder(p) {
                 s.insert(p, [Tgt::Param(i as u32)].into());
+            } else if self.carrier(p) {
+                s.insert(p, [Tgt::Carried(i as u32)].into());
             }
         }
         s
@@ -394,26 +874,71 @@ impl<'r> LinkFlow<'r> {
             }
         }
     }
+
+    /// Like [`run`](Self::run), with the location of every event, and with the events of the region analysis
+    /// (`region_flow.rs`).
+    pub fn run_with_regions(&self, ev: &mut dyn FnMut(Location, Event)) {
+        for (b, s) in self.solve().into_iter().enumerate() {
+            let Some(mut s) = s else { continue };
+            let bb = &self.body.blocks[b];
+            for (k, st) in bb.statements.iter().enumerate() {
+                let at = RegionPoint { block: bb, at: (b, k) };
+                self.region_statement(&s, &st.kind, &mut |e| ev((b, k), e));
+                self.statement(&mut s, &st.kind, &mut |e| ev((b, k), e));
+                self.region_checks(&s, &at, &mut |e| ev((b, k), e));
+            }
+            let at = RegionPoint { block: bb, at: (b, bb.statements.len()) };
+            self.region_terminator(&s, &at, &mut |e| ev(at.at, e));
+            self.terminator(&mut s, &bb.terminator.kind, &mut |e| ev(at.at, e));
+        }
+    }
+}
+
+/// The links an argument gives a callee.
+struct Arg {
+    targets: BTreeSet<Tgt>,
+    /// the argument is a link (or slice); otherwise a value that carries links
+    link: bool,
+}
+
+/// How link values are stored somewhere ([`LinkFlow::store`]).
+struct Stored {
+    /// by an assignment of a whole local, which replaces what it contained
+    whole: bool,
+    /// as part of a value that owns heap storage
+    owning: bool,
+    /// the escape to report if the storage belongs to no local of the function
+    outside: Escape,
+}
+
+/// A point of a body for the region events, with its block.
+pub(super) struct RegionPoint<'p> {
+    pub block: &'p BasicBlock,
+    pub at: Location,
+}
+
+/// The locals of a body to whose frame storage a link or raw pointer is created: their contents may change
+/// through it, without an assignment to the local.
+pub(super) fn addressed_locals(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
+    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+    let linked = statements.filter_map(|st| match &st.kind {
+        StatementKind::Assign(
+            _,
+            Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. },
+        ) => Some(place),
+        _ => None,
+    });
+    let in_frame = |p: &&Place| p.global.is_none() && rel.first_crossing(&body.locals, p).1 == Crossing::None;
+    linked.filter(in_frame).map(|p| p.local).collect()
+}
+
+/// Whether all crossings go through owners and growable arrays: the place stays inside the region of its base.
+pub(super) fn owned_only(crossings: &[(usize, Crossing)]) -> bool {
+    crossings.iter().all(|(_, c)| matches!(c, Crossing::Owner(_) | Crossing::Buffer(_)))
 }
 
 /// The local whose whole value a move out of `p` takes: the local itself, or its payload (of an optional, which
 /// leaves `none`, or of a fallible call's result, which is not used afterwards).
 fn moved_holder(p: &Place) -> Option<Local> {
     (p.global.is_none() && p.projection.iter().all(|x| matches!(x, Projection::Payload))).then_some(p.local)
-}
-
-/// The source name of an intrinsic (for reasons).
-fn intrinsic_name(k: Intrinsic) -> &'static str {
-    match k {
-        Intrinsic::Println => "println",
-        Intrinsic::Print => "print",
-        Intrinsic::Len => "len",
-        Intrinsic::Push => "push",
-        Intrinsic::Pop => "pop",
-        Intrinsic::Replace => "replace",
-        Intrinsic::Swap => "swap",
-        Intrinsic::Join => "join",
-        Intrinsic::Cancel => "cancel",
-        Intrinsic::Cancelled => "cancelled",
-    }
 }

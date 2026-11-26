@@ -34,7 +34,7 @@ pub(super) enum Affinity {
 }
 
 impl Affinity {
-    fn holds_in(self, module: ModuleId) -> bool {
+    pub(super) fn holds_in(self, module: ModuleId) -> bool {
         match self {
             Affinity::Everywhere => true,
             Affinity::Module(m) => m == module,
@@ -65,7 +65,7 @@ impl<'p> Checker<'p> {
     pub(super) fn affinity(&mut self, ty: TyId) -> Affinity {
         let ty = self.resolve(ty);
         match self.kind_of(ty) {
-            TyKind::Promise(_) => Affinity::Nowhere,
+            TyKind::Promise(_) | TyKind::Raw { own: true, .. } => Affinity::Nowhere,
             TyKind::Param { index, .. } => {
                 let bounds = self.generics.params.get(index as usize).map(|p| p.bounds.clone()).unwrap_or_default();
                 let affine = [self.lang.copy, self.lang.affine].into_iter().flatten().any(|b| bounds.contains(&b));
@@ -77,7 +77,7 @@ impl<'p> Checker<'p> {
                 Some(d) if self.program.def(d.def).is_pub => Affinity::Everywhere,
                 Some(_) => Affinity::Module(self.program.def(def).module),
             },
-            TyKind::Owner(t)
+            TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
             | TyKind::Optional(t)
             | TyKind::Smu(t)
@@ -222,7 +222,7 @@ impl<'p> Checker<'p> {
         for m in members {
             let why = match self.affinity(m.ty) {
                 Affinity::Module(module) => {
-                    format!("which is affine only inside module `{}`", self.program.module(module).name)
+                    format!("which is affine only inside module `{}`", self.program.module(module).display_name())
                 }
                 _ => "which is linear".to_string(),
             };

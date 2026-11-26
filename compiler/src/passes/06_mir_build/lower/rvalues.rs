@@ -39,7 +39,13 @@ impl Builder<'_, '_> {
                     let b = this.operand(*rhs);
                     Rvalue::Binary(*op, a, b)
                 }
-                ExprKind::Cast(x) => Rvalue::Cast(this.operand(*x), ty),
+                // a link converted to a raw pointer ends there: the cast reads it (its holder releases the
+                // contribution when it ends), it does not transfer the contribution to the pointer, which never
+                // releases one
+                ExprKind::Cast(x) => match this.operand(*x) {
+                    Operand::Move(p) if this.tcx.has_link(this.ty(*x)) => Rvalue::Cast(Operand::Copy(p), ty),
+                    op => Rvalue::Cast(op, ty),
+                },
                 ExprKind::Coerce { kind, expr } if !matches!(kind, Coercion::ImplicitCtor(_)) => {
                     this.coerce_rvalue(*kind, *expr, ty)
                 }
@@ -89,8 +95,12 @@ impl Builder<'_, '_> {
                 self.eval_to_temp(x);
                 Rvalue::Use(Operand::Const(Const::None { ty }))
             }
-            Coercion::LinkWeaken | Coercion::Unify | Coercion::ErrsetSubset => Rvalue::Use(self.operand(x)),
+            Coercion::LinkWeaken | Coercion::Freeze | Coercion::Unify | Coercion::ErrsetSubset => {
+                Rvalue::Use(self.operand(x))
+            }
             Coercion::WrapSome => Rvalue::Some(self.operand(x)),
+            // the address is copied out of the owning pointer, which stays where it is (D128)
+            Coercion::RawAddress => Rvalue::Use(Operand::Copy(self.place(x))),
             Coercion::OwnerToLink | Coercion::OptionalOwnerToLink => {
                 let p = self.place(x).project(Projection::Deref);
                 Rvalue::Link { mutable, place: p }
@@ -126,7 +136,7 @@ impl Builder<'_, '_> {
             TyKind::Bool | TyKind::Char => 1,
             TyKind::Float(FloatTy::F32) => 4,
             TyKind::Float(FloatTy::F64) => 8,
-            TyKind::Owner(_) | TyKind::Raw { .. } | TyKind::Fn(_) => 8,
+            TyKind::Owner { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => 8,
             TyKind::Link { .. } => 16,
             TyKind::Slice { .. } | TyKind::Buffer(_) => 24,
             TyKind::Errset(_) => 4,

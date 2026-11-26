@@ -7,9 +7,9 @@ const APPLY: &str = "u32 apply(u32 x, fn u32 (u32) f) { f(x) }\n";
 
 #[test]
 fn parameter_types_come_from_the_expected_function_type() {
-    let t = ok_main("fn bool (u32, u32) cmp = (a, b) => a < b\nbool less = cmp(1, 2)");
+    let t = ok_main("fn u1 (u32, u32) cmp = (a, b) => a < b\nu1 less = cmp(1, 2)");
     assert_eq!(local_ty(&t, "a"), "u32");
-    assert_eq!(local_ty(&t, "cmp"), "fn bool (u32, u32)");
+    assert_eq!(local_ty(&t, "cmp"), "fn u1 (u32, u32)");
     let t = ok(&format!("{APPLY}u8 main() {{ r := apply(2, (x) => x * 3); 0 }}"));
     assert_eq!(local_ty(&t, "x"), "u32");
     assert_eq!(local_ty(&t, "r"), "u32");
@@ -25,15 +25,15 @@ fn return_type_is_inferred_without_expected_type() {
     let t = ok("use std.io\nu8 main() { hello := () => io::println(\"hi\"); 0 }");
     assert_eq!(local_ty(&t, "hello"), "fn u0 ()");
     // the first `return` operand decides, the body is converted to its type
-    let t = ok_main("f := (bool c) => { if c { return 1u8 }; 2 }");
-    assert_eq!(local_ty(&t, "f"), "fn u8 (bool)");
-    let t = ok_main("g := (bool c) => { if c { return }; discard 1 }");
-    assert_eq!(local_ty(&t, "g"), "fn u0 (bool)");
+    let t = ok_main("f := (u1 c) => { if c { return 1u8 }; 2 }");
+    assert_eq!(local_ty(&t, "f"), "fn u8 (u1)");
+    let t = ok_main("g := (u1 c) => { if c { return }; discard 1 }");
+    assert_eq!(local_ty(&t, "g"), "fn u0 (u1)");
 }
 
 #[test]
 fn lambda_errors() {
-    err_main("fn bool (u32, u32) cmp = (a) => true", "this lambda takes 1 parameter, but the expected function type");
+    err_main("fn u1 (u32, u32) cmp = (a) => true", "this lambda takes 1 parameter, but the expected function type");
     err_main(
         "f := (a, u32 b) => b",
         "cannot infer the type of lambda parameter `a`; add a type or use the lambda where a function type is expected",
@@ -59,7 +59,7 @@ fn lambdas_capture_nothing() {
 #[test]
 fn lambdas_hide_the_enclosing_control_flow() {
     err_main("loop { f := () => { break }; break }", "`break` outside of a loop");
-    err("errset E { A }\nu0 f() !E { g := () => oof::E::A }\nu8 main() { 0 }", "a lambda cannot fail");
+    err("errset E ( A )\nu0 f() !E { g := () => oof::E::A }\nu8 main() { 0 }", "a lambda cannot fail");
     // `return` returns from the lambda, also in a context block
     ok_main("p := context { f := (u32 x) => { return x }; f(1) }\nv := Promise::join(p)");
 }

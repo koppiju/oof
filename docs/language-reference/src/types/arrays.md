@@ -18,6 +18,9 @@ warns when such a type is written.
 `a[i]` denotes the `i`-th element of `a` (`i` of type `usize`, untyped literals adapt). The expression is a *place*:
 it can be read, assigned, and linked to (`&a[i]`, `&mut a[i]`).
 
+A raw pointer can be indexed too, but `p[i]` is an address, not a place: see
+[raw pointer arithmetic](../expr/operators.md#arithmetic-operators) (*since 0.0.7*).
+
 If `i` is a constant the compiler checks it against the length. Otherwise the index is checked at run time and
 an out-of-range index panics; the check is listed in the [instrumentation report](../hbc/report.md) unless the compiler
 can prove the index in range (e.g. a loop `for i in 0..a.len` over the same array).

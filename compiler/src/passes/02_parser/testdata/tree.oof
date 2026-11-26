@@ -1,16 +1,16 @@
 // Binary search tree with parent links; rotations re-link ownership through links.
 @affine struct Tree(
     i32 key,
-    ?*Tree left,
-    ?*Tree right,
+    ?*mut Tree left,
+    ?*mut Tree right,
     ?&mut Tree parent,     // stored link to the ownership parent
 )
 
 // Insert: ownership installs into fields reached via links → O checks unless discharged.
-u0 insert(&mut ?*Tree root, i32 key) {
+u0 insert(&mut ?*mut Tree root, i32 key) {
     mut ?&mut Tree parent = none;
-    mut &mut ?*Tree slot = root;                  // link to an owner slot
-    while some(n) = slot {                        // slot: &mut ?*Tree → n: &mut Tree (D12)
+    mut &mut ?*mut Tree slot = root;                  // link to an owner slot
+    while some(n) = slot {                        // slot: &mut ?*mut Tree → n: &mut Tree (D12)
         parent = some(&mut *n);
         slot = if key < n.key { &mut n.left } else { &mut n.right };
     }
@@ -21,9 +21,9 @@ u0 insert(&mut ?*Tree root, i32 key) {
 
 // Left rotation: moves owners between nodes reached through links → O checks remain (reported),
 // parent links updated (l bookkeeping).
-u0 rotate_left(&mut ?*Tree slot) {
-    mut *Tree x = (*slot)!!;                      // move x out of the slot (slot = none)
-    mut *Tree y = x.right!!;                      // move y out of x.right (x.right = none)
+u0 rotate_left(&mut ?*mut Tree slot) {
+    *mut Tree x = (*slot)!!;                      // move x out of the slot (slot = none)
+    *mut Tree y = x.right!!;                      // move y out of x.right (x.right = none)
     x.right = y.left;                             // move y.left into x.right (fresh? no: came from y's field) → O check
     if some(b) = x.right { b.parent = some(&mut *x); }
     y.parent = x.parent;

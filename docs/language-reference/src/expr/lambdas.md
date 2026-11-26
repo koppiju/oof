@@ -63,7 +63,8 @@ Consequently a lambda is equivalent to a private function item declared at modul
 evaluating a lambda expression does not allocate and has no effect. Data that a callback needs must be passed to it
 explicitly, for example as a link parameter.
 
-A lambda is not a constant expression, so it cannot initialize a global variable (name a function item instead). In
+A lambda is not a constant expression; a global initialized with one gets it at run time, before `main` (*since
+0.0.6*, see [Run-time initializers](../items/globals.md#run-time-initializers)). In
 a call of a generic function, an argument's expected type is known only once the type arguments it mentions are
 inferred from the arguments before it; a lambda whose parameter types are still open there needs explicit parameter
 types (or explicit type arguments, `map[u32, u32](..)`).

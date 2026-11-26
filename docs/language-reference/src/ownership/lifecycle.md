@@ -23,7 +23,9 @@ A value is destroyed when its owning place is
 - a field, element or allocation target of a value that is destroyed,
 - explicitly consumed by `discard`.
 
-Places that are uninitialized or moved-out at that point are skipped. Copy types have no destruction.
+Places that are uninitialized or moved-out at that point are skipped. Copy types have no destruction, except for the
+links they hold: a local variable whose value only holds links ends after its last use, not at the end of its block
+(*since 0.0.6*, see [How long a link lives](../hbc/lifetime.md#how-long-a-link-lives)).
 
 Destroying a value of a struct or enum without `copy` first runs its destructor, if it is run implicitly (see below),
 and then destroys its fields (the payload of the variant it holds) in declaration order. Copy types have no
@@ -39,8 +41,8 @@ depends on it:
 
 | declaration | destructor | values are destroyed implicitly |
 |---|---|---|
-| `struct T(..)` / `enum T {..}` | provided: explicit, private, field-wise | never (*linear*) |
-| `@affine struct T(..)` / `@affine enum T {..}` | provided: implicit, public, field-wise | everywhere (*affine*) |
+| `struct T(..)` / `enum T(..)` | provided: explicit, private, field-wise | never (*linear*) |
+| `@affine struct T(..)` / `@affine enum T(..)` | provided: implicit, public, field-wise | everywhere (*affine*) |
 | `u0 drop(Self self) { .. }` | written, explicit | never (*linear*) |
 | `@implicit u0 drop(Self self) { .. }` | written, implicit, private | inside the declaring module only |
 | `@implicit pub u0 drop(Self self) { .. }` | written, implicit, public | everywhere |
@@ -60,7 +62,7 @@ impl Socket {
 
 1. A destructor is *explicit* unless it is marked `@implicit` (*since 0.0.5*; before, destructors were implicit
    unless marked `@explicit`, which no longer exists). An explicit destructor is an ordinary consuming function: it is
-   only called explicitly, `T::drop(x)`, where it is visible, and it is never run by implicit destruction. Calling it
+   only called explicitly, `T::drop(x)` or `x->drop()` (*since 0.0.6*, see [Move calls](../expr/calls.md#move-calls)), where it is visible, and it is never run by implicit destruction. Calling it
    runs its body and then destroys the fields of `x` that the body did not move out (which must not be linear
    themselves).
 2. An `@implicit` destructor runs when a value is destroyed implicitly, and it cannot be called explicitly
@@ -74,7 +76,9 @@ impl Socket {
 4. A struct or enum declared without `copy`, without `@affine` and without a written destructor gets the *provided*
    destructor `u0 drop(Self self) {}`: explicit, private and field-wise. Its fields must be affine in the declaring
    module. Moving the fields out of a value of such a type (unpacking it) consumes the value as well: the provided
-   destructor has nothing left to do (see [Structs](../items/structs.md#linear-structs)).
+   destructor has nothing left to do (see [Structs](../items/structs.md#linear-structs)). *Since 0.0.6* unpacking
+   consumes a value of any type without running its destructor, written or provided (see
+   [Unpacking](../expr/blocks.md#unpacking)): the code that unpacks it disposes of the fields.
 5. `@affine` promises implicit destruction everywhere: without a written destructor, the compiler provides an
    implicit, public, field-wise one (every field must be affine everywhere); a written one must be
    `@implicit pub` (see [Structs](../items/structs.md#affine-structs)).
@@ -102,9 +106,8 @@ Two kinds of values hold no linear value even though their type could:
   somewhere in the function: a value may then be stored into it through the link at any time, so it counts as
   possibly holding a value and must not go out of scope (let the callee return the value instead of storing it
   through a link);
-- an empty growable array: a `[T]` of a linear `T` may be destroyed, and its destruction is preceded by the runtime
-  check `E` that it is empty ([emptiness](../hbc/runtime-checks.md#emptiness)), proven statically where the
-  compiler knows the array is empty (e.g. right after `pop` returned `none`).
+- an empty growable array: a `[T]` of a linear `T` may be destroyed where the compiler proves it empty (see
+  [Arrays of linear elements](#arrays-of-linear-elements)).
 
 Destructors run in a fixed order. When several objects are destroyed together — all variables leaving a scope, an
 object together with everything it owns — the destructors of all of them run first, *before* any of their storage
@@ -115,10 +118,57 @@ is released, in this order:
 3. owned fields in declaration order, elements in increasing index order.
 
 A written destructor also runs when some fields of the object have been moved out (and not reassigned); the moved-out
-fields are then skipped when the remaining fields are destroyed, and accessing them in the destructor is an
-initialization error, checked at run time where the compiler cannot tell (see
+fields are then skipped when the remaining fields are destroyed. A field the destructor reads can therefore never be
+moved out of a value of the type: such a move is a compile error (see
 [Partially moved objects](../hbc/destruction.md#partially-moved-objects)).
 
 During this phase, the ownership structure of the objects being destroyed is frozen: destructors cannot move owners
-into or out of them. Links between them stay valid until all destructors have run. The details are described in
+into or out of them (except a destructor that unpacks its own receiver, see
+[Partially moved objects](../hbc/destruction.md#partially-moved-objects)). Links between them stay valid until all destructors have run. The details are described in
 [Destruction](../hbc/destruction.md).
+
+### Arrays of linear elements
+
+*Since 0.0.6* (D100; until 0.0.5 a runtime check `E`). The elements of a growable array of a linear type `T` (a
+promise, or a type whose destructor is explicit or not accessible where the array is destroyed) cannot be destroyed
+implicitly. The array itself can: destroying an *empty* array destroys no element. So the destruction of such an
+array is allowed where the compiler proves the array empty, and a compile error everywhere else — a static
+obligation, the same with optimized and with full instrumentation, and never a runtime check.
+
+```oof
+mut ps := new [Promise[i64]]
+for i in 0..n { ps.push(context { work(i) }) }
+mut total := 0i64
+for p in ps { total += p->join() }                    // consumes `ps`: empty by construction
+mut qs := new [context { 1i64 }, context { 2i64 }]
+while some(q) = qs.pop() { total += q->join() }       // `qs` is empty where `pop` returned `none`
+```
+
+The array is proven empty at its destruction if on every path to it, it was created empty (`new [T]`), consumed
+by a `for` loop, emptied by a `pop` that returned `none` or tested to have length 0 (`a.len == 0` in an `if`,
+`while` or `assume`, or the false branch of `a.len > 0`, `0 < a.len`, `a.len != 0`), and it has not been changed
+since (no `push`, no call that is given the array; it is not shared-mutable and not reached through a dereference).
+A link to the variable holding the array is allowed (*since 0.0.6*): the array may then change through the link, so
+what a test showed holds only until the next call or write through a link. Otherwise the program is rejected:
+
+```text
+error: `ps` holds linear elements and may not be empty when it is destroyed
+note: the compiler cannot prove it empty here: it is not known to have been emptied (by a consuming `for` loop, or
+      by `pop` returning `none`) on every path
+hint: consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`, or check it at run time
+      with `assume a.len == 0` before the destruction
+```
+
+The error labels the declaration of the array, the `push`es that may have added the remaining elements and the
+point of destruction; it says "is destroyed while it still holds an element" where an element was pushed and none
+popped since. Where the compiler cannot see the emptiness (an array emptied by a function it was given to),
+`assume a.len == 0` states it and checks it at run time (*since 0.0.6*, see [Assumptions](../hbc/assume.md)):
+
+```oof
+drain(&mut ps)          // pops every element
+assume ps.len == 0      // checked at run time; a fact until the next call
+```
+
+Only a growable array destroyed on its own has an emptiness obligation. A struct with a field `[Promise[T]]` cannot
+be destroyed field-wise implicitly: an `@affine` struct declares such a field optional and takes it out in its
+`@implicit` destructor, where the array is emptied on its own ([Affine structs](../items/structs.md#affine-structs)).

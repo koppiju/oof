@@ -1,0 +1,43 @@
+//@ run
+//@ report: 0 entries
+// The owner's example of D132: the loop ends when `curr.next` is `none`, so storing the new node into it destroys
+// nothing — no lifetime check, and no link counts that only the check would observe.
+use std.io::println
+
+@affine
+pub struct Node (
+    u32 value,
+    ?*mut Node next,
+    ?&mut Node prev,
+)
+
+impl Node
+{
+    pub Node make_head(u32 value) {
+        Node(value, none, none)
+    }
+
+    pub u0 mut.append(u32 value) {
+        mut &mut Node curr = this
+        while some(next) = &mut curr.next {
+            curr = next
+        }
+        curr.next = new Node(value, none, curr)
+    }
+
+    pub u0 .print() {
+        mut &Node curr = this
+        while some(next) = &curr.next {
+            println(f"value = {next.value}")
+            curr = next
+        }
+    }
+}
+
+u8 main() {
+    mut h := Node::make_head(1)
+    h.append(2)
+    h.append(3)
+    h.print()
+    0
+}

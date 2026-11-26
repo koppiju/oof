@@ -15,6 +15,19 @@ const NOT_CONST: &str = "expected a constant integer expression";
 /// The globals read by the initializer of each global (with the span of the read).
 pub(super) type InitDeps = BTreeMap<DefId, Vec<(DefId, Span)>>;
 
+/// What [`Checker::scan_const`] finds in the initializer of a global: the globals it reads (with the span of the
+/// read) and whether it is a constant expression. An initializer that is not one runs at run time (D103).
+pub(super) struct ConstScan {
+    pub(super) reads: Vec<(DefId, Span)>,
+    pub(super) constant: bool,
+}
+
+impl Default for ConstScan {
+    fn default() -> Self {
+        ConstScan { reads: Vec::new(), constant: true }
+    }
+}
+
 /// Truncates `v` to the integer type of `bits` bits (two's complement), as `as` does.
 fn truncate(v: i128, bits: u32, signed: bool) -> i128 {
     let masked = (v as u128) & (u128::MAX >> (128 - bits));
@@ -33,11 +46,16 @@ impl<'p> Checker<'p> {
         match self.const_int(self.module, e) {
             Ok(n) if n >= 0 => n as u64,
             Ok(_) => {
-                self.error(e.span, negative_msg);
+                self.error_hint(e.span, negative_msg, "use a length of 0 or more");
                 0
             }
             Err(msg) => {
-                self.error(e.span, msg);
+                self.error_because(
+                    e.span,
+                    msg,
+                    "a length is computed at compile time",
+                    "write an integer literal or an expression of constants",
+                );
                 0
             }
         }
@@ -151,60 +169,54 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Reports non-constant forms in the initializer of a global variable and collects the globals it reads.
-    pub(super) fn validate_const(&mut self, e: &ast::Expr, deps: &mut Vec<(DefId, Span)>) {
+    /// Collects the globals the initializer of a global variable reads and whether it is a constant expression
+    /// (`docs/language-reference/src/items/globals.md#constant-expressions`).
+    pub(super) fn scan_const(&self, e: &ast::Expr, scan: &mut ConstScan) {
         use ast::ExprKind as K;
         match &e.kind {
             K::Lit(_) | K::None | K::Sizeof(_) => {}
-            K::Some(x) | K::Paren(x) => self.validate_const(x, deps),
+            K::Some(x) | K::Paren(x) | K::Cast { expr: x, .. } | K::Repeat { elem: x, .. } => self.scan_const(x, scan),
             K::Unary { op, operand } => {
-                if *op == ast::UnOp::Deref {
-                    self.error(e.span, "dereferencing is not allowed in a constant expression");
-                }
-                self.validate_const(operand, deps)
+                // a dereference needs an object, which exists only at run time
+                scan.constant &= *op != ast::UnOp::Deref;
+                self.scan_const(operand, scan)
             }
             K::Binary { lhs, rhs, .. } => {
-                self.validate_const(lhs, deps);
-                self.validate_const(rhs, deps);
+                self.scan_const(lhs, scan);
+                self.scan_const(rhs, scan);
             }
-            K::Cast { expr, .. } => self.validate_const(expr, deps),
-            K::List(xs) => xs.iter().for_each(|x| self.validate_const(x, deps)),
-            K::Repeat { elem, .. } => self.validate_const(elem, deps),
+            K::List(xs) => xs.iter().for_each(|x| self.scan_const(x, scan)),
             K::Block(b) if b.stmts.is_empty() => {
                 if let Some(t) = &b.tail {
-                    self.validate_const(t, deps)
+                    self.scan_const(t, scan)
                 }
             }
             K::Link { mutable: false, operand } if matches!(operand.kind, K::Path { .. }) => {
-                self.validate_const(operand, deps)
+                self.scan_const(operand, scan)
             }
             K::Path { path, .. } => {
                 if let Some(Binding::Def(d)) = self.program.resolve_path(self.module, path)
                     && self.program.def(d).kind == DefKind::Static
                 {
-                    if let Some((_, item, s)) = self.static_items.get(&d)
-                        && Self::is_mutable_static(item, s)
-                    {
-                        self.error(e.span, "a mutable global variable cannot be read in a constant expression");
-                    }
-                    deps.push((d, e.span));
+                    // a mutable global may change after the compiler computed the constant
+                    let mutable =
+                        self.static_items.get(&d).is_some_and(|(_, item, s)| Self::is_mutable_static(item, s));
+                    scan.constant &= !mutable;
+                    scan.reads.push((d, e.span));
                 }
             }
             K::Call { callee, args } => {
                 // only field-wise constructors of structs and payload-carrying enum variants
-                let is_ctor = match &callee.kind {
+                scan.constant &= match &callee.kind {
                     K::Path { path, .. } => matches!(
                         self.program.resolve_path(self.module, path),
                         Some(Binding::Def(d)) if matches!(self.program.def(d).kind, DefKind::Struct | DefKind::Variant)
                     ),
                     _ => false,
                 };
-                if !is_ctor {
-                    self.error(e.span, "function calls are not constant expressions");
-                }
-                args.iter().for_each(|a| self.validate_const(&a.value, deps));
+                args.iter().for_each(|a| self.scan_const(&a.value, scan));
             }
-            _ => self.error(e.span, "the initializer of a global variable must be a constant expression"),
+            _ => scan.constant = false,
         }
     }
 
@@ -229,7 +241,18 @@ impl<'p> Checker<'p> {
                             path.iter().map(|p| format!("`{}`", self.program.def(*p).name)).collect();
                         let (module, _, s) = self.static_items[&start];
                         self.module = module;
-                        self.error(s.name.span, format!("cyclic initialization of {}", names.join(", ")));
+                        let mut d = self.err(s.name.span, format!("cyclic initialization of {}", names.join(", ")));
+                        for (p, next) in path.iter().zip(path.iter().skip(1).chain([&start])) {
+                            let read = deps[p].iter().find(|(n, _)| n == next).map(|(_, s)| *s);
+                            let (pm, nn) = (self.static_items[p].0, self.program.def(*next).name.clone());
+                            if let Some(at) = read {
+                                d = d.label(pm, at, format!("`{nn}` is read here"));
+                            }
+                        }
+                        let d = d
+                            .note("each global of the cycle needs the value of the next one before it has its own")
+                            .hint("break the cycle: initialize one of the globals without the others");
+                        self.emit(d);
                     }
                 } else if !path.contains(&n) && deps.contains_key(&n) {
                     path.push(n);

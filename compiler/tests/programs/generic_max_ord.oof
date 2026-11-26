@@ -7,7 +7,7 @@ use std.cmp::{max, min}
 copy struct Version(u32 major, u32 minor)
 
 impl Eq for Version {
-    bool .eq(&Version o) { this.major == o.major && this.minor == o.minor }
+    u1 .eq(&Version o) { this.major == o.major && this.minor == o.minor }
 }
 
 impl Ord for Version {
@@ -27,27 +27,27 @@ impl Ord for Version {
 // the largest element of a non-empty slice (elements are compared through links)
 &T largest[T: Ord]([]T xs) {
     mut &T best = &xs[0]
-    for x in xs {
+    for &x in xs {
         if *x > *best { best = x }
     }
     best
 }
 
-bool same[T: Eq](&T a, &T b) { *a == *b }
+u1 same[T: Eq](&T a, &T b) { *a == *b }
 
 u8 main() {
     a := Version(1, 2)
     b := Version(1, 10)
-    io::println("% % % %", a < b, a >= b, a == b, a != b)
+    io::println(f"{a < b} {a >= b} {a == b} {a != b}")
     m := max(a, b)
-    io::println("max %.%", m.major, m.minor)
+    io::println(f"max {m.major}.{m.minor}")
     n := min(Version(3, 0), Version(2, 9))
-    io::println("min %.%", n.major, n.minor)
-    io::println("% %", max(3, 9), min(2.5, -1.0))
+    io::println(f"min {n.major}.{n.minor}")
+    io::println(f"{max(3, 9)} {min(2.5, -1.0)}")
     vs := [Version(0, 1), Version(4, 2), Version(4, 1)]
     l := largest(&vs)
-    io::println("largest %.%", l.major, l.minor)
-    io::println("% %", *largest(&[5, 8, 2]), same(&Version(1, 1), &Version(1, 1)))
-    io::println("% %", same(&'a', &'b'), 'a' < 'b')
+    io::println(f"largest {l.major}.{l.minor}")
+    io::println(f"{*largest(&[5, 8, 2])} {same(&Version(1, 1), &Version(1, 1))}")
+    io::println(f"{same(&'a', &'b')} {'a' < 'b'}")
     0
 }

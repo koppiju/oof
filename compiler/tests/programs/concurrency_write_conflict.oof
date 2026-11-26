@@ -1,6 +1,6 @@
 //@ panic: runtime check A
 // The enclosing code writes, through a link created before the context started, a variable the context reads: the
-// access check in `bump` finds the context's shared view on `acc` and panics.
+// access check in `bump` finds the context's shared view on `acc` (from its link `&acc`) and panics.
 use std.io
 
 copy struct Acc(i32 total)
@@ -11,12 +11,13 @@ u8 main() {
     mut acc := Acc(5)
     &mut Acc l = &mut acc
     p := context {
+        &Acc a = &acc
         mut s := 0
-        for i in 0..1000 { s += acc.total }
+        for i in 0..1000 { s += a.total }
         s
     }
     bump(l)
     i32 r = Promise::join(p)
-    io::println("%", r)
+    io::println(f"{r}")
     0
 }

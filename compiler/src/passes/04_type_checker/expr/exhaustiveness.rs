@@ -133,7 +133,8 @@ impl<'p> Checker<'p> {
     fn pointee_enum(&mut self, ty: TyId) -> TyId {
         let ty = self.resolve(ty);
         match self.kind_of(ty) {
-            TyKind::Owner(t) | TyKind::Link { target: t, .. } if matches!(self.kind_of(t), TyKind::Enum { .. }) => t,
+            TyKind::Owner { target: t, .. }
+            | TyKind::Link { target: t, .. } if matches!(self.kind_of(t), TyKind::Enum { .. }) => t,
             _ => ty,
         }
     }

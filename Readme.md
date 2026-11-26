@@ -32,6 +32,10 @@ Highlights:
   (in design)
 - error sets (`!E`, `catch`, `!`, `!!`), traits, `extend`, C interop
 
+> **Preview branch.** This branch is a snapshot of unreleased work (towards 0.0.5–0.0.7: linear and affine types,
+> language server features, f-strings, owning raw pointers, `poof`, the region and last-use analyses, …).
+> Install everything on macOS or Linux with `tools/install/install.sh` (see `tools/install/README.md`).
+
 ## Status
 
 oof is under active development and grows in versions (see [CHANGELOG.md](CHANGELOG.md)). Version **0.0.1** was the

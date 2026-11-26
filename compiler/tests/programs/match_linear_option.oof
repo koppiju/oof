@@ -1,0 +1,20 @@
+//@ run
+// D117: a by-value `match` consumes a linear enum in every arm: the arm of a variant without payload (`None`)
+// unpacks its empty payload, so no `o->drop()` is needed there. The variants are named without their enum (D116).
+use std.io
+use .modules.point::Point
+
+enum Option[T](Some(T v), None)
+
+u0 show(Option[Point] o) {
+    match o {
+        Some(p) => p.print(),
+        None => io::println("none"),
+    }
+}
+
+u8 main() {
+    show(Option::Some(Point(x: 23, y: 54)))
+    show(Option::None)
+    0
+}

@@ -1,13 +1,13 @@
 //! Types (`types/index.md`).
 
 use super::{PResult, Parser};
-use crate::datastructures::ir::ast::{Ident, Path, Type, TypeKind};
+use crate::datastructures::ir::ast::{GenericParam, Ident, Path, Type, TypeKind};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::span::Span;
 
 /// Names of the primitive types; they are ordinary identifiers to the lexer.
 pub(super) const PRIMITIVES: &[&str] = &[
-    "u0", "bool", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64",
+    "u0", "u1", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64",
 ];
 
 
@@ -38,12 +38,17 @@ impl Parser {
             }
             TokenKind::Punct(Punct::Star) => {
                 self.bump();
+                let mutable = self.eat_kw(Keyword::Mut);
                 let target = self.ty()?;
                 if let TypeKind::Buffer(_) = target.kind {
                     let span = self.span_from(lo);
-                    self.error("a growable array is written `[T]` (it owns its elements without `*`)", span);
+                    self.error_hint(
+                        "a growable array is written `[T]` (it owns its elements without `*`)",
+                        span,
+                        "remove the `*`",
+                    );
                 }
-                TypeKind::Owner(Box::new(target))
+                TypeKind::Owner { mutable, target: Box::new(target) }
             }
             TokenKind::Punct(Punct::And) => {
                 self.bump();
@@ -63,8 +68,20 @@ impl Parser {
             }
             TokenKind::Punct(Punct::Hash) => {
                 self.bump();
+                let own = self.at_own_modifier();
+                if own {
+                    self.bump();
+                }
                 let mutable = self.eat_kw(Keyword::Mut);
-                TypeKind::Raw { mutable, target: Box::new(self.ty()?) }
+                if own && mutable {
+                    let span = self.span_from(lo);
+                    self.error_hint(
+                        "an owning raw pointer is always mutable: write `#own T`",
+                        span,
+                        "remove `mut`; the addresses derived from `#own T` are `#mut T`",
+                    );
+                }
+                TypeKind::Raw { mutable, own, target: Box::new(self.ty()?) }
             }
             TokenKind::Punct(Punct::LBracket) => self.bracketed()?,
             TokenKind::Keyword(Keyword::Unsafe) => {
@@ -89,17 +106,28 @@ impl Parser {
         Ok(Type { kind, span: self.span_from(lo) })
     }
 
+    /// After `#`: `own` is the modifier of an owning raw pointer (`#own T`, D128) if a type follows; otherwise it is
+    /// an ordinary type name.
+    fn at_own_modifier(&self) -> bool {
+        matches!(self.peek(), TokenKind::Ident(name) if name == "own")
+            && (self.type_starts_at(1) || self.nth_is_kw(1, Keyword::Mut))
+    }
+
     /// `smu` is a type qualifier if the next token starts a type (`&smu Node`, `smu i32` in a field); otherwise it
     /// is an ordinary type name.
     pub(super) fn at_smu_qualifier(&self) -> bool {
+        matches!(self.peek(), TokenKind::Ident(name) if name == "smu") && self.type_starts_at(1)
+    }
+
+    /// Whether the token `offset` tokens ahead can start a type (after a contextual modifier).
+    fn type_starts_at(&self, offset: usize) -> bool {
         use crate::passes::lexer::Punct as P;
-        matches!(self.peek(), TokenKind::Ident(name) if name == "smu")
-            && matches!(
-                self.peek_at(1),
-                TokenKind::Ident(_)
-                    | TokenKind::Keyword(Keyword::SelfType | Keyword::Fn | Keyword::Unsafe)
-                    | TokenKind::Punct(P::Question | P::Star | P::And | P::AndAnd | P::Hash | P::LBracket)
-            )
+        matches!(
+            self.peek_at(offset),
+            TokenKind::Ident(_)
+                | TokenKind::Keyword(Keyword::SelfType | Keyword::Fn | Keyword::Unsafe)
+                | TokenKind::Punct(P::Question | P::Star | P::And | P::AndAnd | P::Hash | P::LBracket)
+        )
     }
 
     /// After `&`: `[mut] T`.
@@ -150,13 +178,39 @@ impl Parser {
         self.expect(open)?;
         let mut types = Vec::new();
         while !self.at(close) {
-            types.push(self.ty()?);
+            let ty = self.ty()?;
+            if self.header_bounds.is_some() && self.at(Punct::Colon) {
+                self.header_bound(&ty)?;
+            }
+            types.push(ty);
             if !self.eat(Punct::Comma) {
                 break;
             }
         }
         self.expect(close)?;
         Ok(types)
+    }
+
+    /// `: Bound {+ Bound}` after the type argument `ty` in an impl header (D122): the bounds of the type parameter
+    /// `ty` names. Recorded in `header_bounds`; `ty` must be a plain name.
+    fn header_bound(&mut self, ty: &Type) -> PResult<()> {
+        let colon = self.bump();
+        let mut bounds = vec![self.path()?];
+        while self.eat(Punct::Plus) {
+            bounds.push(self.path()?);
+        }
+        match &ty.kind {
+            TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 => {
+                let name = path.segments[0].clone();
+                self.header_bounds.get_or_insert_default().push(GenericParam { name, bounds });
+            }
+            _ => self.error_hint(
+                "bounds can only be written after the name of a type parameter",
+                Span::new(ty.span.lo, colon.hi),
+                "write the bounds at a plain parameter name: `impl Box[T: Eq]`",
+            ),
+        }
+        Ok(())
     }
 
     /// `ident {:: ident}`; the first segment may be `Self` or `context` (`context::cancelled()`). Stops before `::`
@@ -217,7 +271,10 @@ pub(super) fn looks_like_type(ty: &Type) -> bool {
         }
         TypeKind::SelfType | TypeKind::Fn { .. } => true,
         TypeKind::Array { elem, .. } => looks_like_type(elem),
-        TypeKind::Optional(t) | TypeKind::Owner(t) | TypeKind::Buffer(t) | TypeKind::Smu(t) => looks_like_type(t),
+        TypeKind::Optional(t)
+        | TypeKind::Owner { target: t, .. }
+        | TypeKind::Buffer(t)
+        | TypeKind::Smu(t) => looks_like_type(t),
         TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => looks_like_type(target),
         TypeKind::Slice { elem, .. } => looks_like_type(elem),
     }

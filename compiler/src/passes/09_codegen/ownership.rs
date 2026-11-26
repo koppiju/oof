@@ -8,15 +8,21 @@
 //! - `oof_noancestor_N`: `O` — the value is about to be stored into the root `h`; no object it owns may be `h` or an
 //!   ownership ancestor of `h`;
 //! - `oof_relabel_N` (label representation only): every object owned by the value, *transitively* (through owners),
-//!   gets the ownership root `h`.
+//!   gets the ownership root `h`;
+//! - `oof_owns_N`: the test of `owns` (D104), in every lowering — no object or element storage owned by the
+//!   value, transitively, may be `h` (a descent through the owned objects: O(size of the value), and it changes
+//!   nothing, unlike the `O` check of the label representation).
 //!
-//! What each walk does per owned object depends on the runtime representation of the ownership forest
-//! ([`OwnershipRepr`], book: `hbc/ownership-forest.md`, "Representations"):
+//! What each walk does per owned object depends on what the header word of the ownership forest holds
+//! ([`ForestWord`]; book: `hbc/ownership-forest.md`, "Representations"):
 //!
-//! | walk | `parent` | `label` |
+//! | walk | parents | labels |
 //! |---|---|---|
 //! | `o` | set the parent: O(1) | set the root; if it changed, relabel the subtree: O(subtree) |
 //! | `O` | walk the parents from `h`: O(depth of `h`) | detach the object (see below), compare `h`'s root with it: O(1) |
+//!
+//! The checks lowered as a descent of the moved value, alone or interleaved with the walk up the ownership parents,
+//! do not come here (`descent.rs`); the checks these lowerings keep as walks over the ownership parents do.
 //!
 //! The label check relies on the object being an ownership root when it is installed. MIR construction moves the
 //! value into a temporary first in most cases (whose `o` already made it a root), but `push`, `replace` and `swap`
@@ -31,8 +37,16 @@ use std::fmt::Write;
 
 use super::Cx;
 use super::types::OptRepr;
-use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// What the header word of the ownership forest holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ForestWord {
+    /// the ownership parent of the root
+    Parent,
+    /// the root of the ownership tree of the root
+    Label,
+}
 
 /// What an ownership glue function does with each owned object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -43,6 +57,8 @@ pub(crate) enum OwnerWalk {
     NoAncestor,
     /// label representation: every transitively owned object gets the root `h`
     Relabel,
+    /// the test of `owns`: no transitively owned object or element storage may be `h`
+    Owns,
 }
 
 impl OwnerWalk {
@@ -51,11 +67,17 @@ impl OwnerWalk {
             OwnerWalk::Reparent => "reparent",
             OwnerWalk::NoAncestor => "noancestor",
             OwnerWalk::Relabel => "relabel",
+            OwnerWalk::Owns => "owns",
         }
     }
 }
 
 impl<'a> Cx<'a> {
+    /// What the header word of the ownership forest holds in this program.
+    fn forest_word(&self) -> ForestWord {
+        if self.ownership.repr().labels() { ForestWord::Label } else { ForestWord::Parent }
+    }
+
     /// C statement applying `walk` to the owners stored in the value `*ptr` of type `ty` (`h`: the parent /
     /// destination / root header expression, `site`: the site expression).
     pub(crate) fn owner_walk(&mut self, walk: OwnerWalk, ty: TyId, ptr: &str, h: &str, site: &str) -> String {
@@ -86,17 +108,17 @@ impl<'a> Cx<'a> {
         // relabels every object owned (transitively) by `o` with `root`
         let relabel_below =
             |cx: &mut Self, root: &str| cx.owner_walk_at(OwnerWalk::Relabel, target, o, root, "NULL", depth + 1);
-        match (self.ownership_repr, walk) {
-            (OwnershipRepr::Parent, OwnerWalk::Reparent) => format!("oofrt_set_parent({obj}, {h});"),
-            (OwnershipRepr::Parent, OwnerWalk::NoAncestor) => {
+        match (self.forest_word(), walk) {
+            (ForestWord::Parent, OwnerWalk::Reparent) => format!("oofrt_set_parent({obj}, {h});"),
+            (ForestWord::Parent, OwnerWalk::NoAncestor) => {
                 format!("oofrt_check_not_ancestor({obj}, {h}, {site});")
             }
-            (OwnershipRepr::Label, OwnerWalk::Reparent) => {
+            (ForestWord::Label, OwnerWalk::Reparent) => {
                 let r = format!("oof_r{depth}");
                 let relabel = relabel_below(self, &r);
                 format!("oofrt_header *{r} = oofrt_set_root({obj}, {h}); if ({r}) {{ {relabel} }}")
             }
-            (OwnershipRepr::Label, OwnerWalk::NoAncestor) => {
+            (ForestWord::Label, OwnerWalk::NoAncestor) => {
                 let x = format!("oof_x{depth}");
                 let relabel = relabel_below(self, &x);
                 format!(
@@ -108,6 +130,10 @@ impl<'a> Cx<'a> {
                 let relabel = relabel_below(self, h);
                 format!("oofrt_set_owner({obj}, {h}); OOFRT_OWNERSHIP_STEP(); {relabel}")
             }
+            (_, OwnerWalk::Owns) => {
+                let below = self.owner_walk_at(OwnerWalk::Owns, target, o, h, site, depth + 1);
+                format!("oofrt_check_not_same({obj}, {h}, {site}); {below}")
+            }
         }
     }
 
@@ -116,34 +142,35 @@ impl<'a> Cx<'a> {
     /// destination lies in the storage continues there (runtime: `OOFRT_STORAGE_TAG`). An `O` on the value also
     /// rejects the storage itself as destination (the array would be stored in its own elements).
     fn visit_storage(&self, walk: OwnerWalk, storage: &str, h: &str, site: &str) -> String {
-        match (self.ownership_repr, walk) {
-            (OwnershipRepr::Parent, OwnerWalk::Reparent) => format!("oofrt_set_storage_parent({storage}, {h});"),
-            (OwnershipRepr::Parent, OwnerWalk::NoAncestor) => {
+        match (self.forest_word(), walk) {
+            (ForestWord::Parent, OwnerWalk::Reparent) => format!("oofrt_set_storage_parent({storage}, {h});"),
+            (ForestWord::Parent, OwnerWalk::NoAncestor) => {
                 format!("oofrt_check_not_ancestor({storage}, {h}, {site});")
             }
-            (OwnershipRepr::Label, OwnerWalk::Reparent) => format!("oofrt_set_storage_root({storage}, {h});"),
-            (OwnershipRepr::Label, OwnerWalk::NoAncestor) => format!(
+            (ForestWord::Label, OwnerWalk::Reparent) => format!("oofrt_set_storage_root({storage}, {h});"),
+            (ForestWord::Label, OwnerWalk::NoAncestor) => format!(
                 "oofrt_set_storage_root({storage}, NULL); oofrt_check_not_root({storage}, {h}, {site});"
             ),
             (_, OwnerWalk::Relabel) => format!("oofrt_set_owner({storage}, oofrt_tag_storage({h}));"),
+            (_, OwnerWalk::Owns) => format!("oofrt_check_not_same({storage}, {h}, {site});"),
         }
     }
 
     /// C expression of the parent or root label (`storage_owner` of `oofrt_buffer_reserve_one`) that new element
     /// storage of a growable array whose handle lies in the root `holder` gets.
     pub(crate) fn storage_owner(&self, holder: &str) -> String {
-        match self.ownership_repr {
-            OwnershipRepr::Parent => format!("oofrt_storage_parent_of({holder})"),
-            OwnershipRepr::Label => format!("oofrt_storage_root_of({holder})"),
+        match self.forest_word() {
+            ForestWord::Parent => format!("oofrt_storage_parent_of({holder})"),
+            ForestWord::Label => format!("oofrt_storage_root_of({holder})"),
         }
     }
 
     /// The pointee type if `ty` is an owner or an optional owner represented as a nullable pointer.
-    fn owner_target(&self, ty: TyId) -> Option<TyId> {
+    pub(crate) fn owner_target(&self, ty: TyId) -> Option<TyId> {
         match self.kind(ty) {
-            TyKind::Owner(t) => Some(*t),
+            TyKind::Owner { target: t, .. } => Some(*t),
             TyKind::Optional(i) if matches!(self.opt_repr(*i), OptRepr::Ptr) => match self.kind(*i) {
-                TyKind::Owner(t) => Some(*t),
+                TyKind::Owner { target: t, .. } => Some(*t),
                 _ => None,
             },
             _ => None,

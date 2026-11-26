@@ -10,6 +10,6 @@ u8 main() {
     for j in 1..=2 { s += arr[j] * 10 }
     mut i32 t = 0
     for k in -2..2 { t += k }
-    io::println("% %", s, t)
+    io::println(f"{s} {t}")
     0
 }

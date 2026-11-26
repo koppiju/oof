@@ -1,0 +1,24 @@
+//@ run
+// A link converted to a raw pointer ends at the conversion: raw pointers take no part in hybrid borrow checking, so
+// the pointer does not keep the link's count, and destroying `x` (or `c`) afterwards passes its lifetime check — also
+// when the link is a temporary of the conversion (`&mut x as #mut i32`), or is passed on to an `extern` function.
+use std.io
+extern "C" {
+    usize strlen(#char s)
+}
+u8 main() {
+    mut i32 x = 5
+    #i32 p = &x as #i32
+    #mut i32 q = &mut x as #mut i32
+    &mut i32 r = &mut x
+    #mut i32 s = r as #mut i32
+    #i32 n = 0usize as #i32
+    unsafe {
+        *q = 7
+        *s += 1
+        io::println(f"{*p} {p as usize != 0usize} {n as usize}")
+    }
+    mut char c = 0 as char
+    io::println(f"{unsafe strlen(&c as #char)}")
+    0
+}

@@ -10,13 +10,13 @@ struct Lease(i32 id)
 impl Worker {
     @implicit pub u0 drop(Self self) {
         if some(l) = self.lease {
-            io::println("worker % returns lease %", self.id, l.id)
+            io::println(f"worker {self.id} returns lease {l.id}")
             Lease::drop(l)
         }
-        if some(p) = self.job { io::println("job result %", Promise::join(p)) }
+        if some(p) = self.job { io::println(f"job result {Promise::join(p)}") }
         if some(hs) = self.helpers {
             mut hs := hs
-            while some(h) = hs.pop() { io::println("helper result %", Promise::join(h)) }
+            while some(h) = hs.pop() { io::println(f"helper result {Promise::join(h)}") }
         }
     }
 }

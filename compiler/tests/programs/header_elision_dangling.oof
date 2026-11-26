@@ -5,7 +5,7 @@ copy struct Payload(i64 weight)
 
 @affine struct Node(i64 id, ?&Node peer, *Payload payload)
 
-@affine struct Net([*Node] nodes)
+@affine struct Net([*mut Node] nodes)
 
 u0 shrink(&mut Net net, usize keep) {
     while net.nodes.len > keep {
@@ -14,7 +14,7 @@ u0 shrink(&mut Net net, usize keep) {
 }
 
 u8 main() {
-    mut net := new Net(new [*Node])
+    mut net := new Net(new [*mut Node])
     for i in 0..4 {
         net.nodes.push(new Node(i as i64, none, new Payload(i as i64)))
     }

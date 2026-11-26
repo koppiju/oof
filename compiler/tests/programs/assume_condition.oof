@@ -1,0 +1,18 @@
+//@ run
+//@ report: S0001  check (assumed) condition
+//@ report: (3 assumed)
+// `assume` checks its condition at run time and lets the program continue if it holds (D104); the report lists the
+// check as `check (assumed)`, one per conjunct of `&&`. An `assume` the compiler proves generates no check (and a
+// warning).
+use std.io
+
+u8 main() {
+    mut xs := new [i32]
+    xs.push(4)
+    n := 3
+    assume n > 0 && xs.len == 1
+    assume !(xs[0] == 0) || n < 2
+    assume true
+    io::println(f"assumed {n} {xs[0]}")
+    0
+}

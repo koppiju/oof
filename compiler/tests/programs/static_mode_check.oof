@@ -3,7 +3,7 @@
 @affine struct Node(i32 value, ?*Node next, ?&mut Node prev)
 
 @static
-u0 link(mut *Node a, mut *Node b) {
+u0 link(*mut Node a, *mut Node b) {
     b.prev = some(&mut *a)
     a.next = some(b)
 }

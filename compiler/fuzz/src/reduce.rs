@@ -119,7 +119,12 @@ fn delete_line(lines: &[String], i: usize) -> Vec<Vec<String>> {
 /// Replaces the block opened at line `i` by its body; for `if .. else`, by either branch.
 fn unwrap_block(lines: &[String], i: usize) -> Vec<Vec<String>> {
     let header = lines[i].trim();
-    if !opens(header) || closes(header) || is_item_header(header) || header.starts_with("match ") {
+    if !opens(header)
+        || closes(header)
+        || is_item_header(header)
+        || header.starts_with("match ")
+        || is_protected(header)
+    {
         return Vec::new();
     }
     let Some(end) = block_end(lines, i) else { return Vec::new() };
@@ -143,6 +148,9 @@ fn dedent(line: &str) -> String {
 /// Simplifies line `i`: conditions of `if`/`while` become `true`/`false`, literals become `0`/`1`.
 fn simplify(lines: &[String], i: usize) -> Vec<Vec<String>> {
     let line = &lines[i];
+    if is_protected(line) {
+        return Vec::new();
+    }
     let indent = &line[..line.len() - line.trim_start().len()];
     let trimmed = line.trim_start();
     let mut variants = Vec::new();
@@ -194,10 +202,15 @@ fn literal_variants(line: &str) -> Vec<String> {
     out
 }
 
-/// `main` and the declarations every program needs stay.
+/// `main` and the declarations every program needs stay, and so do the hand-overs between a context and the code
+/// that started it (calls and helpers): without them the program would not behave the same on every run.
 fn is_protected(line: &str) -> bool {
     let t = line.trim();
-    t.starts_with("u8 main(") || t == "use std.io"
+    t.starts_with("u8 main(")
+        || t == "use std.io"
+        || t.starts_with("fz_wait(")
+        || t.starts_with("fz_signal(")
+        || crate::generator::SYNC_HELPERS.iter().any(|h| h.trim() == t && t != "}")
 }
 
 /// Function, method and `impl` headers: unwrapping them makes no sense.
@@ -228,8 +241,14 @@ mod tests {
     }
 
     #[test]
+    fn hand_overs_of_contexts_stay() {
+        let program = "u8 main() {\n    fz_wait(&fz_f1)\n    d\n}\n";
+        assert_eq!(reduce(program, 1000, |s| s.contains('d')), program);
+    }
+
+    #[test]
     fn literals_are_simplified() {
         assert_eq!(literal_variants("x = f(17) % 1000"), vec!["x = f(1) % 1000", "x = f(0) % 1000"]);
-        assert!(literal_variants("io::println(\"t12 %\", x1)").is_empty());
+        assert!(literal_variants("io::println(f\"t12 {x1}\")").is_empty());
     }
 }

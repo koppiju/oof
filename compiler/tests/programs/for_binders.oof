@@ -1,0 +1,50 @@
+//@ run
+// The binders of `for` loops (D94): `for &x` and `for &mut x` link to the elements, `for x` over an owning container
+// copies copy elements (the container stays usable) and otherwise consumes the container, moving each element into
+// `x`. Leaving a consuming loop early (`break`, `return`) destroys the loop variable, then the elements not reached
+// yet, in index order.
+use std.io
+
+@affine struct Res(u32 id)
+
+impl Res {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+u32 first_above([Res] rs, u32 limit) {
+    for r in rs {
+        if r.id > limit { return r.id }
+    }
+    0
+}
+
+u32 sum([]u32 s) {
+    mut t := 0u32
+    for x in s { t += x }
+    t
+}
+
+u8 main() {
+    nums := new [1u32, 2, 3]
+    mut total := 0u32
+    for n in nums { total += n }
+    for n in nums { total += n }
+    io::println(f"total {total} (len {nums.len} still)")
+    io::println(f"slice sum {sum(nums[1..])}")
+
+    mut rs := new [Res(10), Res(11)]
+    for &r in rs { io::println(f"see {r.id}") }
+    for &mut r in rs { r.id += 100 }
+    for mut r in rs {
+        r.id += 1
+        io::println(f"got {r.id}")
+    }
+    io::println(f"first above 2: {first_above(new [Res(1), Res(5), Res(9)], 2)}")
+    [Res; 3] arr = [Res(20), Res(21), Res(22)]
+    for r in arr {
+        if r.id == 21 { break }
+    }
+    owned := new [3u32, 4]
+    for x in owned { io::println(f"owned {x}") }
+    0
+}

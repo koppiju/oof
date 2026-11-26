@@ -12,7 +12,7 @@ pub enum Ty {
     Bool,
     Struct(usize),
     Enum(usize),
-    /// `*T`
+    /// `*mut T`: the generated programs only use owners of mutable targets
     Owner(Box<Ty>),
     /// `?T`
     Opt(Box<Ty>),
@@ -22,6 +22,8 @@ pub enum Ty {
     Buf(Box<Ty>),
     /// `&[T]` / `&mut [T]`
     Slice(bool, Box<Ty>),
+    /// a shared-mutable `i32` (`smu i32 x`): only accessed in `lock` blocks
+    Smu,
 }
 
 impl Ty {
@@ -45,12 +47,22 @@ impl Ty {
         Ty::Slice(mutable, Box::new(t))
     }
 
+    /// The type of a part of a frozen value: its mutable links and slices only read.
+    pub fn frozen(self) -> Ty {
+        match self {
+            Ty::Link(_, t) => Ty::Link(false, t),
+            Ty::Slice(_, t) => Ty::Slice(false, t),
+            Ty::Opt(t) => Ty::opt(t.frozen()),
+            t => t,
+        }
+    }
+
     /// Copy types are duplicated by transfers; every other type is moved.
     pub fn is_copy(&self) -> bool {
         match self {
             Ty::Int | Ty::Bool | Ty::Link(..) | Ty::Slice(..) => true,
             Ty::Opt(inner) => inner.is_copy(),
-            Ty::Struct(_) | Ty::Enum(_) | Ty::Owner(_) | Ty::Buf(_) => false,
+            Ty::Struct(_) | Ty::Enum(_) | Ty::Owner(_) | Ty::Buf(_) | Ty::Smu => false,
         }
     }
 
@@ -67,11 +79,11 @@ impl Ty {
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Ty::Int => write!(f, "i32"),
-            Ty::Bool => write!(f, "bool"),
+            Ty::Int | Ty::Smu => write!(f, "i32"),
+            Ty::Bool => write!(f, "u1"),
             Ty::Struct(s) => write!(f, "{}", struct_name(*s)),
             Ty::Enum(e) => write!(f, "{}", enum_name(*e)),
-            Ty::Owner(t) => write!(f, "*{t}"),
+            Ty::Owner(t) => write!(f, "*mut {t}"),
             Ty::Opt(t) => write!(f, "?{t}"),
             Ty::Link(false, t) => write!(f, "&{t}"),
             Ty::Link(true, t) => write!(f, "&mut {t}"),
@@ -97,13 +109,30 @@ pub struct StructDef {
     pub has_drop: bool,
 }
 
-/// The variants of a generated enum: `A(i32)`, `B(*S)`, `C`.
+/// The variants of a generated enum: `A(i32)`, `B(*S)`, `C` and, if `linked`, `D(&S)`.
 #[derive(Debug, Clone)]
 pub struct EnumDef {
     /// the struct owned by the payload of variant `B`
     pub owned: usize,
+    /// the struct the payload of variant `D` links to
+    pub linked: Option<usize>,
     pub has_drop: bool,
 }
+
+/// The global variables of a generated program.
+#[derive(Debug, Clone, Default)]
+pub struct Globals {
+    /// `i32 FZ_K`: immutable, a link to it is valid forever
+    pub constant: bool,
+    /// `smu i32 fz_shared`
+    pub shared: bool,
+    /// `@tls mut ?*mut S fz_slot`: owns heap storage that no local owns
+    pub slot: Option<usize>,
+}
+
+pub const CONSTANT: &str = "FZ_K";
+pub const SHARED: &str = "fz_shared";
+pub const SLOT: &str = "fz_slot";
 
 /// The receiver of a method: `.m()` (shared) or `mut.m()` (exclusive).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

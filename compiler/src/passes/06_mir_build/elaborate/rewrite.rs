@@ -3,7 +3,7 @@
 //! a group of its own. Shells (owners whose target has been moved out), destructor actions of partially moved
 //! structs and the frame storage of locals with a header that are not destroyed as a whole (see
 //! [`plan`](super::plan)) are members like any other, marked as partial members. The destruction of a growable
-//! array of linear elements is preceded by its emptiness check (`E`).
+//! array of linear elements is preceded by its emptiness obligation (D100).
 
 use std::collections::HashMap;
 
@@ -11,7 +11,7 @@ use super::dataflow::{Analysis, Effect};
 use super::plan::{Action, Availability, Plan, Role, SiteKind};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Const, FieldAvailability, Local, LocalDecl, Operand, Origin, PartialMember, Place, RtKind,
-    RtOp, RtOpKind, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
+    Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -114,19 +114,10 @@ impl Rewriter<'_, '_, '_> {
         (action.place.clone(), partial)
     }
 
-    /// The emptiness checks (`E`) of the growable arrays of linear elements that `actions` destroy.
-    fn empty_checks<'p>(&mut self, actions: impl IntoIterator<Item = &'p Action>, origin: Origin) -> Vec<Statement> {
-        let mut out = Vec::new();
-        for a in actions.into_iter().filter(|a| a.check_empty) {
-            let desc = format!(
-                "emptiness check: `{}` holds linear elements and must be empty when it is destroyed",
-                self.desc(&a.place)
-            );
-            let id = self.sites.add(self.owner, RtKind::EmptinessCheck, origin, desc);
-            let kind = RtOpKind::CheckEmpty { buffer: a.place.clone() };
-            out.push(Statement { kind: StatementKind::Rt(RtOp { id, kind }), origin });
-        }
-        out
+    /// The emptiness obligations (D100) of the growable arrays of linear elements that `actions` destroy.
+    fn empty_obligations<'p>(actions: impl IntoIterator<Item = &'p Action>, origin: Origin) -> Vec<Statement> {
+        let arrays = actions.into_iter().filter(|a| a.must_be_empty);
+        arrays.map(|a| Statement { kind: StatementKind::EmptyObligation(a.place.clone()), origin }).collect()
     }
 
     /// An elaborated destruction group of `members`, with a lifetime check if needed (`overwrite`: the place whose
@@ -141,14 +132,23 @@ impl Rewriter<'_, '_, '_> {
             partial.extend(p.map(|p| (i, p)));
         }
         let check = if needs_check {
-            let desc = match overwrite {
-                Some(p) => format!("lifetime check: overwriting `{}` destroys its old value", self.desc(p)),
+            let (desc, site) = match overwrite {
+                Some(p) => (format!("lifetime check: overwriting `{}` destroys its old value", self.desc(p)), origin),
                 None => {
                     let names: Vec<String> = places.iter().map(|p| format!("`{}`", self.desc(p))).collect();
-                    format!("lifetime check: destroying {} at the end of the scope", names.join(", "))
+                    // the destruction happens at the end of the scope: at its closing brace
+                    let at = Origin { span: origin.span.last_byte(), ..origin };
+                    (format!("lifetime check: destroying {} at the end of the scope", names.join(", ")), at)
                 }
             };
-            Some(self.sites.add(self.owner, RtKind::LifetimeCheck, origin, desc))
+            let id = self.sites.add(self.owner, RtKind::LifetimeCheck, site, desc);
+            for p in places.iter().filter(|p| p.global.is_none() && p.projection.is_empty()) {
+                let decl = &self.locals[p.local.0 as usize];
+                if let Some(name) = &decl.name {
+                    self.sites.add_related(id, decl.span, format!("`{name}` is declared here"));
+                }
+            }
+            Some(id)
         } else {
             None
         };
@@ -197,7 +197,8 @@ impl Rewriter<'_, '_, '_> {
         }
     }
 
-    /// The statements performing `actions` together at a drop site: their emptiness checks, then their destruction.
+    /// The statements performing `actions` together at a drop site: their emptiness obligations, then their
+    /// destruction.
     fn destroy(
         &mut self,
         actions: &[&Action],
@@ -205,7 +206,7 @@ impl Rewriter<'_, '_, '_> {
         whole: Option<&Place>,
         origin: Origin,
     ) -> Vec<Statement> {
-        let mut out = self.empty_checks(actions.iter().copied(), origin);
+        let mut out = Self::empty_obligations(actions.iter().copied(), origin);
         let members = actions.iter().map(|a| self.member(a)).collect();
         out.extend(self.emit(members, kind, whole, origin));
         out

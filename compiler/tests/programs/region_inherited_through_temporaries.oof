@@ -1,0 +1,20 @@
+//@ panic: runtime check L0001 in behead failed
+// `behead` is given a list whose second node links back to the first. It takes the rest of the list out of the
+// head and returns it; the head is destroyed while the rest still links to it. The region of `n` received its
+// storage from the parameter `t` (through `tt` and temporaries), without a link variable in between: it is only as
+// closed as the region of the parameter, which the caller built with a link inside. (The analysis lost that
+// dependency when the temporaries died, and proved the check.)
+use std.io
+@affine struct Node(i32 v, ?*mut Node next, ?&Node prev)
+?*mut Node behead(?*mut Node t) {
+    mut ?*mut Node tt = t
+    mut n := tt?!
+    mut ?*mut Node rest = n.next
+    rest
+}
+u8 main() {
+    mut a := new Node(1, some(new Node(2, none, none)), none)
+    if some(b) = &mut a.next { b.prev = some(&*a) }
+    if some(r) = behead(some(a)) { io::println(f"{r.v}") }
+    0
+}

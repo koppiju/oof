@@ -4,7 +4,7 @@
 // is cleared before the end of the scope, on every path (also when failing), and in loops.
 use std.io
 
-errset E { BAD }
+errset E ( BAD )
 
 copy struct Node(i32 v)
 @affine struct S(i32 a, *Node b)
@@ -14,24 +14,24 @@ u0 local_link() {
     s := S(1, new Node(2))
     r := &s.a
     x := s.b
-    io::println("local link % %", *r, x.v)
+    io::println(f"local link {*r} {x.v}")
 }
 
-u0 cleared(&mut Holder h, bool fail) !E {
+u0 cleared(&mut Holder h, u1 fail) !E {
     s := S(3, new Node(4))
     h.r = some(&s.a)
     x := s.b
-    io::println("cleared %", x.v)
+    io::println(f"cleared {x.v}")
     h.r = none
     if fail { oof::BAD }
 }
 
-u0 conditional(&mut Holder h, bool take) {
+u0 conditional(&mut Holder h, u1 take) {
     s := S(5, new Node(6))
     h.r = some(&s.a)
     if take {
         x := s.b
-        io::println("took %", x.v)
+        io::println(f"took {x.v}")
     }
     h.r = none
 }
@@ -43,7 +43,7 @@ u0 in_loop(&mut Holder h) {
         h.r = some(&s.a)
         if i != 1 {
             x := s.b
-            io::println("loop took %", x.v)
+            io::println(f"loop took {x.v}")
         }
         h.r = none
         i += 1

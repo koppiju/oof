@@ -16,13 +16,26 @@ one, to the type of the first arm to which all others convert (see
 [Unifying branches](../types/conversions.md#unifying-branches)); the `match` is diverging if all arms are.
 
 ```oof
-copy enum Shape { Circle(f32), Rect(f32, f32), Empty }
+copy enum Shape(Circle(f32), Rect(f32, f32), Empty)
 
 f32 area(&Shape s) {
     match *s {
         Shape::Circle(r)  => 3.14159 * r * r,
         Shape::Rect(w, h) => w * h,
         Shape::Empty      => 0.0,
+    }
+}
+```
+
+Variants of the matched enum can also be named without their enum (*since 0.0.7*):
+
+```oof
+enum Option[T](Some(T v), None)
+
+u32 or_zero(Option[u32] o) {
+    match o {
+        Some(v) => v,
+        None    => 0,      // the variant `Option::None`, not a new variable
     }
 }
 ```
@@ -36,7 +49,7 @@ alternative  = "_"
              | literal_pat [ ( ".." | "..=" ) literal_pat ]  // constant or range
              | "none"
              | "some" "(" pattern ")"
-             | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // enum variant, path has at least one "::"
+             | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // enum variant
              | "(" pattern ")" ;
 literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 ```
@@ -44,18 +57,22 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 | Pattern | Matches |
 |---|---|
 | `_` | every value; binds nothing |
-| `x`, `mut x` | every value; binds it to a new variable `x` |
+| `x`, `mut x` | every value; binds it to a new variable `x` (unless `x` is a variant of the matched enum) |
 | `5`, `-1`, `'a'`, `true` | a value equal to the literal |
 | `1..10`, `'a'..='z'` | a value in the range (both bounds required) |
 | `none` | the empty optional |
 | `some(p)` | a non-empty optional whose payload matches `p` |
-| `E::V` | the payload-free variant `V` of enum `E` |
-| `E::V(p1, …, pn)` | the variant `V` whose payload values match `p1 … pn` |
+| `E::V`, `V` | the payload-free variant `V` of enum `E` |
+| `E::V(p1, …, pn)`, `V(p1, …, pn)` | the variant `V` whose payload values match `p1 … pn` |
 | `p1 \| p2` | a value matching `p1` or `p2` |
 
-- A single identifier always introduces a binding; enum variants must be written as paths (`E::V`, also
-  `Self::V` inside an `impl`). Constants cannot be used as patterns.
-- Literal and range patterns are allowed for integer types, `char` and `bool`, and their type must be that of the
+- A single identifier that is the name of a variant of the matched enum (also through an owner or a link) names
+  that variant (*since 0.0.7*): `None`, `Some(v)` for an `Option[T]` value. The enum need not be imported or named;
+  the variants of other enums are written as paths (`E::V`, also `Self::V` inside an `impl`). Any other single
+  identifier introduces a binding, so a binding can never shadow a variant of the matched enum. `mut` before a
+  variant name is an error. This holds in every pattern: `match` arms, pattern conditions (`if OK(v) = f() { .. }`,
+  `while ERR(_) = r { .. }`) and nested patterns. Constants cannot be used as patterns.
+- Literal and range patterns are allowed for integer types, `char` and `u1`, and their type must be that of the
   matched value. Range patterns must not be empty.
 - A variant pattern must list exactly one sub-pattern per payload field, positionally (also for record variants).
 - A variant pattern matching an owner `*E` or a link `&E` matches the enum it points to; through a link, the
@@ -77,14 +94,48 @@ selected — that is, after its guard has succeeded:
   leaves it moved-out (as a whole), and the payload fields of the matched variant that are not moved out are
   destroyed when the bindings are established. If no binding moves, the scrutinee is unchanged. A payload can be
   moved only out of an enum held by a variable, a field of one, or an object owned by one, not out of an enum
-  nested in another payload.
+  nested in another payload. An arm whose pattern binds payload fields by value *unpacks* the enum as a whole (like an
+  [unpacking](blocks.md#unpacking) of a struct): the enum is consumed and its destructor, implicit or explicit, does
+  not run; the arm owns the payload fields it binds, and the ones it does not bind are destroyed right away. To keep
+  the enum and run its destructor later, match a link to it (`match &e { .. }`). Since this skips the destructor,
+  the payload of an enum with a destructor of its own (a written one, or the private one of a linear enum) can be
+  bound by value only in the module that declares the enum (*since 0.0.6*); elsewhere match a link to it, or use the
+  enum's functions. An arm whose pattern is a variant without payload (`None =>`) unpacks the enum in the same way
+  (*since 0.0.7*): its empty payload is taken apart entirely, so a [linear](../items/structs.md#linear-structs)
+  enum matched by value is consumed on that path as well and needs no `drop` call. This applies to enums whose
+  destructor the compiler provides (it does nothing for an empty payload), and for a linear enum only in its
+  module.
 - This holds for an optional place reached through a link as well (`*l`, `l.f`): moving out of it leaves `none`,
   which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
 - If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without
-  moving: bindings of copy types receive copies; a binding of an owner type `*T` receives a link `&T` (`&mut T` for a
-  `&mut` link) to the owned object; a binding of any other move type is a compile error. The same holds for an enum
-  place reached through a link. Links into inline payloads are never created
-  (see [Optionals](../types/optionals.md#restrictions)).
+  moving: bindings of copy types receive copies; a binding of an owner type receives a link `&T` to the owned object
+  (`&mut T` for an owner `*mut T` through a `&mut` link that is not frozen). The same holds for an enum place reached
+  through a link.
+- A binding of any other move type through a link is bound *in place* (*since 0.0.7*): like the binding of a
+  [`lock` block](../hbc/links-views.md#held-views), it denotes the matched part itself (`p.x`, `p.f()`, `&p` act on
+  the payload inside the matched value), it is in scope only in its arm, and it cannot be moved out of. The arm
+  holds a view of the matched value's storage root while it runs: shared through a `&` link, exclusive through a
+  `&mut` link that is not frozen (then the binding can be written). So the value keeps its variant while the arm
+  runs: writing it through another path conflicts with the view, a compile error where the conflict is definite and
+  an access check `A` otherwise, listed in the [report](../hbc/report.md) as the view of a match arm. A link into
+  the part must not outlive the arm, since afterwards the value may change its variant: storing such a link outside
+  the arm's variables, returning it or passing it to a function that may keep it is a compile error. Links into the
+  inline payload of an optional are created only this way (see [Optionals](../types/optionals.md#restrictions)).
+
+```oof
+enum Option[T](Some(T v), None)
+
+u0 show(&Option[Point] o) {
+    match o {
+        Some(p) => p.print(),       // p denotes the Point inside *o; the arm holds a shared view of *o
+        None    => io::println("none"),
+    }
+}
+
+u0 shift(&mut Option[Point] o) {
+    if Some(p) = o { p.x += 1 }     // exclusive view: p can be written
+}
+```
 
 ```oof
 mut ?*Node head = take_head()
@@ -94,8 +145,8 @@ match head {
 }
 
 &?*Node r = &list.head
-if some(n) = r { io::println("%", n.value) }    // n: &Node, nothing is moved
-if some(n) = &list.head { io::println("%", n.value) }  // the same, without a variable for the link
+if some(n) = r { io::println(f"{n.value}") }    // n: &Node, nothing is moved
+if some(n) = &list.head { io::println(f"{n.value}") }  // the same, without a variable for the link
 
 &mut ?*Node h = &mut list.head
 if some(n) = *h { keep(n) }                     // moves the owner out; list.head is none afterwards
@@ -103,7 +154,7 @@ if some(n) = *h { keep(n) }                     // moves the owner out; list.hea
 
 ## Guards
 
-`p if g => e`: after `p` has matched, the guard `g` (of type `bool`) is evaluated. During the guard, the bindings of
+`p if g => e`: after `p` has matched, the guard `g` (of type `u1`) is evaluated. During the guard, the bindings of
 `p` are available but refer to the matched parts *in place*: they can be read, but not moved, assigned or linked
 mutably (doing so is a compile error). If `g` is `false`, matching continues with the next arm and nothing has been
 moved. Bindings by link (when matching through a link, see above) move nothing and are already links during the
@@ -124,7 +175,7 @@ least one arm without a guard. Arms with guards are ignored for this check. In p
 
 - an enum is covered if every variant is covered (with its payload patterns covering the payload types),
 - an optional is covered by `none` together with `some(p)` where `p` covers `T`,
-- `bool` is covered by `true` and `false`,
+- `u1` is covered by `true` and `false`,
 - integers and `char` are covered if the literals and ranges cover the whole value range of the type; in practice
   this usually requires `_` or a binding.
 

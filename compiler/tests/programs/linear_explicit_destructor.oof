@@ -4,16 +4,16 @@
 use std.io
 
 @affine struct Inner(i32 v)
-impl Inner { @implicit pub u0 drop(Self self) { io::println("inner % destroyed", self.v) } }
+impl Inner { @implicit pub u0 drop(Self self) { io::println(f"inner {self.v} destroyed") } }
 
 struct Handle(i32 fd, *Inner inner)
 impl Handle {
-    u0 drop(Self self) { io::println("closing %", self.fd) }
+    u0 drop(Self self) { io::println(f"closing {self.fd}") }
 }
 
 u8 main() {
     h := Handle(3, new Inner(7))
-    io::println("working with %", h.fd)
+    io::println(f"working with {h.fd}")
     Handle::drop(h)
     io::println("done")
     0

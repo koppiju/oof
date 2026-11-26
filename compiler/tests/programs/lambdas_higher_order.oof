@@ -6,15 +6,15 @@ use std.io
 i64 fold([]i64 xs, i64 init, fn i64 (i64, i64) f) {
     mut acc := init
     for x in xs {
-        acc = f(acc, *x)
+        acc = f(acc, x)
     }
     acc
 }
 
-u32 count([]i64 xs, fn bool (i64) keep) {
+u32 count([]i64 xs, fn u1 (i64) keep) {
     mut n := 0u32
     for x in xs {
-        if keep(*x) {
+        if keep(x) {
             n += 1
         }
     }
@@ -23,27 +23,27 @@ u32 count([]i64 xs, fn bool (i64) keep) {
 
 u0 each([]i64 xs, fn u0 (i64) f) {
     for x in xs {
-        f(*x)
+        f(x)
     }
 }
 
-fn i64 (i64) pick(bool double) {
+fn i64 (i64) pick(u1 double) {
     if double { (x) => x * 2 } else { (x) => x + 100 }
 }
 
 u8 main() {
     [i64; 5] a = [3, 1, 4, 1, 5]
-    io::println("sum %", fold(&a, 0, (acc, x) => acc + x))
-    io::println("max %", fold(&a, 0, (acc, x) => if x > acc { x } else { acc }))
-    io::println("big %", count(&a, (x) => x > 2))
-    each(a[3..], (x) => io::println("item %", x))
+    io::println(f"sum {fold(&a, 0, (acc, x) => acc + x)}")
+    io::println(f"max {fold(&a, 0, (acc, x) => if x > acc { x } else { acc })}")
+    io::println(f"big {count(&a, (x) => x > 2)}")
+    each(a[3..], (x) => io::println(f"item {x}"))
 
     fn i64 (i64) f = pick(true)
     g := pick(false)
-    io::println("% %", f(21), g(1))
+    io::println(f"{f(21)} {g(1)}")
 
     square := (i64 x) => x * x
-    io::println("square %", square(9))
+    io::println(f"square {square(9)}")
     sign := (i64 x) => {
         if x < 0 {
             return -1
@@ -53,6 +53,6 @@ u8 main() {
         }
         1
     }
-    io::println("% % %", sign(-5), sign(0), sign(7))
+    io::println(f"{sign(-5)} {sign(0)} {sign(7)}")
     0
 }

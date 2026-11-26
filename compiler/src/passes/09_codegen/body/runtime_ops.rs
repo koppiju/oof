@@ -3,16 +3,39 @@
 use std::fmt::Write as _;
 
 use super::{FnCx, PlaceC, PlaceTy, local_expr, uncounted_holder};
+use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{
     FieldAvailability, InstrId, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::Cx;
 use crate::passes::codegen::destruction::{Phase, avail_bit};
-use crate::passes::codegen::symbols::AVAIL_PARAM;
+use crate::passes::codegen::symbols::{AVAIL_PARAM, c_str};
 use crate::passes::codegen::ownership::OwnerWalk;
 
 impl Cx<'_> {
+    /// The ownership check `check` (`O`) of the owners in `owner` that are about to be installed into
+    /// `destination`, in the lowering the plan gives it: a descent of the moved value, the interleaved walk, or
+    /// the walk over the ownership parents (or the label comparison).
+    fn ownership_check(&mut self, f: &FnCx, check: InstrId, owner: &Place, destination: &Place, site: &str) -> String {
+        let o = self.place(f, owner);
+        let Some(ty) = self.place_ty(&o) else { return String::new() };
+        let (value, site) = (format!("&{}", o.expr), format!("&{site}"));
+        let dest = self.place(f, destination);
+        let lowered = self.ownership.descent(check).and_then(|scope| {
+            let address = place_address(&dest);
+            match self.ownership.repr() {
+                OwnershipRepr::Interleaved => {
+                    self.interleaved_check(scope, ty, &value, (&dest.root, &address), &site)
+                }
+                _ => Some(self.descent_check(scope, ty, &value, &address, &site)),
+            }
+        });
+        let walk = lowered.unwrap_or_else(|| self.owner_walk(OwnerWalk::NoAncestor, ty, &value, &dest.root, &site));
+        // the measurement hook of the runtime counts the executed checks
+        if walk.is_empty() { walk } else { format!("OOFRT_OWNERSHIP_CHECK(); {walk}") }
+    }
+
     /// A destruction group (book: `hbc/destruction.md`, "The protocol"): each phase of the protocol on all members
     /// before the next phase starts; the lifetime check only if the group has a site (hybrid borrow checking may
     /// have proven it); uncounted link holders release nothing. Of a shell only the target's storage is checked
@@ -52,7 +75,7 @@ impl Cx<'_> {
                 match member {
                     Member::Shell => {
                         let target = match self.kind(*ty) {
-                            TyKind::Owner(t) => *t,
+                            TyKind::Owner { target: t, .. } => *t,
                             _ => *ty,
                         };
                         self.shell_phase(&mut out, phase, target, &pc.expr, &site_arg)
@@ -62,7 +85,9 @@ impl Cx<'_> {
                             && let TyKind::Struct { def, .. } = self.kind(*ty)
                         {
                             let def = *def;
-                            self.destructor_call_on(&mut out, def, &pc.expr, moved);
+                            // never one that unpacks its receiver: it uses the receiver as a whole, so no field of
+                            // the type is moved out
+                            self.destructor_call_on(&mut out, def, &pc.expr, moved, "&(bool){false}");
                         }
                     }
                     // the root of a storage member is checked below
@@ -88,6 +113,9 @@ impl Cx<'_> {
     /// The C statement of a runtime operation.
     pub(super) fn rt_op(&mut self, f: &mut FnCx, op: &RtOp, origin: Origin) -> String {
         let site = self.site(op.id, f.module, origin.span.lo);
+        if let Some(result) = &op.test {
+            return self.test_op(f, &op.kind, &site, result);
+        }
         match &op.kind {
             RtOpKind::Retain { link } => {
                 let pc = self.place(f, link);
@@ -98,15 +126,14 @@ impl Cx<'_> {
             RtOpKind::Release { link } => {
                 let pc = self.place(f, link);
                 let Some(ty) = self.place_ty(&pc) else { return String::new() };
+                if self.is_thin_link(ty) {
+                    return format!("/* {site}: thin link */");
+                }
                 let l = self.as_link(ty, &pc.expr);
                 let sfx = self.atomic_suffix(self.link_target(ty));
                 format!("oofrt_release{sfx}({l}); /* {site} */")
             }
-            RtOpKind::CheckUnlinked { place } => {
-                let (root, atomic) = self.root_and_atomic(f, place);
-                let sfx = if atomic { "_atomic" } else { "" };
-                format!("oofrt_check_unlinked{sfx}({root}, &{site});")
-            }
+            RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &format!("&{site}"), 0),
             RtOpKind::CheckBufferUnlinked { buffer } => {
                 f.last_r_site = Some(site.clone());
                 let pc = self.place(f, buffer);
@@ -136,6 +163,10 @@ impl Cx<'_> {
                 format!("oofrt_lock({args}, &{site});")
             }
             RtOpKind::CheckNoLocksHeld { .. } => format!("oofrt_check_no_locks(&{site});"),
+            RtOpKind::FailAssumption { text, .. } => {
+                let msg = c_str(format!("the assumed condition `{text}` does not hold").as_bytes());
+                format!("oofrt_fail(&{site}, {msg});")
+            }
             RtOpKind::SetParent { owner, parent_place } => {
                 let o = self.place(f, owner);
                 let parent = match parent_place {
@@ -150,36 +181,75 @@ impl Cx<'_> {
                 }
             }
             RtOpKind::CheckNotAncestor { owner, destination } => {
-                let o = self.place(f, owner);
-                let dest = self.root_of(f, destination);
-                let Some(ty) = self.place_ty(&o) else { return String::new() };
-                self.owner_walk(OwnerWalk::NoAncestor, ty, &format!("&{}", o.expr), &dest, &format!("&{site}"))
-            }
-            RtOpKind::SetAvailable { place, available: true } => {
-                format!("oofrt_mark_available({}, {}); /* {site} */", self.root_of(f, place), field_bit(place))
-            }
-            RtOpKind::SetAvailable { place, available: false } => {
-                format!("oofrt_mark_moved({}, {}, &{site});", self.root_of(f, place), field_bit(place))
-            }
-            RtOpKind::CheckAvailable { place } => {
-                format!("oofrt_check_available({}, {}, &{site});", self.root_of(f, place), field_bit(place))
-            }
-            RtOpKind::CheckReceiverAvailable { place } => {
-                format!("oofrt_check_field_available({AVAIL_PARAM}, {}, &{site});", field_bit(place))
+                self.ownership_check(f, op.id, owner, destination, &site)
             }
             RtOpKind::CheckBounds { index, len } => {
                 let i = self.operand(f, index, None);
                 let l = self.operand(f, len, None);
                 format!("oofrt_check_bounds((uint64_t)({i}), (uint64_t)({l}), &{site});")
             }
-            RtOpKind::CheckEmpty { buffer } => {
-                let pc = self.place(f, buffer);
-                match self.buffer_lvalue(f, pc) {
-                    Some((b, _)) => format!("oofrt_check_empty(({b}).len, &{site});"),
-                    None => "/* emptiness check on a non-buffer */".to_string(),
-                }
+        }
+    }
+
+    /// The C statement of the test of a memory predicate (D104): the check `op` with a copy of its site whose result
+    /// it clears instead of failing, then the result stored into `result`.
+    fn test_op(&mut self, f: &mut FnCx, op: &RtOpKind, site: &str, result: &Place) -> String {
+        let q = "&oof_q";
+        let check = match op {
+            RtOpKind::CheckUnlinked { place } => {
+                let path = u64::from(self.through_counted_link(f, place));
+                self.check_unlinked(f, place, q, path)
+            }
+            RtOpKind::CheckAccess { place, write } => {
+                let (root, atomic) = self.root_and_atomic(f, place);
+                format!("oofrt_check_access({root}, {write}, {atomic}, {q});")
+            }
+            RtOpKind::CheckNoLocksHeld { .. } => format!("oofrt_check_no_locks({q});"),
+            RtOpKind::CheckNotAncestor { owner, destination } => {
+                let o = self.place(f, owner);
+                let dest = self.root_of(f, destination);
+                let Some(ty) = self.place_ty(&o) else { return String::new() };
+                self.owner_walk(OwnerWalk::Owns, ty, &format!("&{}", o.expr), &dest, q)
+            }
+            _ => "/* not a test */".to_string(),
+        };
+        let r = self.place(f, result);
+        format!(
+            "{{ bool oof_ok = true; oofrt_site oof_q = {site}; oof_q.result = &oof_ok; {check} {} = oof_ok; }}",
+            r.expr
+        )
+    }
+
+    /// The lifetime check of destroying the value at `place`, without destroying it (the test of `unlinked`): the
+    /// check phase of the destruction-group protocol on the group of `place` alone — the heap roots its value owns
+    /// and the root containing it (see [`Self::destroy_group`]). `path`: the number of links into the root containing
+    /// `place` that are the access path itself and do not count (D130).
+    fn check_unlinked(&mut self, f: &FnCx, place: &Place, site: &str, path: u64) -> String {
+        let pc = self.place(f, place);
+        let Some(ty) = self.place_ty(&pc) else { return String::new() };
+        let mut out = String::new();
+        if let Some(g) = self.phase_glue(Phase::Check, ty) {
+            let _ = write!(out, "{g}(&{}, {}, {site}); ", pc.expr, pc.root);
+        }
+        if pc.root != "NULL" {
+            let sfx = self.atomic_suffix(ty);
+            match path {
+                0 => _ = write!(out, "oofrt_check_unlinked{sfx}({}, {site});", pc.root),
+                n => _ = write!(out, "oofrt_check_linked_at_most{sfx}({}, {n}, {site});", pc.root),
             }
         }
+        out
+    }
+
+    /// Whether `place` is reached through a counted link: its last dereference is of a link (in a place other than
+    /// an uncounted holder), whose contribution is part of the count of the root containing `place`.
+    fn through_counted_link(&mut self, f: &FnCx, place: &Place) -> bool {
+        let Some(k) = place.projection.iter().rposition(|p| *p == Projection::Deref) else { return false };
+        let link = Place { projection: place.projection[..k].to_vec(), ..place.clone() };
+        let lc = self.place(f, &link);
+        let is_link =
+            self.place_ty(&lc).is_some_and(|t| matches!(self.kind(t), TyKind::Link { .. }) && !self.is_thin_link(t));
+        is_link && !uncounted_holder(f.body, &link)
     }
 
     /// The header of the root containing `place` and whether its bookkeeping is atomic (the place's type is shared,
@@ -261,10 +331,12 @@ fn moved_conditions(f: &FnCx, fields: &[FieldAvailability]) -> Vec<Option<String
         .collect()
 }
 
-/// The availability bit of the field a place names.
-fn field_bit(place: &Place) -> u32 {
-    match place.projection.last() {
-        Some(Projection::Field(i)) => avail_bit(*i),
-        _ => 0,
+/// C expression (`uintptr_t`) of the address of a place: of its storage, or of the first element of an unsized
+/// slice or array target.
+fn place_address(pc: &PlaceC) -> String {
+    match &pc.ty {
+        PlaceTy::Ty(_) | PlaceTy::Variant { .. } => format!("(uintptr_t)&{}", pc.expr),
+        PlaceTy::SliceTarget { fat, .. } => format!("(uintptr_t)({fat}).ptr"),
+        PlaceTy::BufferTarget { buf, .. } => format!("(uintptr_t)({buf}).data"),
     }
 }

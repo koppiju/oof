@@ -4,11 +4,14 @@ An enum is a nominal type whose values are one of a fixed set of named *variants
 
 ```text
 enum_decl     = [ "copy" ] "enum" identifier [ generic_params ]
-                "{" variant { "," variant } [ "," ] "}" ;
+                "(" variant { "," variant } [ "," ] ")" ;
 variant       = identifier [ "=" const_expr ]                       // unit variant
               | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
               | identifier "(" field { "," field } [ "," ] ")" ;     // record variant
 ```
+
+The variants are listed in parentheses, like the fields of a [struct](structs.md) (*since 0.0.5*; before, they were
+written in braces: `enum Color { Red, Green }`, which is now an error with the fix-it `enum Color(Red, Green)`).
 
 An enum whose variants are all unit variants is a *C-like enum*. Enums with tuple or record variants are
 *sum types*. They are described [below](#sum-types).
@@ -28,27 +31,28 @@ declared `@affine`, with the same rules as for [structs](structs.md#choosing-the
 The rule is uniform: also an enum without payloads is moved unless it is declared `copy`.
 
 ```oof
-copy enum Color { Red, Green, Blue }       // plain data: copied
-enum Request { Pending, Answered(i32) }    // linear: every request must be consumed, e.g. `Request::drop(r)`
-@affine enum Tree { Leaf, Node(*Tree, *Tree) }
+copy enum Color(Red, Green, Blue)       // plain data: copied
+enum Request(Pending, Answered(i32))    // linear: every request must be consumed, e.g. `Request::drop(r)`
+@affine enum Tree(Leaf, Node(*Tree, *Tree))
 ```
 
 ## C-like enums
 
 ```oof
-copy enum Color { Red, Green, Blue }
+copy enum Color(Red, Green, Blue)
 
-pub copy enum HttpStatus {
+pub copy enum HttpStatus(
     Ok = 200,
     NotFound = 404,
     Teapot = 418,
-}
+)
 ```
 
 ### Rules
 
 1. An enum needs at least one variant. Variant names are unique within the enum.
-2. A variant is named through its enum: `Color::Red`. The variant has the enum's type and visibility.
+2. A variant is named through its enum: `Color::Red`. The variant has the enum's type and visibility. Where the
+   enum is known, the enum may be left out (see [Variants without their enum](#variants-without-their-enum)).
 3. Each variant has an integer *discriminant*. A variant with `= c` has the value of the constant expression `c`
    (see [Global variables](globals.md#constant-expressions)), which must be an integer. Any other variant has the
    discriminant of the previous variant plus one, and the first variant defaults to `0`. Two variants with the same
@@ -89,18 +93,18 @@ A variant can carry a *payload*. A tuple variant has unnamed fields, which are a
 A record variant has named fields:
 
 ```oof
-copy enum Shape {
+copy enum Shape(
     Circle(f32),
     Rect(f32 w, f32 h),
     Empty,
-}
+)
 ```
 
 ### Rules
 
 1. Field names are unique within a record variant. Payload types must not be `u0`. An enum must not contain itself
-   inline (as for [structs](structs.md#rules)): `@affine enum List { Cons(u32, ?*List), Nil }` is valid,
-   `enum Bad { A(Bad) }` is not.
+   inline (as for [structs](structs.md#rules)): `@affine enum List(Cons(u32, ?*List), Nil)` is valid,
+   `enum Bad(A(Bad))` is not.
 2. Discriminants (`= c`) are allowed only on C-like enums. The representation of a sum type (a tag plus storage
    for the largest payload) is unspecified, and a sum type cannot be converted with `as`.
 3. Record-variant fields have the visibility of the enum. `pub` on them is not allowed.
@@ -127,6 +131,30 @@ Variant constructors are public whenever the enum is (unlike the field-wise cons
 only if all its fields are `pub`).
 Values of an enum whose variants must be protected should be wrapped in a struct with private fields.
 
+### Variants without their enum
+
+*Since 0.0.7.* Where a value of an enum is expected, a variant may be named without its enum: in a returned
+value, a typed declaration, an assignment, an argument, a constructor field or an array element whose type is the
+enum (or an optional of it). The type arguments of a generic enum come from the expected type. In patterns, the
+variants of the matched enum are named this way too (see [Patterns](../expr/match.md#patterns)).
+
+```oof
+enum Result[T, E](OK(T v), ERR(E e))
+
+Result[u32, u8] check(u32 x) {
+    if x > 10 { OK(x) } else { ERR(0) }      // Result::OK, Result::ERR
+}
+
+Result[u32, u8] r = OK(5)
+take(ERR(1))                                 // u0 take(Result[u32, u8] r)
+x := OK(5)                                   // error: cannot tell which enum `OK` belongs to
+```
+
+A bare name means the variant only if no other item of that name is in scope (a local variable always wins). If
+an item of that name is in scope as well, the name is ambiguous, a compile error that offers to write
+`Enum::Variant` instead. Without an expected enum (`x := OK(5)`), a variant name is a compile error that offers to
+qualify it with each enum in scope that has such a variant.
+
 ### Inspection
 
 The payload is accessed only through [pattern matching](../expr/match.md). A variant pattern lists one
@@ -151,7 +179,7 @@ move-type payloads cannot be bound. The full rules are in [Pattern matching](../
 
 ```oof
 @affine struct Res(i32 id)
-@affine enum Item { Pair(Res, Res), Boxed(*Res), Nothing }
+@affine enum Item(Pair(Res, Res), Boxed(*Res), Nothing)
 
 i32 first(Item it) {
     match it {
@@ -174,7 +202,7 @@ Variant patterns nest. A variant pattern matching an owner (or a link) to an enu
 recursive types can be matched several levels deep:
 
 ```oof
-@affine enum Expr { Num(i64), Add(*Expr, *Expr), Neg(*Expr) }
+@affine enum Expr(Num(i64), Add(*Expr, *Expr), Neg(*Expr))
 
 i64 eval(&Expr e) {
     match *e {

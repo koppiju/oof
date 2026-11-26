@@ -1,0 +1,25 @@
+//@ run
+//@ report: S0001  check (assumed) deadlock
+// `@strict` allows the checks of `assume` (D104): every runtime check of `add_one` is written in its source.
+// `assume unlocked` proves the deadlock check of the `lock` that follows.
+use std.io
+
+smu i64 total = 0
+
+@strict
+u0 add_one() {
+    assume unlocked
+    lock total as mut t { t += 1 }
+}
+
+u0 apply(fn u0 () f) { f() }
+
+u8 main() {
+    smu i64 other = 0
+    lock other as mut o {
+        if o > 0 { apply(add_one) }
+    }
+    apply(add_one)
+    lock total as t { io::println(f"total {t}") }
+    0
+}

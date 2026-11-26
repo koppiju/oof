@@ -107,7 +107,8 @@ impl<'p> Checker<'p> {
         let init_id = match (declared, init) {
             (Some(t), Some(e)) => {
                 let ts = self.ty_str(t);
-                let because = ty.map(|a| self.here(a.span, format!("`{}` is declared with type `{ts}` here", name.name)));
+                let declared = format!("`{}` is declared with type `{ts}` here", name.name);
+                let because = ty.map(|a| self.here(a.span, declared));
                 Some(self.check_coerce_because(e, t, because))
             }
             (None, Some(e)) => Some(self.check_expr(e, Expect::None)),
@@ -117,7 +118,12 @@ impl<'p> Checker<'p> {
             (Some(t), _) => t,
             (None, Some(id)) => self.inferred_local_ty(id, name),
             (None, None) => {
-                self.error(name.span, format!("`{}` needs a type or an initializer", name.name));
+                self.error_because(
+                    name.span,
+                    format!("`{}` needs a type or an initializer", name.name),
+                    "the type of a variable is declared or taken from its initial value",
+                    format!("write `T {} = ..`, `T {}` or `{} := ..`", name.name, name.name, name.name),
+                );
                 self.common.error
             }
         };
@@ -140,9 +146,10 @@ impl<'p> Checker<'p> {
         if t == self.common.never {
             self.common.error
         } else if self.contains_never(t) {
-            self.error_note(
+            self.error_because(
                 name.span,
                 format!("cannot infer the type of `{}`", name.name),
+                "a part of the initializer never has a value (e.g. an empty list or `none`)",
                 format!("declare the type explicitly: `T {} = ..`", name.name),
             );
             self.common.error
@@ -173,18 +180,24 @@ impl<'p> Checker<'p> {
         }
         let ts = self.ty_str(t);
         if let Some(note) = self.unused_block_value_note(id) {
-            self.error_note(span, format!("unused value of type `{}`", ts), note);
+            let d = self
+                .err(span, format!("unused value of type `{}`", ts))
+                .note(note)
+                .hint("end the block with a statement, or use `discard e` to evaluate and drop the value");
+            self.emit(d);
         } else if !semi {
-            self.error_note(
+            self.error_because(
                 span,
                 format!("unused value of type `{}`", ts),
-                "only the last expression of a block is its value; use `discard e` to evaluate and drop a value",
+                "only the last expression of a block is its value",
+                "use `discard e` to evaluate and drop a value",
             );
         } else if !self.is_implicitly_discardable_call(id) {
             let what = if self.is_call(id) { "result" } else { "value" };
-            self.error_note(
+            self.error_because(
                 span,
                 format!("unused {} of type `{}`", what, ts),
+                "a value that is computed but never used is likely a mistake",
                 "use `discard e` to evaluate and drop a value",
             );
         }
@@ -243,13 +256,23 @@ impl<'p> Checker<'p> {
             .map(|(i, _)| i)
             .collect();
         if rest.len() > 1 {
-            self.error(span, "`..` can appear at most once in an unpacking");
+            self.error_because(
+                span,
+                "`..` can appear at most once in an unpacking",
+                "with two `..` it is not clear which fields each one skips",
+                "keep one `..`",
+            );
         }
         let n_targets = targets.len() - rest.len();
         let n_fields = fields.as_ref().map(|f| f.len()).unwrap_or(n_targets);
         let ok_count = if rest.is_empty() { n_targets == n_fields } else { n_targets <= n_fields };
         if fields.is_some() && !ok_count {
-            self.error(span, format!("{} for {}", plural(n_targets, "target"), plural(n_fields, "field")));
+            self.error_because(
+                span,
+                format!("{} for {}", plural(n_targets, "target"), plural(n_fields, "field")),
+                "an unpacking binds one target per field, in field order",
+                "write one target per field, `_` for the ones you do not need, or `..` for the rest",
+            );
         }
         // the local bound to each field
         let mut out: Vec<Option<LocalId>> = vec![None; n_fields];
@@ -264,7 +287,8 @@ impl<'p> Checker<'p> {
             let field_idx = usize::try_from(field_idx).ok().filter(|i| *i < n_fields);
             if let ast::UnpackTarget::Binding { modifier, name } = target {
                 let fty = match (&fields, field_idx) {
-                    (Some(fs), Some(i)) => fs[i].ty,
+                    // the parts of a frozen value are frozen
+                    (Some(fs), Some(i)) => self.part_ty(v, fs[i].ty),
                     _ => self.common.error,
                 };
                 let l = self.add_var_local(name, fty, *modifier);
@@ -280,8 +304,9 @@ impl<'p> Checker<'p> {
         hir::Stmt::Unpack { targets: out, value: v }
     }
 
-    /// The fields of the unpacked value of type `t`, which must be a struct without a written destructor (a provided
-    /// one only destroys the fields) whose fields are all visible; `None` after an error.
+    /// The fields of the unpacked value of type `t`, which must be a struct whose fields are all visible; `None` after
+    /// an error. Unpacking takes the value apart as a whole: its destructor (if any) does not run, and the code that
+    /// unpacks it becomes responsible for every field.
     fn unpacked_fields(&mut self, t: TyId, span: Span) -> Option<Vec<FieldSig>> {
         match self.kind_of(t) {
             TyKind::Struct { def, args } => {
@@ -289,23 +314,32 @@ impl<'p> Checker<'p> {
                 for f in &mut sig.fields {
                     f.ty = self.types.subst(f.ty, &args);
                 }
-                if let Some(d) = sig.destructor.filter(|d| !d.provided) {
-                    let (n, decl) = (&self.program.def(def).name, self.program.def(d.def));
-                    let diag = Diag::error(self.module, span, format!("`{n}` has a destructor and cannot be unpacked"))
-                        .label(decl.module, decl.span, "the destructor is declared here")
-                        .note("unpacking moves every field out, so the destructor could not run on the value")
-                        .note("hint: access the fields one by one instead");
+                // the module declaring the struct (an `extend` of it in another module does not count)
+                let private = sig.fields.iter().find(|f| !f.is_pub);
+                if let Some(f) = private
+                    && self.program.def(def).module != self.module
+                {
+                    let (n, decl) = (&self.program.def(def).name, self.program.def(f.def));
+                    let msg = format!("`{n}` cannot be unpacked here: its field `{}` is private", f.name);
+                    let diag = Diag::error(self.module, span, msg)
+                        .label(decl.module, decl.span, format!("`{n}.{}` is declared here without `pub`", f.name))
+                        .note(format!(
+                            "unpacking takes every field out of the value and skips its destructor, which only the \
+                             module declaring `{n}` may do"
+                        ))
+                        .hint(format!("use the functions of `{n}` that take its values apart"));
                     self.diags.push(diag);
-                }
-                for f in &sig.fields {
-                    self.check_field_visible(def, &f.name, f.is_pub, span);
                 }
                 Some(sig.fields)
             }
             TyKind::Error => None,
             _ => {
                 let ts = self.ty_str(t);
-                self.error(span, format!("unpacking requires a value of a struct type, found `{}`", ts));
+                self.error_hint(
+                    span,
+                    format!("unpacking requires a value of a struct type, found `{}`", ts),
+                    "unpack a struct value, or bind the value to one variable",
+                );
                 None
             }
         }

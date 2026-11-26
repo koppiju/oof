@@ -1,0 +1,18 @@
+//@ compile-fail: `r` may still link into it and is used afterwards
+// The link `r` is labelled with the loop variable `n`, whose object moves into `list`. The region of `n` does not
+// start over at the end of an iteration while a holder is labelled with it, so the check of `list = none` stays.
+// The holder is used after the check, so the program is rejected at compile time (D124), as Rust rejects it.
+use std.io
+@affine struct Node(i32 v, ?*mut Node next)
+u8 main() {
+    mut ?*mut Node list = none
+    mut ?&Node r = none
+    for i in 0..3 {
+        n := new Node(i, list)
+        if i == 1 { r = some(&*n) }
+        list = some(n)
+    }
+    list = none
+    if some(x) = r { io::println(f"{x.v}") }
+    0
+}

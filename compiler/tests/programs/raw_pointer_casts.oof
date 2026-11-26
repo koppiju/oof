@@ -1,0 +1,19 @@
+//@ run
+// `as` converts between any raw pointer types (D123): the pointee and the mutability may change.
+use std.io
+
+copy struct Pair(u32 lo, u32 hi)
+
+u8 main() {
+    mut u64 word = 0
+    &mut u64 w = &mut word
+    #mut u64 p = w as #mut u64
+    #mut Pair halves = p as #mut Pair      // the same memory seen as two `u32`
+    #u8 bytes = p as #u8                   // read-only view of the bytes
+    unsafe {
+        (*halves).lo = 1
+        (*halves).hi = 2
+        io::println(f"{word == (2u64 << 32) + 1} {*bytes}")
+    }
+    0
+}

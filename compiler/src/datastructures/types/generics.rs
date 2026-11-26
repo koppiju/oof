@@ -65,7 +65,7 @@ pub struct TraitImpl {
     pub def: DefId,
     pub module: ModuleId,
     pub trait_: DefId,
-    /// the impl's own type parameters (`impl[T: Eq] Eq for Box[T]`)
+    /// the impl's own type parameters (`impl Eq for Box[T: Eq]`)
     pub generics: Generics,
     /// the implementing type, in terms of the impl's type parameters
     pub self_ty: TyId,
@@ -93,11 +93,21 @@ pub struct LangItems {
     pub cmp_fn: Option<DefId>,
     /// the enum `std.cmp::Ordering` (`Less`, `Equal`, `Greater`)
     pub ordering: Option<DefId>,
+    /// `std.cmp::slice_contains`, the membership test `x in s` of arrays and slices (D129)
+    pub slice_contains: Option<DefId>,
+    /// `std.fmt::Fmt` and its member `fmt` (D115)
+    pub fmt: Option<DefId>,
+    pub fmt_fn: Option<DefId>,
+    /// `std.fmt::Formatter`, the struct f-strings are written to
+    pub formatter: Option<DefId>,
+    /// `std.fmt::text_formatter` and `std.fmt::text_finish`, which `.to_str()` of an f-string calls
+    pub text_formatter: Option<DefId>,
+    pub text_finish: Option<DefId>,
 }
 
 /// The generic part of the front end's output, consumed by monomorphization. After monomorphization, the
 /// program contains no generic items and this table is empty.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct GenericItems {
     /// the type parameters of every generic struct, enum and function (including members of generic impls and all
     /// trait members)
@@ -110,6 +120,8 @@ pub struct GenericItems {
     pub impls: Vec<TraitImpl>,
     /// the move types declared `@impl(Clone)` (field-wise clone, `docs/language-reference/src/items/structs.md#impl`)
     pub derived_clone: HashSet<DefId>,
+    /// the structs declared `@impl(Fmt)` (field-wise formatting `Point(x: 1, y: 2)`, D115)
+    pub derived_fmt: HashSet<DefId>,
     pub lang: LangItems,
 }
 
@@ -153,12 +165,12 @@ impl Types {
             TyKind::Fallible { value, errset } => TyKind::Fallible { value: m(self, value), errset },
             TyKind::Array { elem, len } => TyKind::Array { elem: m(self, elem), len },
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
-            TyKind::Owner(t) => TyKind::Owner(m(self, t)),
+            TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: m(self, target) },
             TyKind::Buffer(t) => TyKind::Buffer(m(self, t)),
             TyKind::Promise(t) => TyKind::Promise(m(self, t)),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: m(self, target) },
             TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: m(self, elem) },
-            TyKind::Raw { mutable, target } => TyKind::Raw { mutable, target: m(self, target) },
+            TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: m(self, target) },
             TyKind::Fn(fty) => {
                 let params = fty.params.iter().map(|p| m(self, *p)).collect();
                 let ret = m(self, fty.ret);
@@ -167,6 +179,55 @@ impl Types {
             _ => return ty,
         };
         self.intern(new)
+    }
+
+    /// The arguments of the type parameters of `pattern` (an impl's self type, `Pair[T, u8]`) for which it denotes
+    /// `actual` (`Pair[i32, u8]` gives `[i32]`; D131), or `None` if `pattern` does not cover `actual`. A parameter
+    /// occurring twice must match equal types; untyped literals and error types in `actual` match anything.
+    /// Parameters that do not occur in `pattern` stay `None`.
+    pub fn instance_args(&self, pattern: TyId, actual: TyId) -> Option<Vec<Option<TyId>>> {
+        let mut args = Vec::new();
+        self.match_instance(pattern, actual, &mut args).then_some(args)
+    }
+
+    fn match_instance(&self, pattern: TyId, actual: TyId, args: &mut Vec<Option<TyId>>) -> bool {
+        let (pk, ak) = (self.kind(pattern), self.kind(actual));
+        if let TyKind::Param { index, .. } = pk {
+            let i = *index as usize;
+            if args.len() <= i {
+                args.resize(i + 1, None);
+            }
+            return match args[i] {
+                Some(bound) => bound == actual,
+                None => {
+                    args[i] = Some(actual);
+                    true
+                }
+            };
+        }
+        if matches!(ak, TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never) {
+            return true;
+        }
+        match (pk, ak) {
+            (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
+            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 }) => {
+                d1 == d2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(p, a)| self.match_instance(*p, *a, args))
+            }
+            (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => lp == la && self.match_instance(*p, *a, args),
+            (TyKind::Optional(p), TyKind::Optional(a))
+            | (TyKind::Buffer(p), TyKind::Buffer(a))
+            | (TyKind::Promise(p), TyKind::Promise(a))
+            | (TyKind::Smu(p), TyKind::Smu(a)) => self.match_instance(*p, *a, args),
+            (TyKind::Owner { mutable: mp, target: p }, TyKind::Owner { mutable: ma, target: a })
+            | (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
+            | (TyKind::Slice { mutable: mp, elem: p }, TyKind::Slice { mutable: ma, elem: a }) => {
+                mp == ma && self.match_instance(*p, *a, args)
+            }
+            (TyKind::Raw { mutable: mp, own: op, target: p }, TyKind::Raw { mutable: ma, own: oa, target: a }) => {
+                mp == ma && op == oa && self.match_instance(*p, *a, args)
+            }
+            _ => pattern == actual,
+        }
     }
 
     /// Calls `f` on the kind of `ty` and of every type it contains.
@@ -178,7 +239,7 @@ impl Types {
             TyKind::Fallible { value: t, .. }
             | TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)
-            | TyKind::Owner(t)
+            | TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
             | TyKind::Promise(t)
             | TyKind::Link { target: t, .. }

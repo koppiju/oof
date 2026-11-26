@@ -27,8 +27,9 @@ fn build_accepts_the_ownership_representations() {
             .expect("failed to run the compiler")
             .status
     };
-    assert!(build("parent").success());
-    assert!(build("label").success());
+    for repr in ["parent", "label", "descent", "interleaved"] {
+        assert!(build(repr).success(), "{repr}");
+    }
     assert_eq!(build("pointer").code(), Some(2));
 }
 
@@ -54,6 +55,27 @@ fn check_static_applies_static_mode_to_the_whole_program() {
     let (code, stderr) = check("static_mode.oof", Some("--static=bounds"));
     assert_eq!(code, Some(1));
     assert!(stderr.contains("bounds check B0001 in `at`"), "{stderr}");
+}
+
+/// `oofc check --strict` forbids the checks the compiler inserts (except bounds checks) and allows `assume` (D104).
+#[test]
+fn check_strict_forbids_implicit_checks_and_allows_assume() {
+    let check = |file: &str, flag: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            .args(["check", &format!("tests/programs/{file}"), flag, "--diagnostics=plain"])
+            .output()
+            .expect("failed to run the compiler");
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (code, stderr) = check("dlist.oof", "--strict");
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("strict mode forbids the runtime lifetime check L0001 in `main`"), "{stderr}");
+    assert!(stderr.contains("strict mode is requested for the whole program (`--strict`)"), "{stderr}");
+    assert_eq!(check("static_mode.oof", "--strict").0, Some(0), "bounds checks are allowed");
+    assert_eq!(check("assume_condition.oof", "--strict").0, Some(0), "assumptions are allowed");
+    let (code, stderr) = check("assume_condition.oof", "--static");
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("static mode forbids the assumption S0001 in `main`"), "{stderr}");
 }
 
 /// A static-mode error names the `@static` attribute and the field its reason is about, and proposes a fix.
@@ -87,7 +109,7 @@ fn check_prints_errors_pretty_or_plain() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("type_error.oof");
     std::fs::write(&file, "u8 main() {\n    u32 x = true\n    return 0\n}\n").unwrap();
-    let msg = "mismatched types: expected `u32`, found `bool`";
+    let msg = "mismatched types: expected `u32`, found `u1`";
 
     let (code, _, stderr) = check_with(&file, &["--color=never"]);
     assert_eq!(code, Some(1));
@@ -102,8 +124,8 @@ fn check_prints_errors_pretty_or_plain() {
     assert_eq!(
         stderr,
         format!(
-            "{f}:2:13: error: {msg}\n{f}:2:13: note: this has type `bool`\n{f}:2:5: note: `x` is declared with type `u32` \
-             here\n  note: hint: give the value the type `u32`, or change the declared type to `bool`\n"
+            "{f}:2:13: error: {msg}\n{f}:2:13: note: this has type `u1`\n{f}:2:5: note: `x` is declared with type `u32` \
+             here\n  note: hint: give the value the type `u32`, or change the declared type to `u1`\n"
         )
     );
 
@@ -122,10 +144,10 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert!(stdout.contains("tests/programs/static_mode.oof:17:33 ]"), "{stdout}");
     assert!(stdout.contains("╰────── bounds check"), "{stdout}");
     assert!(stdout.contains("Help: iterate with `for x in a`"), "{stdout}");
-    assert!(stdout.ends_with("2 entries (2 checks, 0 bookkeeping, 0 assumptions) in 2 functions\n"), "{stdout}");
+    assert!(stdout.ends_with("2 entries (2 checks, 0 bookkeeping, 0 unsafe) in 2 functions\n"), "{stdout}");
 
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
-    assert!(stdout.contains("  B0001  check        bounds          static_mode.oof:17:33\n"), "{stdout}");
+    assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:17:33\n"), "{stdout}");
 }
 
 /// `--no-cycle-checks` removes the ownership cycle checks: the report no longer lists them, says how many were
@@ -155,4 +177,75 @@ fn no_cycle_checks_removes_and_reports_the_ownership_checks() {
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let run = Command::new(&exe).output().expect("failed to run the program");
     assert_eq!(String::from_utf8_lossy(&run.stdout), std::fs::read_to_string("tests/programs/header_layout_parent.stdout").unwrap());
+}
+
+/// The executed ownership checks, their walk steps and the ownership bookkeeping of `ownership_labels.oof` built
+/// with `--ownership-repr=<repr>`, counted by the measurement hooks of the runtime (`OOFRT_OWNERSHIP_CHECK`,
+/// `_STEP`, `_UPDATE`) in a header that is force-included.
+fn ownership_counts(repr: &str) -> [u64; 3] {
+    let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-hooks");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let counts = out_dir.join("counts.h");
+    std::fs::write(
+        &counts,
+        "#include <stdio.h>\n\
+         __attribute__((weak)) unsigned long long oof_counts[3];\n\
+         __attribute__((weak, destructor)) void oof_counts_report(void) {\n\
+         static int done; if (!done) { done = 1; \
+         fprintf(stderr, \"counts %llu %llu %llu\\n\", oof_counts[0], oof_counts[1], oof_counts[2]); } }\n\
+         #define OOFRT_OWNERSHIP_CHECK() ((void)oof_counts[0]++)\n\
+         #define OOFRT_OWNERSHIP_STEP() ((void)oof_counts[1]++)\n\
+         #define OOFRT_OWNERSHIP_UPDATE() ((void)oof_counts[2]++)\n",
+    )
+    .unwrap();
+    let exe = out_dir.join(format!("ownership_labels_{repr}"));
+    let build = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .args(["build", "tests/programs/ownership_labels.oof", "-o"])
+        .arg(&exe)
+        .arg(format!("--ownership-repr={repr}"))
+        .env("OOFC_CFLAGS", format!("-include {}", counts.display()))
+        .output()
+        .expect("failed to run the compiler");
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new(&exe).output().expect("failed to run the program");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    let line = stderr.lines().find_map(|l| l.strip_prefix("counts ")).expect("the counts are printed");
+    let counts: Vec<u64> = line.split(' ').map(|n| n.parse().unwrap()).collect();
+    counts.try_into().expect("three counts")
+}
+
+/// The measurement hooks see every executed check, step and parent update; the descent executes the same checks
+/// as the parent walk and no parent update, the interleaved walk the same checks and parent updates.
+#[test]
+fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
+    let parent = ownership_counts("parent");
+    assert!(parent.iter().all(|n| *n > 0), "checks, steps and updates: {parent:?}");
+    let descent = ownership_counts("descent");
+    assert_eq!(descent[0], parent[0], "{descent:?}");
+    assert_eq!(descent[2], 0, "{descent:?}");
+    let interleaved = ownership_counts("interleaved");
+    assert_eq!(interleaved[0], parent[0], "{interleaved:?}");
+    assert_eq!(interleaved[2], parent[2], "{interleaved:?}");
+}
+
+/// The lowering of the ownership checks decides which bookkeeping the report lists: with the descent no ownership
+/// parent is maintained, so the report has the same checks and no `o` entry; the interleaved walk keeps the
+/// parents.
+#[test]
+fn the_descent_removes_the_ownership_bookkeeping_from_the_report() {
+    let report = |repr: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            .args(["check", "tests/programs/ownership_labels.oof", "--report=json"])
+            .arg(format!("--ownership-repr={repr}"))
+            .output()
+            .expect("failed to run the compiler");
+        assert!(out.status.success(), "{repr}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let count = |json: &str, prefix: &str| json.matches(&format!("\"id\": \"{prefix}")).count();
+    let (parent, descent) = (report("parent"), report("descent"));
+    assert!(count(&parent, "O") > 0 && count(&parent, "o") > 0, "{parent}");
+    assert_eq!(count(&descent, "O"), count(&parent, "O"));
+    assert_eq!(count(&descent, "o"), 0, "{descent}");
+    assert_eq!(report("interleaved"), parent);
 }

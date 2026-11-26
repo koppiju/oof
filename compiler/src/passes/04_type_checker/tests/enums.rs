@@ -3,8 +3,8 @@
 
 use super::*;
 
-const SHAPE: &str = "copy enum Shape { Circle(f64), Rect(f64 w, f64 h), Empty }\n";
-const ITEM: &str = "@affine struct Res(i32 id)\n@affine enum Item { Single(Res), Boxed(*Res), Nothing }\n";
+const SHAPE: &str = "copy enum Shape(Circle(f64), Rect(f64 w, f64 h), Empty)\n";
+const ITEM: &str = "@affine struct Res(i32 id)\n@affine enum Item(Single(Res), Boxed(*Res), Nothing)\n";
 
 /// Whether the enum named `name` is a copy type.
 fn enum_is_copy(t: &Typed, name: &str) -> bool {
@@ -15,37 +15,37 @@ fn enum_is_copy(t: &Typed, name: &str) -> bool {
 #[test]
 fn c_like_enums() {
     let t = ok(
-        "copy enum Color { Red, Green, Blue }\ncopy enum Http { Ok = 200, NotFound = 404 }\ncopy enum Neg { A = -1, B }\nu8 main() {\n c := Color::Green\n u8 n = c as u8\n b := c == Color::Red\n u16 s = Http::NotFound as u16\n 0\n}\n",
+        "copy enum Color(Red, Green, Blue)\ncopy enum Http(Ok = 200, NotFound = 404)\ncopy enum Neg(A = -1, B)\nu8 main() {\n c := Color::Green\n u8 n = c as u8\n b := c == Color::Red\n u16 s = Http::NotFound as u16\n 0\n}\n",
     );
     let reprs: Vec<String> = t.enums.values().map(|e| ty_name(&t, e.repr)).collect();
     assert!(
         reprs.contains(&"u8".to_string()) && reprs.contains(&"u16".to_string()) && reprs.contains(&"i8".to_string())
     );
-    err("copy enum Color { Red, Green }\nu8 main() { Color d = 2 as Color; 0 }", "no conversion from integers to enums");
-    err("copy enum E { A = 1, B = 1 }\nu8 main() { 0 }", "same discriminant");
-    err("copy enum Color { Red, Green }\nu8 main() { x := Color::Red < Color::Green; 0 }", "cannot be applied");
+    err("copy enum Color(Red, Green)\nu8 main() { Color d = 2 as Color; 0 }", "no conversion from integers to enums");
+    err("copy enum E(A = 1, B = 1)\nu8 main() { 0 }", "same discriminant");
+    err("copy enum Color(Red, Green)\nu8 main() { x := Color::Red < Color::Green; 0 }", "cannot be applied");
     // a C-like enum without `copy` is a move type and may have a destructor
-    ok("@affine enum E { A, B }\nimpl E { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
-    ok("enum E { A, B }\nu8 main() { E::drop(E::A); 0 }");
-    err("copy enum E { A, B }\nimpl E { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }", "cannot have a destructor");
+    ok("@affine enum E(A, B)\nimpl E { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
+    ok("enum E(A, B)\nu8 main() { E::drop(E::A); 0 }");
+    err("copy enum E(A, B)\nimpl E { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }", "cannot have a destructor");
 }
 
 #[test]
 fn sum_type_declarations() {
-    let t = ok(&format!("{SHAPE}{ITEM}@affine enum List {{ Cons(u32, ?*List), Nil }}\nu8 main() {{ 0 }}"));
+    let t = ok(&format!("{SHAPE}{ITEM}@affine enum List(Cons(u32, ?*List), Nil)\nu8 main() {{ 0 }}"));
     let rect = t.enums.values().flat_map(|e| &e.variants).find(|v| v.name == "Rect").expect("Rect");
     assert_eq!(rect.field_names, ["w", "h"]);
     assert!(enum_is_copy(&t, "Circle"), "all payloads are copy types");
     assert!(!enum_is_copy(&t, "Single") && !enum_is_copy(&t, "Cons"), "payloads of move types");
-    let t = ok("@affine enum Log { Line(i32) }\nimpl Log { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
+    let t = ok("@affine enum Log(Line(i32))\nimpl Log { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
     assert!(!enum_is_copy(&t, "Line"), "an enum with a destructor is a move type");
 
-    err("copy enum E { A(i32), B = 2 }\nu8 main() { 0 }", "discriminants are only allowed on C-like enums");
-    err("copy enum E { A(pub i32 x) }\nu8 main() { 0 }", "cannot be `pub`");
-    err("copy enum E { A(i32 x, i32 x) }\nu8 main() { 0 }", "duplicate field name `x`");
-    err("copy enum E { A(u0) }\nu8 main() { 0 }", "a payload cannot have type `u0`");
-    err("copy enum Bad { A(Bad), B }\nu8 main() { 0 }", "`Bad` contains itself");
-    err("copy struct S(E e)\ncopy enum E { A(S), B }\nu8 main() { 0 }", "contains itself");
+    err("copy enum E(A(i32), B = 2)\nu8 main() { 0 }", "discriminants are only allowed on C-like enums");
+    err("copy enum E(A(pub i32 x))\nu8 main() { 0 }", "cannot be `pub`");
+    err("copy enum E(A(i32 x, i32 x))\nu8 main() { 0 }", "duplicate field name `x`");
+    err("copy enum E(A(u0))\nu8 main() { 0 }", "a payload cannot have type `u0`");
+    err("copy enum Bad(A(Bad), B)\nu8 main() { 0 }", "`Bad` contains itself");
+    err("copy struct S(E e)\ncopy enum E(A(S), B)\nu8 main() { 0 }", "contains itself");
     err(&format!("{SHAPE}copy struct C(Item i)\n{ITEM}u8 main() {{ 0 }}"), "is not a copy type");
 }
 
@@ -78,17 +78,17 @@ fn variant_patterns_bind_payloads() {
     ));
     assert_eq!(local_ty(&t, "w"), "f64");
     assert_eq!(local_ty(&t, "b"), "*struct");
-    // through a link (D12): owners are bound as links, copies are copied, other move types cannot be bound
+    // through a link (D12): owners are bound as links, copies are copied, other move types are bound in place (D121)
     let t = ok(&format!(
         "{ITEM}u8 main() {{\n it := Item::Boxed(new Res(1))\n &Item r = &it\n match *r {{ Item::Boxed(b) => {{}}, _ => {{}} }}\n 0\n}}"
     ));
     assert_eq!(local_ty(&t, "b"), "&struct");
     let bodies = t.bodies.values().flat_map(|b| &b.pats);
-    assert!(bodies.into_iter().any(|p| matches!(p.kind, PatKind::Binding { mode: BindingMode::Link { mutable: false }, .. })));
-    err(
-        &format!("{ITEM}i32 f(&Item r) {{ match *r {{ Item::Single(x) => 1, _ => 0 }} }}\nu8 main() {{ 0 }}"),
-        "cannot bind a value of the move type `Res` through a link",
-    );
+    let link = BindingMode::Link { mutable: false, in_place: false };
+    assert!(bodies.into_iter().any(|p| matches!(p.kind, PatKind::Binding { mode, .. } if mode == link)));
+    let t = ok(&format!("{ITEM}i32 f(&Item r) {{ match *r {{ Item::Single(x) => x.id, _ => 0 }} }}\nu8 main() {{ 0 }}"));
+    let in_place = BindingMode::Link { mutable: false, in_place: true };
+    assert!(t.bodies.values().flat_map(|b| &b.pats).any(|p| matches!(p.kind, PatKind::Binding { mode, .. } if mode == in_place)));
 }
 
 #[test]
@@ -97,8 +97,54 @@ fn variant_pattern_errors() {
     err(&f("Shape::Rect(w) => 1, _ => 0"), "has 2 payload fields, but the pattern has 1 sub-pattern");
     err(&f("Shape::Circle => 1, _ => 0"), "the variant `Shape::Circle` has a payload");
     err(&f("Shape::Empty() => 1, _ => 0"), "the variant `Shape::Empty` has no payload");
-    err(&format!("copy enum O {{ A(i32) }}\n{}", f("O::A(x) => 1, _ => 0")), "expected `Shape`, found a variant of `O`");
+    err(&format!("copy enum O(A(i32))\n{}", f("O::A(x) => 1, _ => 0")), "expected `Shape`, found a variant of `O`");
     err(&f("Shape::Circle(true) => 1, _ => 0"), "mismatched types");
+}
+
+/// D116: a bare name that is a variant of the scrutinee's enum matches that variant.
+#[test]
+fn bare_variant_names_in_patterns_match_the_variants() {
+    let opt = "copy enum Opt[T](Some(T x), None)\nenum Other(None, Some(u32))\n";
+    let f = |param: &str, arms: &str| format!("{opt}u32 f({param} o) {{ match o {{ {arms} }} }}\nu8 main() {{ 0 }}");
+    let t = ok(&f("Opt[u32]", "Some(a) => a, None => 0"));
+    assert!(t.bodies.values().any(|b| b.pats.iter().any(|p| matches!(p.kind, PatKind::Const(_)))), "`None` matches");
+    assert!(!t.bodies.values().any(|b| b.locals.iter().any(|l| l.name == "None")), "`None` binds nothing");
+    // exhaustive without a catch-all, and through a link
+    ok(&f("&Opt[u32]", "Some(a) => a, None => 0"));
+    // the qualified form keeps working; other names stay bindings
+    ok(&f("Opt[u32]", "Opt::Some(a) => a, other => 0"));
+    err(&f("Opt[u32]", "Some => 1, None => 0"), "the variant `Some` has a payload");
+    err(&f("Opt[u32]", "Some(a) => a, mut None => 0"), "`mut` cannot be applied to the variant `None`");
+    // a bare name of a variant of another enum is not looked up
+    err(&f("Opt[u32]", "Some(a) => a, Gone(x) => 0"), "cannot find enum variant `Gone`");
+}
+
+/// D120: where a value of an enum is expected, its variants are named without the enum; the type arguments come from
+/// the expected type.
+#[test]
+fn bare_variant_names_in_expressions() {
+    let res = "copy enum Res[T, E](OK(T v), ERR(E e))\ncopy struct H(Res[u32, u8] r)\nu0 take(Res[u32, u8] r) {}\n";
+    let main = |body: &str| format!("{res}Res[u32, u8] foo(u32 x) {{ if x > 10 {{ OK(x) }} else {{ ERR(0) }} }}\nu8 main() {{\n{body}\n0\n}}\n");
+    ok(&main(
+        "Res[u32, u8] a = OK(5)\nmut b := foo(1)\nb = ERR(3)\nh := H(OK(7))\ntake(ERR(1))\n\
+         [Res[u32, u8]; 2] rs = [OK(1), ERR(2)]\n?Res[u32, u8] o = OK(9)",
+    ));
+    // patterns in conditions
+    ok(&main("if OK(v) = foo(56) { take(OK(v)) }\nmut r := foo(1)\nwhile ERR(_) = r { r = OK(1) }"));
+    // no expected enum
+    let src = main("x := OK(5)");
+    err_labeled(&src, "cannot tell which enum `OK` belongs to", &["`Res::OK` is declared here"]);
+    assert_eq!(fixed(&src, "cannot tell which enum"), src.replace("x := OK(5)", "x := Res::OK(5)"));
+    let (_, diags) = check(&src);
+    assert_eq!(diags.errors().count(), 1, "no follow-up errors: {:#?}", diags.list);
+    // a name that is also an item in scope
+    let src = format!("{res}copy enum Other(OK, NO)\nu8 main() {{\nRes[u32, u8] a = OK(5)\n0\n}}\n");
+    let msg = "`OK` is ambiguous: it names an item in scope and the variant `Res::OK`";
+    let src2 = format!("{res}u32 OK(u32 x) {{ x }}\nu8 main() {{\nRes[u32, u8] a = OK(5)\n0\n}}\n");
+    err_labeled(&src2, msg, &["the variant `Res::OK` is declared here", "`OK` is also declared here"]);
+    assert_eq!(fixed(&src2, "is ambiguous"), src2.replace("a = OK(5)", "a = Res::OK(5)"));
+    // a variant of another enum is not in scope by its bare name: only the expected enum counts
+    ok(&src);
 }
 
 #[test]
@@ -106,7 +152,7 @@ fn exhaustiveness_of_variant_patterns() {
     let f = |arms: &str| format!("{SHAPE}u8 f(Shape s) {{ match s {{ {arms} }} }}\nu8 main() {{ 0 }}");
     ok(&f("Shape::Circle(_) => 1, Shape::Rect(_, _) => 2, Shape::Empty => 3"));
     err(&f("Shape::Circle(_) => 1, Shape::Empty => 3"), "`Shape::Rect(_, _)` not covered");
-    let o = "copy enum O { A(bool, ?u8), B }\n";
+    let o = "copy enum O(A(u1, ?u8), B)\n";
     let g = |arms: &str| format!("{o}u8 f(O o) {{ match o {{ {arms} }} }}\nu8 main() {{ 0 }}");
     ok(&g("O::A(true, _) => 1, O::A(false, none) => 2, O::A(false, some(_)) => 3, O::B => 4"));
     err(&g("O::A(true, _) => 1, O::A(false, none) => 2, O::B => 4"), "`O::A(false, some(_))` not covered");

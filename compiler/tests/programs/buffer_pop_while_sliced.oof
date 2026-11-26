@@ -11,6 +11,6 @@ u8 main() {
     b.push(new Node(2))
     []*Node s = b[..]
     discard b.pop()
-    io::println("%", s[1].v)
+    io::println(f"{s[1].v}")
     0
 }

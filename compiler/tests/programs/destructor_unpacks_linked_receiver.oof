@@ -1,0 +1,26 @@
+//@ compile-fail: the destructor of `Holder` cannot unpack `self`: values of `Holder` may be linked
+// A child links back to its heap parent; the destructor of the parent would take the parent apart while the
+// child's destructor, which runs in the same destruction, still follows the link (review finding: NULL dereference).
+use std.io
+@affine struct Leaf(i32 id)
+@affine struct Node(i32 id, ?&Holder back)
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        match self.back {
+            some(h) => io::println(f"node sees holder k={h.k} leaf={h.leaf.id}"),
+            none => io::println("node: no back link"),
+        }
+    }
+}
+@affine struct Holder(*mut Node l, *Leaf leaf, i32 k)
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        l, leaf, k := self
+        io::println(f"unpacked holder {k}")
+    }
+}
+u8 main() {
+    mut h := new Holder(new Node(1, none), new Leaf(5), 7)
+    h.l.back = some(&*h)
+    0
+}

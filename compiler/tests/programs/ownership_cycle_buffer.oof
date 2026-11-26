@@ -1,10 +1,10 @@
 //@ panic: runtime check O
 // An object is pushed into a growable array owned by its own element: an ownership cycle through the array.
-@affine struct Bag(i32 v, [*Bag] kids)
+@affine struct Bag(i32 v, [*mut Bag] kids)
 
 u8 main() {
-    mut a := new Bag(1, new [*Bag])
-    a.kids.push(new Bag(2, new [*Bag]))
+    mut a := new Bag(1, new [*mut Bag])
+    a.kids.push(new Bag(2, new [*mut Bag]))
     &mut Bag inner = &mut *a.kids[0]
     inner.kids.push(a)                  // `a` would own itself through its element
     0

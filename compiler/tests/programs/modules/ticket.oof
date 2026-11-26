@@ -5,12 +5,12 @@ use std.io
 pub struct Ticket(i32 id)
 
 impl Ticket {
-    @implicit u0 drop(Self self) { io::println("ticket % destroyed", self.id) }
+    @implicit u0 drop(Self self) { io::println(f"ticket {self.id} destroyed") }
 
     pub Ticket issue(i32 id) { Ticket(id) }
 
     // destroying a ticket implicitly is allowed in this module
-    pub u0 redeem(Ticket t) { io::println("redeemed %", t.id) }
+    pub u0 redeem(Ticket t) { io::println(f"redeemed {t.id}") }
 
     pub i32 refund(Ticket t) { t.id }
 }

@@ -1,0 +1,15 @@
+//@ panic: the assumed condition `unlinked(n)` does not hold
+// The overwrite of `n` would destroy what `l` links into; the assumption before it fails at run time (and the
+// lifetime check it proves is not reported as failing always).
+use std.io
+
+@affine struct Node(i32 v)
+
+u8 main() {
+    mut n := new Node(1)
+    l := &n.v
+    assume unlinked(n)
+    n = new Node(2)
+    io::println(f"{*l}")
+    0
+}

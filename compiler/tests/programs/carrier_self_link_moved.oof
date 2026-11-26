@@ -1,0 +1,13 @@
+//@ hbc: full
+//@ panic: runtime check L0002 in main failed
+// A struct local that stores a link to itself is moved: the moved value would keep a link into the storage it left.
+// The check before the move inspects the frame storage of `a` only — nothing is destroyed, so the links in `a`
+// still exist when it runs. (Fuzzer finding: the analysis dropped the links of `a` as if the check destroyed it.)
+@affine struct Inner(i32 v, ?&Outer back)
+@affine struct Outer(i32 v, Inner inner)
+u8 main() {
+    mut Outer a = Outer(0, Inner(1, none))
+    a.inner.back = some(&a)
+    Outer b = a
+    0
+}

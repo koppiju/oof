@@ -73,13 +73,15 @@ impl<'p> Checker<'p> {
         }
         let fn_ty = self.types.intern(TyKind::Fn(f.clone()));
         let expected = self.ty_str(fn_ty);
-        self.error(
+        self.error_hint(
             span,
             format!(
                 "this lambda takes {}, but the expected function type `{}` takes {}",
                 plural(n, "parameter"),
                 expected,
                 plural(f.params.len(), "parameter")
+            ),
+            format!("declare {} in the lambda", plural(f.params.len(), "parameter")
             ),
         );
         vec![self.common.error; n]
@@ -91,12 +93,14 @@ impl<'p> Checker<'p> {
             (Some(t), _) => self.lower_ty(t),
             (None, Some(t)) => t,
             (None, None) => {
-                self.error(
+                self.error_hint(
                     p.name.span,
                     format!(
                         "cannot infer the type of lambda parameter `{}`; add a type or use the lambda where a \
                          function type is expected",
                         p.name.name
+                    ),
+                    format!("write the type before the name: `(T {}) => ..`", p.name.name
                     ),
                 );
                 self.common.error
@@ -163,11 +167,10 @@ impl<'p> Checker<'p> {
 
     /// Reports the use of `name`, a local of the code around a lambda, inside the lambda.
     pub(super) fn capture_error(&mut self, name: &str, span: Span, origin: ast::NodeId) -> ExprId {
-        self.invalid_expr_note(
-            span,
-            origin,
-            format!("a lambda cannot capture `{}` from the enclosing code", name),
-            "lambdas capture nothing: pass the value as a parameter",
-        )
+        let d = self
+            .err(span, format!("a lambda cannot capture `{}` from the enclosing code", name))
+            .note("lambdas capture nothing: they are plain functions without an environment")
+            .hint("pass the value as a parameter of the lambda");
+        self.reject(d, origin)
     }
 }

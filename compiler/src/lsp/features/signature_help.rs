@@ -1,0 +1,197 @@
+//! Signature help: the declaration of the function, method, constructor or variant called at the position, with the
+//! parameter that the argument at the position is passed to (counted by the commas before it; the receiver of a
+//! move call `x->f(..)` is the first argument).
+//!
+//! The callee is the name before the `(` of the innermost call that is open at the position: the symbol the name
+//! refers to if the call was checked, otherwise what the name resolves to like completion resolves it (a method of
+//! the receiver, an item of a path, a name in scope).
+
+use lsp_types::{ParameterInformation, ParameterLabel, Position, SignatureHelp, SignatureInformation};
+
+use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
+use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
+use crate::datastructures::types::def::DefId;
+use crate::passes::resolver::Binding;
+
+use super::FileView;
+use super::context::{Trigger, is_name_char, name_start, trigger};
+
+impl FileView<'_> {
+    /// The signatures of the call open at `position`, with the active parameter.
+    pub fn signature_help(&self, position: Position) -> Option<SignatureHelp> {
+        let offset = self.offset(position)?;
+        let source = &self.analysis.program.module(self.module).source;
+        let (open, active) = open_call(source, offset)?;
+        let name_end = source[..open].trim_end().len();
+        let start = name_start(source, name_end);
+        if start == name_end {
+            return None;
+        }
+        // `x->f(..)` passes `x` as the first parameter (D101)
+        let moves = matches!(trigger(source, start), Some((_, Trigger::Move { .. })));
+        let active = active + u32::from(moves);
+        let symbols = self.callees(start, name_end).into_iter().map(|id| self.table().symbol(id));
+        let signatures: Vec<_> = symbols.filter_map(|s| signature(&s.signature, &s.name)).collect();
+        if signatures.is_empty() {
+            return None;
+        }
+        // the first overload that takes the argument at the position
+        let fits = signatures.iter().position(|s| s.parameters.as_ref().is_some_and(|p| p.len() > active as usize));
+        Some(SignatureHelp {
+            signatures,
+            active_signature: Some(fits.unwrap_or(0) as u32),
+            active_parameter: Some(active),
+        })
+    }
+
+    /// The symbols that the callee name at `start..end` may denote (several overloads of a function).
+    fn callees(&self, start: usize, end: usize) -> Vec<SymbolId> {
+        let callable = |id: &SymbolId| is_callable(self.table().symbol(*id).kind);
+        if let Some((id, _)) = self.table().at(self.module, start).filter(|(id, _)| callable(id)) {
+            return vec![id];
+        }
+        let source = &self.analysis.program.module(self.module).source;
+        let name = &source[start..end];
+        let defs: Vec<DefId> = match trigger(source, start).map(|(_, t)| t) {
+            Some(Trigger::Member { dot }) => self.methods_named(dot, name),
+            Some(Trigger::Move { arrow }) => self.consuming_fns_named(arrow, name),
+            Some(Trigger::Path(segments)) => {
+                let mut segments = segments;
+                segments.push(name);
+                self.resolve(&segments).map(binding_defs).unwrap_or_default()
+            }
+            Some(Trigger::Name { .. }) => self.resolve(&[name]).map(binding_defs).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        defs.into_iter().filter_map(|d| self.table().of(Entity::Def(d))).filter(callable).collect()
+    }
+
+    /// The methods named `name` of the receiver that ends at `dot`.
+    fn methods_named(&self, dot: usize, name: &str) -> Vec<DefId> {
+        let Some(body) = self.body_at(dot) else { return Vec::new() };
+        let Some(ty) = self.receiver_type(&body, dot) else { return Vec::new() };
+        self.members_of(ty).into_iter().filter(|d| self.analysis.program.def(*d).name == name).collect()
+    }
+
+    /// The functions named `name` that `->` may call with the receiver that ends at `arrow`.
+    fn consuming_fns_named(&self, arrow: usize, name: &str) -> Vec<DefId> {
+        let Some(body) = self.body_at(arrow) else { return Vec::new() };
+        let Some(ty) = self.receiver_type(&body, arrow) else { return Vec::new() };
+        self.consuming_fns(ty).into_iter().filter(|d| self.analysis.program.def(*d).name == name).collect()
+    }
+
+    /// What the path `segments` resolves to in this file.
+    fn resolve(&self, segments: &[&str]) -> Option<Binding> {
+        let idents = segments.iter().map(|s| ast::Ident { name: s.to_string(), span: Span::new(0, 0) }).collect();
+        self.analysis.program.resolve_path(self.module, &ast::Path { segments: idents, span: Span::new(0, 0) })
+    }
+}
+
+/// The definitions a binding denotes.
+fn binding_defs(binding: Binding) -> Vec<DefId> {
+    match binding {
+        Binding::Def(d) => vec![d],
+        Binding::Fns(fs) => fs,
+        Binding::Module(_) => Vec::new(),
+    }
+}
+
+/// Whether a symbol of `kind` is called with an argument list.
+fn is_callable(kind: SymbolKind) -> bool {
+    use SymbolKind::*;
+    matches!(kind, Function | Method | AssocFn | Struct | Variant)
+}
+
+/// The `(` of the innermost call open at `offset` and the number of commas between it and `offset` (the index of
+/// the argument at `offset`). `None` if no call is open in the statement at `offset`.
+fn open_call(source: &str, offset: usize) -> Option<(usize, u32)> {
+    let mut depth = 0usize;
+    let mut commas = 0;
+    for (i, c) in source[..offset].char_indices().rev() {
+        match c {
+            ')' | ']' => depth += 1,
+            '(' | '[' if depth > 0 => depth -= 1,
+            '(' => return Some((i, commas)),
+            '[' => commas = 0,
+            ',' if depth == 0 => commas += 1,
+            '{' | '}' | ';' if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The signature of the declaration `declaration` (as the symbol table spells it) of `name`, with the parameters
+/// in its first parenthesized list after the name. `None` if it has no parameter list.
+fn signature(declaration: &str, name: &str) -> Option<SignatureInformation> {
+    let after_name = word(declaration, name).map_or(0, |i| i + name.len());
+    let open = after_name + declaration[after_name..].find('(')?;
+    let mut parameters = Vec::new();
+    let (mut depth, mut start) = (0usize, open + 1);
+    for (i, c) in declaration[open + 1..].char_indices().map(|(i, c)| (open + 1 + i, c)) {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' if depth > 0 => depth -= 1,
+            ',' | ')' if depth == 0 => {
+                if !declaration[start..i].trim().is_empty() {
+                    parameters.push(parameter(declaration, start, i));
+                }
+                if c == ')' {
+                    break;
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    Some(SignatureInformation {
+        label: declaration.to_string(),
+        documentation: None,
+        parameters: Some(parameters),
+        active_parameter: None,
+    })
+}
+
+/// The offset of the first occurrence of `name` in `text` as a whole word.
+fn word(text: &str, name: &str) -> Option<usize> {
+    let is_name_char = |c: Option<char>| c.is_some_and(is_name_char);
+    let whole = |i: &usize| {
+        !is_name_char(text[..*i].chars().next_back()) && !is_name_char(text[i + name.len()..].chars().next())
+    };
+    text.match_indices(name).map(|(i, _)| i).find(whole)
+}
+
+/// The parameter at `start..end` of `declaration` (blanks excluded), with its offsets in UTF-16 code units.
+fn parameter(declaration: &str, start: usize, end: usize) -> ParameterInformation {
+    let text = &declaration[start..end];
+    let lo = start + (text.len() - text.trim_start().len());
+    let hi = start + text.trim_end().len();
+    let units = |i: usize| declaration[..i].encode_utf16().count() as u32;
+    ParameterInformation { label: ParameterLabel::LabelOffsets([units(lo), units(hi)]), documentation: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_calls_are_found_by_their_parentheses() {
+        assert_eq!(open_call("f(a, g(b, c), ", 14), Some((1, 2)));
+        assert_eq!(open_call("f(a, g(b, ", 10), Some((6, 1)));
+        assert_eq!(open_call("x := f(a[1, 2], ", 16), Some((6, 1)));
+        assert_eq!(open_call("f(a) + 1", 8), None);
+        assert_eq!(open_call("f(a) {\n    b", 12), None);
+    }
+
+    #[test]
+    fn parameters_are_located_in_the_declaration() {
+        let s = signature("T first[T](T a, fn u0 (T, T) f)", "first").unwrap();
+        let labels: Vec<_> = s.parameters.unwrap().into_iter().map(|p| p.label).collect();
+        assert_eq!(labels, vec![ParameterLabel::LabelOffsets([11, 14]), ParameterLabel::LabelOffsets([16, 30])]);
+        assert_eq!(signature("u8 main()", "main").unwrap().parameters, Some(vec![]));
+        assert!(signature("copy enum Color(Red)", "Red").is_none());
+        // the name as a whole word: not the `o` of `copy`
+        assert_eq!(signature("copy struct o(i32 v)", "o").unwrap().parameters.unwrap().len(), 1);
+    }
+}

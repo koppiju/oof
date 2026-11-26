@@ -57,34 +57,10 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::utils::union_find::UnionFind;
 
 /// A holder of some function.
 type Holder = (DefId, Local);
-
-/// Union-find over holders.
-#[derive(Default)]
-struct Classes {
-    parent: HashMap<Holder, Holder>,
-}
-
-impl Classes {
-    fn find(&mut self, h: Holder) -> Holder {
-        let p = *self.parent.entry(h).or_insert(h);
-        if p == h {
-            return h;
-        }
-        let r = self.find(p);
-        self.parent.insert(h, r);
-        r
-    }
-
-    fn union(&mut self, a: Holder, b: Holder) {
-        let (ra, rb) = (self.find(a), self.find(b));
-        if ra != rb {
-            self.parent.insert(ra, rb);
-        }
-    }
-}
 
 /// The uncounted holders of every function.
 pub(crate) fn compute(
@@ -95,19 +71,19 @@ pub(crate) fn compute(
 ) -> HashMap<DefId, BTreeSet<Local>> {
     let defs = sorted_defs(bodies);
     let address_taken = address_taken(bodies);
-    let mut classes = Classes::default();
+    let mut classes: UnionFind<Holder> = UnionFind::default();
     let mut candidates: HashSet<Holder> = HashSet::new();
     let mut counted: HashSet<Holder> = HashSet::new();
     for d in &defs {
         let body = &bodies[d];
-        let flow = LinkFlow { rel, body, summaries };
+        let flow = LinkFlow { rel, body, summaries, pin_in_place: false };
         let exposed = exposure(rel, &flow, summaries, &links[d]);
         let targets = flow.all_targets();
         for h in (0..body.locals.len() as u32).map(Local).filter(|h| flow.holder(*h)) {
             let destroyed = exposed.get(&h).cloned().unwrap_or_default();
             let ok = targets.get(&h).into_iter().flatten().all(|t| match t {
                 Tgt::Local(x) => links[d].header_free.contains(x),
-                Tgt::Param(_) | Tgt::Other => !link_target_roots(rel, Some(body.local(h).ty)).intersects(&destroyed),
+                _ => !link_target_roots(rel, Some(body.local(h).ty)).intersects(&destroyed),
             });
             let param = body.args().any(|a| a == h);
             if ok && !(param && address_taken.contains(d)) {
@@ -118,7 +94,7 @@ pub(crate) fn compute(
     }
     // a class is uncounted iff all members are candidates and none must be counted
     let mut bad: HashSet<Holder> = HashSet::new();
-    let members: Vec<Holder> = classes.parent.keys().copied().chain(candidates.iter().copied()).collect();
+    let members: Vec<Holder> = classes.keys().chain(candidates.iter().copied()).collect();
     for h in &members {
         if !candidates.contains(h) || counted.contains(h) {
             let r = classes.find(*h);
@@ -139,7 +115,8 @@ type Holding = BTreeSet<Local>;
 
 /// For every holder, the root types that may be destroyed or relocated while it holds a value (its *live range*):
 /// destruction groups and drops (the roots their checks inspect, [`destruction_roots`], including the counted
-/// locals of this body, and the destructors they run), calls (by the callee's `destroys` summary) and `push`
+/// locals of this body, and the destructors they run), the tests of `unlinked` (which inspect the same roots as a
+/// checked destruction of their place), calls (by the callee's `destroys` summary) and `push`
 /// (relocation of the buffer). A holder stops holding a value when it is moved out (in particular into a call
 /// argument: during the call, the value lives in the callee's parameter, which the callee accounts for), destroyed
 /// or dead.
@@ -194,6 +171,10 @@ fn exposure(rel: &TypeRel, flow: &LinkFlow, summaries: &Summaries, links: &Local
                 // while the thread holds no lock, other threads may change shared-mutable storage: links held across
                 // acquiring or releasing a lock must stay counted
                 StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => event(s, TySet::all()),
+                // the test of `unlinked` inspects the roots a destruction of the place would check
+                StatementKind::Rt(op) if let RtOpKind::CheckUnlinked { place } = &op.kind => {
+                    event(s, destruction_roots(rel, body, std::slice::from_ref(place), true, &counted_local))
+                }
                 StatementKind::ReleaseLocks { .. } => event(s, TySet::all()),
                 _ => {}
             }
@@ -275,7 +256,7 @@ fn constraints(
     d: DefId,
     bodies: &HashMap<DefId, Body>,
     address_taken: &HashSet<DefId>,
-    classes: &mut Classes,
+    classes: &mut UnionFind<Holder>,
     counted: &mut HashSet<Holder>,
 ) {
     let body = flow.body;

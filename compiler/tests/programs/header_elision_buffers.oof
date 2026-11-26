@@ -18,14 +18,14 @@ u0 fill(&mut [i64] b, i64 n) {
 u8 main() {
     mut b := new [i64]
     fill(&mut b, 1000)
-    io::println("len % total %", b.len, total(b[..]))
-    io::println("part %", total(b[10..20]))
+    io::println(f"len {b.len} total {total(b[..])}")
+    io::println(f"part {total(b[10..20])}")
     mut i64 popped = 0
     while some(x) = b.pop() {
         popped += x
         if b.len == 500 { break }
     }
-    io::println("popped % left %", popped, b.len)
+    io::println(f"popped {popped} left {b.len}")
 
     mut rows := new [[i64]]
     for r in 0..5 {
@@ -35,7 +35,7 @@ u8 main() {
     }
     mut i64 cells = 0
     for r in 0..rows.len { cells += total(rows[r][..]) }
-    io::println("rows % cells %", rows.len, cells)
+    io::println(f"rows {rows.len} cells {cells}")
 
     mut items := new [*Item]
     for i in 0..4 {
@@ -44,7 +44,7 @@ u8 main() {
         items.push(it)
     }
     first := &*items[0]
-    io::println("items % first % %", items.len, first.id, total(first.values[..]))
-    if some(last) = items.pop() { io::println("last %", last.id) }
+    io::println(f"items {items.len} first {first.id} {total(first.values[..])}")
+    if some(last) = items.pop() { io::println(f"last {last.id}") }
     0
 }

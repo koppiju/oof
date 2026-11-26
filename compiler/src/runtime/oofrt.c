@@ -24,7 +24,11 @@ _Noreturn void oofrt_panic_error(const char *error, const char *callee, const ch
     oofrt_panic(msg, file, line, column);
 }
 
-_Noreturn void oofrt_fail(const oofrt_site *site, const char *msg) {
+void oofrt_fail(const oofrt_site *site, const char *msg) {
+    if (site->result) {
+        *site->result = false;
+        return;
+    }
     fflush(stdout);
     fprintf(stderr, "panic: runtime check %s in %s failed: %s\n  at %s:%u:%u\n", site->id, site->item, msg,
             site->file, site->line, site->column);
@@ -339,11 +343,26 @@ void oofrt_task_view(oofrt_task *task, oofrt_header *root, bool exclusive, const
     task->views[task->nviews++] = v;
 }
 
+/* set once by `main` before any context starts (thread creation orders the write before the reads) */
+static void (*oofrt_thread_start)(void);
+static void (*oofrt_thread_end)(void);
+
+void oofrt_thread_hooks(void (*start)(void), void (*end)(void)) {
+    oofrt_thread_start = start;
+    oofrt_thread_end = end;
+}
+
 static void *oofrt_task_main(void *arg) {
     oofrt_task *t = arg;
     oofrt_tid = t->id;
     oofrt_current_task = t;
+    if (oofrt_thread_start) {
+        oofrt_thread_start();
+    }
     t->run(t->env);
+    if (oofrt_thread_end) {
+        oofrt_thread_end();
+    }
     return NULL;
 }
 
@@ -415,7 +434,9 @@ static bool oofrt_is_smu_root(oofrt_header *h) {
 
 void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
     const char *why = NULL;
-    qsort(iso->roots, iso->nroots, sizeof *iso->roots, oofrt_cmp_headers);
+    if (iso->nroots) { /* no root: `roots` is NULL, which qsort must not be given */
+        qsort(iso->roots, iso->nroots, sizeof *iso->roots, oofrt_cmp_headers);
+    }
     uint64_t *internal = oofrt_xrealloc(NULL, iso->nroots * sizeof *internal);
     memset(internal, 0, iso->nroots * sizeof *internal);
     for (size_t i = 0; i < iso->nlinks && !why; i++) {
@@ -441,14 +462,50 @@ void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
     }
 }
 
+/* the next root on the way up the ownership parents: element storage continues at the holder of the array's handle */
+static oofrt_header *oofrt_parent_step(oofrt_header *h) {
+    return oofrt_is_storage(h) ? oofrt_untag_storage(oofrt_owner_of(h)) : oofrt_owner_of(h);
+}
+
+/* whether the walk up the ownership parents has passed the last root (a frame, a global or a root without parent) */
+static bool oofrt_above_roots(const oofrt_header *h) {
+    return !h || h == OOFRT_FRAME_ROOT;
+}
+
+/* fails the ownership check at `site` (returns only for the test of a predicate) */
+static void oofrt_fail_cycle(const oofrt_site *site) {
+    oofrt_fail(site, "moving the owner here would make the object own itself");
+}
+
 void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, const oofrt_site *site) {
-    for (oofrt_header *h = destination; h && h != OOFRT_FRAME_ROOT;) {
+    for (oofrt_header *h = destination; !oofrt_above_roots(h); h = oofrt_parent_step(h)) {
         OOFRT_OWNERSHIP_STEP();
         if (h == owned) {
-            oofrt_fail(site, "moving the owner here would make the object own itself");
+            oofrt_fail_cycle(site);
+            return;
         }
-        /* element storage continues at the holder of the array's handle */
-        h = oofrt_is_storage(h) ? oofrt_untag_storage(oofrt_owner_of(h)) : oofrt_owner_of(h);
+    }
+}
+
+void oofrt_check_interleaved(oofrt_header *owned, void *object, size_t size, oofrt_descend_fn below,
+                             oofrt_header *destination_root, uintptr_t destination, const oofrt_site *site) {
+    oofrt_check_outside(object, size, destination, site);
+    oofrt_header *up = destination_root;
+    for (uint64_t budget = OOFRT_INTERLEAVE_BUDGET;; budget *= 2) {
+        for (uint64_t i = 0; i < budget; i++, up = oofrt_parent_step(up)) {
+            if (oofrt_above_roots(up)) {
+                return; /* the object is no ancestor of the destination */
+            }
+            OOFRT_OWNERSHIP_STEP();
+            if (up == owned) {
+                oofrt_fail_cycle(site);
+                return;
+            }
+        }
+        oofrt_descent walk = {destination, budget, site};
+        if (!below || !below(object, &walk)) {
+            return; /* the descent has visited everything the object owns */
+        }
     }
 }
 
@@ -482,10 +539,123 @@ void oofrt_buffer_free(oofrt_buffer *buf, unsigned header_words) {
     *buf = (oofrt_buffer){0};
 }
 
-void oofrt_print_str(const char *bytes, size_t len) { fwrite(bytes, 1, len, stdout); }
-void oofrt_print_i64(int64_t v) { printf("%lld", (long long)v); }
-void oofrt_print_u64(uint64_t v) { printf("%llu", (unsigned long long)v); }
-void oofrt_print_f64(double v) { printf("%g", v); }
-void oofrt_print_bool(bool v) { fputs(v ? "true" : "false", stdout); }
-void oofrt_print_char(uint8_t c) { putchar(c); }
-void oofrt_print_newline(void) { putchar('\n'); }
+/* --------------------------------------------------------------------------------------------- */
+/* formatting                                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+
+typedef struct oofrt_text {
+    char *data;
+    size_t len;
+    size_t cap;
+} oofrt_text;
+
+void *oofrt_text_new(void) { return oofrt_check_oom(calloc(1, sizeof(oofrt_text))); }
+size_t oofrt_text_len(void *text) { return ((oofrt_text *)text)->len; }
+const char *oofrt_text_data(void *text) { return ((oofrt_text *)text)->data; }
+
+void oofrt_text_free(void *text) {
+    free(((oofrt_text *)text)->data);
+    free(text);
+}
+
+void oofrt_out(void *sink, const char *bytes, size_t len) {
+    if (!sink) {
+        fwrite(bytes, 1, len, stdout);
+        return;
+    }
+    oofrt_text *t = sink;
+    if (t->len + len > t->cap) {
+        t->cap = (t->len + len) * 2 + 16;
+        t->data = oofrt_check_oom(realloc(t->data, t->cap));
+    }
+    memcpy(t->data + t->len, bytes, len);
+    t->len += len;
+}
+
+static void oofrt_fill(void *sink, uint8_t fill, size_t n) {
+    char c = (char)fill;
+    for (size_t i = 0; i < n; i++) {
+        oofrt_out(sink, &c, 1);
+    }
+}
+
+/* `bytes` padded to the width of `spec`; numbers are aligned to the right by default and may be padded with zeros
+ * after their sign */
+static void oofrt_out_padded(void *sink, const char *bytes, size_t len, const oofrt_spec *spec, bool numeric) {
+    if (!spec || spec->width <= len) {
+        oofrt_out(sink, bytes, len);
+        return;
+    }
+    size_t pad = spec->width - len;
+    if (numeric && spec->zero && spec->align == OOFRT_ALIGN_AUTO) {
+        size_t sign = len > 0 && (bytes[0] == '-' || bytes[0] == '+');
+        oofrt_out(sink, bytes, sign);
+        oofrt_fill(sink, '0', pad);
+        oofrt_out(sink, bytes + sign, len - sign);
+        return;
+    }
+    uint8_t align = spec->align == OOFRT_ALIGN_AUTO ? (numeric ? OOFRT_ALIGN_RIGHT : OOFRT_ALIGN_LEFT) : spec->align;
+    size_t before = align == OOFRT_ALIGN_RIGHT ? pad : align == OOFRT_ALIGN_CENTER ? pad / 2 : 0;
+    oofrt_fill(sink, spec->fill, before);
+    oofrt_out(sink, bytes, len);
+    oofrt_fill(sink, spec->fill, pad - before);
+}
+
+/* the digits of `v` in the radix of `spec` at the end of `buf` (of 65 bytes); returns the first one */
+static char *oofrt_digits(uint64_t v, const oofrt_spec *spec, char *end) {
+    unsigned radix = 10;
+    const char *digits = "0123456789abcdef";
+    switch (spec ? spec->radix : OOFRT_RADIX_DECIMAL) {
+    case OOFRT_RADIX_HEX: radix = 16; break;
+    case OOFRT_RADIX_HEX_UPPER: radix = 16; digits = "0123456789ABCDEF"; break;
+    case OOFRT_RADIX_OCTAL: radix = 8; break;
+    case OOFRT_RADIX_BINARY: radix = 2; break;
+    default: break;
+    }
+    char *p = end;
+    do {
+        *--p = digits[v % radix];
+        v /= radix;
+    } while (v);
+    return p;
+}
+
+void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec) {
+    char buf[66];
+    char *p = oofrt_digits(v, spec, buf + sizeof buf);
+    oofrt_out_padded(sink, p, (size_t)(buf + sizeof buf - p), spec, true);
+}
+
+void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec) {
+    char buf[66];
+    uint64_t magnitude = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
+    char *p = oofrt_digits(magnitude, spec, buf + sizeof buf);
+    if (v < 0) {
+        *--p = '-';
+    }
+    oofrt_out_padded(sink, p, (size_t)(buf + sizeof buf - p), spec, true);
+}
+
+void oofrt_fmt_f64(void *sink, double v, const oofrt_spec *spec) {
+    char buf[512];
+    int n = spec && spec->precision >= 0 ? snprintf(buf, sizeof buf, "%.*f", (int)spec->precision, v)
+                                         : snprintf(buf, sizeof buf, "%g", v);
+    size_t len = n < 0 ? 0 : (size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1;
+    oofrt_out_padded(sink, buf, len, spec, true);
+}
+
+void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec) {
+    oofrt_out_padded(sink, v ? "true" : "false", v ? 4 : 5, spec, false);
+}
+
+void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec) {
+    char b = (char)c;
+    oofrt_out_padded(sink, &b, 1, spec, false);
+}
+
+void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec) {
+    if (spec && spec->precision >= 0 && (size_t)spec->precision < len) {
+        len = (size_t)spec->precision;
+    }
+    oofrt_out_padded(sink, (const char *)bytes, len, spec, false);
+}

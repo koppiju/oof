@@ -1,0 +1,82 @@
+//@ run
+// Tree surgery whose installs need no ownership check: the installed owner was taken from below the destination
+// (unlinking, rotation through a cursor link) or from beside it (moving a subtree to a sibling).
+use std.io
+
+@affine struct Node(i32 v, ?*mut Node next)
+@affine struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)
+
+u0 unlink_after(&mut Node p) {
+    mut ?*mut Node victim = p.next
+    if some(mut v) = victim {
+        p.next = v.next
+    }
+}
+
+u0 rotate_right(&mut ?*mut Tree slot) {
+    mut ?*mut Tree taken = *slot
+    if some(mut n) = taken {
+        mut ?*mut Tree lo = n.left
+        if some(mut l) = lo {
+            n.left = l.right
+            l.right = some(n)
+            *slot = some(l)
+        } else {
+            *slot = some(n)
+        }
+    }
+}
+
+u0 swing(&mut Tree t) {
+    mut ?*mut Tree l = t.left
+    if some(x) = l {
+        if some(r) = &mut t.right {
+            r.left = some(x)
+        }
+    }
+}
+
+i64 digits(&Node n) {
+    mut i64 h = 0
+    mut ?&Node cur = some(n)
+    while some(x) = cur {
+        h = h * 10 + x.v as i64
+        cur = x.next
+    }
+    h
+}
+
+u0 show(&?*mut Tree t) {
+    if some(n) = t {
+        io::print("(")
+        show(&n.left)
+        io::print(f"{n.v}")
+        show(&n.right)
+        io::print(")")
+    } else {
+        io::print(".")
+    }
+}
+
+u8 main() {
+    mut list := new Node(1, some(new Node(2, some(new Node(3, some(new Node(4, none)))))))
+    unlink_after(&mut *list)
+    io::println(f"{digits(&*list)}")
+    unlink_after(&mut *list.next?!)
+    io::println(f"{digits(&*list)}")
+
+    mut ?*mut Tree root = some(new Tree(4,
+        some(new Tree(2, some(new Tree(1, none, none)), some(new Tree(3, none, none)))),
+        some(new Tree(5, none, none))))
+    show(&root)
+    io::println("")
+    rotate_right(&mut root)
+    show(&root)
+    io::println("")
+    if some(r) = &mut root {
+        swing(r)
+    }
+    show(&root)
+    io::println("")
+    0
+}

@@ -4,7 +4,7 @@ use super::Expect;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Intrinsic, LocalKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::PlaceMut;
 
@@ -58,23 +58,34 @@ impl<'p> Checker<'p> {
             None => {
                 let pt = self.ety(p);
                 if !self.is_error_or_never(pt) {
-                    self.error(t.place.span, "the target of a `lock` must be a place");
+                    self.error_because(
+                        t.place.span,
+                        "the target of a `lock` must be a place",
+                        "a `lock` block locks storage that exists before and after it",
+                        "lock a variable, a field, or the target of a link",
+                    );
                 }
             }
             Some(PlaceMut::Immutable(why)) if t.mutable && !smu => {
-                self.error(t.place.span, format!("cannot lock this place mutably: {}", why));
+                self.report_immutable(p, t.place.span, format!("cannot lock this place mutably: {}", why));
             }
             _ => {}
         }
         if !smu && self.is_inside_smu(p) {
-            self.error_note(
+            self.error_because(
                 t.place.span,
                 "a part of shared-mutable storage cannot be locked on its own",
+                "the lock belongs to the whole shared-mutable variable",
                 "lock the whole variable and access the part through the binding",
             );
         }
         if self.points_into_inline_payload(p) {
-            self.error(t.place.span, "a lock cannot be taken on the inline payload of an optional");
+            self.error_because(
+                t.place.span,
+                "a lock cannot be taken on the inline payload of an optional",
+                "the payload of `?T` lives inside the optional and goes away when it is set to `none`",
+                "store the payload behind an owner (`?*T`)",
+            );
         }
         (p, smu)
     }
@@ -136,29 +147,50 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         if !is_promise_fn(&name.name) {
-            self.error_note(
+            self.error_because(
                 name.span,
                 format!("no associated function `{}` on `Promise`", name.name),
-                "a promise is consumed by `Promise::join(p)` or `Promise::cancel(p)`",
+                "a promise is consumed by `Promise::join` or `Promise::cancel`",
+                "call `p->join()` to wait for the value, or `p->cancel()`",
             );
             return self.reject_call(args, span, origin);
         }
         let [ast::Arg { name: None, value }] = args else {
-            self.error(span, format!("`Promise::{}` takes exactly one positional argument: the promise", name.name));
+            self.error_hint(
+                span,
+                format!("`Promise::{}` takes exactly one positional argument: the promise", name.name),
+                format!("write `Promise::{}(p)`", name.name),
+            );
             return self.reject_call(args, span, origin);
         };
         let p = self.check_expr(value, Expect::None);
         let pt = self.ety_default(p);
-        let inner = match self.kind_of(pt) {
-            TyKind::Promise(inner) => inner,
-            TyKind::Error => return self.error_expr(span, origin),
+        match self.kind_of(pt) {
+            TyKind::Promise(inner) => self.promise_intrinsic(&name.name, p, inner, span, origin),
+            TyKind::Error => self.error_expr(span, origin),
             _ => {
                 let ts = self.ty_str(pt);
                 let msg = format!("mismatched types: expected a promise `Promise[T]`, found `{}`", ts);
-                return self.invalid_expr(value.span, origin, msg);
+                let d = self
+                    .err(value.span, msg)
+                    .note("`Promise::join` and `Promise::cancel` take the promise of a `context` block")
+                    .hint("pass the value of a `context { .. }` expression");
+                self.reject(d, origin)
             }
-        };
-        let kind = if name.name == "cancel" { Intrinsic::Cancel } else { Intrinsic::Join };
+        }
+    }
+
+    /// `Promise::join(p)` or `Promise::cancel(p)` (`name`, one of [`is_promise_fn`]) of the checked promise `p`
+    /// with the value type `inner`; also written `p->join()` (D101).
+    pub(super) fn promise_intrinsic(
+        &mut self,
+        name: &str,
+        p: ExprId,
+        inner: TyId,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let kind = if name == "cancel" { Intrinsic::Cancel } else { Intrinsic::Join };
         let ty = if kind == Intrinsic::Cancel { self.common.unit } else { inner };
         self.add_expr(ExprKind::Intrinsic { kind, args: vec![p] }, ty, span, origin)
     }
@@ -173,15 +205,16 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         if name.name != "cancelled" {
-            self.error_note(
+            self.error_because(
                 name.span,
                 format!("no function `{}` in `context`", name.name),
                 "`context::cancelled()` tells a context whether it has been cancelled",
+                "call `context::cancelled()`",
             );
             return self.reject_call(args, span, origin);
         }
         if !args.is_empty() {
-            self.error(span, "`context::cancelled` takes no arguments");
+            self.error_hint(span, "`context::cancelled` takes no arguments", "write `context::cancelled()`");
             return self.reject_call(args, span, origin);
         }
         let ty = self.common.bool;

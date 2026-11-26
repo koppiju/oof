@@ -8,7 +8,7 @@ impl File {
     pub Self open(i32 fd) { Self(fd) }
 
     pub u0 close(File f) {
-        io::println("closing %", f.fd)
+        io::println(f"closing {f.fd}")
         File::drop(f)
     }
 }

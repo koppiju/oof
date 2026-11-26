@@ -47,7 +47,7 @@ copy struct Point(u32 x, u32 y)
 u32 Point() { 0 }          // error: `Point` is already declared in this module
 ```
 
-The names of primitive types (`u32`, `bool`, ...) are predeclared in every module and cannot be redeclared.
+The names of primitive types (`u32`, `u1`, ...) are predeclared in every module and cannot be redeclared.
 
 Items of another module are referred to with a *path*. A path is a sequence of names separated by `::`.
 It starts with a name bound in the current module (an item, or a module bound by `use`):
@@ -86,7 +86,7 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 
 | Attribute | Applies to | Meaning | Described in |
 |---|---|---|---|
-| `@impl(Trait, ...)` | struct | the compiler implements the traits (currently `Clone`) | [Traits](traits.md#compiler-implemented-traits) |
+| `@impl(Trait, ...)` | struct | the compiler implements the traits (`Clone`, `Fmt`) | [Traits](traits.md#compiler-implemented-traits) |
 | `@affine` | struct, enum | values may be destroyed implicitly everywhere (*since 0.0.5*) | [Structs](structs.md#affine-structs) |
 | `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
 | `@implicit` | `drop` | the destructor runs implicitly (*since 0.0.5*; destructors are explicit otherwise) | [Object lifecycle](../ownership/lifecycle.md#destructors) |

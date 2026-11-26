@@ -32,6 +32,8 @@ struct BodyScope<'a> {
     body: &'a hir::Body,
     /// the HIR expressions created from each AST node
     origins: HashMap<NodeId, Vec<ExprId>>,
+    /// the variant that the HIR pattern created from each AST pattern node matches
+    pattern_variants: HashMap<NodeId, DefId>,
 }
 
 impl<'a> BodyScope<'a> {
@@ -40,7 +42,15 @@ impl<'a> BodyScope<'a> {
         for (i, e) in body.exprs.iter().enumerate() {
             origins.entry(e.origin).or_default().push(ExprId(i as u32));
         }
-        BodyScope { owner, body, origins }
+        let pattern_variants = body
+            .pats
+            .iter()
+            .filter_map(|p| match p.kind {
+                hir::PatKind::Const(d) | hir::PatKind::Variant { def: d, .. } => Some((p.origin, d)),
+                _ => None,
+            })
+            .collect();
+        BodyScope { owner, body, origins, pattern_variants }
     }
 
     /// The first HIR expression created from `node` for which `f` yields something.
@@ -118,6 +128,7 @@ impl<'a> Walker<'a, '_> {
             }
             ItemKind::Impl(imp) if !imp.provided => {
                 self.generic_bounds(&imp.generics);
+                self.generic_bounds(&imp.header_bounds);
                 if let Some(t) = &imp.trait_ {
                     self.item_path(t);
                 }
@@ -205,7 +216,7 @@ impl<'a> Walker<'a, '_> {
                 self.expr(len);
             }
             ast::TypeKind::Optional(t)
-            | ast::TypeKind::Owner(t)
+            | ast::TypeKind::Owner { target: t, .. }
             | ast::TypeKind::Buffer(t)
             | ast::TypeKind::Smu(t)
             | ast::TypeKind::Link { target: t, .. }
@@ -231,6 +242,15 @@ impl<'a> Walker<'a, '_> {
         }
     }
 
+    /// The path of a variant pattern: a single name is resolved by the type checker (D116).
+    fn pattern_path(&mut self, node: NodeId, path: &ast::Path) {
+        let bare = self.body.as_ref().and_then(|scope| scope.pattern_variants.get(&node)).copied();
+        match (path.segments.as_slice(), bare) {
+            ([segment], Some(v)) => self.record_def(segment.span, v),
+            _ => self.item_path(path),
+        }
+    }
+
     /// A path naming a type, trait, error set, variant or error id.
     fn item_path(&mut self, path: &ast::Path) {
         for (segment, binding) in path.segments.iter().zip(self.resolve(path)) {
@@ -246,6 +266,13 @@ impl<'a> Walker<'a, '_> {
         {
             self.record(segment.span, Entity::Local { owner, local });
             return None;
+        }
+        // a variant named without its enum (D120): the type checker resolved it by the expected type
+        if let [segment] = path.segments.as_slice()
+            && let Some(v) = self.variant_at(node, call)
+        {
+            self.record_def(segment.span, v);
+            return Some(v);
         }
         let bindings = self.resolve(path);
         if bindings.len() < path.segments.len() {
@@ -269,6 +296,20 @@ impl<'a> Walker<'a, '_> {
             }
         }
         last
+    }
+
+    /// The variant that the HIR made of the path `node` (or of the call `call` whose callee it is) names.
+    fn variant_at(&self, node: NodeId, call: Option<NodeId>) -> Option<DefId> {
+        let scope = self.body.as_ref()?;
+        let program = self.program;
+        let is_variant = |d: &DefId| program.def(*d).kind == DefKind::Variant;
+        let as_value = scope.find(node, named_def).filter(is_variant);
+        as_value.or_else(|| {
+            scope.find(call?, |k| match k {
+                hir::ExprKind::VariantInit { variant, .. } => Some(*variant),
+                _ => None,
+            })
+        })
     }
 
     /// The local named by the HIR expression created from `node`.
@@ -320,6 +361,13 @@ impl<'a> Walker<'a, '_> {
         use ast::ExprKind as K;
         match &e.kind {
             K::Lit(_) | K::None | K::Continue => {}
+            K::FStr(parts) => {
+                for part in parts {
+                    if let ast::FStrPart::Hole { expr, .. } = part {
+                        self.expr(expr);
+                    }
+                }
+            }
             K::Path { path, type_args } => {
                 self.value_path(e.id, path, None);
                 type_args.iter().for_each(|t| self.ty(t));
@@ -330,7 +378,7 @@ impl<'a> Walker<'a, '_> {
                 }
             }
             K::Call { callee, args } => self.call(e.id, callee, args),
-            K::MethodCall { receiver, name, type_args, args } => {
+            K::MethodCall { receiver, name, type_args, args, .. } => {
                 self.expr(receiver);
                 if let Some(callee) = self.body.as_ref().and_then(|s| s.find(e.id, called)) {
                     self.record_def(name.span, callee);
@@ -357,6 +405,8 @@ impl<'a> Walker<'a, '_> {
             | K::Link { operand: x, .. }
             | K::New(x)
             | K::Discard(x)
+            | K::Ignore(x)
+            | K::Assume(x)
             | K::Unwrap(x)
             | K::Abort(x)
             | K::Forward(x)
@@ -365,7 +415,10 @@ impl<'a> Walker<'a, '_> {
             K::Repeat { elem, count } => self.exprs([&**elem, &**count]),
             K::Block(b) | K::Loop { body: b } | K::Context(b) => self.block(b),
             K::NewBuffer(t) | K::Sizeof(t) => self.ty(t),
-            K::Binary { lhs, rhs, .. } | K::Assign { place: lhs, value: rhs, .. } | K::Index { base: lhs, index: rhs } => {
+            K::Binary { lhs, rhs, .. }
+            | K::In { elem: lhs, seq: rhs, .. }
+            | K::Assign { place: lhs, value: rhs, .. }
+            | K::Index { base: lhs, index: rhs } => {
                 self.exprs([&**lhs, &**rhs])
             }
             K::Cast { expr, ty } => {
@@ -480,15 +533,21 @@ impl<'a> Walker<'a, '_> {
 
     fn pat(&mut self, pat: &ast::Pat) {
         match &pat.kind {
-            ast::PatKind::Wild | ast::PatKind::Binding { .. } | ast::PatKind::Lit { .. } | ast::PatKind::None => {}
+            // a bare variant name (D116) is a binding in the AST
+            ast::PatKind::Binding { name, .. } => {
+                if let Some(v) = self.body.as_ref().and_then(|scope| scope.pattern_variants.get(&pat.id)) {
+                    self.record_def(name.span, *v);
+                }
+            }
+            ast::PatKind::Wild | ast::PatKind::Lit { .. } | ast::PatKind::None => {}
             ast::PatKind::Range { lo, hi, .. } => {
                 self.pat(lo);
                 self.pat(hi);
             }
             ast::PatKind::Some(p) => self.pat(p),
-            ast::PatKind::Path(path) => self.item_path(path),
+            ast::PatKind::Path(path) => self.pattern_path(pat.id, path),
             ast::PatKind::Variant { path, fields } => {
-                self.item_path(path);
+                self.pattern_path(pat.id, path);
                 fields.iter().for_each(|p| self.pat(p));
             }
             ast::PatKind::Or(ps) => ps.iter().for_each(|p| self.pat(p)),

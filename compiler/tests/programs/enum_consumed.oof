@@ -1,7 +1,7 @@
 //@ compile-fail: use of moved value `it`
 // Moving a payload field out of an enum consumes the enum as a whole.
 @affine struct Res(i32 id)
-@affine enum Item { Pair(Res, Res), Nothing }
+@affine enum Item(Pair(Res, Res), Nothing)
 
 u8 main() {
     it := Item::Pair(Res(1), Res(2))

@@ -10,8 +10,9 @@ use crate::datastructures::types::ty::TyId;
 use crate::utils::items;
 
 /// The hidden parameter of an implicit destructor: one bit per field of the receiver (1 = available; fields from
-/// index 63 on share bit 63). The destruction running the destructor passes it; field accesses in the destructor
-/// body that may hit a moved-out field check it (`I`, book: `hbc/destruction.md`, "Partially moved objects").
+/// index 63 on share bit 63). The destruction running the destructor passes it; the ownership bookkeeping of the
+/// destructor on its receiver's fields (`o`) applies only to available fields (book: `hbc/destruction.md`, "Partially
+/// moved objects").
 pub(crate) const AVAIL_PARAM: &str = "oof_avail";
 const AVAIL_PARAM_DECL: &str = "uint64_t oof_avail";
 
@@ -20,6 +21,12 @@ const AVAIL_PARAM_DECL: &str = "uint64_t oof_avail";
 /// that the destruction does not destroy the taken value again after the destructor returns.
 pub(crate) const ORIGINAL_PARAM: &str = "oof_orig";
 const ORIGINAL_PARAM_DECL: &str = "void *oof_orig";
+
+/// The third hidden parameter of an implicit destructor: set to `true` if the destructor unpacks its receiver. The
+/// destroyed value is then zeroed (an empty value: no owners, links or buffers), and the destruction does not run
+/// the destructors of its parts; its other phases find nothing to do.
+pub(crate) const UNPACKED_PARAM: &str = "oof_unpacked";
+const UNPACKED_PARAM_DECL: &str = "bool *oof_unpacked";
 
 impl Cx<'_> {
     /// Whether the body of `def` is a C function (functions and global initializers).
@@ -65,31 +72,37 @@ impl Cx<'_> {
     }
 
     /// C name of a function; declares functions without MIR body from their signature.
+    ///
+    /// An `extern "C"` function is declared under the private C name `oof_x_<name>`, bound to the symbol `name` with
+    /// an assembler label (`OOFRT_SYMBOL`), so that its oof signature never clashes with a declaration of the same
+    /// function in a system header the runtime includes (`#char malloc(usize)` against `void *malloc(size_t)`).
     pub(crate) fn fn_name(&mut self, def: DefId) -> String {
         let is_extern = self.typed.fns.get(&def).map(|s| s.is_extern).unwrap_or(false);
-        let name = if is_extern && !self.bodies.contains_key(&def) {
-            self.program.def(def).name.clone()
-        } else {
-            format!("oof_f_{}", def.0)
+        let symbol = (is_extern && !self.bodies.contains_key(&def)).then(|| self.program.def(def).name.clone());
+        let name = match &symbol {
+            Some(symbol) => format!("oof_x_{symbol}"),
+            None => format!("oof_f_{}", def.0),
         };
         if !self.bodies.contains_key(&def)
             && self.protos_done.insert(def)
             && let Some(sig) = self.typed.fns.get(&def)
         {
             let proto = self.prototype(&name, sig.result, sig.params.iter().map(|p| (p.ty, None)), &[]);
-            let _ = writeln!(self.fn_protos, "{proto};");
+            let label = symbol.map(|s| format!(" __asm__(OOFRT_SYMBOL(\"{s}\"))")).unwrap_or_default();
+            let _ = writeln!(self.fn_protos, "{proto}{label};");
         }
         name
     }
 
     /// `R oof_f_N(T1 p1, ...)` for a body. An implicit destructor also takes the availability mask of its
-    /// receiver's fields ([`AVAIL_PARAM`]) and the address of the destroyed value ([`ORIGINAL_PARAM`]).
+    /// receiver's fields ([`AVAIL_PARAM`]), the address of the destroyed value ([`ORIGINAL_PARAM`]) and the flag
+    /// that it unpacked its receiver ([`UNPACKED_PARAM`]).
     pub(crate) fn body_prototype(&mut self, body: &mir::Body) -> String {
         let name = self.fn_name(body.owner);
         let params: Vec<(TyId, Option<String>)> =
             body.args().map(|arg| (body.local(arg).ty, Some(format!("p{}", arg.0)))).collect();
         let hidden: &[&str] = match self.typed.implicit_destructor_owner(body.owner) {
-            Some(_) => &[AVAIL_PARAM_DECL, ORIGINAL_PARAM_DECL],
+            Some(_) => &[AVAIL_PARAM_DECL, ORIGINAL_PARAM_DECL, UNPACKED_PARAM_DECL],
             None => &[],
         };
         self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params, hidden)
@@ -136,7 +149,7 @@ impl Cx<'_> {
         let (file, line, col) = self.location(module, span_lo);
         let _ = writeln!(
             self.statics,
-            "static const oofrt_site {name} = {{{}, {}, {}, {line}, {col}}};",
+            "static const oofrt_site {name} = {{{}, {}, {}, {line}, {col}, NULL}};",
             c_str(id.to_string().as_bytes()),
             c_str(item.as_bytes()),
             c_str(file.as_bytes())

@@ -37,6 +37,9 @@ pub struct Body {
     pub pats: Vec<Pat>,
     /// the function body (a block expression)
     pub value: ExprId,
+    /// the names that did not resolve, with the type expected there: where an enum is expected, editors offer its
+    /// variants (D120)
+    pub unresolved_names: Vec<(Span, TyId)>,
 }
 
 impl Body {
@@ -81,6 +84,7 @@ impl Body {
             exprs: x.exprs.into_iter().map(|e| e.expect("copied expression")).collect(),
             pats: x.pats.into_iter().map(|p| p.expect("copied pattern")).collect(),
             value,
+            unresolved_names: self.unresolved_names.clone(),
         }
     }
 
@@ -186,6 +190,8 @@ pub enum Coercion {
     NumericWiden,
     /// `&mut T` → `&T`, `[]mut T` → `[]T`
     LinkWeaken,
+    /// `*mut T` → `*T`, `?*mut T` → `?*T` (the representation is unchanged)
+    Freeze,
     /// owner place `*T` → link `&T` / `&mut T` to its target
     OwnerToLink,
     /// `?*T` place → `?&T` / `?&mut T`
@@ -201,6 +207,9 @@ pub enum Coercion {
     ErrsetSubset,
     /// calls an `@implicit` constructor
     ImplicitCtor(DefId),
+    /// an owning raw pointer place `#own T` → `#mut T` / `#T` (D128): a copy of the address; the owning pointer is
+    /// not consumed
+    RawAddress,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -242,6 +251,12 @@ pub enum ExprKind {
     New(ExprId),
     NewBuffer,
     Discard(ExprId),
+    /// `ignore e` (D128): `e` is an owning raw pointer converted to its address (`Cast` to `usize`), which consumes
+    /// it without freeing the memory; the address is dropped. Listed in the instrumentation report as a leak.
+    Leak(ExprId),
+    /// `assume cond` (type `u0`): `cond` is a `u1` expression without side effects, checked at run time and a fact
+    /// for the static analyses afterwards (D104)
+    Assume(ExprId),
     Binary { op: BinOp, lhs: ExprId, rhs: ExprId },
     Assign { op: Option<BinOp>, place: ExprId, value: ExprId },
     Cast(ExprId),
@@ -343,6 +358,8 @@ impl ExprKind {
             | ExprKind::Deref(x)
             | ExprKind::New(x)
             | ExprKind::Discard(x)
+            | ExprKind::Leak(x)
+            | ExprKind::Assume(x)
             | ExprKind::Cast(x)
             | ExprKind::Coerce { expr: x, .. }
             | ExprKind::Field { base: x, .. }
@@ -494,9 +511,11 @@ pub enum Handler {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intrinsic {
-    /// `io::println(fmt, args..)`; `args[0]` is the format string (`ExprKind::Str`) with one `%` per further argument
+    /// writes formatted text (an f-string, D115): `args[0]` is the `std.fmt::Formatter` written to, `args[1]` the
+    /// template (`ExprKind::Str`, see `utils::format_spec`), the others the values of its holes (numbers, `u1`,
+    /// `char` and `[]char`); `Println` ends with a line break
     Println,
-    /// `io::print(fmt, args..)`
+    /// see `Println`, without the line break
     Print,
     /// `replace(&mut place, value)`
     Replace,
@@ -516,6 +535,43 @@ pub enum Intrinsic {
     Cancel,
     /// `context::cancelled()`: whether the running context has been cancelled
     Cancelled,
+    /// `unlinked(p)` (D104): no link points into the storage that destroying the value at the place `p` would check
+    /// (the lifetime check `L` of destroying it would succeed); `args[0]` is the place
+    Unlinked,
+    /// `owns(p, q)`: the value at the place `p` owns (transitively) the storage root containing the place `q`, or is
+    /// stored in it (the ownership check `O` of installing `p` into `q` would fail)
+    Owns,
+    /// `unviewed(p)`: no held view conflicts with a write to the place `p` (the access check `A` would succeed)
+    Unviewed,
+    /// `unlocked`: the thread holds no lock on shared-mutable storage (the deadlock check `D` would succeed)
+    Unlocked,
+}
+
+impl Intrinsic {
+    /// The name of the intrinsic in the source.
+    pub fn name(self) -> &'static str {
+        match self {
+            Intrinsic::Println => "io::println",
+            Intrinsic::Print => "io::print",
+            Intrinsic::Replace => "replace",
+            Intrinsic::Swap => "swap",
+            Intrinsic::Len => "len",
+            Intrinsic::Push => "push",
+            Intrinsic::Pop => "pop",
+            Intrinsic::Join => "Promise::join",
+            Intrinsic::Cancel => "Promise::cancel",
+            Intrinsic::Cancelled => "context::cancelled",
+            Intrinsic::Unlinked => "unlinked",
+            Intrinsic::Owns => "owns",
+            Intrinsic::Unviewed => "unviewed",
+            Intrinsic::Unlocked => "unlocked",
+        }
+    }
+
+    /// Whether the intrinsic is a memory predicate (a test of the metadata of hybrid borrow checking).
+    pub fn is_memory_predicate(self) -> bool {
+        matches!(self, Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked)
+    }
 }
 
 /// A local of the enclosing body used by a `context` block (`docs/language-reference/src/concurrency.md#what-a-context-may-use`).
@@ -577,10 +633,21 @@ pub enum Collect {
 pub enum ForIter {
     /// `for i in lo..hi` / `lo..=hi`
     Range { lo: ExprId, hi: ExprId, inclusive: bool },
-    /// `for x in &a` / `&mut a` over arrays, slices and buffers; `x` is a link to the element
-    Elements { seq: ExprId, mutable: bool },
-    /// `for x in a` consuming an array or buffer
+    /// over the elements of the array, slice or growable array place `seq` (reached through links and owners),
+    /// which stays usable: `for &x in a`, `for &mut x in a`, `for x in &a` (links), or `for x in a` with copy
+    /// elements (copies)
+    Elements { seq: ExprId, access: ElemAccess },
+    /// `for x in a` consuming an array or growable array: its elements are moved into `x` (D94)
     Consume { seq: ExprId },
+}
+
+/// How the variable of a `for` loop over the elements of a place gets each element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElemAccess {
+    /// a link (`&T` / `&mut T`) to the element
+    Link { mutable: bool },
+    /// a copy of the element (copy element types); the length is read once, before the first iteration
+    Copy,
 }
 
 #[derive(Debug, Clone)]
@@ -616,8 +683,10 @@ pub struct Arm {
 pub enum BindingMode {
     /// copies or moves the matched value
     Value,
-    /// binds a link to the matched owner's target (matching through a link)
-    Link { mutable: bool },
+    /// binds a link to the matched owner's target (matching through a link); `in_place`: a link to the matched part
+    /// itself, a part of a move type matched through a link (D121): the binding denotes the part in place, and the
+    /// arm holds a view of the matched value's storage root
+    Link { mutable: bool, in_place: bool },
 }
 
 #[derive(Debug, Clone)]

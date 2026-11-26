@@ -1,7 +1,7 @@
 //@ hbc: full
-//@ panic: a growable array of linear elements is destroyed while it still holds elements
-// A growable array of promises destroyed right after a `push`: the emptiness check `E` fails (the optimized analysis
-// refutes it at compile time, see `concurrency_unjoined_buffer_refuted.oof`).
+//@ compile-fail: `ps` holds linear elements and is destroyed while it still holds an element
+// A growable array of promises destroyed right after a `push`: its emptiness is a static obligation (D100), checked
+// with full instrumentation too (see `concurrency_unjoined_buffer_refuted.oof` for the optimized mode).
 u8 main() {
     mut ps := new [Promise[i32]]
     ps.push(context { 1 })

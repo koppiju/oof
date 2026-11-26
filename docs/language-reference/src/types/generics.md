@@ -8,9 +8,10 @@ generic_params = "[" generic_param { "," generic_param } [ "," ] "]" ;
 generic_param  = identifier [ ":" path { "+" path } ] ;     // type parameter with trait bounds
 ```
 
-In an `impl`, the generic parameters follow the keyword: `impl[T] Pair[T, T] { ... }`. Type arguments are written
-in square brackets after the name of a type, function or variant, in types and in expressions alike
-(`Pair[u32, bool]`, `max[u32]`; since 0.0.2, 0.0.1 wrote `max::[u32]`).
+An `impl` has no parameter list: its type parameters are the unknown names in its header, `impl Pair[T, T] { ... }`
+(*since 0.0.7*, see [Generic impls](#generic-impls)). Type arguments are written in square brackets after the name of
+a type, function or variant, in types and in expressions alike (`Pair[u32, u1]`, `max[u32]`; since 0.0.2, 0.0.1
+wrote `max::[u32]`).
 
 ```oof
 struct Pair[A, B](A first, B second)
@@ -19,7 +20,7 @@ T max[T: Ord](T a, T b) {
     if a > b { a } else { b }
 }
 
-Pair[u32, bool] p = Pair(1, true)
+Pair[u32, u1] p = Pair(1, true)
 u32 m = max(3, 7)                // type arguments are inferred
 u32 n = max[u32](3, 7)           // or given explicitly
 ```
@@ -47,14 +48,19 @@ T sum[T](T a, T b) { a + b }     // error: `+` cannot be applied to values of ty
 
 ## Type arguments
 
-A generic struct or enum written as a type must be given one type argument per type parameter: `Pair[u8, bool]`.
+A generic struct or enum written as a type must be given one type argument per type parameter: `Pair[u8, u1]`.
 Every type argument must satisfy the bounds of its parameter.
 
 At a call of a generic function, constructor or associated function, the type arguments are given explicitly or
 inferred:
 
-- **Explicit:** `f[A, B](..)`, `Pair[u8, bool](..)`, `Maybe::Nothing[u32]`. For an associated function of a
-  generic type, `Stack::new[i32]()`, the list covers the type's parameters first, then the function's own.
+- **Explicit:** `f[A, B](..)`, `Pair[u8, u1](..)`, `Maybe::Nothing[u32]`. For an associated function of a
+  generic type, `Stack::new[i32]()`, the list covers the type's parameters first, then the function's own. The
+  type's arguments can also be written on the type (*since 0.0.7*): `Stack[i32]::new()` is `Stack::new[i32]()`,
+  and `Vector[u8]::map[i32](f)` gives the type's argument on the type and the function's own after its name. In an
+  expression, `Name[..]` followed by `::` is always a type path, never an index. Giving the type's arguments in
+  both places (`Stack[i32]::new[i32]()` for a `new` without parameters of its own) is an error: the call then has
+  more type arguments than the function takes.
 - **Inferred:** the parameter types of the callee are matched against the types of the arguments, from left to
   right. An argument whose parameter type is completely known when it is reached is converted to it (so that an
   untyped literal takes that type); the others determine the type arguments they mention. Type arguments that the
@@ -79,8 +85,8 @@ type argument that is itself a type parameter satisfies a bound only if it carri
 struct Point(i32 x, i32 y)
 p := max(Point(1, 2), Point(3, 4))   // error: the trait bound `Point: Ord` is not satisfied
 
-bool lt[T: Ord](&T a, &T b) { *a < *b }
-bool f[U](&U a) { lt(a, a) }         // error: the bound `U: Ord` is missing
+u1 lt[T: Ord](&T a, &T b) { *a < *b }
+u1 f[U](&U a) { lt(a, a) }         // error: the bound `U: Ord` is missing
 ```
 
 A generic function can be used as a value when its type arguments are given or follow from the expected function
@@ -88,10 +94,54 @@ pointer type: `fn i32 (i32, i32) m = max`.
 
 ## Generic impls
 
-The members of `impl[T, ..] Type[T, ..]` are generic over the impl's parameters. An inherent impl of a generic type
-must apply the type to the impl's type parameters, in order (`impl[A, B] Pair[A, B]`), and every type parameter of
-an impl must occur in its type. A type may have several inherent impls; an impl whose parameters have bounds
-(`impl[T: Eq] List[T] { .. }`) adds functions that can be called only for the instances satisfying them.
+```text
+impl_header  = "impl" [ path "for" ] impl_type ;
+impl_type    = type ;     // in its type arguments, a plain name may carry bounds: identifier ":" path { "+" path }
+```
+
+An impl introduces its type parameters in its header (*since 0.0.7*): every plain name in a type-argument position
+of the impl's type that does not resolve to a visible name is a type parameter of the impl, declared at its first
+occurrence. Bounds are written at that occurrence:
+
+```oof
+impl Stack[T] { .. }                      // T is a parameter: no type `T` is visible
+impl List[T: Eq] { .. }                   // a parameter with a bound
+impl Eq for Box[T: Eq] { .. }             // a generic trait impl
+impl Tr for Box[i32] { .. }               // concrete arguments stay concrete
+impl Tr for Box[Point] { .. }             // ... also names of visible types
+```
+
+A name that resolves keeps its meaning, so a parameter can never shadow a type; writing bounds at such a name
+(`impl Box[Point: Eq]`) is an error. By convention parameters are single capital letters or `CamelCase` names not
+used by types; a new parameter whose name is close to a visible type (`Pont` next to `Point`) gets a warning with a
+fix. The parameter list `impl[T] ..` of 0.0.1 to 0.0.6 is an error with a fix that moves the bounds into the
+header.
+
+The members of `impl Type[T, ..]` are generic over the impl's parameters. An inherent impl may also be written for
+some instances only (*since 0.0.7*): a concrete one, `impl Node[u32] { .. }`, or a partially concrete one,
+`impl Pair[T, u8] { .. }`. Its functions exist only for the instances its type covers; calling one on another
+instance (`n.twice()` with `n: Node[i64]`) is an error that names the instances the function is defined for. A type
+may have several inherent impls; an impl whose parameters have bounds (`impl List[T: Eq] { .. }`) adds functions
+that can be called only for the instances satisfying them. A name may not be defined in two impls whose types
+overlap (`impl Node[T]` and `impl Node[u32]` both cover `Node[u32]`): there is no specialization, and the error
+labels both definitions. Impls of disjoint instances (`impl Node[u8]`, `impl Node[u32]`) may use the same names.
+
+```oof
+copy struct Node[T](T value)
+
+impl Node[T] {
+    T .get() { this.value }
+}
+
+impl Node[u32] {
+    u32 .twice() { this.value * 2 }          // only for `Node[u32]`
+}
+
+u32 a = Node(21u32).twice()                  // 42
+i64 b = Node(5i64).twice()                   // error: `twice` is not defined for `Node[i64]`
+```
+
+For an associated function named through its type, the type's arguments select the impl: `Node[u32]::make()`.
 
 A generic struct declared `@impl(Clone)` is a clone type for exactly those type arguments for which all its field
 types are.
@@ -110,7 +160,7 @@ copy struct Pair[A, B](A first, B second)
 @affine struct Couple[A, B](A first, B second)
 struct Duo[A, B](A first, B second)
 
-Pair[u8, bool] p = Pair(1, true)        // ok
+Pair[u8, u1] p = Pair(1, true)        // ok
 Pair[u8, *i32] q = Pair(1, new 2)       // error: the trait bound `*i32: Copy` is not satisfied
 Couple[u8, *i32] c = Couple(1, new 2)   // ok: an owner is affine
 Couple[u8, Promise[i32]] d = Couple(1, context { 2 })   // error: the trait bound `Promise[i32]: Affine` is not satisfied
@@ -121,7 +171,7 @@ So that generic code over such types need not repeat the bound, it is *implied* 
 as type arguments of such a struct or enum in the type of an impl or in the parameter and return types of a function:
 
 ```oof
-impl[A, B] Pair[A, B] {                 // A and B are bounded by `Copy`
+impl Pair[A, B] {                       // A and B are bounded by `Copy`
     A .left() { this.first }            // a copy of the field
 }
 
@@ -138,9 +188,13 @@ item with its own copy of the code, checked for memory safety and compiled separ
 [instrumentation report](../hbc/report.md) therefore lists checks per instantiation, under a name that shows the
 type arguments, e.g. `max[i32]` or `Stack[*Item]::push`.
 
+`*T` and `*mut T` are different type arguments: `Stack[*Item]` and `Stack[*mut Item]` are different types and
+instances, and neither converts to the other (see [Conversions](conversions.md)).
+
 Errors that depend on the type arguments beyond their bounds, such as using a moved value of type `T` (a copy for
-some type arguments, a move for others), are reported for the first instantiation that exhibits them, at the
-location in the generic code.
+some type arguments, a move for others), or moving a `T` out of a place frozen by a read-only owner (an error if `T`
+stores mutable owners, see [Frozen values](indirection.md#frozen-values)), are reported for the first instantiation that
+exhibits them, at the location in the generic code.
 
 Instantiation must terminate. A generic function that, directly or indirectly, calls itself with type arguments
 that grow without bound (`f[T]` calling `f[*T]`) is an error.

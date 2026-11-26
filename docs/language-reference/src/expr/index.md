@@ -39,6 +39,11 @@ The individual forms are described in the following sections:
 blocks in [Links and views](../hbc/links-views.md#held-views) and [Concurrency](../concurrency.md#lock-blocks),
 `context` blocks in [Concurrency](../concurrency.md#context-blocks).
 
+A path expression of a single name denotes a local variable if one of that name is visible; otherwise an item in
+scope or a variant of the enum expected at that place, written without its enum (*since 0.0.7*, see
+[Variants without their enum](../items/enums.md#variants-without-their-enum)); a name that could be both is
+ambiguous. In `Result[u32, u8] r = OK(5)`, `OK` is `Result::OK`.
+
 ## Places and values
 
 Every expression is either a *place expression* or a *value expression*.
@@ -82,8 +87,10 @@ method on it require a *mutable place*:
 
 - a variable or parameter declared `mut`,
 - a field `e.f` or element `e[i]` where `e` is a mutable place,
-- `*e`, or a field or element reached through `e`, where `e` has type `&mut T` or `#mut T`, or `e` is an owner (`*T`) stored in a mutable place
-  (directly or by automatic dereferencing).
+- `*e`, or a field or element reached through `e`, where `e` has type `#mut T`, or `e` is a link `&mut T` or an owner
+  `*mut T` that is not frozen (directly or by automatic dereferencing; *since 0.0.7*). A place is *frozen* if it is
+  reached through a read-only owner `*T` or an immutable link `&T` or slice `[]T`, also behind further `&mut` links;
+  everything reached from a frozen place is read-only (see [Frozen values](../types/indirection.md#frozen-values)).
 
 The elements of a growable array `[T]` are mutable if the growable array is a mutable place.
 Whether the variable holding a link or owner is mutable is independent of whether its target is mutable:
@@ -91,6 +98,8 @@ Whether the variable holding a link or owner is mutable is independent of whethe
 ```oof
 mut &Point r = &a       // r can be redirected
 r.x = 1                 // error: r.x is not a mutable place
+*mut Point p = new Point(1, 2)
+p.x = 1                 // ok: the target of a `*mut Point` is mutable, although `p` cannot be reassigned
 ```
 
 ## Evaluation order

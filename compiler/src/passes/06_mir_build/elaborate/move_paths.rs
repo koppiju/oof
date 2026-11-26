@@ -59,6 +59,7 @@ impl Paths {
                     }
                     StatementKind::SetNone(p) | StatementKind::Drop(p) => all.push(p),
                     StatementKind::DestroyGroup { places, .. } => all.extend(places),
+                    StatementKind::Rt(op) => all.extend(&op.test),
                     _ => {}
                 }
             }

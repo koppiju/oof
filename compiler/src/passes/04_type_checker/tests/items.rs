@@ -10,7 +10,7 @@ use super::*;
 fn constructors() {
     ok(&format!("{}u8 main() {{ a := Point(1, 2); b := Point(y: 2, x: 1); c := new Point(1, 2); 0 }}", POINT));
     err(&format!("{}u8 main() {{ a := Point(1); 0 }}", POINT), "expected 2 arguments, found 1");
-    err(&format!("{}u8 main() {{ a := Point(1, true); 0 }}", POINT), "mismatched types: expected `i32`, found `bool`");
+    err(&format!("{}u8 main() {{ a := Point(1, true); 0 }}", POINT), "mismatched types: expected `i32`, found `u1`");
     err(&format!("{}u8 main() {{ a := Point(x: 1, z: 2); 0 }}", POINT), "no parameter named `z`");
     err(
         &format!("{}u8 main() {{ a := Point(x: 1, 2); 0 }}", POINT),
@@ -21,14 +21,14 @@ fn constructors() {
 
 /// User-defined constructors `Self init(..)` (D71, `docs/language-reference/src/items/structs.md#constructors`).
 const CTORS: &str = "copy struct Point(i32 x, i32 y)\nimpl Point {\n Self init(i32 v) { Self(v, v) }\n \
-                     Point init(bool b) { Point(0, 0) }\n}\n";
+                     Point init(u1 b) { Point(0, 0) }\n}\n";
 
 #[test]
 fn user_defined_constructors_overload_the_field_wise_one() {
     let t = ok(&format!("{}u8 main() {{ a := Point(1); b := Point(true); c := Point(1, 2); d := new Point(3); 0 }}", CTORS));
     let b = main_body(&t);
     assert_eq!(b.exprs.iter().filter(|e| matches!(e.kind, ExprKind::Call { .. })).count(), 3);
-    ok("@affine struct B[T](T v)\nimpl[T] B[T] { Self init(T a, T b) { Self(a) } }\nu8 main() { b := B(1u8, 2u8); 0 }");
+    ok("@affine struct B[T](T v)\nimpl B[T] { Self init(T a, T b) { Self(a) } }\nu8 main() { b := B(1u8, 2u8); 0 }");
     // `Self(..)` is always the field-wise constructor, `Q(..)` chooses among all constructors
     let q = "copy struct Q(u32 v)\nimpl Q { Self init(u8 s) { Self(1) } }\n";
     err(&format!("{}u8 main() {{ q := Q(1); 0 }}", q), "ambiguous call to `Q`");
@@ -40,7 +40,7 @@ fn malformed_constructors_are_reported() {
     err("copy struct P(i32 x)\nimpl P { Self init(i32 a) { Self(a) } }\nu8 main() { 0 }", "are the field types");
     err("copy struct P(i32 x)\nimpl P { u0 mut.init(u8 a) {} }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
     err("copy struct P(i32 x)\nimpl P { i32 init(u8 a) { 1 } }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
-    err("copy enum E { A }\nimpl E { Self init(u8 a) { E::A } }\nu8 main() { 0 }", "only structs can declare a constructor");
+    err("copy enum E(A)\nimpl E { Self init(u8 a) { E::A } }\nu8 main() { 0 }", "only structs can declare a constructor");
     err(
         "copy struct P(i32 x)\nimpl P { override Self init(i32 a) { Self(a) } }\nu8 main() { 0 }",
         "`override` is only allowed in trait impls",
@@ -60,7 +60,7 @@ fn constructors_are_only_called_through_their_type() {
 
 #[test]
 fn fallible_constructors_must_be_handled() {
-    let src = "errset E { BAD }\ncopy struct P(i32 x)\nimpl P { Self init(u8 a) !E { Self(1) } }\n";
+    let src = "errset E ( BAD )\ncopy struct P(i32 x)\nimpl P { Self init(u8 a) !E { Self(1) } }\n";
     ok(&format!("{}u8 main() {{ p := P(1u8)!!; q := new P(2u8) catch {{ P(0) }}; 0 }}", src));
     err(&format!("{}u8 main() {{ p := P(1u8); 0 }}", src), "unhandled errors of `E` from call to the constructor `P(..)`");
 }
@@ -91,9 +91,14 @@ fn field_mutability() {
     ok(&format!("{}u8 main() {{ mut Point p = Point(1, 2); p.x = 5; &mut i32 rx = &mut p.x; 0 }}", POINT));
     err(&format!("{}u0 f(&Point p) {{ p.x = 1; }}\nu8 main() {{ 0 }}", POINT), "immutable link `&Point`");
     ok(&format!("{}u0 f(&mut Point p) {{ p.x = 1; }}\nu8 main() {{ 0 }}", POINT));
-    // owners: inherited mutability
-    err(&format!("{}u8 main() {{ p := new Point(1, 2); p.x = 3; 0 }}", POINT), "target of an owner");
-    ok(&format!("{}u8 main() {{ mut p := new Point(1, 2); p.x = 3; 0 }}", POINT));
+    // owners: the mutability of the target is part of the owner type, the place only decides reassignment
+    ok(&format!("{}u8 main() {{ p := new Point(1, 2); p.x = 3; 0 }}", POINT));
+    err(&format!("{}u8 main() {{ mut *Point p = new Point(1, 2); p.x = 3; 0 }}", POINT), "read-only owner `*Point`");
+    ok(&format!("{}u8 main() {{ mut *Point p = new Point(1, 2); p = new Point(3, 4); 0 }}", POINT));
+    err(
+        &format!("{}u8 main() {{ *mut Point p = new Point(1, 2); p = new Point(3, 4); 0 }}", POINT),
+        "`p` is not declared `mut`",
+    );
     err(&format!("{}u8 main() {{ Point a = Point(1, 2); r := &mut a; 0 }}", POINT), "cannot create a mutable link");
 }
 
@@ -108,7 +113,7 @@ fn struct_rules() {
 /// A `copy struct` is a copy type, every other struct is moved (`docs/language-reference/src/items/structs.md`).
 #[test]
 fn copy_types_hold_copy_types_only() {
-    ok("copy enum Color { Red, Green }\ncopy struct S(i32 a, &i32 r, ?u8 o, [f32; 2] xy, Color c, ?&mut S next)\n\
+    ok("copy enum Color(Red, Green)\ncopy struct S(i32 a, &i32 r, ?u8 o, [f32; 2] xy, Color c, ?&mut S next)\n\
         u8 main() { v := 1; a := S(1, &v, none, [1.0, 2.0], Color::Red, none); b := a; c := a; 0 }");
     ok("copy struct P(i32 x)\ncopy struct Line(P from, P to)\nu8 main() { 0 }");
     ok("copy struct P(i32 x)\n@affine struct Shape(P origin, *P extent, [P] points, ?*Shape next)\nu8 main() { 0 }");
@@ -122,8 +127,8 @@ fn copy_types_hold_copy_types_only() {
     err("@affine struct C(i32 v)\ncopy struct S(C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `C`");
     err("@affine struct C(i32 v)\ncopy struct S(?C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `?C`");
     err("copy struct S(Promise[i32] p)\nu8 main() { 0 }", "field `p` of the copy type `S` has type `Promise[i32]`");
-    err("copy enum E { A(*i32) }\nu8 main() { 0 }", "payload 1 of variant `A` of the copy type `E` has type `*i32`");
-    err("copy enum E { R(*i32 p) }\nu8 main() { 0 }", "field `p` of variant `R` of the copy type `E` has type `*i32`");
+    err("copy enum E(A(*i32))\nu8 main() { 0 }", "payload 1 of variant `A` of the copy type `E` has type `*i32`");
+    err("copy enum E(R(*i32 p))\nu8 main() { 0 }", "field `p` of variant `R` of the copy type `E` has type `*i32`");
     err_labeled(
         "copy struct F(i32 fd)\nimpl F { @implicit pub u0 drop(Self self) { } }\nu8 main() { 0 }",
         "the copy type `F` cannot have a destructor [the values of a copy type are duplicated bit by bit and never \
@@ -137,10 +142,10 @@ fn copy_types_hold_copy_types_only() {
 /// structs and enums.
 #[test]
 fn removed_and_misplaced_type_attributes() {
-    err("@copy\ncopy struct S(i32 v)\nu8 main() { 0 }", "the attribute `@copy` does not exist [hint: declare a copy type");
-    err("@clone\n@affine struct C(*i32 v)\nu8 main() { 0 }", "the attribute `@clone` does not exist [hint: write `@impl(Clone)`");
-    err("@copy\ncopy enum E { A }\nu8 main() { 0 }", "the attribute `@copy` does not exist");
-    err("@impl(Clone)\ncopy enum E { A }\nu8 main() { 0 }", "`@impl` is only allowed on structs");
+    err("@copy\ncopy struct S(i32 v)\nu8 main() { 0 }", "hint: declare a copy type");
+    err("@clone\n@affine struct C(*i32 v)\nu8 main() { 0 }", "hint: write `@impl(Clone)`");
+    err("@copy\ncopy enum E(A)\nu8 main() { 0 }", "the attribute `@copy` does not exist");
+    err("@impl(Clone)\ncopy enum E(A)\nu8 main() { 0 }", "`@impl` is only allowed on structs");
     err("@impl(Clone)\nu8 main() { 0 }", "`@impl` is only allowed on structs");
     err("@affine\nu8 main() { 0 }", "`@affine` is only allowed on structs and enums");
 }
@@ -160,10 +165,9 @@ fn destructors_are_called_explicitly_only_if_explicit() {
         "copy struct F(i32 fd)\nimpl F {\n @implicit\n u0 close(Self self) { }\n}\nu8 main() { 0 }",
         "`@implicit` can only be used on destructors (`u0 drop(Self self)`) [hint: remove `@implicit`]",
     );
-    err(
-        "struct F(i32 fd)\nimpl F {\n @explicit\n u0 drop(Self self) { }\n}\nu8 main() { 0 }",
-        "the attribute `@explicit` does not exist [destructors are explicit by default now",
-    );
+    let explicit = "struct F(i32 fd)\nimpl F {\n @explicit\n u0 drop(Self self) { }\n}\nu8 main() { 0 }";
+    err(explicit, "the attribute `@explicit` does not exist [destructors are explicit by default now");
+    assert_eq!(fixed(explicit, "`@explicit`"), "struct F(i32 fd)\nimpl F {\n u0 drop(Self self) { }\n}\nu8 main() { 0 }");
     err(
         "@affine struct F(i32 fd)\nimpl F { @implicit pub u0 drop(mut Self self) { } }\nu8 main() { 0 }",
         "the receiver of an `@implicit` destructor cannot be `mut`",
@@ -172,5 +176,6 @@ fn destructors_are_called_explicitly_only_if_explicit() {
 
 #[test]
 fn static_mode_arguments_are_checked() {
-    err_labeled("@static(bound)\nu8 main() { 0 }", "the only argument of `@static` is `bounds`", &["static mode is declared here"]);
+    let src = "@static(bound)\nu8 main() { 0 }";
+    err_labeled(src, "the only argument of `@static` is `bounds`", &["static mode is declared here"]);
 }

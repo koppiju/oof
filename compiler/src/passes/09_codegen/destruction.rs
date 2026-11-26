@@ -46,7 +46,7 @@ impl<'a> Cx<'a> {
     /// Whether destroying a value of the type does anything (beyond releasing links).
     pub(crate) fn needs_drop(&self, ty: TyId) -> bool {
         match self.kind(ty) {
-            TyKind::Owner(_) | TyKind::Buffer(_) => true,
+            TyKind::Owner { .. } | TyKind::Buffer(_) => true,
             TyKind::Smu(inner) => self.needs_drop(*inner),
             TyKind::Struct { def, .. } => match self.typed.structs.get(def) {
                 Some(sig) => sig.destructor.is_some() || sig.fields.iter().any(|f| self.needs_drop(f.ty)),
@@ -83,7 +83,7 @@ impl<'a> Cx<'a> {
         let cty = self.cty(ty);
         let mut b = String::new();
         match self.kind(ty).clone() {
-            TyKind::Owner(target) => self.owner_glue(&mut b, target),
+            TyKind::Owner { target, .. } => self.owner_glue(&mut b, target),
             TyKind::Smu(inner) => {
                 let g = self.glue(inner);
                 let _ = writeln!(b, "    {g}(p, root);");
@@ -100,7 +100,7 @@ impl<'a> Cx<'a> {
             }
             TyKind::Optional(inner) => match self.opt_repr(inner) {
                 OptRepr::Ptr => {
-                    if let TyKind::Owner(target) = self.kind(inner).clone() {
+                    if let TyKind::Owner { target, .. } = self.kind(inner).clone() {
                         self.owner_glue(&mut b, target);
                     }
                 }
@@ -114,33 +114,35 @@ impl<'a> Cx<'a> {
             },
             TyKind::Struct { def, .. } => {
                 if let Some(sig) = self.typed.structs.get(&def) {
-                    self.destructor_call(&mut b, def);
+                    let mut parts = String::new();
                     for (i, field) in sig.fields.iter().enumerate() {
                         if self.needs_drop(field.ty) {
                             let g = self.glue(field.ty);
-                            let _ = writeln!(b, "    {g}(&p->f{i}, root);");
+                            let _ = writeln!(parts, "    {g}(&p->f{i}, root);");
                         }
                     }
+                    self.destructor_then_parts(&mut b, def, &parts);
                 }
             }
             TyKind::Enum { def, .. } => {
                 if let Some(sig) = self.typed.enums.get(&def) {
-                    self.destructor_call(&mut b, def);
-                    let _ = writeln!(b, "    switch (p->tag) {{");
+                    let mut parts = String::new();
+                    let _ = writeln!(parts, "    switch (p->tag) {{");
                     for (vi, v) in sig.variants.iter().enumerate() {
                         let drops: Vec<(usize, TyId)> =
                             v.fields.iter().copied().enumerate().filter(|(_, f)| self.needs_drop(*f)).collect();
                         if drops.is_empty() {
                             continue;
                         }
-                        let _ = writeln!(b, "    case {}:", v.discriminant);
+                        let _ = writeln!(parts, "    case {}:", v.discriminant);
                         for (fi, f) in drops {
                             let g = self.glue(f);
-                            let _ = writeln!(b, "        {g}(&p->u.v{vi}.f{fi}, root);");
+                            let _ = writeln!(parts, "        {g}(&p->u.v{vi}.f{fi}, root);");
                         }
-                        let _ = writeln!(b, "        break;");
+                        let _ = writeln!(parts, "        break;");
                     }
-                    let _ = writeln!(b, "    default: break;\n    }}");
+                    let _ = writeln!(parts, "    default: break;\n    }}");
+                    self.destructor_then_parts(&mut b, def, &parts);
                 }
             }
             TyKind::Array { elem, len } if len > 0 && self.needs_drop(elem) => {
@@ -155,35 +157,44 @@ impl<'a> Cx<'a> {
         );
     }
 
-    /// The call of the implicit destructor of the struct or enum `def` (if any) on the complete value `*p`.
-    fn destructor_call(&mut self, b: &mut String, def: DefId) {
-        self.destructor_call_on(b, def, "(*p)", &[]);
+    /// The call of the implicit destructor of the struct or enum `def` (if any) on the complete value `*p`, followed
+    /// by `parts` (the code for the parts of the value), which is skipped if the destructor unpacks its receiver.
+    fn destructor_then_parts(&mut self, b: &mut String, def: DefId, parts: &str) {
+        if self.typed.implicit_destructor(def).is_none() {
+            b.push_str(parts);
+            return;
+        }
+        b.push_str("    bool oof_done = false;\n");
+        self.destructor_call_on(b, def, "(*p)", &[], "&oof_done");
+        if !parts.is_empty() {
+            let _ = write!(b, "    if (!oof_done) {{\n{parts}    }}\n");
+        }
     }
 
     /// The call of the implicit destructor of the struct or enum `def` (if any) on the value `value` (a C lvalue,
-    /// passed by value and by address, see `symbols::ORIGINAL_PARAM`), with the availability mask of its fields: field `i` is unavailable if the C condition
-    /// `moved[i]` holds (missing entries: available), and a non-optional owner field also if it is null (moved
-    /// out through a link, D34).
-    pub(crate) fn destructor_call_on(&mut self, b: &mut String, def: DefId, value: &str, moved: &[Option<String>]) {
+    /// passed by value and by address, see `symbols::ORIGINAL_PARAM`), with the availability mask of its fields:
+    /// field `i` is unavailable if the C condition `moved[i]` holds (missing entries: available); `unpacked` is the
+    /// address of the flag the destructor sets if it unpacks its receiver (`symbols::UNPACKED_PARAM`).
+    pub(crate) fn destructor_call_on(
+        &mut self,
+        b: &mut String,
+        def: DefId,
+        value: &str,
+        moved: &[Option<String>],
+        unpacked: &str,
+    ) {
         let Some(dtor) = self.typed.implicit_destructor(def) else { return };
         let f = self.fn_name(dtor);
-        let field_tys: Vec<TyId> =
-            self.typed.structs.get(&def).map(|s| s.fields.iter().map(|f| f.ty).collect()).unwrap_or_default();
-        let mut bits = Vec::new();
-        for (i, ty) in field_tys.into_iter().enumerate() {
-            let mut conds: Vec<String> = moved.get(i).cloned().flatten().into_iter().collect();
-            if matches!(self.kind(ty), TyKind::Owner(_)) {
-                conds.push(format!("{value}.f{i} == NULL"));
-            }
-            if !conds.is_empty() {
-                bits.push(format!("((uint64_t)({}) << {})", conds.join(" || "), avail_bit(i as u32)));
-            }
-        }
+        let bits: Vec<String> = moved
+            .iter()
+            .enumerate()
+            .filter_map(|(i, cond)| Some(format!("((uint64_t)({}) << {})", cond.as_ref()?, avail_bit(i as u32))))
+            .collect();
         let mask = match bits.is_empty() {
             true => "~(uint64_t)0".to_string(),
             false => format!("~({})", bits.join(" | ")),
         };
-        let _ = writeln!(b, "    {f}({value}, {mask}, &{value});");
+        let _ = writeln!(b, "    {f}({value}, {mask}, &{value}, {unpacked});");
     }
 
     /// Destroys the object an owner `*p` points to (if any) and frees it.
@@ -200,7 +211,8 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether `phase` does anything for a value of the type: running user destructors (`hooks`), releasing
-    /// stored links (`release`), checking or freeing owned heap roots (`check`, `free`).
+    /// stored counted links (`release`; thin links are never counted), checking or freeing owned heap roots
+    /// (`check`, `free`).
     pub(crate) fn phase_needed(&self, phase: Phase, ty: TyId) -> bool {
         let typed = self.typed;
         match phase {
@@ -208,7 +220,7 @@ impl<'a> Cx<'a> {
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => typed.destructor(*def).is_some(),
                 _ => false,
             }),
-            Phase::Release => self.tcx().reaches(ty, true, &|k| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. })),
+            Phase::Release => self.stores_counted_links(ty, true),
             Phase::Check | Phase::Free => self.tcx().needs_check(ty),
         }
     }
@@ -244,16 +256,16 @@ impl<'a> Cx<'a> {
         let mut b = String::new();
         let kind = self.kind(ty).clone();
         let owner_target = match &kind {
-            TyKind::Owner(t) => Some(*t),
+            TyKind::Owner { target: t, .. } => Some(*t),
             TyKind::Optional(i) => match self.kind(*i) {
-                TyKind::Owner(t) => Some(*t),
+                TyKind::Owner { target: t, .. } => Some(*t),
                 _ => None,
             },
             _ => None,
         };
         let sfx = self.atomic_suffix(self.link_target(ty));
         let release_link = format!("    oofrt_release{sfx}(*p);\n");
-        let release_slice = format!("    oofrt_release{sfx}(oof_mklink((void *)p->ptr, p->root));\n");
+        let release_slice = |cx: &mut Self| format!("    oofrt_release{sfx}({});\n", cx.fat_link("p->ptr", "p->root"));
         if let Some(target) = owner_target {
             let tcty = self.cty_ref(target);
             let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {{");
@@ -274,16 +286,17 @@ impl<'a> Cx<'a> {
         } else {
             match kind {
                 TyKind::Link { .. } if phase == Phase::Release => b.push_str(&release_link),
-                TyKind::Slice { .. } if phase == Phase::Release => b.push_str(&release_slice),
+                TyKind::Slice { .. } if phase == Phase::Release => b.push_str(&release_slice(self)),
                 TyKind::Optional(inner) if phase == Phase::Release && self.opt_repr(inner) == OptRepr::Fat => {
                     match self.kind(inner) {
                         TyKind::Link { .. } => b.push_str(&release_link),
-                        _ => b.push_str(&release_slice),
+                        _ => b.push_str(&release_slice(self)),
                     }
                 }
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if phase == Phase::Hooks => {
-                    self.destructor_call(&mut b, def);
-                    self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
+                    let mut parts = String::new();
+                    self.visit_parts(ty, &mut parts, &mut |cx, b, part| cx.phase_part(b, phase, part));
+                    self.destructor_then_parts(&mut b, def, &parts);
                 }
                 TyKind::Buffer(elem) => {
                     self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
@@ -309,8 +322,7 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// The availability bit of field `i` (in the header's mask of fields moved out through links, and in the mask
-/// passed to a destructor): fields from index 63 on share bit 63.
+/// The availability bit of field `i` in the mask passed to a destructor: fields from index 63 on share bit 63.
 pub(crate) fn avail_bit(i: u32) -> u32 {
     i.min(63)
 }

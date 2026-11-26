@@ -7,15 +7,15 @@ use std.io
 
 copy struct Leaf(i64 x)
 
-@affine struct Node(i64 v, ?*Node next, [*Node] kids)
+@affine struct Node(i64 v, ?*mut Node next, [*mut Node] kids)
 
-@affine struct List(?*Node head)
+@affine struct List(?*mut Node head)
 
-u0 link(&mut Node from, *Node to) {
+u0 link(&mut Node from, *mut Node to) {
     from.next = some(to)
 }
 
-u0 adopt(&mut Node parent, *Node kid) {
+u0 adopt(&mut Node parent, *mut Node kid) {
     parent.kids.push(kid)
 }
 
@@ -27,14 +27,14 @@ i64 sum(&Node n) {
 }
 
 u8 main() {
-    mut l := new List(some(new Node(1, none, new [*Node])))
+    mut l := new List(some(new Node(1, none, new [*mut Node])))
     if some(h) = &mut l.head {
-        link(h, new Node(2, none, new [*Node]))
-        for i in 0..6 { adopt(h, new Node(10 * i as i64, none, new [*Node])) }
-        if some(n) = &mut h.next { adopt(n, new Node(100, none, new [*Node])) }
-        io::println("sum %", sum(h))
+        link(h, new Node(2, none, new [*mut Node]))
+        for i in 0..6 { adopt(h, new Node(10 * i as i64, none, new [*mut Node])) }
+        if some(n) = &mut h.next { adopt(n, new Node(100, none, new [*mut Node])) }
+        io::println(f"sum {sum(h)}")
     }
     leaf := new Leaf(7)
-    io::println("leaf %", leaf.x)
+    io::println(f"leaf {leaf.x}")
     0
 }

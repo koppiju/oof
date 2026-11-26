@@ -1,6 +1,6 @@
-//! Where things come from, for diagnostics: labels at declarations ("`x` is declared here"), and the sources of
-//! expected types (the declared type of a variable, the parameter an argument is passed to, the return type), which
-//! a type mismatch names next to the mismatched expression.
+//! Where things come from, for diagnostics: labels at declarations ("`x` is declared here"), spelling suggestions
+//! for unknown names, and the sources of expected types (the declared type of a variable, the parameter an argument
+//! is passed to, the return type), which a type mismatch names next to the mismatched expression.
 //!
 //! A source is registered for the span of the expression that must have the expected type
 //! ([`Checker::check_coerce_because`], [`Checker::coerce_because`]); a mismatch of an expression with exactly that
@@ -13,7 +13,18 @@ use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
-use crate::utils::diag::Label;
+use crate::utils::diag::{Diag, Fix, Label};
+use crate::utils::suggest::closest;
+
+/// `d`, an error about the unknown name `bool` at its primary location, explaining that the boolean type is spelled
+/// `u1` (`docs/language-reference/src/types/primitive.md`), with the fix.
+fn renamed_bool(d: Diag) -> Diag {
+    let span = d.span;
+    let why = "the boolean type is spelled `u1` since 0.0.7 (the one-bit type next to `u0`); `bool` is no longer a type \
+               name";
+    d.note(why)
+        .fix(Fix::replace("write `u1`", span, "u1"))
+}
 
 impl<'p> Checker<'p> {
     /// A label at the declaration of `def`.
@@ -78,11 +89,45 @@ impl<'p> Checker<'p> {
         Some(self.def_label(cand.def, format!("variant `{name}` is declared here")))
     }
 
+    /// A label at the error set clause of the function being checked (`!E`), if it has one.
+    pub(super) fn errset_clause_label(&mut self) -> Option<Label> {
+        let set = self.ty_str(self.b.errset?);
+        let info = self.fn_items.get(&self.b.owner?)?;
+        let (first, last) = (info.f.sig.errset.first()?, info.f.sig.errset.last()?);
+        let msg = format!("the function may fail with the errors of `{set}`, declared here");
+        Some(Label { module: info.module, span: first.span.to(last.span), msg })
+    }
+
     /// A label at the return type of the function being checked.
     pub(super) fn return_type_label(&mut self) -> Option<Label> {
         let ts = self.ty_str(self.b.ret?);
         let info = self.fn_items.get(&self.b.owner?)?;
         let msg = format!("the function returns `{ts}`, declared here");
         Some(Label { module: info.module, span: info.f.sig.ret.span, msg })
+    }
+
+    /// `d` with a hint for the unknown name `name`: a similar name visible here (a local variable or a name of the
+    /// module) if there is one, else `otherwise`.
+    pub(super) fn unknown_name_hint(&self, d: Diag, name: &str, otherwise: &str) -> Diag {
+        if name == "bool" {
+            return renamed_bool(d);
+        }
+        let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(String::as_str));
+        let names: Vec<&str> = locals.chain(self.program.visible_names(self.module)).collect();
+        self.suggestion_hint(d, name, names, otherwise)
+    }
+
+    /// `d` with a hint naming the candidate closest to `name` (`did you mean ..?`), else `otherwise`.
+    pub(super) fn suggestion_hint<'c>(
+        &self,
+        d: Diag,
+        name: &str,
+        candidates: impl IntoIterator<Item = &'c str>,
+        otherwise: &str,
+    ) -> Diag {
+        match closest(name, candidates) {
+            Some(c) => d.hint(format!("a similar name exists: `{c}`")),
+            None => d.hint(otherwise),
+        }
     }
 }

@@ -1,6 +1,8 @@
+//@ hbc: full
 //@ panic: runtime check L
 // Consuming the target of an owner frees its storage, so the lifetime check `L` still applies: here a link into
-// the target outlives it.
+// the target outlives it and is used afterwards (the optimized analysis rejects the program, D124).
+use std.io
 copy struct Leaf(
     i32 id,
 )
@@ -21,5 +23,6 @@ u8 main() {
         h.r = some(&p.b)
         a := p.a        // moves out of `*p`: the storage of `*p` is freed at the end of the block
     }
+    if some(b) = h.r { io::println(f"{*b}") }
     0
 }

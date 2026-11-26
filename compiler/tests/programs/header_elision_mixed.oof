@@ -8,7 +8,7 @@ copy struct Payload(i64 weight)
 
 @affine struct Node(i64 id, ?&Node peer, *Payload payload)
 
-@affine struct Net([*Node] nodes)
+@affine struct Net([*mut Node] nodes)
 
 u0 connect(&mut Net net) {
     n := net.nodes.len
@@ -34,15 +34,15 @@ u0 disconnect(&mut Net net) {
 }
 
 u8 main() {
-    mut net := new Net(new [*Node])
+    mut net := new Net(new [*mut Node])
     for i in 0..6 {
         net.nodes.push(new Node(i as i64, none, new Payload(10 * i as i64)))
     }
     connect(&mut *net)
-    io::println("weight %", weight(&*net))
+    io::println(f"weight {weight(&*net)}")
     disconnect(&mut *net)
     while some(n) = net.nodes.pop() {
-        io::println("drop % %", n.id, n.payload.weight)
+        io::println(f"drop {n.id} {n.payload.weight}")
     }
     0
 }

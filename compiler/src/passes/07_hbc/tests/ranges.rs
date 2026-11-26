@@ -6,7 +6,7 @@ use crate::datastructures::ir::mir::{Rvalue, StatementKind};
 use crate::passes::hbc::dataflow::loop_heads;
 
 /// Functions whose results are not known.
-const ANY: &str = "bool any() { true }\nusize pick(usize x) { x }\n";
+const ANY: &str = "u1 any() { true }\nusize pick(usize x) { x }\n";
 
 impl Out {
     /// The integer `Add`, `Sub` and `Mul` operations of a function that keep their overflow check, in MIR order.
@@ -80,7 +80,7 @@ fn ranges_hash_modulo_a_constant() {
 fn ranges_casts_from_narrower_types() {
     assert!(proven("i64 f(u8 a, u8 b) { a as i64 + b as i64 * 1000 }"));
     assert!(proven("u32 f(u16 a, u16 b) { a as u32 * b as u32 }"));
-    assert!(proven("i32 f(bool a, bool b) { a as i32 - 48 + b as i32 }"));
+    assert!(proven("i32 f(u1 a, u1 b) { a as i32 - 48 + b as i32 }"));
     assert!(proven("i64 f(i32 a) { a as i64 - 1 }"));
 }
 
@@ -222,7 +222,7 @@ fn full_mode_keeps_every_overflow_check() {
 #[test]
 fn loop_heads_are_the_targets_of_back_edges() {
     let o = run("u0 f(usize n) { mut i := 0usize\n while i < n { for j in 0..i { x := any() }\n i += 1 }\n \
-                 if n > 2 { x := any() } }\nbool any() { true }\nu8 main() { 0 }");
+                 if n > 2 { x := any() } }\nu1 any() { true }\nu8 main() { 0 }");
     let heads = |f: &str| loop_heads(&o.mir.bodies[&o.def(f)]).into_iter().filter(|head| *head).count();
     assert_eq!(heads("f"), 2);
     assert_eq!(heads("any"), 0);

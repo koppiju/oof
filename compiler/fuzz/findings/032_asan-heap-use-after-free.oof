@@ -1,0 +1,26 @@
+// oof-fuzz finding: asan-heap-use-after-free
+// generated from seed 4476 (minimized)
+// violation:
+//   optimized/parent: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free r-optimized-parent.c:357 in oof_f_10
+// outcomes of the minimized program:
+//   full/parent: panic: runtime check L0001 in f2 failed: the object is destroyed or relocated while links to it still exist   at <program>:4:21 (0 lines of output)
+//   full/label: panic: runtime check L0001 in f2 failed: the object is destroyed or relocated while links to it still exist   at <program>:4:21 (0 lines of output)
+//   optimized/parent: sanitizer: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free r-optimized-parent.c:357 in oof_f_10
+//   optimized/label: sanitizer: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free r-optimized-label.c:370 in oof_f_10
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+@affine struct S0(i32 v, ?*mut S1 f1, ?*mut S1 f2)
+@affine struct S1(i32 v, ?*mut S0 f1, [&S1] f2, i32 f3)
+u0 f2(&mut ?*mut S0 p1) {
+    mut *mut S0 x8 = (*p1)?!
+}
+u8 main() {
+    mut i32 cs = 0
+    mut ?*mut S0 x21 = some(new S0(1, none, some(new S1(1, none, new [&S1], 1))))
+    &mut S0 x22 = &mut *x21?!
+    mut *mut S1 x23 = new S1(1, none, new [&S1], cs)
+    swap(&mut x21, &mut x23.f1)
+    f2(&mut x23.f1)
+    swap(&mut x22.f1, &mut x22.f2)
+    0
+}

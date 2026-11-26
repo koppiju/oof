@@ -123,7 +123,7 @@ impl<'a> Cx<'a> {
     pub(crate) fn needs_isolation_glue(&self, ty: TyId) -> bool {
         !self.is_zst(ty)
             && self.tcx().reaches(ty, true, &|k| {
-                matches!(k, TyKind::Owner(_) | TyKind::Buffer(_) | TyKind::Link { .. } | TyKind::Slice { .. })
+                matches!(k, TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Link { .. } | TyKind::Slice { .. })
             })
     }
 
@@ -160,9 +160,9 @@ impl<'a> Cx<'a> {
             TyKind::Optional(inner) if matches!(self.kind(inner), TyKind::Link { .. } | TyKind::Slice { .. }) => {
                 b.push_str("    oofrt_iso_link(iso, p->root);\n")
             }
-            TyKind::Owner(target) => self.isolation_owned(&mut b, target),
-            TyKind::Optional(inner) if matches!(self.kind(inner), TyKind::Owner(_)) => {
-                if let TyKind::Owner(target) = self.kind(inner).clone() {
+            TyKind::Owner { target, .. } => self.isolation_owned(&mut b, target),
+            TyKind::Optional(inner) if matches!(self.kind(inner), TyKind::Owner { .. }) => {
+                if let TyKind::Owner { target, .. } = self.kind(inner).clone() {
                     self.isolation_owned(&mut b, target);
                 }
             }

@@ -1,7 +1,7 @@
 # Global variables
 
 ```text
-global_decl = [ "mut" | "smu" ] type identifier "=" const_expr terminator ;
+global_decl = [ "mut" | "smu" ] type identifier "=" expr terminator ;
 ```
 
 A global variable is declared at module level like a local variable with an explicit type, without a keyword
@@ -24,7 +24,10 @@ mut u64 request_count = 0
    if it is followed by `(` or by type parameters `[`. `static` is a reserved word; writing it in front of a global
    variable is an error that suggests removing it.
 2. The type must be written explicitly. The shorthand `name := e` is not allowed. The type must not be `u0`.
-3. Every global variable has an initializer, which must be a [constant expression](#constant-expressions).
+3. Every global variable has an initializer. If it is a [constant expression](#constant-expressions), the compiler
+   computes it; otherwise it runs when the program (for `@tls`: the thread) starts (see
+   [Run-time initializers](#run-time-initializers); *since 0.0.6*, before that only constant expressions were
+   allowed).
 4. A global variable is immutable unless declared `mut` or `smu`. **Every mutable global variable must be either
    `@tls` (thread-local) or `smu`** (shared-mutable, accessed in `lock` blocks; see [Concurrency](../concurrency.md)):
 
@@ -34,13 +37,15 @@ mut u64 request_count = 0
    ```
 5. A global variable is never moved-out or uninitialized. Moving out of a global is a compile error. A global of an
    optional type can be emptied by assigning `none` or with `replace`.
-6. Immutable global variables are placed in read-only storage. Linking to them with `&` is always allowed and
-   yields a link that is valid for the whole execution.
+6. Immutable global variables never change after their initialization: those with constant initializers are placed
+   in read-only storage, those with run-time initializers are written once before `main`. Linking to them with `&`
+   is always allowed and yields a link that is valid for the whole execution.
 
 ## `@tls`
 
 A global variable marked `@tls` (*thread-local storage*) has one instance per thread. Each instance is
-initialized with the declared constant when its thread starts. Code running in a thread accesses the instance of
+initialized by the global's initializer when its thread starts (*since 0.0.6* the initializer may be any
+expression, see [Initialization order](#initialization-order)). Code running in a thread accesses the instance of
 that thread.
 
 - Reads and writes of a `@tls` variable from safe code are allowed. Since no other thread can access the instance,
@@ -48,9 +53,11 @@ that thread.
 - A link to a `@tls` variable is valid only on the thread that created it. Passing such a link to another thread is
   prevented by the rules in [Concurrency](../concurrency.md).
 - A `@tls` variable may have a move type, for example `?*Node`, which is initialized with `none` and assigned at
-  run time. The values held by a thread's `@tls` variables are destroyed when the thread terminates normally. Within
-  a module this happens in reverse declaration order, and the order between modules is unspecified. For the main
-  thread this happens after `main` returns. A panic aborts the process without destroying anything.
+  run time. The values held by a thread's `@tls` variables are destroyed when the thread terminates normally, in
+  the reverse initialization order (*since 0.0.6*; before, they were not destroyed): for the thread of a context
+  when the context's code has finished, for the main thread after `main` returns. The type must therefore be
+  affine, or a [linear global](#linear-globals) that the thread empties. A panic aborts the process without
+  destroying anything.
 
 ```oof
 @tls
@@ -82,9 +89,10 @@ array lengths. A constant expression is one of:
   resulting type has no destructor and contains no owner,
 - a block `{ c }` containing only a constant expression.
 
-Function calls (other than the constructors above), `new`, reads of mutable or `@tls` globals, and `unsafe` are
-not allowed. An integer overflow, a division by zero, or an out-of-range conversion of a literal during
-evaluation is a compile error.
+Function calls (other than the constructors above), `new`, lambdas, reads of mutable or `@tls` globals and of globals
+with run-time initializers, and `unsafe` are not constant expressions: an initializer containing them is a run-time
+initializer. Array lengths and enum discriminants must be constant expressions. An integer overflow, a division by
+zero, or an out-of-range conversion of a literal during evaluation of a constant expression is a compile error.
 
 The initializers of global variables can refer to each other in any order, but not cyclically:
 
@@ -93,13 +101,127 @@ u32 A = B + 1
 u32 B = 2           // ok, A = 3
 u32 C = D
 u32 D = C           // error: cyclic initialization of `C` and `D`
-u32 E = compute()   // error: function calls are not constant expressions
+u32 E = compute()   // ok since 0.0.6: a run-time initializer
 ```
 
-*Note:* a future version will allow non-constant initializers, evaluated before `main`.
+## Run-time initializers
 
-## Program initialization
+*Since 0.0.6* (D103; first for `smu` globals, then for all globals). The initializer of a global may be any
+expression of its type: it may call functions, allocate with `new`, build growable arrays and be a lambda. An
+initializer that is not a constant expression, or that reads a global with such an initializer, runs at run time,
+on the thread whose instance it initializes — before `main` on the main thread for the globals shared by all
+threads; for a `@tls` global on every thread when the thread starts (contexts started by the functions an
+initializer calls are joined in them, as always):
 
-Global variables (except `@tls` ones) are initialized when the program is loaded, before any code runs. They
-hold no owned objects, so they need no destruction. The main thread's `@tls` variables are initialized when the program
-starts, and those of other threads when the thread starts. Then `main` is called.
+```oof
+[u32] PRIMES = sieve(1_000)            // immutable, computed once before `main`
+u32 COUNT = PRIMES.len as u32          // reads a global with a run-time initializer: run-time too
+smu [Task] tasks = load_tasks()        // calls a function, allocates
+@tls mut [u8] scratch = new [u8]       // one buffer per thread, allocated when the thread starts
+fn u32 (u32) SCALE = (u32 x) => x * 2  // a lambda
+```
+
+## Initialization order
+
+The initializers run in this order:
+
+1. the globals shared by all threads (immutable and `smu` globals), before `main`, on the main thread:
+   1. the constant initializers, each after the globals it reads (they read only immutable globals);
+   2. the run-time initializers, module by module — a module after the modules it uses (in the order of its `use`
+      items) — and in declaration order within a module;
+2. the `@tls` globals, on every thread when it starts (on the main thread after the shared globals, before
+   `main`): first the constant initializers, then the run-time ones in the same order as above.
+
+An initializer may only read the globals initialized before it, also through the functions it calls (or starts as
+contexts, or refers to as function values). Reading a global that is initialized later, or the global itself, is a
+compile error that labels both globals with their places in the order and the read:
+
+```text
+error: the initializer of `total` reads `parts`, which is initialized after it
+note: `total` is initialized 1st among the run-time initializers
+note: `parts` is initialized 2nd among the run-time initializers
+note: `parts` is read here, in `sum_parts`
+hint: declare `parts` before `total`, or compute the value without reading `parts`
+```
+
+In particular, the initializer of a shared global cannot read a `@tls` global (``the initializer of `total` reads
+the `@tls` global `factor`, which is initialized after it``). A context started by an initializer runs on a thread
+of its own, which initializes its `@tls` globals first: the context may read them, but not the global whose
+initializer is still running or the globals after it. The initializer of a `@tls` global must not start a context
+at all, also not through the functions it calls: the context's thread would run the same initializer again, and
+start another context, without end (``the initializer of the `@tls` global `worker_id` starts a context``).
+
+## Program initialization and end
+
+The constant initializers that the compiler folds are part of the program; the others run in the order above
+when the program starts, before any other code: the shared globals, then the main thread's `@tls` globals. Then
+`main` is called. A context's thread initializes its `@tls` globals before it runs the context's code.
+
+When a thread ends (the code of a context has finished, or `main` has returned), its `@tls` globals are destroyed
+in the reverse initialization order. After `main` returns (all contexts have been joined by then: promises are
+linear and no global may hold one) and the main thread's `@tls` globals are destroyed, the shared globals are
+destroyed in the reverse initialization order, running the destructors of the objects they own. The types of all
+globals must therefore be affine, except for linear globals that the program empties (below).
+
+## Linear globals
+
+*Since 0.0.6.* A global of a linear type is allowed if its type can hold nothing — an optional `?T` or a growable
+array `[T]` (of a linear `T`): when its thread ends, it must be **provably empty**, a static obligation like the
+emptiness of [arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements), checked in every mode.
+
+- The obligation point is the end of `main` for every linear global (all contexts have been joined there), and for
+  a `@tls` global also the end of every `context` block, where the context's thread destroys its instance.
+- The global is known to be empty after `g = none`, `g = new [T]` or `replace(&mut g, none)`; on the branch where
+  a test shows it (`if g == none`, `g.len == 0`, a `pop` that returned `none`), also through a link to it, such as
+  the binding of `lock g as mut v`; and after `assume g == none` or `assume g.len == 0`. It is empty at the start if
+  its initializer is `none` or `new [T]`.
+- The fact survives only while nothing may write the global: an assignment, a mutable link to it (a `lock g as mut`
+  block), `push`, and every call of a function that **may write** it — directly, through the functions it calls, the
+  destructors it runs or the contexts it starts; a call through a function pointer may write every global. A
+  mutable link into the global writes it as well: a write through it or through a copy of it, and a call given it.
+  If such a link may leave the function that created it (given to a call, stored outside a local variable,
+  returned), every call and every write through a link may write the global.
+- A context runs concurrently from its start until it is joined, so every operation that may join a context —
+  `Promise::join`, `Promise::cancel`, a call of a function that may join one (also through destructors and function
+  pointers) — counts as a write of every global that some context may write, including what the `@tls`
+  initializers that every context's thread runs first may write. The global must therefore be emptied
+  (or tested, or assumed empty) after the last join. This is sound without a runtime check: promises are linear and
+  held only along the spawn tree, so every context has been joined before `main` ends, and after the last possible
+  join no context runs.
+- An immutable linear global keeps the value of its initializer: it must be initialized empty.
+- No destructor of another global may write it: those run after `main`, when nothing can empty it any more.
+- Assigning a linear global destroys its old value implicitly, which is an error: `replace` exchanges the value and
+  returns the old one.
+
+```oof
+struct Conn(i32 id)
+smu [Conn] pool = new [Conn]
+@tls mut ?Conn current = none
+
+u8 main() {
+    if some(c) = replace(&mut current, some(Conn(1))) { close(c) }
+    lock pool as mut p { p.push(Conn(2)) }
+    if some(c) = replace(&mut current, none) { close(c) }   // `current` is empty
+    lock pool as mut p { while some(c) = p.pop() { close(c) } }   // `pool` is empty
+    0
+}
+```
+
+Otherwise the program is rejected, with the global, the operation that may have refilled it and the end of `main`:
+
+```text
+error: the global `current` holds linear values and may not be empty when `main` ends
+note: `current` is declared here with type `?Conn`
+note: `current` may be refilled here
+note: `current` must be empty at the end of `main`
+hint: consume its contents before the end of `main`: `if some(x) = replace(&mut current, none) { .. }`, or check it
+      at run time with `assume current == none`
+```
+
+A linear global of any other type (`smu Conn conn = ..`) is still an error: a value is never moved out of a global,
+so it could never be consumed; declare it `?Conn`.
+
+*Implementation note.* A `@tls` global is C `_Thread_local` storage. The generated `main` registers the functions
+initializing and destroying the `@tls` globals with the runtime, which runs them at the start and end of the thread
+of every context; the main thread runs them around `main`. A context's thread is started for the context and ends
+with it, so the `@tls` globals have exactly the lifetime of the context's code.

@@ -3,11 +3,18 @@
 //!
 //! | uses inside the block | capture |
 //! |---|---|
-//! | only copies of the value (copy type) | [`CaptureMode::Copy`] |
+//! | a copy value (copy type without links) that is read, but not linked explicitly (D95) | [`CaptureMode::Copy`] |
+//! | only copies of the value (other copy types) | [`CaptureMode::Copy`] |
 //! | the value (or a part of it) is moved | [`CaptureMode::Move`] |
-//! | the place is written, or linked mutably | [`CaptureMode::Write`] |
+//! | the place is linked mutably, or written (except copy values) | [`CaptureMode::Write`] |
 //! | otherwise (the place is read or linked) | [`CaptureMode::Read`], or [`CaptureMode::Write`] if the value stores mutable links |
 //! | a `smu` variable | [`CaptureMode::Smu`] |
+//!
+//! A copy value is captured by value even where the block reads it in place (printed, a field read, the receiver
+//! of a method), so that its context does not depend on the enclosing scope. Writing a copy value captured this
+//! way is an error: the write would change the context's copy only. Links are taken only where the code writes
+//! them: `&x` / `&mut x`, `with x as v`, `lock`, `for v in &x`; the links the type checker inserts (receivers,
+//! operands of comparisons) count as uses in place.
 //!
 //! A use is classified like MIR construction treats it: an operand of a copy type copies, an operand of a move
 //! type moves; the base of a field, index or owner dereference is a place with the access of the whole expression
@@ -19,7 +26,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::datastructures::ir::hir::{
-    BindingMode, Body, CaptureMode, Coercion, Cond, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatId, PatKind,
+    BindingMode, Body, CaptureMode, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatId,
+    PatKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -30,10 +38,12 @@ use crate::passes::mir_build::TyCx;
 enum Use {
     /// evaluated into an operand (copied or moved)
     Value,
-    /// a place that is read (or linked immutably)
+    /// a place that is read in place (or linked immutably by the type checker)
     Read,
-    /// a place that is written (or linked mutably)
+    /// a place that is written in place (or linked mutably by the type checker)
     Write,
+    /// a place the code links to explicitly (`&x`, `with`, `lock`, `for v in &x`)
+    Link { mutable: bool },
 }
 
 /// A captured local with its mode.
@@ -51,17 +61,25 @@ pub(crate) struct BadCapture {
     /// the declaration of the local, with a label text
     pub decl: (Span, String),
     pub why: &'static str,
-    pub hint: &'static str,
+    pub hint: String,
 }
 
 /// The locals of `body` (declared outside of the context block `root`) that the block uses, in the order of the
 /// locals, with their capture modes.
 pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId) -> Result<Vec<Captured>, BadCapture> {
-    let mut c = Classifier { tcx, body, inner: HashSet::new(), uses: BTreeMap::new() };
+    let mut c = Classifier { tcx, body, inner: HashSet::new(), uses: BTreeMap::new(), copy_writes: BTreeMap::new() };
     c.declared_inside(root);
     c.walk(root, Use::Value);
     let mut out = Vec::new();
     for (local, (mut mode, span)) in c.uses {
+        if let Some(write) = c.copy_writes.get(&local) {
+            match mode {
+                CaptureMode::Copy => return Err(write_to_copy(body, local, *write)),
+                // an explicit link to the value: captured by link as before D95, the write goes through the link
+                CaptureMode::Read => mode = CaptureMode::Write,
+                _ => {}
+            }
+        }
         // a shared view does not protect the targets of mutable links stored in the value: the enclosing code could
         // read such a link (a read, allowed by the view) and write through it while the context reads (hole H1 of
         // the structured-contexts paper); an exclusive view keeps the enclosing code from reading the value at all
@@ -78,13 +96,34 @@ pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId) -> Result<Vec<Capt
                     decl: (decl.span, format!("the link `{}` is declared here", decl.name)),
                     why: "a link copied into a context could reach storage of the enclosing code while it changes",
                     hint: "use the linked variable itself in the context (it is then used by link and protected by a \
-                           view while the context runs), or share the data in `smu` storage",
+                           view while the context runs), or share the data in `smu` storage"
+                        .into(),
                 });
             }
         }
         out.push(Captured { local, mode });
     }
     Ok(out)
+}
+
+/// The error for a write at `span` to the copy value `local`, which the context captures by value (D95).
+fn write_to_copy(body: &Body, local: LocalId, span: Span) -> BadCapture {
+    let decl = body.local(local);
+    BadCapture {
+        span,
+        msg: format!(
+            "`{}` is a copy captured by the context: writes inside the context would not be seen outside",
+            decl.name
+        ),
+        decl: (decl.span, format!("`{}` is declared here; the context gets its own copy when it starts", decl.name)),
+        why: "a context captures the copy values it uses by value, so that it does not depend on the scope that \
+              started it",
+        hint: format!(
+            "to change the value only inside the context, copy it into a local there (`mut c := {}`); to share it \
+             with the enclosing code, declare it `smu` and write it in a `lock` block",
+            decl.name
+        ),
+    }
 }
 
 struct Classifier<'a, 'b> {
@@ -94,6 +133,8 @@ struct Classifier<'a, 'b> {
     inner: HashSet<LocalId>,
     /// the strongest use of each captured local so far, with the span of the use that decided it
     uses: BTreeMap<LocalId, (CaptureMode, Span)>,
+    /// the first write in place to each captured copy value (an error unless it is captured by link)
+    copy_writes: BTreeMap<LocalId, Span>,
 }
 
 impl Classifier<'_, '_> {
@@ -134,17 +175,28 @@ impl Classifier<'_, '_> {
             return;
         }
         let decl = self.body.local(l);
+        let copy_value = self.tcx.is_copy(decl.ty) && !self.tcx.has_link(decl.ty);
+        if u == Use::Write && copy_value && !decl.smu {
+            self.copy_writes.entry(l).or_insert(span);
+        }
         let mode = match u {
             _ if decl.smu => CaptureMode::Smu,
             Use::Value if self.tcx.is_copy(decl.ty) => CaptureMode::Copy,
             Use::Value => CaptureMode::Move,
-            Use::Read => CaptureMode::Read,
-            Use::Write => CaptureMode::Write,
+            Use::Read | Use::Write if copy_value => CaptureMode::Copy,
+            Use::Read | Use::Link { mutable: false } => CaptureMode::Read,
+            Use::Write | Use::Link { mutable: true } => CaptureMode::Write,
         };
         let e = self.uses.entry(l).or_insert((mode, span));
         if rank(mode) > rank(e.0) {
             *e = (mode, span);
         }
+    }
+
+    /// Whether the link `link` to `place` was inserted by the type checker (a method receiver, an operand of a
+    /// comparison) rather than written as `&place`: an inserted link is derived from its place and has its origin.
+    fn inserted_link(&self, link: ExprId, place: ExprId) -> bool {
+        self.body.expr(link).origin == self.body.expr(place).origin
     }
 
     /// The use of the base of a field, index, owner dereference or unwrap whose result is used as `u`: a value of
@@ -199,7 +251,7 @@ impl Classifier<'_, '_> {
         match &ex.kind {
             ExprKind::Local(l) => self.record(*l, u, span),
             ExprKind::Deref(inner) => match self.kind(self.ty(*inner)) {
-                TyKind::Owner(_) => self.walk(*inner, self.base_use(u, ty)),
+                TyKind::Owner { .. } => self.walk(*inner, self.base_use(u, ty)),
                 // the link (or raw pointer) itself is copied
                 _ => self.walk(*inner, Use::Value),
             },
@@ -212,7 +264,14 @@ impl Classifier<'_, '_> {
                 self.walk(*base, bu);
                 self.walk(*index, Use::Value)
             }
-            ExprKind::Link { mutable, place } => self.walk(*place, if *mutable { Use::Write } else { Use::Read }),
+            ExprKind::Link { mutable, place } => {
+                let u = if self.inserted_link(e, *place) {
+                    if *mutable { Use::Write } else { Use::Read }
+                } else {
+                    Use::Link { mutable: *mutable }
+                };
+                self.walk(*place, u)
+            }
             ExprKind::Assign { place, value, .. } => {
                 self.walk(*place, Use::Write);
                 self.walk(*value, Use::Value)
@@ -243,8 +302,14 @@ impl Classifier<'_, '_> {
             }
             ExprKind::Intrinsic { kind, args } => {
                 let u = match kind {
-                    // the length of a place, the printed values: read in place
-                    Intrinsic::Len | Intrinsic::Print | Intrinsic::Println => Use::Read,
+                    // the length of a place, the printed values, the places a memory predicate asks about: read
+                    // in place
+                    Intrinsic::Len
+                    | Intrinsic::Print
+                    | Intrinsic::Println
+                    | Intrinsic::Unlinked
+                    | Intrinsic::Owns
+                    | Intrinsic::Unviewed => Use::Read,
                     _ => Use::Value,
                 };
                 self.walk_all(args, u)
@@ -274,11 +339,11 @@ impl Classifier<'_, '_> {
             ExprKind::For { iter, body, .. } => {
                 match iter {
                     ForIter::Range { lo, hi, .. } => self.walk_all(&[*lo, *hi], Use::Value),
-                    ForIter::Elements { seq, mutable } => {
+                    ForIter::Elements { seq, access } => {
+                        let mutable = *access == ElemAccess::Link { mutable: true };
                         let su = match self.kind(self.ty(*seq)) {
                             TyKind::Slice { .. } => Use::Value,
-                            _ if *mutable => Use::Write,
-                            _ => Use::Read,
+                            _ => Use::Link { mutable },
                         };
                         self.walk(*seq, su)
                     }
@@ -287,12 +352,12 @@ impl Classifier<'_, '_> {
                 self.walk(*body, Use::Value)
             }
             ExprKind::With { mutable, place, body, .. } => {
-                self.walk(*place, if *mutable { Use::Write } else { Use::Read });
+                self.walk(*place, Use::Link { mutable: *mutable });
                 self.walk(*body, u)
             }
             ExprKind::Lock { targets, body } => {
                 for t in targets {
-                    self.walk(t.place, if t.mutable { Use::Write } else { Use::Read });
+                    self.walk(t.place, Use::Link { mutable: t.mutable });
                 }
                 self.walk(*body, u)
             }

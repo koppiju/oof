@@ -8,7 +8,9 @@
  * is then NULL everywhere.
  *
  * Runtime checks call oofrt_fail with the stable instrumentation id of the check (e.g. "L0003"
- * in function "list::remove"), which also appears in the instrumentation report.
+ * in function "list::remove"), which also appears in the instrumentation report. A check can also
+ * run as the *test* of a memory predicate (`unlinked(x)`): its site then has a `result`, and
+ * oofrt_fail clears the result and returns instead of panicking.
  */
 #ifndef OOFRT_H
 #define OOFRT_H
@@ -17,6 +19,24 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+
+/* Workaround for a miscompilation by GCC 15.2 at -O1 (not at -O2/-O3, not with clang); the generated C is valid.
+ * Pattern: `f` passes the address of a local inside an aggregate that is passed in memory (more than two words,
+ * like a slice) to `g`, and `g` only reads through that address in a callee inlined into it. IPA mod/ref then loses
+ * the loads of the inlined callee, declares `g` const and dead-store elimination removes the stores to the local
+ * before the call (`x in a` on a local array: `std.cmp::slice_contains` inlines `Eq::eq`); it reproduces in
+ * plain C without the runtime. Switching off IPA mod/ref avoids it; the pragma is limited to GCC proper (clang defines
+ * `__GNUC__` too but has no such pass). */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("no-ipa-modref")
+#endif
+
+/* The assembler name of the C symbol `name` (a string literal). Functions declared in an `extern "C"` block are
+ * declared under a private C name bound to their symbol with `__asm__(OOFRT_SYMBOL("name"))`, so that their oof
+ * signature cannot conflict with a declaration of the same function in a system header. */
+#define OOFRT_STR_(x) #x
+#define OOFRT_STR(x) OOFRT_STR_(x)
+#define OOFRT_SYMBOL(name) OOFRT_STR(__USER_LABEL_PREFIX__) name
 
 /* --------------------------------------------------------------------------------------------- */
 /* headers                                                                                       */
@@ -38,8 +58,6 @@ enum {
      * `hbc/ownership-forest.md`, "Representations"): the ownership parent (header of the owning root) or the
      * ownership root (header of the root of the object's ownership tree); NULL for ownership roots in both */
     OOFRT_OWNER,
-    /* availability bits of fields that may be moved out through links (1 = moved out) */
-    OOFRT_MOVED,
     /* number of words of a full header */
     OOFRT_HEADER_WORDS
 };
@@ -48,7 +66,6 @@ enum {
 
 static inline uint64_t *oofrt_links_of(oofrt_header *h) { return &h[OOFRT_LINKS]; }
 static inline int64_t *oofrt_views_of(oofrt_header *h) { return (int64_t *)&h[OOFRT_VIEWS]; }
-static inline uint64_t *oofrt_moved_of(oofrt_header *h) { return &h[OOFRT_MOVED]; }
 /* the ownership parent or root label (stored as an integer word) */
 static inline oofrt_header *oofrt_owner_of(const oofrt_header *h) { return (oofrt_header *)(uintptr_t)h[OOFRT_OWNER]; }
 static inline void oofrt_set_owner(oofrt_header *h, oofrt_header *owner) { h[OOFRT_OWNER] = (uintptr_t)owner; }
@@ -121,6 +138,8 @@ typedef struct oofrt_site {
     const char *file;
     uint32_t line;
     uint32_t column;
+    /* NULL for a check; for the test of a memory predicate the result, cleared if the check fails */
+    bool *result;
 } oofrt_site;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -132,7 +151,8 @@ _Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uin
  * for a failed call handled by `!!` (callee not NULL) */
 _Noreturn void oofrt_panic_error(const char *error, const char *callee, const char *file, uint32_t line,
                                  uint32_t column);
-_Noreturn void oofrt_fail(const oofrt_site *site, const char *msg);
+/* panics naming the failed check, or, for the site of a test, clears its result and returns */
+void oofrt_fail(const oofrt_site *site, const char *msg);
 
 /* --------------------------------------------------------------------------------------------- */
 /* allocation                                                                                    */
@@ -214,6 +234,20 @@ static inline void oofrt_check_unlinked_atomic(oofrt_header *root, const oofrt_s
     }
 }
 
+/* the test of `unlinked(p)` for a place reached through a counted link (D130): that link is the access path itself,
+ * so up to `path` links may point into the root */
+static inline void oofrt_check_linked_at_most(oofrt_header *root, uint64_t path, const oofrt_site *site) {
+    if (root && *oofrt_links_of(root) > path) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
+static inline void oofrt_check_linked_at_most_atomic(oofrt_header *root, uint64_t path, const oofrt_site *site) {
+    if (root && __atomic_load_n(oofrt_links_of(root), __ATOMIC_RELAXED) > path) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
 static inline int64_t oofrt_load_views(oofrt_header *root, bool atomic) {
     return atomic ? __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED) : *oofrt_views_of(root);
 }
@@ -263,6 +297,9 @@ oofrt_task *oofrt_task_new(void (*run)(void *env), void *env, void *result);
 /* a: the task holds a view on `root` (exclusive: only its thread may access the root) until it is joined */
 void oofrt_task_view(oofrt_task *task, oofrt_header *root, bool exclusive, const oofrt_site *site);
 void oofrt_task_start(oofrt_task *task);
+/* the functions every context thread runs when it starts and before it ends: they initialize and destroy the
+ * thread's `@tls` globals. Set by the generated `main` before the first context starts. */
+void oofrt_thread_hooks(void (*start)(void), void (*end)(void));
 /* waits for the task and releases its views; the result is then at `oofrt_task_result` until `oofrt_task_free` */
 void oofrt_task_join(oofrt_task *task);
 /* requests cancellation (`context::cancelled()` returns true in the task from then on), then joins */
@@ -308,6 +345,21 @@ static inline oofrt_header *oofrt_untag_storage(oofrt_header *p) {
     return (oofrt_header *)((uintptr_t)p & ~OOFRT_STORAGE_TAG);
 }
 
+/* Measurement hooks of the ownership forest, no-ops unless defined before this header is included (the benchmark
+ * tooling counts with them): OOFRT_OWNERSHIP_CHECK once per executed ownership check (`O`; the generated code calls
+ * it), OOFRT_OWNERSHIP_STEP once per step of its walk (per ancestor visited with ownership parents, per object
+ * relabelled with root labels, per root visited by a descent), OOFRT_OWNERSHIP_UPDATE once per object whose parent
+ * or root label a bookkeeping operation (`o`) writes. */
+#ifndef OOFRT_OWNERSHIP_CHECK
+#define OOFRT_OWNERSHIP_CHECK() ((void)0)
+#endif
+#ifndef OOFRT_OWNERSHIP_STEP
+#define OOFRT_OWNERSHIP_STEP() ((void)0)
+#endif
+#ifndef OOFRT_OWNERSHIP_UPDATE
+#define OOFRT_OWNERSHIP_UPDATE() ((void)0)
+#endif
+
 /* The ownership parent an owner stored in the root `container` gets: none for frames and globals (NULL or a frame
  * header), the holder for element storage, the container itself otherwise. */
 static inline oofrt_header *oofrt_owning_root(oofrt_header *container) {
@@ -321,17 +373,65 @@ static inline oofrt_header *oofrt_owning_root(oofrt_header *container) {
  * without a header; frame headers are mapped to NULL as well, element storage to its holder) */
 static inline void oofrt_set_parent(oofrt_header *child, oofrt_header *parent) {
     if (child) {
+        OOFRT_OWNERSHIP_UPDATE();
         oofrt_set_owner(child, oofrt_owning_root(parent));
     }
 }
 
 /* o for the element storage `storage` of an array whose handle has been stored into the root `container` */
 static inline void oofrt_set_storage_parent(oofrt_header *storage, oofrt_header *container) {
+    OOFRT_OWNERSHIP_UPDATE();
     oofrt_set_owner(storage, oofrt_tag_storage(oofrt_owning_root(container)));
 }
 
 /* O: `owned` must not be `destination` or one of its ownership ancestors */
 void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, const oofrt_site *site);
+
+/* Descent (`--ownership-repr=descent`, `interleaved`). An `O` check lowered as a descent visits the heap roots the
+ * moved value owns, transitively, and fails if the destination lies inside one of them. It reads no header. The
+ * traversal is type-specific; the compiler generates it (`oof_within_S_N`) and calls this function per root: the
+ * address `destination` must not lie in the `size` bytes of storage at `storage` (size 0: a root whose type cannot
+ * contain the destination, visited for the roots it owns). */
+static inline void oofrt_check_outside(const void *storage, size_t size, uintptr_t destination,
+                                       const oofrt_site *site) {
+    OOFRT_OWNERSHIP_STEP();
+    if (destination - (uintptr_t)storage < size) {
+        oofrt_fail(site, "moving the owner here would make the object own itself");
+    }
+}
+
+/* a descent that gives up after a number of visits (the interleaved walk) */
+typedef struct oofrt_descent {
+    uintptr_t destination;
+    uint64_t budget; /* visits left */
+    const oofrt_site *site;
+} oofrt_descent;
+
+/* one root visited by a bounded descent, see oofrt_check_outside; returns true if the budget is used up: the
+ * descent stops without a result */
+static inline bool oofrt_descent_visit(oofrt_descent *walk, const void *storage, size_t size) {
+    if (walk->budget == 0) {
+        return true;
+    }
+    walk->budget -= 1;
+    oofrt_check_outside(storage, size, walk->destination, walk->site);
+    return false;
+}
+
+/* generated bounded descent of everything a value owns; returns true if the budget ran out */
+typedef bool (*oofrt_descend_fn)(void *value, oofrt_descent *walk);
+
+/* the budget of the first round of an interleaved walk */
+#define OOFRT_INTERLEAVE_BUDGET 8
+
+/* O, interleaved: the heap object `object` (header `owned`, `size` bytes, 0 if the destination cannot lie in an
+ * object of its type) is about to be installed at the address `destination` inside the root `destination_root`. Fails
+ * if the destination lies inside the object or a root it owns. Two exact tests run in turn with doubling budgets, and
+ * the first to finish decides: the walk up the ownership parents from `destination_root` (looking for `owned`) and
+ * the descent `below` of the roots the object owns (NULL: it owns none that can contain the destination). The cost
+ * is O(min(depth of the destination, size of the subtree of the object)). */
+void oofrt_check_interleaved(oofrt_header *owned, void *object, size_t size, oofrt_descend_fn below,
+                             oofrt_header *destination_root, uintptr_t destination, const oofrt_site *site);
 
 /* Root labels (`--ownership-repr=label`). Invariant: the `root` field of every object whose label some remaining `O`
  * check may read is the header of the root of its ownership tree, or NULL if the object is a root itself. Relabelling
@@ -353,6 +453,7 @@ static inline oofrt_header *oofrt_container_root(oofrt_header *container) {
 
 /* o for the element storage `storage` of an array whose handle has been stored into the root `container` */
 static inline void oofrt_set_storage_root(oofrt_header *storage, oofrt_header *container) {
+    OOFRT_OWNERSHIP_UPDATE();
     oofrt_set_owner(storage, oofrt_tag_storage(oofrt_container_root(container)));
 }
 
@@ -360,6 +461,7 @@ static inline void oofrt_set_storage_root(oofrt_header *storage, oofrt_header *c
  * the label of `child` and returns the root its descendants must be relabelled with, or NULL if the root of the moved
  * subtree did not change (then the descendants' labels are still valid). */
 static inline oofrt_header *oofrt_set_root(oofrt_header *child, oofrt_header *container) {
+    OOFRT_OWNERSHIP_UPDATE();
     oofrt_header *root = oofrt_container_root(container);
     oofrt_header *target = root ? root : child;
     if (oofrt_root_of(child) == target) {
@@ -377,43 +479,10 @@ static inline void oofrt_check_not_root(oofrt_header *owned, oofrt_header *desti
     }
 }
 
-/* Measurement hook, executed once per step of an ownership walk: per ancestor visited by `O` (parent representation)
- * and per object relabelled (label representation). A no-op unless defined before this header is included (the
- * benchmark tooling counts the steps with it). */
-#ifndef OOFRT_OWNERSHIP_STEP
-#define OOFRT_OWNERSHIP_STEP() ((void)0)
-#endif
-
-/* i / I: availability of fields moved out through links. Every root whose fields may be moved out through links
- * carries a header (`root` is the header of the root containing the field); a link into a root without header has
- * root NULL. Moving a field out of such a root would lose the move, so it fails (an internal error of the compiler's
- * header decision); then no availability check can ever see a field of a root without header moved out. */
-static inline void oofrt_mark_moved(oofrt_header *root, unsigned bit, const oofrt_site *site) {
-    if (!root) {
-        oofrt_fail(site, "internal error: a field is moved out of an object without availability metadata");
-    }
-    *oofrt_moved_of(root) |= (uint64_t)1 << bit;
-}
-
-/* i: the field has been assigned (NULL: a root without header, none of whose fields can have been moved out) */
-static inline void oofrt_mark_available(oofrt_header *root, unsigned bit) {
-    if (root) {
-        *oofrt_moved_of(root) &= ~((uint64_t)1 << bit);
-    }
-}
-
-/* I (NULL: a root without header, see oofrt_mark_moved) */
-static inline void oofrt_check_available(oofrt_header *root, unsigned bit, const oofrt_site *site) {
-    if (root && (*oofrt_moved_of(root) & ((uint64_t)1 << bit))) {
-        oofrt_fail(site, "the field has been moved out");
-    }
-}
-
-/* I in a user destructor: the receiver may have been partially moved out; `avail` holds one bit per field
- * (1 = available), passed by the destruction that runs the destructor */
-static inline void oofrt_check_field_available(uint64_t avail, unsigned bit, const oofrt_site *site) {
-    if (!(avail & ((uint64_t)1 << bit))) {
-        oofrt_fail(site, "the field has been moved out");
+/* the test of `owns` (O as a test): fails if `owned`, an object or element storage owned by the value, is `h` */
+static inline void oofrt_check_not_same(oofrt_header *owned, oofrt_header *h, const oofrt_site *site) {
+    if (owned == h) {
+        oofrt_fail(site, "the value owns the destination");
     }
 }
 
@@ -421,13 +490,6 @@ static inline void oofrt_check_field_available(uint64_t avail, unsigned bit, con
 static inline void oofrt_check_bounds(uint64_t index, uint64_t len, const oofrt_site *site) {
     if (index >= len) {
         oofrt_fail(site, "index out of bounds");
-    }
-}
-
-/* E: a growable array of linear elements (e.g. promises) is destroyed only when it is empty */
-static inline void oofrt_check_empty(uint64_t len, const oofrt_site *site) {
-    if (len != 0) {
-        oofrt_fail(site, "a growable array of linear elements is destroyed while it still holds elements");
     }
 }
 
@@ -460,15 +522,36 @@ static inline oofrt_header *oofrt_storage_root_of(oofrt_header *holder) {
 void oofrt_buffer_free(oofrt_buffer *buf, unsigned header_words);
 
 /* --------------------------------------------------------------------------------------------- */
-/* output                                                                                        */
+/* formatting                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 
-void oofrt_print_str(const char *bytes, size_t len);
-void oofrt_print_i64(int64_t v);
-void oofrt_print_u64(uint64_t v);
-void oofrt_print_f64(double v);
-void oofrt_print_bool(bool v);
-void oofrt_print_char(uint8_t c);
-void oofrt_print_newline(void);
+/* Formatted text goes to a sink: standard output (NULL) or a text buffer made by oofrt_text_new (the `sink` of a
+ * `std.fmt::Formatter`). The format specification of a hole (`{x:>8}`, book: `expr/format.md`); NULL is the default
+ * one. */
+typedef struct oofrt_spec {
+    uint8_t fill;
+    uint8_t align;  /* OOFRT_ALIGN_* */
+    uint8_t zero;   /* pad numbers with zeros after the sign */
+    uint8_t radix;  /* OOFRT_RADIX_* */
+    uint32_t width;
+    int32_t precision; /* -1: none */
+} oofrt_spec;
+
+enum { OOFRT_ALIGN_AUTO, OOFRT_ALIGN_LEFT, OOFRT_ALIGN_RIGHT, OOFRT_ALIGN_CENTER };
+enum { OOFRT_RADIX_DECIMAL, OOFRT_RADIX_HEX, OOFRT_RADIX_HEX_UPPER, OOFRT_RADIX_OCTAL, OOFRT_RADIX_BINARY };
+
+void oofrt_out(void *sink, const char *bytes, size_t len);
+void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec);
+void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec);
+void oofrt_fmt_f64(void *sink, double v, const oofrt_spec *spec);
+void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec);
+void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec);
+void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec);
+
+/* text buffers (`.to_str()`, used by `std.fmt`) */
+void *oofrt_text_new(void);
+size_t oofrt_text_len(void *text);
+const char *oofrt_text_data(void *text);
+void oofrt_text_free(void *text);
 
 #endif

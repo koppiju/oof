@@ -2,6 +2,7 @@
 //! The shared helpers are here, the tests are in `tests/`, by topic.
 
 mod affinity;
+mod assume;
 mod blocks;
 mod calls;
 mod collect;
@@ -14,12 +15,15 @@ mod items;
 mod lambdas;
 mod literals_operators;
 mod memory;
+mod owners;
 mod programs;
 mod symbols;
 mod traits;
 
 use super::check_program;
-use crate::datastructures::ir::hir::{BindingMode, Body, Coercion, ExprKind, Intrinsic, Lit, PatKind};
+use crate::datastructures::ir::hir::{
+    BindingMode, Body, Coercion, ElemAccess, ExprKind, ForIter, Intrinsic, Lit, PatKind,
+};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::resolver::load_source;
@@ -61,6 +65,14 @@ fn err(src: &str, needle: &str) {
         errors,
         src
     );
+}
+
+/// The source `src` after the first fix of the error whose message contains `needle`.
+#[track_caller]
+fn fixed(src: &str, needle: &str) -> String {
+    let (_, diags) = check(src);
+    let found = diags.errors().find(|d| d.msg.contains(needle));
+    found.unwrap_or_else(|| panic!("no error containing {needle:?} in:\n{src}")).fixed(src)
 }
 
 /// Expects an error containing `needle` (in its message or notes) with a label containing each of `labels`.
@@ -125,10 +137,10 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Float(FloatTy::F32) => "f32".into(),
         TyKind::Float(FloatTy::F64) => "f64".into(),
         TyKind::Unit => "u0".into(),
-        TyKind::Bool => "bool".into(),
+        TyKind::Bool => "u1".into(),
         TyKind::Char => "char".into(),
         TyKind::Optional(i) => format!("?{}", ty_name(t, *i)),
-        TyKind::Owner(i) => format!("*{}", ty_name(t, *i)),
+        TyKind::Owner { mutable, target } => format!("*{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *target)),
         TyKind::Buffer(i) => format!("[{}]", ty_name(t, *i)),
         TyKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *target)),
         TyKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *elem)),

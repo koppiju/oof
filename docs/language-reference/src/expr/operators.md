@@ -7,8 +7,8 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | Level | Operators | Kind | Associativity |
 |---|---|---|---|
 | 1 | `::` | path separator | — |
-| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
-| 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `unsafe`  `discard` | prefix | right to left |
+| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
+| 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `discard`  `ignore` | prefix | right to left |
 | 4 | `as` | conversion | left to right |
 | 5 | `*`  `/`  `%` | multiplicative | left to right |
 | 6 | `+`  `-` | additive | left to right |
@@ -16,7 +16,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | 8 | `&` | bitwise and | left to right |
 | 9 | `^` | bitwise xor | left to right |
 | 10 | `\|` | bitwise or | left to right |
-| 11 | `<`  `<=`  `>`  `>=` | ordering | non-associative |
+| 11 | `<`  `<=`  `>`  `>=`  `in`  `!in` | ordering, membership | non-associative |
 | 12 | `==`  `!=` | equality | non-associative |
 | 13 | `&&` | logical and | left to right |
 | 14 | `\|\|` | logical or | left to right |
@@ -24,7 +24,8 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | 16 | `..`  `..=` | range | non-associative |
 | 17 | `=`  `+=`  `-=`  `*=`  `/=`  `%=`  `&=`  `\|=`  `^=`  `<<=`  `>>=` | assignment | non-associative |
 
-Jump expressions (`return`, `break`, `continue`) take an operand that extends as far to the right as possible.
+Jump expressions (`return`, `break`, `continue`) take an operand that extends as far to the right as possible, and
+so does the prefix form `unsafe e` (*since 0.0.7*): `unsafe *p = v` is `unsafe { *p = v }`.
 
 *Non-associative* means that two operators of the same level cannot be chained without parentheses:
 `a < b < c` and `a == b == c` are compile errors; `(a < b) == c` and `a < b == c` (different levels) are allowed.
@@ -36,7 +37,8 @@ coalesce     = or_expr [ "??" coalesce ] ;
 or_expr      = and_expr { "||" and_expr } ;
 and_expr     = eq_expr { "&&" eq_expr } ;
 eq_expr      = ord_expr [ ( "==" | "!=" ) ord_expr ] ;
-ord_expr     = bitor [ ( "<" | "<=" | ">" | ">=" ) bitor ] ;
+ord_expr     = bitor [ ( "<" | "<=" | ">" | ">=" ) bitor | ( "in" | "!" "in" ) in_operand ] ;
+in_operand   = bitor | [ bitor ] ( ".." | "..=" ) [ bitor ] ;   // a range is the operand of `in`
 bitor        = bitxor { "|" bitxor } ;
 bitxor       = bitand { "^" bitand } ;
 bitand       = shift { "&" shift } ;
@@ -44,7 +46,8 @@ shift        = additive { ( "<<" | ">>" ) additive } ;
 additive     = mult { ( "+" | "-" ) mult } ;
 mult         = cast { ( "*" | "/" | "%" ) cast } ;
 cast         = prefix { "as" type } ;
-prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "unsafe" | "discard" ) prefix
+prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" | "ignore" ) prefix
+             | "unsafe" expression                        // covers the whole following expression
              | "new" "[" type "]"                         // empty growable array, see below
              | postfix ;
 postfix      = primary_expr { call_args | "[" expression "]" | "." identifier [ "::" type_args ] [ call_args ]
@@ -54,7 +57,7 @@ argument     = [ identifier ":" ] expression ;
 assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
 ```
 
-The prefix operand of `unsafe` is never a block: `unsafe {` starts an [unsafe block](../unsafe.md#unsafe-contexts).
+The operand of `unsafe` is never a block: `unsafe {` starts an [unsafe block](../unsafe.md#unsafe-contexts).
 The tokens `&&` and `!!` in prefix position stand for two operators: `&&e` is `&(&e)`, `&&mut e` is `&(&mut e)`
 and `!!e` is `!(!e)`. A method name may be followed by explicit type arguments (`v.map[u32](f)`); brackets after a
 method name that are not followed by call arguments index the field of that name instead (see
@@ -83,13 +86,15 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
 
 ## Postfix operators
 
-- **Call** `f(args)`, **method call** `e.m(args)`: see [Calls and methods](calls.md).
+- **Call** `f(args)`, **method call** `e.m(args)`, **move call** `e->f(args)` (*since 0.0.6*): see
+  [Calls and methods](calls.md).
 - **Index** `e[i]`: `e` is an array `[T; N]`, a slice `[]T`/`[]mut T` or a growable array `[T]`, or an
   owner or link to one of these (dereferenced automatically). `i` has type `usize` (untyped literals and narrower
   unsigned types convert). The result is a place of type `T`; see [Arrays and slices](../types/arrays.md) for the
   bounds check. If `i` is a range `a..b`, `a..=b`, `a..`, `..b` or `..`, `e[i]` is a *slice* of the sub-sequence
   (type `[]T`, or `[]mut T` where a mutable slice is expected and `e` is a mutable place); see
-  [Slices](../types/arrays.md#slices). Ranges out of bounds or with `a > b` panic.
+  [Slices](../types/arrays.md#slices). Ranges out of bounds or with `a > b` panic. On a raw pointer `p`, `p[i]` is
+  the address `p + i` (*since 0.0.7*, see [Arithmetic operators](#arithmetic-operators)).
 - **Field access** `e.f`: `e` is a struct value or place, or an owner or link to one (dereferenced automatically,
   any number of times). Raw pointers are *not* dereferenced automatically. The field must be visible. The
   pseudo-field `len` of arrays, slices and growable arrays yields the number of elements (`usize`) and is not a place.
@@ -105,14 +110,15 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
 | Operator | Operand | Result | Meaning |
 |---|---|---|---|
 | `-e` | signed integer, float | same | negation; panics on `MIN` of a signed type |
-| `!e` | `bool` | `bool` | logical not |
+| `!e` | `u1` | `u1` | logical not |
 | `~e` | integer | same | bitwise complement |
 | `&e` | place of type `T` | `&T` | link to the place |
 | `&mut e` | mutable place of type `T` | `&mut T` | mutable link to the place |
-| `*e` | `*T`, `&T`, `&mut T`, `#T`, `#mut T` | place of type `T` | dereference |
-| `new e` | value of type `T` | `*T` | heap allocation |
-| `unsafe e` | any | same as `e` | evaluates `e` in an unsafe context |
+| `*e` | `*T`, `*mut T`, `&T`, `&mut T`, `#T`, `#mut T` | place of type `T` | dereference |
+| `new e` | value of type `T` | `*mut T` | heap allocation (*since 0.0.7*; converts to `*T` where expected) |
+| `unsafe e` | any | same as `e` | evaluates `e` in an unsafe context (`e` extends to the end of the expression) |
 | `discard e` | any | `u0` | evaluates `e` and destroys its value |
+| `ignore e` | `#own T` | `u0` | gives up the owning raw pointer without freeing its memory (*since 0.0.7*) |
 
 - Unary `-` applied to an untyped integer literal produces a negative untyped literal: `i8 x = -128` is valid.
   Applied to an unsigned type it is a compile error.
@@ -129,12 +135,14 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
   `new [T]`, where `T` is a type, creates an empty growable array of type `[T]`, and `new` applied directly to a
   list literal (`new [a, b, c]`, `new [e; n]`) creates a growable array `[T]` holding the elements; in
   `new [e; n]`, `n` may be any `usize` expression. To allocate a fixed-size array use parentheses: `new ([0u8; 64])`
-  has type `*[u8; 64]`. `new [X]` is read as an empty growable array if `X` is clearly a type: a primitive type
+  has type `*mut [u8; 64]`. `new [X]` is read as an empty growable array if `X` is clearly a type: a primitive type
   name, `Self`, a name starting with an upper-case letter, a type with type arguments or a function type, possibly
   under `*`, `&`, `?`, `#` or an array type. Otherwise it is a one-element list: `new [Point]` and `new [*u8]` are
   empty, `new [x]` and `new [*p]` hold one element. Allocation failure panics.
-- `unsafe e`: the unsafe context extends over the whole operand `e` and nothing else: in `unsafe f() + g()` only the
-  call of `f` is in the unsafe context.
+- `unsafe e`: the operand extends as far to the right as possible, assignments included (*since 0.0.7*; until
+  0.0.6 it was a prefix operand of level 3): `unsafe f() + g()` puts both calls in the unsafe context, and
+  `unsafe *p = v` is `unsafe { *p = v }`. To limit the context, use parentheses or a block:
+  `(unsafe f()) + g()`.
 - `discard e` evaluates `e` and destroys the result immediately (if it is a place of a move type, the place is
   moved-out afterwards).
 
@@ -160,6 +168,9 @@ and `new Point(1, 2).x` is `new (Point(1, 2).x)`.
 - Raw pointers support `p + n` and `p - n` with `n` of type `usize` or `isize`; the address is moved by
   `n * sizeof(T)` bytes, wrapping around on overflow. This is allowed in safe code; dereferencing the result requires
   an unsafe context. `p - q` for two raw pointers of the same type yields the distance in elements as `isize`.
+- Indexing a raw pointer, `p[i]`, is the same as `p + i` (*since 0.0.7*): a raw pointer of the same type, not the
+  element. It reads nothing, so it is safe and has no bounds check (a raw pointer has no length); the element is
+  accessed by dereferencing: `unsafe { *p[i] = v }`, `x := unsafe *p[i]`.
 
 ## Shift operators
 
@@ -169,14 +180,14 @@ If `n` is negative or not smaller than the bit width of `a`, the program panics.
 
 ## Bitwise operators
 
-`&`, `^`, `|` are defined for integer types (bitwise) and for `bool` (logical, both operands are always evaluated).
+`&`, `^`, `|` are defined for integer types (bitwise) and for `u1` (logical, both operands are always evaluated).
 
 ## Comparison operators
 
 `<`, `<=`, `>`, `>=` are defined for integer types, floating point types, `char`, raw pointers (address order) and
 for types implementing the `Ord` trait. `==` and `!=` are defined for all primitive types except `u0`, enums without
 payloads, raw pointers and function pointers (address equality), optionals whose payload type supports `==`
-(`none == none`), and types implementing the `Eq` trait. The result is `bool`. Any optional, whatever its payload
+(`none == none`), and types implementing the `Eq` trait. The result is `u1`. Any optional, whatever its payload
 type, can be compared with `none`: `e == none` (`e != none`) tests whether `e` is empty; it inspects `e` in place
 and does not move it.
 Floating point comparisons follow IEEE 754 (`NaN != NaN`).
@@ -189,9 +200,44 @@ are linked, not moved; an operand that is not a place is stored in a temporary.
 Links and owners are not compared with `==`. Compare their targets with `*a == *b`, or their identity with
 `a as #T == b as #T`.
 
+## Membership
+
+*Since 0.0.7.* `x in c` is a `u1`: whether `c` contains an element equal to `x`; `x !in c` is `!(x in c)`. `in`
+binds like the ordering operators, and a range written after it is its operand, so `x in 0..10 && y in a` needs no
+parentheses.
+
+| `c` | `x in c` |
+|---|---|
+| a range `lo..hi`, `lo..=hi`, `lo..`, `..hi`, `..=hi` | `x >= lo && x < hi` (`<= hi` for `..=`), with `x` evaluated once |
+| an array, a growable array or a slice (or an owner or link to one) | a linear scan for an element `== x` |
+| any other type | `c.contains(&x)`: the type declares a method `u1 .contains(&T x)` |
+
+`x` is compared by link: it is neither moved nor copied, so `p in points` works for a move type `Point`. Its type
+must match the elements (or the bounds) as for `==`: `5u32 in a` with `a: [i32; 4]` is a type error. Elements are
+compared with `==`, so their type must support it (built in or `Eq`); range bounds are compared with `<`/`>=`
+(built in or `Ord`). A type answers `in` by declaring `contains`, which lets a set or a bit mask do better than a
+scan:
+
+```oof
+copy struct Bits(u64 mask)
+
+impl Bits {
+    u1 .contains(&u32 n) { *n < 64 && (this.mask >> *n as u64) & 1 == 1 }
+}
+
+u1 small = 3u32 in Bits(0b1010)          // true
+u1 vowel = c in ['a', 'e', 'i', 'o', 'u']
+u1 digit = c in '0'..='9'
+```
+
+In the header of a `for` loop the first `in` after the loop variable is the loop's: `for v in x in a` is an error
+with a fix that writes `for v in (x in a)`.
+
+> **Planned:** a standard trait `Contains[T]` for the method, once traits can have type parameters in impls.
+
 ## Logical operators
 
-`a && b` and `a || b` take and produce `bool`. The right operand is evaluated only if the left operand does not
+`a && b` and `a || b` take and produce `u1`. The right operand is evaluated only if the left operand does not
 determine the result (`false` for `&&`, `true` for `||`).
 
 ## `??`

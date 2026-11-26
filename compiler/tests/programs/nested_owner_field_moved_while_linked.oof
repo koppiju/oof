@@ -1,3 +1,4 @@
+//@ hbc: full
 //@ panic: runtime check L
 // Moving a field out of an object reached through two owners (fuzzer findings 017, 025) while a link into the
 // outer object exists: the link reaches the moved-out field through the inner owner, so the outer object is checked
@@ -12,6 +13,6 @@ u8 main() {
     o := new Outer(1, new Inner(2, new Leaf(3)))
     &Outer r = &*o
     leaf := o.inner.leaf
-    io::println("% %", leaf.v, r.inner.leaf.v)
+    io::println(f"{leaf.v} {r.inner.leaf.v}")
     0
 }

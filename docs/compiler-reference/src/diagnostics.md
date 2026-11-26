@@ -44,3 +44,35 @@ Lines and columns count from 1; columns count bytes (so a non-ASCII character be
 columns converted to the editor's positions.
 
 Diagnostics found in several instances of a generic function are printed once.
+
+## Read-only owners
+
+*Since 0.0.7.* A change of a place that is frozen by a read-only owner `*T` (see
+[Frozen values](../../language-reference/book/types/indirection.html#frozen-values)) labels the read-only owner and
+the declaration of the variable or field holding it, and proposes the owner type `*mut T`:
+
+```text
+tests/programs/owner_frozen_write.oof:8:5: error: cannot assign to this place: it is owned by a value reached through the read-only owner `*Node`
+tests/programs/owner_frozen_write.oof:8:5: note: this owner has the read-only type `*Node`
+tests/programs/owner_frozen_write.oof:6:11: note: `l` is declared here
+  note: hint: give the owner the type `*mut Node` to change what it reaches (everything reached through `*T` is read-only)
+```
+
+A write through a `&mut` link field of a frozen value labels the field's declaration and the read-only owner or link
+that freezes the value. A rejected conversion between owner types explains the rule: a `*T` never becomes `*mut T`
+again, and inside other types (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match exactly.
+
+## Static obligations
+
+Some errors are *static obligations* of hybrid borrow checking: properties the compiler must prove, reported in
+every mode (also with `--hbc=full`) and never turned into runtime checks. `assume` states them where the compiler
+cannot see them (checked at run time):
+
+| Error | Rule |
+|---|---|
+| ``` `ps` holds linear elements and may not be empty when it is destroyed ``` | [arrays of linear elements](../../language-reference/book/ownership/lifecycle.html#arrays-of-linear-elements) |
+| ``` the global `g` holds linear values and may not be empty when `main` ends ``` (or *when the context ends*, for a `@tls` global) | [linear globals](../../language-reference/book/items/globals.html#linear-globals) (*since 0.0.6*) |
+| ``` the global `g` holds linear values, but the destruction of the global `h` may refill it after `main` has ended ``` | linear globals |
+
+Each names the value, labels its declaration, the operations that may have refilled it and the point where it must
+be empty, and proposes how to empty it.

@@ -15,7 +15,8 @@
 //!    and discriminants), function signatures and overload sets, global types, then the enum and struct rules that
 //!    need all signatures (trait impls, self-containment, the rules of copy, affine and linear types), then the trait bounds
 //!    of the types written in signatures,
-//! 3. global initializers: type-checked, validated as constant expressions, cyclic initialization reported,
+//! 3. global initializers: type-checked, classified as constant or run-time (D103) and ordered, cycles of
+//!    constant ones reported,
 //! 4. function bodies, then the signature of `main`.
 //!
 //! **Files:**
@@ -27,6 +28,7 @@
 //! - `ctors.rs`: user-defined constructors (`Self init(..)`): their signatures and how they are found,
 //! - `errsets.rs`: error sets, error set types and clauses, error ids,
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
+//! - `init_order.rs`: which global initializers run at run time, their order, and the destruction rule of globals,
 //! - `types.rs`: lowering of AST types, type display, type predicates (copy, numeric, ...),
 //! - `generics.rs`: type parameters, type arguments, type argument inference, trait bounds,
 //! - `traits.rs`: traits, trait impls (members, `override`, the orphan rule), method lookup through traits,
@@ -54,7 +56,10 @@ mod ctors;
 mod errsets;
 mod expr;
 mod generics;
+mod impl_headers;
+mod impl_instances;
 mod infer;
+mod init_order;
 mod items;
 mod place;
 mod signatures;
@@ -64,6 +69,7 @@ mod traits;
 mod types;
 
 pub use self::symbols::collect_symbols;
+pub use self::types::is_primitive_type;
 
 #[cfg(test)]
 mod tests;
@@ -82,7 +88,7 @@ use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, 
 use crate::datastructures::types::sigs::{EnumSig, ErrorIds, FnSig, StructSig, Typed};
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
-use crate::utils::diag::{Diag, Diags};
+use crate::utils::diag::{Diag, Diags, Edit, Fix};
 
 /// Type-checks a loaded program. Errors are reported to `diags`; the result is complete (with error types and
 /// `ExprKind::Error` nodes where checking failed) even if errors were reported.
@@ -94,6 +100,7 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
     cx.struct_sigs();
     cx.enum_sigs();
     cx.fn_sigs();
+    cx.check_overlapping_impl_fns();
     cx.trait_impl_rules();
     cx.static_types();
     cx.enum_rules();
@@ -150,6 +157,12 @@ pub(super) struct Checker<'p> {
     statics: HashMap<DefId, (TyId, hir::Body)>,
     /// folded values of constant globals (see [`Typed::static_consts`])
     static_consts: HashMap<DefId, i128>,
+    /// the linear globals that must be empty when their thread ends (see [`Typed::linear_globals`])
+    linear_globals: HashSet<DefId>,
+    /// see [`Typed::init_order`]
+    init_order: Vec<DefId>,
+    /// see [`Typed::runtime_inits`]
+    runtime_inits: HashSet<DefId>,
     bodies: HashMap<DefId, hir::Body>,
 
     struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
@@ -165,6 +178,9 @@ pub(super) struct Checker<'p> {
     module_static: HashMap<ModuleId, StaticDecl>,
     /// the move types declared `@impl(Clone)`
     derived_clone: HashSet<DefId>,
+    /// the span of `Clone` in the `@impl(..)` of every type in `derived_clone`
+    clone_requests: HashMap<DefId, Span>,
+    derived_fmt: HashSet<DefId>,
     lang: LangItems,
     /// the type parameters of every generic item
     item_generics: HashMap<DefId, Generics>,
@@ -205,6 +221,9 @@ impl<'p> Checker<'p> {
             static_tys: HashMap::new(),
             statics: HashMap::new(),
             static_consts: HashMap::new(),
+            linear_globals: HashSet::new(),
+            init_order: Vec::new(),
+            runtime_inits: HashSet::new(),
             bodies: HashMap::new(),
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
@@ -216,6 +235,8 @@ impl<'p> Checker<'p> {
             module_static: HashMap::new(),
             trait_impls: Vec::new(),
             derived_clone: HashSet::new(),
+            clone_requests: HashMap::new(),
+            derived_fmt: HashSet::new(),
             lang: LangItems::default(),
             item_generics: HashMap::new(),
             obligations: Vec::new(),
@@ -238,6 +259,7 @@ impl<'p> Checker<'p> {
             traits: self.traits,
             impls: self.trait_impls,
             derived_clone: self.derived_clone,
+            derived_fmt: self.derived_fmt,
             lang: self.lang,
             ..Default::default()
         };
@@ -269,9 +291,19 @@ impl<'p> Checker<'p> {
                 .filter(|(_, (_, _, s))| s.modifier == ast::DeclModifier::Smu)
                 .map(|(d, _)| *d)
                 .collect(),
+            tls_statics: self
+                .static_items
+                .iter()
+                .filter(|(_, (_, item, _))| Self::has_attr(&item.attrs, "tls"))
+                .map(|(d, _)| *d)
+                .collect(),
             statics: self.statics,
             contexts: HashMap::new(),
             static_consts: self.static_consts,
+            linear_globals: self.linear_globals,
+            init_order: self.init_order,
+            runtime_inits: self.runtime_inits,
+            generic_of: HashMap::new(),
             bodies: self.bodies,
             main,
             generic,
@@ -282,20 +314,16 @@ impl<'p> Checker<'p> {
     // diagnostics
     // --------------------------------------------------------------------------------------------
 
-    pub(super) fn error(&mut self, span: Span, msg: impl Into<String>) {
-        let d = Diag::error(self.module, span, msg);
-        self.diags.push(d);
-    }
-
-    pub(super) fn error_note(&mut self, span: Span, msg: impl Into<String>, note: impl Into<String>) {
-        let d = Diag::error(self.module, span, msg).note(note);
-        self.diags.push(d);
-    }
-
     /// An error at `span` in the current module, to be completed with labels and notes and reported with
     /// [`Self::emit`].
     pub(super) fn err(&self, span: Span, msg: impl Into<String>) -> Diag {
         Diag::error(self.module, span, msg)
+    }
+
+    /// The fix (titled `title`) that removes `span` of the current module with the blanks after it.
+    pub(super) fn removal(&self, title: impl Into<String>, span: Span) -> Fix {
+        let edit = Edit::removal(&self.program.module(self.module).source, span);
+        Fix { title: title.into(), edits: vec![edit] }
     }
 
     pub(super) fn emit(&mut self, d: Diag) {
@@ -308,9 +336,31 @@ impl<'p> Checker<'p> {
         self.diags.push(d);
     }
 
+    /// Reports an error whose message says why, with a proposed fix.
+    pub(super) fn error_hint(&mut self, span: Span, msg: impl Into<String>, hint: impl AsRef<str>) {
+        let d = self.err(span, msg).hint(hint);
+        self.emit(d);
+    }
+
+    /// Reports an error with the reason and a proposed fix.
+    pub(super) fn error_because(
+        &mut self,
+        span: Span,
+        msg: impl Into<String>,
+        why: impl Into<String>,
+        hint: impl AsRef<str>,
+    ) {
+        let d = self.err(span, msg).note(why).hint(hint);
+        self.emit(d);
+    }
+
     /// Reports `what` (e.g. "traits are") as not supported yet.
     pub(super) fn unsupported(&mut self, span: Span, what: &str) {
-        self.error(span, format!("{} not supported yet", what));
+        let d = self
+            .err(span, format!("{} not supported yet", what))
+            .note("the language reference lists the feature as planned for a later version")
+            .hint("express the code without the feature for now");
+        self.emit(d);
     }
 
     // --------------------------------------------------------------------------------------------
@@ -345,10 +395,20 @@ impl<'p> Checker<'p> {
         attrs.iter().any(|a| a.name.name == name)
     }
 
-    /// The static mode declared by the `@static` attributes among `attrs` (book: `hbc/static-mode.md`): `@static`
-    /// or `@static(bounds)`, with the attribute. Reports arguments other than `bounds`.
+    /// The static mode declared by the `@static` and `@strict` attributes among `attrs` (book: `hbc/static-mode.md`):
+    /// `@strict`, `@static` or `@static(bounds)`, with the attribute. Reports arguments other than `bounds`.
     fn static_mode(&mut self, attrs: &[ast::Attribute]) -> StaticDecl {
         let mut decl = StaticDecl::default();
+        for a in attrs.iter().filter(|a| a.name.name == "strict") {
+            if let Some(arg) = a.args.first() {
+                let d = Diag::error(self.module, arg.span, "`@strict` takes no arguments")
+                    .local_label(a.span, "strict mode is declared here")
+                    .note("`@strict` forbids every runtime check the compiler would insert, except bounds checks")
+                    .hint("write `@strict`, or `@static(bounds)` to forbid bounds checks as well");
+                self.diags.push(d);
+            }
+            decl = decl.max(StaticDecl { mode: StaticMode::Strict, attr: Some((self.module, a.span)) });
+        }
         for a in attrs.iter().filter(|a| a.name.name == "static") {
             let mut mode = StaticMode::Checks;
             for arg in &a.args {

@@ -1,0 +1,4 @@
+leaf 7
+end
+drop E::A with leaf 7
+drop leaf 7

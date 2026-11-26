@@ -159,7 +159,7 @@ pub struct ErrsetItem {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ErrsetBody {
-    /// `errset E { A, B }`
+    /// `errset E ( A, B )`
     Enumeration(Vec<Ident>),
     /// `errset S = E1 | E2;`
     Union(Vec<Path>),
@@ -234,7 +234,12 @@ pub struct ImplItem {
     /// synthesized by the compiler for the provided destructor of a struct or enum (see
     /// `passes::resolver::destructors`), not written in the source
     pub provided: bool,
+    /// the type parameters declared in a list: synthesized impls, and the removed form `impl[T] ..` (an error,
+    /// kept for recovery). Written impls introduce their parameters in the header instead (D122): every name in a
+    /// type-argument position of the header that does not resolve is a parameter (decided by the type checker).
     pub generics: Vec<GenericParam>,
+    /// the bounds written in the header at a parameter's occurrence (`impl Vector[T: Copy + Fmt]`)
+    pub header_bounds: Vec<GenericParam>,
     pub trait_: Option<Path>,
     pub self_ty: Type,
     pub items: Vec<Item>,
@@ -259,15 +264,15 @@ pub struct Type {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeKind {
-    /// primitive types are paths too (`u8`, `bool`); resolution decides
+    /// primitive types are paths too (`u8`, `u1`); resolution decides
     Path { path: Path, args: Vec<Type> },
     SelfType,
     /// `[T; N]`
     Array { elem: Box<Type>, len: Box<Expr> },
     /// `?T`
     Optional(Box<Type>),
-    /// `*T`
-    Owner(Box<Type>),
+    /// `*T`, `*mut T`
+    Owner { mutable: bool, target: Box<Type> },
     /// `[T]` (growable array)
     Buffer(Box<Type>),
     /// `&T`, `&mut T`
@@ -276,8 +281,8 @@ pub enum TypeKind {
     Slice { mutable: bool, elem: Box<Type> },
     /// `smu T` — shared-mutable qualifier (`&smu Node`, `smu i32` in a field)
     Smu(Box<Type>),
-    /// `#T`, `#mut T`
-    Raw { mutable: bool, target: Box<Type> },
+    /// `#T`, `#mut T`, `#own T` (D128; `own` is a contextual keyword after `#`)
+    Raw { mutable: bool, own: bool, target: Box<Type> },
     /// `[unsafe] fn R (A, B) [!E]`
     Fn {
         is_unsafe: bool,
@@ -363,7 +368,9 @@ impl Expr {
                 }
                 _ => return None,
             },
-            ExprKind::Unary { op: UnOp::Deref, operand } => TypeKind::Owner(Box::new(operand.as_type()?)),
+            ExprKind::Unary { op: UnOp::Deref, operand } => {
+                TypeKind::Owner { mutable: false, target: Box::new(operand.as_type()?) }
+            }
             ExprKind::Link { mutable, operand } => {
                 TypeKind::Link { mutable: *mutable, target: Box::new(operand.as_type()?) }
             }
@@ -435,6 +442,23 @@ pub struct Arg {
     pub value: Expr,
 }
 
+/// How the variable of a `for` loop is bound to the elements (D94).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForBinder {
+    /// `for x` / `for mut x`: the variable holds each element (moved out of a consumed container, or copied)
+    Value { mutable: bool },
+    /// `for &x` / `for &mut x` (written at `span`): the variable links to each element
+    Link { mutable: bool, span: Span },
+}
+
+/// The operator of a method-call expression and where it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallOp {
+    /// `->`: the receiver is moved into the called function (D101); `.`: a method gets a link to it
+    pub moves: bool,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Lit(Lit),
@@ -445,6 +469,8 @@ pub enum ExprKind {
     None,
     /// `some(e)`
     Some(Box<Expr>),
+    /// `f"text{e}text{e:spec}"` (D115)
+    FStr(Vec<FStrPart>),
     /// `[a, b, c]`
     List(Vec<Expr>),
     /// `[e; n]`
@@ -463,6 +489,11 @@ pub enum ExprKind {
     NewBuffer(Type),
     /// `discard e`
     Discard(Box<Expr>),
+    /// `ignore e`: the owning raw pointer `e` is consumed without freeing its memory, a deliberate leak (D128)
+    Ignore(Box<Expr>),
+    /// `assume cond`: the condition is checked at run time (a panic if it is false) and is a fact for the static
+    /// analyses afterwards (D104)
+    Assume(Box<Expr>),
     Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
     /// `place = value` (`op == None`) or `place op= value`
     Assign { op: Option<BinOp>, place: Box<Expr>, value: Box<Expr> },
@@ -470,9 +501,13 @@ pub enum ExprKind {
     Cast { expr: Box<Expr>, ty: Type },
     /// `a..b`, `a..=b`, `..b`, `a..`
     Range { lo: Option<Box<Expr>>, hi: Option<Box<Expr>>, inclusive: bool },
+    /// `elem in seq` / `elem !in seq` (`negated`): whether `seq` contains an element equal to `elem` (D129)
+    In { negated: bool, elem: Box<Expr>, seq: Box<Expr> },
 
     Call { callee: Box<Expr>, args: Vec<Arg> },
-    MethodCall { receiver: Box<Expr>, name: Ident, type_args: Vec<Type>, args: Vec<Arg> },
+    /// `receiver.name(args)` (a method, the receiver is linked) or `receiver->name(args)` (an associated function
+    /// whose first parameter is `Self`, the receiver is moved into it; D101)
+    MethodCall { receiver: Box<Expr>, op: CallOp, name: Ident, type_args: Vec<Type>, args: Vec<Arg> },
     Field { base: Box<Expr>, name: Ident },
     Index { base: Box<Expr>, index: Box<Expr> },
     /// `e?!` — unwrap an optional, panicking on `none` (D76)
@@ -487,7 +522,8 @@ pub enum ExprKind {
     If { cond: Box<Cond>, then: Block, else_: Option<Box<Expr>> },
     While { cond: Box<Cond>, body: Block },
     Loop { body: Block },
-    For { is_mut: bool, ty: Option<Type>, binding: Ident, iter: Box<Expr>, body: Block },
+    /// `for [mut | & | &mut] [T] x in iter { body }`
+    For { binder: ForBinder, ty: Option<Type>, binding: Ident, iter: Box<Expr>, body: Block },
     Match { scrutinee: Box<Expr>, arms: Vec<MatchArm> },
     /// `lock place as [mut] name {, place as [mut] name} { .. }`
     Lock { targets: Vec<LockTarget>, body: Block },
@@ -504,6 +540,13 @@ pub enum ExprKind {
     Lambda { params: Vec<LambdaParam>, body: Box<Expr> },
     Typeof(Box<Expr>),
     Sizeof(Type),
+}
+
+/// A part of an f-string: text, or a hole with the expression and its format specification.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FStrPart {
+    Text(Vec<u8>),
+    Hole { expr: Box<Expr>, spec: crate::utils::format_spec::FormatSpec },
 }
 
 /// One target of a `lock` block: `place as [mut] binding`.

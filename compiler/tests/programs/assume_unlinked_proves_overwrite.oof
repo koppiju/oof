@@ -1,0 +1,20 @@
+//@ run
+//@ report: 2 entries (1 check (1 assumed), 1 bookkeeping, 0 unsafe) in 2 functions
+// `assume unlinked(b)` proves the lifetime check of overwriting `b`: the overwrite moves the old value into a
+// temporary that it destroys, and the fact moves along with the value.
+use std.io
+
+@affine struct Node(i32 v, ?&Node peer)
+
+u0 link(&mut Node a, &Node b) { a.peer = some(b) }
+
+u8 main() {
+    mut a := new Node(1, none)
+    mut b := new Node(2, none)
+    link(&mut *a, &*b)
+    a.peer = none
+    assume unlinked(b)
+    b = new Node(3, none)
+    io::println(f"{a.v} {b.v}")
+    0
+}
