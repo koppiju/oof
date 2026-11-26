@@ -1,0 +1,16 @@
+//@ run
+// Regression: `swap` of two owner locals generated a C declaration `T* *pa = .., *pb = ..` whose second pointer had
+// the wrong type, so the C code did not compile.
+use std.io
+
+class Box(i32 v)
+
+u8 main() {
+    mut a := new Box(1)
+    mut b := new Box(2)
+    swap(&mut a, &mut b)
+    io::println("% %", a.v, b.v)
+    a.v = 10
+    io::println("% %", a.v, b.v)
+    0
+}

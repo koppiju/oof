@@ -103,8 +103,10 @@ impl Cx<'_> {
                 let tcty = self.cty(target);
                 let va = self.operand(f, a, aty);
                 let vb = self.operand(f, b, aty);
+                // One declarator per declaration: in `T* *pa, *pb` the second pointer would only be a `T*`.
                 format!(
-                    "{{ {tcty} *pa = ({tcty} *)({va}).ptr, *pb = ({tcty} *)({vb}).ptr; {tcty} t = *pa; *pa = *pb; *pb = t; }}"
+                    "{{ {tcty} *pa = ({tcty} *)({va}).ptr; {tcty} *pb = ({tcty} *)({vb}).ptr; \
+                     {tcty} t = *pa; *pa = *pb; *pb = t; }}"
                 )
             }
         }

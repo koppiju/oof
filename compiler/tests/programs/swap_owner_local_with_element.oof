@@ -1,0 +1,14 @@
+//@ run
+// Regression: `swap` of an element of a growable array of owners with an owner local did not compile to valid C
+// (see `swap_owner_locals.oof`).
+use std.io
+
+class Box(i32 v)
+
+u8 main() {
+    mut boxes := [new Box(1), new Box(2)]
+    mut c := new Box(3)
+    swap(&mut boxes[0], &mut c)
+    io::println("% % %", boxes[0].v, boxes[1].v, c.v)
+    0
+}
