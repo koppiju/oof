@@ -308,9 +308,31 @@ impl<'p> Checker<'p> {
         self.diags.push(d);
     }
 
+    /// Reports an error whose message says why, with a proposed fix.
+    pub(super) fn error_hint(&mut self, span: Span, msg: impl Into<String>, hint: impl AsRef<str>) {
+        let d = self.err(span, msg).hint(hint);
+        self.emit(d);
+    }
+
+    /// Reports an error with the reason and a proposed fix.
+    pub(super) fn error_because(
+        &mut self,
+        span: Span,
+        msg: impl Into<String>,
+        why: impl Into<String>,
+        hint: impl AsRef<str>,
+    ) {
+        let d = self.err(span, msg).note(why).hint(hint);
+        self.emit(d);
+    }
+
     /// Reports `what` (e.g. "traits are") as not supported yet.
     pub(super) fn unsupported(&mut self, span: Span, what: &str) {
-        self.error(span, format!("{} not supported yet", what));
+        let d = self
+            .err(span, format!("{} not supported yet", what))
+            .note("the language reference lists the feature as planned for a later version")
+            .hint("express the code without the feature for now");
+        self.emit(d);
     }
 
     // --------------------------------------------------------------------------------------------

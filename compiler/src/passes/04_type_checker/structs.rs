@@ -13,7 +13,7 @@ use super::Checker;
 use super::affinity::Member;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
 use crate::passes::resolver::{Binding, DROP};
 use crate::utils::diag::Diag;
@@ -38,7 +38,12 @@ impl<'p> Checker<'p> {
             if let Some((_, hint)) = REMOVED_ATTRS.iter().find(|(name, _)| *name == a.name.name) {
                 self.error_note(a.span, format!("the attribute `@{}` does not exist", a.name.name), *hint);
             } else if a.name.name == "impl" && !is_struct {
-                self.error_note(a.span, "`@impl` is only allowed on structs", "hint: remove `@impl`");
+                self.error_because(
+                    a.span,
+                    "`@impl` is only allowed on structs",
+                    "the compiler implements traits from the fields of a struct",
+                    "remove `@impl`",
+                );
             } else if a.name.name == "affine" && !is_type {
                 self.error_notes(
                     a.span,
@@ -60,7 +65,7 @@ impl<'p> Checker<'p> {
             self.enter_module(module);
             for a in item.attrs.iter().filter(|a| a.name.name == "impl") {
                 if a.args.is_empty() {
-                    self.error_note(a.span, "`@impl` needs the traits to implement", "write e.g. `@impl(Clone)`");
+                    self.error_hint(a.span, "`@impl` needs the traits to implement", "write e.g. `@impl(Clone)`");
                 }
                 for arg in &a.args {
                     if let Some(tr) = self.requested_trait(arg) {
@@ -76,21 +81,14 @@ impl<'p> Checker<'p> {
         let path = match &arg.kind {
             ast::ExprKind::Path { path, type_args } if type_args.is_empty() => path,
             _ => {
-                self.error(arg.span, "the arguments of `@impl` must be trait names");
+                let d = self
+                    .err(arg.span, "the arguments of `@impl` must be trait names")
+                    .hint("write the traits the compiler implements, e.g. `@impl(Clone, Fmt)`");
+                self.emit(d);
                 return None;
             }
         };
-        match self.program.resolve_path(self.module, path) {
-            Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Trait => Some(d),
-            Some(_) => {
-                self.error(arg.span, format!("`{}` is not a trait", super::path_str(path)));
-                None
-            }
-            None => {
-                self.error(arg.span, format!("cannot find trait `{}` in this scope", super::path_str(path)));
-                None
-            }
-        }
+        self.resolve_trait(path, arg.span)
     }
 
     /// `@impl(tr)` on the struct `def`.
@@ -115,8 +113,8 @@ impl<'p> Checker<'p> {
             self.derived_clone.insert(def);
         } else {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
-            let note = format!("only `Clone` can be requested with `@impl`; write `impl {} for {} {{ .. }}`", tn, name);
-            self.error_note(arg.span, msg, note);
+            let why = "only `Clone` can be requested with `@impl`";
+            self.error_because(arg.span, msg, why, format!("write `impl {} for {} {{ .. }}`", tn, name));
         }
     }
 
@@ -276,7 +274,12 @@ impl<'p> Checker<'p> {
             if !self.types.has_params(f.ty) && !self.implements(f.ty, clone) {
                 let ts = self.ty_str(f.ty);
                 let msg = format!("field `{}` of type `{}` does not implement `Clone`", f.name, ts);
-                self.error(ast_f.span, format!("`@impl(Clone)` is not possible for `{}`: {}", s.name.name, msg));
+                self.error_because(
+                    ast_f.span,
+                    format!("`@impl(Clone)` is not possible for `{}`: {}", s.name.name, msg),
+                    "the implicit `clone` clones every field",
+                    format!("implement `Clone` for `{ts}`, or write `impl Clone for {} {{ .. }}` by hand", s.name.name),
+                );
             }
         }
     }
@@ -285,7 +288,15 @@ impl<'p> Checker<'p> {
     /// (`docs/language-reference/src/items/visibility.md`).
     pub(super) fn check_field_visible(&mut self, def: DefId, field: &str, is_pub: bool, span: Span) {
         if !is_pub && self.program.def(def).module != self.module {
-            self.error(span, format!("field `{}` of `{}` is private", field, self.program.def(def).name));
+            let name = self.program.def(def).name.clone();
+            let decl = self.program.children(def).iter().copied().find(|f| self.program.def(*f).name == field);
+            let label = decl.map(|f| self.def_label(f, format!("`{name}.{field}` is declared here without `pub`")));
+            let d = self
+                .err(span, format!("field `{}` of `{}` is private", field, name))
+                .with_label_opt(label)
+                .note("a field without `pub` can only be accessed in the module that declares its struct")
+                .hint(format!("declare the field `pub`, or access it through a public method of `{name}`"));
+            self.emit(d);
         }
     }
 }

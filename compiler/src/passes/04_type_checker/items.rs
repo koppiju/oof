@@ -71,7 +71,12 @@ impl<'p> Checker<'p> {
             ast::ItemKind::Fn(f) => {
                 if let Some(d) = self.def_of(module, item.id) {
                     if in_extern && !f.sig.generics.is_empty() {
-                        self.error(f.sig.name.span, "functions in an `extern` block cannot be generic");
+                        self.error_because(
+                            f.sig.name.span,
+                            "functions in an `extern` block cannot be generic",
+                            "a C function has one signature",
+                            "declare one extern function per type",
+                        );
                     }
                     self.declare_generics(d, &Generics::default(), &f.sig.generics);
                     let info = FnInfo {
@@ -93,7 +98,11 @@ impl<'p> Checker<'p> {
                 for member in &ext.items {
                     match &member.kind {
                         ast::ItemKind::Fn(_) => self.collect_item(module, member, true),
-                        _ => self.error(member.span, "only functions can be declared in an `extern` block"),
+                        _ => self.error_hint(
+                            member.span,
+                            "only functions can be declared in an `extern` block",
+                            "move the item out of the `extern` block",
+                        ),
                     }
                 }
             }
@@ -206,25 +215,34 @@ impl<'p> Checker<'p> {
     fn check_inherent_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId, self_def: Option<DefId>) -> bool {
         let Some(self_def) = self_def else {
             if !self.is_error_or_never(self_ty) {
-                self.error_note(
+                self.error_because(
                     imp.self_ty.span,
                     "the type of an inherent `impl` must be a struct or an enum",
                     "only traits can be implemented for other types",
+                    "implement a trait for the type (`impl Trait for T`), or wrap it in a struct",
                 );
             }
             return false;
         };
         if self.program.def(self_def).module != module {
-            self.error(imp.self_ty.span, "an inherent `impl` must be in the module that declares its type");
+            let name = self.program.def(self_def).name.clone();
+            let label = self.def_label(self_def, format!("`{name}` is declared here, in another module"));
+            let d = self
+                .err(imp.self_ty.span, "an inherent `impl` must be in the module that declares its type")
+                .with_label(label)
+                .note("the methods of a type are found in its module")
+                .hint("move the impl into the module of the type, or declare a trait for the methods");
+            self.emit(d);
         }
         let args = self.type_args_of(self_ty);
         let identity = self.identity_args(&self.generics.clone());
         if args != identity {
             let name = self.program.def(self_def).name.clone();
             let params: Vec<String> = self.generics_of(self_def).params.iter().map(|p| p.name.clone()).collect();
-            self.error_note(
+            self.error_because(
                 imp.self_ty.span,
                 "an inherent `impl` of a generic type must apply the type to the impl's type parameters",
+                "the methods of a generic type are defined for all its instances",
                 format!("write `impl[{0}] {1}[{0}]`", params.join(", "), name),
             );
             return false;
@@ -243,7 +261,12 @@ impl<'p> Checker<'p> {
         let mut ok = true;
         for (p, used) in imp.generics.iter().zip(used) {
             if !used {
-                self.error(p.name.span, format!("the type parameter `{}` does not occur in the type of the impl", p.name.name));
+                self.error_because(
+                    p.name.span,
+                    format!("the type parameter `{}` does not occur in the type of the impl", p.name.name),
+                    "a call of a method could not determine it",
+                    "remove the type parameter, or use it in the type of the impl",
+                );
                 ok = false;
             }
         }
@@ -333,23 +356,32 @@ impl<'p> Checker<'p> {
             && f.sig.generics.is_empty();
         let fallible = sig.errset.is_some();
         if !ok {
-            self.error_note(
+            self.error_because(
                 f.sig.span,
                 "invalid signature of `main`",
-                "`main` must be declared as `u8 main()` (not `pub`, not `unsafe`)",
+                "`main` is called by the runtime, which passes no arguments and takes the exit status",
+                "declare it as `u8 main()` (not `pub`, not `unsafe`)",
             );
         }
         if fallible {
-            self.error_note(
+            self.error_because(
                 f.sig.span,
                 "`main` cannot have an error set clause",
+                "no caller could handle the errors of `main`",
                 "handle the errors in `main`, e.g. panic on them with `!!`",
             );
         }
         if let Some(Binding::Fns(fs)) = self.program.lookup(module, "main")
             && fs.len() > 1
         {
-            self.error(f.sig.name.span, "`main` cannot be overloaded");
+            let other = fs.iter().copied().find(|d| self.program.def(*d).span != f.sig.name.span);
+            let label = other.map(|o| self.def_label(o, "another `main` is declared here"));
+            let d = self
+                .err(f.sig.name.span, "`main` cannot be overloaded")
+                .with_label_opt(label)
+                .note("the program starts at the one function `main`")
+                .hint("rename the other functions");
+            self.emit(d);
         }
     }
 }

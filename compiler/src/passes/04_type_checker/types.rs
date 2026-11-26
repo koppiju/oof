@@ -61,7 +61,12 @@ impl<'p> Checker<'p> {
             K::SelfType => match self.self_ty {
                 Some(s) => s,
                 None => {
-                    self.error(t.span, "`Self` can only be used inside an `impl`");
+                    self.error_because(
+                        t.span,
+                        "`Self` can only be used inside an `impl`",
+                        "`Self` is the type of the enclosing `impl` block",
+                        "write the type's name instead",
+                    );
                     self.common.error
                 }
             },
@@ -85,10 +90,11 @@ impl<'p> Checker<'p> {
             K::Link { mutable, target } => {
                 let target = self.lower_pointee(target);
                 if *mutable && matches!(self.types.kind(target), TyKind::Smu(_)) {
-                    self.error_note(
+                    self.error_because(
                         t.span,
                         "a link to shared-mutable storage is written `&smu T`",
                         "whether the storage is read or written is decided by the `lock` block that accesses it",
+                        "write `&smu T`",
                     );
                 }
                 self.types.link(*mutable, target)
@@ -98,10 +104,11 @@ impl<'p> Checker<'p> {
                 self.types.intern(TyKind::Slice { mutable: *mutable, elem })
             }
             K::Smu(_) => {
-                self.error_note(
+                self.error_because(
                     t.span,
                     "a `smu` type can only be the target of a link or an owner (`&smu T`, `*smu T`)",
-                    "declare a shared-mutable variable with `smu T name = ..`; `smu` fields are not supported yet",
+                    "`smu` marks storage that threads share; `smu` fields are not supported yet",
+                    "declare a shared-mutable variable with `smu T name = ..`, or use `&smu T` / `*smu T`",
                 );
                 self.common.error
             }
@@ -134,7 +141,11 @@ impl<'p> Checker<'p> {
             let name = path.segments[0].name.as_str();
             if let Some(kind) = primitive(name) {
                 if !args.is_empty() {
-                    self.error(t.span, format!("`{}` does not take type arguments", name));
+                    self.error_hint(
+                        t.span,
+                        format!("`{}` does not take type arguments", name),
+                        format!("write `{name}` without brackets"),
+                    );
                 }
                 return self.types.intern(kind);
             }
@@ -145,13 +156,22 @@ impl<'p> Checker<'p> {
             }
             if let Some(param) = self.lookup_param(name) {
                 if !args.is_empty() {
-                    self.error(t.span, format!("the type parameter `{}` does not take type arguments", name));
+                    self.error_hint(
+                        t.span,
+                        format!("the type parameter `{}` does not take type arguments", name),
+                        format!("write `{name}` without brackets"),
+                    );
                 }
                 return param;
             }
             if self.is_builtin_promise(name) {
                 if args.len() != 1 {
-                    self.error(t.span, "`Promise` takes exactly one type argument: `Promise[T]`");
+                    self.error_because(
+                        t.span,
+                        "`Promise` takes exactly one type argument: `Promise[T]`",
+                        "`T` is the type of the value the context computes",
+                        "write `Promise[T]`",
+                    );
                     return self.common.error;
                 }
                 let inner = self.lower_ty(&args[0]);
@@ -161,7 +181,7 @@ impl<'p> Checker<'p> {
         let binding = self.program.resolve_path(self.module, path);
         if let Some(set) = self.errset_type_of(path, binding.as_ref()) {
             if !args.is_empty() {
-                self.error(t.span, "an error set does not take type arguments");
+                self.error_hint(t.span, "an error set does not take type arguments", "write the error set without brackets");
             }
             return set;
         }
@@ -176,10 +196,11 @@ impl<'p> Checker<'p> {
                     self.types.intern(TyKind::Enum { def: d, args })
                 }
                 DefKind::Trait => {
-                    self.error_note(
+                    self.error_because(
                         t.span,
                         format!("the trait `{}` cannot be used as a type", path_str(path)),
-                        "there are no trait objects; use a type parameter with a bound: `[T: Trait]`",
+                        "there are no trait objects",
+                        "use a type parameter with a bound: `[T: Trait]`",
                     );
                     self.common.error
                 }
@@ -187,17 +208,23 @@ impl<'p> Checker<'p> {
                     self.unsupported(t.span, "`extend` types are");
                     self.common.error
                 }
-                _ => {
-                    self.error(t.span, format!("`{}` is not a type", path_str(path)));
+                kind => {
+                    let name = path_str(path);
+                    let label = self.def_label(d, format!("`{name}` is declared here as {}", kind.described()));
+                    let d = self.err(t.span, format!("`{}` is not a type", name)).with_label(label).hint("name a type");
+                    self.emit(d);
                     self.common.error
                 }
             },
             Some(_) => {
-                self.error(t.span, format!("`{}` is not a type", path_str(path)));
+                self.error_hint(t.span, format!("`{}` is not a type", path_str(path)), "name a type");
                 self.common.error
             }
             None => {
-                self.error(t.span, format!("cannot find type `{}` in this scope", path_str(path)));
+                let last = &path.segments[path.segments.len() - 1].name;
+                let d = self.err(t.span, format!("cannot find type `{}` in this scope", path_str(path)));
+                let d = self.unknown_name_hint(d, last, "declare the type, or import its module with `use`");
+                self.emit(d);
                 self.common.error
             }
         }

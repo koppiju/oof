@@ -11,7 +11,8 @@ use std::collections::{HashMap, HashSet};
 use super::{Checker, FnInfo};
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::ast;
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::generics::{GenericParam, Generics, LangItems, TraitImpl, TraitSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
@@ -32,18 +33,30 @@ impl<'p> Checker<'p> {
             Generics { params: vec![GenericParam { name: "Self".into(), bounds: vec![def] }], inherited: 0 };
         let self_ty = self.types.intern(TyKind::Param { index: 0, name: "Self".into() });
         let mut sig = TraitSig { members: Vec::new(), provided: HashSet::new() };
-        let mut names: HashSet<&str> = HashSet::new();
+        let mut names: HashMap<&str, Span> = HashMap::new();
         for member in &t.items {
             let ast::ItemKind::Fn(f) = &member.kind else {
-                self.error(member.span, "only functions can be declared in a trait");
+                let d = self
+                    .err(member.span, "only functions can be declared in a trait")
+                    .hint("move the item out of the trait");
+                self.emit(d);
                 continue;
             };
             let Some(d) = self.def_of(module, member.id) else { continue };
             if member.is_pub {
-                self.error(member.span, "trait members have the visibility of the trait; `pub` is not allowed here");
+                let d = self
+                    .err(member.span, "trait members have the visibility of the trait; `pub` is not allowed here")
+                    .hint("remove `pub` (declare the trait `pub` to make its members public)");
+                self.emit(d);
             }
-            if !names.insert(f.sig.name.name.as_str()) {
-                self.error(f.sig.name.span, format!("trait members cannot be overloaded: `{}` is declared twice", f.sig.name.name));
+            let name = f.sig.name.name.as_str();
+            if let Some(first) = names.insert(name, f.sig.name.span) {
+                let d = self
+                    .err(f.sig.name.span, format!("trait members cannot be overloaded: `{}` is declared twice", name))
+                    .local_label(first, format!("`{name}` is first declared here"))
+                    .note("an impl implements a trait member by its name alone")
+                    .hint("give the members different names");
+                self.emit(d);
             }
             if !f.sig.generics.is_empty() {
                 self.unsupported(f.sig.name.span, "type parameters of trait functions are");
@@ -102,17 +115,33 @@ impl<'p> Checker<'p> {
 
     /// The trait named in `impl Trait for T`.
     pub(super) fn impl_trait(&mut self, path: &ast::Path) -> Option<DefId> {
+        self.resolve_trait(path, path.span).filter(|d| self.traits.contains_key(d))
+    }
+
+    /// The trait `path` names (in an impl, a bound or `@impl(..)`, written at `span`); reports a path that names no
+    /// trait.
+    pub(super) fn resolve_trait(&mut self, path: &ast::Path, span: Span) -> Option<DefId> {
+        let name = super::path_str(path);
         match self.program.resolve_path(self.module, path) {
-            Some(Binding::Def(d)) if self.traits.contains_key(&d) => Some(d),
+            Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Trait => return Some(d),
+            Some(Binding::Def(d)) => {
+                let kind = self.program.def(d).kind;
+                let label = self.def_label(d, format!("`{name}` is declared here as {}", kind.described()));
+                let d = self.err(span, format!("`{}` is not a trait", name)).with_label(label).hint("name a trait");
+                self.emit(d);
+            }
             Some(_) => {
-                self.error(path.span, format!("`{}` is not a trait", super::path_str(path)));
-                None
+                let d = self.err(span, format!("`{}` is not a trait", name)).hint("name a trait");
+                self.emit(d);
             }
             None => {
-                self.error(path.span, format!("cannot find trait `{}` in this scope", super::path_str(path)));
-                None
+                let last = &path.segments[path.segments.len() - 1].name;
+                let d = self.err(span, format!("cannot find trait `{}` in this scope", name));
+                let d = self.unknown_name_hint(d, last, "declare the trait, or import its module with `use`");
+                self.emit(d);
             }
         }
+        None
     }
 
     /// Records `impl tr for self_ty` (the impl `def` in `module`), checking the orphan rule
@@ -128,11 +157,20 @@ impl<'p> Checker<'p> {
             let (tn, ts) = (self.program.def(tr).name.clone(), self.ty_str(self_ty));
             let span = self.program.def(def).span;
             let note = if type_module.is_some() {
-                "an impl must be in the module that declares the trait or the type".to_string()
+                "an impl must be in the module that declares the trait or the type, so that at most one impl exists"
+                    .to_string()
             } else {
                 format!("`{}` is not a struct or enum, so only the module declaring `{}` can implement it", ts, tn)
             };
-            self.error_note(span, format!("cannot implement the foreign trait `{}` for the foreign type `{}`", tn, ts), note);
+            let label = self.def_label(tr, format!("the trait `{tn}` is declared here, in another module"));
+            let msg = format!("cannot implement the foreign trait `{}` for the foreign type `{}`", tn, ts);
+            let d = self
+                .err(span, msg)
+                .with_label(label)
+                .note(note)
+                .hint("move the impl into the module of the trait or of the type, or wrap the type in a struct of \
+                       this module");
+            self.emit(d);
         }
         let generics = self.generics.clone();
         self.trait_impls.push(TraitImpl { def, module, trait_: tr, generics, self_ty, members: HashMap::new() });
@@ -158,7 +196,12 @@ impl<'p> Checker<'p> {
                     && members.insert(m, f).is_some()
                 {
                     let span = self.program.def(f).span;
-                    self.error(span, format!("`{}` is defined more than once in this impl", self.program.def(f).name));
+                    let first = self.def_label(members[&m], "first defined here");
+                    let d = self
+                        .err(span, format!("`{}` is defined more than once in this impl", self.program.def(f).name))
+                        .with_label(first)
+                        .hint("remove one of the definitions");
+                    self.emit(d);
                 }
             }
             self.report_missing_members(def, tr, self_ty, &members);
@@ -175,31 +218,53 @@ impl<'p> Checker<'p> {
         let (item, sig) = (info.item, &info.f.sig);
         let name = sig.name.name.clone();
         if item.is_pub {
-            self.error(item.span, "`pub` is not allowed on the members of a trait impl (they have the trait's visibility)");
+            let d = self
+                .err(item.span, "`pub` is not allowed on the members of a trait impl (they have the trait's visibility)")
+                .hint("remove `pub`");
+            self.emit(d);
         }
         let trait_name = self.program.def(tr).name.clone();
         let Some(member) = self.program.children(tr).iter().copied().find(|m| self.program.def(*m).name == name) else {
-            self.error_note(
-                sig.name.span,
-                format!("`{}` is not a member of the trait `{}`", name, trait_name),
-                "helper functions go into an inherent impl of the type",
+            let members: Vec<String> =
+                self.program.children(tr).iter().map(|m| self.program.def(*m).name.clone()).collect();
+            let label = self.def_label(tr, format!("the trait `{trait_name}` is declared here"));
+            let d = self
+                .err(sig.name.span, format!("`{}` is not a member of the trait `{}`", name, trait_name))
+                .with_label(label)
+                .note("an impl of a trait defines the members of the trait only");
+            let d = self.suggestion_hint(
+                d,
+                &name,
+                members.iter().map(String::as_str),
+                "move helper functions into an inherent impl of the type (`impl T { .. }`)",
             );
+            self.emit(d);
             return None;
         };
         if !sig.generics.is_empty() {
-            self.error(sig.name.span, "the functions of a trait impl cannot have type parameters of their own");
+            let d = self
+                .err(sig.name.span, "the functions of a trait impl cannot have type parameters of their own")
+                .note("the signature of a member is given by the trait")
+                .hint("remove the type parameters");
+            self.emit(d);
         }
         let provided = self.traits[&tr].provided.contains(&member);
         match (provided, sig.is_override) {
-            (true, false) => self.error_note(
-                sig.name.span,
-                format!("`{}` redefines the provided function `{}::{}`", name, trait_name, name),
-                format!("mark the redefinition `override`: `override .. {}(..)`", name),
-            ),
-            (false, true) => self.error(
-                sig.span,
-                format!("`override` on `{}`, which does not replace a provided function of `{}`", name, trait_name),
-            ),
+            (true, false) => {
+                let label = self.def_label(member, format!("`{trait_name}::{name}` is provided here"));
+                let d = self
+                    .err(sig.name.span, format!("`{}` redefines the provided function `{}::{}`", name, trait_name, name))
+                    .with_label(label)
+                    .note("redefining a provided function must be explicit, so that it does not happen by accident")
+                    .hint(format!("mark the redefinition `override`: `override .. {}(..)`", name));
+                self.emit(d);
+            }
+            (false, true) => {
+                let label = self.def_label(member, format!("`{trait_name}::{name}` is declared here without a body"));
+                let msg = format!("`override` on `{}`, which does not replace a provided function of `{}`", name, trait_name);
+                let d = self.err(sig.span, msg).with_label(label).hint("remove `override`");
+                self.emit(d);
+            }
             _ => {}
         }
         let expected = self.member_sig_for(member, self_ty);
@@ -266,12 +331,15 @@ impl<'p> Checker<'p> {
             return;
         }
         let (tn, ts) = (self.program.def(tr).name.clone(), self.ty_str(self_ty));
-        let mut d = Diag::error(self.module, self.program.def(def).span, format!("the impl of `{}` for `{}` is missing required functions", tn, ts));
+        let msg = format!("the impl of `{}` for `{}` is missing required functions", tn, ts);
+        let mut d = Diag::error(self.module, self.program.def(def).span, msg);
         for m in missing {
             let name = self.program.def(m).name.clone();
             let msig = self.member_sig_for(m, self_ty);
-            d = d.note(format!("missing `{}`", self.sig_display(&name, &msig)));
+            let shown = self.sig_display(&name, &msig);
+            d = d.note(format!("missing `{}`", shown)).with_label(self.def_label(m, format!("`{shown}` is declared here")));
         }
+        let d = d.hint("define every required function of the trait in the impl");
         self.diags.push(d);
     }
 
@@ -282,15 +350,27 @@ impl<'p> Checker<'p> {
         let ts = self.ty_str(self_ty);
         if Some(tr) == self.lang.clone {
             if self.is_copy(self_ty) {
-                self.error_note(span, format!("`{}` is a copy type and cannot implement `Clone` explicitly", ts), "copy types are cloned by copying");
+                let d = self
+                    .err(span, format!("`{}` is a copy type and cannot implement `Clone` explicitly", ts))
+                    .note("copy types are cloned by copying")
+                    .hint("remove the impl");
+                self.emit(d);
             } else if let TyKind::Struct { def, .. } = self.kind_of(self_ty)
                 && self.derived_clone.contains(&def)
             {
-                self.error(span, format!("`{}` is declared `@impl(Clone)` and cannot implement `Clone` explicitly too", ts));
+                let label = self.def_label(def, format!("`{ts}` is declared here"));
+                let d = self
+                    .err(span, format!("`{}` is declared `@impl(Clone)` and cannot implement `Clone` explicitly too", ts))
+                    .with_label(label)
+                    .hint("remove `Clone` from `@impl(..)`, or remove this impl");
+                self.emit(d);
             }
         }
         if Some(tr) == self.lang.eq && self.supports_eq(self_ty) && !self.is_error_or_never(self_ty) {
-            self.error(span, format!("`{}` implements `Eq` already (`==` is built in)", ts));
+            let d = self
+                .err(span, format!("`{}` implements `Eq` already (`==` is built in)", ts))
+                .hint("remove the impl");
+            self.emit(d);
         }
     }
 

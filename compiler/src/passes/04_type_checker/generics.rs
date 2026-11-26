@@ -15,10 +15,9 @@
 use super::Checker;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericParam, Generics};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::resolver::Binding;
 use crate::utils::diag::Diag;
 
 /// A bound that a type must satisfy, recorded while signatures are lowered and checked once all impls and the
@@ -47,7 +46,11 @@ impl<'p> Checker<'p> {
         out.inherited = inherited.len();
         for p in params {
             if out.params.iter().any(|q| q.name == p.name.name) {
-                self.error(p.name.span, format!("the type parameter `{}` is declared more than once", p.name.name));
+                self.error_hint(
+                    p.name.span,
+                    format!("the type parameter `{}` is declared more than once", p.name.name),
+                    "rename one of the type parameters",
+                );
             }
             let bounds = p.bounds.iter().filter_map(|b| self.lower_bound(b)).collect();
             out.params.push(GenericParam { name: p.name.name.clone(), bounds });
@@ -57,17 +60,7 @@ impl<'p> Checker<'p> {
 
     /// The trait named by a bound.
     fn lower_bound(&mut self, path: &ast::Path) -> Option<DefId> {
-        match self.program.resolve_path(self.module, path) {
-            Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Trait => Some(d),
-            Some(_) => {
-                self.error(path.span, format!("`{}` is not a trait", super::path_str(path)));
-                None
-            }
-            None => {
-                self.error(path.span, format!("cannot find trait `{}` in this scope", super::path_str(path)));
-                None
-            }
-        }
+        self.resolve_trait(path, path.span)
     }
 
     /// The type parameters of `def` (empty for non-generic items).
@@ -107,16 +100,22 @@ impl<'p> Checker<'p> {
         let tys: Vec<TyId> = args.iter().map(|a| self.lower_ty(a)).collect();
         let name = self.program.def(def).name.clone();
         if g.is_empty() && !tys.is_empty() {
-            self.error(span, format!("`{}` does not take type arguments", name));
+            let label = self.def_label(def, format!("`{name}` is declared here without type parameters"));
+            let d = self
+                .err(span, format!("`{}` does not take type arguments", name))
+                .with_label(label)
+                .hint(format!("write `{name}` without brackets"));
+            self.emit(d);
             return vec![];
         }
         if tys.len() != g.len() {
             let params: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
-            self.error_note(
-                span,
-                format!("`{}` takes {} but {} given", name, super::plural(g.len(), "type argument"), tys.len()),
-                format!("write `{}[{}]`", name, params.join(", ")),
-            );
+            let label = self.def_label(def, format!("`{name}[{}]` is declared here", params.join(", ")));
+            let d = self
+                .err(span, format!("`{}` takes {} but {} given", name, super::plural(g.len(), "type argument"), tys.len()))
+                .with_label(label)
+                .hint(format!("write `{}[{}]`", name, params.join(", ")));
+            self.emit(d);
             return vec![self.common.error; g.len()];
         }
         self.require_bounds(def, &g, &tys, span);
@@ -228,12 +227,15 @@ impl<'p> Checker<'p> {
                 None => self.program.def(def).name.clone(),
             };
             let all: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
-            self.error_note(
-                span,
-                format!("cannot infer the type argument{} `{}` of `{}`", if unknown.len() == 1 { "" } else { "s" },
-                    unknown.join("`, `"), name),
-                format!("give the type arguments explicitly: `{}[{}]`", name, all.join(", ")),
-            );
+            let s = if unknown.len() == 1 { "" } else { "s" };
+            let msg = format!("cannot infer the type argument{s} `{}` of `{}`", unknown.join("`, `"), name);
+            let label = self.def_label(def, format!("`{name}` is declared here"));
+            let d = self
+                .err(span, msg)
+                .with_label(label)
+                .note(format!("neither the arguments nor the expected type determine the type argument{s}"))
+                .hint(format!("give the type arguments explicitly: `{}[{}]`", name, all.join(", ")));
+            self.emit(d);
         }
         let error = self.common.error;
         subst.into_iter().map(|s| s.unwrap_or(error)).collect()
