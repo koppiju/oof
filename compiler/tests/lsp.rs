@@ -21,6 +21,8 @@ struct Client {
     /// messages read from the server's output by a reader thread
     messages: Receiver<Value>,
     next_id: u64,
+    /// the capabilities of the server (from the response to `initialize`)
+    capabilities: Value,
 }
 
 impl Drop for Client {
@@ -70,8 +72,9 @@ impl Client {
                 }
             }
         });
-        let mut client = Client { child, stdin, messages, next_id: 0 };
+        let mut client = Client { child, stdin, messages, next_id: 0, capabilities: Value::Null };
         let result = client.request("initialize", json!({ "capabilities": {} }));
+        client.capabilities = result["capabilities"].clone();
         assert_eq!(result["capabilities"]["textDocumentSync"]["change"], json!(1), "full synchronization");
         assert_eq!(result["serverInfo"]["name"], json!("oofc"));
         client.notify("initialized", json!({}));
@@ -199,5 +202,143 @@ fn unsaved_modules_are_checked_with_their_program() {
     // closing the module brings back the file on disk, which has no errors
     client.notify("textDocument/didClose", json!({ "textDocument": { "uri": util } }));
     assert_eq!(client.diagnostics(&util), Vec::<Value>::new());
+    client.shutdown();
+}
+
+/// The position (line, UTF-16 character) of the `n`-th occurrence (from 0) of `needle` in `text`.
+fn position(text: &str, needle: &str, n: usize) -> Value {
+    let offset = text.match_indices(needle).nth(n).unwrap_or_else(|| panic!("no occurrence {n} of `{needle}`")).0;
+    let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let line = text[..offset].matches('\n').count();
+    json!({ "line": line, "character": text[line_start..offset].encode_utf16().count() })
+}
+
+/// The parameters of a request about the `n`-th occurrence of `needle` in the document `uri` with contents `text`.
+fn at(uri: &str, text: &str, needle: &str, n: usize) -> Value {
+    json!({ "textDocument": { "uri": uri }, "position": position(text, needle, n) })
+}
+
+impl Client {
+    /// The markdown text of the hover at the `n`-th occurrence of `needle`, or `None` if there is no hover.
+    fn hover(&mut self, uri: &str, text: &str, needle: &str, n: usize) -> Option<String> {
+        let result = self.request("textDocument/hover", at(uri, text, needle, n));
+        result["contents"]["value"].as_str().map(str::to_string)
+    }
+}
+
+#[test]
+fn the_capabilities_include_the_navigation_requests() {
+    let client = Client::start();
+    for capability in ["hoverProvider", "definitionProvider", "referencesProvider", "documentSymbolProvider"] {
+        assert_eq!(client.capabilities[capability], json!(true), "{capability}: {}", client.capabilities);
+    }
+    client.shutdown();
+}
+
+#[test]
+fn hover_shows_types_signatures_docs_and_remaining_checks() {
+    let main = uri(&workspace("hover").join("main.oof"));
+    let text = "/// A point on the grid.\ncopy struct Point(i32 x, i32 y)\n\n/// Adds the coordinates.\ni32 sum(Point p) {\n    return p.x + p.y\n}\n\n\
+                u8 main() {\n    a := [1, 2, 3]\n    p := Point(1, 2)\n    mut i := 0usize\n    while i < 5 { x := a[i]; i += 1 }\n    return sum(p) as u8\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let point = client.hover(&main, text, "Point", 2).unwrap();
+    assert!(point.contains("copy struct Point(i32 x, i32 y)") && point.contains("A point on the grid."), "{point}");
+    let sum = client.hover(&main, text, "sum", 1).unwrap();
+    assert!(sum.contains("i32 sum(Point p)") && sum.contains("Adds the coordinates."), "{sum}");
+    let field = client.hover(&main, text, "x", 1).unwrap();
+    assert!(field.contains("i32 x") && field.contains("*field* in `Point`"), "{field}");
+    // the inferred type of a local
+    let p = client.hover(&main, text, "p :=", 0).unwrap();
+    assert!(p.contains("Point p") && p.contains("*local variable* in `main`"), "{p}");
+    let i = client.hover(&main, text, "i <", 0).unwrap();
+    assert!(i.contains("mut usize i"), "{i}");
+    // the bounds check that remains at `a[i]`
+    let index = client.hover(&main, text, "a[i]", 0).unwrap();
+    assert!(index.contains("runtime bounds check B0001 remains in `main`"), "{index}");
+    assert!(index.contains("hint: iterate with `for x in a`"), "{index}");
+    // no name and no check: no hover
+    assert_eq!(client.hover(&main, text, "return", 0), None);
+    client.shutdown();
+}
+
+#[test]
+fn definitions_and_references_span_the_modules_of_the_program() {
+    let dir = workspace("navigation");
+    let (main_path, util_path) = (dir.join("main.oof"), dir.join("util.oof"));
+    let util_text = "pub u8 answer(u8 base) {\n    return base + 1\n}\n";
+    std::fs::write(&util_path, util_text).unwrap();
+    let (main, util) = (uri(&main_path), uri(&util_path));
+    let text = "use .util\n\nu8 main() {\n    x := util::answer(1)\n    return util::answer(x)\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let definition = client.request("textDocument/definition", at(&main, text, "answer", 1));
+    assert_eq!(definition["uri"], json!(util), "{definition}");
+    assert_eq!(definition["range"]["start"], position(util_text, "answer", 0), "{definition}");
+    // a local
+    let definition = client.request("textDocument/definition", at(&main, text, "x)", 0));
+    assert_eq!(definition["range"]["start"], position(text, "x :=", 0), "{definition}");
+    // the module of `util::`
+    let definition = client.request("textDocument/definition", at(&main, text, "util::", 0));
+    assert_eq!(definition["uri"], json!(util), "{definition}");
+
+    let references = |client: &mut Client, include_declaration: bool| {
+        let mut params = at(&main, text, "answer", 0);
+        params["context"] = json!({ "includeDeclaration": include_declaration });
+        let result = client.request("textDocument/references", params);
+        let mut found: Vec<(String, Value)> =
+            result.as_array().unwrap().iter().map(|l| (l["uri"].as_str().unwrap().to_string(), l["range"]["start"].clone())).collect();
+        found.sort_by_key(|(uri, start)| (uri.clone(), start.to_string()));
+        found
+    };
+    let uses = vec![(main.clone(), position(text, "answer", 0)), (main.clone(), position(text, "answer", 1))];
+    assert_eq!(references(&mut client, false), uses);
+    let mut with_declaration = uses.clone();
+    with_declaration.push((util.clone(), position(util_text, "answer", 0)));
+    assert_eq!(references(&mut client, true), with_declaration);
+    client.shutdown();
+}
+
+#[test]
+fn document_symbols_are_nested() {
+    let main = uri(&workspace("document_symbols").join("main.oof"));
+    let text = "copy enum Color { Red, Green }\ncopy struct C(u32 n)\nimpl C {\n    u32 .get() { this.n }\n}\nu8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let symbols = client.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } }));
+    let outline = |s: &Value| -> String {
+        let children: Vec<String> = s["children"].as_array().map(|cs| cs.iter().map(|c| c["name"].as_str().unwrap().to_string()).collect()).unwrap_or_default();
+        format!("{}({})", s["name"].as_str().unwrap(), children.join(" "))
+    };
+    let names: Vec<String> = symbols.as_array().unwrap().iter().map(outline).collect();
+    assert_eq!(names, vec!["Color(Red Green)", "C(n)", "impl C(get)", "main()"]);
+    let get = &symbols[2]["children"][0];
+    assert_eq!(get["kind"], json!(6), "method");
+    assert_eq!(get["detail"], json!("u32 .get()"));
+    assert_eq!(get["selectionRange"]["start"], position(text, "get", 0));
+    client.shutdown();
+}
+
+#[test]
+fn half_written_code_keeps_the_symbols_and_diagnostics_of_intact_functions() {
+    let main = uri(&workspace("half_written").join("main.oof"));
+    // `draw` is being written: its block is not closed and its last statement is incomplete
+    let text = "copy struct Point(i32 x, i32 y)\n\nu0 draw(Point p) {\n    if p.x > 0 {\n        q := p.\n\n\
+                i32 sum(Point p) {\n    return p.x + true\n}\n\nu8 main() {\n    return sum(Point(1, 2)) as u8\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    let messages: Vec<&str> = diagnostics.iter().map(|d| d["message"].as_str().unwrap()).collect();
+    assert!(messages.iter().any(|m| m.starts_with("expected `}` to close this block before the next item")), "{messages:#?}");
+    // the type error of the intact function `sum` is reported despite the syntax errors in `draw`
+    let mismatch = diagnostics.iter().find(|d| d["message"].as_str().unwrap().contains("mismatched operand types"));
+    assert_eq!(mismatch.expect("the type error of `sum`")["range"]["start"]["line"], json!(7), "{diagnostics:#?}");
+    let symbols = client.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } }));
+    let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Point", "draw", "sum", "main"]);
+    let definition = client.request("textDocument/definition", at(&main, text, "sum", 1));
+    assert_eq!(definition["range"]["start"], position(text, "sum", 0));
+    let hover = client.hover(&main, text, "p.x", 0).unwrap();
+    assert!(hover.contains("Point p"), "{hover}");
     client.shutdown();
 }

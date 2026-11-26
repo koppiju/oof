@@ -35,6 +35,22 @@ impl<'a> LineIndex<'a> {
         Position::new(line as u32, character as u32)
     }
 
+    /// The byte offset of the position `position`. Characters past the end of the line are clamped to its end (before
+    /// the line break), lines past the end of the text to the end of the text; a position inside a character
+    /// encoded with two UTF-16 code units yields the end of the character.
+    pub fn offset(&self, position: Position) -> usize {
+        let Some(&start) = self.line_starts.get(position.line as usize) else { return self.text.len() };
+        let end = self.line_starts.get(position.line as usize + 1).map_or(self.text.len(), |next| next - 1);
+        let mut units = 0;
+        for (i, c) in self.text[start..end].char_indices() {
+            if units >= position.character as usize {
+                return start + i;
+            }
+            units += c.len_utf16();
+        }
+        end
+    }
+
     pub fn range(&self, span: Span) -> Range {
         Range::new(self.position(span.lo), self.position(span.hi.max(span.lo)))
     }
@@ -77,6 +93,11 @@ impl<'p> ProgramFiles<'p> {
     /// The URIs of the modules that have a file.
     pub fn urls(&self) -> impl Iterator<Item = &Url> {
         self.modules.iter().flatten().map(|(url, _)| url)
+    }
+
+    /// The line index of the file of `module`.
+    pub fn index(&self, module: ModuleId) -> Option<&LineIndex<'p>> {
+        self.modules.get(module.0 as usize)?.as_ref().map(|(_, index)| index)
     }
 
     pub fn location(&self, module: ModuleId, span: Span) -> Option<Location> {
@@ -150,6 +171,24 @@ mod tests {
         // inside a multi-byte character: the start of the character
         assert_eq!(index.position(1), pos(0, 0));
         assert_eq!(index.position(7), pos(0, 2));
+    }
+
+    #[test]
+    fn offsets_of_positions() {
+        let text = "ab\nä𝄞x\n";
+        let index = LineIndex::new(text);
+        assert_eq!(index.offset(pos(0, 1)), 1);
+        // past the end of the line: before the line break
+        assert_eq!(index.offset(pos(0, 9)), 2);
+        assert_eq!(index.offset(pos(1, 1)), 5);
+        assert_eq!(index.offset(pos(1, 3)), 9);
+        // inside the surrogate pair of `𝄞`
+        assert_eq!(index.offset(pos(1, 2)), 9);
+        assert_eq!(index.offset(pos(2, 0)), text.len());
+        assert_eq!(index.offset(pos(7, 0)), text.len());
+        for offset in [0, 1, 3, 5, 9, 10] {
+            assert_eq!(index.offset(index.position(offset)), offset);
+        }
     }
 
     #[test]

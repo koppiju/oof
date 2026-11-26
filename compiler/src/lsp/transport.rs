@@ -10,6 +10,10 @@ use serde_json::{Value, json};
 pub const INVALID_REQUEST: i64 = -32600;
 /// JSON-RPC error code: the method is not supported by the server.
 pub const METHOD_NOT_FOUND: i64 = -32601;
+/// JSON-RPC error code: the parameters of the request are malformed.
+pub const INVALID_PARAMS: i64 = -32602;
+/// JSON-RPC error code: the server failed on the request.
+pub const INTERNAL_ERROR: i64 = -32603;
 /// LSP error code: a request other than `initialize` arrived before `initialize`.
 pub const SERVER_NOT_INITIALIZED: i64 = -32002;
 
