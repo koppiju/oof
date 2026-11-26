@@ -1,4 +1,4 @@
-//! User-defined constructors (D71, `docs/book/src/items/structs.md#constructors`): associated functions
+//! User-defined constructors (D71, `docs/language-reference/src/items/structs.md#constructors`): associated functions
 //! `Self init(params) [!E]` in an inherent impl of a struct or class. They are called as `T(args)` (and
 //! `new T(args)`) together with the field-wise constructor, by the usual overload resolution (`expr/calls.rs`);
 //! `init` is never called by name.

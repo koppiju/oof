@@ -179,7 +179,7 @@ pub struct Expr {
     pub origin: NodeId,
 }
 
-/// Implicit conversions inserted by the type checker (see `docs/book/src/types/conversions.md`).
+/// Implicit conversions inserted by the type checker (see `docs/language-reference/src/types/conversions.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Coercion {
     /// lossless numeric widening or an untyped literal taking its type
@@ -197,7 +197,7 @@ pub enum Coercion {
     /// `none` to a specific optional type, `never` to any type
     Unify,
     /// an error set value to a superset (`S` → `T` with `S ⊆ T`), or a pointer to a fallible function to a pointer
-    /// type with a superset of its errors (`docs/book/src/items/errsets.md`); the representation is unchanged
+    /// type with a superset of its errors (`docs/language-reference/src/items/errsets.md`); the representation is unchanged
     ErrsetSubset,
     /// calls an `@implicit` constructor
     ImplicitCtor(DefId),
@@ -248,7 +248,7 @@ pub enum ExprKind {
     Coerce { kind: Coercion, expr: ExprId },
 
     /// direct call of a function or method. `ty_args` are the type arguments of a generic callee (all of its type
-    /// parameters, inherited ones first, `docs/book/src/types/generics.md`); for a trait member (`Ord::cmp`), the
+    /// parameters, inherited ones first, `docs/language-reference/src/types/generics.md`); for a trait member (`Ord::cmp`), the
     /// first is the `Self` type, and monomorphization replaces the callee by the implementing function. Empty for
     /// non-generic callees and always after monomorphization.
     Call { callee: DefId, ty_args: Vec<TyId>, args: Vec<ExprId> },
@@ -284,7 +284,7 @@ pub enum ExprKind {
     /// a `context` block after context lifting: starts the lifted function `func` on a thread of its own, passing
     /// the captured locals of the enclosing body as its arguments (in order); type `Promise[T]`
     Spawn { func: DefId, captures: Vec<Capture> },
-    /// `(params) => body`: a function without captures (`docs/book/src/expr/lambdas.md`) whose parameters are locals
+    /// `(params) => body`: a function without captures (`docs/language-reference/src/expr/lambdas.md`) whose parameters are locals
     /// of the enclosing body; the expression has a function pointer type. Replaced by [`ExprKind::FnRef`] to a function
     /// of its own before MIR construction (`mir_build::lambdas`).
     Lambda { params: Vec<LocalId>, body: ExprId },
@@ -296,7 +296,7 @@ pub enum ExprKind {
     /// leaves the innermost enclosing loop (oof has no loop labels, D66)
     Break { value: Option<ExprId> },
     Continue,
-    /// a call of a fallible function handled at the call site (`docs/book/src/errors.md`). `call` evaluates to the
+    /// a call of a fallible function handled at the call site (`docs/language-reference/src/errors.md`). `call` evaluates to the
     /// call's outcome (type `Fallible { value, errset }`): a `Call` or `CallIndirect`, or the block that evaluates
     /// named arguments before it. On success, the value of the expression is `ok`: [`ExprKind::CallValue`],
     /// possibly converted to the type of the expression. On failure, `handler` runs.
@@ -480,7 +480,7 @@ impl PatKind {
     }
 }
 
-/// What happens when a handled call fails (`docs/book/src/errors.md`).
+/// What happens when a handled call fails (`docs/language-reference/src/errors.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handler {
     /// `call catch [e] { .. }`: the error id is bound to `binding` (of the callee's error set type), and `block`
@@ -518,7 +518,7 @@ pub enum Intrinsic {
     Cancelled,
 }
 
-/// A local of the enclosing body used by a `context` block (`docs/book/src/concurrency.md#what-a-context-may-use`).
+/// A local of the enclosing body used by a `context` block (`docs/language-reference/src/concurrency.md#what-a-context-may-use`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capture {
     pub local: LocalId,
@@ -563,7 +563,7 @@ pub struct LockTarget {
 }
 
 /// How a collecting `for` loop stores the values of its body (D65,
-/// `docs/book/src/expr/control-flow.md#collecting-loops`).
+/// `docs/language-reference/src/expr/control-flow.md#collecting-loops`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Collect {
     /// into a growable array `[T]`; with `filter`, the body has type `?T` and only the payloads of `some` are stored
@@ -611,7 +611,7 @@ pub struct Arm {
     pub body: ExprId,
 }
 
-/// How a pattern binding obtains its value (see `docs/book/src/expr/match.md`).
+/// How a pattern binding obtains its value (see `docs/language-reference/src/expr/match.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingMode {
     /// copies or moves the matched value

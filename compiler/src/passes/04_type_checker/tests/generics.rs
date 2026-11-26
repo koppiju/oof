@@ -132,7 +132,7 @@ fn generic_impls() {
 }
 
 /// The type parameters of a struct are implicitly bounded by `Copy`, so every instance is a copy type
-/// (`docs/book/src/types/generics.md`); classes have no such bound.
+/// (`docs/language-reference/src/types/generics.md`); classes have no such bound.
 #[test]
 fn generic_structs_take_copy_types() {
     ok("struct W[T](T v)\nu8 main() { a := W(1); b := a; c := a; 0 }");

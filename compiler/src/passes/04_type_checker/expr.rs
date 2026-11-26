@@ -1,5 +1,5 @@
 //! Expressions: the dispatcher over all expression kinds, literals, names and array literals
-//! (`docs/book/src/expr/index.md`). The other expression kinds are checked in the sub-modules.
+//! (`docs/language-reference/src/expr/index.md`). The other expression kinds are checked in the sub-modules.
 
 mod blocks;
 mod calls;
@@ -174,7 +174,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // literals (`docs/book/src/lexical/literals.md`)
+    // literals (`docs/language-reference/src/lexical/literals.md`)
     // --------------------------------------------------------------------------------------------
 
     /// Checks a literal, `negative` for the operand of a unary `-` (so that e.g. `-128i8` is in range).
@@ -236,7 +236,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// A use of local `l`. `smu` variables can only be named in `lock` targets; the binding of a `lock` stands
-    /// for the locked place (`docs/book/src/concurrency.md`).
+    /// for the locked place (`docs/language-reference/src/concurrency.md`).
     pub(super) fn local_expr(&mut self, l: hir::LocalId, span: Span, origin: ast::NodeId) -> ExprId {
         let decl = self.b.local(l);
         let (ty, smu, name) = (decl.ty, decl.smu, decl.name.clone());
@@ -364,7 +364,7 @@ impl<'p> Checker<'p> {
         Some((parent, v.clone()))
     }
 
-    /// A function used as a value (`docs/book/src/types/functions.md`). Among overloads, the expected function
+    /// A function used as a value (`docs/language-reference/src/types/functions.md`). Among overloads, the expected function
     /// pointer type selects one. A generic function is instantiated with the `explicit` type arguments or those that
     /// make its type the expected one.
     fn fn_ref(
@@ -445,7 +445,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // array literals (`docs/book/src/types/arrays.md`)
+    // array literals (`docs/language-reference/src/types/arrays.md`)
     // --------------------------------------------------------------------------------------------
 
     /// `[a, b, c]`: the elements have one common type, taken from the expected array type if there is one.

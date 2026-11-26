@@ -19,7 +19,7 @@ fn constructors() {
     ok("struct Marker()\nu8 main() { m := Marker(); 0 }");
 }
 
-/// User-defined constructors `Self init(..)` (D71, `docs/book/src/items/structs.md#constructors`).
+/// User-defined constructors `Self init(..)` (D71, `docs/language-reference/src/items/structs.md#constructors`).
 const CTORS: &str = "struct Point(i32 x, i32 y)\nimpl Point {\n Self init(i32 v) { Self(v, v) }\n \
                      Point init(bool b) { Point(0, 0) }\n}\n";
 
@@ -105,8 +105,8 @@ fn struct_rules() {
     err("struct Holder(*u32 p)\nu8 main() { 0 }", "which is not a copy type");
 }
 
-/// A struct is always a copy type, a class is always moved (`docs/book/src/items/structs.md`,
-/// `docs/book/src/items/classes.md`).
+/// A struct is always a copy type, a class is always moved (`docs/language-reference/src/items/structs.md`,
+/// `docs/language-reference/src/items/classes.md`).
 #[test]
 fn structs_are_copy_types_and_classes_are_not() {
     ok("enum Color { Red, Green }\nstruct S(i32 a, &i32 r, ?u8 o, [f32; 2] xy, Color c, ?&mut S next)\n\
@@ -140,7 +140,7 @@ fn removed_and_misplaced_type_attributes() {
 }
 
 /// Destructors run implicitly and cannot be called, unless they are `@explicit`
-/// (`docs/book/src/ownership/lifecycle.md#destructors`).
+/// (`docs/language-reference/src/ownership/lifecycle.md#destructors`).
 #[test]
 fn destructors_are_called_explicitly_only_if_explicit() {
     let t = ok("class F(i32 fd)\nimpl F {\n @explicit\n u0 drop(Self self) { }\n}\nu8 main() { F::drop(F(1))\n 0 }");

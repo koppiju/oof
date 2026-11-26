@@ -423,7 +423,7 @@ pub enum TerminatorKind {
     Return,
     /// an unconditional panic
     Panic(String),
-    /// a panic naming the error id `error` (`docs/book/src/errors.md#panics`): "unhandled error `Set::ID` from call to
+    /// a panic naming the error id `error` (`docs/language-reference/src/errors.md#panics`): "unhandled error `Set::ID` from call to
     /// `call`" for a failed call handled by `!!`, "error `Set::ID`" for `oof e!!` (`call` is `None`)
     PanicError { error: Operand, call: Option<String> },
     /// statically unreachable
@@ -484,7 +484,7 @@ pub struct SpawnArg {
 // RUNTIME OPERATIONS (hybrid borrow checking)
 // ------------------------------------------------------------------------------------------------
 
-/// Category of an instrumentation entry, see `docs/book/src/hbc/runtime-checks.md`.
+/// Category of an instrumentation entry, see `docs/language-reference/src/hbc/runtime-checks.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RtKind {
     /// check `L`: link count of a root must be zero before destruction

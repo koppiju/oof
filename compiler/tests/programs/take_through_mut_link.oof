@@ -1,6 +1,6 @@
 //@ run
 // An optional place reached through a mutable link is taken: moving its value out leaves `none`
-// (docs/book/src/ownership/copy-move.md).
+// (docs/language-reference/src/ownership/copy-move.md).
 use std.io
 class Node(i32 value, ?*Node next)
 

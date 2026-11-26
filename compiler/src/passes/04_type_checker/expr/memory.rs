@@ -1,5 +1,5 @@
-//! Owners, links and raw pointers (`docs/book/src/types/indirection.md`), optionals
-//! (`docs/book/src/types/optionals.md`), arrays, growable arrays and slices (`docs/book/src/types/arrays.md`):
+//! Owners, links and raw pointers (`docs/language-reference/src/types/indirection.md`), optionals
+//! (`docs/language-reference/src/types/optionals.md`), arrays, growable arrays and slices (`docs/language-reference/src/types/arrays.md`):
 //! allocation, links, dereferences, field access and indexing.
 
 use super::{Expect, unparen};

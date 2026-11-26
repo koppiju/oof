@@ -29,7 +29,7 @@
 //! - `generics.rs`: type parameters, type arguments, type argument inference, trait bounds,
 //! - `traits.rs`: traits, trait impls (members, `override`, the orphan rule), method lookup through traits,
 //! - `infer.rs`: inference variables for untyped literals,
-//! - `coerce.rs`: implicit conversions (`docs/book/src/types/conversions.md`) and their ranking,
+//! - `coerce.rs`: implicit conversions (`docs/language-reference/src/types/conversions.md`) and their ranking,
 //! - `place.rs`: places and their mutability,
 //! - `body.rs`: per-body state (locals, scopes, loops), HIR node construction, finalization into `hir::Body`,
 //! - `expr.rs`: the expression dispatcher, literals, names and array literals, with the sub-modules in `expr/`:

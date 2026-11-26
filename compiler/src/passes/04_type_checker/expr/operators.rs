@@ -1,4 +1,4 @@
-//! Unary and binary operators, assignments and `as` conversions (`docs/book/src/expr/operators.md`).
+//! Unary and binary operators, assignments and `as` conversions (`docs/language-reference/src/expr/operators.md`).
 
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast::{self, BinOp, UnOp};
@@ -56,7 +56,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the arithmetic or bitwise operator `op` is defined for operands of type `t`
-    /// (`docs/book/src/expr/operators.md#arithmetic-operators`, `#bitwise-operators`).
+    /// (`docs/language-reference/src/expr/operators.md#arithmetic-operators`, `#bitwise-operators`).
     fn arith_op_defined(&mut self, op: BinOp, t: TyId) -> bool {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => self.is_numeric(t),
@@ -77,7 +77,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // unary operators (`docs/book/src/expr/operators.md#prefix-operators`)
+    // unary operators (`docs/language-reference/src/expr/operators.md#prefix-operators`)
     // --------------------------------------------------------------------------------------------
 
     pub(super) fn check_unary(
@@ -178,7 +178,7 @@ impl<'p> Checker<'p> {
             return self.check_pointer_arith(op, l, r, span, origin);
         }
 
-        // the operands are converted to a common type (`docs/book/src/expr/operators.md#operand-types-and-implicit-conversions`)
+        // the operands are converted to a common type (`docs/language-reference/src/expr/operators.md#operand-types-and-implicit-conversions`)
         let Some((l, r, t)) = self.unify_operands(l, r) else {
             let (ls, rs) = (self.ty_str(lt), self.ty_str(rt));
             let note =
@@ -210,7 +210,7 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, res, span, origin)
     }
 
-    /// A comparison of operands of type `t` through the traits `Eq` and `Ord` (`docs/book/src/expr/operators.md`):
+    /// A comparison of operands of type `t` through the traits `Eq` and `Ord` (`docs/language-reference/src/expr/operators.md`):
     /// `a == b` is `Eq::eq(&a, &b)`, `a != b` is `Eq::ne(&a, &b)`, `a < b` is `Ord::lt(&a, &b)` (likewise `le`, `gt`,
     /// `ge`). `None` if `t` does not implement the trait.
     fn trait_comparison(&mut self, op: BinOp, l: ExprId, r: ExprId, t: TyId, span: Span, origin: ast::NodeId) -> Option<ExprId> {
@@ -235,7 +235,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `e == none` (`is_none`) / `e != none`: tests an optional of any payload type for emptiness
-    /// (`docs/book/src/expr/operators.md#comparison-operators`). The test is lowered to
+    /// (`docs/language-reference/src/expr/operators.md#comparison-operators`). The test is lowered to
     /// `match e { none => is_none, _ => !is_none }`, which inspects `e` in place instead of transferring it.
     fn check_none_test(&mut self, is_none: bool, operand: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let e = self.check_expr(operand, Expect::None);
@@ -284,7 +284,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `a << b`, `a >> b`: integer operands of possibly different types; the result has the type of `a`
-    /// (`docs/book/src/expr/operators.md#shift-operators`).
+    /// (`docs/language-reference/src/expr/operators.md#shift-operators`).
     fn check_shift(
         &mut self,
         op: BinOp,
@@ -308,7 +308,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `p + n`, `p - n` with a raw pointer `p` and an offset of type `usize` or `isize`; `p - q` of two raw
-    /// pointers of the same type is their distance (`isize`) (`docs/book/src/unsafe.md`).
+    /// pointers of the same type is their distance (`isize`) (`docs/language-reference/src/unsafe.md`).
     fn check_pointer_arith(&mut self, op: BinOp, l: ExprId, r: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
         let lt = self.resolve(self.ety(l));
         let rt = self.resolve(self.ety(r));
@@ -328,7 +328,7 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, lt, span, origin)
     }
 
-    /// `a ?? b` (`docs/book/src/expr/operators.md#??`): the payload of the optional `a`, or `b`. If `b` is
+    /// `a ?? b` (`docs/language-reference/src/expr/operators.md#??`): the payload of the optional `a`, or `b`. If `b` is
     /// itself optional (and not a payload), the result is optional.
     fn check_coalesce(&mut self, lhs: &ast::Expr, rhs: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let op = BinOp::Coalesce;
@@ -363,7 +363,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // assignment (`docs/book/src/expr/operators.md#assignment`)
+    // assignment (`docs/language-reference/src/expr/operators.md#assignment`)
     // --------------------------------------------------------------------------------------------
 
     /// `p = v` and compound assignments `p op= v`.
@@ -437,7 +437,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // `as` (`docs/book/src/types/conversions.md#explicit-conversions`)
+    // `as` (`docs/language-reference/src/types/conversions.md#explicit-conversions`)
     // --------------------------------------------------------------------------------------------
 
     pub(super) fn check_cast(&mut self, expr: &ast::Expr, ty: &ast::Type, span: Span, origin: ast::NodeId) -> ExprId {

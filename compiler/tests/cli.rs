@@ -33,7 +33,7 @@ fn build_accepts_the_ownership_representations() {
 }
 
 /// `oofc check --static` makes the whole program static; `--static=bounds` forbids bounds checks too
-/// (docs/book/src/hbc/static-mode.md).
+/// (docs/language-reference/src/hbc/static-mode.md).
 #[test]
 fn check_static_applies_static_mode_to_the_whole_program() {
     let check = |file: &str, flag: Option<&str>| {
@@ -68,7 +68,7 @@ fn check_with(file: &std::path::Path, flags: &[&str]) -> (Option<i32>, String, S
 }
 
 /// Errors are printed with a source excerpt by default and as one line with `--diagnostics=plain`
-/// (docs/book/src/hbc/report.md).
+/// (docs/language-reference/src/hbc/report.md).
 #[test]
 fn check_prints_errors_pretty_or_plain() {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli");

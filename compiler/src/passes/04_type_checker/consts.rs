@@ -1,5 +1,5 @@
 //! Constant expressions: evaluation of integer constants (array lengths, repetition counts, enum
-//! discriminants) and the rules for the initializers of global variables (`docs/book/src/items/globals.md`).
+//! discriminants) and the rules for the initializers of global variables (`docs/language-reference/src/items/globals.md`).
 
 use std::collections::{BTreeMap, HashSet};
 

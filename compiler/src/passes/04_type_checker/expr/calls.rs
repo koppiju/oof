@@ -1,4 +1,4 @@
-//! Calls of functions, function pointers, constructors and trait functions (`docs/book/src/expr/calls.md`); method
+//! Calls of functions, function pointers, constructors and trait functions (`docs/language-reference/src/expr/calls.md`); method
 //! calls are in `methods.rs`, the overload resolution is in `overloads.rs`. A call of a fallible function has the
 //! type `Fallible` and must be handled (`errors.rs`).
 //!
@@ -52,7 +52,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `base[index]` where `base` names a function, a type or a variant rather than a value: the brackets are its
-    /// type arguments (`max[u32]`, `Pair[u8]`; D70, `docs/book/src/types/generics.md`). Returns the path and the type
+    /// type arguments (`max[u32]`, `Pair[u8]`; D70, `docs/language-reference/src/types/generics.md`). Returns the path and the type
     /// arguments, or `None` for an index (of a local or global variable). An argument that is not a type is reported,
     /// and the type arguments are then left to inference.
     pub(super) fn bracket_type_args(
@@ -160,7 +160,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `T::f` for a type `T` (a type parameter, `Self`, or a non-generic struct or enum) and a function `f` of a
-    /// trait usable for `T` (`docs/book/src/expr/calls.md#associated-functions`): the trait member and the type.
+    /// trait usable for `T` (`docs/language-reference/src/expr/calls.md#associated-functions`): the trait member and the type.
     /// `Err` after reporting an ambiguity.
     fn type_path_trait_fn(&mut self, path: &ast::Path) -> Result<Option<(DefId, TyId)>, ()> {
         let [ty_name, f] = path.segments.as_slice() else { return Ok(None) };
@@ -204,7 +204,7 @@ impl<'p> Checker<'p> {
             format!("call it through the trait: {}", traits.join(" or ")),
         );
     }
-    /// A call through a function pointer (`docs/book/src/types/functions.md`).
+    /// A call through a function pointer (`docs/language-reference/src/types/functions.md`).
     fn check_indirect_call(
         &mut self,
         callee: &ast::Expr,
@@ -379,7 +379,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `replace(&mut place, value)` (stores `value` in `place` and yields the old value) and `swap(&mut a, &mut b)`
-    /// (exchanges the values of two places), for places of any type (`docs/book/src/ownership/copy-move.md`).
+    /// (exchanges the values of two places), for places of any type (`docs/language-reference/src/ownership/copy-move.md`).
     fn call_replace_swap(&mut self, name: &str, kind: Intrinsic, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
         if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
             self.error(span, format!("`{}` takes exactly two positional arguments", name));
@@ -412,7 +412,7 @@ impl<'p> Checker<'p> {
     }
 
     /// A destructor can be called explicitly only if it is `@explicit`; other destructors run only when a value is
-    /// destroyed implicitly (`docs/book/src/ownership/lifecycle.md#destructors`).
+    /// destroyed implicitly (`docs/language-reference/src/ownership/lifecycle.md#destructors`).
     fn check_destructor_call(&mut self, def: DefId, name: &str, span: Span) {
         let mut dtors = self.structs.values().map(|s| s.destructor).chain(self.enums.values().map(|e| e.destructor));
         if dtors.any(|d| d.is_some_and(|d| d.def == def && !d.explicit)) {
@@ -467,7 +467,7 @@ impl<'p> Checker<'p> {
         self.struct_items.get(&def).is_some_and(|(_, item, s)| item.is_pub && s.fields.iter().all(|f| f.is_pub))
     }
 
-    /// A constructor call `T(..)` of the struct or class `def` (D71, `docs/book/src/items/structs.md#constructors`):
+    /// A constructor call `T(..)` of the struct or class `def` (D71, `docs/language-reference/src/items/structs.md#constructors`):
     /// overload resolution among the accessible user-defined constructors `Self init(..)` and the field-wise
     /// constructor `T(a, b)` / `T(x: a, y: b)` where it is accessible. The type arguments of a generic type are
     /// `known` (explicit, or those of `Self`) or inferred.
@@ -509,7 +509,7 @@ impl<'p> Checker<'p> {
 
     /// The candidates of a constructor call of `def` with `args`: the user-defined constructors visible here, and the
     /// field-wise constructor if it is accessible here (in the type's module, or if the type and all its fields are
-    /// `pub`; D71, `docs/book/src/items/visibility.md#construction`). If no accessible constructor takes the arguments
+    /// `pub`; D71, `docs/language-reference/src/items/visibility.md#construction`). If no accessible constructor takes the arguments
     /// (by number and names) but an inaccessible one does, or no constructor is accessible at all, that is reported
     /// and the inaccessible ones are candidates too (to continue checking the call).
     fn ctor_cands(&mut self, def: DefId, known: &[TyId], ex: Expect, args: &[ast::Arg], span: Span) -> Vec<Cand> {
@@ -583,7 +583,7 @@ impl<'p> Checker<'p> {
     }
 
     /// The construction `E::V(a, b)` / `E::V(f: a, g: b)` of an enum value holding the variant `V`, whose payload
-    /// fields are the arguments; named arguments only for record variants (`docs/book/src/items/enums.md`).
+    /// fields are the arguments; named arguments only for record variants (`docs/language-reference/src/items/enums.md`).
     /// Variant constructors are as visible as their enum.
     // the parameters describe the call
     #[allow(clippy::too_many_arguments)]

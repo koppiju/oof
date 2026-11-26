@@ -67,7 +67,7 @@ typedef struct oofrt_frame_header {
  *   that thread pass). On shared-mutable (`smu`) storage, the reader-writer lock: OOFRT_SMU is always set, then
  *   either OOFRT_SMU_WRITER plus the id of the writing thread, or the number of readers.
  *
- * Roots that several threads may access (decided statically, see `docs/book/src/concurrency.md`, "Atomic
+ * Roots that several threads may access (decided statically, see `docs/language-reference/src/concurrency.md`, "Atomic
  * bookkeeping") are updated with atomic operations; the `atomic` parameters below select them. */
 #define OOFRT_EXCLUSIVE (-1)
 #define OOFRT_SMU ((int32_t)1 << 30)

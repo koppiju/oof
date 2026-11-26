@@ -14,7 +14,7 @@ fn def_name(program: &Program, def: DefId, qualified: bool) -> String {
     if qualified { format!("{}::{}", program.module(d.module).name, d.name) } else { d.name.clone() }
 }
 
-/// The primitive type named `name` (`docs/book/src/types/primitive.md`).
+/// The primitive type named `name` (`docs/language-reference/src/types/primitive.md`).
 pub(super) fn primitive(name: &str) -> Option<TyKind> {
     Some(match name {
         "u0" => TyKind::Unit,
@@ -36,7 +36,7 @@ pub(super) fn primitive(name: &str) -> Option<TyKind> {
     })
 }
 
-/// The type of an integer literal with suffix `s` (`docs/book/src/lexical/literals.md`).
+/// The type of an integer literal with suffix `s` (`docs/language-reference/src/lexical/literals.md`).
 pub(super) fn int_suffix_ty(s: IntSuffix) -> IntTy {
     match s {
         IntSuffix::U8 => IntTy::U8,
@@ -237,7 +237,7 @@ impl<'p> Checker<'p> {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::Errset(_) => true,
             TyKind::Enum { def, args } if args.is_empty() => self.enums.get(&def).is_none_or(|e| e.is_copy),
-            // a generic enum: no destructor and copy payloads (`docs/book/src/items/enums.md`)
+            // a generic enum: no destructor and copy payloads (`docs/language-reference/src/items/enums.md`)
             TyKind::Enum { def, args } => {
                 let Some(sig) = self.enums.get(&def) else { return true };
                 if sig.destructor.is_some() {
@@ -305,7 +305,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether values of the type can be passed to and returned from extern functions
-    /// (`docs/book/src/items/extern.md`).
+    /// (`docs/language-reference/src/items/extern.md`).
     pub(super) fn is_ffi_safe(&self, ty: TyId) -> bool {
         matches!(
             self.types.kind(ty),

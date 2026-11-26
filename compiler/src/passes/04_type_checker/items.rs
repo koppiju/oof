@@ -1,5 +1,5 @@
 //! Item collection (phase 1), checking the bodies of all items (phases 3 and 4) and the rules for `main`
-//! (`docs/book/src/items/index.md`, `docs/book/src/items/functions.md`).
+//! (`docs/language-reference/src/items/index.md`, `docs/language-reference/src/items/functions.md`).
 
 use std::collections::BTreeMap;
 
@@ -114,7 +114,7 @@ impl<'p> Checker<'p> {
         g
     }
 
-    /// Collects the self types of all impls (`docs/book/src/items/traits.md`) and their members. Runs after all
+    /// Collects the self types of all impls (`docs/language-reference/src/items/traits.md`) and their members. Runs after all
     /// items are collected, because a self type may name any struct or enum.
     pub(super) fn collect_impls(&mut self) {
         for i in 0..self.impl_items.len() {
@@ -234,7 +234,7 @@ impl<'p> Checker<'p> {
     // bodies
     // --------------------------------------------------------------------------------------------
 
-    /// Checks the initializers of the global variables (`docs/book/src/items/globals.md`): their types, that
+    /// Checks the initializers of the global variables (`docs/language-reference/src/items/globals.md`): their types, that
     /// they are constant expressions, and that they do not depend on each other cyclically.
     pub(super) fn check_statics(&mut self) {
         let items: Vec<_> = self.static_items.iter().map(|(d, (m, _, s))| (*d, *m, *s)).collect();

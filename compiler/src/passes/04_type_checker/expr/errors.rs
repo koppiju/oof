@@ -1,4 +1,4 @@
-//! Error handling (`docs/book/src/errors.md`): every call of a fallible function is handled at the call site, by
+//! Error handling (`docs/language-reference/src/errors.md`): every call of a fallible function is handled at the call site, by
 //! `catch` (with or without binding the error), by forwarding with postfix `!` or by panicking with postfix `!!`;
 //! `oof` throws an error id (or panics with it, `oof::E!!`).
 //!
@@ -129,7 +129,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// `call catch [e] { .. }`: the type is determined as for `if c { v } else { handler }` with the call's success
-    /// value `v` (`docs/book/src/errors.md#catch`).
+    /// value `v` (`docs/language-reference/src/errors.md#catch`).
     pub(super) fn check_catch(
         &mut self,
         expr: &ast::Expr,
@@ -172,14 +172,14 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Handle { call: fc.call, ok, handler }, ty, span, origin)
     }
 
-    /// `call!`: forwards the error to the caller (`docs/book/src/errors.md#forwarding-errors`).
+    /// `call!`: forwards the error to the caller (`docs/language-reference/src/errors.md#forwarding-errors`).
     pub(super) fn check_forward(&mut self, expr: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let Some(fc) = self.check_fallible_call(expr, "`!`") else { return self.error_expr(span, origin) };
         self.check_may_fail(fc.errset, "forward", span);
         self.handled(fc, Handler::Forward, span, origin)
     }
 
-    /// `call!!`: panics if the fallible call fails (`docs/book/src/errors.md#aborting-on-errors`). Optionals are
+    /// `call!!`: panics if the fallible call fails (`docs/language-reference/src/errors.md#aborting-on-errors`). Optionals are
     /// unwrapped with `?!` instead (D76).
     pub(super) fn check_abort(&mut self, e: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let Some(fc) = self.check_fallible_call(e, "`!!`") else { return self.error_expr(span, origin) };
@@ -196,7 +196,7 @@ impl<'p> Checker<'p> {
     // `oof`
     // --------------------------------------------------------------------------------------------
 
-    /// `oof::E` / `oof e` (throw) and `oof::E!!` / `oof e!!` (panic) (`docs/book/src/errors.md#throwing-errors`).
+    /// `oof::E` / `oof e` (throw) and `oof::E!!` / `oof e!!` (panic) (`docs/language-reference/src/errors.md#throwing-errors`).
     pub(super) fn check_oof(
         &mut self,
         target: &ast::OofTarget,

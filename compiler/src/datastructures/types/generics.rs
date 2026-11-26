@@ -1,5 +1,5 @@
-//! Generic parameters, traits and trait implementations (`docs/book/src/types/generics.md`,
-//! `docs/book/src/items/traits.md`).
+//! Generic parameters, traits and trait implementations (`docs/language-reference/src/types/generics.md`,
+//! `docs/language-reference/src/items/traits.md`).
 //!
 //! The type checker checks generic items once, with their type parameters as [`TyKind::Param`] types, and records
 //! here what monomorphization (pass 5) needs to instantiate them: the generic parameters of every generic item, the
@@ -74,8 +74,8 @@ pub struct TraitImpl {
     pub members: HashMap<DefId, DefId>,
 }
 
-/// The traits the language itself knows about (`docs/book/src/items/traits.md#intrinsic-traits`,
-/// `docs/book/src/expr/operators.md#comparison-operators`). They are declared in the embedded standard library
+/// The traits the language itself knows about (`docs/language-reference/src/items/traits.md#intrinsic-traits`,
+/// `docs/language-reference/src/expr/operators.md#comparison-operators`). They are declared in the embedded standard library
 /// (`std.prelude`, `std.cmp`); `None` if a program does not load them (never in a complete program).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LangItems {
@@ -106,7 +106,7 @@ pub struct GenericItems {
     pub bodies: HashMap<DefId, hir::Body>,
     pub traits: HashMap<DefId, TraitSig>,
     pub impls: Vec<TraitImpl>,
-    /// the classes declared `@impl(Clone)` (field-wise clone, `docs/book/src/items/classes.md#impl`)
+    /// the classes declared `@impl(Clone)` (field-wise clone, `docs/language-reference/src/items/classes.md#impl`)
     pub derived_clone: HashSet<DefId>,
     pub lang: LangItems,
 }

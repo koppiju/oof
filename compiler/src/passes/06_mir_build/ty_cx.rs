@@ -141,7 +141,7 @@ impl<'a> TyCx<'a> {
     }
 
     /// Whether a value of the type stores (inline or in objects it owns) a link or slice to storage that is not
-    /// shared-mutable (`docs/book/src/concurrency.md`, "Isolation").
+    /// shared-mutable (`docs/language-reference/src/concurrency.md`, "Isolation").
     pub fn stores_plain_links(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| match k {
             TyKind::Link { target, .. } => !matches!(self.kind(*target), TyKind::Smu(_)),

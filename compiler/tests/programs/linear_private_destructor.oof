@@ -1,6 +1,6 @@
 //@ run
 // A type whose destructor is private to its module is linear outside of it: every value is consumed by a public
-// consuming function (docs/book/src/ownership/lifecycle.md#destructors).
+// consuming function (docs/language-reference/src/ownership/lifecycle.md#destructors).
 use std.io
 use src.modules.ticket::Ticket
 

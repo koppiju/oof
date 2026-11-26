@@ -76,7 +76,7 @@ pub struct Program {
     pub prelude: Option<ModuleId>,
 }
 
-/// The module whose public names are available in every module (`docs/book/src/items/modules.md#name-resolution`).
+/// The module whose public names are available in every module (`docs/language-reference/src/items/modules.md#name-resolution`).
 pub const PRELUDE: &str = "std.prelude";
 
 /// Source of the embedded standard library modules.

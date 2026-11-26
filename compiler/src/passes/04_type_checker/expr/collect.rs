@@ -1,4 +1,4 @@
-//! Collecting `for` loops (D65, `docs/book/src/expr/control-flow.md#collecting-loops`): a `for` whose body has a
+//! Collecting `for` loops (D65, `docs/language-reference/src/expr/control-flow.md#collecting-loops`): a `for` whose body has a
 //! value evaluates to the collection of the body values, an array `[T; N]` if the loop runs a number of times known
 //! at compile time, a growable array `[T]` otherwise. A body of type `?T` stores only the payloads of `some`.
 

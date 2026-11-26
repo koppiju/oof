@@ -1,7 +1,7 @@
 //! Inference variables for untyped literals.
 //!
 //! Every unsuffixed integer literal gets a fresh `IntVar`, every unsuffixed float literal a fresh `FloatVar`
-//! (see `docs/book/src/lexical/literals.md`). Variables are unified with each other (`1 + 2`) and bound to a
+//! (see `docs/language-reference/src/lexical/literals.md`). Variables are unified with each other (`1 + 2`) and bound to a
 //! concrete numeric type by their context. A variable remembers the values of the literals it stands for, so that
 //! binding it to a type whose range does not contain them is reported, and so that its default type
 //! (`i32`, `i64` or `u64` for integers, `f64` for floats) can be determined.

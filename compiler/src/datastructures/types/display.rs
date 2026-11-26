@@ -1,4 +1,4 @@
-//! The source form of types in diagnostics (`docs/book/src/types/index.md`), shared by the type checker (which
+//! The source form of types in diagnostics (`docs/language-reference/src/types/index.md`), shared by the type checker (which
 //! resolves inference variables on the way) and the later passes.
 
 use super::def::DefId;

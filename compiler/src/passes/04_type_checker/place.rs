@@ -1,4 +1,4 @@
-//! Places and their mutability (see `docs/book/src/expr/index.md#places-and-values`).
+//! Places and their mutability (see `docs/language-reference/src/expr/index.md#places-and-values`).
 
 use super::Checker;
 use crate::datastructures::ir::ast::DeclModifier;
@@ -82,7 +82,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the place `e` is reached through a link (or raw pointer or slice), which determines the binding
-    /// mode of patterns (see `docs/book/src/expr/match.md#bindings`).
+    /// mode of patterns (see `docs/language-reference/src/expr/match.md#bindings`).
     pub(super) fn through_link(&mut self, e: ExprId) -> bool {
         match self.ex(e).kind.clone() {
             ExprKind::Deref(inner) => {

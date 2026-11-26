@@ -1,4 +1,4 @@
-//! Lambdas `(params) => body` (`docs/book/src/expr/lambdas.md`).
+//! Lambdas `(params) => body` (`docs/language-reference/src/expr/lambdas.md`).
 //!
 //! A lambda is checked as part of the enclosing body: its parameters and locals are locals of that body, and
 //! `mir_build::lambdas` lifts it into a function of its own before MIR construction. A lambda captures nothing:

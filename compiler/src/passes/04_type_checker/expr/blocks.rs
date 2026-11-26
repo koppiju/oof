@@ -1,5 +1,5 @@
-//! Blocks, statements, variable declarations and unpacking (`docs/book/src/expr/blocks.md`,
-//! `docs/book/src/expr/index.md#statements`).
+//! Blocks, statements, variable declarations and unpacking (`docs/language-reference/src/expr/blocks.md`,
+//! `docs/language-reference/src/expr/index.md#statements`).
 
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
@@ -156,7 +156,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // unused values (`docs/book/src/expr/blocks.md#statement-termination`)
+    // unused values (`docs/language-reference/src/expr/blocks.md#statement-termination`)
     // --------------------------------------------------------------------------------------------
 
     /// Values must be used: only the last expression of a block is its value, and the result of a statement
@@ -222,7 +222,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // unpacking (`docs/book/src/expr/blocks.md#unpacking`)
+    // unpacking (`docs/language-reference/src/expr/blocks.md#unpacking`)
     // --------------------------------------------------------------------------------------------
 
     /// `a, mut b, .. := s`: binds the fields of a struct value in declaration order; `..` skips fields.

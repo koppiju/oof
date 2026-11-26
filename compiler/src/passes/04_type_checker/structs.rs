@@ -1,5 +1,5 @@
-//! The rules that tell structs and classes apart (`docs/book/src/items/structs.md`,
-//! `docs/book/src/items/classes.md`): a `struct` is always a copy type, so all its fields must be copy types, it
+//! The rules that tell structs and classes apart (`docs/language-reference/src/items/structs.md`,
+//! `docs/language-reference/src/items/classes.md`): a `struct` is always a copy type, so all its fields must be copy types, it
 //! cannot have a destructor, and its type parameters are implicitly bounded by `Copy`; a `class` is always moved.
 //! Both may ask the compiler to implement traits for them with `@impl(Trait, ...)`.
 //!
@@ -213,7 +213,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `@impl(Clone)` on a class (`docs/book/src/items/classes.md#impl`): every field type must implement `Clone`
+    /// `@impl(Clone)` on a class (`docs/language-reference/src/items/classes.md#impl`): every field type must implement `Clone`
     /// (fields whose type depends on a type parameter: for the instances that are clone types).
     pub(super) fn check_derived_clone(&mut self, def: DefId, s: &ast::StructItem) {
         let Some(clone) = self.lang.clone else { return };
@@ -228,7 +228,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Reports a private field of struct `def` accessed outside of its module
-    /// (`docs/book/src/items/visibility.md`).
+    /// (`docs/language-reference/src/items/visibility.md`).
     pub(super) fn check_field_visible(&mut self, def: DefId, field: &str, is_pub: bool, span: Span) {
         if !is_pub && self.program.def(def).module != self.module {
             self.error(span, format!("field `{}` of `{}` is private", field, self.program.def(def).name));

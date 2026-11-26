@@ -1,4 +1,4 @@
-//! Abstract syntax tree of oof (see `docs/book`).
+//! Abstract syntax tree of oof (see `docs/language-reference`).
 //!
 //! The AST is a faithful representation of the source: no desugaring, no name resolution and no
 //! types. Every node that later passes need to refer to carries a `NodeId`, unique within a module,
@@ -105,7 +105,7 @@ pub struct GenericParam {
 }
 
 /// A `struct` (always a copy type) or a `class` (always moved); both have the same body syntax
-/// (`docs/book/src/items/structs.md`, `docs/book/src/items/classes.md`).
+/// (`docs/language-reference/src/items/structs.md`, `docs/language-reference/src/items/classes.md`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructItem {
     pub kind: StructKind,
@@ -513,7 +513,7 @@ pub enum ExprKind {
     /// `oof::E;`, `oof::E!!;`, `oof e;`
     Oof { error: OofTarget, abort: bool },
 
-    /// `(T a, b) => body` (`docs/book/src/expr/lambdas.md`)
+    /// `(T a, b) => body` (`docs/language-reference/src/expr/lambdas.md`)
     Lambda { params: Vec<LambdaParam>, body: Box<Expr> },
     Typeof(Box<Expr>),
     Sizeof(Type),

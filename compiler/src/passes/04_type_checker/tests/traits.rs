@@ -118,7 +118,7 @@ fn clone_and_copy() {
 }
 
 /// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`
-/// (`docs/book/src/items/traits.md#impl`).
+/// (`docs/language-reference/src/items/traits.md#impl`).
 #[test]
 fn impl_requests() {
     warn("@impl(Clone)\nstruct S(i32 v)\nu8 main() { 0 }", "`@impl(Clone)` is redundant: the struct `S` is a copy type");

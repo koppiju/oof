@@ -1,4 +1,4 @@
-//! Enums (`docs/book/src/items/enums.md`): C-like enums and sum types — declarations, copy-ness, construction,
+//! Enums (`docs/language-reference/src/items/enums.md`): C-like enums and sum types — declarations, copy-ness, construction,
 //! variant patterns and the exhaustiveness of `match` over them.
 
 use super::*;

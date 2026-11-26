@@ -1,5 +1,5 @@
 //! Explanations for numeric type mismatches: why an integer or floating point value does not convert implicitly
-//! (only exact conversions are implicit, `docs/book/src/types/conversions.md`) and how to convert explicitly.
+//! (only exact conversions are implicit, `docs/language-reference/src/types/conversions.md`) and how to convert explicitly.
 
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyKind};
 

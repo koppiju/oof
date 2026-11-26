@@ -1,5 +1,5 @@
 // Types for `constructor_visibility*.oof`: the field-wise constructor is public only if the type and all its fields
-// are `pub` (docs/book/src/items/visibility.md#construction).
+// are `pub` (docs/language-reference/src/items/visibility.md#construction).
 pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)
 
 pub struct Cents(i64 value)

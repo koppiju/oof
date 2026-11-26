@@ -1,5 +1,5 @@
-//! Implicit conversions (`docs/book/src/types/conversions.md`) and their ranking for overload resolution
-//! (`docs/book/src/expr/calls.md#overload-resolution`).
+//! Implicit conversions (`docs/language-reference/src/types/conversions.md`) and their ranking for overload resolution
+//! (`docs/language-reference/src/expr/calls.md#overload-resolution`).
 
 use super::Checker;
 use super::infer::{BindCheck, InferTable, VarKind};
@@ -229,7 +229,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether a pointer to a function of type `f` converts to `g` by its error set alone: the types are equal
-    /// except that `g` has a superset of the errors of `f` (`docs/book/src/errors.md#function-pointers`). An
+    /// except that `g` has a superset of the errors of `f` (`docs/language-reference/src/errors.md#function-pointers`). An
     /// infallible function does not convert to a fallible pointer type yet (the representations differ).
     fn fn_errsets_widen(&mut self, f: &FnTy, g: &FnTy, commit: bool) -> bool {
         let (Some(a), Some(b)) = (f.errset, g.errset) else { return false };
@@ -292,7 +292,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Brings the operands of a binary operator to a common type: equal types, or one operand implicitly
-    /// converted to the type of the other (`docs/book/src/expr/operators.md`), or `all` for two error set values.
+    /// converted to the type of the other (`docs/language-reference/src/expr/operators.md`), or `all` for two error set values.
     pub(super) fn unify_operands(&mut self, l: ExprId, r: ExprId) -> Option<(ExprId, ExprId, TyId)> {
         let (lt, rt) = (self.ety(l), self.ety(r));
         if self.eq_infer(lt, rt, true).is_some() {
@@ -310,7 +310,7 @@ impl<'p> Checker<'p> {
         if let Some(l2) = self.try_coerce(l, rt) {
             return Some((l2, r, rt));
         }
-        // values of any two error sets can be compared (`docs/book/src/items/errsets.md#error-sets-as-types`)
+        // values of any two error sets can be compared (`docs/language-reference/src/items/errsets.md#error-sets-as-types`)
         if let (TyKind::Errset(_), TyKind::Errset(_)) = (self.kind_of(lt), self.kind_of(rt)) {
             let all = self.types.intern(TyKind::Errset(ErrsetTy::All));
             return Some((self.coerce(l, all), self.coerce(r, all), all));

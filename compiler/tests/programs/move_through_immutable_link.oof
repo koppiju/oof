@@ -1,5 +1,5 @@
 //@ compile-fail: cannot move the value of the move type `?*Node` out of `*s`: it is reached through the immutable link `&?*Node`
-// D14: nothing can be moved out of a place reached through an immutable link (docs/book/src/ownership/copy-move.md).
+// D14: nothing can be moved out of a place reached through an immutable link (docs/language-reference/src/ownership/copy-move.md).
 class Node(i32 value, ?*Node next)
 
 ?*Node steal(&?*Node s) { ?*Node t = *s

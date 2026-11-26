@@ -1,6 +1,6 @@
-//! Traits and trait impls (`docs/book/src/items/traits.md`): trait declarations, the language items, the rules for
+//! Traits and trait impls (`docs/language-reference/src/items/traits.md`): trait declarations, the language items, the rules for
 //! `impl Trait for T` (members, `override`, signatures, the orphan rule, conflicting impls), and the lookup of
-//! methods through traits (`docs/book/src/items/traits.md#method-resolution`).
+//! methods through traits (`docs/language-reference/src/items/traits.md#method-resolution`).
 //!
 //! Traits are not generic, and their members have no type parameters of their own; inside a trait, `Self` is the
 //! type parameter 0, bounded by the trait itself. A call of a trait member is represented in HIR by the member with
@@ -114,7 +114,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Records `impl tr for self_ty` (the impl `def` in `module`), checking the orphan rule
-    /// (`docs/book/src/items/traits.md#the-orphan-rule`): the impl must be in the module that declares the trait or
+    /// (`docs/language-reference/src/items/traits.md#the-orphan-rule`): the impl must be in the module that declares the trait or
     /// in the module that declares the (nominal) type.
     pub(super) fn add_trait_impl(&mut self, module: ModuleId, def: DefId, tr: DefId, self_ty: TyId) {
         let trait_module = self.program.def(tr).module;
@@ -140,7 +140,7 @@ impl<'p> Checker<'p> {
     // impl rules
     // --------------------------------------------------------------------------------------------
 
-    /// Checks every trait impl against its trait (`docs/book/src/items/traits.md#trait-impls`) and records which
+    /// Checks every trait impl against its trait (`docs/language-reference/src/items/traits.md#trait-impls`) and records which
     /// function implements which member; then reports conflicting impls.
     pub(super) fn trait_impl_rules(&mut self) {
         for i in 0..self.trait_impls.len() {
@@ -292,7 +292,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// At most one impl of a trait for a type (`docs/book/src/items/traits.md#the-orphan-rule`, rule 4). Impls
+    /// At most one impl of a trait for a type (`docs/language-reference/src/items/traits.md#the-orphan-rule`, rule 4). Impls
     /// whose self types could match a common type conflict (type parameters match anything).
     fn report_conflicting_impls(&mut self) {
         for j in 0..self.trait_impls.len() {
@@ -340,7 +340,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// Whether the trait `tr` is in scope in the current module: declared there, imported by `use` (explicitly,
-    /// under any name, or by a wildcard), or part of the prelude (`docs/book/src/items/traits.md#visibility-of-methods`).
+    /// under any name, or by a wildcard), or part of the prelude (`docs/language-reference/src/items/traits.md#visibility-of-methods`).
     pub(super) fn trait_in_scope(&self, tr: DefId) -> bool {
         let d = self.program.def(tr);
         if d.module == self.module || self.program.lookup(self.module, &d.name) == Some(Binding::Def(tr)) {

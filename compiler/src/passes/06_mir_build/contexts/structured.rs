@@ -1,6 +1,6 @@
 //! Static rules for contexts and shared-mutable storage, checked on the HIR after context lifting.
 //!
-//! - **Structured contexts** (`docs/book/src/concurrency.md`, "Context blocks"): a context that uses locals of the
+//! - **Structured contexts** (`docs/language-reference/src/concurrency.md`, "Context blocks"): a context that uses locals of the
 //!   enclosing function by link must be joined (or cancelled) while those locals live. Its promise is therefore
 //!   consumed directly (`Promise::join(context { .. })`), or stored in a local variable declared in the scope of
 //!   every such local (or a scope nested in it), and that variable is used only as the argument of

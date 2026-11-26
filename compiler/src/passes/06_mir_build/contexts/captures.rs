@@ -1,4 +1,4 @@
-//! How a `context` block uses the locals of the enclosing body (`docs/book/src/concurrency.md`, "What a context may
+//! How a `context` block uses the locals of the enclosing body (`docs/language-reference/src/concurrency.md`, "What a context may
 //! use"), decided from the uses in its HIR:
 //!
 //! | uses inside the block | capture |

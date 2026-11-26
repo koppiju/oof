@@ -1,5 +1,5 @@
 //! Monomorphization (pass 5): replaces the generic items of the program by one concrete copy per instance
-//! (`docs/book/src/types/generics.md`), so that the later passes (MIR construction, hybrid borrow checking, the
+//! (`docs/language-reference/src/types/generics.md`), so that the later passes (MIR construction, hybrid borrow checking, the
 //! report and code generation) see concrete items only and analyse every instance separately.
 //!
 //! **Input:** the loaded program and the output of the type checker ([`Typed`]), whose generic items, traits and
@@ -11,7 +11,7 @@
 //! a copy of the generic body in which all types are substituted; every call names a concrete function. The new
 //! definitions are added to [`Program::defs`]. Their names show the type arguments: `Pair[u32, bool]`, `max[i32]`,
 //! `Stack[i32]::push`, `Point::lt` (a provided trait function for `Self = Point`); the instrumentation report
-//! identifies the checks of an instance by this name (`docs/book/src/hbc/report.md`).
+//! identifies the checks of an instance by this name (`docs/language-reference/src/hbc/report.md`).
 //!
 //! **Algorithm:** a worklist starting from the concrete function bodies and global initializers. Rewriting a body
 //! ([`rewrite`]) substitutes the type arguments of its instance, replaces generic struct and enum types by their

@@ -1,6 +1,6 @@
-//! Method calls `e.m(args)` (`docs/book/src/expr/calls.md#method-calls`): the receiver is dereferenced through
+//! Method calls `e.m(args)` (`docs/language-reference/src/expr/calls.md#method-calls`): the receiver is dereferenced through
 //! owners and links until a type is reached that has a method `m`, first among its inherent methods, then among the
-//! methods of the traits in scope implemented for it (`docs/book/src/items/traits.md#method-resolution`; for a type
+//! methods of the traits in scope implemented for it (`docs/language-reference/src/items/traits.md#method-resolution`; for a type
 //! parameter, the traits of its bounds). The receiver is passed as a link. Growable arrays have the built-in methods
 //! `push` and `pop`; promises have none (they are consumed by `Promise::join(p)`).
 
@@ -229,7 +229,7 @@ impl<'p> Checker<'p> {
     }
 
     /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the
-    /// inherent methods first, then the methods of the traits (`docs/book/src/items/traits.md#method-resolution`).
+    /// inherent methods first, then the methods of the traits (`docs/language-reference/src/items/traits.md#method-resolution`).
     fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
         let mut assoc_only = false;
         if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = self.kind_of(ty) {

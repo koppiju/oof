@@ -1,4 +1,4 @@
-//! Lambdas `(params) => body` (`docs/book/src/expr/lambdas.md`).
+//! Lambdas `(params) => body` (`docs/language-reference/src/expr/lambdas.md`).
 
 use super::*;
 

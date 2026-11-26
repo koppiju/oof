@@ -1,5 +1,5 @@
 //! Context lifting (phase 0 of MIR construction, HIR → HIR): every `context { .. }` block becomes a function of its
-//! own whose parameters are the locals of the enclosing body the block uses (`docs/book/src/concurrency.md`,
+//! own whose parameters are the locals of the enclosing body the block uses (`docs/language-reference/src/concurrency.md`,
 //! "Context blocks"; design notes `concurrency-design.md` §3, "contexts as calls"). The block itself is replaced by
 //! [`ExprKind::Spawn`], which MIR construction lowers to the start of a thread running the lifted function.
 //!

@@ -1,4 +1,4 @@
-//! Generic parameters (`docs/book/src/types/generics.md`): the type parameters of items and the parameters in scope,
+//! Generic parameters (`docs/language-reference/src/types/generics.md`): the type parameters of items and the parameters in scope,
 //! type arguments of generic types, type argument inference at calls, and trait bounds.
 //!
 //! Generic items are checked once, with their type parameters as opaque `TyKind::Param` types: a value of a
@@ -306,7 +306,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether `ty` implements the trait `tr`: through a bound (type parameters), intrinsically
-    /// (`docs/book/src/items/traits.md#intrinsic-traits`; primitive types implement `Eq` and `Ord` where the
+    /// (`docs/language-reference/src/items/traits.md#intrinsic-traits`; primitive types implement `Eq` and `Ord` where the
     /// operators are built in), or by an `impl` (whose own bounds must hold for the matched type arguments).
     ///
     /// Recursive types (`@impl(Clone) class Tree { ?*Tree left }`) are handled coinductively: a goal that is already
@@ -380,7 +380,7 @@ impl<'p> Checker<'p> {
         None
     }
 
-    /// Whether `ty` implements `Clone` without an impl (`docs/book/src/items/traits.md#clone`): copy types, owners
+    /// Whether `ty` implements `Clone` without an impl (`docs/language-reference/src/items/traits.md#clone`): copy types, owners
     /// and growable arrays of clone types, arrays of clone types, optionals of copy types and of owners of clone types
     /// (an inline payload cannot be linked, so other optionals cannot be cloned), and classes declared `@impl(Clone)`
     /// whose fields are clone types.

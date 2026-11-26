@@ -1,5 +1,5 @@
 //! Lambda lifting (phase 0 of MIR construction, HIR → HIR, before context lifting): every lambda
-//! (`docs/book/src/expr/lambdas.md`) becomes a function of its own, and the lambda expression becomes the constant
+//! (`docs/language-reference/src/expr/lambdas.md`) becomes a function of its own, and the lambda expression becomes the constant
 //! function pointer [`ExprKind::FnRef`] to it. A lambda captures nothing (the type checker rejects uses of the
 //! enclosing code's locals), so the lifted function is just the lambda's body with its parameters.
 //!

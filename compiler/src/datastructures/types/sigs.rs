@@ -21,7 +21,7 @@ pub struct FieldSig {
 }
 
 /// The user-defined destructor `u0 drop(Self self)` of a struct or enum
-/// (`docs/book/src/ownership/lifecycle.md#destructors`).
+/// (`docs/language-reference/src/ownership/lifecycle.md#destructors`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Destructor {
     pub def: DefId,
@@ -54,7 +54,7 @@ pub struct EnumSig {
     pub variants: Vec<VariantSig>,
     /// integer type of the discriminant
     pub repr: TyId,
-    /// copy type: every payload type is a copy type and there is no destructor (`docs/book/src/items/enums.md`)
+    /// copy type: every payload type is a copy type and there is no destructor (`docs/language-reference/src/items/enums.md`)
     pub is_copy: bool,
     pub destructor: Option<Destructor>,
 }
@@ -81,7 +81,7 @@ pub struct FnSig {
     pub receiver: Option<bool>,
     /// the `Self` type of methods and associated functions
     pub self_ty: Option<TyId>,
-    /// the error set type of a fallible function (`T f(..) !E`, `docs/book/src/errors.md`); `None` if the function
+    /// the error set type of a fallible function (`T f(..) !E`, `docs/language-reference/src/errors.md`); `None` if the function
     /// cannot fail
     pub errset: Option<TyId>,
     /// the type of the value returned to the caller: `ret`, or `Fallible { value: ret, errset }` for a fallible
@@ -95,7 +95,7 @@ pub struct FnSig {
     pub static_mode: StaticMode,
 }
 
-/// The error ids of the program and the contents of the named error sets (`docs/book/src/items/errsets.md`).
+/// The error ids of the program and the contents of the named error sets (`docs/language-reference/src/items/errsets.md`).
 #[derive(Debug, Default)]
 pub struct ErrorIds {
     /// every error id of the program, in declaration order (= `DefId` order); at run time, `ids[i]` is represented
@@ -125,13 +125,13 @@ pub struct Typed {
     pub errors: ErrorIds,
     /// type and initializer of global variables
     pub statics: HashMap<DefId, (TyId, hir::Body)>,
-    /// the shared-mutable (`smu`) global variables (`docs/book/src/concurrency.md#global-variables`)
+    /// the shared-mutable (`smu`) global variables (`docs/language-reference/src/concurrency.md#global-variables`)
     pub smu_statics: HashSet<DefId>,
     /// the functions lifted from `context` blocks (by `mir_build::contexts`, before MIR construction), with the mode
     /// of each parameter (one per captured local, in order)
     pub contexts: HashMap<DefId, Vec<hir::CaptureMode>>,
     /// the values of the immutable global variables of integer or `char` type whose initializers are constant
-    /// expressions, folded by the type checker (`docs/book/src/items/globals.md`); the code generator emits them as C
+    /// expressions, folded by the type checker (`docs/language-reference/src/items/globals.md`); the code generator emits them as C
     /// constants instead of initializing them at startup
     pub static_consts: HashMap<DefId, i128>,
     /// type-checked function bodies

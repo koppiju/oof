@@ -1,5 +1,5 @@
 //@ run
-// Matching through links (docs/book/src/expr/match.md#bindings, D12): an optional place reached through a link
+// Matching through links (docs/language-reference/src/expr/match.md#bindings, D12): an optional place reached through a link
 // (`*head`) is matched by transfer, leaving `none`; a link to an optional (`head`) binds owners as links.
 use std.io
 
@@ -9,7 +9,7 @@ class Node(
     ?&mut Node prev,
 )
 
-// the `push_front` example of docs/book/src/hbc/overview.md
+// the `push_front` example of docs/language-reference/src/hbc/overview.md
 u0 push_front(&mut ?*Node head, i32 value) {
     mut node := new Node(value, none, none)
     if some(mut old) = *head {        // moves the old first node out of head (head is none now)

@@ -1,4 +1,4 @@
-//! Hand-written lexer for oof source text (see `docs/book/src/lexical`).
+//! Hand-written lexer for oof source text (see `docs/language-reference/src/lexical`).
 //!
 //! The lexer turns a source string into a vector of tokens. It never fails: invalid input produces
 //! `TokenKind::Error` tokens together with a diagnostic message, so that the parser can continue

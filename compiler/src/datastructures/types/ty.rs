@@ -81,7 +81,7 @@ pub enum TyKind {
     Float(FloatTy),
     Struct { def: DefId, args: Vec<TyId> },
     Enum { def: DefId, args: Vec<TyId> },
-    /// an error set used as a type: its values are the error ids of the set (`docs/book/src/items/errsets.md`)
+    /// an error set used as a type: its values are the error ids of the set (`docs/language-reference/src/items/errsets.md`)
     Errset(ErrsetTy),
     /// the outcome of a call of a fallible function `T f(..) !E`: a success value of type `value` or an error id of
     /// the error set type `errset`. Only the call expressions handled by `catch`, `!` and `!!` (HIR) and the results
@@ -100,9 +100,9 @@ pub enum TyKind {
     /// `#T`, `#mut T`
     Raw { mutable: bool, target: TyId },
     Fn(FnTy),
-    /// `Promise[T]`: the result of a `context { .. }` block (see `docs/book/src/concurrency.md`); a move type
+    /// `Promise[T]`: the result of a `context { .. }` block (see `docs/language-reference/src/concurrency.md`); a move type
     Promise(TyId),
-    /// `smu T`: shared-mutable storage holding a `T` (`docs/book/src/concurrency.md#shared-mutable-variables`). Only
+    /// `smu T`: shared-mutable storage holding a `T` (`docs/language-reference/src/concurrency.md#shared-mutable-variables`). Only
     /// the target of a link or owner has this type (`&smu T`, `*smu T`): such a place is a storage root of its own
     /// that carries a reader-writer lock and can only be accessed in a `lock` block. Laid out like `T`.
     Smu(TyId),
@@ -127,7 +127,7 @@ pub struct FnTy {
     pub errset: Option<TyId>,
 }
 
-/// An error set as a type (`docs/book/src/items/errsets.md#error-sets-as-types`). Sets are named as written; two
+/// An error set as a type (`docs/language-reference/src/items/errsets.md#error-sets-as-types`). Sets are named as written; two
 /// sets with the same ids are different types that convert into each other.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ErrsetTy {

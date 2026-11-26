@@ -1,4 +1,4 @@
-//! Concurrency (`docs/book/src/concurrency.md`; design notes `concurrency-design.md` §4, §5a): the operations of
+//! Concurrency (`docs/language-reference/src/concurrency.md`; design notes `concurrency-design.md` §4, §5a): the operations of
 //! context starts, lock acquisitions on shared-mutable storage, deadlock checks, and accesses that definitely
 //! conflict with the view of a running context.
 //!

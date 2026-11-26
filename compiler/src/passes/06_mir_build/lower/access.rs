@@ -2,7 +2,7 @@
 //! the lowered body before every read and write of a place that may lie in a root of a type on which some `lock`
 //! block or context holds a view, or that is shared-mutable storage (the held-type set, [`HeldTypes::all`]).
 //!
-//! Views of contexts protect more than the root they are registered on (`docs/book/src/concurrency.md`, "What a
+//! Views of contexts protect more than the root they are registered on (`docs/language-reference/src/concurrency.md`, "What a
 //! context may use"): a context uses the whole subtree its root owns. For roots of the types contexts hold views
 //! on ([`HeldTypes::contexts`]),
 //!

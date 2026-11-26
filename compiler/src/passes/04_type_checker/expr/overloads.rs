@@ -1,6 +1,6 @@
 //! Overload resolution: matching arguments to parameters, inferring the type arguments of generic candidates
 //! (`generics.rs`), ranking the implicit conversions of the arguments, and evaluating reordered named arguments in
-//! source order (`docs/book/src/expr/calls.md#overload-resolution`).
+//! source order (`docs/language-reference/src/expr/calls.md#overload-resolution`).
 
 use super::Expect;
 use crate::datastructures::ir::ast;
@@ -22,7 +22,7 @@ pub(super) struct Cand {
     pub(super) generic: Option<CandGenerics>,
 }
 
-/// The type parameters of a generic candidate (`docs/book/src/types/generics.md`).
+/// The type parameters of a generic candidate (`docs/language-reference/src/types/generics.md`).
 #[derive(Debug, Clone)]
 pub(super) struct CandGenerics {
     /// the item declaring the type parameters (the function, or the struct or enum of a constructor)
@@ -255,7 +255,7 @@ impl<'p> Checker<'p> {
 
     /// Brings the arguments of candidate `cand` (in source order) into parameter order. If that changes their
     /// order, the arguments are evaluated into temporaries first, so that they are still evaluated in source
-    /// order (`docs/book/src/expr/index.md#evaluation-order`).
+    /// order (`docs/language-reference/src/expr/index.md#evaluation-order`).
     fn reorder_args(&mut self, cand: usize, ids: Vec<ExprId>, map: &[usize], ty_args: Vec<TyId>) -> ResolvedCall {
         let identity = map.iter().enumerate().all(|(i, p)| i == *p);
         if identity {

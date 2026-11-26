@@ -1,5 +1,5 @@
 //@ run
-// Promises are consumed by the associated function `Promise::join(p)` (docs/book/src/concurrency.md, D46).
+// Promises are consumed by the associated function `Promise::join(p)` (docs/language-reference/src/concurrency.md, D46).
 use std.io
 
 u8 main() {

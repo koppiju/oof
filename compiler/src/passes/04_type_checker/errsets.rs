@@ -1,4 +1,4 @@
-//! Error sets (`docs/book/src/items/errsets.md`): the contents of the declared sets and the numbering of the error
+//! Error sets (`docs/language-reference/src/items/errsets.md`): the contents of the declared sets and the numbering of the error
 //! ids (phase 2), error set types and their subset relation, error set clauses, and the lookup of error ids by name.
 
 use std::collections::BTreeSet;
@@ -56,7 +56,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// Numbers the error ids of the program and computes the ids of every declared error set, reporting the rules
-    /// of `docs/book/src/items/errsets.md#rules`.
+    /// of `docs/language-reference/src/items/errsets.md#rules`.
     pub(super) fn errset_sigs(&mut self) {
         self.errors.ids =
             self.program.defs.iter().filter(|(_, d)| d.kind == DefKind::ErrorId).map(|(id, _)| id).collect();
@@ -153,7 +153,7 @@ impl<'p> Checker<'p> {
     // error set types
     // --------------------------------------------------------------------------------------------
 
-    /// The error set type of a clause `!E1 | E2` (`docs/book/src/items/functions.md#error-set-clause`); `None` if the
+    /// The error set type of a clause `!E1 | E2` (`docs/language-reference/src/items/functions.md#error-set-clause`); `None` if the
     /// clause is absent or denotes `empty` (the function cannot fail).
     pub(super) fn lower_errset_clause(&mut self, paths: &[ast::Path]) -> Option<TyId> {
         let mut sets = Vec::new();
@@ -206,7 +206,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Whether every error id of the error set type `a` is an id of `b` (`docs/book/src/items/errsets.md#set-semantics`).
+    /// Whether every error id of the error set type `a` is an id of `b` (`docs/language-reference/src/items/errsets.md#set-semantics`).
     pub(super) fn errset_subset(&mut self, a: TyId, b: TyId) -> bool {
         if matches!(self.kind_of(b), TyKind::Errset(ErrsetTy::All)) {
             return true;
@@ -237,7 +237,7 @@ impl<'p> Checker<'p> {
         candidates.into_iter().filter(|d| self.program.def(*d).name == name).collect()
     }
 
-    /// The error id named by `Set::ID` where `Set` is a union (`docs/book/src/items/errsets.md#error-ids`). Paths
+    /// The error id named by `Set::ID` where `Set` is a union (`docs/language-reference/src/items/errsets.md#error-ids`). Paths
     /// through an enumeration are resolved by the resolver.
     pub(super) fn union_error_id(&mut self, path: &ast::Path) -> UnionIdLookup {
         let Some((last, prefix)) = path.segments.split_last() else { return UnionIdLookup::NotAUnion };

@@ -1,17 +1,17 @@
-//! Synthesized functions for the trait impls the language provides (`docs/book/src/items/traits.md#intrinsic-traits`,
-//! `docs/book/src/expr/operators.md#comparison-operators`), built as HIR bodies:
+//! Synthesized functions for the trait impls the language provides (`docs/language-reference/src/items/traits.md#intrinsic-traits`,
+//! `docs/language-reference/src/expr/operators.md#comparison-operators`), built as HIR bodies:
 //!
 //! - `Clone::clone`: a copy for copy types; for an owner `*T`, a new allocation holding a clone of the target; for
 //!   a growable array `[T]`, a new one with clones of the elements; for an array, an array of clones of the
 //!   elements; for `?*T`, `none` or an owner of a clone; for a class declared `@impl(Clone)`, the class value of
-//!   the clones of its fields (`docs/book/src/items/classes.md#impl`),
+//!   the clones of its fields (`docs/language-reference/src/items/classes.md#impl`),
 //! - `Eq::eq` of the types with a built-in `==`: `*this == *other`,
 //! - `Ord::cmp` of the types with built-in `<`: `Less`, `Equal` or `Greater` by `<` and `==`.
 //!
 //! The provided functions of `Eq` and `Ord` (`ne`, `lt`, ...) are instantiated from the trait as for any type.
 //!
 //! Besides, an *error set adapter* gives an implementing function whose error set is a proper subset of the trait
-//! member's (`docs/book/src/items/traits.md#trait-impls`, rule 2) the member's signature: it forwards the errors of
+//! member's (`docs/language-reference/src/items/traits.md#trait-impls`, rule 2) the member's signature: it forwards the errors of
 //! the call (or returns its value, if the function cannot fail).
 
 use super::Mono;

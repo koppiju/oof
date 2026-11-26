@@ -1,4 +1,4 @@
-//! Concurrency (`docs/book/src/concurrency.md`): `lock` blocks, context starts, joins and cancellation.
+//! Concurrency (`docs/language-reference/src/concurrency.md`): `lock` blocks, context starts, joins and cancellation.
 //!
 //! - A `lock` block registers a held view on every ordinary target (`a`) and acquires the reader-writer locks of all
 //!   shared-mutable targets together (`K`), after the deadlock check `D` (the thread must not hold a lock when it may

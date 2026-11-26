@@ -919,7 +919,7 @@ fn destructor_checks_fields_moved_out_elsewhere() {
     assert!(!without_moves.pretty("drop").contains("check_receiver_available"));
 }
 
-/// Context lifting: how a context uses each local of the enclosing body (`docs/book/src/concurrency.md`, "What a
+/// Context lifting: how a context uses each local of the enclosing body (`docs/language-reference/src/concurrency.md`, "What a
 /// context may use") decides how it is passed to the lifted function.
 #[test]
 fn context_captures_follow_the_uses() {

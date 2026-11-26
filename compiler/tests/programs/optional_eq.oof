@@ -1,6 +1,6 @@
 //@ run
 // `==` / `!=` on optionals of copy types: equal iff both are `none`, or both are `some` with equal payloads
-// (docs/book/src/expr/operators.md#comparison-operators).
+// (docs/language-reference/src/expr/operators.md#comparison-operators).
 use std.io
 
 enum Color { Red, Green }

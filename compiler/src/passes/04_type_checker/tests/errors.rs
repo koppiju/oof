@@ -1,4 +1,4 @@
-//! Error sets and error handling (`docs/book/src/errors.md`, `docs/book/src/items/errsets.md`).
+//! Error sets and error handling (`docs/language-reference/src/errors.md`, `docs/language-reference/src/items/errsets.md`).
 
 use super::*;
 use crate::datastructures::ir::hir::Handler;

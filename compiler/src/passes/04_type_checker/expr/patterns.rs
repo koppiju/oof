@@ -1,4 +1,4 @@
-//! Patterns and `match` (`docs/book/src/expr/match.md`); the exhaustiveness check is in `exhaustiveness.rs`.
+//! Patterns and `match` (`docs/language-reference/src/expr/match.md`); the exhaustiveness check is in `exhaustiveness.rs`.
 
 use super::Expect;
 use crate::datastructures::ir::ast;
@@ -14,7 +14,7 @@ use crate::passes::type_checker::{Checker, path_str, plural};
 use crate::utils::diag::Diag;
 
 /// How the scrutinee of a pattern is reached; determines the binding modes
-/// (`docs/book/src/expr/match.md#bindings`).
+/// (`docs/language-reference/src/expr/match.md#bindings`).
 #[derive(Debug, Clone)]
 pub(super) struct PatCtx {
     /// bindings of owners link to the owners' targets instead of transferring them: the scrutinee is a link to an
@@ -250,7 +250,7 @@ impl<'p> Checker<'p> {
     }
 
     /// The pattern of error id `id` matching a value of type `ty`, which must be an error set containing it
-    /// (`docs/book/src/errors.md#matching-errors`).
+    /// (`docs/language-reference/src/errors.md#matching-errors`).
     fn error_id_pat(&mut self, id: DefId, ty: TyId, span: Span, origin: ast::NodeId) -> PatId {
         let id_ty = self.error_id_ty(id);
         let kind = match self.kind_of(ty) {
@@ -351,7 +351,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `match` (`docs/book/src/expr/match.md`): the arms must be exhaustive; unreachable arms are warned about.
+    /// `match` (`docs/language-reference/src/expr/match.md`): the arms must be exhaustive; unreachable arms are warned about.
     pub(super) fn check_match(
         &mut self,
         scrutinee: &ast::Expr,

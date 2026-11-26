@@ -1,4 +1,4 @@
-//! Hand-written recursive descent parser for oof (see `docs/book`).
+//! Hand-written recursive descent parser for oof (see `docs/language-reference`).
 //!
 //! The parser works on the token vector produced by [`lex`]. It never panics and never stops at the first error:
 //! errors are recorded as [`ParseError`]s, and the parser re-synchronizes at the next `;`, `}` or item start.

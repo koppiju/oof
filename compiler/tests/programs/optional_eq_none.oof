@@ -1,5 +1,5 @@
 //@ run
-// `e == none` / `e != none` tests any optional for emptiness (docs/book/src/expr/operators.md#comparison-operators),
+// `e == none` / `e != none` tests any optional for emptiness (docs/language-reference/src/expr/operators.md#comparison-operators),
 // also optional owners and links, without moving the optional.
 use std.io
 

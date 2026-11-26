@@ -1,6 +1,6 @@
 //@ run
 //@ report: view of `data` while the context runs
-// Parallel sum (docs/book/src/concurrency.md, "Context blocks"): two contexts read the same growable array (shared
+// Parallel sum (docs/language-reference/src/concurrency.md, "Context blocks"): two contexts read the same growable array (shared
 // views on `data`) while the main thread sums a third part; the promises are joined before `data` goes away.
 use std.io
 

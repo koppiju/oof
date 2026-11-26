@@ -12,7 +12,7 @@ use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::utils::diag::Diag;
 
 /// The functions that overload each other: same name, same scope (module or self type), and both methods or
-/// both non-methods (`docs/book/src/items/functions.md`).
+/// both non-methods (`docs/language-reference/src/items/functions.md`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct OverloadKey {
     self_def: Option<DefId>,
@@ -37,7 +37,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // structs and enums (`docs/book/src/items/structs.md`, `docs/book/src/items/enums.md`)
+    // structs and enums (`docs/language-reference/src/items/structs.md`, `docs/language-reference/src/items/enums.md`)
     // --------------------------------------------------------------------------------------------
 
     pub(super) fn struct_sigs(&mut self) {
@@ -155,7 +155,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // functions (`docs/book/src/items/functions.md`, `docs/book/src/items/extern.md`)
+    // functions (`docs/language-reference/src/items/functions.md`, `docs/language-reference/src/items/extern.md`)
     // --------------------------------------------------------------------------------------------
 
     pub(super) fn fn_sigs(&mut self) {
@@ -174,7 +174,7 @@ impl<'p> Checker<'p> {
 
     /// Lowers and checks the signature of function `def`. Also registers destructors (`u0 drop(Self self)`);
     /// constructors (`Self init(..)`) are checked by the caller.
-    /// Functions in `extern` blocks and destructors cannot have an error set clause (`docs/book/src/errors.md`).
+    /// Functions in `extern` blocks and destructors cannot have an error set clause (`docs/language-reference/src/errors.md`).
     fn fn_sig(&mut self, def: DefId) -> FnSig {
         let info = &self.fn_items[&def];
         let (module, item, f, self_def, self_ty, is_extern, impl_static) =
@@ -243,7 +243,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Reports a malformed destructor declaration (`docs/book/src/ownership/lifecycle.md#destructors`); `well_formed`
+    /// Reports a malformed destructor declaration (`docs/language-reference/src/ownership/lifecycle.md#destructors`); `well_formed`
     /// tells whether it is declared as `u0 drop(Self self)`. Returns whether it is a valid destructor.
     fn check_destructor_sig(&mut self, sig: &ast::FnSig, well_formed: bool, has_errset: bool) -> bool {
         if !well_formed {
@@ -330,7 +330,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // globals (`docs/book/src/items/globals.md`)
+    // globals (`docs/language-reference/src/items/globals.md`)
     // --------------------------------------------------------------------------------------------
 
     pub(super) fn static_types(&mut self) {
@@ -356,7 +356,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// Enum rules that need all signatures: self-containment, destructors of C-like enums, and the copy-ness of sum
-    /// types (`docs/book/src/items/enums.md`). Runs before [`Self::struct_rules`], which needs the copy-ness.
+    /// types (`docs/language-reference/src/items/enums.md`). Runs before [`Self::struct_rules`], which needs the copy-ness.
     pub(super) fn enum_rules(&mut self) {
         let defs: Vec<DefId> = self.enum_items.keys().copied().collect();
         for &def in &defs {
@@ -392,7 +392,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Struct rules that need all signatures: self-containment, the copy rules of structs and `@impl(Clone)` of
-    /// classes (`docs/book/src/items/structs.md`, `docs/book/src/items/classes.md`).
+    /// classes (`docs/language-reference/src/items/structs.md`, `docs/language-reference/src/items/classes.md`).
     pub(super) fn struct_rules(&mut self) {
         let defs: Vec<DefId> = self.struct_items.keys().copied().collect();
         for def in defs {

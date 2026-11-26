@@ -1,4 +1,4 @@
-//! `lock` and `context` blocks (`docs/book/src/concurrency.md`).
+//! `lock` and `context` blocks (`docs/language-reference/src/concurrency.md`).
 
 use super::Expect;
 use crate::datastructures::ir::ast;
@@ -14,7 +14,7 @@ pub(super) fn is_promise_fn(name: &str) -> bool {
 }
 
 impl<'p> Checker<'p> {
-    /// `lock p as v, mut q as w { .. }` (`docs/book/src/concurrency.md#lock-blocks`): the targets are places
+    /// `lock p as v, mut q as w { .. }` (`docs/language-reference/src/concurrency.md#lock-blocks`): the targets are places
     /// (the only places where `smu` variables may be named); in the body, each binding stands for its place.
     pub(super) fn check_lock(
         &mut self,
@@ -103,7 +103,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `context { .. }` (`docs/book/src/concurrency.md#context-blocks`): runs the block concurrently and has
+    /// `context { .. }` (`docs/language-reference/src/concurrency.md#context-blocks`): runs the block concurrently and has
     /// the type `Promise[T]` of its value. Loops and the unsafe context of the enclosing code do not extend
     /// into it.
     pub(super) fn check_context(&mut self, body: &ast::Block, ex: Expect, span: Span, origin: ast::NodeId) -> ExprId {
@@ -126,7 +126,7 @@ impl<'p> Checker<'p> {
 
     /// `Promise::join(p)` (waits for the context and yields its value) and `Promise::cancel(p)` (requests
     /// cancellation, waits for the context and discards its value): the only ways to consume a promise
-    /// (`docs/book/src/concurrency.md#context-blocks`). They are associated functions taking the promise by value,
+    /// (`docs/language-reference/src/concurrency.md#context-blocks`). They are associated functions taking the promise by value,
     /// since methods never consume their receiver.
     pub(super) fn call_promise_fn(
         &mut self,
@@ -164,7 +164,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `context::cancelled()`: whether cancellation of the running context has been requested (cooperative
-    /// cancellation, `docs/book/src/concurrency.md#context-blocks`); always `false` outside of contexts.
+    /// cancellation, `docs/language-reference/src/concurrency.md#context-blocks`); always `false` outside of contexts.
     pub(super) fn call_context_fn(
         &mut self,
         name: &ast::Ident,

@@ -1,5 +1,5 @@
 //! The concrete callee of a call: the instance of a generic function, or for a trait member the function that
-//! implements it for the `Self` type (`docs/book/src/items/traits.md`): the function of the matching impl, the
+//! implements it for the `Self` type (`docs/language-reference/src/items/traits.md`): the function of the matching impl, the
 //! trait's provided function instantiated for `Self` if the impl does not override it, or, for the traits the
 //! language implements (`Clone`, `Eq`, `Ord` of primitive types), a synthesized function (`glue.rs`). An
 //! implementing function with a smaller error set than the trait's is called through an adapter with the trait's

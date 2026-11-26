@@ -1,6 +1,6 @@
 //@ run
 // Untyped range bounds take their type from the uses of the loop variable: as an index, `usize`
-// (docs/book/src/lexical/literals.md); unconstrained, `i32`.
+// (docs/language-reference/src/lexical/literals.md); unconstrained, `i32`.
 use std.io
 
 u8 main() {

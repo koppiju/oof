@@ -1,4 +1,4 @@
-//! Conditions, `if`, loops, `break`, `continue` and `return` (`docs/book/src/expr/control-flow.md`).
+//! Conditions, `if`, loops, `break`, `continue` and `return` (`docs/language-reference/src/expr/control-flow.md`).
 
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
@@ -10,7 +10,7 @@ use crate::passes::type_checker::body::LoopCx;
 
 impl<'p> Checker<'p> {
     /// The type of a block-like expression with several branches (`if`/`else`, `match` arms)
-    /// (`docs/book/src/types/conversions.md#unifying-branches`): the expected type if the branches were
+    /// (`docs/language-reference/src/types/conversions.md#unifying-branches`): the expected type if the branches were
     /// converted to it (`never` if all diverge), otherwise their common type (the branches are converted to it).
     /// `None` if there is no common type.
     pub(super) fn branches_type(&mut self, ex: Expect, branches: &mut [ExprId]) -> Option<TyId> {
@@ -24,7 +24,7 @@ impl<'p> Checker<'p> {
     }
 
     /// A condition: a `bool` expression or a pattern test `pat := e` whose bindings are in scope in the
-    /// guarded block (`docs/book/src/expr/control-flow.md#conditions`).
+    /// guarded block (`docs/language-reference/src/expr/control-flow.md#conditions`).
     pub(super) fn check_cond(&mut self, cond: &ast::Cond) -> Cond {
         match cond {
             ast::Cond::Expr(e) => {
@@ -104,7 +104,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // loops (`docs/book/src/expr/control-flow.md#loops`)
+    // loops (`docs/language-reference/src/expr/control-flow.md#loops`)
     // --------------------------------------------------------------------------------------------
 
     fn check_loop_body(&mut self, body: &ast::Block) -> ExprId {
@@ -160,7 +160,7 @@ impl<'p> Checker<'p> {
 
     /// `for x in lo..hi`, `for x in &a` / `&mut a` (links to the elements), `for x in s` (a slice: links to its
     /// elements; an array or growable array: consumed, the elements are moved out)
-    /// (`docs/book/src/expr/control-flow.md#for`). A body with a value makes the loop collect the values (D65).
+    /// (`docs/language-reference/src/expr/control-flow.md#for`). A body with a value makes the loop collect the values (D65).
     // the parameters are the fields of `ast::ExprKind::For` and the expectation
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_for(
@@ -237,7 +237,7 @@ impl<'p> Checker<'p> {
         };
         // untyped bounds stay an inference variable, so that the uses of the loop variable in the body (e.g. as
         // an index, which expects `usize`) determine the type; it defaults (to `i32`) only if unconstrained
-        // (`docs/book/src/lexical/literals.md`)
+        // (`docs/language-reference/src/lexical/literals.md`)
         let t = self.resolve(t);
         if !matches!(self.kind_of(t), TyKind::Int(_) | TyKind::IntVar(_) | TyKind::Char | TyKind::Error) {
             let t = self.resolve_default(t);
@@ -305,7 +305,7 @@ impl<'p> Checker<'p> {
     }
 
     // --------------------------------------------------------------------------------------------
-    // jumps (`docs/book/src/expr/control-flow.md#break-and-continue`, `#return`)
+    // jumps (`docs/language-reference/src/expr/control-flow.md#break-and-continue`, `#return`)
     // --------------------------------------------------------------------------------------------
 
     /// The index in `self.b.loops` of the innermost loop, the target of `break`/`continue`. Jumps cannot leave a

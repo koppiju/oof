@@ -1,4 +1,4 @@
-// Comparison (`docs/book/src/expr/operators.md#comparison-operators`): `==` and `!=` on types implementing `Eq`
+// Comparison (`docs/language-reference/src/expr/operators.md#comparison-operators`): `==` and `!=` on types implementing `Eq`
 // call `eq` and `ne`, `<`, `<=`, `>` and `>=` on types implementing `Ord` call `lt`, `le`, `gt` and `ge`.
 // Primitive types implement both traits where the operators are built in.
 

@@ -127,7 +127,7 @@ impl Cx<'_> {
 
 impl Cx<'_> {
     /// C expression telling whether the values `a` and `b` (side-effect free C expressions) of type `ty` are equal
-    /// (`docs/book/src/expr/operators.md#comparison-operators`): links compare their targets' addresses, enums their
+    /// (`docs/language-reference/src/expr/operators.md#comparison-operators`): links compare their targets' addresses, enums their
     /// tags, and optionals are equal iff both are `none`, or both are `some` with equal payloads.
     fn eq_expr(&mut self, ty: TyId, a: &str, b: &str) -> String {
         match self.kind(ty).clone() {

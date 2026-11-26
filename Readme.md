@@ -57,7 +57,7 @@ been fully replaced by the new pipeline.
 cd compiler
 cargo run -- build program.oof -o program   # compile to an executable
 cargo run -- check program.oof --report     # check only and print the instrumentation report
-cargo run -- lsp                            # language server (stdio), see docs/book/src/tooling/editors.md
+cargo run -- lsp                            # language server (stdio), see docs/language-reference/src/tooling/editors.md
 ```
 
 Options: `--report[=json]`, `--hbc=full` (keep every runtime check), `--static[=bounds]` (remaining runtime checks
@@ -65,10 +65,10 @@ are errors), `--ownership-repr=label` (alternative runtime representation of the
 
 ## Documentation
 
-- [Language reference](docs/book) — an mdBook: `mdbook serve docs/book`
-- [Hybrid borrow checking](docs/book/src/hbc/index.md) — the memory model
-- [Concurrency](docs/book/src/concurrency.md)
-- [Differences to mini-oof](docs/book/src/appendix/mini-oof.md)
+- [Language reference](docs/language-reference) — the language (mdBook: `mdbook serve docs/language-reference`)
+- [Hybrid borrow checking](docs/language-reference/src/hbc/index.md) — the memory model
+- [Concurrency](docs/language-reference/src/concurrency.md)
+- [Differences to mini-oof](docs/language-reference/src/appendix/mini-oof.md)
 
 ## Building
 
@@ -90,5 +90,5 @@ cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
 | `compiler/src/utils` | diagnostics (`diag/`: plain and pretty rendering), item paths and locations |
 | `compiler/tests` | tests; `tests/programs` contains end-to-end programs |
 | `compiler/fuzz` | soundness fuzzer for hybrid borrow checking (`cargo run -p oof-fuzz`) |
-| `docs/book` | the language reference |
+| `docs/language-reference` | the language reference (mdBook) |
 | `tools/vsc-extension` | VS Code extension: syntax colouring, starts `oofc lsp` |

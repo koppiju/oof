@@ -1,4 +1,4 @@
-//! Program-level code for concurrency (`docs/book/src/concurrency.md`): which roots need atomic bookkeeping, the
+//! Program-level code for concurrency (`docs/language-reference/src/concurrency.md`): which roots need atomic bookkeeping, the
 //! environments and entry functions of contexts, and the isolation glue of the check `T`.
 //!
 //! **Atomic bookkeeping.** Link counts and view states are updated with atomic operations exactly for the roots of

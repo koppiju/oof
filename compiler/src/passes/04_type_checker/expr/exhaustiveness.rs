@@ -1,4 +1,4 @@
-//! Exhaustiveness and reachability of `match` arms (`docs/book/src/expr/match.md#exhaustiveness`).
+//! Exhaustiveness and reachability of `match` arms (`docs/language-reference/src/expr/match.md#exhaustiveness`).
 //!
 //! The classic *usefulness* algorithm on pattern matrices (Maranget, "Warnings for pattern matching", JFP 2007):
 //! a pattern vector `q` is *useful* with respect to a matrix `P` (one row per earlier arm) if some value matches
