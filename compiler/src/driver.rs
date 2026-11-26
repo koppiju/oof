@@ -21,7 +21,7 @@ use crate::passes::report;
 use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
 use crate::passes::type_checker::check_program;
 use crate::utils::configuration::Configuration;
-use crate::utils::diag::{Diag, Diags, Severity};
+use crate::utils::diag::{Diag, Diags, plain};
 use crate::utils::out;
 
 // ---- legacy mini-oof pipeline ----
@@ -139,9 +139,10 @@ pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Res
 }
 
 /// Compiles the program rooted at `path`; writes the executable `out` if given (otherwise only checks the program).
-/// Returns the instrumentation report.
+/// Returns the instrumentation report; on failure the plain rendered errors ([`plain::render`]) or the error of the C
+/// compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
-    let checked = check(path, &DiskSources, options).map_err(|r| render_all(&r.program, &r.diags))?;
+    let checked = check(path, &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
     if std::env::var_os("OOFC_DUMP_MIR").is_some() {
         dump_mir(&checked);
     }
@@ -180,42 +181,6 @@ fn dump_mir(checked: &Checked) {
     for (t, layout) in hbc.headers.buffer_elems() {
         eprintln!("header {}: storage of [{}]", layout.name(), tcx.ty_str(t));
     }
-}
-
-/// The rendered errors among `diags`. An error in a generic function may be found in several of its instances; it is
-/// reported once.
-fn render_all(program: &Program, diags: &[Diag]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for d in diags.iter().filter(|d| d.severity == Severity::Error) {
-        let r = render(program, d);
-        if !out.contains(&r) {
-            out.push(r);
-        }
-    }
-    out
-}
-
-/// `file:line:col: error: msg` (plus notes on following lines).
-pub fn render(program: &Program, d: &Diag) -> String {
-    let (file, line, col) = location(program, d.module, d.span.lo);
-    let sev = match d.severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-        Severity::Note => "note",
-    };
-    let mut s = format!("{file}:{line}:{col}: {sev}: {}", d.msg);
-    for l in &d.labels {
-        let (f, ln, c) = location(program, l.module, l.span.lo);
-        s.push_str(&format!("\n{f}:{ln}:{c}: note: {}", l.msg));
-    }
-    for n in &d.notes {
-        s.push_str(&format!("\n  note: {n}"));
-    }
-    s
-}
-
-fn location(program: &Program, module: crate::datastructures::types::def::ModuleId, offset: usize) -> (String, usize, usize) {
-    crate::utils::items::location(program, module, offset)
 }
 
 const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \

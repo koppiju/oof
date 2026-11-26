@@ -1,5 +1,7 @@
 //! Diagnostics produced by the new front end.
 
+pub mod plain;
+
 use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::span::Span;
 
@@ -8,6 +10,17 @@ pub enum Severity {
     Error,
     Warning,
     Note,
+}
+
+impl Severity {
+    /// `error`, `warning` or `note`, as printed before the message.
+    pub fn name(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Note => "note",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,4 +85,16 @@ impl Diags {
     pub fn errors(&self) -> impl Iterator<Item = &Diag> {
         self.list.iter().filter(|d| d.severity == Severity::Error)
     }
+}
+
+/// `diags` without repetitions, in their order. An error in a generic function may be found in several of its
+/// instances; it is reported once.
+pub fn unique<'d>(diags: impl IntoIterator<Item = &'d Diag>) -> Vec<&'d Diag> {
+    let mut out: Vec<&Diag> = Vec::new();
+    for d in diags {
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
 }
