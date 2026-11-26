@@ -11,7 +11,6 @@ item   = { attribute } [ "pub" ] item_kind ;
 item_kind = use_decl            // modules.md
           | extend_decl         // extend.md
           | struct_decl         // structs.md
-          | class_decl          // classes.md
           | enum_decl           // enums.md
           | errset_decl         // errsets.md
           | function_decl       // functions.md
@@ -44,7 +43,7 @@ bound by `use` and `extend` share it. Two items of a module with the same name a
 function overloads (see [Functions](functions.md#overloading)).
 
 ```oof
-struct Point(u32 x, u32 y)
+copy struct Point(u32 x, u32 y)
 u32 Point() { 0 }          // error: `Point` is already declared in this module
 ```
 
@@ -87,22 +86,25 @@ attribute in an invalid position, an unknown attribute, or the same attribute wr
 
 | Attribute | Applies to | Meaning | Described in |
 |---|---|---|---|
-| `@impl(Trait, ...)` | struct, class | the compiler implements the traits (currently `Clone`) | [Traits](traits.md#compiler-implemented-traits) |
+| `@impl(Trait, ...)` | struct | the compiler implements the traits (currently `Clone`) | [Traits](traits.md#compiler-implemented-traits) |
+| `@affine` | struct, enum | values may be destroyed implicitly everywhere (*since 0.0.5*) | [Structs](structs.md#affine-structs) |
 | `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
+| `@implicit` | `drop` | the destructor runs implicitly (*since 0.0.5*; destructors are explicit otherwise) | [Object lifecycle](../ownership/lifecycle.md#destructors) |
 | `@implicit` | `init` constructor (planned), `extend` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`extend`](extend.md) |
-| `@explicit` | `drop`, `extend` entry | explicit destruction / explicit conversions | [Object lifecycle](../ownership/lifecycle.md), [`extend`](extend.md) |
+| `@explicit` | `extend` entry | explicit conversions | [`extend`](extend.md) |
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
 | `@test` | function | marks a test | [Functions](functions.md#test-functions) |
 | `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks | [Static mode](../hbc/static-mode.md) |
 
 ```oof
 @impl(Clone)
-pub class Image(pub u32 width, pub u32 height, [u8] pixels)
+@affine pub struct Image(pub u32 width, pub u32 height, [u8] pixels)
 
 @implicit_discardable
 pub u32 resize(&mut Image img, u32 width) { img.width = width; width }
 ```
 
-The attributes `@copy` and `@clone` of earlier versions no longer exist: a `struct` is always a copy type, a
-`class` never is, and `@impl(Clone)` replaces `@clone`. `@pub_init` was removed in 0.0.2: the field-wise
+The attributes `@copy` and `@clone` of earlier versions no longer exist: a copy type is declared `copy struct` or
+`copy enum`, and `@impl(Clone)` replaces `@clone`. `@explicit` on destructors was removed in 0.0.5: destructors are
+explicit unless they are `@implicit`. `@pub_init` was removed in 0.0.2: the field-wise
 constructor is public exactly if the type and all its fields are `pub` ([Visibility](visibility.md#construction)).

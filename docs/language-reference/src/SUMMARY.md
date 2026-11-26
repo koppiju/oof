@@ -12,7 +12,6 @@
     - [Modules and `use`](items/modules.md)
     - [Visibility](items/visibility.md)
     - [Structs](items/structs.md)
-    - [Classes](items/classes.md)
     - [Enums](items/enums.md)
     - [Error sets](items/errsets.md)
     - [Functions](items/functions.md)

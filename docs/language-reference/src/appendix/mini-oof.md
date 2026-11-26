@@ -14,9 +14,9 @@ This appendix lists the differences for readers who know mini-oof.
 | `void` | `u0` | |
 | `int` (64-bit signed) | `i8` … `i64`, `isize`, `u8` … `u64`, `usize` | `int` corresponds to `i64` |
 | `float` (64-bit) | `f32`, `f64` | `float` corresponds to `f64` |
-| `struct S ( T a, T b )` | `struct S(T a, T b)` | same field list in parentheses; a struct is always a copy type, so its fields must be copy types ([Structs](../items/structs.md)) |
-| `class C ( fields )` | `class C(fields)` | a class is always moved and may own memory ([Classes](../items/classes.md)) |
-| `with drop(C c) { ... }` / `__drop__(C c)` | `impl C { u0 drop(Self self) { ... } }` | see [Object lifecycle](../ownership/lifecycle.md) |
+| `struct S ( T a, T b )` | `copy struct S(T a, T b)` | same field list in parentheses; a copy struct is a copy type, so its fields must be copy types ([Structs](../items/structs.md)) |
+| `class C ( fields )` | `@affine struct C(fields)` | moved and may own memory; without `@affine` a struct is linear: its values must be destroyed explicitly ([Structs](../items/structs.md)) |
+| `with drop(C c) { ... }` / `__drop__(C c)` | `impl C { @implicit pub u0 drop(Self self) { ... } }` | destructors are explicit unless `@implicit`, see [Object lifecycle](../ownership/lifecycle.md) |
 | `extern { ... }` | `extern "C" { ... }` | the ABI is named |
 | `bool(e)`, `char(e)`, `int(e)` | `e as bool` is not allowed; `e != 0`, `e as char`, `e as i64` | explicit conversions use `as` |
 | `&[T]` (slice) | `[]T`, `[]mut T` | `&[T]` is a link to a growable array; slices are created by range indexing `a[lo..hi]` |
@@ -50,7 +50,9 @@ is gone), `&T` / `&mut T` link, `#T` raw pointer, `[T]` growable array, `[T; N]`
 - error sets, `!ErrSet` in signatures, `oof::E`, postfix `!` and `!!`, `catch` ([Error handling](../errors.md))
 - traits, `impl` blocks, methods (`.m`, `mut.m`), associated functions, `this`, `Self`
 - generics `Name[T]` with trait bounds
-- `extend`, attributes (`@impl`, `@tls`, `@explicit`, `@implicit`, `@implicit_discardable`, ...)
+- `extend`, attributes (`@impl`, `@affine`, `@tls`, `@explicit`, `@implicit`, `@implicit_discardable`, ...)
+- linear types: structs and enums without `copy` and `@affine` must be consumed explicitly
+  ([Destructors](../ownership/lifecycle.md#destructors))
 - `loop`, `for`, `break`/`continue` (without labels), `return` as an expression
 - `x := e` shorthand declarations and `x, y := s` unpacking (instead of the `var` and `unpack` keywords), `discard`, `typeof`, `sizeof`
 - optional semicolons: a line break ends a statement ([Statement termination](../expr/blocks.md#statement-termination))

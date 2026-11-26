@@ -3,7 +3,7 @@
 An enum is a nominal type whose values are one of a fixed set of named *variants*.
 
 ```text
-enum_decl     = "enum" identifier [ generic_params ]
+enum_decl     = [ "copy" ] "enum" identifier [ generic_params ]
                 "{" variant { "," variant } [ "," ] "}" ;
 variant       = identifier [ "=" const_expr ]                       // unit variant
               | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
@@ -13,12 +13,32 @@ variant       = identifier [ "=" const_expr ]                       // unit vari
 An enum whose variants are all unit variants is a *C-like enum*. Enums with tuple or record variants are
 *sum types*. They are described [below](#sum-types).
 
+Like a struct, an enum is a copy type only if it is declared `copy enum` (*since 0.0.5*; before, an enum was a copy
+type if all its payloads were). Every other enum is a move type with a destructor, linear by default and affine if
+declared `@affine`, with the same rules as for [structs](structs.md#choosing-the-kind):
+
+| | `copy enum` | `@affine enum` | `enum` |
+|---|---|---|---|
+| transfer | copied | moved | moved |
+| payload types | copy types only | any type except `u0` | any type except `u0` |
+| destructor | not allowed | implicit and public (provided or written) | explicit and private (provided), or written |
+| going out of scope | allowed | allowed everywhere | an error: the value must be consumed |
+| type parameters | implicitly bounded by `Copy` | implicitly bounded by `Affine` (without a written destructor) | no implicit bound |
+
+The rule is uniform: also an enum without payloads is moved unless it is declared `copy`.
+
+```oof
+copy enum Color { Red, Green, Blue }       // plain data: copied
+enum Request { Pending, Answered(i32) }    // linear: every request must be consumed, e.g. `Request::drop(r)`
+@affine enum Tree { Leaf, Node(*Tree, *Tree) }
+```
+
 ## C-like enums
 
 ```oof
-enum Color { Red, Green, Blue }
+copy enum Color { Red, Green, Blue }
 
-pub enum HttpStatus {
+pub copy enum HttpStatus {
     Ok = 200,
     NotFound = 404,
     Teapot = 418,
@@ -35,7 +55,8 @@ pub enum HttpStatus {
    discriminant are a compile error.
 4. A C-like enum is represented as the first type of `u8`, `u16`, `u32`, `u64` that can hold all discriminants.
    If a discriminant is negative, it is the first type of `i8`, `i16`, `i32`, `i64` that can hold them all.
-5. C-like enums are copy types. They cannot have a destructor.
+5. A C-like enum declared `copy` is a copy type and cannot have a destructor. Without `copy` it is a move type like
+   any other enum.
 6. Values of the same enum type can be compared with `==` and `!=`. Other operators are not defined.
 7. `e as I` converts to any integer type `I` and yields the discriminant (truncated or extended like an integer
    conversion). There is no conversion from integers to enums. A function that maps integers to variants with
@@ -68,7 +89,7 @@ A variant can carry a *payload*. A tuple variant has unnamed fields, which are a
 A record variant has named fields:
 
 ```oof
-enum Shape {
+copy enum Shape {
     Circle(f32),
     Rect(f32 w, f32 h),
     Empty,
@@ -78,16 +99,16 @@ enum Shape {
 ### Rules
 
 1. Field names are unique within a record variant. Payload types must not be `u0`. An enum must not contain itself
-   inline (as for [structs](structs.md#rules)): `enum List { Cons(u32, ?*List), Nil }` is valid,
+   inline (as for [structs](structs.md#rules)): `@affine enum List { Cons(u32, ?*List), Nil }` is valid,
    `enum Bad { A(Bad) }` is not.
 2. Discriminants (`= c`) are allowed only on C-like enums. The representation of a sum type (a tag plus storage
    for the largest payload) is unspecified, and a sum type cannot be converted with `as`.
 3. Record-variant fields have the visibility of the enum. `pub` on them is not allowed.
-4. A sum type is a copy type if every payload type is a copy type and the enum has no destructor. Otherwise it is a
-   move type. (Unlike for structs and classes, there is no separate keyword: whether an enum is copied or moved
-   follows from its payloads.)
-5. A sum type can have a destructor (`u0 drop(Self self)` in an inherent impl), like a class. Destroying a value
-   runs the destructor, then destroys the payload of the variant the value holds (and only that one).
+4. Every payload type of a `copy enum` must be a copy type. A sum type without `copy` is a move type, whatever its
+   payloads.
+5. A sum type without `copy` has a destructor (`u0 drop(Self self)` in an inherent impl, or the provided one), like a
+   struct. Destroying a value runs an `@implicit` destructor, then destroys the payload of the variant the value
+   holds (and only that one).
 6. Values of a sum type cannot be compared with `==`; they are inspected with `match`.
 
 ### Construction
@@ -104,7 +125,7 @@ d := Shape::Empty
 
 Variant constructors are public whenever the enum is (unlike the field-wise constructor of a struct, which is public
 only if all its fields are `pub`).
-Values of an enum whose variants must be protected should be wrapped in a struct or class with private fields.
+Values of an enum whose variants must be protected should be wrapped in a struct with private fields.
 
 ### Inspection
 
@@ -129,8 +150,8 @@ Through a link, move-type payloads cannot be moved: an owner payload is bound as
 move-type payloads cannot be bound. The full rules are in [Pattern matching](../expr/match.md#bindings).
 
 ```oof
-class Res(i32 id)
-enum Item { Pair(Res, Res), Boxed(*Res), Nothing }
+@affine struct Res(i32 id)
+@affine enum Item { Pair(Res, Res), Boxed(*Res), Nothing }
 
 i32 first(Item it) {
     match it {
@@ -153,7 +174,7 @@ Variant patterns nest. A variant pattern matching an owner (or a link) to an enu
 recursive types can be matched several levels deep:
 
 ```oof
-enum Expr { Num(i64), Add(*Expr, *Expr), Neg(*Expr) }
+@affine enum Expr { Num(i64), Add(*Expr, *Expr), Neg(*Expr) }
 
 i64 eval(&Expr e) {
     match *e {

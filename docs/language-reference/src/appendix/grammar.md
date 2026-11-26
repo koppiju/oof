@@ -18,7 +18,8 @@ keyword        = "as" | "break" | "catch" | "class" | "context" | "continue" | "
                | "in" | "lock" | "loop" | "match" | "mut" | "new" | "none" | "oof"
                | "override" | "pub" | "return" | "Self" | "sizeof" | "some" | "static" | "struct"
                | "this" | "trait" | "true" | "typeof" | "unsafe" | "use" | "while" ;
-               // contextual: "smu", "empty", "all"
+               // contextual: "smu", "empty", "all", "copy" (before "struct" / "enum");
+               // "class" is reserved: it is no longer part of the language (0.0.5)
 
 line_comment   = "//" { any character except line feed } ;
 block_comment  = "/*" { any character } "*/" ;                    // nests
@@ -62,7 +63,7 @@ See [Modules and items](../items/index.md) and its sections.
 ```text
 module          = { inner_attribute } { item } ;
 item            = { attribute } [ "pub" ] item_kind ;
-item_kind       = use_decl | extend_decl | struct_decl | class_decl | enum_decl | errset_decl
+item_kind       = use_decl | extend_decl | struct_decl | enum_decl | errset_decl
                 | function_decl | global_decl | trait_decl | impl_decl | extern_block ;
 
 attribute       = "@" attr_name [ attr_args ] ;
@@ -88,11 +89,10 @@ extend_tail     = extend_entry
                 | "{" extend_entry { "," extend_entry } [ "," ] "}" ;
 extend_entry    = { attribute } identifier [ "as" identifier ] ;
 
-// type declarations                                          (Structs, Classes, Enums, Error sets)
-struct_decl     = "struct" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;
-class_decl      = "class" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;
+// type declarations                                          (Structs, Enums, Error sets)
+struct_decl     = [ "copy" ] "struct" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;
 field           = [ "pub" ] type identifier ;
-enum_decl       = "enum" identifier [ generic_params ] "{" variant { "," variant } [ "," ] "}" ;
+enum_decl       = [ "copy" ] "enum" identifier [ generic_params ] "{" variant { "," variant } [ "," ] "}" ;
 variant         = identifier [ "=" const_expr ]                       // unit variant
                 | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
                 | identifier "(" field { "," field } [ "," ] ")" ;     // record variant
