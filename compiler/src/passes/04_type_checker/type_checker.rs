@@ -57,8 +57,11 @@ mod items;
 mod place;
 mod signatures;
 mod structs;
+mod symbols;
 mod traits;
 mod types;
+
+pub use self::symbols::collect_symbols;
 
 #[cfg(test)]
 mod tests;

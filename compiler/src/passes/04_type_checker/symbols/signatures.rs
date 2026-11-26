@@ -1,0 +1,186 @@
+//! The declarations of symbols in source syntax (what hover shows) and their doc comments.
+
+use crate::datastructures::ir::{ast, hir};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::sigs::{Destructor, Typed, VariantSig};
+use crate::datastructures::types::ty::TyId;
+use crate::passes::resolver::Program;
+use crate::passes::type_checker::path_str;
+
+/// Renders declarations with the types the type checker computed.
+pub(super) struct Signatures<'a> {
+    pub program: &'a Program,
+    pub typed: &'a Typed,
+}
+
+impl Signatures<'_> {
+    pub fn ty(&self, ty: TyId) -> String {
+        render_ty(ty, &mut |t| self.typed.types.kind(t).clone(), &|d| self.program.def(d).name.clone())
+    }
+
+    /// `copy struct Point(i32 x, i32 y)`, `linear struct File(i32 fd)`.
+    pub fn struct_(&self, def: DefId, s: &ast::StructItem) -> String {
+        let Some(sig) = self.typed.structs.get(&def) else { return format!("struct {}", s.name.name) };
+        let fields: Vec<String> = sig.fields.iter().map(|f| self.field_decl(f.is_pub, f.ty, &f.name)).collect();
+        let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
+        format!("{kind} struct {}{}({}){note}", s.name.name, generics(&s.generics), fields.join(", "))
+    }
+
+    /// `copy enum Color { Red, Green }`.
+    pub fn enum_(&self, def: DefId, e: &ast::EnumItem) -> String {
+        let Some(sig) = self.typed.enums.get(&def) else { return format!("enum {}", e.name.name) };
+        let variants: Vec<&str> = sig.variants.iter().map(|v| v.name.as_str()).collect();
+        let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
+        format!("{kind} enum {}{} {{ {} }}{note}", e.name.name, generics(&e.generics), variants.join(", "))
+    }
+
+    /// The kind of a struct or enum (`copy`, `affine` or `linear`, decided like `type_checker::affinity`) and a note
+    /// for a type that is affine only inside its module (a private `@implicit` destructor).
+    fn affinity(&self, is_copy: bool, destructor: Option<Destructor>) -> (&'static str, &'static str) {
+        match destructor {
+            _ if is_copy => ("copy", ""),
+            None => ("affine", ""),
+            Some(d) if !d.implicit => ("linear", ""),
+            Some(d) if self.program.def(d.def).is_pub => ("affine", ""),
+            Some(_) => ("linear", " // affine inside its module"),
+        }
+    }
+
+    /// `Shape::Rect(f32 w, f32 h)`, `Shape::Circle(f32)`, `Color::Red = 0` (the discriminant of a C-like enum).
+    pub fn variant(&self, enum_name: &str, enum_def: DefId, v: &VariantSig) -> String {
+        let name = format!("{enum_name}::{}", v.name);
+        let is_c_like = self.typed.enums.get(&enum_def).is_some_and(|e| !e.is_sum_type());
+        if v.fields.is_empty() {
+            return if is_c_like { format!("{name} = {}", v.discriminant) } else { name };
+        }
+        let fields: Vec<String> = match v.field_names.as_slice() {
+            [] => v.fields.iter().map(|t| self.ty(*t)).collect(),
+            names => v.fields.iter().zip(names).map(|(t, n)| format!("{} {n}", self.ty(*t))).collect(),
+        };
+        format!("{name}({})", fields.join(", "))
+    }
+
+    /// `pub u32 x`.
+    pub fn field_decl(&self, is_pub: bool, ty: TyId, name: &str) -> String {
+        format!("{}{} {name}", if is_pub { "pub " } else { "" }, self.ty(ty))
+    }
+
+    /// `unsafe u32 mut.get[T: Ord](T a, mut u32 n) !IoErr`.
+    pub fn function(&self, def: DefId, f: &ast::FnSig) -> String {
+        let generics = generics(&f.generics);
+        let Some(sig) = self.typed.fns.get(&def).or_else(|| self.typed.generic.fns.get(&def)) else {
+            return format!("{}{generics}(..)", f.name.name);
+        };
+        let params: Vec<String> =
+            sig.params.iter().map(|p| format!("{}{} {}", if p.mutable { "mut " } else { "" }, self.ty(p.ty), p.name)).collect();
+        let receiver = match sig.receiver {
+            Some(true) => "mut.",
+            Some(false) => ".",
+            None => "",
+        };
+        let errset = sig.errset.map(|e| format!(" !{}", self.ty(e))).unwrap_or_default();
+        let unsafe_ = if sig.is_unsafe { "unsafe " } else { "" };
+        format!("{unsafe_}{} {receiver}{}{generics}({}){errset}", self.ty(sig.ret), f.name.name, params.join(", "))
+    }
+
+    /// `mut u32 COUNT`.
+    pub fn global(&self, def: DefId, s: &ast::StaticItem) -> String {
+        let ty = self.typed.statics.get(&def).map(|(t, _)| self.ty(*t)).unwrap_or_else(|| "?".into());
+        format!("{}{ty} {}", modifier(s.modifier), s.name.name)
+    }
+
+    /// `mut u32 x`, `smu Counter c`, `&mut List this`.
+    pub fn local(&self, l: &hir::LocalDecl) -> String {
+        let modifier = if l.smu { "smu " } else if l.mutable { "mut " } else { "" };
+        format!("{modifier}{} {}", self.ty(l.ty), l.name)
+    }
+}
+
+/// `errset IoErr { NOT_FOUND, DENIED }`, `errset Any = IoErr | ParseErr`.
+pub(super) fn errset(e: &ast::ErrsetItem) -> String {
+    match &e.body {
+        ast::ErrsetBody::Enumeration(ids) => {
+            let ids: Vec<&str> = ids.iter().map(|i| i.name.as_str()).collect();
+            format!("errset {} {{ {} }}", e.name.name, ids.join(", "))
+        }
+        ast::ErrsetBody::Union(paths) => {
+            format!("errset {} = {}", e.name.name, paths.iter().map(path_str).collect::<Vec<_>>().join(" | "))
+        }
+    }
+}
+
+/// `trait Ord`.
+pub(super) fn trait_(t: &ast::TraitItem) -> String {
+    format!("trait {}{}", t.name.name, generics(&t.generics))
+}
+
+/// `impl List[T]`, `impl Ord for Point` (types as written in `source`).
+pub(super) fn impl_(source: &str, imp: &ast::ImplItem) -> String {
+    let text = |span: Span| source.get(span.lo..span.hi).unwrap_or("?");
+    let self_ty = text(imp.self_ty.span);
+    match &imp.trait_ {
+        Some(t) => format!("impl{} {} for {self_ty}", generics(&imp.generics), text(t.span)),
+        None => format!("impl{} {self_ty}", generics(&imp.generics)),
+    }
+}
+
+/// `[T: Ord + Clone, U]`, or nothing without type parameters.
+fn generics(params: &[ast::GenericParam]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let params: Vec<String> = params
+        .iter()
+        .map(|p| match p.bounds.as_slice() {
+            [] => p.name.name.clone(),
+            bounds => format!("{}: {}", p.name.name, bounds.iter().map(path_str).collect::<Vec<_>>().join(" + ")),
+        })
+        .collect();
+    format!("[{}]", params.join(", "))
+}
+
+fn modifier(m: ast::DeclModifier) -> &'static str {
+    match m {
+        ast::DeclModifier::None => "",
+        ast::DeclModifier::Mut => "mut ",
+        ast::DeclModifier::Smu => "smu ",
+    }
+}
+
+/// The doc comment of the declaration starting at byte `start` of `source`: the `///` lines directly before it,
+/// without the markers (and one space after them). `None` if there are none.
+pub(super) fn doc_comment(source: &str, start: usize) -> Option<String> {
+    let before = source.get(..start)?;
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    if !before[line_start..].trim().is_empty() {
+        // the declaration does not start its line (`u32 x, u32 y`)
+        return None;
+    }
+    let mut lines: Vec<&str> = before[..line_start]
+        .lines()
+        .rev()
+        .map(str::trim)
+        .take_while(|l| l.starts_with("///"))
+        .map(|l| l.trim_start_matches("///"))
+        .map(|l| l.strip_prefix(' ').unwrap_or(l))
+        .collect();
+    lines.reverse();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doc_comments_are_the_triple_slash_lines_before_a_declaration() {
+        let src = "// plain\n/// Adds.\n///\n///  Twice.\nu32 add() {}\n\n/// gap\n\nu0 f() {}\nu32 x, /// no\nu32 y";
+        assert_eq!(doc_comment(src, src.find("u32 add").unwrap()), Some("Adds.\n\n Twice.".into()));
+        assert_eq!(doc_comment(src, src.find("u0 f").unwrap()), None);
+        assert_eq!(doc_comment(src, 0), None);
+        assert_eq!(doc_comment(src, src.find("u32 y").unwrap()), None, "the line before is not a doc comment");
+        assert_eq!(doc_comment("  /// x\n  u0 g()", 10), Some("x".into()));
+    }
+}

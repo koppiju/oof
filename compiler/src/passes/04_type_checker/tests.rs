@@ -15,6 +15,7 @@ mod lambdas;
 mod literals_operators;
 mod memory;
 mod programs;
+mod symbols;
 mod traits;
 
 use super::check_program;
