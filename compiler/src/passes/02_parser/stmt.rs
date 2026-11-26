@@ -18,10 +18,14 @@ impl Parser {
     }
 
     fn block_inner(&mut self) -> PResult<Block> {
-        let lo = self.expect(Punct::LBrace)?.lo;
+        let open = self.expect(Punct::LBrace)?;
+        let lo = open.lo;
         let mut stmts = Vec::new();
         let mut tail = None;
         while !self.at(Punct::RBrace) && !self.at_eof() {
+            if self.ends_unclosed_block(open) {
+                return Ok(Block { id: DUMMY_ID, stmts, tail, span: self.span_from(lo) });
+            }
             let start = self.pos;
             match self.element() {
                 Ok(Element::Stmt(s)) => stmts.push(s),

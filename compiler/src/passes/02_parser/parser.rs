@@ -1,7 +1,9 @@
 //! Hand-written recursive descent parser for oof (see `docs/language-reference`).
 //!
 //! The parser works on the token vector produced by [`lex`]. It never panics and never stops at the first error:
-//! errors are recorded as [`ParseError`]s, and the parser re-synchronizes at the next `;`, `}` or item start.
+//! errors are recorded as [`ParseError`]s, and the parser re-synchronizes at the next `;`, `}` or item start. A block
+//! that is not closed before a line that starts an item at the indentation of the enclosing item ends there (half-written
+//! code), so that the following items are parsed as items.
 //!
 //! Structure:
 //! - `parser.rs`: public API, token cursor, backtracking and error recovery,
@@ -45,6 +47,8 @@ pub struct ParseError {
     pub span: Span,
     /// notes and hints (`hint: ...`) printed after the message
     pub notes: Vec<String>,
+    /// secondary locations with their messages
+    pub labels: Vec<(Span, String)>,
 }
 
 /// Parses a whole module. Lexer errors are included in the returned errors.
@@ -148,6 +152,10 @@ pub(super) struct Parser {
     /// whether a `=>` here ends the guard of a match arm, so that `(..) =>` does not start a lambda (only at the top
     /// level of a guard, not inside brackets or blocks)
     pub(super) in_guard: bool,
+    /// byte offset of the first character of every line of the source
+    line_starts: Vec<usize>,
+    /// the columns of the items being parsed, innermost last (see `at_item_after_unclosed_block`)
+    pub(super) item_columns: Vec<usize>,
 }
 
 impl Parser {
@@ -160,7 +168,12 @@ impl Parser {
         Parser {
             tokens,
             pos: 0,
-            errors: lex_errors.into_iter().map(|e| ParseError { msg: e.msg, span: e.loc, notes: vec![] }).collect(),
+            errors: lex_errors
+                .into_iter()
+                .map(|e| ParseError { msg: e.msg, span: e.loc, notes: vec![], labels: vec![] })
+                .collect(),
+            line_starts: std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect(),
+            item_columns: Vec::new(),
             depth: 0,
             newlines: true,
             in_guard: false,
@@ -318,12 +331,23 @@ impl Parser {
     // --------------------------------------------------------------------------------------------
 
     pub(super) fn error(&mut self, msg: impl Into<String>, span: Span) {
-        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![] });
+        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![], labels: vec![] });
     }
 
     /// An error with a hint that tells how to fix it.
     pub(super) fn error_hint(&mut self, msg: impl Into<String>, span: Span, hint: &str) {
-        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![format!("hint: {hint}")] });
+        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![format!("hint: {hint}")], labels: vec![] });
+    }
+
+    /// Records a complete error: message, notes (hints prefixed with `hint: `) and labelled secondary locations.
+    pub(super) fn push_error(&mut self, error: ParseError) {
+        self.errors.push(error);
+    }
+
+    /// The column (in bytes) of the byte offset `offset`.
+    pub(super) fn column(&self, offset: usize) -> usize {
+        let line = self.line_starts.partition_point(|start| *start <= offset) - 1;
+        offset - self.line_starts[line]
     }
 
     /// Records "expected `what`, found <current token>" and returns `Fatal`. Nothing is recorded for an invalid
@@ -423,8 +447,56 @@ impl Parser {
         }
     }
 
+    /// Ends the block opened by `open` early if it is not closed before the next item (half-written code): at a line
+    /// that starts at or left of the column of the enclosing item with something that only begins an item, the
+    /// missing `}` is reported and true is returned, so that the following items keep their own diagnostics and
+    /// symbols instead of being parsed as statements of the block.
+    pub(super) fn ends_unclosed_block(&mut self, open: Span) -> bool {
+        if !self.at_item_after_unclosed_block() {
+            return false;
+        }
+        self.push_error(ParseError {
+            msg: "expected `}` to close this block before the next item".into(),
+            span: open,
+            notes: vec![
+                "an item cannot be part of a block, so the block is taken to end before the item".into(),
+                "hint: add the missing `}` before the item, or indent the line if it belongs to the block".into(),
+            ],
+            labels: vec![(self.span(), "the next item starts here, at the indentation of the enclosing item".into())],
+        });
+        true
+    }
+
+    /// True at the start of a line that is indented no further than the innermost enclosing item and begins an
+    /// item: a keyword or attribute that only starts items, or a function header `R [mut.|.]name(` / `R name[`.
+    fn at_item_after_unclosed_block(&mut self) -> bool {
+        let Some(&item_column) = self.item_columns.last() else { return false };
+        self.token(0).newline_before
+            && self.column(self.span().lo) <= item_column
+            && (self.at_item_start() || self.at_fn_header())
+    }
+
+    /// True if a function header (up to the `(` of the parameters or the `[` of the type parameters) follows; the
+    /// position is not changed.
+    fn at_fn_header(&mut self) -> bool {
+        let snap = self.snapshot();
+        self.eat_kw(Keyword::Override);
+        self.eat_kw(Keyword::Unsafe);
+        let mut is_header = self.ty().is_ok() && self.clean_since(snap);
+        if is_header && self.eat_kw(Keyword::Mut) {
+            is_header = self.at(Punct::Dot);
+        } else if self.at(Punct::Dot) && self.span().lo == self.prev_hi() {
+            // `v.push(..)` is a method call; the receiver of a header is separated from the type: `u32 .get()`
+            is_header = false;
+        }
+        self.eat(Punct::Dot);
+        is_header = is_header && self.at_ident() && (self.nth_is(1, Punct::LParen) || self.nth_is(1, Punct::LBracket));
+        self.restore(snap);
+        is_header
+    }
+
     /// True if the current token can only start an item.
-    fn at_item_start(&self) -> bool {
+    pub(super) fn at_item_start(&self) -> bool {
         use Keyword::*;
         self.at_copy_modifier()
             || matches!(

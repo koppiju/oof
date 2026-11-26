@@ -94,7 +94,16 @@ impl Parser {
         Ok(())
     }
 
+    /// An item; its column is recorded while it is parsed (see `at_item_after_unclosed_block`).
     fn item(&mut self, ctx: Ctx) -> PResult<Item> {
+        let column = self.column(self.span().lo);
+        self.item_columns.push(column);
+        let item = self.item_inner(ctx);
+        self.item_columns.pop();
+        item
+    }
+
+    fn item_inner(&mut self, ctx: Ctx) -> PResult<Item> {
         let lo = self.span().lo;
         let attrs = self.outer_attrs()?;
         let pub_span = self.span();
@@ -135,9 +144,12 @@ impl Parser {
     }
 
     fn members_inner(&mut self) -> PResult<Vec<Item>> {
-        self.expect(Punct::LBrace)?;
+        let open = self.expect(Punct::LBrace)?;
         let mut items = Vec::new();
         while !self.at(Punct::RBrace) && !self.at_eof() {
+            if self.ends_unclosed_block(open) {
+                return Ok(items);
+            }
             let start = self.pos;
             match self.item(Ctx::Member) {
                 Ok(item) => items.push(item),

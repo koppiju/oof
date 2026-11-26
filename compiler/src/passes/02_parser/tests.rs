@@ -1195,7 +1195,7 @@ fn item_errors_and_recovery() {
 #[test]
 fn lexer_errors_are_reported() {
     let (module, errors) = parse_module("u0 f() { x = 1 $ 2; }\nu0 g() {}");
-    assert_eq!(errors[0], ParseError { msg: "unexpected character".into(), span: Span::new(15, 16), notes: vec![] });
+    assert_eq!(errors[0], ParseError { msg: "unexpected character".into(), span: Span::new(15, 16), notes: vec![], labels: vec![] });
     // the invalid token itself produces no second error
     assert_eq!(errors.len(), 1, "{:?}", errors);
     assert_eq!(module.items.len(), 2);
@@ -1494,6 +1494,58 @@ fn recovery_stops_at_line_breaks() {
     assert_eq!(errors.len(), 1, "{:?}", errors);
     let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
     assert_eq!(block_sx(f.body.as_ref().unwrap()), "{(local None := y 2); tail y}");
+}
+
+/// The names of the functions of a module and of the members of its impls, in order.
+fn fn_names(module: &Module) -> Vec<String> {
+    let mut names = Vec::new();
+    for item in &module.items {
+        match &item.kind {
+            ItemKind::Fn(f) => names.push(f.sig.name.name.clone()),
+            ItemKind::Impl(imp) => names.extend(imp.items.iter().filter_map(|m| match &m.kind {
+                ItemKind::Fn(f) => Some(f.sig.name.name.clone()),
+                _ => None,
+            })),
+            _ => {}
+        }
+    }
+    names
+}
+
+#[test]
+fn unclosed_blocks_end_before_the_next_item() {
+    // half-written code: the blocks of `f` and its `if` are not closed; `g` and `S` stay items of their own
+    let src = "u0 f() {\n    if x {\n        y()\n\nu32 g(u32 a) {\n    a\n}\ncopy struct S(u32 v)\n";
+    let (module, errors) = parse_module(src);
+    let msgs: Vec<_> = errors.iter().map(|e| (e.msg.as_str(), &src[e.span.lo..e.span.hi])).collect();
+    let expected = "expected `}` to close this block before the next item";
+    assert_eq!(msgs, vec![(expected, "{"), (expected, "{")]);
+    assert_eq!(errors[0].span.lo, src.find('{').unwrap());
+    let next_item = src.find("u32 g").unwrap();
+    assert_eq!(errors[0].labels.iter().map(|(span, _)| span.lo).collect::<Vec<_>>(), vec![next_item]);
+    assert!(errors[0].notes.iter().any(|n| n.starts_with("hint: ")));
+    assert_eq!(fn_names(&module), vec!["f", "g"]);
+    assert_eq!(module.items.len(), 3);
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    assert_eq!(block_sx(f.body.as_ref().unwrap()), "{(if x {(call y) nosemi} _) nosemi}");
+
+    // methods: the next member at the indentation of the unclosed one, and items with attributes and keywords
+    let (module, errors) = parse_module("impl S {\n    u0 mut.a() {\n        x()\n    u0 .b() {}\n}\n@test\nu0 c() {}");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(fn_names(&module), vec!["a", "b", "c"]);
+    let (module, errors) = parse_module("u0 f() {\n  x()\nuse std.io\npub u0 g[T](T t) {}");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(fn_names(&module), vec!["f", "g"]);
+}
+
+#[test]
+fn statements_that_look_like_items_stay_in_the_block() {
+    // indented further than the item, or not a function header: statements of the block
+    let (module, errors) = parse_module("u0 f() {\n  u32 g(x)\n}\nu0 h() {\nu32 x = 1\nfoo(x)\nv.push(x)\n}");
+    assert!(errors.iter().all(|e| !e.msg.contains("close this block")), "{errors:?}");
+    assert_eq!(fn_names(&module), vec!["f", "h"]);
+    let ItemKind::Fn(h) = &module.items[1].kind else { panic!() };
+    assert_eq!(block_sx(h.body.as_ref().unwrap()), "{(local None u32 x 1); (call foo x) nosemi; tail (mcall v push x)}");
 }
 
 #[test]

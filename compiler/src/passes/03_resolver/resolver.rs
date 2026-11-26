@@ -268,7 +268,8 @@ impl Loader<'_> {
         let id = ModuleId(self.program.modules.len() as u32);
         let (mut ast, errors) = parse_module(&source);
         for e in errors {
-            self.diags.push(e.notes.into_iter().fold(Diag::error(id, e.span, e.msg), Diag::note));
+            let d = e.labels.into_iter().fold(Diag::error(id, e.span, e.msg), |d, (span, msg)| d.label(id, span, msg));
+            self.diags.push(e.notes.into_iter().fold(d, Diag::note));
         }
         destructors::add_provided_destructors(&mut ast);
         self.by_name.insert(name.clone(), id);
