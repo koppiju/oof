@@ -57,6 +57,7 @@ The repository grew out of `mini-oof`, a subset of oof built to demonstrate hybr
 cd compiler
 cargo run -- build program.oof -o program   # compile to an executable
 cargo run -- check program.oof --report     # check only and print the instrumentation report
+cargo run -- lsp                            # language server (stdio), see docs/book/src/tooling/editors.md
 ```
 
 Options: `--report[=json]`, `--hbc=full` (keep every runtime check), `--static[=bounds]` (remaining runtime checks

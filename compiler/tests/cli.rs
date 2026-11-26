@@ -1,21 +1,16 @@
 use std::process::Command;
 
-fn compile(file: &str) -> std::process::ExitStatus {
-    Command::new(env!("CARGO_BIN_EXE_mini-oof"))
-        .arg(format!("tests/test_files/regressions/{}", file))
-        .output()
-        .expect("failed to run the compiler")
-        .status
-}
-
+/// Anything but `build`, `check` or `lsp` is a usage error: the synopsis is printed and the exit code is 2.
 #[test]
-fn exit_status_is_success_without_errors() {
-    assert!(compile("empty.moof").success());
-}
-
-#[test]
-fn exit_status_is_failure_on_errors() {
-    assert!(!compile("err_non_type_in_type_position.moof").success());
+fn unknown_commands_print_the_usage() {
+    for args in [&[][..], &["run"], &["program.oof"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mini-oof"))
+            .args(args)
+            .output()
+            .expect("failed to run the compiler");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).starts_with("usage: oofc build"), "{args:?}");
+    }
 }
 
 /// `oofc build` with each ownership representation, and an unknown representation as a usage error.

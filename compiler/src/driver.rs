@@ -1,65 +1,23 @@
-//! Compiler driver.
-//!
-//! - Legacy mini-oof pipeline: [`run`] / [`apply_passes`] (parser → resolver → type checker → place analysis on
-//!   the shared [`Context`]), the default command line interface.
-//! - New oof pipeline: [`compile`]: load → type check → monomorphization → MIR construction → hybrid borrow checking
-//!   → instrumentation report → C code generation → executable, reachable from the command line as `oofc build file.oof -o out` and
-//!   `oofc check file.oof` ([`main_build`]). [`check`] runs the passes up to hybrid borrow checking on its own (for the
-//!   language server, which reads unsaved documents through a [`SourceProvider`]).
+//! Compiler driver: [`compile`] runs the pipeline load → type check → monomorphization → MIR construction → hybrid
+//! borrow checking → instrumentation report → C code generation → executable; it is reachable from the command line
+//! as `oofc build file.oof -o out` and `oofc check file.oof` ([`main_build`]). [`check`] runs the passes up to hybrid
+//! borrow checking on its own (for the language server, which reads unsaved documents through a [`SourceProvider`]).
 
 use std::path::{Path, PathBuf};
 
-use crate::datastructures::context::Context;
 use crate::datastructures::instrumentation::{HbcMode, InstrTable, OwnershipRepr, Report, StaticMode};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
 use crate::passes::hbc::{self, HbcOutput};
-use crate::passes::legacy::{place_analysis, parser, resolver, type_checker};
 use crate::passes::mir_build::{self, MirOutput};
 use crate::passes::monomorphization;
 use crate::passes::report;
 use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
 use crate::passes::type_checker::check_program;
-use crate::utils::configuration::Configuration;
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
 use crate::utils::diag::{Diag, Diags, plain, unique};
-use crate::utils::out;
 
-// ---- legacy mini-oof pipeline ----
-
-/// Runs the compiler and returns whether compilation succeeded (no errors were reported).
-pub fn run(configuration: Configuration) -> bool {
-    let mut ctx = Context::new(configuration);
-    out::configuration(&ctx);
-
-    apply_passes(
-        &mut ctx,
-        vec![
-            parser::parse_module_tree,
-            resolver::build_context,
-            type_checker::check,
-            place_analysis::analyse,
-        ],
-    );
-
-    out::diagnostics(&ctx);
-
-    ctx.count_errors() == 0
-}
-
-pub fn apply_passes(ctx: &mut Context, passes: Vec<fn(&mut Context)>) {
-    for pass in passes {
-        pass(ctx);
-
-        if ctx.count_errors() > 0 {
-            return;
-        }
-    }
-}
-
-// ---- new oof pipeline ----
-
-/// Options of the new pipeline.
+/// Options of the pipeline.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
     pub hbc: HbcMode,
@@ -191,11 +149,13 @@ fn dump_mir(checked: &Checked) {
     }
 }
 
-const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \
+/// The command line synopsis, printed on usage errors.
+pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \
                      [--static[=bounds]] [--ownership-repr=parent|label] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
                      oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--static[=bounds]] \
-                     [--diagnostics=pretty|plain] [--color=auto|always|never]";
+                     [--diagnostics=pretty|plain] [--color=auto|always|never]\n       \
+                     oofc lsp";
 
 /// The form in which `oofc build` and `oofc check` print diagnostics and the text report (`--diagnostics=...`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
