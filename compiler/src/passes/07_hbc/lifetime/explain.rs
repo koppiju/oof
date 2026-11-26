@@ -1,0 +1,174 @@
+//! The source locations that explain a refuted lifetime or relocation check: where the link in the holder was
+//! created, where the holder is used after the check, and where it ends.
+//!
+//! The must analysis proves that the holder links into the target on every path to the check, so the last
+//! assignments of the holder on the paths to the check are its link creations (directly, or as copies of another
+//! holder). After the check, the first uses of the holder and its end (the end of its scope, or an assignment
+//! replacing the whole link) show how long the link lives.
+
+use crate::datastructures::ir::mir::{
+    Body, Callee, InstrId, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
+};
+use crate::datastructures::span::Span;
+use crate::passes::mir_build::{predecessors, successors};
+
+/// A program point: block `0` and position `1` in it (the statement index, or the number of statements for the
+/// terminator).
+type Location = (usize, usize);
+
+/// At most this many uses of the holder are named.
+const MAX_USES: usize = 2;
+
+/// Where a link that makes a check fail comes from and how long it lives.
+pub(super) struct LinkSites {
+    /// the assignments of the link to the holder that reach the check
+    pub created: Vec<Span>,
+    /// the first uses of the holder after the check
+    pub used: Vec<Span>,
+    /// where the holder ends (or is overwritten) after the check
+    pub ends: Option<Span>,
+}
+
+/// The link sites of `holder` for the check `check` of `body` (empty if the check is not found).
+pub(super) fn link_sites(body: &Body, check: InstrId, holder: Local) -> LinkSites {
+    let mut sites = LinkSites { created: Vec::new(), used: Vec::new(), ends: None };
+    if let Some(at) = location_of(body, check) {
+        sites.created = creations(body, holder, at);
+        after(body, holder, at, &mut sites);
+        // the end of an enclosing scope is shown at its closing brace
+        let check_span = span_at(body, at);
+        sites.ends = sites.ends.map(|e| if e.contains(check_span) { e.last_byte() } else { e });
+    }
+    sites
+}
+
+/// The source span of the operation at `at`.
+fn span_at(body: &Body, (b, k): Location) -> Span {
+    let bb = &body.blocks[b];
+    bb.statements.get(k).map_or(bb.terminator.origin.span, |st| st.origin.span)
+}
+
+/// Adds the use at `span` unless enough uses are known or it overlaps one of them.
+fn add_use(used: &mut Vec<Span>, span: Span) {
+    if used.len() < MAX_USES && !used.iter().any(|u| u.contains(span) || span.contains(*u)) {
+        used.push(span);
+    }
+}
+
+/// The location of the check `id` in `body`.
+fn location_of(body: &Body, id: InstrId) -> Option<Location> {
+    body.blocks.iter().enumerate().find_map(|(b, bb)| {
+        let in_statement = bb.statements.iter().position(|st| match &st.kind {
+            StatementKind::DestroyGroup { check, .. } => *check == Some(id),
+            StatementKind::Rt(op) => op.id == id,
+            _ => false,
+        });
+        let in_terminator = matches!(
+            &bb.terminator.kind,
+            TerminatorKind::Call { callee: Callee::Intrinsic { site: Some(s), .. }, .. } if *s == id
+        );
+        in_statement.map(|k| (b, k)).or(in_terminator.then_some((b, bb.statements.len())))
+    })
+}
+
+/// Whether the statement assigns the whole local `l`.
+fn assigns(kind: &StatementKind, l: Local) -> bool {
+    matches!(kind, StatementKind::Assign(dest, _) if dest.whole_local() == Some(l))
+}
+
+/// The spans of the last assignments of `holder` on the paths to `at` (a backward search).
+fn creations(body: &Body, holder: Local, at: Location) -> Vec<Span> {
+    let preds = predecessors(body);
+    let mut found: Vec<Span> = Vec::new();
+    let mut seen = vec![false; body.blocks.len()];
+    let mut work = vec![at];
+    while let Some((b, end)) = work.pop() {
+        let stmts = &body.blocks[b].statements;
+        if let Some(st) = stmts[..end.min(stmts.len())].iter().rev().find(|st| assigns(&st.kind, holder)) {
+            if !found.contains(&st.origin.span) {
+                found.push(st.origin.span);
+            }
+            continue;
+        }
+        for &p in &preds[b] {
+            if !std::mem::replace(&mut seen[p], true) {
+                work.push((p, body.blocks[p].statements.len()));
+            }
+        }
+    }
+    found.sort_by_key(|s| s.lo);
+    found
+}
+
+/// Whether `place` reads or writes through the local `l` (or is `l`).
+fn mentions(place: &Place, l: Local) -> bool {
+    place.global.is_none() && place.local == l
+}
+
+/// Whether the statement uses the holder `h` (reads it, or writes through it).
+fn statement_uses(kind: &StatementKind, h: Local) -> bool {
+    match kind {
+        StatementKind::Assign(dest, rv) => {
+            let read = rv.operands().into_iter().filter_map(Operand::place).chain(rv.place()).any(|p| mentions(p, h));
+            read || (mentions(dest, h) && !dest.projection.is_empty()) || link_of(rv, h)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `rv` links to a place reached through `h`.
+fn link_of(rv: &Rvalue, h: Local) -> bool {
+    rv.linked_place().is_some_and(|p| mentions(p, h))
+}
+
+/// Whether the terminator reads the holder `h`.
+fn terminator_uses(kind: &TerminatorKind, h: Local) -> bool {
+    let ops: Vec<&Operand> = match kind {
+        TerminatorKind::Call { args, .. } => args.iter().collect(),
+        TerminatorKind::If { cond, .. } => vec![cond],
+        TerminatorKind::Switch { value, .. } => vec![value],
+        _ => vec![],
+    };
+    ops.into_iter().filter_map(Operand::place).any(|p| mentions(p, h))
+}
+
+/// Whether the statement ends the holder `h`: its storage, its destruction, or a new value for it.
+fn ends(kind: &StatementKind, h: Local) -> bool {
+    match kind {
+        StatementKind::StorageDead(l) => *l == h,
+        StatementKind::DestroyGroup { places, .. } => places.iter().any(|p| p.whole_local() == Some(h)),
+        _ => assigns(kind, h),
+    }
+}
+
+/// Fills in the first uses of `holder` after `at` and where it ends (a forward search).
+fn after(body: &Body, holder: Local, at: Location, sites: &mut LinkSites) {
+    let mut seen = vec![false; body.blocks.len()];
+    let mut work = vec![(at.0, at.1 + 1)];
+    while let Some((b, start)) = work.pop() {
+        let bb = &body.blocks[b];
+        let mut ended = false;
+        for st in bb.statements.iter().skip(start) {
+            if statement_uses(&st.kind, holder) {
+                add_use(&mut sites.used, st.origin.span);
+            }
+            if ends(&st.kind, holder) {
+                sites.ends = sites.ends.or(Some(st.origin.span));
+                ended = true;
+                break;
+            }
+        }
+        if ended {
+            continue;
+        }
+        if start <= bb.statements.len() && terminator_uses(&bb.terminator.kind, holder) {
+            add_use(&mut sites.used, bb.terminator.origin.span);
+        }
+        for s in successors(&bb.terminator.kind) {
+            if !std::mem::replace(&mut seen[s.0 as usize], true) {
+                work.push((s.0 as usize, 0));
+            }
+        }
+    }
+    sites.used.sort_by_key(|s| s.lo);
+}

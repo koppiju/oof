@@ -23,9 +23,14 @@
 //!   body definitely holds a conflicting view on it (between the start and any join; a must analysis) is refuted.
 //!
 //! Context starts do not count as calls here: the started function runs on another thread, which holds no locks.
+//!
+//! The errors name the `lock` blocks held at a wait and the context start an access conflicts with (`sites.rs`).
+
+mod sites;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use self::sites::{Location, context_start_sites, held_lock_sites};
 use super::dataflow::{forward, same_on_all_edges};
 use super::summaries::{callees, destroyed_places};
 use super::types::{TySet, TypeRel};
@@ -159,16 +164,16 @@ fn step(s: &mut Held, st: &StatementKind) {
 }
 
 /// The deadlock checks and calls of a body with the locks that may be held there.
-fn lock_events(rel: &TypeRel, body: &Body) -> Vec<(Held, LockEvent)> {
+fn lock_events(rel: &TypeRel, body: &Body) -> Vec<(Held, Location, LockEvent)> {
     let mut out = Vec::new();
     for (b, s) in held_locks(body).into_iter().enumerate() {
         let Some(mut s) = s else { continue };
         let bb = &body.blocks[b];
-        for st in &bb.statements {
+        for (k, st) in bb.statements.iter().enumerate() {
             if let StatementKind::Rt(op) = &st.kind
                 && let RtOpKind::CheckNoLocksHeld { wait } = op.kind
             {
-                out.push((s, LockEvent::Check { id: op.id, wait }));
+                out.push((s, (b, k), LockEvent::Check { id: op.id, wait }));
             }
             if let Some((places, _)) = destroyed_places(&st.kind) {
                 for p in places {
@@ -177,7 +182,7 @@ fn lock_events(rel: &TypeRel, body: &Body) -> Vec<(Held, LockEvent)> {
                         None => vec![None],
                     };
                     for callee in ds {
-                        out.push((s, LockEvent::Call { callee, origin_span: st.origin.span }));
+                        out.push((s, (b, k), LockEvent::Call { callee, origin_span: st.origin.span }));
                     }
                 }
             }
@@ -190,7 +195,8 @@ fn lock_events(rel: &TypeRel, body: &Body) -> Vec<(Held, LockEvent)> {
                 Callee::Intrinsic { .. } | Callee::Spawn(_) => None,
             };
             if let Some(callee) = callee {
-                out.push((s, LockEvent::Call { callee, origin_span: bb.terminator.origin.span }));
+                let at = (b, bb.statements.len());
+                out.push((s, at, LockEvent::Call { callee, origin_span: bb.terminator.origin.span }));
             }
         }
     }
@@ -201,7 +207,7 @@ fn lock_events(rel: &TypeRel, body: &Body) -> Vec<(Held, LockEvent)> {
 fn called_under_lock(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
-    events: &HashMap<DefId, Vec<(Held, LockEvent)>>,
+    events: &HashMap<DefId, Vec<(Held, Location, LockEvent)>>,
 ) -> HashSet<DefId> {
     let address_taken = address_taken(bodies);
     let mut out: HashSet<DefId> = HashSet::new();
@@ -218,7 +224,7 @@ fn called_under_lock(
         }
     };
     for evs in events.values() {
-        for (s, e) in evs {
+        for (s, _, e) in evs {
             if let LockEvent::Call { callee, .. } = e
                 && s.max > 0
             {
@@ -296,15 +302,23 @@ fn deadlocks(
     verdicts: &mut HashMap<InstrId, Verdict>,
     diags: &mut Vec<Diag>,
 ) {
-    let events: HashMap<DefId, Vec<(Held, LockEvent)>> =
+    let events: HashMap<DefId, Vec<(Held, Location, LockEvent)>> =
         sorted_defs(bodies).into_iter().map(|d| (d, lock_events(rel, &bodies[&d]))).collect();
     let under_lock = called_under_lock(rel, bodies, &events);
     let waits = must_wait(bodies);
-    const NOTE: &str = "a thread that holds a lock on shared-mutable storage must not wait (D45): take several locks \
-                        together in one `lock` block, and join or cancel promises after the block";
     for d in sorted_defs(bodies) {
-        let module = def_module(program, d);
-        for (s, e) in &events[&d] {
+        let (module, body) = (def_module(program, d), &bodies[&d]);
+        let deadlock = |span: Span, msg: String, at: Location| {
+            let held = held_lock_sites(body, at);
+            let d = held.into_iter().fold(Diag::error(module, span, msg), |d, s| {
+                d.local_label(s, "this `lock` block holds a lock on shared-mutable storage until its end")
+            });
+            d.note("a thread that holds a lock on shared-mutable storage must not wait (D45): the thread holding the \
+                    other lock might wait for this one")
+                .hint("take several locks together in one `lock` block (`lock a as x, b as y { .. }`), and join or \
+                       cancel promises after the block")
+        };
+        for (s, at, e) in &events[&d] {
             match e {
                 LockEvent::Check { id, wait } => {
                     let what = match wait {
@@ -313,8 +327,8 @@ fn deadlocks(
                     };
                     let v = if s.min > 0 && !infeasible.contains(id) {
                         let msg = format!("deadlock: {what} while holding a lock on shared-mutable storage");
-                        if let Some(info) = check_span(bodies, *id) {
-                            diags.push(Diag::error(module, info, msg.clone()).note(NOTE));
+                        if let Some(span) = check_span(bodies, *id) {
+                            diags.push(deadlock(span, msg.clone(), *at).local_label(span, format!("{what} here")));
                         }
                         Verdict::Refuted(msg)
                     } else if s.max > 0 {
@@ -333,12 +347,18 @@ fn deadlocks(
                     verdicts.insert(*id, v);
                 }
                 LockEvent::Call { callee: Some(g), origin_span } if s.min > 0 && waits.contains(g) => {
+                    let name = item_path(program, *g);
                     let msg = format!(
-                        "deadlock: `{}` waits (locks or joins) on every path, but it is called while a lock on \
-                         shared-mutable storage is held",
-                        item_path(program, *g)
+                        "deadlock: `{name}` waits (locks or joins) on every path, but it is called while a lock on \
+                         shared-mutable storage is held"
                     );
-                    diags.push(Diag::error(module, *origin_span, msg).note(NOTE));
+                    let callee = program.def(*g);
+                    let d = deadlock(*origin_span, msg, *at).label(
+                        callee.module,
+                        callee.span,
+                        format!("`{name}` is declared here; it waits on every path"),
+                    );
+                    diags.push(d);
                 }
                 LockEvent::Call { .. } => {}
             }
@@ -424,10 +444,16 @@ fn view_conflicts(
             let what = if *write { "written" } else { "read" };
             let msg = format!("`{name}` cannot be {what} here: a running context {use_} it until its promise is joined");
             let span = instrs.iter().find(|i| i.id == op.id).map(|i| i.origin.span).unwrap_or(st.origin.span);
-            diags.push(Diag::error(module, span, msg.clone()).note(
-                "a context holds a view on the variables it uses by link; join (or cancel) the promise before this \
-                 access, or let the context use a copy",
-            ));
+            let given = |temps: &[Local]| temps.iter().any(|t| linked.get(t) == Some(&place.local));
+            let starts = context_start_sites(body, b, given);
+            let d = starts.into_iter().fold(Diag::error(module, span, msg.clone()), |d, s| {
+                d.local_label(s, format!("the context started here {use_} `{name}` by link"))
+            });
+            diags.push(
+                d.note("a context holds a view on the variables it uses by link until its promise is joined, so that \
+                        the enclosing code cannot change them while the context runs")
+                    .hint("join (or cancel) the promise before this access, or let the context use a copy"),
+            );
             verdicts.insert(op.id, Verdict::Refuted(msg));
         }
     }

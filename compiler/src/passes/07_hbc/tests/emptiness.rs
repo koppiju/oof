@@ -36,7 +36,15 @@ fn emptiness_of_a_linked_array_stays() {
 
 #[test]
 fn emptiness_right_after_push_is_refuted() {
-    let o = run("u8 main() { mut ps := new [Promise[i32]]\n ps.push(context { 1 })\n 0 }");
+    let src = "u8 main() { mut ps := new [Promise[i32]]\n ps.push(context { 1 })\n 0\n}";
+    let o = run(src);
     assert!(o.verdicts("main", RtKind::EmptinessCheck).iter().all(|v| matches!(v, Verdict::Refuted(_))));
     assert_eq!(o.hbc.diags.len(), 1);
+    let d = &o.hbc.diags[0];
+    assert_eq!(d.labels_by_line(src), vec![
+        "1: `ps` is declared here",
+        "2: an element is added to `ps` here",
+        "4: `ps` is destroyed here, at the end of its scope",
+    ]);
+    assert_eq!(d.hints(), vec!["consume the elements first, e.g. `while some(x) = a.pop() { .. }`"]);
 }

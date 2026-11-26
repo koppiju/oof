@@ -1,9 +1,11 @@
-//! A small forward dataflow solver over MIR control-flow graphs.
+//! A small forward dataflow solver over MIR control-flow graphs, and a backward search for the calls that explain
+//! a diagnostic.
 
 use std::collections::VecDeque;
 
-use crate::datastructures::ir::mir::{BlockId, Body};
-use crate::passes::mir_build::successors;
+use crate::datastructures::ir::mir::{BlockId, Body, TerminatorKind};
+use crate::datastructures::span::Span;
+use crate::passes::mir_build::{predecessors, successors};
 
 /// The states leaving a block along its successor edges.
 pub(crate) type Edges<S> = Vec<(BlockId, Option<S>)>;
@@ -119,4 +121,35 @@ pub(crate) fn in_cycle(body: &Body) -> Vec<bool> {
             false
         })
         .collect()
+}
+
+/// What a backward search does at a terminator.
+pub(crate) enum Visit {
+    /// the terminator is what the search looks for: record it, do not search further back on this path
+    Found,
+    /// do not search further back on this path
+    Stop,
+    Continue,
+}
+
+/// The spans of the terminators of the blocks before block `at` that `visit` finds: on every path back from the
+/// entry of `at`, the first one it does not continue at (sorted by position).
+pub(crate) fn calls_before(body: &Body, at: usize, visit: impl Fn(&TerminatorKind) -> Visit) -> Vec<Span> {
+    let preds = predecessors(body);
+    let mut found: Vec<Span> = Vec::new();
+    let mut seen = vec![false; body.blocks.len()];
+    let mut work: Vec<usize> = preds[at].clone();
+    while let Some(b) = work.pop() {
+        if std::mem::replace(&mut seen[b], true) {
+            continue;
+        }
+        let t = &body.blocks[b].terminator;
+        match visit(&t.kind) {
+            Visit::Found if !found.contains(&t.origin.span) => found.push(t.origin.span),
+            Visit::Found | Visit::Stop => {}
+            Visit::Continue => work.extend(preds[b].iter().copied()),
+        }
+    }
+    found.sort_by_key(|s| s.lo);
+    found
 }

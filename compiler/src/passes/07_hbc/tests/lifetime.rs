@@ -89,10 +89,28 @@ fn stored_links_keep_heap_checks() {
 }
 
 #[test]
+fn refuted_relocation_names_the_link_and_its_later_use() {
+    let src = "u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n b.push(2)\n i32 x = *r\n 0 }";
+    let d = &run(src).hbc.diags[0];
+    let labels = d.labels_by_line(src);
+    assert!(labels.contains(&"3: `r` links into the elements of `b` here".to_string()), "{labels:?}");
+    assert!(labels.contains(&"5: the link in `r` is still used here".to_string()), "{labels:?}");
+    assert_eq!(d.hints(), vec!["use an index instead of a link, or create the link after the last `push`"]);
+}
+
+#[test]
 fn definite_violation_is_refuted() {
-    let o = run("copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n 0 }");
+    let src = "copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n 0 }";
+    let o = run(src);
     assert_eq!(o.hbc.diags.len(), 1);
-    assert!(o.hbc.diags[0].msg.contains("always fails"), "{}", o.hbc.diags[0].msg);
+    let d = &o.hbc.diags[0];
+    assert!(d.msg.contains("always fails"), "{}", d.msg);
+    assert_eq!(d.labels_by_line(src), vec![
+        "4: overwriting `p` destroys its old value",
+        "3: `r` links into `p` here",
+        "5: the link in `r` lives until here",
+    ]);
+    assert!(d.hints()[0].starts_with("use the link stored in `r` only before this point"), "{:?}", d.hints());
 }
 
 #[test]

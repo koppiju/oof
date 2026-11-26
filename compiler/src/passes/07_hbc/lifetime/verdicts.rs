@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use super::explain;
 use super::header_free::LocalLinks;
 use super::link_counts::{Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected};
 use super::linkable::heap_reasons;
@@ -107,24 +108,56 @@ impl Hbc<'_, '_> {
             desc(r.holder)
         );
         let module = def_module(self.program, body.owner);
-        let holder = match body.local(r.holder).name {
-            Some(_) => format!("the link stored in `{}`", desc(r.holder)),
-            None => "the link".to_string(),
+        let named = body.local(r.holder).name.is_some();
+        let holder = match named {
+            true => format!("the link stored in `{}`", desc(r.holder)),
+            false => "the link".to_string(),
         };
-        let note = match (r.check.kind, source) {
-            (RtKind::RelocationCheck, _) => {
-                format!("{holder} must end before the growable array may grow; use an index instead of a link")
-            }
-            (_, Some(x)) => format!("{holder} must end before `{}` is destroyed", desc(x)),
-            (_, None) => format!("{holder} must end before the linked object is destroyed"),
+        let (why, hint) = match (r.check.kind, source) {
+            (RtKind::RelocationCheck, _) => (
+                format!("{holder} must end before the growable array may grow: growing may move its elements to new \
+                         storage, and the link would dangle"),
+                "use an index instead of a link, or create the link after the last `push`".to_string(),
+            ),
+            (_, Some(x)) => (
+                format!("{holder} must end before `{}` is destroyed: the link would dangle", desc(x)),
+                format!("use {holder} only before this point, or keep `{}` alive until its last use", desc(x)),
+            ),
+            (_, None) => (
+                format!("{holder} must end before the linked object is destroyed: the link would dangle"),
+                format!("use {holder} only before this point"),
+            ),
         };
-        let mut d = Diag::error(module, info.origin.span, msg.clone()).note(note);
-        let decl = body.local(r.holder);
-        if decl.name.is_some() {
-            d = d.label(module, decl.span, format!("`{}` is declared here", desc(r.holder)));
-        }
+        let d = Diag::error(module, info.origin.span, msg.clone()).local_label(info.origin.span, what).note(why).hint(hint);
+        let d = self.with_link_sites(d, body, &r, named);
         self.diags.push(d);
         self.verdicts.insert(r.check, Verdict::Refuted(msg));
+    }
+
+    /// `d` with labels where the link of the refutation `r` was created, used after the check, and ended; the
+    /// declaration of the holder stands in for the creation if that is not found. `named`: the holder is a variable.
+    fn with_link_sites(&self, d: Diag, body: &Body, r: &Refutation, named: bool) -> Diag {
+        let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
+        let h = if named { format!("`{}`", desc(r.holder)) } else { "a temporary link".to_string() };
+        let into = match r.check.kind {
+            RtKind::RelocationCheck => format!("the elements of `{}`", desc(r.target)),
+            _ => format!("`{}`", desc(moved_from_variable(body, r.target).unwrap_or(r.target))),
+        };
+        let sites = explain::link_sites(body, r.check, r.holder);
+        let mut d = d;
+        for s in &sites.created {
+            d = d.local_label(*s, format!("{h} links into {into} here"));
+        }
+        if sites.created.is_empty() && named {
+            d = d.local_label(body.local(r.holder).span, format!("{h} is declared here"));
+        }
+        for s in &sites.used {
+            d = d.local_label(*s, format!("the link in {h} is still used here"));
+        }
+        match sites.ends {
+            Some(s) if named => d.local_label(s, format!("the link in {h} lives until here")),
+            _ => d,
+        }
     }
 
     /// `l`: retains of uncounted holders are erased; the others by Observation 2 (see [`erase_link_counts`]).

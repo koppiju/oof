@@ -22,8 +22,23 @@ fn waits_while_holding_a_lock_are_refuted() {
     let o = run("u8 main() { smu i64 a = 1\n smu i64 b = 2\n lock a as mut x { lock b as mut y { y += x } }\n 0 }");
     assert!(o.verdicts("main", RtKind::DeadlockCheck).iter().any(|v| matches!(v, Verdict::Refuted(_))));
     assert!(errors(&o).iter().any(|e| e.contains("acquiring a lock while holding a lock")));
-    let o = run("u8 main() { smu i64 a = 1\n p := context { 2 }\n lock a as mut x { x += Promise::join(p) }\n 0 }");
+    let src = "u8 main() { smu i64 a = 1\n p := context { 2 }\n lock a as mut x { x += Promise::join(p) }\n 0 }";
+    let o = run(src);
     assert!(errors(&o).iter().any(|e| e.contains("waiting for a context while holding a lock")));
+    let d = &o.hbc.diags[0];
+    let labels = d.labels_by_line(src);
+    assert!(labels.contains(&"3: this `lock` block holds a lock on shared-mutable storage until its end".into()));
+    assert!(labels.contains(&"3: waiting for a context here".into()), "{labels:?}");
+    assert!(d.hints()[0].starts_with("take several locks together in one `lock` block"), "{:?}", d.hints());
+}
+
+#[test]
+fn view_conflicts_name_the_context_start() {
+    let src = "copy struct Acc(i64 total)\nu8 main() { mut acc := Acc(1)\n p := context { acc.total * 2 }\n \
+               acc.total = 7\n i64 r = Promise::join(p)\n 0 }";
+    let d = &run(src).hbc.diags[0];
+    assert_eq!(d.labels_by_line(src), vec!["3: the context started here reads `acc` by link"]);
+    assert!(d.hints()[0].starts_with("join (or cancel) the promise before this access"), "{:?}", d.hints());
 }
 
 #[test]

@@ -83,6 +83,20 @@ impl Diag {
     }
 }
 
+#[cfg(test)]
+impl Diag {
+    /// The secondary locations as `line: text`, for a diagnostic of a program whose only module is `src`.
+    pub fn labels_by_line(&self, src: &str) -> Vec<String> {
+        let line = |lo: usize| src[..lo].matches('\n').count() + 1;
+        self.labels.iter().map(|l| format!("{}: {}", line(l.span.lo), l.msg)).collect()
+    }
+
+    /// The hints (the notes starting with `hint: `), without the prefix.
+    pub fn hints(&self) -> Vec<&str> {
+        self.notes.iter().filter_map(|n| n.strip_prefix("hint: ")).collect()
+    }
+}
+
 /// Collects diagnostics of all passes.
 #[derive(Debug, Default)]
 pub struct Diags {

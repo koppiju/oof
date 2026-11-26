@@ -91,10 +91,12 @@
 //! - `header_free.rs`: header-free locals,
 //! - `linkable.rs`: linkable root types and the reasons for checks on heap roots,
 //! - `refutation.rs`: the must analysis finding checks that always fail,
+//! - `explain.rs`: the source locations that explain a refuted check (link creation, later uses, end of the link),
 //! - `link_counts.rs`: root types inspected by checks and targeted by retains, counted retains, erasure of link
 //!   counts,
 //! - `verdicts.rs`: the verdicts of `L`, `R` and `l` from the results of the analyses.
 
+mod explain;
 mod header_free;
 mod link_counts;
 mod link_flow;

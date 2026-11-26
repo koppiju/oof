@@ -24,7 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::dataflow::{Edges, forward};
+use super::dataflow::{Edges, Visit, calls_before, forward};
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -32,12 +32,47 @@ use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::mir_build::successors;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
+
+/// An emptiness check: its source span, the checked array and the block it is in.
+struct CheckSite {
+    span: Span,
+    buffer: Place,
+    block: usize,
+}
+
+/// The error for the refuted emptiness check at `site`: at the destruction (the closing brace of the scope when it
+/// ends there), with the declaration of the array and the `push`es that may have added the remaining element.
+fn refuted(module: ModuleId, body: &Body, site: &CheckSite, msg: String) -> Diag {
+    let decl = body.local(site.buffer.local);
+    let scope_end = site.span.contains(decl.span);
+    let span = if scope_end { site.span.last_byte() } else { site.span };
+    let mut d = Diag::error(module, span, msg);
+    if let Some(name) = decl.name.as_deref().filter(|_| site.buffer.projection.is_empty()) {
+        d = d.local_label(decl.span, format!("`{name}` is declared here"));
+        let pushes = calls_before(body, site.block, |t| match t {
+            TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, .. }, args, .. }
+                if args.first().and_then(Operand::place) == Some(&site.buffer) =>
+            {
+                Visit::Found
+            }
+            _ => Visit::Continue,
+        });
+        for p in pushes {
+            d = d.local_label(p, format!("an element is added to `{name}` here"));
+        }
+        if scope_end {
+            d = d.local_label(span, format!("`{name}` is destroyed here, at the end of its scope"));
+        }
+    }
+    d.note("the elements are linear and cannot be destroyed implicitly")
+        .hint("consume the elements first, e.g. `while some(x) = a.pop() { .. }`")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Fact {
@@ -225,8 +260,8 @@ impl<'r> Emptiness<'r> {
         Verdict::Residual(vec![Reason::new(ReasonKind::RemainingElements, detail)])
     }
 
-    /// The verdicts of the emptiness checks of the body, with the spans of the refuted ones.
-    fn run(&self) -> Vec<(InstrId, Verdict, Span)> {
+    /// The verdicts of the emptiness checks of the body, with their sites.
+    fn run(&self) -> Vec<(InstrId, Verdict, CheckSite)> {
         let join = |acc: &mut State, new: &State| {
             let before = acc.len();
             acc.retain(|f| new.contains(f));
@@ -241,7 +276,8 @@ impl<'r> Emptiness<'r> {
                 if let StatementKind::Rt(op) = &st.kind
                     && let RtOpKind::CheckEmpty { buffer } = &op.kind
                 {
-                    out.push((op.id, self.verdict(&s, buffer), st.origin.span));
+                    let site = CheckSite { span: st.origin.span, buffer: buffer.clone(), block: b };
+                    out.push((op.id, self.verdict(&s, buffer), site));
                 }
                 self.statement(&mut s, &st.kind);
             }
@@ -258,12 +294,10 @@ pub(crate) fn classify(
     bodies: &HashMap<DefId, Body>,
     infeasible: &HashSet<InstrId>,
 ) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
-    const NOTE: &str = "the elements are linear and cannot be destroyed implicitly; consume them first (e.g. \
-                        `while some(x) = a.pop() { .. }`)";
     let mut verdicts = HashMap::new();
     let mut diags = Vec::new();
     for (d, body) in bodies {
-        for (id, v, span) in Emptiness::new(rel, body).run() {
+        for (id, v, site) in Emptiness::new(rel, body).run() {
             let v = match v {
                 Verdict::Refuted(_) if infeasible.contains(&id) => Verdict::Residual(vec![Reason::new(
                     ReasonKind::RemainingElements,
@@ -272,7 +306,7 @@ pub(crate) fn classify(
                 v => v,
             };
             if let Verdict::Refuted(msg) = &v {
-                diags.push(Diag::error(def_module(program, *d), span, msg.clone()).note(NOTE));
+                diags.push(refuted(def_module(program, *d), body, &site, msg.clone()));
             }
             verdicts.insert(id, v);
         }
