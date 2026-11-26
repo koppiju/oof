@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Checker, FnInfo};
-use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericParam, Generics, LangItems, TraitImpl, TraitSig};
@@ -62,7 +62,7 @@ impl<'p> Checker<'p> {
                 self_def: Some(def),
                 self_ty: Some(self_ty),
                 is_extern: false,
-                impl_static: StaticMode::Off,
+                impl_static: StaticDecl::default(),
                 trait_decl: Some(def),
                 trait_impl: None,
                 provided: false,

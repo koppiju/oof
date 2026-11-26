@@ -17,12 +17,16 @@ static mode of a function is the strictest of the modes declared on the function
 and the one given on the command line.
 
 Within code in static mode, every entry of the [instrumentation report](report.md) of kind *check* is a compile error
-with the entry's text, reasons and hints:
+with the entry's text, reasons and hints, the location of the `@static` attribute (or a note naming `--static`) and
+the declarations the reasons are about:
 
 ```text
 list.oof:6:5: error: static mode forbids the runtime lifetime check L0002 in `link`: overwriting `a.next` destroys its old value
+list.oof:3:1: note: static mode is declared here
+list.oof:1:56: note: `Node.prev` is declared here; the reason above is about it
   note: reason: stored link — 'Node.prev' links may point into 'Node'
   note: hint: clear the stored links into the object before destroying it, or keep the linked objects in one destruction group
+  note: static mode requires memory safety to be proven at compile time: the analysis could not prove that this check always succeeds, for the reasons above
 ```
 
 Bounds checks (`B`) are exempt unless `@static(bounds)` is given, because they are often intended. `@static` takes no

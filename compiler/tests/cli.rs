@@ -48,11 +48,23 @@ fn check_static_applies_static_mode_to_the_whole_program() {
     let (code, stderr) = check("dlist.oof", Some("--static"));
     assert_eq!(code, Some(1));
     assert!(stderr.contains("static mode forbids the runtime lifetime check L0001 in `main`"), "{stderr}");
+    assert!(stderr.contains("static mode is requested for the whole program (`--static`)"), "{stderr}");
     // `static_mode.oof` keeps only bounds checks
     assert_eq!(check("static_mode.oof", Some("--static")).0, Some(0));
     let (code, stderr) = check("static_mode.oof", Some("--static=bounds"));
     assert_eq!(code, Some(1));
     assert!(stderr.contains("bounds check B0001 in `at`"), "{stderr}");
+}
+
+/// A static-mode error names the `@static` attribute and the field its reason is about, and proposes a fix.
+#[test]
+fn static_mode_errors_name_the_attribute_and_the_reason() {
+    let file = std::path::Path::new("tests/programs/static_mode_check.oof");
+    let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("static_mode_check.oof:5:1: note: static mode is declared here"), "{stderr}");
+    assert!(stderr.contains("note: `Node.prev` is declared here; the reason above is about it"), "{stderr}");
+    assert!(stderr.contains("note: hint: clear the stored links into the object"), "{stderr}");
 }
 
 /// Runs `oofc check <file> <flags>`; returns the exit code, stdout and stderr.

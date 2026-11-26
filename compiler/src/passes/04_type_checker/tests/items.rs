@@ -169,3 +169,8 @@ fn destructors_are_called_explicitly_only_if_explicit() {
         "the receiver of an `@implicit` destructor cannot be `mut`",
     );
 }
+
+#[test]
+fn static_mode_arguments_are_checked() {
+    err_labeled("@static(bound)\nu8 main() { 0 }", "the only argument of `@static` is `bounds`", &["static mode is declared here"]);
+}

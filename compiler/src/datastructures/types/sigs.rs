@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::def::DefId;
 use super::generics::GenericItems;
 use super::ty::{Common, TyId, Types};
-use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::hir;
 
 #[derive(Debug, Clone)]
@@ -96,7 +96,7 @@ pub struct FnSig {
     pub is_extern: bool,
     /// the static mode declared by `@static` on the function, its impl or its module (book: `hbc/static-mode.md`);
     /// the `--static` flag of the driver raises it for the whole program
-    pub static_mode: StaticMode,
+    pub static_mode: StaticDecl,
 }
 
 /// The error ids of the program and the contents of the named error sets (`docs/language-reference/src/items/errsets.md`).

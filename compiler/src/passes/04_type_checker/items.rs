@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::body::BodyCx;
 use super::{Checker, FnInfo, ImplInfo};
-use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::Generics;
@@ -81,7 +81,7 @@ impl<'p> Checker<'p> {
                         self_def: None,
                         self_ty: None,
                         is_extern: in_extern,
-                        impl_static: StaticMode::Off,
+                        impl_static: StaticDecl::default(),
                         trait_decl: None,
                         trait_impl: None,
                         provided: false,

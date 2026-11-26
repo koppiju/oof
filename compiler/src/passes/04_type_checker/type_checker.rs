@@ -71,7 +71,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use self::body::BodyCx;
 use self::generics::Obligation;
 use self::infer::InferTable;
-use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::instrumentation::{StaticDecl, StaticMode};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir;
 use crate::datastructures::span::Span;
@@ -113,7 +113,7 @@ pub(super) struct FnInfo<'p> {
     self_ty: Option<TyId>,
     is_extern: bool,
     /// the static mode declared on the enclosing `impl` block (`@static impl`)
-    impl_static: StaticMode,
+    impl_static: StaticDecl,
     /// a member of this trait declaration
     trait_decl: Option<DefId>,
     /// a member of an impl of this trait
@@ -160,7 +160,7 @@ pub(super) struct Checker<'p> {
     /// the `impl Trait for T` blocks
     trait_impls: Vec<TraitImpl>,
     /// the static mode declared for each module (`@!static`)
-    module_static: HashMap<ModuleId, StaticMode>,
+    module_static: HashMap<ModuleId, StaticDecl>,
     /// the move types declared `@impl(Clone)`
     derived_clone: HashSet<DefId>,
     lang: LangItems,
@@ -334,11 +334,11 @@ impl<'p> Checker<'p> {
     }
 
     /// The static mode declared by the `@static` attributes among `attrs` (book: `hbc/static-mode.md`): `@static`
-    /// or `@static(bounds)`. Reports arguments other than `bounds`.
-    fn static_mode(&mut self, attrs: &[ast::Attribute]) -> StaticMode {
-        let mut mode = StaticMode::Off;
+    /// or `@static(bounds)`, with the attribute. Reports arguments other than `bounds`.
+    fn static_mode(&mut self, attrs: &[ast::Attribute]) -> StaticDecl {
+        let mut decl = StaticDecl::default();
         for a in attrs.iter().filter(|a| a.name.name == "static") {
-            mode = mode.max(StaticMode::Checks);
+            let mut mode = StaticMode::Checks;
             for arg in &a.args {
                 match &arg.kind {
                     ast::ExprKind::Path { path, type_args }
@@ -346,11 +346,20 @@ impl<'p> Checker<'p> {
                     {
                         mode = StaticMode::ChecksAndBounds
                     }
-                    _ => self.error(arg.span, "the only argument of `@static` is `bounds` (`@static(bounds)`)"),
+                    _ => {
+                        let msg = "the only argument of `@static` is `bounds` (`@static(bounds)`)";
+                        let d = Diag::error(self.module, arg.span, msg)
+                            .local_label(a.span, "static mode is declared here")
+                            .note("`@static` forbids every remaining runtime check except bounds checks; \
+                                   `@static(bounds)` forbids bounds checks too")
+                            .hint("write `@static` or `@static(bounds)`");
+                        self.diags.push(d);
+                    }
                 }
             }
+            decl = decl.max(StaticDecl { mode, attr: Some((self.module, a.span)) });
         }
-        mode
+        decl
     }
 
     fn def_of(&self, module: ModuleId, node: ast::NodeId) -> Option<DefId> {

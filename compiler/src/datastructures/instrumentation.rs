@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::datastructures::ir::mir::{InstrId, Origin, RtKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 
 /// One entry of the instrumentation table: a runtime operation (or the lifetime check of a destruction group,
 /// or the relocation check of a `push`).
@@ -86,6 +86,21 @@ impl StaticMode {
     }
 }
 
+/// The static mode of an item with the `@static` attribute that declares it (none for the default mode).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StaticDecl {
+    pub mode: StaticMode,
+    /// the attribute
+    pub attr: Option<(ModuleId, Span)>,
+}
+
+impl StaticDecl {
+    /// The stricter of the two declarations (`self` if they are equally strict).
+    pub fn max(self, other: StaticDecl) -> StaticDecl {
+        if other.mode > self.mode { other } else { self }
+    }
+}
+
 /// A source of uncertainty that prevented a proof (book: `hbc/report.md`, "Reasons").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ReasonKind {
@@ -142,11 +157,19 @@ pub struct Reason {
     pub kind: ReasonKind,
     /// what exactly failed, e.g. "'Node.prev' links may point to this object"
     pub detail: String,
+    /// the declarations the reason is about (e.g. the field `Node.prev`), shown as locations by static-mode errors
+    pub about: Vec<DefId>,
 }
 
 impl Reason {
     pub fn new(kind: ReasonKind, detail: impl Into<String>) -> Reason {
-        Reason { kind, detail: detail.into() }
+        Reason { kind, detail: detail.into(), about: Vec::new() }
+    }
+
+    /// The reason with the declarations it is about.
+    pub fn about(mut self, defs: Vec<DefId>) -> Reason {
+        self.about = defs;
+        self
     }
 }
 

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::datastructures::instrumentation::{Reason, ReasonKind};
 use crate::datastructures::ir::mir::{Body, StatementKind};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::types::{TySet, TypeRel};
 
@@ -39,8 +40,9 @@ pub(crate) fn linkable_roots<'b>(rel: &TypeRel, bodies: impl Iterator<Item = &'b
     out
 }
 
-/// Struct fields storing links that may point into a root of one of the types in `roots` (e.g. `Node.prev`).
-pub(crate) fn stored_link_fields(rel: &TypeRel, roots: &TySet) -> Vec<String> {
+/// Struct fields storing links that may point into a root of one of the types in `roots` (e.g. `Node.prev`), with
+/// their names.
+pub(crate) fn stored_link_fields(rel: &TypeRel, roots: &TySet) -> Vec<(DefId, String)> {
     let mut out = Vec::new();
     let mut structs: Vec<_> = rel.tcx.typed.structs.iter().collect();
     structs.sort_by_key(|(d, _)| **d);
@@ -49,7 +51,7 @@ pub(crate) fn stored_link_fields(rel: &TypeRel, roots: &TySet) -> Vec<String> {
             if let Some(u) = link_target(rel, f.ty)
                 && rel.containers(u).intersects(roots)
             {
-                out.push(format!("'{}.{}'", rel.tcx.program.def(*def).name, f.name));
+                out.push((f.def, format!("'{}.{}'", rel.tcx.program.def(*def).name, f.name)));
             }
         }
     }
@@ -73,6 +75,8 @@ pub(crate) fn heap_reasons(rel: &TypeRel, roots: &TySet, counted: &TySet) -> Vec
             format!("links may point into {what}; links into heap objects are counted at run time"),
         )]
     } else {
-        vec![Reason::new(ReasonKind::StoredLink, format!("{} links may point into {what}", fields.join(", ")))]
+        let (defs, names): (Vec<DefId>, Vec<String>) = fields.into_iter().unzip();
+        let detail = format!("{} links may point into {what}", names.join(", "));
+        vec![Reason::new(ReasonKind::StoredLink, detail).about(defs)]
     }
 }
