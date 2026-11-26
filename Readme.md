@@ -37,15 +37,18 @@ Highlights:
 oof is under active development and grows in versions (see [CHANGELOG.md](CHANGELOG.md)). Version **0.0.1** was the
 first release of the new multi-pass compiler: the sequential core of the language with hybrid borrow checking,
 the instrumentation report, static mode and a C backend. Version **0.0.2** adds lambdas, collecting `for` loops,
-user-defined constructors and several syntax changes. Concurrency is included as a preview.
+user-defined constructors and several syntax changes, **0.0.3** removes overflow checks the compiler can prove
+unnecessary and gives heap objects only the header fields they use, and **0.0.4** adds the language server
+(`oofc lsp`) with a VS Code extension and readable error output. Concurrency is included as a preview.
 
-| Part | State in 0.0.2 |
+| Part | State in 0.0.4 |
 |---|---|
 | language reference | written; features of later versions are marked as planned |
 | lexer, parser, name resolution, type checking | done |
 | monomorphization, MIR construction, drop elaboration | done |
 | hybrid borrow checking (runtime checks + static elimination), report, `--static` | done |
 | C backend and runtime (`oofrt`) | done |
+| language server (`oofc lsp`), VS Code extension | diagnostics and runtime checks in the editor |
 | concurrency (`context`, `smu`, `lock`) | preview |
 
 The repository grew out of `mini-oof`, a subset of oof built to demonstrate hybrid borrow checking; its compiler has

@@ -3,6 +3,41 @@
 All notable changes to oof and its compiler. The project follows [semantic versioning](https://semver.org); while
 the version is 0.x, the language may change incompatibly between versions.
 
+## 0.0.4 — 2026-11-26
+
+Editor support and readable diagnostics: a language server shows errors and every remaining runtime check while
+you type, and the command line prints diagnostics with source excerpts. The legacy mini-oof compiler is gone.
+
+### Tooling
+
+- Language server `oofc lsp` (Language Server Protocol on stdin/stdout): checks the open files on every change,
+  including unsaved ones, and shows the errors and warnings of the compiler and, once a program has no errors,
+  every runtime check that hybrid borrow checking could not remove, as a note at its site with its reasons and the
+  hints how to make it static. A function without such notes performs no runtime checks.
+- VS Code extension in `tools/vsc-extension` (moved from `tools/vsce`): colours `.oof` files and starts the
+  language server (setting `oof.server.path`); the language id is `oof`, `.moof` files are no longer associated.
+- Diagnostics and the text report are printed with source excerpts: the primary location and every labelled
+  location underlined, notes, and hints as help. `--diagnostics=plain` keeps the one-line form
+  `file:line:col: error: message`; `--color=auto|always|never` controls colours (`auto` honours `NO_COLOR`).
+- A rejected implicit numeric conversion explains why it is not lossless (sign, width, precision, fraction) and how
+  to convert explicitly with `as`; integer to floating point mismatches show the table of implicit conversions.
+- `--no-cycle-checks` removes the ownership cycle checks and the bookkeeping only they need; ownership cycles are
+  then not detected and leak. The report and its summary state how many checks were disabled.
+- The crate is renamed to `oof`, the executable to `oofc`; `oofc` without `build`, `check` or `lsp` prints the
+  usage.
+
+### Removed
+
+- The legacy mini-oof pipeline (front end and static place analysis for `.moof` files), its tests and command
+  line, and the dependencies only it used (clap, toml, lalrpop); the old mini-oof documents in `docs/`.
+
+### Documentation
+
+- The documentation is split into three books: the language reference (`docs/language-reference`, formerly
+  `docs/book`), the compiler reference (`docs/compiler-reference`: commands, options, diagnostics, environment
+  variables, editor support) and the standard library reference (`docs/stdlib-reference`: the prelude, `std.cmp`,
+  `std.io`, built-in types).
+
 ## 0.0.3 — 2026-11-23
 
 Fewer runtime checks and smaller heap objects: overflow checks the compiler can prove unnecessary are removed, and
@@ -20,7 +55,6 @@ heap objects carry only the header fields the program uses.
 - Header elision: a heap object whose type is never linked, viewed, re-parented or moved through a link is
   allocated without header; other objects get only the header fields in use, from zero to four words
   (binarytrees 1.38× → 1.10× of C).
-
 
 ## 0.0.2 — 2026-11-22
 
