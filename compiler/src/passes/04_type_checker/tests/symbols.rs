@@ -1,6 +1,6 @@
-//! The symbol table (`type_checker::symbols`): the declarations and what hover shows of them.
+//! The symbol table (`type_checker::symbols`): which declaration every name resolves to, and what hover shows.
 
-use crate::datastructures::symbols::{Symbol, SymbolTable};
+use crate::datastructures::symbols::{Symbol, SymbolKind, SymbolTable};
 use crate::passes::resolver::{Program, load_source};
 use crate::passes::type_checker::{check_program, collect_symbols};
 use crate::utils::diag::Diags;
@@ -36,6 +36,111 @@ impl Symbols {
         let (id, _) = self.table.at(self.program.root, self.offset(needle, n)).expect("no symbol there");
         self.table.symbol(id)
     }
+
+    /// Asserts that the `use_n`-th occurrence of `needle` refers to the declaration at its `decl_n`-th occurrence.
+    #[track_caller]
+    fn resolves(&self, needle: &str, use_n: usize, decl_n: usize) -> &Symbol {
+        let symbol = self.at(needle, use_n);
+        assert_eq!(symbol.name_span.lo, self.offset(needle, decl_n), "`{needle}` #{use_n}: {symbol:?}");
+        symbol
+    }
+
+    /// The number of references to the symbol declared at the `n`-th occurrence of `needle`.
+    fn uses(&self, needle: &str, n: usize) -> usize {
+        let (id, _) = self.table.at(self.program.root, self.offset(needle, n)).unwrap();
+        self.table.references_to(id).count()
+    }
+}
+
+#[test]
+fn shadowed_locals_resolve_to_the_innermost_declaration() {
+    let s = symbols("u32 f(u32 a) {\n    x := a\n    {\n        x := true\n        b := x\n    }\n    return x + a\n}\n");
+    assert_eq!(s.resolves("x", 2, 1).signature, "bool x");
+    assert_eq!(s.resolves("x", 3, 0).signature, "u32 x");
+    let a = s.resolves("a", 2, 0);
+    assert_eq!((a.kind, a.signature.as_str()), (SymbolKind::Param, "u32 a"));
+    assert_eq!(s.uses("a", 0), 2);
+    // the declaration itself is a name of the symbol too
+    assert_eq!(s.at("b", 0).signature, "bool b");
+}
+
+#[test]
+fn fields_resolve_through_links_and_owners() {
+    let s = symbols(
+        "copy struct Point(i32 x, i32 y)\ni32 f(&Point p, *Point q, &mut Point r) {\n    r.y = 1\n    return p.x + q.x + r.y\n}\n",
+    );
+    let x = s.resolves("x", 1, 0);
+    assert_eq!((x.kind, x.signature.as_str()), (SymbolKind::Field, "i32 x"));
+    s.resolves("x", 2, 0);
+    s.resolves("y", 1, 0);
+    assert_eq!(s.uses("x", 0), 2);
+    assert_eq!(s.uses("y", 0), 2);
+    // the types of the parameters name the struct
+    s.resolves("Point", 1, 0);
+    assert_eq!(s.uses("Point", 0), 3);
+}
+
+#[test]
+fn methods_overloads_and_named_arguments() {
+    let s = symbols(
+        "copy struct C(u32 n)\nimpl C {\n    u0 mut.inc() { this.n += 1 }\n    u32 .get() { return this.n }\n    C make(u32 start) { return C(n: start) }\n}\n\
+         u32 add(u32 a) { a }\nu32 add(u32 a, u32 b) { a + b }\n\
+         u8 main() {\n    mut c := C::make(start: 1)\n    c.inc()\n    discard add(1, 2) + add(3)\n    return c.get() as u8\n}\n",
+    );
+    let inc = s.resolves("inc", 1, 0);
+    assert_eq!((inc.kind, inc.signature.as_str()), (SymbolKind::Method, "u0 mut.inc()"));
+    assert_eq!(s.resolves("get", 1, 0).signature, "u32 .get()");
+    let make = s.resolves("make", 1, 0);
+    assert_eq!((make.kind, make.signature.as_str()), (SymbolKind::AssocFn, "C make(u32 start)"));
+    // the overload chosen by the type checker
+    assert_eq!(s.resolves("add", 2, 1).signature, "u32 add(u32 a, u32 b)");
+    assert_eq!(s.resolves("add", 3, 0).signature, "u32 add(u32 a)");
+    // `this` is the receiver, `n:` the field, `start:` the parameter
+    assert_eq!(s.at("this", 0).signature, "&mut C this");
+    s.resolves("n", 1, 0);
+    s.resolves("n", 3, 0);
+    s.resolves("start", 2, 0);
+    // the impl is a symbol of its own, located at `impl`
+    let imp = s.at("impl", 0);
+    assert_eq!((imp.kind, imp.name.as_str()), (SymbolKind::Impl, "impl C"));
+    assert_eq!(s.table.symbol(inc.parent.unwrap()).name, "impl C");
+}
+
+#[test]
+fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
+    let s = symbols(
+        "struct Box[T](T value)\nT unbox[T](Box[T] b) { return b.value }\n\
+         u8 main() {\n    x := unbox(Box(5u8))\n    y := unbox[bool](Box(true))\n    Box[i32] z = Box(value: 3)\n    return x + z.value as u8\n}\n",
+    );
+    let unbox = s.resolves("unbox", 1, 0);
+    assert_eq!(unbox.signature, "T unbox[T](Box[T] b)");
+    s.resolves("unbox", 2, 0);
+    s.resolves("value", 1, 0);
+    s.resolves("value", 2, 0);
+    s.resolves("value", 3, 0);
+    assert_eq!(s.at("Box", 0).signature, "linear struct Box[T](T value)");
+    assert_eq!(s.uses("Box", 0), 5);
+    assert_eq!(s.at("x", 0).signature, "u8 x");
+}
+
+#[test]
+fn variants_error_ids_modules_and_globals() {
+    let s = symbols(
+        "use std.io\ncopy enum Color { Red, Rgb(u8 r, u8 g, u8 b) }\nerrset IoErr { NOT_FOUND }\nmut u32 COUNT = 0\n\
+         u32 f(Color c) !IoErr {\n    match c {\n        Color::Rgb(r, _, _) => io::println(\"%\", r),\n        Color::Red => oof::NOT_FOUND,\n    }\n    COUNT += 1\n    return COUNT\n}\n",
+    );
+    assert_eq!(s.resolves("Rgb", 1, 0).signature, "Color::Rgb(u8 r, u8 g, u8 b)");
+    assert_eq!(s.resolves("Red", 1, 0).signature, "Color::Red");
+    s.resolves("Color", 2, 0);
+    assert_eq!(s.at("Color", 0).signature, "copy enum Color { Red, Rgb }");
+    assert_eq!(s.at("IoErr", 1).signature, "errset IoErr { NOT_FOUND }");
+    assert_eq!(s.resolves("NOT_FOUND", 1, 0).signature, "IoErr::NOT_FOUND");
+    assert_eq!(s.resolves("COUNT", 2, 0).signature, "mut u32 COUNT");
+    let io = s.at("io", 1);
+    assert_eq!((io.kind, io.name.as_str()), (SymbolKind::Module, "std.io"));
+    // `use std.io` names the module too
+    assert_eq!(s.at("io", 0).name, "std.io");
+    assert_eq!(s.at("r", 1).signature, "u8 r");
 }
 
 #[test]
@@ -53,3 +158,11 @@ fn signatures_show_the_kind_of_types_and_doc_comments() {
     assert_eq!(s.at("x", 0).docs, None);
 }
 
+#[test]
+fn programs_with_errors_keep_their_symbols() {
+    let s = symbols("u32 f(u32 a) {\n    b := a + true\n    return missing(b) + a\n}\n");
+    s.resolves("a", 1, 0);
+    s.resolves("a", 2, 0);
+    assert_eq!(s.resolves("b", 1, 0).name, "b");
+    assert!(s.table.at(s.program.root, s.offset("missing", 0)).is_none());
+}

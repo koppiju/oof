@@ -5,8 +5,12 @@
 //!
 //! 1. declarations: a symbol for every module, for every item and member declared in the source (the destructors
 //!    the compiler provides have none) and for every local of every checked body, with its declaration in source
-//!    syntax (`signatures`) and its doc comment.
+//!    syntax (`signatures`) and its doc comment;
+//! 2. references (`references`): the module ASTs are walked again; every name is resolved like the type checker
+//!    resolved it, by looking up the typed HIR expression created from the same AST node (locals, the chosen
+//!    overload, methods, fields) or the module namespaces (types, variants, modules, error ids).
 
+mod references;
 mod signatures;
 
 use crate::datastructures::ir::ast::{self, ItemKind};
@@ -29,11 +33,13 @@ pub fn collect_symbols(program: &Program, typed: &Typed) -> SymbolTable {
     for (owner, body) in bodies(typed) {
         cx.declare_locals(owner, body);
     }
-    cx.table
+    let mut table = cx.table;
+    references::record(program, typed, &mut table);
+    table
 }
 
 /// Every type-checked body with the definition owning it: functions (generic ones included) and global initializers.
-fn bodies(typed: &Typed) -> impl Iterator<Item = (DefId, &hir::Body)> {
+pub(super) fn bodies(typed: &Typed) -> impl Iterator<Item = (DefId, &hir::Body)> {
     let fns = typed.bodies.iter().chain(&typed.generic.bodies).map(|(d, b)| (*d, b));
     fns.chain(typed.statics.iter().map(|(d, (_, b))| (*d, b)))
 }

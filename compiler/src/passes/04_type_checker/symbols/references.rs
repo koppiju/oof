@@ -1,0 +1,513 @@
+//! The references of the symbol table: every name in the module ASTs, resolved like the type checker resolved it.
+//!
+//! Item-level names (types, variants, error ids, modules, the items of `use`) are resolved in the module namespaces.
+//! Names in function bodies are resolved through the typed HIR: every HIR expression keeps the AST node it was
+//! created from, so the expression of a path tells whether it named a local, and the expression of a call, method
+//! call or field access tells which overload, method or field was chosen.
+
+use std::collections::HashMap;
+
+use crate::datastructures::ir::ast::{self, ItemKind, NodeId};
+use crate::datastructures::ir::hir::{self, ExprId};
+use crate::datastructures::span::Span;
+use crate::datastructures::symbols::{Entity, SymbolTable};
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::sigs::Typed;
+use crate::passes::resolver::{Binding, Program};
+
+use super::bodies;
+
+/// Records the references of every module of `program` in `table`, whose declarations are complete.
+pub(super) fn record(program: &Program, typed: &Typed, table: &mut SymbolTable) {
+    let bodies: HashMap<DefId, &hir::Body> = bodies(typed).collect();
+    for module in &program.modules {
+        let mut walker = Walker { program, bodies: &bodies, table, module: module.id, self_def: None, body: None };
+        walker.items(&module.ast.items);
+    }
+}
+
+/// The checked body whose AST is being walked.
+struct BodyScope<'a> {
+    owner: DefId,
+    body: &'a hir::Body,
+    /// the HIR expressions created from each AST node
+    origins: HashMap<NodeId, Vec<ExprId>>,
+}
+
+impl<'a> BodyScope<'a> {
+    fn new(owner: DefId, body: &'a hir::Body) -> Self {
+        let mut origins: HashMap<NodeId, Vec<ExprId>> = HashMap::new();
+        for (i, e) in body.exprs.iter().enumerate() {
+            origins.entry(e.origin).or_default().push(ExprId(i as u32));
+        }
+        BodyScope { owner, body, origins }
+    }
+
+    /// The first HIR expression created from `node` for which `f` yields something.
+    fn find<T>(&self, node: NodeId, f: impl Fn(&hir::ExprKind) -> Option<T>) -> Option<T> {
+        self.origins.get(&node)?.iter().find_map(|e| f(&self.body.expr(*e).kind))
+    }
+}
+
+struct Walker<'a, 't> {
+    program: &'a Program,
+    bodies: &'a HashMap<DefId, &'a hir::Body>,
+    table: &'t mut SymbolTable,
+    module: ModuleId,
+    /// `Self` in the code being walked (the struct or enum of an inherent impl)
+    self_def: Option<DefId>,
+    body: Option<BodyScope<'a>>,
+}
+
+impl<'a> Walker<'a, '_> {
+    fn record(&mut self, span: Span, entity: Entity) {
+        if let Some(symbol) = self.table.of(entity) {
+            self.table.add_reference(self.module, span, symbol);
+        }
+    }
+
+    fn record_def(&mut self, span: Span, def: DefId) {
+        self.record(span, Entity::Def(def));
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // items
+    // --------------------------------------------------------------------------------------------
+
+    fn items(&mut self, items: &'a [ast::Item]) {
+        for item in items {
+            self.item(item);
+        }
+    }
+
+    fn def_of(&self, node: NodeId) -> Option<DefId> {
+        self.program.node_defs.get(&(self.module, node)).copied()
+    }
+
+    fn item(&mut self, item: &'a ast::Item) {
+        match &item.kind {
+            ItemKind::Use(u) => self.use_item(u),
+            ItemKind::Extend(_) => {}
+            ItemKind::Struct(s) => {
+                self.generic_bounds(&s.generics);
+                s.fields.iter().for_each(|f| self.ty(&f.ty));
+            }
+            ItemKind::Enum(e) => {
+                self.generic_bounds(&e.generics);
+                for v in &e.variants {
+                    match &v.kind {
+                        ast::VariantKind::Unit { .. } => {}
+                        ast::VariantKind::Tuple(tys) => tys.iter().for_each(|t| self.ty(t)),
+                        ast::VariantKind::Record(fields) => fields.iter().for_each(|f| self.ty(&f.ty)),
+                    }
+                }
+            }
+            ItemKind::Errset(e) => {
+                if let ast::ErrsetBody::Union(paths) = &e.body {
+                    paths.iter().for_each(|p| self.item_path(p));
+                }
+            }
+            ItemKind::Fn(f) => self.fn_item(item, f),
+            ItemKind::Static(s) => {
+                self.ty(&s.ty);
+                self.with_body(self.def_of(item.id), |w| w.expr(&s.value));
+            }
+            ItemKind::Trait(t) => {
+                self.generic_bounds(&t.generics);
+                self.items(&t.items);
+            }
+            ItemKind::Impl(imp) if !imp.provided => {
+                self.generic_bounds(&imp.generics);
+                if let Some(t) = &imp.trait_ {
+                    self.item_path(t);
+                }
+                self.ty(&imp.self_ty);
+                let self_def = match &imp.self_ty.kind {
+                    ast::TypeKind::Path { path, .. } => match self.program.resolve_path(self.module, path) {
+                        Some(Binding::Def(d)) => Some(d),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let outer = std::mem::replace(&mut self.self_def, self_def);
+                self.items(&imp.items);
+                self.self_def = outer;
+            }
+            ItemKind::Impl(_) => {}
+            ItemKind::Extern(ext) => self.items(&ext.items),
+        }
+    }
+
+    /// The module of a `use` item and the names it imports (with their aliases).
+    fn use_item(&mut self, u: &ast::UseItem) {
+        if let Some(last) = u.module.last()
+            && let Some(Binding::Module(m)) = self.program.lookup(self.module, &last.name)
+        {
+            self.record(last.span, Entity::Module(m));
+        }
+        match &u.tree {
+            ast::UseTree::Module { alias: Some(alias) } => self.binding(alias.span, self.program.lookup(self.module, &alias.name)),
+            ast::UseTree::Module { alias: None } | ast::UseTree::Glob => {}
+            ast::UseTree::Items(entries) => {
+                for entry in entries {
+                    let bound = entry.alias.as_ref().unwrap_or(&entry.name);
+                    let binding = self.program.lookup(self.module, &bound.name);
+                    self.binding(entry.name.span, binding.clone());
+                    if let Some(alias) = &entry.alias {
+                        self.binding(alias.span, binding);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A use of what `binding` denotes; for overloaded functions, of the first overload.
+    fn binding(&mut self, span: Span, binding: Option<Binding>) {
+        match binding {
+            Some(Binding::Def(d)) => self.record_def(span, d),
+            Some(Binding::Fns(fs)) => fs.first().into_iter().for_each(|f| self.record_def(span, *f)),
+            Some(Binding::Module(m)) => self.record(span, Entity::Module(m)),
+            None => {}
+        }
+    }
+
+    fn fn_item(&mut self, item: &ast::Item, f: &'a ast::FnItem) {
+        self.generic_bounds(&f.sig.generics);
+        self.ty(&f.sig.ret);
+        f.sig.params.iter().for_each(|p| self.ty(&p.ty));
+        f.sig.errset.iter().for_each(|p| self.item_path(p));
+        if let Some(block) = &f.body {
+            self.with_body(self.def_of(item.id), |w| w.block(block));
+        }
+    }
+
+    /// Runs `f` with the checked body of `owner` as the scope of the names (if it has one).
+    fn with_body(&mut self, owner: Option<DefId>, f: impl FnOnce(&mut Self)) {
+        let body = owner.and_then(|d| Some(BodyScope::new(d, self.bodies.get(&d)?)));
+        let outer = std::mem::replace(&mut self.body, body);
+        f(self);
+        self.body = outer;
+    }
+
+    fn generic_bounds(&mut self, params: &[ast::GenericParam]) {
+        params.iter().flat_map(|p| &p.bounds).for_each(|b| self.item_path(b));
+    }
+
+    fn ty(&mut self, ty: &ast::Type) {
+        match &ty.kind {
+            ast::TypeKind::Path { path, args } => {
+                self.item_path(path);
+                args.iter().for_each(|a| self.ty(a));
+            }
+            ast::TypeKind::SelfType => {}
+            ast::TypeKind::Array { elem, len } => {
+                self.ty(elem);
+                self.expr(len);
+            }
+            ast::TypeKind::Optional(t)
+            | ast::TypeKind::Owner(t)
+            | ast::TypeKind::Buffer(t)
+            | ast::TypeKind::Smu(t)
+            | ast::TypeKind::Link { target: t, .. }
+            | ast::TypeKind::Slice { elem: t, .. }
+            | ast::TypeKind::Raw { target: t, .. } => self.ty(t),
+            ast::TypeKind::Fn { ret, params, errset, .. } => {
+                self.ty(ret);
+                params.iter().for_each(|p| self.ty(p));
+                errset.iter().for_each(|p| self.item_path(p));
+            }
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // paths
+    // --------------------------------------------------------------------------------------------
+
+    /// What each segment of `path` resolves to in the module namespaces (`Self::x` in impls included).
+    fn resolve(&self, path: &ast::Path) -> Vec<Binding> {
+        match (path.segments[0].name.as_str(), self.self_def) {
+            ("Self", Some(sd)) => self.program.resolve_members(self.module, Binding::Def(sd), &path.segments[1..]),
+            _ => self.program.resolve_path_prefixes(self.module, path),
+        }
+    }
+
+    /// A path naming a type, trait, error set, variant or error id.
+    fn item_path(&mut self, path: &ast::Path) {
+        for (segment, binding) in path.segments.iter().zip(self.resolve(path)) {
+            self.binding(segment.span, Some(binding));
+        }
+    }
+
+    /// A path in an expression, created from the AST node `node`; `call` is the node of the call whose callee it
+    /// is. Returns the definition the last segment names, if any.
+    fn value_path(&mut self, node: NodeId, path: &ast::Path, call: Option<NodeId>) -> Option<DefId> {
+        if let [segment] = path.segments.as_slice()
+            && let Some((owner, local)) = self.local_at(node)
+        {
+            self.record(segment.span, Entity::Local { owner, local });
+            return None;
+        }
+        let bindings = self.resolve(path);
+        if bindings.len() < path.segments.len() {
+            // not in the namespaces: an error id looked up in the error set of the function (`oof::E`)
+            let def = self.body.as_ref().and_then(|scope| scope.find(node, named_def))?;
+            self.record_def(path.segments.last()?.span, def);
+            return Some(def);
+        }
+        let mut last = None;
+        for (segment, binding) in path.segments.iter().zip(bindings) {
+            last = match binding {
+                Binding::Fns(fs) => self.chosen_fn(node, call, &fs),
+                Binding::Def(d) => Some(d),
+                Binding::Module(m) => {
+                    self.record(segment.span, Entity::Module(m));
+                    None
+                }
+            };
+            if let Some(d) = last {
+                self.record_def(segment.span, d);
+            }
+        }
+        last
+    }
+
+    /// The local named by the HIR expression created from `node`.
+    fn local_at(&self, node: NodeId) -> Option<(DefId, hir::LocalId)> {
+        let scope = self.body.as_ref()?;
+        let local = scope.find(node, |k| match k {
+            hir::ExprKind::Local(l) => Some(*l),
+            _ => None,
+        })?;
+        Some((scope.owner, local))
+    }
+
+    /// The overload among `fns` that the type checker chose for the path `node` (a function used as a value) or for
+    /// the call `call`; the first one if the choice is unknown (e.g. after an error).
+    fn chosen_fn(&self, node: NodeId, call: Option<NodeId>, fns: &[DefId]) -> Option<DefId> {
+        let chosen = self.body.as_ref().and_then(|scope| {
+            let as_value = scope.find(node, |k| match k {
+                hir::ExprKind::FnRef { def, .. } => Some(*def),
+                _ => None,
+            });
+            as_value.or_else(|| scope.find(call?, called))
+        });
+        chosen.filter(|d| fns.contains(d)).or(fns.first().copied())
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // bodies
+    // --------------------------------------------------------------------------------------------
+
+    fn block(&mut self, block: &ast::Block) {
+        for stmt in &block.stmts {
+            match &stmt.kind {
+                ast::StmtKind::Local { ty, init, .. } => {
+                    ty.iter().for_each(|t| self.ty(t));
+                    init.iter().for_each(|e| self.expr(e));
+                }
+                ast::StmtKind::Unpack { value, .. } => self.expr(value),
+                ast::StmtKind::Expr { expr, .. } => self.expr(expr),
+            }
+        }
+        block.tail.iter().for_each(|e| self.expr(e));
+    }
+
+    fn exprs<'e>(&mut self, exprs: impl IntoIterator<Item = &'e ast::Expr>) {
+        exprs.into_iter().for_each(|e| self.expr(e));
+    }
+
+    fn expr(&mut self, e: &ast::Expr) {
+        use ast::ExprKind as K;
+        match &e.kind {
+            K::Lit(_) | K::None | K::Continue => {}
+            K::Path { path, type_args } => {
+                self.value_path(e.id, path, None);
+                type_args.iter().for_each(|t| self.ty(t));
+            }
+            K::This => {
+                if let Some((owner, local)) = self.local_at(e.id) {
+                    self.record(e.span, Entity::Local { owner, local });
+                }
+            }
+            K::Call { callee, args } => self.call(e.id, callee, args),
+            K::MethodCall { receiver, name, type_args, args } => {
+                self.expr(receiver);
+                if let Some(callee) = self.body.as_ref().and_then(|s| s.find(e.id, called)) {
+                    self.record_def(name.span, callee);
+                }
+                type_args.iter().for_each(|t| self.ty(t));
+                self.exprs(args.iter().map(|a| &a.value));
+            }
+            K::Field { base, name } => {
+                self.expr(base);
+                let field = self.body.as_ref().and_then(|s| {
+                    s.find(e.id, |k| match k {
+                        hir::ExprKind::Field { field, .. } => Some(*field),
+                        _ => None,
+                    })
+                });
+                if let Some(field) = field {
+                    self.record_def(name.span, field);
+                }
+            }
+            K::Some(x)
+            | K::Paren(x)
+            | K::Unsafe(x)
+            | K::Unary { operand: x, .. }
+            | K::Link { operand: x, .. }
+            | K::New(x)
+            | K::Discard(x)
+            | K::Unwrap(x)
+            | K::Abort(x)
+            | K::Forward(x)
+            | K::Typeof(x) => self.expr(x),
+            K::List(xs) => self.exprs(xs),
+            K::Repeat { elem, count } => self.exprs([&**elem, &**count]),
+            K::Block(b) | K::Loop { body: b } | K::Context(b) => self.block(b),
+            K::NewBuffer(t) | K::Sizeof(t) => self.ty(t),
+            K::Binary { lhs, rhs, .. } | K::Assign { place: lhs, value: rhs, .. } | K::Index { base: lhs, index: rhs } => {
+                self.exprs([&**lhs, &**rhs])
+            }
+            K::Cast { expr, ty } => {
+                self.expr(expr);
+                self.ty(ty);
+            }
+            K::Range { lo, hi, .. } => self.exprs(lo.iter().chain(hi).map(|x| &**x)),
+            K::Catch { expr, handler, .. } => {
+                self.expr(expr);
+                self.block(handler);
+            }
+            K::If { cond, then, else_ } => {
+                self.cond(cond);
+                self.block(then);
+                else_.iter().for_each(|x| self.expr(x));
+            }
+            K::While { cond, body } => {
+                self.cond(cond);
+                self.block(body);
+            }
+            K::For { ty, iter, body, .. } => {
+                ty.iter().for_each(|t| self.ty(t));
+                self.expr(iter);
+                self.block(body);
+            }
+            K::Match { scrutinee, arms } => {
+                self.expr(scrutinee);
+                for arm in arms {
+                    self.pat(&arm.pat);
+                    arm.guard.iter().for_each(|g| self.expr(g));
+                    self.expr(&arm.body);
+                }
+            }
+            K::Lock { targets, body } => {
+                self.exprs(targets.iter().map(|t| &t.place));
+                self.block(body);
+            }
+            K::Return(x) | K::Break { value: x } => x.iter().for_each(|x| self.expr(x)),
+            K::Oof { error: ast::OofTarget::Id(path), .. } => {
+                self.value_path(e.id, path, None);
+            }
+            K::Oof { error: ast::OofTarget::Value(x), .. } => self.expr(x),
+            K::Lambda { params, body } => {
+                params.iter().flat_map(|p| &p.ty).for_each(|t| self.ty(t));
+                self.expr(body);
+            }
+        }
+    }
+
+    /// A call: the callee (a function, constructor or variant named by a path, possibly with type arguments in
+    /// brackets, or any other expression) and the arguments, whose names refer to the fields of a constructed struct
+    /// or to the parameters of a called function.
+    fn call(&mut self, node: NodeId, callee: &ast::Expr, args: &[ast::Arg]) {
+        let named = self.callee(node, callee);
+        for arg in args {
+            if let (Some(name), Some(def)) = (&arg.name, named) {
+                self.argument_name(name, def);
+            }
+            self.expr(&arg.value);
+        }
+    }
+
+    /// The callee of the call `call`; returns the definition it names (a function, struct or variant).
+    fn callee(&mut self, call: NodeId, callee: &ast::Expr) -> Option<DefId> {
+        match &callee.kind {
+            ast::ExprKind::Path { path, type_args } => {
+                type_args.iter().for_each(|t| self.ty(t));
+                self.value_path(callee.id, path, Some(call))
+            }
+            // `max[u32](..)`, `Pair[u8](..)`: type arguments in brackets
+            ast::ExprKind::Index { base, index } if let ast::ExprKind::Path { path, .. } = &base.kind => {
+                let def = self.value_path(base.id, path, Some(call));
+                self.expr(index);
+                def
+            }
+            _ => {
+                self.expr(callee);
+                None
+            }
+        }
+    }
+
+    /// The name of a named argument `name: value` of a call of `callee`.
+    fn argument_name(&mut self, name: &ast::Ident, callee: DefId) {
+        match self.program.def(callee).kind {
+            DefKind::Struct => {
+                let field = self.program.children(callee).iter().copied().find(|f| self.program.def(*f).name == name.name);
+                if let Some(field) = field {
+                    self.record_def(name.span, field);
+                }
+            }
+            DefKind::Fn | DefKind::AssocFn => {
+                let Some(body) = self.bodies.get(&callee) else { return };
+                let param = body.params.iter().copied().find(|p| body.local(*p).name == name.name);
+                if let Some(local) = param {
+                    self.record(name.span, Entity::Local { owner: callee, local });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn cond(&mut self, cond: &ast::Cond) {
+        match cond {
+            ast::Cond::Expr(e) => self.expr(e),
+            ast::Cond::Pattern { pat, expr } => {
+                self.pat(pat);
+                self.expr(expr);
+            }
+        }
+    }
+
+    fn pat(&mut self, pat: &ast::Pat) {
+        match &pat.kind {
+            ast::PatKind::Wild | ast::PatKind::Binding { .. } | ast::PatKind::Lit { .. } | ast::PatKind::None => {}
+            ast::PatKind::Range { lo, hi, .. } => {
+                self.pat(lo);
+                self.pat(hi);
+            }
+            ast::PatKind::Some(p) => self.pat(p),
+            ast::PatKind::Path(path) => self.item_path(path),
+            ast::PatKind::Variant { path, fields } => {
+                self.item_path(path);
+                fields.iter().for_each(|p| self.pat(p));
+            }
+            ast::PatKind::Or(ps) => ps.iter().for_each(|p| self.pat(p)),
+        }
+    }
+}
+
+/// The definition a HIR expression names as a value (a constant, a global or a function).
+fn named_def(kind: &hir::ExprKind) -> Option<DefId> {
+    match kind {
+        hir::ExprKind::Const(d) | hir::ExprKind::Static(d) | hir::ExprKind::FnRef { def: d, .. } => Some(*d),
+        _ => None,
+    }
+}
+
+/// The function a HIR call expression calls directly.
+fn called(kind: &hir::ExprKind) -> Option<DefId> {
+    match kind {
+        hir::ExprKind::Call { callee, .. } => Some(*callee),
+        _ => None,
+    }
+}
