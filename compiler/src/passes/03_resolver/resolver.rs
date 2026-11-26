@@ -143,6 +143,22 @@ impl Program {
         prelude.names.get(name).filter(|b| self.is_public_binding(b)).cloned()
     }
 
+    /// The names visible in `module`: its own, the public ones of its glob imports and of the prelude.
+    pub fn visible_names(&self, module: ModuleId) -> Vec<&str> {
+        let m = self.module(module);
+        let public = |mid: ModuleId| {
+            let names = &self.module(mid).names;
+            names.iter().filter(|(_, b)| self.is_public_binding(b)).map(|(n, _)| n.as_str()).collect::<Vec<_>>()
+        };
+        let mut out: Vec<&str> = m.names.keys().map(String::as_str).collect();
+        for glob in &m.globs {
+            out.extend(public(*glob));
+        }
+        out.extend(self.prelude.map(public).unwrap_or_default());
+        out.sort();
+        out
+    }
+
     /// Resolves a path `a::b::c` relative to a module. Every segment but the last must name a module
     /// or an item with children (enum → variant, errset → error id, struct/impl → associated function).
     pub fn resolve_path(&self, module: ModuleId, path: &ast::Path) -> Option<Binding> {

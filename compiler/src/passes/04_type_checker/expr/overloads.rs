@@ -9,7 +9,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::type_checker::{Checker, plural};
-use crate::utils::diag::Diag;
+use crate::utils::diag::{Diag, Label};
 
 /// A function (or constructor) that a call may resolve to.
 #[derive(Debug, Clone)]
@@ -185,7 +185,12 @@ impl<'p> Checker<'p> {
         if matching.is_empty() {
             if cands.len() == 1 {
                 let sig = self.sig_str(name, &cands[0]);
-                self.error_note(span, errors.remove(0), format!("the signature is `{}`", sig));
+                let label = self.cand_label(&cands[0], format!("`{name}` is declared here: `{sig}`"));
+                let d = self
+                    .err(span, errors.remove(0))
+                    .with_label_opt(label)
+                    .hint(format!("pass one argument per parameter of `{sig}`"));
+                self.emit(d);
             } else {
                 let msg = format!("no overload of `{}` takes these arguments", name);
                 self.report_candidates(msg, name, cands.iter(), span);
@@ -250,9 +255,19 @@ impl<'p> Checker<'p> {
     fn report_candidates<'c>(&mut self, msg: String, name: &str, cands: impl Iterator<Item = &'c Cand>, span: Span) {
         let mut d = Diag::error(self.module, span, msg);
         for c in cands {
-            d = d.note(format!("candidate: `{}`", self.sig_str(name, c)));
+            let sig = self.sig_str(name, c);
+            d = match self.cand_label(c, format!("candidate: `{sig}`")) {
+                Some(l) => d.with_label(l),
+                None => d.note(format!("candidate: `{sig}`")),
+            };
         }
+        let d = d.hint("pass arguments whose number, names and types match one of the candidates");
         self.diags.push(d);
+    }
+
+    /// A label at the declaration of the candidate (none for built-in functions).
+    fn cand_label(&self, c: &Cand, msg: String) -> Option<Label> {
+        ((c.def.0 as usize) < self.program.defs.len()).then(|| self.def_label(c.def, msg))
     }
 
     /// Brings the arguments of candidate `cand` (in source order) into parameter order. If that changes their

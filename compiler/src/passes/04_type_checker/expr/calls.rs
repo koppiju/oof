@@ -77,7 +77,10 @@ impl<'p> Checker<'p> {
             Some(t) => vec![t],
             None => {
                 let name = path_str(path);
-                self.error(index.span, format!("expected a type: the brackets after `{name}` hold its type arguments"));
+                let d = self
+                    .err(index.span, format!("expected a type: the brackets after `{name}` hold its type arguments"))
+                    .hint(format!("write a type, e.g. `{name}[i32](..)`, or call `{name}` without brackets"));
+                self.emit(d);
                 vec![]
             }
         };
@@ -140,18 +143,34 @@ impl<'p> Checker<'p> {
                     self.call_trait_fn(d, known_self, args, ex, span, origin)
                 }
                 _ => {
-                    self.error(callee.span, format!("`{}` is not a function", name));
+                    let kind = self.program.def(d).kind;
+                    let label = self.def_label(d, format!("`{name}` is declared here as {}", kind.described()));
+                    let d = self
+                        .err(callee.span, format!("`{}` is not a function", name))
+                        .with_label(label)
+                        .hint("call a function, a constructor or a variant with a payload");
+                    self.emit(d);
                     self.reject_call(args, span, origin)
                 }
             },
             Some(Binding::Module(_)) => {
-                self.error(callee.span, format!("`{}` is a module, not a function", name));
+                let d = self
+                    .err(callee.span, format!("`{}` is a module, not a function", name))
+                    .hint(format!("call a function of the module: `{name}::f(..)`"));
+                self.emit(d);
                 self.reject_call(args, span, origin)
             }
             None => match self.type_path_trait_fn(path) {
                 Ok(Some((member, self_ty))) => self.call_trait_fn(member, Some(self_ty), args, ex, span, origin),
                 Ok(None) => {
-                    self.error(callee.span, format!("cannot find function `{}` in this scope", name));
+                    let last = &path.segments[path.segments.len() - 1].name;
+                    let d = self.err(callee.span, format!("cannot find function `{}` in this scope", name));
+                    let d = self.unknown_name_hint(
+                        d,
+                        last,
+                        "declare the function, or import its module with `use` and call it as `module::f(..)`",
+                    );
+                    self.emit(d);
                     self.reject_call(args, span, origin)
                 }
                 Err(()) => self.reject_call(args, span, origin),
@@ -199,11 +218,15 @@ impl<'p> Checker<'p> {
             .filter_map(|m| self.member_trait(*m))
             .map(|t| format!("`{}::{}(..)`", self.program.def(t).name, name))
             .collect();
-        self.error_note(
-            span,
-            format!("`{}` is ambiguous: it is provided by several traits", name),
-            format!("call it through the trait: {}", traits.join(" or ")),
-        );
+        let mut d = self.err(span, format!("`{}` is ambiguous: it is provided by several traits", name));
+        for m in members {
+            if let Some(t) = self.member_trait(*m) {
+                let tn = self.program.def(t).name.clone();
+                d = d.with_label(self.def_label(*m, format!("`{name}` of trait `{tn}` is declared here")));
+            }
+        }
+        let d = d.hint(format!("call it through the trait: {}", traits.join(" or ")));
+        self.emit(d);
     }
     /// A call through a function pointer (`docs/language-reference/src/types/functions.md`).
     fn check_indirect_call(
@@ -220,7 +243,11 @@ impl<'p> Checker<'p> {
             TyKind::Error => self.reject_call(args, span, origin),
             _ => {
                 let ts = self.ty_str(ct);
-                self.error(callee.span, format!("a value of type `{}` cannot be called", ts));
+                let d = self
+                    .err(callee.span, format!("a value of type `{}` cannot be called", ts))
+                    .note("only functions, constructors and function pointers (`fn R (P..)`) can be called")
+                    .hint("call a function, or store a function pointer in the variable");
+                self.emit(d);
                 self.reject_call(args, span, origin)
             }
         }
@@ -228,10 +255,19 @@ impl<'p> Checker<'p> {
 
     fn call_fn_ptr(&mut self, callee: ExprId, f: &FnTy, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
         if args.iter().any(|a| a.name.is_some()) {
-            self.error(span, "named arguments cannot be used in calls through function pointers");
+            let d = self
+                .err(span, "named arguments cannot be used in calls through function pointers")
+                .note("a function pointer type has no parameter names")
+                .hint("pass the arguments by position");
+            self.emit(d);
         }
         if args.len() != f.params.len() {
-            self.error(span, arg_count_msg(f.params.len(), args.len()));
+            let ts = self.ty_str(self.ety(callee));
+            let d = self
+                .err(span, arg_count_msg(f.params.len(), args.len()))
+                .local_label(self.ex(callee).span, format!("this function pointer has type `{ts}`"))
+                .hint(format!("pass {}", plural(f.params.len(), "argument")));
+            self.emit(d);
         }
         let mut ids = Vec::new();
         for (i, a) in args.iter().enumerate() {
@@ -241,11 +277,11 @@ impl<'p> Checker<'p> {
             });
         }
         if f.is_unsafe && self.b.unsafe_depth == 0 {
-            self.error_note(
-                span,
-                "a call through an `unsafe fn` pointer requires an unsafe context",
-                "wrap the call in `unsafe`",
-            );
+            let d = self
+                .err(span, "a call through an `unsafe fn` pointer requires an unsafe context")
+                .note("an `unsafe fn` may break memory safety if its contract is not kept; the compiler cannot check it")
+                .hint("wrap the call in `unsafe` after checking the function's contract");
+            self.emit(d);
         }
         let result = self.fallible_ty(f.ret, f.errset);
         self.add_expr(ExprKind::CallIndirect { callee, args: ids }, result, span, origin)
@@ -261,7 +297,11 @@ impl<'p> Checker<'p> {
     fn call_primitive_ctor(&mut self, ty: TyId, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
         if args.len() != 1 || args[0].name.is_some() {
             let ts = self.ty_str(ty);
-            self.error(span, format!("`{}(..)` takes exactly one positional argument", ts));
+            let d = self
+                .err(span, format!("`{}(..)` takes exactly one positional argument", ts))
+                .note(format!("`{ts}(x)` converts the value `x` to `{ts}`"))
+                .hint(format!("pass one value: `{ts}(x)`"));
+            self.emit(d);
             return self.reject_call(args, span, origin);
         }
         self.check_coerce(&args[0].value, ty)
@@ -279,7 +319,13 @@ impl<'p> Checker<'p> {
             })
             .collect();
         if visible.is_empty() && !fs.is_empty() {
-            self.error(span, format!("function `{}` is private", name));
+            let label = self.def_label(fs[0], format!("`{name}` is declared here without `pub`"));
+            let d = self
+                .err(span, format!("function `{}` is private", name))
+                .with_label(label)
+                .note("a function without `pub` can only be called in the module that declares it")
+                .hint(format!("declare the function `pub` to call it from other modules: `pub .. {name}(..)`"));
+            self.emit(d);
             return fs.to_vec();
         }
         visible
@@ -326,11 +372,18 @@ impl<'p> Checker<'p> {
         if g.len() != given && given > 0 {
             let name = self.program.def(def).name.clone();
             let ps: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
-            self.error_note(
-                span,
-                format!("`{}` takes {} but {} given", name, plural(g.len(), "type argument"), given),
-                if g.is_empty() { "it is not generic".to_string() } else { format!("its type parameters are `{}`", ps.join("`, `")) },
-            );
+            let why = match g.is_empty() {
+                true => "it is not generic".to_string(),
+                false => format!("its type parameters are `{}`", ps.join("`, `")),
+            };
+            let hint = match g.is_empty() {
+                true => format!("remove the brackets: `{name}(..)`"),
+                false => format!("give one type argument per type parameter, or none to infer them all: `{name}(..)`"),
+            };
+            let label = self.def_label(def, format!("`{name}` is declared here"));
+            let msg = format!("`{}` takes {} but {} given", name, plural(g.len(), "type argument"), given);
+            let d = self.err(span, msg).with_label(label).note(why).hint(hint);
+            self.emit(d);
         }
     }
 
@@ -383,7 +436,10 @@ impl<'p> Checker<'p> {
     /// (exchanges the values of two places), for places of any type (`docs/language-reference/src/ownership/copy-move.md`).
     fn call_replace_swap(&mut self, name: &str, kind: Intrinsic, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
         if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
-            self.error(span, format!("`{}` takes exactly two positional arguments", name));
+            let d = self
+                .err(span, format!("`{}` takes exactly two positional arguments", name))
+                .hint(format!("write `{name}(&mut place, value)`"));
+            self.emit(d);
             return self.reject_call(args, span, origin);
         }
         let first = self.check_expr(&args[0].value, Expect::None);
@@ -396,11 +452,11 @@ impl<'p> Checker<'p> {
             }
             _ => {
                 let ts = self.ty_str(link_ty);
-                self.error_note(
-                    args[0].value.span,
-                    format!("the first argument of `{}` must be a mutable link, found `{}`", name, ts),
-                    format!("write `{}(&mut place, ..)`", name),
-                );
+                let d = self
+                    .err(args[0].value.span, format!("the first argument of `{}` must be a mutable link, found `{}`", name, ts))
+                    .note(format!("`{name}` changes the place the link points to"))
+                    .hint(format!("write `{}(&mut place, ..)`", name));
+                self.emit(d);
                 self.check_expr(&args[1].value, Expect::None);
                 return self.error_expr(span, origin);
             }
@@ -429,11 +485,14 @@ impl<'p> Checker<'p> {
 
     pub(super) fn check_unsafe_call(&mut self, def: DefId, name: &str, span: Span) {
         if self.fns[&def].is_unsafe && self.b.unsafe_depth == 0 {
-            self.error_note(
-                span,
-                format!("call to unsafe function `{}` requires an unsafe context", name),
-                format!("wrap the call in `unsafe`: `unsafe {}(..)`", name),
-            );
+            let label = self.def_label(def, format!("`{name}` is declared `unsafe` here"));
+            let d = self
+                .err(span, format!("call to unsafe function `{}` requires an unsafe context", name))
+                .with_label(label)
+                .note("an unsafe function may break memory safety if its contract is not kept; the compiler cannot \
+                       check it")
+                .hint(format!("wrap the call in `unsafe` after checking the contract: `unsafe {}(..)`", name));
+            self.emit(d);
         }
     }
 
@@ -555,7 +614,13 @@ impl<'p> Checker<'p> {
             Some(_) => format!("the constructors of `{}` that take these arguments are private to its module", name),
             None => format!("the constructors of `{}` are private to its module", name),
         };
-        self.error_note(span, msg, rule);
+        let label = self.def_label(def, format!("`{name}` is declared here"));
+        let d = self
+            .err(span, msg)
+            .with_label(label)
+            .note(rule)
+            .hint(format!("call a public constructor of `{name}`, or declare `{name}` and its fields `pub`"));
+        self.emit(d);
     }
 
     /// The candidate for the field-wise constructor of `def`: one parameter per field.
@@ -601,7 +666,12 @@ impl<'p> Checker<'p> {
     ) -> ExprId {
         let Some((parent, v)) = self.variant_sig(def) else { return self.reject_call(args, span, origin) };
         if v.fields.is_empty() {
-            self.error(span, format!("the variant `{}` has no payload and cannot be called", name));
+            let label = self.def_label(def, format!("`{name}` is declared here without a payload"));
+            let d = self
+                .err(span, format!("the variant `{}` has no payload and cannot be called", name))
+                .with_label(label)
+                .hint(format!("write the variant without parentheses: `{name}`"));
+            self.emit(d);
             return self.reject_call(args, span, origin);
         }
         self.check_explicit_count(parent, known.len(), span);
@@ -631,7 +701,10 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         if args.iter().any(|a| a.name.is_some()) {
-            self.error(span, format!("`{}` does not take named arguments", name));
+            let d = self
+                .err(span, format!("`{}` does not take named arguments", name))
+                .hint("pass the format string and the values by position");
+            self.emit(d);
         }
         let mut ids = Vec::new();
         let placeholders = match args.first().map(|a| &unparen(&a.value).kind) {
@@ -640,16 +713,19 @@ impl<'p> Checker<'p> {
                 Some(s.iter().filter(|b| **b == b'%').count())
             }
             Some(_) => {
-                self.error_note(
-                    args[0].value.span,
-                    format!("the first argument of `{}` must be a string literal", name),
-                    "the format string contains one `%` placeholder per further argument",
-                );
+                let d = self
+                    .err(args[0].value.span, format!("the first argument of `{}` must be a string literal", name))
+                    .note("the format string contains one `%` placeholder per further argument")
+                    .hint(format!("print the value through a format string: `{name}(\"%\", x)`"));
+                self.emit(d);
                 ids.push(self.check_expr(&args[0].value, Expect::None));
                 None
             }
             None => {
-                self.error(span, format!("`{}` needs a format string", name));
+                let d = self
+                    .err(span, format!("`{}` needs a format string", name))
+                    .hint(format!("pass a string literal: `{name}(\"text\")`"));
+                self.emit(d);
                 None
             }
         };
@@ -667,7 +743,13 @@ impl<'p> Checker<'p> {
                     plural(given, "argument"),
                     if given == 1 { "was" } else { "were" }
                 );
-                self.error(span, msg);
+                let fmt = args[0].value.span;
+                let d = self
+                    .err(span, msg)
+                    .local_label(fmt, format!("this format string has {}", plural(n, "placeholder")))
+                    .note("each `%` in the format string is replaced by the next argument")
+                    .hint("give one argument per `%`");
+                self.emit(d);
             }
         }
         let unit = self.common.unit;
@@ -684,12 +766,15 @@ impl<'p> Checker<'p> {
         };
         if !printable {
             let ts = self.ty_str(t);
-            let note = if matches!(self.kind_of(t), TyKind::Link { .. } | TyKind::Owner(_)) {
-                "links and owners are not dereferenced automatically; print `*x`"
+            let d = self
+                .err(span, format!("a value of type `{}` cannot be printed", ts))
+                .note("printable are `bool`, `char`, integers, floating point numbers and `[]char`");
+            let d = if matches!(self.kind_of(t), TyKind::Link { .. } | TyKind::Owner(_)) {
+                d.hint("links and owners are not dereferenced automatically; print `*x`")
             } else {
-                "printable are `bool`, `char`, integers, floating point numbers and `[]char`"
+                d.hint("print the fields of the value one by one")
             };
-            self.error_note(span, format!("a value of type `{}` cannot be printed", ts), note);
+            self.emit(d);
         }
     }
 }

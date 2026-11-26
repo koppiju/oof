@@ -69,11 +69,11 @@ impl<'p> Checker<'p> {
                     return self.call_buffer_method(recv, elem, name, args, span, origin);
                 }
                 TyKind::Promise(_) if is_promise_fn(&name.name) => {
-                    self.error_note(
-                        name.span,
-                        format!("`{}` is not a method: methods never consume their receiver", name.name),
-                        format!("use `Promise::{}(p)`", name.name),
-                    );
+                    let d = self
+                        .err(name.span, format!("`{}` is not a method: methods never consume their receiver", name.name))
+                        .note(format!("`{}` consumes the promise, so it takes the promise itself", name.name))
+                        .hint(format!("use `Promise::{}(p)`", name.name));
+                    self.emit(d);
                     return self.reject_call(args, span, origin);
                 }
                 _ => {}
@@ -96,11 +96,23 @@ impl<'p> Checker<'p> {
                 k => {
                     let ts = self.ty_str(ty);
                     let msg = format!("no method `{}` on type `{}`", name.name, ts);
-                    if name.name == "len" && matches!(k, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_)) {
-                        self.error_note(name.span, msg, "`len` is a field: write `x.len`");
+                    let declared = match k {
+                        TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                            Some(self.def_label(def, format!("`{ts}` is declared here")))
+                        }
+                        _ => None,
+                    };
+                    let d = self.err(name.span, msg).with_label_opt(declared);
+                    let d = if name.name == "len"
+                        && matches!(k, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_))
+                    {
+                        d.hint("`len` is a field: write `x.len`")
                     } else {
-                        self.error(name.span, msg);
-                    }
+                        d.note(format!("the methods of `{ts}` are declared in its `impl` blocks and in the traits it \
+                                        implements"))
+                            .hint(format!("check the spelling, or declare the method in an `impl {ts}` block"))
+                    };
+                    self.emit(d);
                     return self.reject_call(args, span, origin);
                 }
             }
@@ -116,11 +128,11 @@ impl<'p> Checker<'p> {
         } else {
             format!("{}::{}(..)", type_name, name.name)
         };
-        self.error_note(
-            name.span,
-            format!("`{}` is an associated function of `{}`, not a method", name.name, type_name),
-            format!("call it as `{}`", call),
-        );
+        let d = self
+            .err(name.span, format!("`{}` is an associated function of `{}`, not a method", name.name, type_name))
+            .note("only functions declared with a receiver (`.name(..)` or `mut.name(..)`) are methods")
+            .hint(format!("call it as `{}`", call));
+        self.emit(d);
     }
 
     /// A method of the inherent impls of the receiver's struct or enum. The type arguments of a generic type are
@@ -159,7 +171,12 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         if !m.explicit.is_empty() {
-            self.error(span, format!("the trait method `{}` has no type parameters", m.name.name));
+            let label = self.def_label(member, format!("`{}` is declared here without type parameters", m.name.name));
+            let d = self
+                .err(span, format!("the trait method `{}` has no type parameters", m.name.name))
+                .with_label(label)
+                .hint("remove the type arguments");
+            self.emit(d);
         }
         let cand = self.cand_of(member, false, &[recv.ty], ex);
         self.finish_method_call(&[cand], recv, m, args, span, origin)
@@ -186,11 +203,11 @@ impl<'p> Checker<'p> {
             self.require_mutable_place(recv.place, recv.span, &what);
         }
         if self.points_into_inline_payload(recv.place) {
-            self.error_note(
-                recv.span,
-                "a method receiver cannot be linked inside the inline payload of an optional",
-                "store the payload behind an owner (`?*T`)",
-            );
+            let d = self
+                .err(recv.span, "a method receiver cannot be linked inside the inline payload of an optional")
+                .note("the payload of `?T` lives inside the optional and goes away when it is set to `none`")
+                .hint("store the payload behind an owner (`?*T`)");
+            self.emit(d);
         }
         self.check_unsafe_call(def, name, span);
         let link = self.link_to(recv.place, recv.ty, mutable);
@@ -221,7 +238,11 @@ impl<'p> Checker<'p> {
             return self.wrap_prelude(resolved.prelude, call);
         }
         if !args.is_empty() {
-            self.error(span, "`pop` takes no arguments");
+            let d = self
+                .err(span, "`pop` takes no arguments")
+                .note("`pop` removes and returns the last element")
+                .hint("write `a.pop()`");
+            self.emit(d);
             self.check_args_unhinted(args);
         }
         let ot = self.types.optional(elem);

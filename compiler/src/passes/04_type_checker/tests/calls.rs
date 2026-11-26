@@ -151,3 +151,18 @@ fn mismatches_name_the_source_of_the_expected_type() {
     assert!(found("8: ").labels_by_line(src).contains(&"1: field `y` is declared here with type `i32`".into()));
     assert!(found("4: ").labels_by_line(src).contains(&"3: the function returns `u32`, declared here".into()));
 }
+
+/// Call errors name the declaration of the callee and suggest similar names (D87).
+#[test]
+fn call_errors_name_the_callee() {
+    let src = "u32 add(u32 a, u32 b) { a + b }\nu8 main() {\n x := add(1)\n 0 }";
+    let d = error_with(src, "expected 2 arguments, found 1");
+    assert_eq!(d.labels_by_line(src), vec!["1: `add` is declared here: `add(u32 a, u32 b)`"]);
+    assert_eq!(d.hints(), vec!["pass one argument per parameter of `add(u32 a, u32 b)`"]);
+    let src = "u32 length(u32 a) { a }\nu8 main() {\n x := lenght(1)\n 0 }";
+    let d = error_with(src, "cannot find function `lenght`");
+    assert_eq!(d.hints(), vec!["a similar name exists: `length`"]);
+    let src = "u32 f(u32 a) { a }\nu32 f(bool b) { 1 }\nu8 main() {\n x := f(1.5)\n 0 }";
+    let d = error_with(src, "no overload of `f`");
+    assert_eq!(d.labels_by_line(src).len(), 2, "{:?}", d.labels_by_line(src));
+}

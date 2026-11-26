@@ -1,6 +1,6 @@
-//! Where things come from, for diagnostics: labels at declarations ("`x` is declared here"), and the sources of
-//! expected types (the declared type of a variable, the parameter an argument is passed to, the return type), which
-//! a type mismatch names next to the mismatched expression.
+//! Where things come from, for diagnostics: labels at declarations ("`x` is declared here"), spelling suggestions
+//! for unknown names, and the sources of expected types (the declared type of a variable, the parameter an argument
+//! is passed to, the return type), which a type mismatch names next to the mismatched expression.
 //!
 //! A source is registered for the span of the expression that must have the expected type
 //! ([`Checker::check_coerce_because`], [`Checker::coerce_because`]); a mismatch of an expression with exactly that
@@ -13,7 +13,8 @@ use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
-use crate::utils::diag::Label;
+use crate::utils::diag::{Diag, Label};
+use crate::utils::suggest::closest;
 
 impl<'p> Checker<'p> {
     /// A label at the declaration of `def`.
@@ -84,5 +85,27 @@ impl<'p> Checker<'p> {
         let info = self.fn_items.get(&self.b.owner?)?;
         let msg = format!("the function returns `{ts}`, declared here");
         Some(Label { module: info.module, span: info.f.sig.ret.span, msg })
+    }
+
+    /// `d` with a hint for the unknown name `name`: a similar name visible here (a local variable or a name of the
+    /// module) if there is one, else `otherwise`.
+    pub(super) fn unknown_name_hint(&self, d: Diag, name: &str, otherwise: &str) -> Diag {
+        let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(String::as_str));
+        let names: Vec<&str> = locals.chain(self.program.visible_names(self.module)).collect();
+        self.suggestion_hint(d, name, names, otherwise)
+    }
+
+    /// `d` with a hint naming the candidate closest to `name` (`did you mean ..?`), else `otherwise`.
+    pub(super) fn suggestion_hint<'c>(
+        &self,
+        d: Diag,
+        name: &str,
+        candidates: impl IntoIterator<Item = &'c str>,
+        otherwise: &str,
+    ) -> Diag {
+        match closest(name, candidates) {
+            Some(c) => d.hint(format!("a similar name exists: `{c}`")),
+            None => d.hint(otherwise),
+        }
     }
 }
