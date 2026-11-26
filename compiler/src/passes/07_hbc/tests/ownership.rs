@@ -145,3 +145,22 @@ fn ownership_fresh_subtree_changed_by_callee() {
     ));
     assert!(o.all_proven("main", RtKind::OwnershipCheck));
 }
+
+/// `--no-cycle-checks` removes the ownership checks that remain, in both modes, and records them as disabled.
+#[test]
+fn disabled_cycle_checks_are_removed() {
+    let src = format!(
+        "{NODE}u0 move_next(&mut Node n, &mut Node m) {{ mut ?*Node l = n.next\n\
+         if some(x) = l {{ m.next = some(x) }} }}\n\
+         u8 main() {{ 0 }}"
+    );
+    for mode in [HbcMode::Optimized, HbcMode::Full] {
+        let o = run_with(&src, crate::passes::hbc::Settings { mode, cycle_checks: false });
+        let checks: Vec<_> =
+            o.hbc.table.entries.iter().filter(|e| e.info.id.kind == RtKind::OwnershipCheck).collect();
+        assert!(!checks.is_empty(), "{mode:?}");
+        assert!(checks.iter().all(|e| e.erased() && o.hbc.table.disabled.contains(&e.info.id)), "{mode:?}");
+        assert!(o.remaining_ops("move_next").iter().all(|k| *k != RtKind::OwnershipCheck), "{mode:?}");
+    }
+}
+

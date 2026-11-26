@@ -54,6 +54,10 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
         ..Default::default()
     };
     for e in &table.entries {
+        if table.disabled.contains(&e.info.id) {
+            summary.disabled_cycle_checks += 1;
+            continue;
+        }
         if e.erased() {
             summary.eliminated += 1;
             continue;
@@ -314,12 +318,13 @@ pub fn summary_line(report: &Report) -> String {
         n => format!(", {}", plural(n, "blocking operation", "blocking operations")),
     };
     format!(
-        "hbc: {}, {}, {}{blocking} in {}; {} of {} runtime operations eliminated statically{mode}",
+        "hbc: {}, {}, {}{blocking} in {}; {} of {} runtime operations eliminated statically{mode}{}",
         plural(s.checks, "check", "checks"),
         plural(s.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
         plural(s.assumptions, "assumption", "assumptions"),
         plural(s.functions, "function", "functions"),
         s.eliminated,
         s.instrumented,
+        text::disabled_note(s),
     )
 }

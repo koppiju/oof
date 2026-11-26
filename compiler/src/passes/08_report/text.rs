@@ -42,8 +42,9 @@ pub fn summary(sum: &ReportSummary) -> String {
         0 => String::new(),
         b => format!(", {b} blocking"),
     };
+    let disabled = disabled_note(sum);
     format!(
-        "{n} {} ({} {}, {} bookkeeping, {} {}{blocking}) in {} {}\n",
+        "{n} {} ({} {}, {} bookkeeping, {} {}{blocking}) in {} {}{disabled}\n",
         if n == 1 { "entry" } else { "entries" },
         sum.checks,
         if sum.checks == 1 { "check" } else { "checks" },
@@ -53,4 +54,16 @@ pub fn summary(sum: &ReportSummary) -> String {
         sum.functions,
         if sum.functions == 1 { "function" } else { "functions" },
     )
+}
+
+/// `; N ownership cycle checks disabled ...` if `--no-cycle-checks` removed checks, else empty: appended to both
+/// summaries, because the removed checks are neither proven nor reported as entries.
+pub fn disabled_note(sum: &ReportSummary) -> String {
+    match sum.disabled_cycle_checks {
+        0 => String::new(),
+        d => format!(
+            "; {d} ownership cycle {} disabled by --no-cycle-checks (ownership cycles are not detected and leak)",
+            if d == 1 { "check" } else { "checks" }
+        ),
+    }
 }

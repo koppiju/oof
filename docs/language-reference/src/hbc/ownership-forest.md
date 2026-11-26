@@ -47,6 +47,10 @@ in its ownership tree. It appears in the
 [instrumentation report](report.md) together with the reason why it could not be proven, typically that the
 destination was reached through a link.
 
+The checks are on by default. The compiler option `--no-cycle-checks` removes them (*since 0.0.4*): a program then
+never panics for an ownership cycle, and a cycle it creates is leaked — its objects are never destroyed, so their
+destructors never run. The report states how many checks were disabled.
+
 ## Ownership parents
 
 The parent chain the check follows is maintained by bookkeeping on every move of an owner (or of a value containing

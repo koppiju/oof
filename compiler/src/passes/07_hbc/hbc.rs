@@ -90,17 +90,47 @@ pub struct HbcOutput {
     pub headers: RootHeaders,
 }
 
+/// How hybrid borrow checking runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    pub mode: HbcMode,
+    /// whether ownership cycle checks are kept (`--no-cycle-checks` turns them off: ownership cycles then leak)
+    pub cycle_checks: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { mode: HbcMode::default(), cycle_checks: true }
+    }
+}
+
+impl From<HbcMode> for Settings {
+    fn from(mode: HbcMode) -> Settings {
+        Settings { mode, ..Settings::default() }
+    }
+}
+
 /// Classifies every runtime operation of `mir` and, in optimized mode, erases the proven ones from the bodies.
-pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, mode: HbcMode) -> HbcOutput {
+/// Without cycle checks, the ownership checks are removed in both modes.
+pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Settings) -> HbcOutput {
     let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
     let mut diags = Vec::new();
     let mut root_headers = RootHeaders::default();
-    if mode == HbcMode::Optimized {
+    let mut disabled = HashSet::new();
+    if settings.mode == HbcMode::Optimized {
         let tcx = TyCx { program, typed };
         let rel = TypeRel::new(&tcx);
         let mut hbc = Hbc { program, rel: &rel, verdicts: &mut verdicts, diags: &mut diags };
-        let counted = hbc.optimize(mir);
+        let counted = hbc.optimize(mir, settings.cycle_checks, &mut disabled);
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted);
+    } else if !settings.cycle_checks {
+        disabled = cycle_checks(mir);
+        for body in mir.bodies.values_mut() {
+            erase::remove(body, &disabled);
+        }
+    }
+    for id in &disabled {
+        verdicts.insert(*id, Verdict::Proven);
     }
     let entries = mir
         .instrs
@@ -110,7 +140,13 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, mode: HbcMode)
             verdict: verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new())),
         })
         .collect();
-    HbcOutput { table: InstrTable { mode, entries }, diags, headers: root_headers }
+    HbcOutput { table: InstrTable { mode: settings.mode, entries, disabled }, diags, headers: root_headers }
+}
+
+/// The ownership (cycle) checks of `mir`: the ones `--no-cycle-checks` removes. (The ownership analysis never
+/// refutes a check, so none of them is a compile error that would have to be kept.)
+fn cycle_checks(mir: &MirOutput) -> HashSet<InstrId> {
+    mir.instrs.iter().map(|i| i.id).filter(|id| id.kind == RtKind::OwnershipCheck).collect()
 }
 
 /// The state of the optimized mode.
@@ -163,7 +199,9 @@ impl Hbc<'_, '_> {
 
     /// Classifies all operations and erases the proven ones, phase by phase (see the module documentation).
     /// Returns the counted heap root types (`lifetime`, "Links into heap objects").
-    fn optimize(&mut self, mir: &mut MirOutput) -> TySet {
+    /// Without `cycle_checks`, the ownership checks are removed right after their classification (so that the
+    /// parent updates only they observe are erased too) and collected in `disabled`.
+    fn optimize(&mut self, mir: &mut MirOutput, cycle_checks: bool, disabled: &mut HashSet<InstrId>) -> TySet {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = summaries::compute(rel, &mir.bodies);
@@ -185,6 +223,12 @@ impl Hbc<'_, '_> {
         let (verdicts, diags) = emptiness::classify(rel, self.program, &mir.bodies, &infeasible);
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);
+        if !cycle_checks {
+            *disabled = self::cycle_checks(mir);
+            for id in disabled.iter() {
+                self.verdicts.insert(*id, Verdict::Proven);
+            }
+        }
         let receiver_checks = receiver_checks(&mir.bodies);
         for i in &mir.instrs {
             if i.id.kind == RtKind::InitCheck {

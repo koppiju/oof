@@ -6,6 +6,8 @@
 //! - The report pass (`passes::report`) turns the classified table plus the `unsafe` contexts of the program into a
 //!   [`Report`] (book: `hbc/report.md`).
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use crate::datastructures::ir::mir::{InstrId, Origin, RtKind};
@@ -177,6 +179,8 @@ impl Classified {
 pub struct InstrTable {
     pub mode: HbcMode,
     pub entries: Vec<Classified>,
+    /// checks removed by an option although not proven (`--no-cycle-checks`); their verdict is `Proven`
+    pub disabled: HashSet<InstrId>,
 }
 
 impl InstrTable {
@@ -276,6 +280,8 @@ pub struct ReportSummary {
     pub instrumented: usize,
     /// runtime operations erased by the static analysis
     pub eliminated: usize,
+    /// ownership cycle checks removed by `--no-cycle-checks` (not proven: cycles they would catch leak)
+    pub disabled_cycle_checks: usize,
 }
 
 /// The instrumentation report of a program (book: `hbc/report.md`).

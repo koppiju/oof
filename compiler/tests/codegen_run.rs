@@ -981,7 +981,7 @@ fn slices_of_headerless_storage_have_no_root() {
     let typed = check_program(&program, &mut diags);
     assert!(!diags.has_errors());
     let mut mir = mir_build::build(&program, &typed);
-    let checked = hbc::run(&program, &typed, &mut mir, HbcMode::Optimized);
+    let checked = hbc::run(&program, &typed, &mut mir, HbcMode::Optimized.into());
     let layouts: Vec<HeaderLayout> = checked.headers.buffer_elems().map(|(_, l)| l).collect();
     assert_eq!(layouts, [HeaderLayout::None], "the storage of `[i64]` has no header");
     let c = emit_c(&program, &typed, &mir.bodies, OwnershipRepr::Parent, &checked.headers);

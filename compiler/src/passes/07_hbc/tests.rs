@@ -43,15 +43,20 @@ fn run(src: &str) -> Out {
 
 /// Compiles `src` and runs hybrid borrow checking in the given mode.
 fn run_in_mode(src: &str, mode: HbcMode) -> Out {
-    run_pipeline(src, mode, false)
+    run_pipeline(src, mode.into(), false)
+}
+
+/// Compiles `src` and runs hybrid borrow checking with the given settings.
+fn run_with(src: &str, settings: super::Settings) -> Out {
+    run_pipeline(src, settings, false)
 }
 
 /// Like [`run`], on the monomorphized program (as the driver does): generic items are replaced by their instances.
 fn run_monomorphized(src: &str) -> Out {
-    run_pipeline(src, HbcMode::Optimized, true)
+    run_pipeline(src, HbcMode::Optimized.into(), true)
 }
 
-fn run_pipeline(src: &str, mode: HbcMode, monomorphize: bool) -> Out {
+fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out {
     let mut diags = Diags::default();
     let mut program = load_source(src, &mut diags);
     let mut typed = check_program(&program, &mut diags);
@@ -66,7 +71,7 @@ fn run_pipeline(src: &str, mode: HbcMode, monomorphize: bool) -> Out {
     assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
     let mut mir = mir_build::build(&program, &typed);
     assert!(mir.diags.is_empty(), "MIR errors: {:#?}", mir.diags);
-    let hbc = super::run(&program, &typed, &mut mir, mode);
+    let hbc = super::run(&program, &typed, &mut mir, settings);
     Out { program, typed, mir, hbc }
 }
 
@@ -95,6 +100,18 @@ impl Out {
     fn all_proven(&self, f: &str, kind: RtKind) -> bool {
         let v = self.verdicts(f, kind);
         !v.is_empty() && v.iter().all(|v| *v == Verdict::Proven)
+    }
+
+    /// The kinds of the runtime operations left in the body of a function after erasure.
+    fn remaining_ops(&self, f: &str) -> Vec<RtKind> {
+        let body = &self.mir.bodies[&self.def(f)];
+        let stmts = body.blocks.iter().flat_map(|b| b.statements.iter());
+        stmts
+            .filter_map(|st| match &st.kind {
+                crate::datastructures::ir::mir::StatementKind::Rt(op) => Some(op.id.kind),
+                _ => None,
+            })
+            .collect()
     }
 
     fn reasons(&self, f: &str, kind: RtKind) -> Vec<ReasonKind> {

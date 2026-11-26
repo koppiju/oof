@@ -25,6 +25,8 @@ pub struct Options {
     pub ownership_repr: OwnershipRepr,
     /// static mode for the whole program (`--static`, `--static=bounds`), in addition to the `@static` declarations
     pub static_mode: StaticMode,
+    /// `--no-cycle-checks`: remove the ownership cycle checks (ownership cycles then leak)
+    pub no_cycle_checks: bool,
 }
 
 /// Result of a successful compilation.
@@ -86,7 +88,8 @@ pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Res
     let mut mir = mir_build::build(&program, &typed);
     diags.list.append(&mut mir.diags);
     reject_on_errors!(program, diags);
-    let mut hbc = hbc::run(&program, &typed, &mut mir, options.hbc);
+    let settings = hbc::Settings { mode: options.hbc, cycle_checks: !options.no_cycle_checks };
+    let mut hbc = hbc::run(&program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
     reject_on_errors!(program, diags);
     // full instrumentation keeps every check on purpose, so static mode only constrains the optimized analysis
@@ -151,9 +154,9 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \
-                     [--static[=bounds]] [--ownership-repr=parent|label] [--diagnostics=pretty|plain] \
+                     [--static[=bounds]] [--no-cycle-checks] [--ownership-repr=parent|label] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
-                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--static[=bounds]] \
+                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--static[=bounds]] [--no-cycle-checks] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never]\n       \
                      oofc lsp";
 
@@ -201,6 +204,7 @@ fn parse_build_args(args: &[String], check_only: bool) -> Result<BuildArgs, Stri
             "--hbc=optimized" | "--hbc=opt" => parsed.options.hbc = HbcMode::Optimized,
             "--static" => parsed.options.static_mode = StaticMode::Checks,
             "--static=bounds" => parsed.options.static_mode = StaticMode::ChecksAndBounds,
+            "--no-cycle-checks" => parsed.options.no_cycle_checks = true,
             "--diagnostics=pretty" => parsed.style = DiagStyle::Pretty,
             "--diagnostics=plain" => parsed.style = DiagStyle::Plain,
             _ if let Some(name) = a.strip_prefix("--color=") => {

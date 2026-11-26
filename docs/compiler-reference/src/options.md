@@ -12,6 +12,7 @@ argument (`--report=json`, not `--report json`), except `-o <output>`.
 | `--hbc=full` | build, check | keep every dynamic check (no static elimination); for measuring what the analyses save | |
 | `--static` | build, check | static mode for the whole program: every remaining runtime check is an error | off |
 | `--static=bounds` | build, check | as `--static`, and remaining bounds checks are errors too | off |
+| `--no-cycle-checks` | build, check | remove the ownership cycle checks (`O`) and the bookkeeping only they need. Ownership cycles are then not detected: objects in a cycle are never destroyed (a leak, and their destructors never run). The report and its summary state how many checks were disabled | off: cycle checks are on |
 | `--ownership-repr=parent` | build | each object stores its ownership parent: moving an owner is O(1) | ✓ |
 | `--ownership-repr=label` | build | ownership is tracked by labels of the ownership forest (an alternative representation, for experiments) | |
 | `--diagnostics=pretty` | build, check | errors, warnings and the text report with source excerpts | ✓ |
@@ -32,4 +33,3 @@ for the whole program.
 - A project file `poof.toml` next to the root file, read by the build tool `poof`, will hold these settings and
   named modes (`release`, `dev`, `debug`, …); command line options will override it.
 - `--report-overflow`: list the remaining integer overflow checks in the report (off by default).
-- `--no-cycle-checks`: disable the ownership cycle checks (on by default).

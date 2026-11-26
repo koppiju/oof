@@ -108,3 +108,32 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
     assert!(stdout.contains("  B0001  check        bounds          static_mode.oof:17:33\n"), "{stdout}");
 }
+
+/// `--no-cycle-checks` removes the ownership cycle checks: the report no longer lists them, says how many were
+/// disabled, and the program still runs as before.
+#[test]
+fn no_cycle_checks_removes_and_reports_the_ownership_checks() {
+    let program = std::path::Path::new("tests/programs/header_layout_parent.oof");
+    let cycle_checks = |json: &str| json.matches("\"id\": \"O").count();
+    let (code, with, _) = check_with(program, &["--report=json"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(cycle_checks(&with), 2, "{with}");
+    assert!(with.contains("\"disabled_cycle_checks\": 0"), "{with}");
+    let (code, without, stderr) = check_with(program, &["--report=json", "--no-cycle-checks"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(cycle_checks(&without), 0, "{without}");
+    assert!(without.contains("\"disabled_cycle_checks\": 2"), "{without}");
+    assert!(stderr.contains("disabled by --no-cycle-checks (ownership cycles are not detected and leak)"), "{stderr}");
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("no_cycle_checks");
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("header_layout_parent");
+    let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .args(["build", "tests/programs/header_layout_parent.oof", "--no-cycle-checks", "-o"])
+        .arg(&exe)
+        .output()
+        .expect("failed to run the compiler");
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let run = Command::new(&exe).output().expect("failed to run the program");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), std::fs::read_to_string("tests/programs/header_layout_parent.stdout").unwrap());
+}
