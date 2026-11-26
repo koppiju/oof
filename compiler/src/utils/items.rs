@@ -49,14 +49,22 @@ pub fn def_module(program: &Program, def: DefId) -> ModuleId {
     if (def.0 as usize) < program.defs.len() { program.defs.get(def).module } else { program.root }
 }
 
-/// `(file, line, column)` of a byte offset in a module; `file` as given when the program was loaded.
+/// The file of a module as given when the program was loaded (`<unknown>` for an unknown module).
+pub fn file_name(program: &Program, module: ModuleId) -> String {
+    match program.modules.get(module.0 as usize) {
+        Some(m) => m.file.display().to_string(),
+        None => "<unknown>".into(),
+    }
+}
+
+/// `(file, line, column)` of a byte offset in a module; `file` as in [`file_name`].
 pub fn location(program: &Program, module: ModuleId, offset: usize) -> (String, usize, usize) {
-    let Some(m) = program.modules.get(module.0 as usize) else { return ("<unknown>".into(), 0, 0) };
+    let Some(m) = program.modules.get(module.0 as usize) else { return (file_name(program, module), 0, 0) };
     let offset = offset.min(m.source.len());
     let before = &m.source.as_bytes()[..offset];
     let line = before.iter().filter(|b| **b == b'\n').count() + 1;
     let col = offset - before.iter().rposition(|b| *b == b'\n').map(|i| i + 1).unwrap_or(0) + 1;
-    (m.file.display().to_string(), line, col)
+    (file_name(program, module), line, col)
 }
 
 /// Like [`location`], with the file shown relative to the directory of the root module (for reports).

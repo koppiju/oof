@@ -1,0 +1,230 @@
+//! The human-readable form of diagnostics, printed by `oofc build` and `oofc check`: an [`ariadne`] report per
+//! diagnostic with the severity and message as header, the file, line and column of the primary location, and source
+//! excerpts with the labelled locations underlined. Notes follow the excerpt; notes starting with `hint: ` are shown
+//! as help.
+//!
+//! ```text
+//! Error: mismatched types: expected `u32`, found `bool`
+//!    ╭─[ main.oof:2:13 ]
+//!    │
+//!  2 │     u32 x = true
+//!    │             ──┬─
+//!    │               ╰─── mismatched types: expected `u32`, found `bool`
+//! ───╯
+//! ```
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::io::IsTerminal;
+use std::ops::Range;
+
+use ariadne::{Cache, Color, Config, IndexType, Label as AriadneLabel, Report, ReportKind, Source};
+
+use super::{Diag, Label, Severity};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::ModuleId;
+use crate::passes::resolver::Program;
+use crate::utils::items::file_name;
+
+/// Whether output is coloured (`--color=auto|always|never`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorChoice {
+    /// colour if the output is a terminal and the environment variable `NO_COLOR` is not set (or empty)
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+impl ColorChoice {
+    /// The choice named `auto`, `always` or `never`.
+    pub fn from_name(name: &str) -> Option<ColorChoice> {
+        match name {
+            "auto" => Some(ColorChoice::Auto),
+            "always" => Some(ColorChoice::Always),
+            "never" => Some(ColorChoice::Never),
+            _ => None,
+        }
+    }
+
+    /// Whether output written to `stream` is coloured.
+    pub fn colors(self, stream: &impl IsTerminal) -> bool {
+        match self {
+            ColorChoice::Auto => stream.is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+            ColorChoice::Always => true,
+            ColorChoice::Never => false,
+        }
+    }
+}
+
+/// A location as ariadne sees it: a byte range in the source of a module.
+type Site = (ModuleId, Range<usize>);
+
+/// Renders diagnostics of one program.
+pub struct Renderer<'p> {
+    sources: Sources<'p>,
+    config: Config,
+}
+
+impl<'p> Renderer<'p> {
+    /// A renderer for the diagnostics of `program`, with ANSI colours if `color`.
+    pub fn new(program: &'p Program, color: bool) -> Renderer<'p> {
+        let config = Config::default().with_color(color).with_index_type(IndexType::Byte);
+        Renderer { sources: Sources { program, loaded: HashMap::new() }, config }
+    }
+
+    /// The report of `d`, ending with a newline.
+    pub fn render(&mut self, d: &Diag) -> String {
+        let mut report = Report::build(kind(d.severity), (d.module, range(d.span)))
+            .with_config(self.config)
+            .with_message(&d.msg)
+            .with_labels(labels(d));
+        for n in &d.notes {
+            match n.strip_prefix("hint: ") {
+                Some(hint) => report.add_help(hint),
+                None => report.add_note(n),
+            }
+        }
+        let mut out = Vec::new();
+        // writing into a buffer only fails for a source that cannot be fetched, which every module of the program
+        // can; the plain form is the fallback all the same
+        match report.finish().write(&mut self.sources, &mut out) {
+            Ok(()) => String::from_utf8_lossy(&out).into_owned(),
+            Err(_) => format!("{}\n", super::plain::render(self.sources.program, d)),
+        }
+    }
+}
+
+/// The ariadne labels of `d`: the primary location in the colour of the severity, labelled with the message unless
+/// one of the labels of `d` sits exactly on it (then that label's text is used: a short label below a longer
+/// message), and the other labels. Sorted by module (the primary one first) and position, so that ariadne shows the
+/// labels of a module in one excerpt.
+fn labels(d: &Diag) -> Vec<AriadneLabel<Site>> {
+    let on_primary = |l: &&Label| (l.module, l.span) == (d.module, d.span);
+    let primary_text = d.labels.iter().find(on_primary).map_or(&d.msg, |l| &l.msg);
+    let primary = std::iter::once((d.module, d.span, primary_text, color(d.severity)));
+    let secondary = d.labels.iter().filter(|l| !on_primary(l)).map(|l| (l.module, l.span, &l.msg, Color::Blue));
+    let mut sites: Vec<_> = primary.chain(secondary).collect();
+    sites.sort_by_key(|(module, span, ..)| (*module != d.module, *module, span.lo));
+    sites
+        .into_iter()
+        .map(|(module, span, text, color)| {
+            AriadneLabel::new((module, range(span))).with_message(text).with_color(color)
+        })
+        .collect()
+}
+
+/// The byte range of `span`.
+fn range(span: Span) -> Range<usize> {
+    span.lo..span.hi.max(span.lo)
+}
+
+fn kind(severity: Severity) -> ReportKind<'static> {
+    match severity {
+        Severity::Error => ReportKind::Error,
+        Severity::Warning => ReportKind::Warning,
+        Severity::Note => ReportKind::Advice,
+    }
+}
+
+/// The colour of the primary label (the colour ariadne gives the severity in the header).
+fn color(severity: Severity) -> Color {
+    match severity {
+        Severity::Error => Color::Red,
+        Severity::Warning => Color::Yellow,
+        Severity::Note => Color::Fixed(147),
+    }
+}
+
+/// The sources of the modules of a program for ariadne, split into lines on first use.
+struct Sources<'p> {
+    program: &'p Program,
+    loaded: HashMap<ModuleId, Source<&'p str>>,
+}
+
+impl<'p> Cache<ModuleId> for Sources<'p> {
+    type Storage = &'p str;
+
+    fn fetch(&mut self, id: &ModuleId) -> Result<&Source<&'p str>, impl std::fmt::Debug> {
+        match self.loaded.entry(*id) {
+            Entry::Occupied(e) => Ok(e.into_mut()),
+            Entry::Vacant(e) => match self.program.modules.get(id.0 as usize) {
+                Some(m) => Ok(e.insert(Source::from(m.source.as_str()))),
+                None => Err(format!("unknown module {}", id.0)),
+            },
+        }
+    }
+
+    fn display<'a>(&self, id: &'a ModuleId) -> Option<impl std::fmt::Display + 'a> {
+        Some(file_name(self.program, *id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+    use crate::passes::resolver::{Overlay, load_program_from};
+    use crate::utils::diag::Diags;
+
+    const SOURCE: &str = "u8 main() {\n    i32 x\n    x = 2\n    return 0\n}\n";
+
+    /// The program of [`SOURCE`] (an in-memory root file `/virtual/main.oof`).
+    fn program() -> Program {
+        let path = PathBuf::from("/virtual/main.oof");
+        let mut overlay = Overlay::default();
+        overlay.set(path.clone(), SOURCE.into());
+        let mut diags = Diags::default();
+        let program = load_program_from(Path::new(&path), &overlay, &mut diags);
+        assert!(!diags.has_errors(), "{diags:?}");
+        program
+    }
+
+    /// The span of the first occurrence of `text` in [`SOURCE`].
+    fn span_of(text: &str) -> Span {
+        let lo = SOURCE.find(text).expect("text in the source");
+        Span::new(lo, lo + text.len())
+    }
+
+    #[test]
+    fn renders_header_excerpts_labels_notes_and_help() {
+        let program = program();
+        let d = Diag::error(program.root, span_of("x = 2"), "cannot assign twice to `x`")
+            .label(program.root, span_of("x\n"), "`x` declared here")
+            .note("assignments need a `mut` variable")
+            .note("hint: declare the variable `mut`");
+        let out = Renderer::new(&program, false).render(&d);
+        assert!(out.starts_with("Error: cannot assign twice to `x`\n"), "{out}");
+        assert!(out.contains("/virtual/main.oof:3:5"), "{out}");
+        assert!(out.contains(" 2 │     i32 x\n"), "{out}");
+        assert!(out.contains(" 3 │     x = 2\n"), "{out}");
+        assert!(out.contains("`x` declared here"), "{out}");
+        assert!(out.contains("Note: assignments need a `mut` variable"), "{out}");
+        assert!(out.contains("Help: declare the variable `mut`"), "{out}");
+        assert!(!out.contains('\u{1b}'), "no colour codes: {out}");
+    }
+
+    #[test]
+    fn a_label_on_the_primary_location_replaces_the_message_below_the_excerpt() {
+        let program = program();
+        let span = span_of("x = 2");
+        let d = Diag::new(Severity::Note, program.root, span, "runtime check remains");
+        let d = d.label(program.root, span, "check");
+        let out = Renderer::new(&program, false).render(&d);
+        assert!(out.starts_with("Advice: runtime check remains\n"), "{out}");
+        assert_eq!(out.matches("runtime check remains").count(), 1, "{out}");
+        assert!(out.contains("─ check"), "{out}");
+    }
+
+    #[test]
+    fn colours_only_when_asked() {
+        let program = program();
+        let d = Diag::warning(program.root, span_of("return"), "unreachable");
+        assert!(Renderer::new(&program, true).render(&d).contains('\u{1b}'));
+        assert!(ColorChoice::Always.colors(&std::io::stderr()));
+        assert!(!ColorChoice::Never.colors(&std::io::stderr()));
+        assert_eq!(ColorChoice::from_name("never"), Some(ColorChoice::Never));
+        assert_eq!(ColorChoice::from_name("sometimes"), None);
+    }
+}

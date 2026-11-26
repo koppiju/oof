@@ -1,6 +1,11 @@
 //! Diagnostics produced by the new front end.
+//!
+//! A [`Diag`] keeps its locations as byte spans; it is rendered in one of three forms: one line per location
+//! ([`plain`], for tests and scripts), as a report with source excerpts ([`pretty`], for people at a terminal), or as
+//! an LSP diagnostic (`lsp::convert`, for editors).
 
 pub mod plain;
+pub mod pretty;
 
 use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::span::Span;
