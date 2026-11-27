@@ -102,7 +102,7 @@ fn comparison_operators_use_eq_and_ord() {
     let t = ok(src);
     assert_eq!(local_ty(&t, "a"), "bool");
     err("copy struct P(i32 x)\nu8 main() { a := P(1) == P(2); 0 }", "operator `==` cannot be applied");
-    err("copy enum C { A, B }\nimpl Eq for C { bool .eq(&C o) { true } }\nu8 main() { 0 }", "implements `Eq` already");
+    err("copy enum C(A, B)\nimpl Eq for C { bool .eq(&C o) { true } }\nu8 main() { 0 }", "implements `Eq` already");
 }
 
 #[test]

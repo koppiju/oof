@@ -665,7 +665,7 @@ mod tests {
     fn collects_items_and_children() {
         let (p, d) = load(
             "copy struct Point(i32 x, i32 y)\n\
-             copy enum Color { Red, Green }\n\
+             copy enum Color(Red, Green)\n\
              errset IoErr { NOT_FOUND, DENIED }\n\
              i32 add(i32 a, i32 b) { return a + b; }\n\
              i32 add(i32 a) { return a; }\n",

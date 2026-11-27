@@ -1,7 +1,7 @@
 //! Items (`items/*.md`): modules, attributes, `use`, `extend`, structs, enums, error sets, functions, statics,
 //! traits, impls and extern blocks.
 
-use super::{Fatal, PResult, Parser, DUMMY_ID};
+use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
 use crate::datastructures::span::Span;
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
@@ -332,7 +332,8 @@ impl Parser {
         Ok(fields)
     }
 
-    /// `[copy] enum E [generics] { variant {, variant} [,] }`; the modifier has been parsed already
+    /// `[copy] enum E [generics] ( variant {, variant} [,] )` (D96: listed like the fields of a struct); the
+    /// modifier has been parsed already. The old form with braces is reported and parsed, so that checking continues.
     fn enum_item(&mut self, copy: Option<Span>) -> PResult<EnumItem> {
         self.delimited(false, |p| p.enum_item_inner(copy))
     }
@@ -341,34 +342,61 @@ impl Parser {
         self.expect_kw(Keyword::Enum)?;
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
-        self.expect(Punct::LBrace)?;
+        let braces = self.at(Punct::LBrace);
+        let open = self.span();
+        let close = if braces { Punct::RBrace } else { Punct::RParen };
+        self.expect(if braces { Punct::LBrace } else { Punct::LParen })?;
         let mut variants = Vec::new();
-        while !self.at(Punct::RBrace) {
-            self.no_attrs("enum variants")?;
-            let lo = self.span().lo;
-            let name = self.expect_ident()?;
-            let kind = if self.eat(Punct::Eq) {
-                VariantKind::Unit { discriminant: Some(Box::new(self.expr()?)) }
-            } else if self.at(Punct::LParen) {
-                self.variant_payload()?
-            } else if self.at(Punct::LBrace) {
-                let span = self.span();
-                self.error_hint(
-                    "the fields of a record variant are written in parentheses: `Rect(f32 w, f32 h)`",
-                    span,
-                    "replace `{ .. }` by `( .. )` and separate the fields with `,`",
-                );
-                return Err(Fatal);
-            } else {
-                VariantKind::Unit { discriminant: None }
-            };
-            variants.push(Variant { id: DUMMY_ID, name, kind, span: self.span_from(lo) });
+        while !self.at(close) {
+            variants.push(self.variant()?);
             if !self.eat(Punct::Comma) {
                 break;
             }
         }
-        self.expect(Punct::RBrace)?;
+        let close_span = self.span();
+        self.expect(close)?;
+        if braces {
+            self.braced_variants_error(open, close_span);
+        }
         Ok(EnumItem { copy, name, generics, variants })
+    }
+
+    /// One variant of an enum: `Name [= discriminant]`, `Name(T, ..)` or `Name(T name, ..)`.
+    fn variant(&mut self) -> PResult<Variant> {
+        self.no_attrs("enum variants")?;
+        let lo = self.span().lo;
+        let name = self.expect_ident()?;
+        let kind = if self.eat(Punct::Eq) {
+            VariantKind::Unit { discriminant: Some(Box::new(self.expr()?)) }
+        } else if self.at(Punct::LParen) {
+            self.variant_payload()?
+        } else if self.at(Punct::LBrace) {
+            let span = self.span();
+            self.error_hint(
+                "the fields of a record variant are written in parentheses: `Rect(f32 w, f32 h)`",
+                span,
+                "replace `{ .. }` by `( .. )` and separate the fields with `,`",
+            );
+            return Err(Fatal);
+        } else {
+            VariantKind::Unit { discriminant: None }
+        };
+        Ok(Variant { id: DUMMY_ID, name, kind, span: self.span_from(lo) })
+    }
+
+    /// Reports the variant list of an enum written in braces (the form before D96), at both braces.
+    fn braced_variants_error(&mut self, open: Span, close: Span) {
+        self.push_error(ParseError {
+            msg: "enum variants are listed in parentheses: `enum Foo(A, B)`".into(),
+            span: open,
+            notes: vec![
+                "the variants are written like the fields of a struct (`struct Point(u32 x, u32 y)`); braces \
+                 enclose blocks and bodies only"
+                    .into(),
+                "hint: replace `{` by `(` and `}` by `)`".into(),
+            ],
+            labels: vec![(close, "... and this `}` by `)`".into())],
+        });
     }
 
     /// `( T {, T} [,] )` (a tuple variant) or `( T name {, T name} [,] )` (a record variant, D68): either every

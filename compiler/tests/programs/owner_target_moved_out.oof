@@ -18,10 +18,10 @@ impl Leaf {
     *Leaf b,
 )
 
-@affine enum Shape {
+@affine enum Shape(
     Dot,
     Two(*Leaf, *Leaf),
-}
+)
 
 // partially moves the target out: `b` is destroyed with the shell at the end of the function
 *Leaf first(*Pair p) {

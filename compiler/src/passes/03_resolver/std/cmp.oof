@@ -3,7 +3,7 @@
 // Primitive types implement both traits where the operators are built in.
 
 // The result of `Ord::cmp`.
-pub copy enum Ordering { Less, Equal, Greater }
+pub copy enum Ordering(Less, Equal, Greater)
 
 // Equality.
 pub trait Eq {

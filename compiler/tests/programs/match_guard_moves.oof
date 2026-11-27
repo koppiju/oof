@@ -13,10 +13,10 @@ impl Leaf {
     }
 }
 
-@affine enum Tree {
+@affine enum Tree(
     Leaf(*Leaf),
     Pair(*Leaf, *Leaf),
-}
+)
 
 // sum type: the first arm's guard reads the payloads in place; on failure the second arm moves them
 i32 weigh(Tree t) {

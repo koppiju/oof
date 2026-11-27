@@ -63,7 +63,7 @@ fn brackets_after_a_name_depend_on_what_it_denotes() {
     // a global array is indexed
     ok("[u8; 2] TABLE = [1, 2]\nu8 main() { a := TABLE[1]; 0 }");
     // a generic struct and a payload-free variant of a generic enum take type arguments
-    let generic = "copy struct P[T](T v)\ncopy enum M[T] { Just(T), Nothing }\n";
+    let generic = "copy struct P[T](T v)\ncopy enum M[T](Just(T), Nothing)\n";
     ok(&format!("{generic}u8 main() {{ p := P[u16](1); u16 v = p.v; m := M::Nothing[u32]; 0 }}"));
     err(&format!("{generic}u8 main() {{ p := P[u16](1); u8 v = p.v; 0 }}"), "mismatched types");
     // brackets after a function name must hold a type
@@ -108,13 +108,13 @@ fn bounds_are_checked_at_instantiation() {
 #[test]
 fn generic_enums_and_patterns() {
     let t = ok(
-        "copy enum Opt[T] { No, Yes(T) }\n\
+        "copy enum Opt[T](No, Yes(T))\n\
          T get[T](Opt[T] o, T d) { match o { Opt::Yes(v) => v, Opt::No => d } }\n\
          u8 main() { a := get(Opt::Yes(3u8), 4); Opt[bool] n = Opt::No; b := get(n, true); 0 }",
     );
     assert_eq!(local_ty(&t, "a"), "u8");
     assert_eq!(local_ty(&t, "b"), "bool");
-    err("copy enum Opt[T] { No, Yes(T) }\nu8 main() { n := Opt::No; 0 }", "cannot infer the type argument `T` of `Opt`");
+    err("copy enum Opt[T](No, Yes(T))\nu8 main() { n := Opt::No; 0 }", "cannot infer the type argument `T` of `Opt`");
 }
 
 #[test]

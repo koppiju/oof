@@ -126,13 +126,13 @@ fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
 #[test]
 fn variants_error_ids_modules_and_globals() {
     let s = symbols(
-        "use std.io\ncopy enum Color { Red, Rgb(u8 r, u8 g, u8 b) }\nerrset IoErr { NOT_FOUND }\nmut u32 COUNT = 0\n\
+        "use std.io\ncopy enum Color(Red, Rgb(u8 r, u8 g, u8 b))\nerrset IoErr { NOT_FOUND }\nmut u32 COUNT = 0\n\
          u32 f(Color c) !IoErr {\n    match c {\n        Color::Rgb(r, _, _) => io::println(\"%\", r),\n        Color::Red => oof::NOT_FOUND,\n    }\n    COUNT += 1\n    return COUNT\n}\n",
     );
     assert_eq!(s.resolves("Rgb", 1, 0).signature, "Color::Rgb(u8 r, u8 g, u8 b)");
     assert_eq!(s.resolves("Red", 1, 0).signature, "Color::Red");
     s.resolves("Color", 2, 0);
-    assert_eq!(s.at("Color", 0).signature, "copy enum Color { Red, Rgb }");
+    assert_eq!(s.at("Color", 0).signature, "copy enum Color(Red, Rgb)");
     assert_eq!(s.at("IoErr", 1).signature, "errset IoErr { NOT_FOUND }");
     assert_eq!(s.resolves("NOT_FOUND", 1, 0).signature, "IoErr::NOT_FOUND");
     assert_eq!(s.resolves("COUNT", 2, 0).signature, "mut u32 COUNT");

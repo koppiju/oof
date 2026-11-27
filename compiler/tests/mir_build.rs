@@ -760,7 +760,7 @@ fn#7(_1: u32) -> fallible(u32 !errset(#4)) {
 }
 
 
-const ITEM: &str = "@affine struct Res(*i32 p)\n@affine enum Item { Pair(Res, Res), Nothing }\n";
+const ITEM: &str = "@affine struct Res(*i32 p)\n@affine enum Item(Pair(Res, Res), Nothing)\n";
 
 /// Moving a payload field out of an enum consumes the enum: it is moved into a temporary, the bindings take their
 /// fields from there, and the payload fields not moved out are destroyed right away (book: `expr/match.md`).
@@ -775,14 +775,14 @@ fn moving_a_payload_consumes_the_enum() {
     let bad = build(&format!("{ITEM}u0 f(Item it) {{ if Item::Pair(a, _) = it {{ }}\n x := it }}\nu8 main() {{ 0 }}"));
     assert_eq!(bad.errors(), vec!["use of moved value `it`"]);
     // copies leave the enum intact
-    let ok = build("copy enum Pt { P(i32, i32) }\nu0 f(Pt p) { if Pt::P(x, _) = p { }\n q := p }\nu8 main() { 0 }");
+    let ok = build("copy enum Pt(P(i32, i32))\nu0 f(Pt p) { if Pt::P(x, _) = p { }\n q := p }\nu8 main() { 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
 /// A copy of an enum holding links retains the links of the variant held: the retain names the whole value.
 #[test]
 fn copying_an_enum_with_links_retains_them() {
-    let b = build("copy struct N(i32 v)\ncopy enum R { One(&N), Nothing }\nu0 f(&N n) { r := R::One(n)\n s := r }\nu8 main() { 0 }");
+    let b = build("copy struct N(i32 v)\ncopy enum R(One(&N), Nothing)\nu0 f(&N n) { r := R::One(n)\n s := r }\nu8 main() { 0 }");
     let f = b.body("f");
     let retains: Vec<String> = f
         .blocks

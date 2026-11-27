@@ -6,19 +6,19 @@ use std.io
 @affine struct Res(i32 id)
 impl Res { @implicit pub u0 drop(Self self) { io::println("drop res %", self.id) } }
 
-@affine enum Slot {
+@affine enum Slot(
     Full(Res, Res),
     Half(Res r, i32 n),
     Empty,
-}
+)
 impl Slot { @implicit pub u0 drop(Self self) { io::println("drop slot") } }
 
-@affine enum Item {
+@affine enum Item(
     Single(Res),
     Pair(Res, Res),
     Boxed(*Res),
     Nothing,
-}
+)
 
 i32 take_first(Item it) {
     match it {

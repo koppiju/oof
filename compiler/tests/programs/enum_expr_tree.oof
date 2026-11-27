@@ -2,12 +2,12 @@
 // An expression tree as a sum type whose variants own their sub-expressions.
 use std.io
 
-@affine enum Expr {
+@affine enum Expr(
     Num(i64),
     Add(*Expr, *Expr),
     Mul(*Expr, *Expr),
     Neg(*Expr),
-}
+)
 
 i64 eval(&Expr e) {
     match *e {

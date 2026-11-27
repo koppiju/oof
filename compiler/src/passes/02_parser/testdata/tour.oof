@@ -22,10 +22,10 @@ copy struct Pair[A, B](A first, B second)
 @impl(Clone)
 @affine pub struct Buf[T]([T] items,)
 
-copy enum Color { Red, Green, Blue }
-pub copy enum HttpStatus { Ok = 200, NotFound = 404, Teapot = 418, }
-copy enum Shape { Circle(f32), Rect(f32 w, f32 h), Empty }
-@affine enum List[T] { Cons(T, ?*List[T]), Nil }
+copy enum Color(Red, Green, Blue)
+pub copy enum HttpStatus(Ok = 200, NotFound = 404, Teapot = 418,)
+copy enum Shape(Circle(f32), Rect(f32 w, f32 h), Empty)
+@affine enum List[T](Cons(T, ?*List[T]), Nil)
 
 errset IoErr { NOT_FOUND, DENIED, BROKEN_PIPE }
 errset ParseErr { BAD_TOKEN, UNEXPECTED_EOF, }

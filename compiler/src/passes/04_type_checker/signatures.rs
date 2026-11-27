@@ -68,7 +68,7 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(e.name.span, format!("enum `{}` needs at least one variant", e.name.name))
                     .note("an enum without variants has no values")
-                    .hint(format!("add a variant: `enum {} {{ A }}`", e.name.name));
+                    .hint(format!("add a variant: `enum {}(A)`", e.name.name));
                 self.emit(d);
             }
             let variants = self.enum_variants(module, e);

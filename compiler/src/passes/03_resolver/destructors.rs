@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn linear_types_without_destructor_get_one() {
-        let p = load("struct L(i32 v)\nenum E { A, B }\nstruct G[T, U: Eq](T t, U u)\nimpl L { u0 f() {} }\n");
+        let p = load("struct L(i32 v)\nenum E(A, B)\nstruct G[T, U: Eq](T t, U u)\nimpl L { u0 f() {} }\n");
         assert_eq!(drops(&p, "L"), [true]);
         assert_eq!(drops(&p, "E"), [true]);
         assert_eq!(drops(&p, "G"), [true]);
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn copy_affine_and_written_destructors_get_none() {
         let p = load(
-            "copy struct C(i32 v)\n@affine struct A(i32 v)\ncopy enum K { X }\nstruct W(i32 v)\n\
+            "copy struct C(i32 v)\n@affine struct A(i32 v)\ncopy enum K(X)\nstruct W(i32 v)\n\
              impl W { u0 drop(Self self) {} }\nstruct V[T](T v)\nimpl[T] V[T] { @implicit pub u0 drop(Self self) {} }\n",
         );
         assert!(drops(&p, "C").is_empty());

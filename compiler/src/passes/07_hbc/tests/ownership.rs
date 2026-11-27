@@ -119,7 +119,7 @@ fn ownership_through_a_link_into_element_storage() {
 /// checked unless the payload types of the enum cannot own the destination (type-level, over all variants).
 #[test]
 fn ownership_of_owners_in_enum_payloads() {
-    let src = "copy struct Leaf(i32 x)\n@affine enum Kid { Leaf(*Leaf), Node(*Tree), Empty }\n@affine enum Leaves { One(*Leaf), Two(*Leaf, *Leaf) }\n\
+    let src = "copy struct Leaf(i32 x)\n@affine enum Kid(Leaf(*Leaf), Node(*Tree), Empty)\n@affine enum Leaves(One(*Leaf), Two(*Leaf, *Leaf))\n\
                @affine struct Tree(Kid kid, Leaves leaves)\n";
     let o = run(&format!("{src}u0 put(&mut Tree t, *Tree k) {{ t.kid = Kid::Node(k) }}\nu8 main() {{ 0 }}"));
     assert!(!o.reasons("put", RtKind::OwnershipCheck).is_empty());

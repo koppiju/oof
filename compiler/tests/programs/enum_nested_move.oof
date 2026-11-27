@@ -2,8 +2,8 @@
 // A payload cannot be moved out of an enum nested in another enum's payload (behind an owner): the nested enum
 // would be left moved-out where drop elaboration cannot see it.
 @affine struct Res(i32 id)
-@affine enum Inner { Has(Res), Empty }
-@affine enum Outer { Wrap(*Inner), Nothing }
+@affine enum Inner(Has(Res), Empty)
+@affine enum Outer(Wrap(*Inner), Nothing)
 
 i32 f(Outer o) {
     match o {

@@ -302,7 +302,7 @@ fn definitions_and_references_span_the_modules_of_the_program() {
 #[test]
 fn document_symbols_are_nested() {
     let main = uri(&workspace("document_symbols").join("main.oof"));
-    let text = "copy enum Color { Red, Green }\ncopy struct C(u32 n)\nimpl C {\n    u32 .get() { this.n }\n}\nu8 main() { 0 }\n";
+    let text = "copy enum Color(Red, Green)\ncopy struct C(u32 n)\nimpl C {\n    u32 .get() { this.n }\n}\nu8 main() { 0 }\n";
     let mut client = Client::start();
     client.open(&main, text);
     let symbols = client.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } }));

@@ -9,7 +9,7 @@ impl Buf { @implicit pub u0 drop(Self self) { io::println("buf % freed", self.si
 
 struct File(i32 fd, *Buf buf)
 
-enum Mode { Read, Write(*Buf) }
+enum Mode(Read, Write(*Buf))
 
 // a generic linear struct has no implicit bound: it may hold a promise, as long as its values are consumed without
 // its provided destructor (which could not destroy the promise)

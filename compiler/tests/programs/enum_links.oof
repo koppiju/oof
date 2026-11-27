@@ -4,11 +4,11 @@ use std.io
 
 copy struct Node(i32 value)
 
-copy enum Ref {
+copy enum Ref(
     One(&Node),
     Two(&Node, &Node),
     Nothing,
-}
+)
 
 i32 sum(Ref r) {
     match r {

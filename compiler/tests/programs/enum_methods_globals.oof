@@ -1,7 +1,7 @@
 //@ run
 // Sum types with methods (`Self::V` paths), as struct fields, return values and constant global initializers.
 use std.io
-copy enum Shape { Circle(f64), Rect(f64 w, f64 h), Empty }
+copy enum Shape(Circle(f64), Rect(f64 w, f64 h), Empty)
 impl Shape {
     f64 .area() { match *this { Self::Circle(r) => 3.0 * r * r, Self::Rect(w, h) => w * h, Self::Empty => 0.0 } }
     Shape unit() { Self::Rect(h: 1.0, w: 1.0) }

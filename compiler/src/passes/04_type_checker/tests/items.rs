@@ -40,7 +40,7 @@ fn malformed_constructors_are_reported() {
     err("copy struct P(i32 x)\nimpl P { Self init(i32 a) { Self(a) } }\nu8 main() { 0 }", "are the field types");
     err("copy struct P(i32 x)\nimpl P { u0 mut.init(u8 a) {} }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
     err("copy struct P(i32 x)\nimpl P { i32 init(u8 a) { 1 } }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
-    err("copy enum E { A }\nimpl E { Self init(u8 a) { E::A } }\nu8 main() { 0 }", "only structs can declare a constructor");
+    err("copy enum E(A)\nimpl E { Self init(u8 a) { E::A } }\nu8 main() { 0 }", "only structs can declare a constructor");
     err(
         "copy struct P(i32 x)\nimpl P { override Self init(i32 a) { Self(a) } }\nu8 main() { 0 }",
         "`override` is only allowed in trait impls",
@@ -108,7 +108,7 @@ fn struct_rules() {
 /// A `copy struct` is a copy type, every other struct is moved (`docs/language-reference/src/items/structs.md`).
 #[test]
 fn copy_types_hold_copy_types_only() {
-    ok("copy enum Color { Red, Green }\ncopy struct S(i32 a, &i32 r, ?u8 o, [f32; 2] xy, Color c, ?&mut S next)\n\
+    ok("copy enum Color(Red, Green)\ncopy struct S(i32 a, &i32 r, ?u8 o, [f32; 2] xy, Color c, ?&mut S next)\n\
         u8 main() { v := 1; a := S(1, &v, none, [1.0, 2.0], Color::Red, none); b := a; c := a; 0 }");
     ok("copy struct P(i32 x)\ncopy struct Line(P from, P to)\nu8 main() { 0 }");
     ok("copy struct P(i32 x)\n@affine struct Shape(P origin, *P extent, [P] points, ?*Shape next)\nu8 main() { 0 }");
@@ -122,8 +122,8 @@ fn copy_types_hold_copy_types_only() {
     err("@affine struct C(i32 v)\ncopy struct S(C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `C`");
     err("@affine struct C(i32 v)\ncopy struct S(?C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `?C`");
     err("copy struct S(Promise[i32] p)\nu8 main() { 0 }", "field `p` of the copy type `S` has type `Promise[i32]`");
-    err("copy enum E { A(*i32) }\nu8 main() { 0 }", "payload 1 of variant `A` of the copy type `E` has type `*i32`");
-    err("copy enum E { R(*i32 p) }\nu8 main() { 0 }", "field `p` of variant `R` of the copy type `E` has type `*i32`");
+    err("copy enum E(A(*i32))\nu8 main() { 0 }", "payload 1 of variant `A` of the copy type `E` has type `*i32`");
+    err("copy enum E(R(*i32 p))\nu8 main() { 0 }", "field `p` of variant `R` of the copy type `E` has type `*i32`");
     err_labeled(
         "copy struct F(i32 fd)\nimpl F { @implicit pub u0 drop(Self self) { } }\nu8 main() { 0 }",
         "the copy type `F` cannot have a destructor [the values of a copy type are duplicated bit by bit and never \
@@ -139,8 +139,8 @@ fn copy_types_hold_copy_types_only() {
 fn removed_and_misplaced_type_attributes() {
     err("@copy\ncopy struct S(i32 v)\nu8 main() { 0 }", "hint: declare a copy type");
     err("@clone\n@affine struct C(*i32 v)\nu8 main() { 0 }", "hint: write `@impl(Clone)`");
-    err("@copy\ncopy enum E { A }\nu8 main() { 0 }", "the attribute `@copy` does not exist");
-    err("@impl(Clone)\ncopy enum E { A }\nu8 main() { 0 }", "`@impl` is only allowed on structs");
+    err("@copy\ncopy enum E(A)\nu8 main() { 0 }", "the attribute `@copy` does not exist");
+    err("@impl(Clone)\ncopy enum E(A)\nu8 main() { 0 }", "`@impl` is only allowed on structs");
     err("@impl(Clone)\nu8 main() { 0 }", "`@impl` is only allowed on structs");
     err("@affine\nu8 main() { 0 }", "`@affine` is only allowed on structs and enums");
 }

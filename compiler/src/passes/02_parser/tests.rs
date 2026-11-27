@@ -955,9 +955,9 @@ fn move_types() {
     assert!(s.copy.is_none());
     assert_eq!((s.name.name.as_str(), s.generics.len(), s.fields.len()), ("List", 1, 2));
     assert_eq!(ty_str(&s.fields[0].ty), "[T]");
-    let ItemKind::Enum(e) = only_item("copy enum Color { Red, Green }").kind else { panic!() };
+    let ItemKind::Enum(e) = only_item("copy enum Color(Red, Green)").kind else { panic!() };
     assert!(e.copy.is_some());
-    let ItemKind::Enum(e) = only_item("enum Mode { Fast, Slow }").kind else { panic!() };
+    let ItemKind::Enum(e) = only_item("enum Mode(Fast, Slow)").kind else { panic!() };
     assert!(e.copy.is_none());
     // `copy` is a contextual keyword: elsewhere it is an identifier
     let ItemKind::Fn(f) = only_item("u32 copy(u32 copy) { copy }").kind else { panic!() };
@@ -984,7 +984,7 @@ fn class_is_reported_and_parsed_as_struct() {
 
 #[test]
 fn enums() {
-    let ItemKind::Enum(en) = only_item("@affine pub enum H { Ok = 200, NotFound, Circle(f32, ?*H), Rect(f32 w, f32 h), }").kind else {
+    let ItemKind::Enum(en) = only_item("@affine pub enum H(Ok = 200, NotFound, Circle(f32, ?*H), Rect(f32 w, f32 h),)").kind else {
         panic!()
     };
     assert_eq!(en.variants.len(), 4);
@@ -992,9 +992,26 @@ fn enums() {
     assert!(matches!(&en.variants[1].kind, VariantKind::Unit { discriminant: None }));
     assert!(matches!(&en.variants[2].kind, VariantKind::Tuple(ts) if ts.len() == 2));
     assert!(matches!(&en.variants[3].kind, VariantKind::Record(fs) if fs.len() == 2));
-    let ItemKind::Enum(en) = only_item("@affine enum List[T] { Cons(T, ?*List[T]), Nil }").kind else { panic!() };
+    let ItemKind::Enum(en) = only_item("@affine enum List[T](Cons(T, ?*List[T]), Nil)").kind else { panic!() };
     assert_eq!(en.generics.len(), 1);
-    assert_eq!(module_errors("copy enum E { @x A }")[0].0, "attributes are not allowed on enum variants");
+    assert_eq!(module_errors("copy enum E(@x A)")[0].0, "attributes are not allowed on enum variants");
+}
+
+/// D96: the brace form of a variant list is an error at both braces, but the enum is still parsed (with all variants)
+/// so that later items are checked.
+#[test]
+fn enum_variants_in_braces() {
+    let src = "copy enum Color { Red, Rgb(u8 r, u8 g, u8 b) }\nu8 main() { 0 }";
+    let (module, errors) = parse_module(src);
+    assert_eq!(errors.len(), 1);
+    let error = &errors[0];
+    assert_eq!(error.msg, "enum variants are listed in parentheses: `enum Foo(A, B)`");
+    assert_eq!(&src[error.span.lo..error.span.hi], "{");
+    assert_eq!(&src[error.labels[0].0.lo..error.labels[0].0.hi], "}");
+    assert!(error.notes.iter().any(|n| n.starts_with("hint: replace `{` by `(`")));
+    let ItemKind::Enum(en) = &module.items[0].kind else { panic!() };
+    assert_eq!(en.variants.len(), 2);
+    assert_eq!(module.items.len(), 2);
 }
 
 #[test]
@@ -1157,7 +1174,7 @@ fn attributes() {
 #[test]
 fn item_errors_and_recovery() {
     // errors in several items: each is reported and the remaining items are parsed
-    let src = "u32 f(u32 a { a }\ncopy struct S(u32)\nu32 X = ;\nu32 g() { 1 }\ncopy enum E { A }";
+    let src = "u32 f(u32 a { a }\ncopy struct S(u32)\nu32 X = ;\nu32 g() { 1 }\ncopy enum E(A)";
     let (module, errors) = parse_module(src);
     let msgs: Vec<_> = errors.iter().map(|e| (e.msg.as_str(), &src[e.span.lo..e.span.hi])).collect();
     assert_eq!(
