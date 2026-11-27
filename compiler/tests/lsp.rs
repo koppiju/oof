@@ -247,7 +247,7 @@ fn the_capabilities_include_the_navigation_and_editing_requests() {
     }
     let capabilities = &client.capabilities;
     assert_eq!(capabilities["renameProvider"]["prepareProvider"], json!(true));
-    assert_eq!(capabilities["completionProvider"]["triggerCharacters"], json!([".", ":"]));
+    assert_eq!(capabilities["completionProvider"]["triggerCharacters"], json!([".", ":", ">"]));
     assert_eq!(capabilities["semanticTokensProvider"]["full"], json!(true));
     client.shutdown();
 }
@@ -516,6 +516,62 @@ fn completion_offers_members_and_path_items_in_half_written_code() {
     let text = format!("{COMPLETION_PROGRAM}    o := Point::or\n}}\n");
     client.change(&main, 4, &text);
     assert_eq!(client.completions_after(&main, &text, "Point::or", 0), vec!["origin: Point origin()"]);
+    client.shutdown();
+}
+
+const MOVE_PROGRAM: &str = "struct Tok(u32 n)\nimpl Tok {\n    u32 redeem(Self self, u32 bonus) { n := self.n\n self->drop()\n n + bonus }\n    \
+    u32 .peek() { this.n }\n    u0 drop(Self self) {}\n}\ncopy struct P(u32 x)\nimpl P {\n    u32 twice(Self self) { self.x * 2 }\n}\n\
+    u8 main() {\n    t := Tok(1)\n    l := &t\n    c := P(1)\n    w := context { 1 }\n";
+
+/// D101: after the `.` of a receiver that may be moved, the functions taking it by value are offered as `->name`, and
+/// accepting one replaces the `.` by `->`; after `->`, only those functions are offered.
+#[test]
+fn completion_offers_consuming_functions_of_movable_receivers() {
+    let main = uri(&workspace("completion_moves").join("main.oof"));
+    let mut client = Client::start();
+    let text = format!("{MOVE_PROGRAM}    q := t.\n}}\n");
+    client.open(&main, &text);
+    let items = client.completions_after(&main, &text, "t.", 0);
+    assert_eq!(items, vec!["n: u32 n", "peek: u32 .peek()", "->redeem: moves `t`", "->drop: moves `t`"]);
+    let offset = text.rfind("t.").unwrap() + 2;
+    let line = text[..offset].matches('\n').count();
+    let params = json!({ "textDocument": { "uri": main }, "position": { "line": line, "character": 11 } });
+    let result = client.request("textDocument/completion", params);
+    let redeem = result.as_array().unwrap().iter().find(|i| i["label"] == "->redeem").unwrap().clone();
+    assert_eq!((redeem["filterText"].clone(), redeem["insertText"].clone()), (json!("redeem"), json!("redeem")));
+    let edit = &redeem["additionalTextEdits"][0];
+    assert_eq!((edit["newText"].clone(), edit["range"]["start"]["character"].clone()), (json!("->"), json!(10)));
+    // links and copy values are not moved
+    for (receiver, version) in [("l", 2), ("c", 3)] {
+        let text = format!("{MOVE_PROGRAM}    q := {receiver}.\n}}\n");
+        client.change(&main, version, &text);
+        let items = client.completions_after(&main, &text, &format!("{receiver}."), 0);
+        assert!(!items.iter().any(|i| i.starts_with("->")), "{receiver}: {items:#?}");
+    }
+    let text = format!("{MOVE_PROGRAM}    q := w.\n}}\n");
+    client.change(&main, 4, &text);
+    assert_eq!(client.completions_after(&main, &text, "w.", 0), vec!["->join: moves `w`", "->cancel: moves `w`"]);
+    let text = format!("{MOVE_PROGRAM}    q := c->\n}}\n");
+    client.change(&main, 5, &text);
+    assert_eq!(client.completions_after(&main, &text, "c->", 0), vec!["twice: u32 twice(P self)"]);
+    client.shutdown();
+}
+
+#[test]
+fn move_calls_have_signature_help_and_method_tokens() {
+    let main = uri(&workspace("move_calls").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, MOVE_PROGRAM);
+    let call = format!("{MOVE_PROGRAM}    x := t->redeem(");
+    let help = client.signature_at_end(&main, 2, &call);
+    assert_eq!(help, Some(("u32 redeem(Tok self, u32 bonus)".into(), "u32 bonus".into())));
+    let text = format!("{MOVE_PROGRAM}    x := t->redeem(1) + w->join()\n    return 0\n}}\n");
+    client.change(&main, 3, &text);
+    let tokens = semantic_tokens(&mut client, &main, &text);
+    let of =
+        |name: &str| tokens.iter().filter(|(t, _, _)| t == name).map(|(_, ty, m)| (ty.clone(), m.clone())).next_back();
+    assert_eq!(of("redeem"), Some(("method".into(), vec![])));
+    assert_eq!(of("join"), Some(("method".into(), vec!["defaultLibrary".to_string()])));
     client.shutdown();
 }
 

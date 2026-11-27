@@ -1,11 +1,12 @@
 //! Completion: the names in scope at the position (visible locals, the items of the module, its imports and the
 //! prelude, primitive types and the keywords that may start a statement or item there), the fields and methods of the
-//! receiver after `.`, and the items of the module, enum, struct or error set before `::`.
+//! receiver after `.`, the functions taking the receiver by value after `->` (also offered after the `.` of a receiver
+//! that may be moved, as `->name`, D101), and the items of the module, enum, struct or error set before `::`.
 //!
 //! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
 //! comment. The client filters the items by the name being written.
 
-use lsp_types::{CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind, Position};
+use lsp_types::{CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind, Position, TextEdit};
 
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
@@ -35,6 +36,10 @@ const ITEM_KEYWORDS: [&str; 12] =
 const PRIMITIVE_TYPES: [&str; 15] =
     ["u0", "bool", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64"];
 
+/// The functions consuming a promise, `p->join()` and `p->cancel()`, with their details.
+const PROMISE_FNS: [(&str, &str); 2] =
+    [("join", "T Promise::join(Promise[T] p)"), ("cancel", "u0 Promise::cancel(Promise[T] p)")];
+
 /// How the items are ordered when the client does not reorder them: locals first, keywords last.
 #[derive(Debug, Clone, Copy)]
 enum Rank {
@@ -54,8 +59,17 @@ impl FileView<'_> {
         let body = self.body_at(start);
         match trigger {
             Trigger::Member { dot } => {
-                let ty = body.as_ref().and_then(|b| self.receiver_type(b, dot));
-                ty.map(|ty| self.member_items(ty)).unwrap_or_default()
+                let Some(body) = body else { return Vec::new() };
+                let mut items = self.receiver_type(&body, dot).map(|ty| self.member_items(ty)).unwrap_or_default();
+                if let Some((receiver, ty)) = self.movable_receiver(&body, dot) {
+                    let dot = dot + source[dot..start].find('.').expect("the `.` of the trigger");
+                    items.extend(self.move_items(ty, &receiver, Span::new(dot, dot + 1)));
+                }
+                items
+            }
+            Trigger::Move { arrow } => {
+                let ty = body.as_ref().and_then(|b| self.receiver_type(b, arrow));
+                ty.map(|ty| self.consuming_items(ty)).unwrap_or_default()
             }
             Trigger::Path(segments) => self.path_items(&segments),
             Trigger::Name { statement } => self.scope_items(body.as_ref(), start, statement),
@@ -109,6 +123,51 @@ impl FileView<'_> {
         }
     }
 
+    /// The functions that `x->f(..)` may call for a receiver of type `ty` (no dereferencing, D101): the associated
+    /// functions taking `Self` by value, `join` and `cancel` of a promise.
+    fn consuming_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        match typed.types.kind(ty) {
+            TyKind::Promise(_) => PROMISE_FNS
+                .iter()
+                .map(|(name, detail)| plain_item(name, CompletionItemKind::METHOD, detail, Rank::Member))
+                .collect(),
+            _ => {
+                let items = self.def_items(self.consuming_fns(ty).into_iter(), Rank::Member);
+                items.into_iter().map(|i| CompletionItem { kind: Some(CompletionItemKind::METHOD), ..i }).collect()
+            }
+        }
+    }
+
+    /// The associated functions taking a value of type `ty` (a struct or enum) by value that may be named in this
+    /// file.
+    pub(super) fn consuming_fns(&self, ty: TyId) -> Vec<DefId> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        match typed.types.kind(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                let fns = self.fns_of(typed, *def, FnSig::takes_self);
+                fns.into_iter().filter(|d| self.accessible(*d)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The consuming functions of the movable `receiver` of type `ty` offered after its `.` (at `dot`): labelled
+    /// `->name`, filtered by the name, and accepting one replaces the `.` by `->` (D101).
+    fn move_items(&self, ty: TyId, receiver: &str, dot: Span) -> Vec<CompletionItem> {
+        let Some(range) = self.range(dot) else { return Vec::new() };
+        let arrow = TextEdit { range, new_text: "->".to_string() };
+        let moving = |item: CompletionItem| CompletionItem {
+            label: format!("->{}", item.label),
+            detail: Some(format!("moves `{receiver}`")),
+            filter_text: Some(item.label.clone()),
+            insert_text: Some(item.label.clone()),
+            additional_text_edits: Some(vec![arrow.clone()]),
+            ..item
+        };
+        self.consuming_items(ty).into_iter().map(moving).collect()
+    }
+
     /// The fields and methods declared for a receiver of type `ty`, after automatic dereferencing, that may be named
     /// in this file.
     pub(super) fn members_of(&self, ty: TyId) -> Vec<DefId> {
@@ -124,9 +183,14 @@ impl FileView<'_> {
         members.into_iter().filter(|d| self.accessible(*d)).collect()
     }
 
-    /// The methods of the struct or enum `def`: those of its inherent impls, then those of the traits it implements
-    /// (once per name).
+    /// The methods of the struct or enum `def`.
     fn methods(&self, typed: &Typed, def: DefId) -> Vec<DefId> {
+        self.fns_of(typed, def, |s| s.receiver.is_some())
+    }
+
+    /// The functions of the struct or enum `def` whose signature `pick` selects: those of its inherent impls, then
+    /// those of the traits it implements (once per name).
+    fn fns_of(&self, typed: &Typed, def: DefId, pick: impl Fn(&FnSig) -> bool) -> Vec<DefId> {
         let program = &self.analysis.program;
         let inherent = self.inherent_fns(def);
         let implemented = typed.generic.impls.iter().filter(|imp| match typed.types.kind(imp.self_ty) {
@@ -137,8 +201,7 @@ impl FileView<'_> {
         let traits = traits.flat_map(|t| t.members.iter().copied());
         let mut out: Vec<DefId> = Vec::new();
         for f in inherent.chain(traits) {
-            let is_method = fn_sig(typed, f).is_some_and(|s| s.receiver.is_some());
-            if is_method && !out.iter().any(|g| program.def(*g).name == program.def(f).name) {
+            if fn_sig(typed, f).is_some_and(&pick) && !out.iter().any(|g| program.def(*g).name == program.def(f).name) {
                 out.push(f);
             }
         }

@@ -15,6 +15,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::mir_build::TyCx;
 
 use super::FileView;
 
@@ -23,6 +24,8 @@ use super::FileView;
 pub(super) enum Trigger<'s> {
     /// a member after `receiver.`; the receiver ends at `dot`
     Member { dot: usize },
+    /// a function after `receiver->` (D101); the receiver ends at `arrow`
+    Move { arrow: usize },
     /// an item of the path `a::b::` (its segments)
     Path(Vec<&'s str>),
     /// a name in scope; `statement`: at the start of a statement or item
@@ -55,6 +58,8 @@ pub(super) fn trigger(source: &str, offset: usize) -> Option<(usize, Trigger<'_>
     let before = trimmed(source, start);
     let trigger = if let Some(receiver) = before.strip_suffix('.').filter(|r| !r.ends_with('.')) {
         Trigger::Member { dot: receiver.trim_end().len() }
+    } else if let Some(receiver) = before.strip_suffix("->") {
+        Trigger::Move { arrow: receiver.trim_end().len() }
     } else if before.ends_with("::") {
         Trigger::Path(path_before(source, before.len()))
     } else {
@@ -235,6 +240,26 @@ impl<'a> FileView<'a> {
         Some(ty)
     }
 
+    /// The receiver that ends at `end` if `->` may move it (D101): a chain of names `a.b.c` from a visible local that
+    /// reaches no value through a link, a raw address or shared-mutable storage (owners are followed: their targets
+    /// are owned), of a type whose values are moved rather than copied. Returns its text and its type.
+    pub(super) fn movable_receiver(&self, body: &BodyAt, end: usize) -> Option<(String, TyId)> {
+        let typed = self.analysis.typed.as_ref()?;
+        let source = &self.analysis.program.module(self.module).source;
+        let chain = name_chain(source, end);
+        let (first, fields) = chain.split_first()?;
+        let mut ty = body.body.local(body.local_named(first, end)?).ty;
+        for field in fields {
+            while let TyKind::Owner(target) = typed.types.kind(ty) {
+                ty = *target;
+            }
+            let TyKind::Struct { def, .. } = typed.types.kind(ty) else { return None };
+            ty = typed.structs.get(def)?.fields.iter().find(|f| f.name == *field)?.ty;
+        }
+        let tcx = TyCx { program: &self.analysis.program, typed };
+        (!tcx.is_copy(ty)).then(|| (chain.join("."), ty))
+    }
+
     /// The type of the field `name` of a value of type `ty` (after dereferencing).
     fn field_type(&self, ty: TyId, name: &str) -> Option<TyId> {
         let typed = self.analysis.typed.as_ref()?;
@@ -274,6 +299,8 @@ mod tests {
     fn triggers_are_read_from_the_text_before_the_position() {
         assert_eq!(at_end("    p.x"), Some((6, Trigger::Member { dot: 5 })));
         assert_eq!(at_end("f(a).\n"), Some((6, Trigger::Member { dot: 4 })));
+        assert_eq!(at_end("p->jo"), Some((3, Trigger::Move { arrow: 1 })));
+        assert_eq!(at_end("a.b ->"), Some((6, Trigger::Move { arrow: 3 })));
         assert_eq!(at_end("x := Color::Re"), Some((12, Trigger::Path(vec!["Color"]))));
         assert_eq!(at_end("util :: Shape ::"), Some((16, Trigger::Path(vec!["util", "Shape"]))));
         assert_eq!(at_end("{ re"), Some((2, Trigger::Name { statement: true })));

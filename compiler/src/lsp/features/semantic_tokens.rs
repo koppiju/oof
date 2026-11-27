@@ -1,6 +1,7 @@
 //! Semantic tokens (full document): every name classified by what it denotes, so that editors can tell types from
 //! values where the syntax cannot (D70: `f[x]` applies a generic function to a type argument or indexes a value),
-//! plus keywords, the contextual modifier `copy` and attributes.
+//! plus keywords, the contextual modifier `copy` and attributes. Functions called with `->` are methods, like the ones
+//! called with `.`.
 //!
 //! Names are classified by the symbol table (uses and declarations), primitive types and type parameters by their
 //! names; keywords and attributes come from the tokens of the file. A position keeps the first classification it
@@ -91,8 +92,10 @@ impl FileView<'_> {
     /// The semantic tokens of the file, in the relative encoding of the protocol.
     pub fn semantic_tokens(&self) -> SemanticTokens {
         let module = self.analysis.program.module(self.module);
-        let mut tokens = self.symbol_tokens();
         let (lexed, _) = lex(&module.source);
+        let mut tokens = self.symbol_tokens();
+        let promise_fns = move_call_tokens(&lexed, &mut tokens);
+        tokens.extend(promise_fns);
         let names: Vec<(Span, &str)> = lexed
             .iter()
             .filter_map(|t| match &t.kind {
@@ -213,6 +216,28 @@ fn copy_modifiers(items: &[ast::Item]) -> impl Iterator<Item = Token> + '_ {
         _ => None,
     });
     spans.map(|span| Token { span, ty: TokenType::Modifier, modifiers: 0 })
+}
+
+/// The functions called with `->` (D101) are classified as methods, like the functions called with `.`: the
+/// symbol tokens among `tokens` at those names become methods, and the functions of promises (`p->join()`,
+/// `p->cancel()`, which have no symbols) are returned as methods of the standard library.
+fn move_call_tokens(lexed: &[crate::passes::lexer::Token], tokens: &mut [Token]) -> Vec<Token> {
+    let called = lexed.windows(2).filter_map(|w| match (&w[0].kind, &w[1].kind) {
+        (TokenKind::Punct(Punct::Arrow), TokenKind::Ident(name)) => Some((w[1].loc, name.as_str())),
+        _ => None,
+    });
+    let mut builtin = Vec::new();
+    for (span, name) in called {
+        match tokens.iter_mut().find(|t| t.span == span) {
+            Some(t) if t.ty == TokenType::Function => t.ty = TokenType::Method,
+            Some(_) => {}
+            None if matches!(name, "join" | "cancel") => {
+                builtin.push(Token { span, ty: TokenType::Method, modifiers: DEFAULT_LIBRARY })
+            }
+            None => {}
+        }
+    }
+    builtin
 }
 
 /// The keywords and the attributes (`@name`, `@!name`) among the tokens of the file.

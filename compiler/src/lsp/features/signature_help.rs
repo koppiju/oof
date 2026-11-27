@@ -1,5 +1,6 @@
 //! Signature help: the declaration of the function, method, constructor or variant called at the position, with the
-//! parameter that the argument at the position is passed to (counted by the commas before it).
+//! parameter that the argument at the position is passed to (counted by the commas before it; the receiver of a
+//! move call `x->f(..)` is the first argument).
 //!
 //! The callee is the name before the `(` of the innermost call that is open at the position: the symbol the name
 //! refers to if the call was checked, otherwise what the name resolves to like completion resolves it (a method of
@@ -27,6 +28,9 @@ impl FileView<'_> {
         if start == name_end {
             return None;
         }
+        // `x->f(..)` passes `x` as the first parameter (D101)
+        let moves = matches!(trigger(source, start), Some((_, Trigger::Move { .. })));
+        let active = active + u32::from(moves);
         let symbols = self.callees(start, name_end).into_iter().map(|id| self.table().symbol(id));
         let signatures: Vec<_> = symbols.filter_map(|s| signature(&s.signature, &s.name)).collect();
         if signatures.is_empty() {
@@ -51,6 +55,7 @@ impl FileView<'_> {
         let name = &source[start..end];
         let defs: Vec<DefId> = match trigger(source, start).map(|(_, t)| t) {
             Some(Trigger::Member { dot }) => self.methods_named(dot, name),
+            Some(Trigger::Move { arrow }) => self.consuming_fns_named(arrow, name),
             Some(Trigger::Path(segments)) => {
                 let mut segments = segments;
                 segments.push(name);
@@ -67,6 +72,13 @@ impl FileView<'_> {
         let Some(body) = self.body_at(dot) else { return Vec::new() };
         let Some(ty) = self.receiver_type(&body, dot) else { return Vec::new() };
         self.members_of(ty).into_iter().filter(|d| self.analysis.program.def(*d).name == name).collect()
+    }
+
+    /// The functions named `name` that `->` may call with the receiver that ends at `arrow`.
+    fn consuming_fns_named(&self, arrow: usize, name: &str) -> Vec<DefId> {
+        let Some(body) = self.body_at(arrow) else { return Vec::new() };
+        let Some(ty) = self.receiver_type(&body, arrow) else { return Vec::new() };
+        self.consuming_fns(ty).into_iter().filter(|d| self.analysis.program.def(*d).name == name).collect()
     }
 
     /// What the path `segments` resolves to in this file.
