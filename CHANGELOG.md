@@ -3,6 +3,64 @@
 All notable changes to oof and its compiler. The project follows [semantic versioning](https://semver.org); while
 the version is 0.x, the language may change incompatibly between versions.
 
+## 0.0.5 — 2026-11-27
+
+Linear types and navigation: structs and enums are move types that must be consumed explicitly unless declared
+`copy` or `@affine`, and `class` is gone. The language server answers hover and navigation requests, also for
+half-written code, and every error explains its reason, shows the locations involved and gives a hint.
+
+### Language
+
+- A `struct` or `enum` without modifier is a move type and *linear*: the compiler provides an explicit, private,
+  field-wise destructor, and every value must be consumed on every path (`T::drop(x)` inside the declaring module,
+  a consuming function, or a move). Going out of scope, `discard` and overwriting such a value are errors.
+- `copy struct` / `copy enum` declare copy types (copy fields and payloads only, no destructor); `copy` is a
+  contextual keyword.
+- `@affine` makes a struct or enum affine everywhere: if all its fields are affine, the compiler provides an
+  implicit public destructor; otherwise a written `@implicit pub u0 drop(Self self)` must consume the linear fields.
+  Type parameters of such a type are implicitly bounded by the new prelude trait `Affine`.
+- Destructors are explicit unless marked `@implicit`; a private `@implicit` destructor makes the type affine inside
+  its module only. An implicit destructor may take optional fields out of its receiver.
+- Enum variants are listed in parentheses like struct fields: `copy enum Color(Red, Green, Blue)`,
+  `enum Shape(Circle(f32 r), Rect(f32 w, f32 h))`. The brace form is reported with a fix and still parsed.
+- A `context` captures the copy-typed locals it uses by value, also where it only reads them, so a promise such as
+  that of `Promise[u0] worker(u8 id) { context { .. id .. } }` may be returned. Writing such a captured copy inside
+  the context is an error; explicit links (`&x`, `&mut x`, `with`, `lock`, `for v in &x`) keep the structured rule.
+
+### Tooling
+
+- Language server: hover (the declaration of the name under the cursor in source syntax, its doc comment, and the
+  report entry of a remaining runtime check), go to definition, find references across the modules of a program,
+  and document symbols (the outline). The compiler builds a definition/reference table after type checking for
+  this, also for programs with errors.
+- Half-written code: the parser resumes at the next statement or item after a syntax error, a block that is not
+  closed yet ends before the next item, and a program with syntax errors is still type-checked, so the errors of
+  the intact items are shown (in the editor and by `oofc check` / `oofc build`).
+- Every diagnostic of the lexer, parser, resolver, type checker, hybrid borrow checking and static mode says why
+  the code is rejected, labels every location it talks about (the move, the link, the lock, the declaration, the
+  source of an expected type, the branches of a mismatch, ...) and gives a hint how to fix it; misspelled names
+  get suggestions.
+- The VS Code grammar highlights the `copy` modifier.
+
+### Fixed
+
+- `swap` of two owners generated C code that did not compile.
+- Overwriting an owner in a heap place checked the ownership of the install before the old value was destroyed, so
+  an ownership cycle closed by moves in the old value's destructor went undetected; the check now runs after the
+  destruction.
+
+### Removed
+
+- `class` (reported with a fix: write `struct`, or `@affine struct` if values may go out of scope) and the
+  `@explicit` attribute on destructors (explicit is the default).
+
+### Migration from 0.0.4
+
+- `class C(..)` → `@affine struct C(..)` (or `struct C(..)` if every value must be consumed explicitly);
+  `struct S(..)` → `copy struct S(..)`; `enum E { .. }` → `copy enum E(..)` for copy enums, `@affine enum E(..)`
+  for enums with move payloads; `@explicit u0 drop(..)` → `u0 drop(..)`; an implicit destructor is written
+  `@implicit pub u0 drop(..)`.
+
 ## 0.0.4 — 2026-11-26
 
 Editor support and readable diagnostics: a language server shows errors and every remaining runtime check while

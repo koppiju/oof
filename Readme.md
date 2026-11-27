@@ -39,16 +39,19 @@ first release of the new multi-pass compiler: the sequential core of the languag
 the instrumentation report, static mode and a C backend. Version **0.0.2** adds lambdas, collecting `for` loops,
 user-defined constructors and several syntax changes, **0.0.3** removes overflow checks the compiler can prove
 unnecessary and gives heap objects only the header fields they use, and **0.0.4** adds the language server
-(`oofc lsp`) with a VS Code extension and readable error output. Concurrency is included as a preview.
+(`oofc lsp`) with a VS Code extension and readable error output. **0.0.5** makes structs and enums move types
+that must be consumed explicitly unless declared `copy` or `@affine`, replaces `class` by them, and adds hover
+and navigation to the language server; every error now explains its reason and gives a hint. Concurrency is
+included as a preview.
 
-| Part | State in 0.0.4 |
+| Part | State in 0.0.5 |
 |---|---|
 | language reference | written; features of later versions are marked as planned |
 | lexer, parser, name resolution, type checking | done |
 | monomorphization, MIR construction, drop elaboration | done |
 | hybrid borrow checking (runtime checks + static elimination), report, `--static` | done |
 | C backend and runtime (`oofrt`) | done |
-| language server (`oofc lsp`), VS Code extension | diagnostics and runtime checks in the editor |
+| language server (`oofc lsp`), VS Code extension | diagnostics, runtime checks, hover, go to definition, references, outline |
 | concurrency (`context`, `smu`, `lock`) | preview |
 
 The repository grew out of `mini-oof`, a subset of oof built to demonstrate hybrid borrow checking; its compiler has
