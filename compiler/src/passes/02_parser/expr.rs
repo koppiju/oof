@@ -122,7 +122,8 @@ impl Parser {
             self.deepen()?;
             let op_span = self.span();
             if last_non_assoc == Some(bp) {
-                self.error(chain_message(bp), op_span);
+                let (msg, hint) = chain_message(bp);
+                self.error_hint(msg, op_span, hint);
             }
             self.bump();
             let kind = match op {
@@ -436,7 +437,7 @@ impl Parser {
     fn reject_turbofish(&mut self) {
         if self.at(Punct::ColonColon) && self.nth_is(1, Punct::LBracket) {
             let span = self.bump();
-            self.error("type arguments follow the name directly: write `f[T]`, not `f::[T]`", span);
+            self.error_hint("type arguments follow the name directly: write `f[T]`, not `f::[T]`", span, "remove `::`");
         }
     }
 
@@ -482,7 +483,11 @@ impl Parser {
         match base.kind {
             ExprKind::Path { path, type_args: none } if none.is_empty() => ExprKind::Path { path, type_args },
             kind => {
-                self.error("type arguments must follow the name of a generic function or type", base.span);
+                self.error_hint(
+                    "type arguments must follow the name of a generic function or type",
+                    base.span,
+                    "write the brackets right after the name: `f[T](..)`",
+                );
                 kind
             }
         }
@@ -498,7 +503,11 @@ impl Parser {
                 BracketArg::Expr(e) => match e.as_type() {
                     Some(t) => types.push(t),
                     None => {
-                        self.error("expected a type argument (an index is a single expression)", e.span);
+                        self.error_hint(
+                            "expected a type argument (an index is a single expression)",
+                            e.span,
+                            "write types between the brackets, or index with a single expression",
+                        );
                         break;
                     }
                 },
@@ -677,7 +686,11 @@ impl Parser {
     /// `(params) => body`.
     fn reject_fn_lambda(&mut self) -> Fatal {
         let span = self.span();
-        self.error("expected expression, found `fn`; lambdas are written `(params) => body`", span);
+        self.error_hint(
+            "expected expression, found `fn`; lambdas are written `(params) => body`",
+            span,
+            "write the lambda as `(T x) => body`",
+        );
         Fatal
     }
 
@@ -873,12 +886,12 @@ impl Parser {
     }
 }
 
-fn chain_message(bp: u8) -> &'static str {
+fn chain_message(bp: u8) -> (&'static str, &'static str) {
     match bp {
-        BP_ASSIGN => "assignments cannot be chained; use separate statements",
-        BP_RANGE => "range operators cannot be chained; use parentheses",
-        6 => "equality operators cannot be chained; use parentheses",
-        _ => "comparison operators cannot be chained; use parentheses",
+        BP_ASSIGN => ("assignments cannot be chained; use separate statements", "write `a = x` and `b = x` separately"),
+        BP_RANGE => ("range operators cannot be chained; use parentheses", "group the ranges with parentheses"),
+        6 => ("equality operators cannot be chained; use parentheses", "write `a == b && b == c`"),
+        _ => ("comparison operators cannot be chained; use parentheses", "write `a < b && b < c`"),
     }
 }
 

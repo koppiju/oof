@@ -78,7 +78,11 @@ impl Parser {
             let inner = self.nth_is(1, Punct::Bang);
             let attr = self.attribute()?;
             if inner {
-                self.error("inner attributes `@!` are only allowed at the start of a module", attr.span);
+                self.error_hint(
+                    "inner attributes `@!` are only allowed at the start of a module",
+                    attr.span,
+                    "move the attribute to the top of the file, or write `@` to attribute the next item",
+                );
             } else {
                 attrs.push(attr);
             }
@@ -89,7 +93,7 @@ impl Parser {
     /// Attributes where none are allowed (struct fields, enum variants): parsed and reported.
     fn no_attrs(&mut self, what: &str) -> PResult<()> {
         for attr in self.outer_attrs()? {
-            self.error(format!("attributes are not allowed on {}", what), attr.span);
+            self.error_hint(format!("attributes are not allowed on {}", what), attr.span, "remove the attribute");
         }
         Ok(())
     }
@@ -121,7 +125,11 @@ impl Parser {
             TokenKind::Keyword(Keyword::Static) => {
                 let span = self.span();
                 self.bump();
-                self.error("global variables are declared without `static`: write `u32 MAX = 10`", span);
+                self.error_hint(
+                    "global variables are declared without `static`: write `u32 MAX = 10`",
+                    span,
+                    "remove `static`",
+                );
                 ItemKind::Static(self.global_item()?)
             }
             _ if self.at_kw(Keyword::Mut) || self.at_smu_qualifier() => ItemKind::Static(self.global_item()?),
@@ -129,7 +137,11 @@ impl Parser {
             TokenKind::Keyword(kw @ (Keyword::Impl | Keyword::Extern)) => {
                 let kw = *kw;
                 if is_pub {
-                    self.error("`pub` is not permitted on `impl` and `extern` blocks", pub_span);
+                    self.error_hint(
+                        "`pub` is not permitted on `impl` and `extern` blocks",
+                        pub_span,
+                        "remove `pub` here and mark the members `pub` instead",
+                    );
                 }
                 if kw == Keyword::Impl { ItemKind::Impl(self.impl_item()?) } else { ItemKind::Extern(self.extern_item()?) }
             }
@@ -292,7 +304,11 @@ impl Parser {
     fn field_defs(&mut self) -> PResult<Vec<FieldDef>> {
         if self.at(Punct::LBrace) {
             let span = self.span();
-            self.error("the fields of a struct are written in parentheses: `struct Point(u32 x, u32 y)`", span);
+            self.error_hint(
+                "the fields of a struct are written in parentheses: `struct Point(u32 x, u32 y)`",
+                span,
+                "replace `{ .. }` by `( .. )` and separate the fields with `,`",
+            );
             return Err(Fatal);
         }
         self.delimited(false, |p| p.field_defs_inner())
@@ -337,7 +353,11 @@ impl Parser {
                 self.variant_payload()?
             } else if self.at(Punct::LBrace) {
                 let span = self.span();
-                self.error("the fields of a record variant are written in parentheses: `Rect(f32 w, f32 h)`", span);
+                self.error_hint(
+                    "the fields of a record variant are written in parentheses: `Rect(f32 w, f32 h)`",
+                    span,
+                    "replace `{ .. }` by `( .. )` and separate the fields with `,`",
+                );
                 return Err(Fatal);
             } else {
                 VariantKind::Unit { discriminant: None }
@@ -383,7 +403,11 @@ impl Parser {
             (true, false) => Ok(VariantKind::Record(fields)),
             (false, false) => {
                 let span = self.span_from(lo);
-                self.error("either all payload fields of a variant have names or none has", span);
+                self.error_hint(
+                    "either all payload fields of a variant have names or none has",
+                    span,
+                    "name every field (`Rect(f32 w, f32 h)`) or none (`Rect(f32, f32)`)",
+                );
                 Err(Fatal)
             }
         }
@@ -398,7 +422,11 @@ impl Parser {
             let paths = self.errset_paths()?;
             if paths.len() < 2 {
                 let span = self.span_from(lo);
-                self.error("an error set union needs at least two operands: `errset S = A | B`", span);
+                self.error_hint(
+                    "an error set union needs at least two operands: `errset S = A | B`",
+                    span,
+                    "add another operand, or use the set itself instead of the union",
+                );
             }
             self.end_stmt()?;
             ErrsetBody::Union(paths)
@@ -483,12 +511,20 @@ impl Parser {
             match first.kind {
                 TypeKind::Path { path, args } => {
                     if !args.is_empty() {
-                        self.error("type arguments of traits are not supported in `impl`", first.span);
+                        self.error_hint(
+                            "type arguments of traits are not supported in `impl`",
+                            first.span,
+                            "remove the type arguments; generic traits are planned for a later version",
+                        );
                     }
                     (Some(path), self_ty)
                 }
                 _ => {
-                    self.error("expected a trait name before `for`", first.span);
+                    self.error_hint(
+                        "expected a trait name before `for`",
+                        first.span,
+                        "write `impl Trait for T { .. }`, or `impl T { .. }` for an inherent impl",
+                    );
                     return Err(Fatal);
                 }
             }

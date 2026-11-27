@@ -267,6 +267,8 @@ pub struct Token {
 pub struct LexError {
     pub msg: String,
     pub loc: Span,
+    /// how to fix it
+    pub hint: &'static str,
 }
 
 pub struct Lexer<'a> {
@@ -296,11 +298,8 @@ impl<'a> Lexer<'a> {
         self.src.get(self.pos + offset).copied()
     }
 
-    fn error(&mut self, msg: impl Into<String>, lo: usize, hi: usize) {
-        self.errors.push(LexError {
-            msg: msg.into(),
-            loc: Span { lo, hi },
-        });
+    fn error(&mut self, msg: impl Into<String>, lo: usize, hi: usize, hint: &'static str) {
+        self.errors.push(LexError { msg: msg.into(), loc: Span { lo, hi }, hint });
     }
 
     fn push(&mut self, kind: TokenKind, lo: usize) {
@@ -343,7 +342,12 @@ impl<'a> Lexer<'a> {
                 // skip one (possibly multi-byte) character
                 let len = utf8_len(c);
                 self.pos = (self.pos + len).min(self.src.len());
-                self.error("unexpected character", lo, self.pos);
+                self.error(
+                    "unexpected character",
+                    lo,
+                    self.pos,
+                    "remove it; outside of strings and comments, oof uses ASCII letters, digits, `_` and operators",
+                );
                 self.push(TokenKind::Error, lo);
             }
         }
@@ -378,7 +382,7 @@ impl<'a> Lexer<'a> {
                             }
                             (Some(_), _) => self.pos += 1,
                             (None, _) => {
-                                self.error("unterminated block comment", lo, lo + 2);
+                                self.error("unterminated block comment", lo, lo + 2, "close the comment with `*/`");
                                 return;
                             }
                         }
@@ -453,7 +457,12 @@ impl<'a> Lexer<'a> {
         }
 
         if digits.is_empty() {
-            self.error("expected digits after the radix prefix", lo, self.pos);
+            self.error(
+                "expected digits after the radix prefix",
+                lo,
+                self.pos,
+                "write digits after `0x`, `0o` or `0b`, e.g. `0xff`",
+            );
             self.push(TokenKind::Error, lo);
             return;
         }
@@ -476,7 +485,12 @@ impl<'a> Lexer<'a> {
                 (None, _) => None,
                 (Some(_), Some(s)) => s,
                 (Some(s), None) => {
-                    self.error(format!("invalid suffix '{}' for a floating point literal", s), suffix_lo, self.pos);
+                    self.error(
+                        format!("invalid suffix '{}' for a floating point literal", s),
+                        suffix_lo,
+                        self.pos,
+                        "use the suffix `f32` or `f64`",
+                    );
                     self.push(TokenKind::Error, lo);
                     return;
                 }
@@ -491,7 +505,12 @@ impl<'a> Lexer<'a> {
             Some(s) => match int_suffix(s) {
                 Some(s) => Some(s),
                 None => {
-                    self.error(format!("invalid suffix '{}' for an integer literal", s), suffix_lo, self.pos);
+                    self.error(
+                        format!("invalid suffix '{}' for an integer literal", s),
+                        suffix_lo,
+                        self.pos,
+                        "use an integer type as suffix, e.g. `u8`, `i32` or `usize`",
+                    );
                     self.push(TokenKind::Error, lo);
                     return;
                 }
@@ -501,7 +520,12 @@ impl<'a> Lexer<'a> {
         match u64::from_str_radix(&digits, radix) {
             Ok(value) => self.push(TokenKind::Int { value, suffix }, lo),
             Err(_) => {
-                self.error("integer literal is too large", lo, self.pos);
+                self.error(
+                    "integer literal is too large",
+                    lo,
+                    self.pos,
+                    "integer literals are at most 2^64 - 1 (`u64::MAX`)",
+                );
                 self.push(TokenKind::Error, lo);
             }
         }
@@ -556,14 +580,24 @@ impl<'a> Lexer<'a> {
                     }
                     _ => {
                         self.pos += 1;
-                        self.error("expected two hexadecimal digits after '\\x'", lo, self.pos);
+                        self.error(
+                            "expected two hexadecimal digits after '\\x'",
+                            lo,
+                            self.pos,
+                            "write two hexadecimal digits, e.g. `'\\x41'`",
+                        );
                         return Some(Err(()));
                     }
                 }
             }
             _ => {
                 self.pos = (self.pos + 1).min(self.src.len());
-                self.error("unknown escape sequence", lo, self.pos);
+                self.error(
+                    "unknown escape sequence",
+                    lo,
+                    self.pos,
+                    "the escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\\\`, `\\'`, `\\\"` and `\\xHH`",
+                );
                 return Some(Err(()));
             }
         };
@@ -579,10 +613,20 @@ impl<'a> Lexer<'a> {
             self.ident_text();
             if self.peek(0) == Some(b'\'') {
                 self.pos += 1;
-                self.error("a character literal must denote a single byte", lo, self.pos);
+                self.error(
+                    "a character literal must denote a single byte",
+                    lo,
+                    self.pos,
+                    "use a string for several bytes (`\"..\"`), or an escape such as `'\\n'`",
+                );
             } else {
                 // `'outer`: loop labels are not part of oof (D66)
-                self.error("oof has no loop labels; `break` and `continue` apply to the innermost loop", lo, self.pos);
+                self.error(
+                    "oof has no loop labels; `break` and `continue` apply to the innermost loop",
+                    lo,
+                    self.pos,
+                    "move the inner loop into a function and leave it with `return`",
+                );
             }
             self.push(TokenKind::Error, lo);
             return;
@@ -593,7 +637,12 @@ impl<'a> Lexer<'a> {
             Some(Ok(bytes)) => Some(bytes),
             Some(Err(())) => None,
             None => {
-                self.error("empty character literal", lo, self.pos);
+                self.error(
+                    "empty character literal",
+                    lo,
+                    self.pos,
+                    "write one character between the quotes, e.g. `'a'`",
+                );
                 None
             }
         };
@@ -601,7 +650,7 @@ impl<'a> Lexer<'a> {
         if self.peek(0) == Some(b'\'') {
             self.pos += 1;
         } else {
-            self.error("unterminated character literal", lo, self.pos);
+            self.error("unterminated character literal", lo, self.pos, "close the literal with `'`");
             self.push(TokenKind::Error, lo);
             return;
         }
@@ -609,7 +658,12 @@ impl<'a> Lexer<'a> {
         match content {
             Some(bytes) if bytes.len() == 1 => self.push(TokenKind::Char(bytes[0]), lo),
             Some(_) => {
-                self.error("a character literal must denote a single byte", lo, self.pos);
+                self.error(
+                    "a character literal must denote a single byte",
+                    lo,
+                    self.pos,
+                    "use a string for several bytes (`\"..\"`), or an escape such as `'\\n'`",
+                );
                 self.push(TokenKind::Error, lo);
             }
             None => self.push(TokenKind::Error, lo),
@@ -630,7 +684,7 @@ impl<'a> Lexer<'a> {
         if self.peek(0) == Some(b'"') {
             self.pos += 1;
         } else {
-            self.error("unterminated string literal", lo, self.pos);
+            self.error("unterminated string literal", lo, self.pos, "close the string with `\"`");
             valid = false;
         }
         self.push(if valid { TokenKind::Str(bytes) } else { TokenKind::Error }, lo);

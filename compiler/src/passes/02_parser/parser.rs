@@ -170,7 +170,7 @@ impl Parser {
             pos: 0,
             errors: lex_errors
                 .into_iter()
-                .map(|e| ParseError { msg: e.msg, span: e.loc, notes: vec![], labels: vec![] })
+                .map(|e| ParseError { msg: e.msg, span: e.loc, notes: vec![format!("hint: {}", e.hint)], labels: vec![] })
                 .collect(),
             line_starts: std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect(),
             item_columns: Vec::new(),
@@ -330,10 +330,6 @@ impl Parser {
     // Errors, backtracking, recovery
     // --------------------------------------------------------------------------------------------
 
-    pub(super) fn error(&mut self, msg: impl Into<String>, span: Span) {
-        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![], labels: vec![] });
-    }
-
     /// An error with a hint that tells how to fix it.
     pub(super) fn error_hint(&mut self, msg: impl Into<String>, span: Span, hint: &str) {
         self.errors.push(ParseError { msg: msg.into(), span, notes: vec![format!("hint: {hint}")], labels: vec![] });
@@ -354,11 +350,35 @@ impl Parser {
     /// token, because the lexer has reported it already.
     pub(super) fn unexpected(&mut self, what: &str) -> Fatal {
         if *self.peek() != TokenKind::Error {
-            let msg = format!("expected {}, found {}", what, describe(self.peek()));
+            let found = describe(self.peek());
+            let msg = format!("expected {}, found {}", what, found);
             let span = self.span();
-            self.error(msg, span);
+            let hint = match self.peek() {
+                TokenKind::Eof => format!("the input ends too early: add {what}"),
+                _ => format!("write {what} here, or remove the {found}"),
+            };
+            let labels = self.unclosed_delimiter().into_iter().collect();
+            self.push_error(ParseError { msg, span, notes: vec![format!("hint: {hint}")], labels });
         }
         Fatal
+    }
+
+    /// The innermost delimiter (`(`, `[` or `{`) before the current token that is not closed yet, labelled.
+    fn unclosed_delimiter(&self) -> Option<(Span, String)> {
+        let mut depth = 0usize;
+        for t in self.tokens[..self.pos].iter().rev() {
+            match t.kind {
+                TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => depth += 1,
+                TokenKind::Punct(p @ (Punct::LParen | Punct::LBracket | Punct::LBrace)) => {
+                    if depth == 0 {
+                        return Some((t.loc, format!("the `{}` opened here is not closed yet", punct_str(p))));
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {
@@ -380,7 +400,7 @@ impl Parser {
     pub(super) fn nested<T>(&mut self, f: impl FnOnce(&mut Parser) -> PResult<T>) -> PResult<T> {
         if self.depth >= MAX_DEPTH {
             let span = self.span();
-            self.error("input is nested too deeply", span);
+            self.error_hint("input is nested too deeply", span, "split the nested parts into functions or variables");
             return Err(Fatal);
         }
         let saved = self.depth;
@@ -395,7 +415,7 @@ impl Parser {
     pub(super) fn deepen(&mut self) -> PResult<()> {
         if self.depth >= MAX_DEPTH {
             let span = self.span();
-            self.error("expression is too deeply nested", span);
+            self.error_hint("expression is too deeply nested", span, "split the expression with intermediate variables");
             return Err(Fatal);
         }
         self.depth += 1;

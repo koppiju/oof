@@ -44,7 +44,7 @@ impl Parser {
                 let path = self.path()?;
                 if path.segments.len() < 2 {
                     let span = path.span;
-                    self.error("a variant pattern must be a path with `::`", span);
+                    self.error_hint("a variant pattern must be a path with `::`", span, "write `Enum::Variant(..)`");
                     return Err(super::Fatal);
                 }
                 if self.at(Punct::LParen) {
@@ -66,7 +66,11 @@ impl Parser {
                 let name = self.expect_ident()?;
                 if self.at(Punct::LParen) {
                     let span = name.span;
-                    self.error("a variant pattern must be a path with `::` (a single name is a binding)", span);
+                    self.error_hint(
+                        "a variant pattern must be a path with `::` (a single name is a binding)",
+                        span,
+                        "write `Enum::Variant(..)`",
+                    );
                     return Err(super::Fatal);
                 }
                 Ok(mk(PatKind::Binding { is_mut: false, name }, self.span_from(lo)))

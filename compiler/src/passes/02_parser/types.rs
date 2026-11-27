@@ -41,7 +41,11 @@ impl Parser {
                 let target = self.ty()?;
                 if let TypeKind::Buffer(_) = target.kind {
                     let span = self.span_from(lo);
-                    self.error("a growable array is written `[T]` (it owns its elements without `*`)", span);
+                    self.error_hint(
+                        "a growable array is written `[T]` (it owns its elements without `*`)",
+                        span,
+                        "remove the `*`",
+                    );
                 }
                 TypeKind::Owner(Box::new(target))
             }

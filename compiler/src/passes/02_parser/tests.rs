@@ -1195,7 +1195,8 @@ fn item_errors_and_recovery() {
 #[test]
 fn lexer_errors_are_reported() {
     let (module, errors) = parse_module("u0 f() { x = 1 $ 2; }\nu0 g() {}");
-    assert_eq!(errors[0], ParseError { msg: "unexpected character".into(), span: Span::new(15, 16), notes: vec![], labels: vec![] });
+    assert_eq!((errors[0].msg.as_str(), errors[0].span), ("unexpected character", Span::new(15, 16)));
+    assert!(errors[0].notes[0].starts_with("hint: remove it"), "{:?}", errors[0].notes);
     // the invalid token itself produces no second error
     assert_eq!(errors.len(), 1, "{:?}", errors);
     assert_eq!(module.items.len(), 2);
@@ -1576,4 +1577,15 @@ fn attribute_names_may_be_keywords() {
         module.items[0].attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(),
         vec!["static", "test", "override"]
     );
+}
+
+/// A missing closing delimiter names the delimiter that is still open, and the expected token as the fix.
+#[test]
+fn unexpected_tokens_name_the_open_delimiter() {
+    let src = "u0 f() { g(1, 2 }";
+    let (_, errors) = parse_module(src);
+    let e = &errors[0];
+    assert!(e.msg.starts_with("expected"), "{e:?}");
+    assert_eq!(e.labels, vec![(Span::new(10, 11), "the `(` opened here is not closed yet".to_string())]);
+    assert!(e.notes[0].starts_with("hint: write"), "{:?}", e.notes);
 }
