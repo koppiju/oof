@@ -1575,6 +1575,25 @@ fn unclosed_blocks_end_before_the_next_item() {
     assert_eq!(fn_names(&parse_module(src).0), vec!["f", "g"]);
 }
 
+/// Half-written code keeps what it can be checked by (and completed in): the receiver of a `.` without a name, and
+/// a function cut off by the end of the file.
+#[test]
+fn half_written_members_and_blocks_at_the_end_of_the_file_are_kept() {
+    let src = "u0 f(P p) {\n    q := p.\n    r := p.\n}\n";
+    let (module, errors) = parse_module(src);
+    let msgs: Vec<&str> = errors.iter().map(|e| e.msg.as_str()).collect();
+    let expected = "expected the name of a field or method after `.`, found";
+    assert_eq!(msgs, vec![format!("{expected} the next statement"), format!("{expected} `}}`")]);
+    assert!(errors.iter().all(|e| e.notes.iter().any(|n| n.starts_with("hint: "))));
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    assert_eq!(block_sx(f.body.as_ref().unwrap()), "{(local None := q p); (local None := r p)}");
+
+    let (module, errors) = parse_module("u0 f() {\n    if x {\n        y()\n");
+    assert_eq!(errors.len(), 1, "one error for both unclosed blocks: {errors:?}");
+    assert_eq!(errors[0].msg, "expected `}`, found end of input");
+    assert_eq!(fn_names(&module), vec!["f"]);
+}
+
 #[test]
 fn statements_that_look_like_items_stay_in_the_block() {
     // indented further than the item, or not a function header: statements of the block

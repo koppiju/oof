@@ -6,7 +6,7 @@
 //! error when two operators of the same level are chained without parentheses.
 
 use super::types::looks_like_type;
-use super::{Fatal, PResult, Parser, DUMMY_ID};
+use super::{describe, Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::span::Span;
@@ -329,6 +329,18 @@ impl Parser {
                         self.error_hint(msg, dot, "write the name of a field or method after `.`");
                         return Err(Fatal);
                     }
+                    if self.missing_member_name() {
+                        // half-written `x.`: the receiver is kept, so that it is checked (and its members can be
+                        // completed)
+                        let found = if self.at_ident() { "the next statement".into() } else { describe(self.peek()) };
+                        let notes = vec![
+                            "`.` accesses a field or calls a method of the value before it".into(),
+                            "hint: write the name of a field or method after `.`, or remove the `.`".into(),
+                        ];
+                        let msg = format!("expected the name of a field or method after `.`, found {found}");
+                        self.push_error(ParseError { notes, ..ParseError::new(msg, dot) });
+                        continue;
+                    }
                     let name = self.expect_ident()?;
                     self.reject_turbofish();
                     // `x.m[T](..)` calls a method with type arguments, `x.f[i]` indexes a field
@@ -430,6 +442,12 @@ impl Parser {
             return Err(self.unexpected("identifier after `::`"));
         }
         Ok(mk(ExprKind::Path { path, type_args: vec![] }, self.span_from(lo)))
+    }
+
+    /// Whether the name after a `.` is missing: the next token is not a name, or it is a name at the start of the
+    /// next line that declares a variable (`x.` above `y := ..`).
+    fn missing_member_name(&self) -> bool {
+        !self.at_ident() || self.at_line_break() && self.nth_is(1, Punct::ColonEq)
     }
 
     /// `::[T]` is not the syntax of type arguments (D70): they follow the name directly, `max[u32](..)`. The `::`

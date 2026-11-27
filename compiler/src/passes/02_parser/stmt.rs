@@ -43,7 +43,16 @@ impl Parser {
                 }
             }
         }
-        self.expect(Punct::RBrace)?;
+        if self.at_eof() {
+            // half-written code at the end of the file: the block is kept, so that it is checked; the missing `}`
+            // is reported once, for the innermost block
+            let eof = self.span();
+            if !self.reported_at(eof) {
+                let _ = self.expect(Punct::RBrace);
+            }
+        } else {
+            self.expect(Punct::RBrace)?;
+        }
         Ok(Block { id: DUMMY_ID, stmts, tail, span: self.span_from(lo) })
     }
 

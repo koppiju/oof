@@ -357,6 +357,11 @@ impl Parser {
         self.errors.push(ParseError { fixes, ..ParseError::new(msg, span) });
     }
 
+    /// Whether an error has been recorded at `span`.
+    pub(super) fn reported_at(&self, span: Span) -> bool {
+        self.errors.iter().any(|e| e.span == span)
+    }
+
     /// Records a complete error: message, notes (hints prefixed with `hint: `) and labelled secondary locations.
     pub(super) fn push_error(&mut self, error: ParseError) {
         self.errors.push(error);
