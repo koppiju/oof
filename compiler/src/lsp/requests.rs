@@ -8,7 +8,8 @@ use lsp_types::{
     CompletionOptions, CompletionParams, CompletionResponse,
     DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, HoverParams,
     HoverProviderCapability, Location, OneOf, ReferenceParams, SaveOptions, SemanticTokensParams,
-    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities,
+    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, SignatureHelpOptions,
+    SignatureHelpParams,
     TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Url,
 };
 use serde::de::DeserializeOwned;
@@ -18,7 +19,7 @@ use super::analysis::Analysis;
 use super::features::{self, FileView};
 
 /// The requests about a document that the server answers (besides the lifecycle requests).
-const DOCUMENT_REQUESTS: [&str; 7] = [
+const DOCUMENT_REQUESTS: [&str; 8] = [
     "textDocument/hover",
     "textDocument/definition",
     "textDocument/references",
@@ -26,6 +27,7 @@ const DOCUMENT_REQUESTS: [&str; 7] = [
     "textDocument/codeAction",
     "textDocument/semanticTokens/full",
     "textDocument/completion",
+    "textDocument/signatureHelp",
 ];
 
 /// Whether `method` is a request about a document that the server answers.
@@ -52,6 +54,10 @@ pub fn capabilities() -> ServerCapabilities {
         completion_provider: Some(CompletionOptions {
             trigger_characters: Some(vec![".".into(), ":".into()]),
             ..CompletionOptions::default()
+        }),
+        signature_help_provider: Some(SignatureHelpOptions {
+            trigger_characters: Some(vec!["(".into(), ",".into()]),
+            ..SignatureHelpOptions::default()
         }),
         code_action_provider: Some(CodeActionProviderCapability::Options(code_actions)),
         semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
@@ -115,6 +121,11 @@ impl Documents<'_> {
                 let at = p.text_document_position;
                 let items = self.with_file(&at.text_document.uri, |file| file.completion(at.position));
                 to_value(items.map(CompletionResponse::Array))
+            }
+            "textDocument/signatureHelp" => {
+                let p: SignatureHelpParams = request_params(params)?;
+                let at = p.text_document_position_params;
+                to_value(self.with_file(&at.text_document.uri, |file| file.signature_help(at.position)).flatten())
             }
             _ => unreachable!("`{method}` is not a document request"),
         };

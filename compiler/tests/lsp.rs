@@ -501,3 +501,51 @@ fn completion_offers_members_and_path_items_in_half_written_code() {
     assert_eq!(client.completions_after(&main, &text, "Point::or", 0), vec!["origin: Point origin()"]);
     client.shutdown();
 }
+
+impl Client {
+    /// The signature help at the end of `text` (the document `uri`): the label of the active signature, the active
+    /// parameter as text, and the number of signatures.
+    fn signature_at_end(&mut self, uri: &str, version: i32, text: &str) -> Option<(String, String)> {
+        self.change(uri, version, text);
+        let line = text.matches('\n').count();
+        let character = text.rsplit('\n').next().unwrap().encode_utf16().count();
+        let params = json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } });
+        let help = self.request("textDocument/signatureHelp", params);
+        let signature = help.get("signatures")?[help["activeSignature"].as_u64()? as usize].clone();
+        let label = signature["label"].as_str().unwrap().to_string();
+        let offsets = &signature["parameters"][help["activeParameter"].as_u64()? as usize]["label"];
+        let (lo, hi) = (offsets[0].as_u64()? as usize, offsets[1].as_u64()? as usize);
+        Some((label.clone(), label[lo..hi].to_string()))
+    }
+}
+
+#[test]
+fn signature_help_shows_the_parameter_of_the_argument_being_written() {
+    let main = uri(&workspace("signature_help").join("main.oof"));
+    let program = "copy struct Point(i32 x, i32 y)\nimpl Point {\n    i32 .scaled(i32 k, i32 m) { this.x * k * m }\n}\n\
+                   i32 add(i32 a, i32 b) { a + b }\nu8 main() {\n    p := Point(1, 2)\n";
+    let mut client = Client::start();
+    assert_eq!(client.capabilities["signatureHelpProvider"]["triggerCharacters"], json!(["(", ","]));
+    client.open(&main, program);
+    let add = ("i32 add(i32 a, i32 b)".to_string(), "i32 b".to_string());
+    assert_eq!(client.signature_at_end(&main, 2, &format!("{program}    x := add(1, ")), Some(add.clone()));
+    // nested calls and the brackets of an index
+    let nested = format!("{program}    a := [1, 2]\n    x := add(add(1, 2), a[0");
+    assert_eq!(client.signature_at_end(&main, 3, &nested).map(|(_, p)| p), Some("i32 b".into()));
+    let method = format!("{program}    q := p.scaled(");
+    assert_eq!(client.signature_at_end(&main, 4, &method), Some(("i32 .scaled(i32 k, i32 m)".into(), "i32 k".into())));
+    let constructor = format!("{program}    r := Point(1, ");
+    assert_eq!(client.signature_at_end(&main, 5, &constructor).map(|(_, p)| p), Some("i32 y".into()));
+    // a complete call, checked
+    let complete = format!("{program}    return add(1, 2) as u8\n}}\n");
+    let before_two = &complete[..complete.rfind("2)").unwrap()];
+    client.change(&main, 6, &complete);
+    let line = before_two.matches('\n').count();
+    let character = before_two.rsplit('\n').next().unwrap().len();
+    let params = json!({ "textDocument": { "uri": main }, "position": { "line": line, "character": character } });
+    let help = client.request("textDocument/signatureHelp", params);
+    assert_eq!((help["signatures"][0]["label"].clone(), help["activeParameter"].clone()), (json!(add.0), json!(1)));
+    // outside of calls
+    assert_eq!(client.signature_at_end(&main, 7, &format!("{program}    x := 1")), None);
+    client.shutdown();
+}

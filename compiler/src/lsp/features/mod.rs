@@ -4,6 +4,7 @@
 //! - [`navigation`]: hover, go to definition, find references and document symbols
 //! - [`completion`]: names in scope, members after `.` and path items after `::` ([`context`]: what surrounds the
 //!   position in half-written code)
+//! - [`signature_help`]: the parameters of the call at the position
 //! - [`code_actions`]: the mechanical fixes of the diagnostics
 //! - [`semantic_tokens`]: the classification of the names, keywords and attributes
 
@@ -12,6 +13,7 @@ mod completion;
 mod context;
 mod navigation;
 mod semantic_tokens;
+mod signature_help;
 
 pub use semantic_tokens::legend as semantic_tokens_legend;
 

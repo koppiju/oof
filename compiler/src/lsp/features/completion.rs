@@ -99,23 +99,29 @@ impl FileView<'_> {
             members.iter().map(|(name, kind, detail)| plain_item(name, *kind, detail, Rank::Member)).collect()
         };
         match typed.types.kind(dereferenced(typed, ty)) {
-            TyKind::Struct { def, .. } => {
-                let fields = typed.structs.get(def).into_iter().flat_map(|s| s.fields.iter().map(|f| f.def));
-                let members: Vec<DefId> = fields.chain(self.methods(typed, *def)).collect();
-                self.def_items(members.into_iter().filter(|d| self.accessible(*d)), Rank::Member)
-            }
-            TyKind::Enum { def, .. } => {
-                let methods = self.methods(typed, *def).into_iter().filter(|d| self.accessible(*d));
-                self.def_items(methods, Rank::Member)
-            }
             TyKind::Buffer(_) => builtin(&[
                 ("len", field, "usize len"),
                 ("push", method, "u0 .push(T value)"),
                 ("pop", method, "?T .pop()"),
             ]),
             TyKind::Array { .. } | TyKind::Slice { .. } => builtin(&[("len", field, "usize len")]),
-            _ => Vec::new(),
+            _ => self.def_items(self.members_of(ty).into_iter(), Rank::Member),
         }
+    }
+
+    /// The fields and methods declared for a receiver of type `ty`, after automatic dereferencing, that may be named
+    /// in this file.
+    pub(super) fn members_of(&self, ty: TyId) -> Vec<DefId> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let members = match typed.types.kind(dereferenced(typed, ty)) {
+            TyKind::Struct { def, .. } => {
+                let fields = typed.structs.get(def).into_iter().flat_map(|s| s.fields.iter().map(|f| f.def));
+                fields.chain(self.methods(typed, *def)).collect()
+            }
+            TyKind::Enum { def, .. } => self.methods(typed, *def),
+            _ => Vec::new(),
+        };
+        members.into_iter().filter(|d| self.accessible(*d)).collect()
     }
 
     /// The methods of the struct or enum `def`: those of its inherent impls, then those of the traits it implements
