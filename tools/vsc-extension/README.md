@@ -8,6 +8,9 @@ Language support for oof (`.oof`) files:
   `oof-hbc`) with its reason and a hint how to make it static;
 - hover (types, signatures, doc comments and the runtime checks that remain at the cursor), go to definition, find
   references and the outline of a file (document symbols), also while the code is half-written.
+- *(since 0.0.6)* completion (names in scope, fields and methods after `.`, items after `::`, keywords), signature
+  help, rename across the modules of a program, semantic colouring (types and values told apart, mutable variables
+  marked) and quick fixes for diagnostics with a mechanical fix (e.g. `class` → `struct`).
 
 ## Settings
 

@@ -24,6 +24,14 @@ The server runs the pipeline through hybrid borrow checking with the default opt
 analysis, no `--static`); declared `@static` modes apply, so residual checks they forbid appear as errors. It does
 not generate code.
 
+*(since 0.0.6)* The pipeline runs in two steps. After an edit, the front end (parsing, name resolution, type
+checking and the definition/reference table) runs first, and all requests below are answered from it; the passes
+up to hybrid borrow checking then run in the background on a copy of the program, and the diagnostics are published
+when they are done. A request never waits for hybrid borrow checking: on a generated program of 15,000 lines, a
+hover or completion right after an edit is answered in about 75 ms (it was 380 ms in 0.0.5, when requests waited
+for the whole pipeline); the diagnostics follow after about 340 ms. The runtime checks shown by hover are those of
+the last completed check.
+
 ### Half-written code
 
 *(since 0.0.5)* A syntax error does not hide the diagnostics of the rest of the file:
@@ -34,6 +42,9 @@ not generate code.
   `impl`, `use`, an attribute, ...) at the indentation of the enclosing item, with the error
   ``expected `}` to close this block before the next item``; the same holds for a field access `p.` that is cut
   off by the next item;
+- *(since 0.0.6)* a block that the end of the file cuts off keeps its function, and a `.` without a name (before
+  `}`, a keyword or a new declaration `y := ..` on the next line) keeps its receiver, so that both are type-checked
+  and completion works in them;
 - the program is then still type-checked: the type errors of the items without syntax errors are shown (those of
   an item with a syntax error are not, since they would mostly follow from the syntax error). If an item could not
   be parsed at all, or a `use` failed, only the syntax errors are shown, because the missing names could cause
@@ -58,8 +69,39 @@ functions and of their instances refer to the generic definitions.
 - **Document symbols** (the outline) lists the items of a file with their members: the fields of structs, the
   variants of enums, the ids of error sets and the functions of impls and traits.
 
-Requests are answered from the last analysis; after an edit, the next request waits until the program is checked
-again.
+After an edit, the next request waits for the front end only (see above).
+
+## Editing
+
+*(since 0.0.6)*
+
+- **Completion** offers, at a name being written, the locals and parameters visible at the cursor (a local of a
+  block that has ended or declared further down is not), the items of the module, its imports and the prelude, the
+  primitive types and the keywords that may start a statement (in a function) or an item (at the top level); after
+  `.` the fields and methods of the receiver (also of `[T]`: `len`, `push`, `pop`), after `::` the items of a
+  module, the variants and associated functions of an enum, the associated functions of a struct or the ids of an
+  error set. Each entry shows the declaration as detail and its doc comment. The receiver of `.` is typed even in
+  half-written code: from its expression if the statement was checked, otherwise from the chain of names `a.b.c`
+  before the `.`, starting with a visible local. Private fields and methods are offered only in their module.
+- **Signature help** shows the declaration of the function, method, constructor (`Point(`) or variant called at
+  the cursor and highlights the parameter of the argument being written, counted by the commas before the cursor
+  (nested calls and brackets are skipped).
+- **Rename** (with `prepareRename`) changes a local, parameter, item, field, method, variant or error id at its
+  declaration and every use in all modules of the program, including the names of named arguments
+  (`Point(x: 1)`); a trait method is renamed together with the methods implementing it. It is refused, with the
+  reason, for names of the standard library, modules (named by their files), impls and `this`, and when the new
+  name is not an identifier or is a keyword or primitive type. The rename does not check whether the new name
+  collides with another name in scope.
+- **Semantic tokens** classify every name by what it denotes, so that types and values are told apart where the
+  syntax cannot (`f[x]` applies a generic function to the type `x` or indexes the array `f`): structs, enums,
+  traits, type parameters, primitive types, functions, methods, fields, parameters, locals and globals, variants
+  and error ids, modules; besides keywords, the contextual modifier `copy` and attributes (`@affine`). Mutable
+  variables (`mut`, `smu`) carry the modifier `mutable`, declarations `declaration`, names of the standard library
+  `defaultLibrary`.
+- **Code actions** offer the mechanical fixes of diagnostics as quick fixes: replacing `class` by `struct` (or
+  `@affine struct`), removing `static` from a global, replacing the braces of an enum's variant list by parentheses,
+  removing `@explicit` or a misplaced `@implicit`, replacing `!!` on an optional by `?!`, and removing `!` or `!!`
+  after a value that cannot fail. The same fixes appear as hints in the output of `oofc check`.
 
 ## Which program is checked
 
@@ -76,4 +118,5 @@ The extension in `tools/vsc-extension` colours `.oof` files and starts the langu
 
 ## Planned
 
-Further editor features (completion, rename) may follow in later versions.
+Not yet supported: workspace symbols, formatting, inlay hints (e.g. inferred types), a check of the new name of a
+rename against the names in scope, and completion of the methods of a type parameter's trait bounds.
