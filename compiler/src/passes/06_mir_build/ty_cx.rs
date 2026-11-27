@@ -521,7 +521,7 @@ impl<'a> TyCx<'a> {
             None => match &locals[place.local.0 as usize].name {
                 Some(n) => n.clone(),
                 None if place.local == mir::RETURN_PLACE => "the return value".to_string(),
-                None => "a temporary".to_string(),
+                None => TEMPORARY.to_string(),
             },
         };
         let mut t = PTy::Ty(self.base_ty(locals, place));
@@ -566,19 +566,64 @@ impl<'a> TyCx<'a> {
 
     /// A reference to `place` for messages: `` `head.next` ``, or for a place in a temporary of `body` where its
     /// value goes: "the new `Node[i32]` in `head.next`" for a value moved into a new object that is stored in
-    /// `head.next`, "`prev` of" it for a field.
+    /// `head.next`, "the argument of the call to `max`", "`prev` of" it for a field; "a temporary value" if its
+    /// value goes nowhere the program names.
     pub fn place_ref_in(&self, body: &mir::Body, place: &Place) -> String {
         let decl = &body.locals[place.local.0 as usize];
-        let quoted = || format!("`{}`", self.place_desc(&body.locals, place));
         if place.global.is_some() || decl.name.is_some() || place.local == mir::RETURN_PLACE {
-            return quoted();
+            return format!("`{}`", self.place_desc(&body.locals, place));
         }
-        let Some(whole) = self.temp_destination(body, place.local) else { return quoted() };
-        let fields = self.place_desc(&body.locals, place);
-        match fields.strip_prefix("a temporary").map(|f| f.trim_start_matches('.')) {
-            Some("") | None => whole,
-            Some(path) => format!("`{path}` of {whole}"),
-        }
+        let whole = self
+            .temp_destination(body, place.local)
+            .or_else(|| {
+                let callee = self.call_argument(body, place.local)?;
+                Some(format!("the argument of the call to {callee}"))
+            })
+            .unwrap_or_else(|| TEMPORARY_VALUE.to_string());
+        temporary_ref(&self.place_desc(&body.locals, place), &whole).unwrap_or(whole)
+    }
+
+    /// A reference to `place` for messages written before the body is complete: `` `head.next` ``, or "a temporary
+    /// value" (`` `x` of a temporary value`` for a field) for a place in a temporary.
+    pub fn place_ref(&self, locals: &[mir::LocalDecl], place: &Place) -> String {
+        let desc = self.place_desc(locals, place);
+        temporary_ref(&desc, TEMPORARY_VALUE).unwrap_or_else(|| format!("`{desc}`"))
+    }
+
+    /// What the whole temporary `t` is passed to as an argument of a call in `body`: "`max`", "a function pointer"
+    /// for an indirect call, or "the context" for a context start (which captures it).
+    pub fn call_argument(&self, body: &mir::Body, t: Local) -> Option<String> {
+        body.blocks.iter().find_map(|b| {
+            let mir::TerminatorKind::Call { callee, args, .. } = &b.terminator.kind else { return None };
+            if !args.iter().any(|a| is_whole_local(a, t)) {
+                return None;
+            }
+            match callee {
+                mir::Callee::Fn(def) => Some(format!("`{}`", items::item_path(self.program, *def))),
+                mir::Callee::Indirect(_) => Some("a function pointer".to_string()),
+                mir::Callee::Spawn(_) => Some("the context".to_string()),
+                mir::Callee::Intrinsic { .. } => None,
+            }
+        })
+    }
+
+    /// The link the temporary `t` of `body` holds, for messages: "to `x`" for `t = &x`, "`l`" for a copy of the
+    /// named link `l`.
+    pub fn held_link(&self, body: &mir::Body, t: Local) -> Option<String> {
+        let named = |p: &Place| p.global.is_some() || body.locals[p.local.0 as usize].name.is_some();
+        body.blocks.iter().flat_map(|b| &b.statements).find_map(|st| {
+            let mir::StatementKind::Assign(dest, rv) = &st.kind else { return None };
+            if dest.local != t || !dest.projection.is_empty() || dest.global.is_some() {
+                return None;
+            }
+            match rv {
+                Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => {
+                    Some(format!("to {}", self.place_ref_in(body, place)))
+                }
+                Rvalue::Use(Operand::Copy(p)) if named(p) => Some(format!("`{}`", self.place_desc(&body.locals, p))),
+                _ => None,
+            }
+        })
     }
 
     /// Where the value of the temporary `t` goes: moved into a new object (followed to the place the owner is stored
@@ -608,6 +653,27 @@ impl<'a> TyCx<'a> {
     }
 }
 
+/// How [`TyCx::place_desc`] names a temporary (which [`TyCx::place_ref_in`] replaces by where its value goes).
+const TEMPORARY: &str = "a temporary";
+
+/// How [`TyCx::place_ref_in`] names a temporary whose value goes nowhere the program names.
+pub(super) const TEMPORARY_VALUE: &str = "a temporary value";
+
+/// The description `desc` of a place in a temporary (by [`TyCx::place_desc`]) with the temporary named `whole`:
+/// `whole` itself, or "`next` of `whole`" for a field; `None` if `desc` is no place in a temporary.
+fn temporary_ref(desc: &str, whole: &str) -> Option<String> {
+    let path = desc.strip_prefix('*').unwrap_or(desc).strip_prefix(TEMPORARY)?.trim_start_matches('.');
+    Some(match path {
+        "" => whole.to_string(),
+        path => format!("`{path}` of {whole}"),
+    })
+}
+
+/// Whether `o` is the whole local `t` (copied or moved).
+fn is_whole_local(o: &Operand, t: Local) -> bool {
+    matches!(o, Operand::Move(p) | Operand::Copy(p) if p.local == t && p.projection.is_empty() && p.global.is_none())
+}
+
 /// The assignment that moves the whole temporary `t` (as an operand of its right-hand side): its destination and
 /// right-hand side.
 fn moved_into(body: &mir::Body, t: Local) -> Option<(&Place, &Rvalue)> {
@@ -619,4 +685,18 @@ fn moved_into(body: &mir::Body, t: Local) -> Option<(&Place, &Rvalue)> {
         }
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::temporary_ref;
+
+    #[test]
+    fn places_in_temporaries_are_named_by_their_whole() {
+        let whole = "the argument of the call to `max`";
+        assert_eq!(temporary_ref("a temporary", whole).as_deref(), Some(whole));
+        assert_eq!(temporary_ref("*a temporary", whole).as_deref(), Some(whole));
+        assert_eq!(temporary_ref("a temporary.prev", "the new `Node`").as_deref(), Some("`prev` of the new `Node`"));
+        assert_eq!(temporary_ref("curr.next", whole), None);
+    }
 }

@@ -292,6 +292,9 @@ impl<'p> Checker<'p> {
             self.scan_const(&s.value, &mut scan);
             scans.insert(def, scan);
             self.require_destroyable_global(def, ty, item, s);
+            if let Some(c) = s.cond.as_ref().and_then(|c| self.variable_condition(c, &s.name, ty)) {
+                self.static_conds.insert(def, c);
+            }
             self.b = BodyCx::new(def, self.common.unit);
             let value = self.check_coerce(&s.value, ty);
             let body = self.finish_body(value);
@@ -336,6 +339,7 @@ impl<'p> Checker<'p> {
             let value = self.check_fn_block(block, sig.ret, &f.sig);
             self.b.pop_scope();
             let body = self.finish_body(value);
+            self.check_condition_writes(&body);
             self.bodies.insert(def, body);
         }
     }

@@ -45,6 +45,36 @@ fn append_report_groups_the_bookkeeping_by_check() {
     compare("append_stops_early.advice", &advice);
 }
 
+/// D133: the link counts a test in an `assume` reads belong to the assumption's check, also those in other
+/// functions: one advice at the `assume` with every link count as a label, and no entry of their own.
+#[test]
+fn assume_report_lists_the_bookkeeping_its_test_reads() {
+    snapshot("assume_max/main.oof", "assume_max.report", HbcMode::Optimized);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["check", "tests/programs/assume_max/main.oof", "--report", "--color=never"])
+        .output()
+        .expect("failed to run the compiler");
+    let advice = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(advice.matches("Advice:").count(), 1, "{advice}");
+    assert!(!advice.contains("a temporary"), "{advice}");
+    compare("assume_max.advice", &advice);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let compiled =
+        compile(&root.join("tests/programs/assume_max/main.oof"), None, Options::default()).expect("compiles");
+    let json: serde_json::Value = serde_json::from_str(&report::json::render(&compiled.report)).expect("valid json");
+    let assumption = serde_json::json!([{ "item": "main", "check": "S0001" }]);
+    let bookkeeping: Vec<&serde_json::Value> = json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|i| i["entries"].as_array().unwrap())
+        .filter(|e| e["kind"] == "bookkeeping")
+        .collect();
+    assert_eq!(bookkeeping.len(), 3, "{json:#}");
+    assert!(bookkeeping.iter().all(|e| e["observed_by"] == assumption), "{json:#}");
+}
+
 #[test]
 fn dlist_report_contents() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

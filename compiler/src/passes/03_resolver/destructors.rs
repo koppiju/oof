@@ -80,6 +80,7 @@ fn provided_destructor(name: &ast::Ident, generics: &[ast::GenericParam]) -> Ite
         is_mut: false,
         ty: Type { kind: TypeKind::SelfType, span },
         name: ident("self"),
+        cond: None,
         span,
     };
     let sig = FnSig {

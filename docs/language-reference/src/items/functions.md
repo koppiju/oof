@@ -4,7 +4,7 @@
 function_decl = [ "unsafe" ] type identifier [ generic_params ]
                 "(" [ params ] ")" [ error_clause ] block ;
 params        = param { "," param } [ "," ] ;
-param         = [ "mut" ] type identifier ;
+param         = [ "mut" ] type identifier [ ":" condition ] ;
 error_clause  = "!" errset_ref { "|" errset_ref } ;
 ```
 
@@ -47,6 +47,21 @@ u32 countdown(mut u32 n) {
     n
 }
 ```
+
+## Preconditions
+
+*Since 0.0.8* (D86). A parameter may carry a condition after its name, `T name: condition`:
+
+```oof
+f32 div(f32 a, f32 b: b != 0) { a / b }
+u32 at([]u32 xs, usize i: i < xs.len) { xs[i] }     // no bounds check: `i < xs.len` is a fact
+```
+
+Every call must establish the condition statically — by a test before the call, by facts the compiler knows, or by
+`assume` (a reported runtime check); there is no implicit runtime check. Inside the function the condition is a
+fact: `xs[i]` above needs no bounds check, `a / b` no check for division by zero. The condition may use the
+function's parameters (also later ones, `this` in methods) and globals. It is part of the function's type. The
+details are in [Conditions](../conditions.md).
 
 ## Return values
 

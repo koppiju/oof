@@ -266,6 +266,7 @@ impl<'r> Emptiness<'r> {
             StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => s.retain(|f| !mentions(f, *l)),
             StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
+            | StatementKind::CondObligation(_)
             | StatementKind::ReleaseLocks { .. }
             | StatementKind::Nop => {}
         }

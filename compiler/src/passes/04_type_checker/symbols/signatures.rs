@@ -1,5 +1,6 @@
 //! The declarations of symbols in source syntax (what hover shows) and their doc comments.
 
+use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -89,7 +90,7 @@ impl<'a> Signatures<'a> {
             return format!("{}{generics}(..)", f.name.name);
         };
         let params: Vec<String> =
-            sig.params.iter().map(|p| format!("{}{} {}", if p.mutable { "mut " } else { "" }, self.ty(p.ty), p.name)).collect();
+            sig.params.iter().map(|p| format!("{}{} {}{}", if p.mutable { "mut " } else { "" }, self.ty(p.ty), p.name, cond(p.cond.as_ref()))).collect();
         let receiver = match sig.receiver {
             Some(true) => "mut.",
             Some(false) => ".",
@@ -103,14 +104,19 @@ impl<'a> Signatures<'a> {
     /// `mut u32 COUNT`.
     pub fn global(&self, def: DefId, s: &ast::StaticItem) -> String {
         let ty = self.typed.statics.get(&def).map(|(t, _)| self.ty(*t)).unwrap_or_else(|| "?".into());
-        format!("{}{ty} {}", modifier(s.modifier), s.name.name)
+        format!("{}{ty} {}{}", modifier(s.modifier), s.name.name, cond(self.typed.static_conds.get(&def)))
     }
 
     /// `mut u32 x`, `smu Counter c`, `&mut List this`.
     pub fn local(&self, l: &hir::LocalDecl) -> String {
         let modifier = if l.smu { "smu " } else if l.mutable { "mut " } else { "" };
-        format!("{modifier}{} {}", self.ty(l.ty), l.name)
+        format!("{modifier}{} {}{}", self.ty(l.ty), l.name, cond(l.cond.as_ref()))
     }
+}
+
+/// `: cond` for a parameter or variable with a condition (D86, D148), as written.
+fn cond(c: Option<&Condition>) -> String {
+    c.map(|c| format!(": {}", c.text)).unwrap_or_default()
 }
 
 /// `errset IoErr ( NOT_FOUND, DENIED )`, `errset Any = IoErr | ParseErr`.

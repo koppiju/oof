@@ -91,7 +91,13 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
                 origin: r.origin,
                 description: r.description.clone(),
                 category: r.category,
-                role: r.role,
+                role: match r.role {
+                    // the assumption is a site of the same body
+                    SiteRole::AssumedTest(s) => {
+                        SiteRole::AssumedTest(InstrId { item, kind: s.kind, ordinal: map[&s.ordinal] })
+                    }
+                    role => role,
+                },
                 related: r.related.clone(),
             }
         })

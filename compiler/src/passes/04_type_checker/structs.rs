@@ -330,7 +330,7 @@ impl<'p> Checker<'p> {
             | K::Link { target: t, .. }
             | K::Raw { target: t, .. } => self.bounded_args(module, t, out),
             K::Fn { ret, params, .. } => {
-                for t in params.iter().chain([&**ret]) {
+                for t in params.iter().map(|p| &p.ty).chain([&**ret]) {
                     self.bounded_args(module, t, out);
                 }
             }

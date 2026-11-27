@@ -1,7 +1,7 @@
 //! Types (`types/index.md`).
 
 use super::{PResult, Parser};
-use crate::datastructures::ir::ast::{GenericParam, Ident, Path, Type, TypeKind};
+use crate::datastructures::ir::ast::{FnTypeParam, GenericParam, Ident, Path, Type, TypeKind};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::span::Span;
 
@@ -164,9 +164,26 @@ impl Parser {
     fn fn_type(&mut self, is_unsafe: bool) -> PResult<TypeKind> {
         let fn_span = self.expect_kw(Keyword::Fn)?;
         let ret = if self.at(Punct::LParen) { implicit_u0(fn_span.hi) } else { self.ty()? };
-        let params = self.type_list(Punct::LParen, Punct::RParen)?;
+        let params = self.delimited(false, |p| p.fn_type_params())?;
         let errset = if self.eat(Punct::Bang) { self.errset_paths()? } else { vec![] };
         Ok(TypeKind::Fn { is_unsafe, ret: Box::new(ret), params, errset })
+    }
+
+    /// `( [T [name [: cond]] {, T [name [: cond]]} [,]] )`: the parameters of a function type.
+    fn fn_type_params(&mut self) -> PResult<Vec<FnTypeParam>> {
+        self.expect(Punct::LParen)?;
+        let mut params = Vec::new();
+        while !self.at(Punct::RParen) {
+            let ty = self.ty()?;
+            let name = if self.at_ident() { Some(self.expect_ident()?) } else { None };
+            let cond = if name.is_some() { self.condition()? } else { None };
+            params.push(FnTypeParam { ty, name, cond });
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RParen)?;
+        Ok(params)
     }
 
     /// `open [T {, T} [,]] close`

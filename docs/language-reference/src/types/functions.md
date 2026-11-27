@@ -20,3 +20,12 @@ the usual [error handling](../errors.md) rules. A function marked `unsafe` has t
 through such a pointer requires an `unsafe` context. Calls through function pointers are calls to *unknown callees*
 for the purpose of hybrid borrow checking: the compiler cannot use the callee's summary, which may cause runtime
 checks to remain around the call (see [The instrumentation report](../hbc/report.md)).
+
+## Preconditions
+
+*Since 0.0.8* (D86). The parameters of a function type may be named and carry
+[preconditions](../conditions.md#function-types): `fn u32 (u32 a, u32 b: b != 0)`. A call through such a pointer must
+establish the conditions. The names only name the conditions: they are not part of the type. A function (or
+lambda) without a precondition converts to a type with one, never the reverse; in general a function converts if
+every conjunct of its conditions is one of the target type's.
+

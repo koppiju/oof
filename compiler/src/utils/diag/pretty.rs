@@ -101,8 +101,17 @@ impl SourceFiles for SingleFile<'_> {
     }
 }
 
-/// A location as ariadne sees it: a byte range in the source of a module.
-type Site = (ModuleId, Range<usize>);
+/// A source as ariadne sees it: a module, possibly in an excerpt of its own after the primary location (with
+/// [`Diag::primary_first`]; ariadne heads only the excerpt of the primary source with the primary location, so the
+/// later excerpts of its file need a source of their own to be headed by their first label).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SourceKey {
+    module: ModuleId,
+    after_primary: bool,
+}
+
+/// A location as ariadne sees it: a byte range in a source.
+type Site = (SourceKey, Range<usize>);
 
 /// Renders diagnostics of one program.
 pub struct Renderer<'p> {
@@ -119,7 +128,8 @@ impl<'p> Renderer<'p> {
 
     /// The report of `d`, ending with a newline.
     pub fn render(&mut self, d: &Diag) -> String {
-        let mut report = Report::build(kind(d.severity), (d.module, range(d.span)))
+        let primary = SourceKey { module: d.module, after_primary: false };
+        let mut report = Report::build(kind(d.severity), (primary, range(d.span)))
             .with_config(self.config)
             .with_message(&d.msg)
             .with_labels(labels(d));
@@ -142,18 +152,23 @@ impl<'p> Renderer<'p> {
 /// The ariadne labels of `d`: the primary location in the colour of the severity, labelled with the message unless
 /// one of the labels of `d` sits exactly on it (then that label's text is used: a short label below a longer
 /// message), and the other labels. Sorted by module (the primary one first) and position, so that ariadne shows the
-/// labels of a module in one excerpt.
+/// labels of a module in one excerpt. With [`Diag::primary_first`], the primary location has an excerpt of its own
+/// and the labels follow in excerpts below it (by module and position).
 fn labels(d: &Diag) -> Vec<AriadneLabel<Site>> {
     let on_primary = |l: &&Label| (l.module, l.span) == (d.module, d.span);
     let primary_text = d.labels.iter().find(on_primary).map_or(&d.msg, |l| &l.msg);
     let primary = std::iter::once((d.module, d.span, primary_text, color(d.severity)));
     let secondary = d.labels.iter().filter(|l| !on_primary(l)).map(|l| (l.module, l.span, &l.msg, Color::Blue));
     let mut sites: Vec<_> = primary.chain(secondary).collect();
-    sites.sort_by_key(|(module, span, ..)| (*module != d.module, *module, span.lo));
+    // ariadne shows the labels in this order (its sort by label order is stable)
+    let sorted = if d.primary_first { &mut sites[1..] } else { &mut sites[..] };
+    sorted.sort_by_key(|(module, span, ..)| (*module != d.module, *module, span.lo));
     sites
         .into_iter()
-        .map(|(module, span, text, color)| {
-            AriadneLabel::new((module, range(span))).with_message(text).with_color(color)
+        .enumerate()
+        .map(|(i, (module, span, text, color))| {
+            let key = SourceKey { module, after_primary: d.primary_first && i > 0 };
+            AriadneLabel::new((key, range(span))).with_message(text).with_color(color)
         })
         .collect()
 }
@@ -186,10 +201,11 @@ struct Sources<'p> {
     loaded: HashMap<ModuleId, Source<&'p str>>,
 }
 
-impl<'p> Cache<ModuleId> for Sources<'p> {
+impl<'p> Cache<SourceKey> for Sources<'p> {
     type Storage = &'p str;
 
-    fn fetch(&mut self, id: &ModuleId) -> Result<&Source<&'p str>, impl std::fmt::Debug> {
+    fn fetch(&mut self, id: &SourceKey) -> Result<&Source<&'p str>, impl std::fmt::Debug> {
+        let id = &id.module;
         match self.loaded.entry(*id) {
             Entry::Occupied(e) => Ok(e.into_mut()),
             Entry::Vacant(e) => match self.files.file(*id) {
@@ -199,8 +215,8 @@ impl<'p> Cache<ModuleId> for Sources<'p> {
         }
     }
 
-    fn display<'a>(&self, id: &'a ModuleId) -> Option<impl std::fmt::Display + 'a> {
-        Some(self.files.file(*id).map_or_else(|| "<unknown>".to_string(), |(name, _)| name))
+    fn display<'a>(&self, id: &'a SourceKey) -> Option<impl std::fmt::Display + 'a> {
+        Some(self.files.file(id.module).map_or_else(|| "<unknown>".to_string(), |(name, _)| name))
     }
 }
 
@@ -259,6 +275,19 @@ mod tests {
         assert!(out.starts_with("Advice: runtime check remains\n"), "{out}");
         assert_eq!(out.matches("runtime check remains").count(), 1, "{out}");
         assert!(out.contains("─ check"), "{out}");
+    }
+
+    #[test]
+    fn primary_first_shows_the_labels_in_an_excerpt_below_the_primary_location() {
+        let program = program();
+        let d = Diag::new(Severity::Note, program.root, span_of("return"), "runtime check remains")
+            .label(program.root, span_of("x\n"), "counts the link")
+            .with_primary_first();
+        let out = Renderer::new(&program, false).render(&d);
+        let (primary, label) = (out.find(" 4 │     return 0").unwrap(), out.find(" 2 │     i32 x").unwrap());
+        assert!(primary < label, "{out}");
+        // the excerpt of the label is headed by its own location
+        assert!(out.contains("╭─[ /virtual/main.oof:4:5 ]") && out.contains("├─[ /virtual/main.oof:2:9 ]"), "{out}");
     }
 
     #[test]

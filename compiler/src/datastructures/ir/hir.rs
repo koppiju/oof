@@ -11,6 +11,7 @@
 //! Every expression keeps the `NodeId` of the AST node it was created from (`origin`), which
 //! identifies the source construct for diagnostics and stable instrumentation ids.
 
+use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
@@ -172,6 +173,10 @@ pub struct LocalDecl {
     pub kind: LocalKind,
     /// declared `smu` (shared-mutable): only accessible as the target of a `lock` block
     pub smu: bool,
+    /// the condition every value of the variable satisfies (D148). Only a variable of link type carries the condition
+    /// of the link's target (a parameter of a function lifted from a `context` block that captures a variable with a
+    /// condition by link), since the condition of a variable never reads through links
+    pub cond: Option<Condition>,
     pub span: Span,
 }
 
@@ -205,6 +210,9 @@ pub enum Coercion {
     /// an error set value to a superset (`S` → `T` with `S ⊆ T`), or a pointer to a fallible function to a pointer
     /// type with a superset of its errors (`docs/language-reference/src/items/errsets.md`); the representation is unchanged
     ErrsetSubset,
+    /// a pointer to a function to a pointer type that requires more (D86): every conjunct of the preconditions of the
+    /// source type is one of the target type's (and the error sets may widen); the representation is unchanged
+    Precondition,
     /// calls an `@implicit` constructor
     ImplicitCtor(DefId),
     /// a value or place of an `ext` type as one of its representation or back (D150): the bits are unchanged

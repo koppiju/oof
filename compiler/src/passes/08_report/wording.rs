@@ -65,30 +65,30 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
     })
 }
 
-/// What the bookkeeping operation `b` does for the check `check`: "counts the link stored in `curr` so that the
-/// check in line 23 can see it".
-pub fn purpose(b: &ReportEntry, check: &ReportEntry) -> String {
-    let at = check_position(b, check);
+/// What the bookkeeping operation `b` does for the reported operation `reader` that reads it: "counts the link
+/// stored in `curr` so that the check in line 23 can see it", "counts the link returned by `max` so that the
+/// `assume` in line 15 can test `unlinked(a)`".
+pub fn purpose(b: &ReportEntry, reader: &ReportEntry) -> String {
     let does = match b.rt {
-        Some(RtKind::LinkCount) => match b.operation.strip_suffix(" stores a new link") {
-            Some(holder) => format!("counts the link stored in {holder}"),
-            None => format!("counts a link ({})", b.operation),
-        },
         Some(RtKind::ParentUpdate) => format!("records that {}", b.operation),
         _ => b.operation.clone(),
     };
-    format!("{does} so that {at} can see it")
+    let at = position(b, reader);
+    match reader.kind {
+        EntryKind::AssumedCheck => format!("{does} so that the `assume` {at} can test {}", reader.operation),
+        EntryKind::Test => format!("{does} so that the test {at} can see it"),
+        _ => format!("{does} so that the check {at} can see it"),
+    }
 }
 
-/// "the check in line 23", "the check in line 23 of `f`" or "the check at `b.oof:23`" for `check` as seen from the
-/// bookkeeping entry `b`.
-fn check_position(b: &ReportEntry, check: &ReportEntry) -> String {
-    let what = if check.kind == EntryKind::Test { "the test" } else { "the check" };
-    let (file, line) = file_line(&check.location);
+/// "in line 23" or "at `b.oof:23`" (in another file) for the location of `reader` as seen from the bookkeeping
+/// entry `b`.
+fn position(b: &ReportEntry, reader: &ReportEntry) -> String {
+    let (file, line) = file_line(&reader.location);
     if file != file_line(&b.location).0 {
-        return format!("{what} at `{file}:{line}`");
+        return format!("at `{file}:{line}`");
     }
-    format!("{what} in line {line}")
+    format!("in line {line}")
 }
 
 /// The file and line of a `file:line:col` location.

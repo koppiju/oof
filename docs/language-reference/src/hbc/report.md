@@ -25,7 +25,7 @@ Each entry consists of
 | reasons | why the operation is needed here |
 | unproven | for checks: what the compiler does not know, so that it could not prove the check (*since 0.0.7*) |
 | hints | suggested changes after which the entry may disappear |
-| observed by | for bookkeeping: the checks (and tests) it exists for (*since 0.0.7*) |
+| observed by | for bookkeeping: the reported checks, checks of `assume` statements and tests that read it (*since 0.0.7*) |
 
 ## Checks and their bookkeeping
 
@@ -37,13 +37,40 @@ at its site, with
 - what it checks (`checks`), why it is needed here (`reasons`) and the concrete fact the compiler is missing
   (`unproven`, e.g. "the compiler cannot show that `curr.next` is `none` here"),
 - how to remove it (`hints`), and
-- every bookkeeping operation it needs as a labelled location of the same message: "counts the link stored in `curr`
-  so that the check in line 27 can see it". A bookkeeping operation needed by several checks appears with each of
-  them; when the last of them is proven, it disappears too.
+- every bookkeeping operation it needs as a labelled location of the same message, also when the operation lies in
+  another function or file: "counts the link stored in `curr` so that the check in line 27 can see it". A bookkeeping
+  operation needed by several checks appears with each of them; when the last of them is proven, it disappears too.
 
-A bookkeeping operation none of whose checks remains in the report (only with `--hbc=full`, which keeps every
-operation) is shown on its own. The counts are unchanged: the summary still counts every check and every
-bookkeeping operation once, written `3 checks (with 4 bookkeeping operations)`.
+Bookkeeping belongs to the reported operations that read what it maintains at run time: checks, the checks of
+`assume` statements and the tests of memory predicates. A check that is not an entry of its own leads to the entry it
+is part of: the test `unlinked(a)` in `assume unlinked(a)` is part of the assumption's check `S0001`, so the link counts
+the test reads are listed under `S0001` ("counts the link returned by `max` so that the `assume` in line 11 can test
+`unlinked(a)`"). For example
+
+```oof
+&Point max(&Point a, &Point b) {
+    if a.x > b.x {a}
+    else {b}
+}
+u8 main() {
+    &Point r
+    b := Point(24, 45)
+    {
+        a := Point(23, 45)
+        r = max(&a, &b)
+        assume unlinked(a)
+    }
+    u32 new_x = r.x
+    0
+}
+```
+
+is reported as one message at the `assume`, with the link count of the argument `&a` in `main` and the two link counts
+of the returned links in `max` as its labels ("counts the link `&a` passed to `max` so that ..."). With optimized
+instrumentation, a bookkeeping operation that no reported operation reads does not exist: the analysis erases it.
+Only `--hbc=full`, which keeps every operation without analysing which check reads it, shows bookkeeping on its own.
+The counts are unchanged: the summary still counts every check and every bookkeeping operation once, written
+`3 checks (with 4 bookkeeping operations)`.
 
 Identifiers are numbered from 1 in source order *within the item* that contains the operation, separately for each
 category code: `L0001` is the first lifetime-check site of the item, `l0001` its first link-count bookkeeping site. Together with the item's
@@ -179,8 +206,8 @@ instrumentation, so they do not change when the analysis proves more.
 `--report=json` produces the same information in a machine-readable format, suitable for comparing the reports of
 two versions of a program. It keeps one entry per operation, with the fields `id`, `kind` (`"check"`, `"check
 (assumed)"`, `"test"`, `"bookkeeping"`, `"unsafe"` or `"blocking"`), `category`, `location`, `operation`, `checks`,
-`reasons`, `unproven`, `hints` and `observed_by` (*since 0.0.7*: for bookkeeping, the checks it exists for, as
-`{"item": "Node::append", "check": "L0001"}`); the
+`reasons`, `unproven`, `hints` and `observed_by` (*since 0.0.7*: for bookkeeping, the reported operations that read
+it, as `{"item": "Node::append", "check": "L0001"}`, the assumption `S0001` for a test in an `assume`); the
 `summary` counts `checks` (the assumed ones included), `assumed`, `bookkeeping`, `unsafe`, `blocking` and `tests`,
 besides the numbers of functions and of instrumented, eliminated and disabled operations. *Since 0.0.6* the field
 `unsafe` replaces `assumptions`.
@@ -194,12 +221,19 @@ default, so that prototypes with many checks remain usable.
 as source excerpts: the message, the file, line and column, the source lines with the locations underlined and
 labelled, then the notes, with hints marked as help. The report shows one such excerpt per check (*since 0.0.7*,
 with the bookkeeping it needs as labelled locations) and per entry without a check (unsafe contexts, leaks, blocking
-operations), followed by the totals:
+operations), followed by the totals. The excerpt of a check starts with the check itself; the bookkeeping sites
+follow in excerpts below it, each headed by the location of its first site, also in other files:
 
 ```text
 $ oofc check append.oof --report
 Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `curr.next` destroys its old value
     ╭─[ append.oof:27:9 ]
+    │
+ 27 │         curr.next = new Node(value, none, curr)
+    │         ───────────────────┬───────────────────
+    │                            ╰───────────────────── lifetime check
+    │
+    ├─[ append.oof:22:30 ]
     │
  22 │         mut &mut Node curr = this
     │                              ──┬─
@@ -210,11 +244,9 @@ Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `cur
     │                      ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0004)
     │
  27 │         curr.next = new Node(value, none, curr)
-    │         ───────────────────┬────────────────┬──
-    │                            ╰───────────────────── lifetime check
-    │                                             │
-    │                                             ╰──── counts the link stored in the new `Node` in `curr.next` so
-    │                                                   that the check in line 27 can see it (l0005)
+    │                                           ──┬─
+    │                                             ╰─── counts the link stored in the new `Node` in `curr.next` so
+    │                                                  that the check in line 27 can see it (l0005)
     │
     │ Help: clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an
     │       optional is `none` before overwriting it, or keep the linked objects in one destruction group

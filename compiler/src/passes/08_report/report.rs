@@ -11,11 +11,11 @@ pub mod static_mode;
 pub mod text;
 pub mod wording;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::datastructures::instrumentation::{
-    CheckRef, Classified, EntryKind, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry, ReportSummary,
-    SiteRole, Verdict,
+    CheckRef, Classified, EntryKind, HbcMode, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry,
+    ReportSummary, SiteRole, Verdict, needed_by,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{InstrId, RtKind};
@@ -54,12 +54,13 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
     let mut items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>> = BTreeMap::new();
     let mut summary = ReportSummary {
         mode: match table.mode {
-            crate::datastructures::instrumentation::HbcMode::Full => "full".into(),
-            crate::datastructures::instrumentation::HbcMode::Optimized => "optimized".into(),
+            HbcMode::Full => "full".into(),
+            HbcMode::Optimized => "optimized".into(),
         },
         instrumented: table.total(),
         ..Default::default()
     };
+    let readers = Readers::new(table, explicit);
     for e in &table.entries {
         if table.disabled.contains(&e.info.id) {
             summary.disabled_cycle_checks += 1;
@@ -69,14 +70,23 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
             summary.eliminated += 1;
             continue;
         }
-        // the tests of an `assume` are part of its check, which has an entry of its own
-        if e.info.role == SiteRole::AssumedTest || e.info.role == SiteRole::Explicit && !explicit {
+        if !listed(e, explicit) {
             continue;
         }
         let kind = e.info.id.kind;
         let module = def_module(program, e.info.id.item);
         let (file, line, col) = short_location(program, module, e.info.origin.span.lo);
+        let readers = readers.of(e);
         let reasons = residual_reasons(&e.verdict);
+        // the analysis names the checks it found; the report names the reported operations that read them
+        let reasons = match (readers.as_slice(), reasons.first()) {
+            ([], _) | (_, None) => reasons,
+            (_, Some(r)) => {
+                let names: Vec<String> =
+                    readers.iter().map(|c| format!("{} in `{}`", instr_id(c), item_path(program, c.item))).collect();
+                vec![Reason::new(r.kind, needed_by(&names))]
+            }
+        };
         let entry_kind = match e.info.role {
             SiteRole::Test => EntryKind::Test,
             _ => entry_kind(kind),
@@ -104,7 +114,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
                 EntryKind::Test => vec![TEST_HINT.to_string()],
                 _ => wording::hints(kind, &reasons),
             },
-            observed_by: e.observers.iter().map(|o| check_ref(program, o)).collect(),
+            observed_by: readers.iter().map(|o| check_ref(program, o)).collect(),
             rt: Some(kind),
             site: (module, e.info.origin.span),
             related: e.info.related.clone(),
@@ -145,6 +155,65 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
     Report { items, summary }
 }
 
+/// Whether the remaining operation `e` has an entry of its own: not the tests of an `assume`, which are part of its
+/// check, and the operations the program writes explicitly (D141) only with `explicit`.
+fn listed(e: &Classified, explicit: bool) -> bool {
+    !matches!(e.info.role, SiteRole::AssumedTest(_)) && (explicit || e.info.role != SiteRole::Explicit)
+}
+
+/// The reported operations that read at run time what a bookkeeping operation maintains (D133).
+struct Readers<'t> {
+    by_id: HashMap<InstrId, &'t Classified>,
+    explicit: bool,
+    mode: HbcMode,
+}
+
+impl<'t> Readers<'t> {
+    fn new(table: &'t InstrTable, explicit: bool) -> Readers<'t> {
+        Readers { by_id: table.entries.iter().map(|e| (e.info.id, e)).collect(), explicit, mode: table.mode }
+    }
+
+    /// The reported operations among the observers of `e` (the checks and tests the analysis found to read what `e`
+    /// maintains), in order and without duplicates. The test of a memory predicate in an `assume` is part of the
+    /// assumption's check, which reads the bookkeeping in its place; an observer without an entry of its own is
+    /// followed to the operation it belongs to in the same way. Every remaining bookkeeping operation with
+    /// observers in optimized mode has a reader (possibly an explicit operation the report does not list):
+    /// otherwise nothing would read it and it would have been erased.
+    fn of(&self, e: &Classified) -> Vec<InstrId> {
+        let mut out: Vec<InstrId> = Vec::new();
+        let mut unlisted_reader = false;
+        for o in &e.observers {
+            let mut cur = self.by_id.get(o).copied();
+            while let Some(c) = cur {
+                if c.erased() {
+                    break;
+                }
+                if c.info.role == SiteRole::Explicit && !self.explicit {
+                    unlisted_reader = true;
+                    break;
+                }
+                if listed(c, self.explicit) {
+                    if !out.contains(&c.info.id) {
+                        out.push(c.info.id);
+                    }
+                    break;
+                }
+                cur = match c.info.role {
+                    SiteRole::AssumedTest(s) => self.by_id.get(&s).copied(),
+                    _ => None,
+                };
+            }
+        }
+        debug_assert!(
+            e.observers.is_empty() || !out.is_empty() || unlisted_reader || self.mode == HbcMode::Full,
+            "the bookkeeping operation {:?} remains, but no reported operation reads it (observers {:?})",
+            e.info.id,
+            e.observers
+        );
+        out
+    }
+}
+
 /// The kind of report entry of a residual runtime operation of kind `kind`.
 fn entry_kind(kind: RtKind) -> EntryKind {
     match kind {
@@ -169,7 +238,8 @@ pub(super) fn group_note(g: &groups::Group) -> Diag {
     let e = g.head;
     let msg = format!("runtime {} {} remains in `{}`: {}", what_entry(e), e.id, g.item, e.operation);
     let (module, span) = e.site;
-    let d = e.related.iter().fold(Diag::new(Severity::Note, module, span, msg), |d, (s, m)| d.label(module, *s, m.clone()));
+    let d = Diag::new(Severity::Note, module, span, msg).with_primary_first();
+    let d = e.related.iter().fold(d, |d, (s, m)| d.label(module, *s, m.clone()));
     let label = |item: &str, b: &ReportEntry| format!("{} ({})", wording::purpose(b, e), entry_ref(item, g.item, b));
     let d = g.bookkeeping.iter().fold(d, |d, (item, b)| d.label(b.site.0, b.site.1, label(item, b)));
     let d = match &e.checks {

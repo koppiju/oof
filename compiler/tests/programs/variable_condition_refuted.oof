@@ -1,0 +1,7 @@
+//@ compile-fail: the condition `y > 3` of `y` never holds after this assignment
+// A write that breaks the condition of the variable is an error.
+u8 main() {
+    mut u32 y: y > 3 = 4
+    y -= 2
+    0
+}

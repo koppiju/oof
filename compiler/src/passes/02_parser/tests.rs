@@ -30,7 +30,7 @@ fn ty_str(t: &Type) -> String {
                 "{}fn {} ({})",
                 if *is_unsafe { "unsafe " } else { "" },
                 ty_str(ret),
-                params.iter().map(ty_str).collect::<Vec<_>>().join(", ")
+                params.iter().map(fn_type_param_str).collect::<Vec<_>>().join(", ")
             );
             if !errset.is_empty() {
                 s += &format!(" !{}", errset.iter().map(path_str).collect::<Vec<_>>().join(" | "));
@@ -38,6 +38,17 @@ fn ty_str(t: &Type) -> String {
             s
         }
     }
+}
+
+fn fn_type_param_str(p: &FnTypeParam) -> String {
+    let mut s = ty_str(&p.ty);
+    if let Some(n) = &p.name {
+        s += &format!(" {}", n.name);
+    }
+    if let Some(c) = &p.cond {
+        s += &format!(": {}", sx(c));
+    }
+    s
 }
 
 fn binop_str(op: BinOp) -> &'static str {
@@ -95,11 +106,12 @@ fn block_sx(b: &Block) -> String {
 
 fn stmt_sx(s: &Stmt) -> String {
     match &s.kind {
-        StmtKind::Local { modifier, ty, name, init } => format!(
-            "(local {:?} {} {} {})",
+        StmtKind::Local { modifier, ty, name, cond, init } => format!(
+            "(local {:?} {} {}{} {})",
             modifier,
             ty.as_ref().map(ty_str).unwrap_or_else(|| ":=".into()),
             name.name,
+            cond.as_ref().map(|c| format!(": {}", sx(c))).unwrap_or_default(),
             init.as_ref().map(sx).unwrap_or_else(|| "_".into())
         ),
         StmtKind::Unpack { targets, value } => {
@@ -1812,4 +1824,42 @@ fn unexpected_tokens_name_the_open_delimiter() {
     assert!(e.msg.starts_with("expected"), "{e:?}");
     assert_eq!(e.labels, vec![(Span::new(10, 11), "the `(` opened here is not closed yet".to_string())]);
     assert!(e.notes[0].starts_with("hint: write"), "{:?}", e.notes);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Conditions (D86, D148)
+// ------------------------------------------------------------------------------------------------
+
+#[test]
+fn parameter_conditions() {
+    let ItemKind::Fn(f) = only_item("f32 div(f32 a, f32 b: b != 0 && b != a) { a / b }").kind else { panic!() };
+    assert!(f.sig.params[0].cond.is_none());
+    assert_eq!(sx(f.sig.params[1].cond.as_ref().unwrap()), "(&& (!= b 0) (!= b a))");
+    let ItemKind::Fn(f) = only_item("u32 at([]u32 xs, usize i: i < xs.len, mut u8 n: n > 0)").kind else { panic!() };
+    assert_eq!(sx(f.sig.params[1].cond.as_ref().unwrap()), "(< i (. xs len))");
+    assert!(f.sig.params[2].is_mut && f.sig.params[2].cond.is_some());
+}
+
+#[test]
+fn function_types_with_named_parameters_and_conditions() {
+    assert_eq!(t("fn u32 (u32 a, u32 b: b != 0)"), "fn u32 (u32 a, u32 b: (!= b 0))");
+    assert_eq!(t("fn u0 (u8, &mut u8 x)"), "fn u0 (u8, &mut u8 x)");
+}
+
+#[test]
+fn variable_conditions() {
+    assert_eq!(body("u32 x: x > 10 = 20;"), "{(local None u32 x: (> x 10) 20)}");
+    assert_eq!(body("mut y: y > 3 = 4;"), "{(local Mut := y: (> y 3) 4)}");
+    assert_eq!(body("smu u32 n: n > 10 = 20;"), "{(local Smu u32 n: (> n 10) 20)}");
+    assert_eq!(body("u32 z: z < 4;"), "{(local None u32 z: (< z 4) _)}");
+    // the condition ends before `=`: assignments are no conditions
+    assert_eq!(body("x: x == 1 = 1;"), "{(local None := x: (== x 1) 1)}");
+}
+
+#[test]
+fn global_conditions() {
+    let ItemKind::Static(s) = only_item("u32 limit: limit > 10 = 20").kind else { panic!() };
+    assert_eq!(sx(s.cond.as_ref().unwrap()), "(> limit 10)");
+    let ItemKind::Static(s) = only_item("smu u32 n: n > 10 = 20").kind else { panic!() };
+    assert_eq!((s.modifier, s.cond.is_some()), (DeclModifier::Smu, true));
 }

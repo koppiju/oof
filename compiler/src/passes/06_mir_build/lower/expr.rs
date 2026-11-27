@@ -50,7 +50,8 @@ impl Builder<'_, '_> {
             ExprKind::Call { callee, args, .. } => self.call_into(dest, *callee, args),
             ExprKind::CallIndirect { callee, args } => {
                 let c = self.operand(*callee);
-                let ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
+                let mut ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
+                self.indirect_call_obligations(hir.expr(*callee).ty, &mut ops, args);
                 self.emit_call(dest, Callee::Indirect(c), ops);
             }
             ExprKind::Intrinsic { kind, args } => self.intrinsic_into(dest, *kind, args),
@@ -80,18 +81,24 @@ impl Builder<'_, '_> {
     /// may move owners (through stored links) so that the install would close an ownership cycle. A place behind
     /// a raw pointer is written without destroying its old value (D139).
     fn assign_expr(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) {
+        let p = self.assign_value(op, place, value);
+        self.written(&p);
+    }
+
+    /// `place = value` / `place op= value` without the obligation of a condition; returns the place written.
+    fn assign_value(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) -> Place {
         let ty = self.ty(place);
         if let Some(op) = op {
             let v = self.operand(value);
             let p = self.place(place);
-            self.assign(p.clone(), Rvalue::Binary(op, Operand::Copy(p), v));
-            return;
+            self.assign(p.clone(), Rvalue::Binary(op, Operand::Copy(p.clone()), v));
+            return p;
         }
         if !self.tcx.needs_destroy(ty) && !self.tcx.holds_owners(ty) {
             let rv = self.rvalue(value);
             let p = self.place(place);
-            self.assign(p, rv);
-            return;
+            self.assign(p.clone(), rv);
+            return p;
         }
         // right-hand side first, into a temporary
         let src = Place::local(self.temp(ty));
@@ -101,7 +108,8 @@ impl Builder<'_, '_> {
             self.push(StatementKind::Drop(p.clone()));
         }
         self.ownership_check(&src, ty, &p);
-        self.assign(p, Rvalue::Use(Operand::Move(src)));
+        self.assign(p.clone(), Rvalue::Use(Operand::Move(src)));
+        p
     }
 
     /// `with binding = &place { body }`: a link to `place` that lives for the block.

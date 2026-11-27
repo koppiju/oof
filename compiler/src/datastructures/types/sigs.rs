@@ -7,9 +7,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::aliases::TypeAliases;
+use super::conditions::{Condition, ParamNames};
 use super::def::DefId;
 use super::generics::GenericItems;
-use super::ty::{Common, TyId, Types};
+use super::ty::{Common, FnTy, TyId, Types};
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::hir;
 
@@ -95,6 +96,8 @@ pub struct ParamSig {
     pub name: String,
     pub ty: TyId,
     pub mutable: bool,
+    /// the precondition (D86), filled in by the type checker after the types of the globals are known
+    pub cond: Option<Condition>,
 }
 
 #[derive(Debug, Clone)]
@@ -120,6 +123,17 @@ pub struct FnSig {
 }
 
 impl FnSig {
+    /// The type of the function as a value (a function pointer), with its preconditions.
+    pub fn fn_ty(&self) -> FnTy {
+        let params = self.params.iter().map(|p| p.ty).collect();
+        let mut ty = FnTy::plain(self.is_unsafe, params, self.ret, self.errset);
+        if self.params.iter().any(|p| p.cond.is_some()) {
+            ty.conds = self.params.iter().map(|p| p.cond.as_ref().map(|c| c.expr.clone())).collect();
+            ty.names = ParamNames(self.params.iter().map(|p| Some(p.name.clone())).collect());
+        }
+        ty
+    }
+
     /// Whether the function is an associated function whose first parameter is `Self` by value, which
     /// `x->f(..)` calls with `x` (D101).
     pub fn takes_self(&self) -> bool {
@@ -164,6 +178,8 @@ pub struct Typed {
     pub errors: ErrorIds,
     /// type and initializer of global variables
     pub statics: HashMap<DefId, (TyId, hir::Body)>,
+    /// the conditions of global variables (D148): every value of the global satisfies it
+    pub static_conds: HashMap<DefId, Condition>,
     /// the shared-mutable (`smu`) global variables (`docs/language-reference/src/concurrency.md#global-variables`)
     pub smu_statics: HashSet<DefId>,
     /// the thread-local (`@tls`) global variables: every thread has its own instances, initialized when the thread

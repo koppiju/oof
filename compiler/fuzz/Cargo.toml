@@ -1,6 +1,6 @@
 [package]
 name = "oof-fuzz"
-version = "0.0.7-preview"
+version = "0.0.8-preview"
 edition = "2024"
 description = "Soundness fuzzer for hybrid borrow checking: random programs, differential and sanitizer oracles, reducer"
 

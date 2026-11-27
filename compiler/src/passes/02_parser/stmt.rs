@@ -65,7 +65,8 @@ impl Parser {
             return Ok(Element::Stmt(stmt(self, kind)));
         }
         let modifier = self.decl_modifier();
-        if modifier != DeclModifier::None || self.at_ident() && self.nth_is(1, Punct::ColonEq) {
+        let untyped = self.at_ident() && (self.nth_is(1, Punct::ColonEq) || self.nth_is(1, Punct::Colon));
+        if modifier != DeclModifier::None || untyped {
             let kind = self.declaration()?;
             return Ok(Element::Stmt(stmt(self, kind)));
         }
@@ -102,6 +103,7 @@ impl Parser {
             && self.at_ident()
             && !self.token(0).newline_before
             && (self.nth_is(1, Punct::Eq)
+                || self.nth_is(1, Punct::Colon)
                 || self.nth_is(1, Punct::Semi)
                 || self.nth_is(1, Punct::RBrace)
                 || matches!(self.peek_at(1), TokenKind::Eof)
@@ -139,7 +141,7 @@ impl Parser {
         modifier
     }
 
-    /// `[mut|smu] T name [= init] ;` or `[mut|smu] name := init ;`
+    /// `[mut|smu] T name [: cond] [= init] ;`, `[mut|smu] name := init ;` or `[mut|smu] name: cond = init ;`
     fn declaration(&mut self) -> PResult<StmtKind> {
         let modifier = self.eat_decl_modifier();
         if self.at_ident() && self.nth_is(1, Punct::ColonEq) {
@@ -147,13 +149,22 @@ impl Parser {
             self.bump();
             let init = self.expr()?;
             self.end_stmt()?;
-            return Ok(StmtKind::Local { modifier, ty: None, name, init: Some(init) });
+            return Ok(StmtKind::Local { modifier, ty: None, name, cond: None, init: Some(init) });
+        }
+        if self.at_ident() && self.nth_is(1, Punct::Colon) {
+            let name = self.expect_ident()?;
+            let cond = self.condition()?;
+            self.expect(Punct::Eq)?;
+            let init = self.expr()?;
+            self.end_stmt()?;
+            return Ok(StmtKind::Local { modifier, ty: None, name, cond, init: Some(init) });
         }
         let ty = self.ty()?;
         let name = self.expect_ident()?;
+        let cond = self.condition()?;
         let init = if self.eat(Punct::Eq) { Some(self.expr()?) } else { None };
         self.end_stmt()?;
-        Ok(StmtKind::Local { modifier, ty: Some(ty), name, init })
+        Ok(StmtKind::Local { modifier, ty: Some(ty), name, cond, init })
     }
 
     /// True at an unpacking declaration: a first target (`_`, `..`, `[mut|smu] name`) followed by `,`.

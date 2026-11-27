@@ -47,6 +47,9 @@ impl Builder<'_, '_> {
             }
             let l = self.declare(t.binding);
             self.lock_bindings.insert(l);
+            if t.mutable {
+                self.carry_condition(l, &p);
+            }
             let link = Rvalue::Link { mutable: t.mutable, place: p };
             self.at_span(header, |b| b.assign(Place::local(l), link));
         }

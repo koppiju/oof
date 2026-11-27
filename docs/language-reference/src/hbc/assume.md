@@ -53,6 +53,27 @@ note: `assume` checks its condition at run time and the compiler relies on it af
 hint: call the function before the `assume`, store its result in a variable and assume a condition on the variable
 ```
 
+## Establishing conditions
+
+*Since 0.0.8.* [Preconditions](../conditions.md#preconditions) of parameters and
+[conditions of variables](../conditions.md#conditions-on-variables) are static obligations: a call or write that
+the compiler cannot show to establish the condition is an error, never an implicit runtime check. `assume` is the
+explicit way to establish such a condition at run time:
+
+```oof
+f32 div(f32 a, f32 b: b != 0) { a / b }
+
+f32 ratio(f32 x, f32 y) {
+    assume y != 0          // one reported check; `div` itself has no check
+    div(x, y)
+}
+```
+
+The error of an unproven precondition offers the fix that inserts this `assume` before the call (and the one that
+guards the call with `if`). For a variable, the new value is computed into a variable without a condition first,
+assumed, and assigned (`t := y - 20`, `assume t != 0`, `z = t`). An `assume` the compiler proves anyway is a
+warning, as always. In static mode `assume` is forbidden, so only tests remain.
+
 ## Memory predicates
 
 Four built-in predicates ask whether a check of hybrid borrow checking would succeed *now*. They are ordinary `u1`

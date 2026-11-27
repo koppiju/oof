@@ -30,6 +30,7 @@ impl Gen {
 
         let mut out = vec!["use std.io".to_string(), "errset Err ( BAD, WORSE )".to_string()];
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
+        out.extend(super::conditions::CONDITION_HELPERS.iter().map(|s| s.to_string()));
         out.extend(self.global_declarations());
         out.extend((0..self.structs.len()).map(super::exchange::relink_helper));
         for (i, s) in self.structs.iter().enumerate() {

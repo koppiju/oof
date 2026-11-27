@@ -750,6 +750,7 @@ impl<'r> LinkFlow<'r> {
             StatementKind::StorageLive(_)
             | StatementKind::SetNone(_)
             | StatementKind::EmptyObligation(_)
+            | StatementKind::CondObligation(_)
             | StatementKind::Nop => {}
         }
     }

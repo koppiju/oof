@@ -13,6 +13,7 @@
 //! line-based [`crate::reduce`] relies on.
 
 mod concurrency;
+mod conditions;
 mod exchange;
 mod expr;
 mod indexing;
@@ -196,6 +197,8 @@ mod tests {
             "&FZ_K",
             "::D(",
             ":= [&",
+            "fz_quot(",
+            "fz_pick(",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }

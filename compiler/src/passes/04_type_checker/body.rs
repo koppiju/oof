@@ -105,7 +105,7 @@ impl BodyCx {
         span: Span,
     ) -> LocalId {
         let id = LocalId(self.locals.len() as u32);
-        self.locals.push(hir::LocalDecl { name: name.to_string(), ty, mutable, kind, smu: false, span });
+        self.locals.push(hir::LocalDecl { name: name.to_string(), ty, mutable, kind, smu: false, cond: None, span });
         self.local_info.push(LocalInfo::default());
         id
     }
@@ -311,7 +311,7 @@ impl<'p> Checker<'p> {
             TyKind::Fn(f) => {
                 let params = f.params.iter().map(|p| self.resolve_inner(*p, default)).collect();
                 let ret = self.resolve_inner(f.ret, default);
-                TyKind::Fn(FnTy { is_unsafe: f.is_unsafe, params, ret, errset: f.errset })
+                TyKind::Fn(FnTy { params, ret, ..f })
             }
             TyKind::Fallible { value, errset } => {
                 TyKind::Fallible { value: self.resolve_inner(value, default), errset }

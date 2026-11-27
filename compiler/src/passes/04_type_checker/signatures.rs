@@ -357,7 +357,7 @@ impl<'p> Checker<'p> {
                     .hint("remove `mut`");
                 self.emit(d);
             }
-            params.push(ParamSig { name: p.name.name.clone(), ty, mutable: p.is_mut });
+            params.push(ParamSig { name: p.name.name.clone(), ty, mutable: p.is_mut, cond: None });
         }
         params
     }

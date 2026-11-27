@@ -49,7 +49,7 @@ impl Builder {
 
     pub(super) fn local(&mut self, name: &str, ty: TyId, mutable: bool, kind: LocalKind) -> LocalId {
         let span = self.span;
-        self.body.locals.push(LocalDecl { name: name.into(), ty, mutable, kind, smu: false, span });
+        self.body.locals.push(LocalDecl { name: name.into(), ty, mutable, kind, smu: false, cond: None, span });
         LocalId(self.body.locals.len() as u32 - 1)
     }
 

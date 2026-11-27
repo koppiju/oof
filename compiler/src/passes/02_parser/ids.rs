@@ -76,6 +76,9 @@ impl Renumber {
             }
             ItemKind::Static(s) => {
                 self.ty(&mut s.ty);
+                if let Some(c) = &mut s.cond {
+                    self.expr(c);
+                }
                 self.expr(&mut s.value);
             }
             ItemKind::Trait(t) => self.items(&mut t.items),
@@ -112,6 +115,9 @@ impl Renumber {
         for p in params {
             p.id = self.id();
             self.ty(&mut p.ty);
+            if let Some(c) = &mut p.cond {
+                self.expr(c);
+            }
         }
     }
 
@@ -138,7 +144,12 @@ impl Renumber {
             TypeKind::Slice { elem, .. } => self.ty(elem),
             TypeKind::Fn { ret, params, .. } => {
                 self.ty(ret);
-                self.types(params);
+                for p in params {
+                    self.ty(&mut p.ty);
+                    if let Some(c) = &mut p.cond {
+                        self.expr(c);
+                    }
+                }
             }
         }
     }
@@ -156,9 +167,12 @@ impl Renumber {
     fn stmt(&mut self, stmt: &mut Stmt) {
         stmt.id = self.id();
         match &mut stmt.kind {
-            StmtKind::Local { ty, init, .. } => {
+            StmtKind::Local { ty, cond, init, .. } => {
                 if let Some(ty) = ty {
                     self.ty(ty);
+                }
+                if let Some(c) = cond {
+                    self.expr(c);
                 }
                 if let Some(init) = init {
                     self.expr(init);

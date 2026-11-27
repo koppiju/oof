@@ -40,6 +40,7 @@ enum Kind {
     Context,
     SmuLet,
     SmuLock,
+    Conditioned,
 }
 
 impl Gen {
@@ -58,7 +59,7 @@ impl Gen {
         let nest = self.cur.blocks < self.limits.block_depth;
         let in_loop = self.cur.loops > self.cur.break_floor;
         let may_exit = !self.cur.no_exit;
-        let table: [(Kind, usize); 31] = [
+        let table: [(Kind, usize); 32] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -90,6 +91,7 @@ impl Gen {
             (Context, if nest { self.limits.context_weight } else { 0 }),
             (SmuLet, 1),
             (SmuLock, 4),
+            (Conditioned, if nest { 5 } else { 0 }),
         ];
         let mut weights: Vec<usize> = table.iter().map(|t| t.1).collect();
         while let Some(i) = self.rng.weighted(&weights) {
@@ -127,6 +129,7 @@ impl Gen {
                 Context => self.context_stmt(),
                 SmuLet => self.smu_let(),
                 SmuLock => self.smu_lock(),
+                Conditioned => self.conditioned(),
             };
             if ok {
                 self.emitted += 1;

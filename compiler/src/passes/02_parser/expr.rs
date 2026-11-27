@@ -46,6 +46,15 @@ impl Parser {
         self.expr_bp(0)
     }
 
+    /// `[: cond]` after the name of a parameter or variable (D86, D148): the condition, an expression without
+    /// assignments (an `=` after it starts the initializer of a variable).
+    pub(super) fn condition(&mut self) -> PResult<Option<Box<Expr>>> {
+        if !self.eat(Punct::Colon) {
+            return Ok(None);
+        }
+        self.expr_bp(BP_ASSIGN + 1).map(|e| Some(Box::new(e)))
+    }
+
     /// The infix operator at the current token: (operator, binding power, associativity).
     fn infix(&self) -> Option<(Infix, u8, Assoc)> {
         use Punct::*;

@@ -1,0 +1,10 @@
+//@ compile-fail: the precondition `b != 0.0` of `div` is not known to hold here
+// A call whose precondition the compiler cannot prove is an error, never an implicit runtime check.
+f32 div(f32 a, f32 b: b != 0) { a / b }
+
+u8 main() {
+    mut f32 b = 2.0
+    b -= 2.0
+    discard div(1.0, b)
+    0
+}

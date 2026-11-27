@@ -1,0 +1,9 @@
+//@ compile-fail: this takes a mutable link to `y`, which has a condition
+// A write through a mutable link could not be checked: a variable with a condition cannot be linked mutably.
+u0 bump(&mut u32 v) { *v = 0 }
+
+u8 main() {
+    mut u32 y: y > 3 = 4
+    bump(&mut y)
+    0
+}

@@ -214,6 +214,8 @@ pub struct Param {
     pub is_mut: bool,
     pub ty: Type,
     pub name: Ident,
+    /// `T name: cond`: the precondition every call must establish (D86, `docs/language-reference/src/conditions.md`)
+    pub cond: Option<Box<Expr>>,
     pub span: Span,
 }
 
@@ -227,12 +229,14 @@ pub struct LambdaParam {
     pub span: Span,
 }
 
-/// `static [mut|smu] T name = value;`
+/// `static [mut|smu] T name [: cond] = value;`
 #[derive(Debug, Clone, PartialEq)]
 pub struct StaticItem {
     pub modifier: DeclModifier,
     pub ty: Type,
     pub name: Ident,
+    /// the condition every value of the global satisfies (D148)
+    pub cond: Option<Box<Expr>>,
     pub value: Expr,
 }
 
@@ -298,13 +302,21 @@ pub enum TypeKind {
     Smu(Box<Type>),
     /// `#T`, `#mut T`, `#own T` (D128; `own` is a contextual keyword after `#`)
     Raw { mutable: bool, own: bool, target: Box<Type> },
-    /// `[unsafe] fn R (A, B) [!E]`
+    /// `[unsafe] fn R (A, B) [!E]`, parameters optionally named and with conditions: `fn R (A a, B b: b != 0)`
     Fn {
         is_unsafe: bool,
         ret: Box<Type>,
-        params: Vec<Type>,
+        params: Vec<FnTypeParam>,
         errset: Vec<Path>,
     },
+}
+
+/// A parameter of a function type: its type, optionally a name and, for a named parameter, a precondition (D86).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FnTypeParam {
+    pub ty: Type,
+    pub name: Option<Ident>,
+    pub cond: Option<Box<Expr>>,
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -329,11 +341,13 @@ pub struct Stmt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
-    /// `[mut|smu] T name [= init];` or `[mut|smu] name := init;` (`ty == None`)
+    /// `[mut|smu] T name [: cond] [= init];`, `[mut|smu] name := init;` or `[mut|smu] name: cond = init;`
+    /// (`ty == None`). `cond` is the condition every value of the variable satisfies (D148).
     Local {
         modifier: DeclModifier,
         ty: Option<Type>,
         name: Ident,
+        cond: Option<Box<Expr>>,
         init: Option<Expr>,
     },
     /// `a, mut b, _, .. := e;`
@@ -449,6 +463,33 @@ pub enum BinOp {
     Or,
     /// `a ?? b`
     Coalesce,
+}
+
+impl BinOp {
+    /// The operator as written.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Shl => "<<",
+            BinOp::Shr => ">>",
+            BinOp::BitAnd => "&",
+            BinOp::BitXor => "^",
+            BinOp::BitOr => "|",
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            BinOp::Ge => ">=",
+            BinOp::Eq => "==",
+            BinOp::Ne => "!=",
+            BinOp::And => "&&",
+            BinOp::Or => "||",
+            BinOp::Coalesce => "??",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

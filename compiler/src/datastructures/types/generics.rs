@@ -191,7 +191,7 @@ impl Types {
             TyKind::Fn(fty) => {
                 let params = fty.params.iter().map(|p| m(self, *p)).collect();
                 let ret = m(self, fty.ret);
-                TyKind::Fn(super::ty::FnTy { is_unsafe: fty.is_unsafe, params, ret, errset: fty.errset })
+                TyKind::Fn(super::ty::FnTy { params, ret, ..fty })
             }
             _ => return ty,
         };

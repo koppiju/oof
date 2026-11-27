@@ -85,6 +85,9 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   test in both modes, a fact for the optimized analysis afterwards).
 - `expr.rs`: expressions of a required type: literals, reads of places, arithmetic kept below 1000 (no overflow),
   constructors, links `&p`/`&mut p`/sub-slices (half of them into heap storage owned by a variable), `?!`, and calls with `!`, `!!` or `catch`.
+- `conditions.rs`: calls of functions with preconditions (D86) after tests (sometimes invalidated before the call),
+  `assume`s, and variables with conditions (D148) that are updated; the helpers rely on their preconditions (no
+  division or bounds check), so a wrongly proven condition shows up as a `ubsan` or `asan-*` violation.
 - `indexing.rs`: reads with a variable `usize` index compared with the length of an integer array (a fixed-size
   array literal or an array or slice in scope) and then changed directly, through a link to it, by a function given
   a link to it (`fz_bump`) or by the destructor of a value storing such a link (`FzBump`), before the access: facts

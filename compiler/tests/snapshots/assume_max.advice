@@ -1,0 +1,30 @@
+Advice: runtime lifetime check (assumed) S0001 remains in `main`: `unlinked(a)`
+    ╭─[ tests/programs/assume_max/main.oof:13:16 ]
+    │
+ 13 │         assume unlinked(a)
+    │                ─────┬─────  
+    │                     ╰─────── lifetime check (assumed)
+    │
+    ├─[ tests/programs/assume_max/main.oof:3:19 ]
+    │
+  3 │     if a.x > b.x {a}
+    │                   ┬  
+    │                   ╰── counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)` (l0001 in `max`)
+  4 │     else {b}
+    │           ┬  
+    │           ╰── counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)` (l0002 in `max`)
+    │ 
+ 12 │         r = max(&a, &b)
+    │                 ─┬  
+    │                  ╰── counts the link `&a` passed to `max` so that the `assume` in line 13 can test `unlinked(a)` (l0001)
+    │ 
+    │ Help: the program assumes the condition and checks it at run time; establish it by a test that the compiler sees (`if`, `while`) to make the check static, and remove the `assume` once the compiler proves it
+    │ 
+    │ Note 1: checks: the condition of the `assume` statement
+    │ 
+    │ Note 2: needed because: the program assumes `unlinked(a)`
+    │ 
+    │ Note 3: not proven: the program assumes the condition instead of establishing it
+────╯
+
+1 check (1 assumed, with 3 bookkeeping operations), 0 unsafe in 2 functions

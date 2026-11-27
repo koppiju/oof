@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::def::DefId;
+use super::conditions::{CondExpr, ParamNames};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TyId(pub u32);
@@ -131,6 +132,23 @@ pub struct FnTy {
     pub ret: TyId,
     /// the error set type of a fallible function (`fn R (A) !E`); `None` for infallible functions
     pub errset: Option<TyId>,
+    /// the preconditions of the parameters (D86): empty if there are none, else one entry per parameter. Part of the
+    /// type: a function without a precondition converts to a type with one, not the reverse (`coerce`)
+    pub conds: Vec<Option<CondExpr>>,
+    /// the names of the parameters, to show the conditions (not part of the type's identity)
+    pub names: ParamNames,
+}
+
+impl FnTy {
+    /// A function type without conditions.
+    pub fn plain(is_unsafe: bool, params: Vec<TyId>, ret: TyId, errset: Option<TyId>) -> FnTy {
+        FnTy { is_unsafe, params, ret, errset, conds: Vec::new(), names: ParamNames::default() }
+    }
+
+    /// The conjuncts of all preconditions.
+    pub fn precondition_conjuncts(&self) -> Vec<&CondExpr> {
+        self.conds.iter().flatten().flat_map(CondExpr::conjuncts).collect()
+    }
 }
 
 /// An error set as a type (`docs/language-reference/src/items/errsets.md#error-sets-as-types`). Sets are named as written; two

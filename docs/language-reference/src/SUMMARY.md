@@ -36,6 +36,7 @@
     - [Generics](types/generics.md)
     - [Conversions](types/conversions.md)
 - [Error handling](errors.md)
+- [Conditions](conditions.md)
 - [Values and ownership](ownership/index.md)
     - [Copy, move and clone](ownership/copy-move.md)
     - [Initialization states](ownership/init-states.md)

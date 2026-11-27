@@ -31,6 +31,7 @@
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
 //! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
 //! | [`returned_links`] | static obligation: no link into the function's own frame reaches its result or an out-parameter (D151) |
+//! | [`conditions`] | static obligations of preconditions at calls and of conditions of variables at writes (D86, D148; in every mode) |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
 //! | [`promises`] | how promises move from the start of their context to its join (for the views and links of contexts) |
@@ -61,6 +62,7 @@ pub(crate) mod access;
 pub(crate) mod assumable;
 pub(crate) mod assumptions;
 pub(crate) mod bounds;
+pub(crate) mod conditions;
 pub(crate) mod concurrency;
 pub(crate) mod dataflow;
 pub(crate) mod emptiness;
@@ -84,7 +86,7 @@ pub(crate) mod versioning;
 use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::instrumentation::{
-    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict,
+    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict, needed_by,
 };
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
 use crate::datastructures::layout::{OwnershipPlan, RootHeaders};
@@ -146,7 +148,9 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     diags.extend(linear_globals::check(&rel, program, &mir.bodies));
     diags.extend(in_place::check(&rel, program, &mir.bodies));
     diags.extend(returned_links::check(&rel, program, &mir.bodies));
+    diags.extend(conditions::check(&rel, program, &mir.bodies));
     emptiness::remove_obligations(&mut mir.bodies);
+    conditions::remove_obligations(&mut mir.bodies);
     let mut root_headers = RootHeaders::default();
     let mut disabled = HashSet::new();
     let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);
@@ -259,11 +263,7 @@ impl Hbc<'_, '_> {
         let detail = if first == id {
             "the view may be registered again while it is held (recursion)".to_string()
         } else {
-            let names: Vec<String> = observers.iter().map(|o| self.code(*o)).collect();
-            match names.as_slice() {
-                [one] => format!("the check {one} needs it"),
-                _ => format!("the checks {} need it", names.join(", ")),
-            }
+            needed_by(&observers.iter().map(|o| self.code(*o)).collect::<Vec<_>>())
         };
         self.verdicts.insert(id, Verdict::Residual(vec![Reason::new(kind, detail)]));
         if first != id {
@@ -379,8 +379,9 @@ impl Hbc<'_, '_> {
         self.diags.extend(warnings);
         self.erase(mir);
 
-        // 6. overflow checks (not instrumentation sites: they have no verdicts and are not reported)
+        // 6. overflow and division checks (not instrumentation sites: they have no verdicts and are not reported)
         ranges::elide_overflow_checks(rel, &mut mir.bodies);
+        conditions::elide_division_checks(rel, &mut mir.bodies);
 
         // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
         versioning::version_loops(rel, &mut mir.bodies);

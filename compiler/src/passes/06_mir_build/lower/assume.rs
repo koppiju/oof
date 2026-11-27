@@ -8,6 +8,7 @@
 //! the first one.
 
 use super::Builder;
+use crate::datastructures::instrumentation::{SiteRole, category};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{ExprId, ExprKind};
 use crate::datastructures::ir::mir::{Operand, RtKind, RtOp, RtOpKind, StatementKind, TerminatorKind};
@@ -28,16 +29,19 @@ impl Builder<'_, '_> {
     /// `assume cond` for a condition that is not a conjunction, at the origin of the condition.
     fn assume_conjunct(&mut self, cond: ExprId) {
         let text = self.source_text(cond);
-        let saved = self.assumed_categories.replace(Vec::new());
+        let saved = self.assumed_tests.replace(Vec::new());
         let value = self.cond_value(cond);
-        let categories = std::mem::replace(&mut self.assumed_categories, saved).unwrap_or_default();
+        let tests = std::mem::replace(&mut self.assumed_tests, saved).unwrap_or_default();
         let Operand::Copy(c) = value else { unreachable!("a condition value is a copied temporary") };
         let (ok, fail) = (self.new_block(), self.new_block());
         self.branch(Operand::Copy(c.clone()), ok, fail);
         self.cur = fail;
         let id = self.site(RtKind::Assumption, format!("assumption: `{text}`"));
-        if let Some(c) = categories.first() {
-            self.sites.set_category(id, c);
+        if let Some(first) = tests.first() {
+            self.sites.set_category(id, category(first.kind));
+        }
+        for t in tests {
+            self.sites.set_role(t, SiteRole::AssumedTest(id));
         }
         let msg = format!("the assumed condition `{text}` does not hold");
         self.push(StatementKind::Rt(RtOp { id, kind: RtOpKind::FailAssumption { cond: c.local, text }, test: None }));
@@ -46,10 +50,7 @@ impl Builder<'_, '_> {
     }
 
     /// The source text of the expression `e` (on one line).
-    fn source_text(&self, e: ExprId) -> String {
-        let span = self.hir.expr(e).span;
-        let source = &self.tcx.program.module(self.tcx.def_module(self.owner)).source;
-        let text = source.get(span.lo..span.hi).unwrap_or_default();
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    pub(super) fn source_text(&self, e: ExprId) -> String {
+        self.span_text(self.hir.expr(e).span).unwrap_or_default()
     }
 }

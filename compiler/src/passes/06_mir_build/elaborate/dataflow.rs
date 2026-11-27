@@ -201,6 +201,7 @@ impl Analysis<'_, '_> {
                 out.extend(op.test.as_ref().and_then(|p| self.exact(locals, p)).map(|i| (i, Effect::Init)))
             }
             StatementKind::EmptyObligation(_)
+            | StatementKind::CondObligation(_)
             | StatementKind::ReleaseLocks { .. }
             | StatementKind::Nop => {}
         }

@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 
 use crate::datastructures::ir::hir::{Body, ExprId, ExprKind};
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::conditions::{Condition, TermBase};
 use crate::datastructures::types::sigs::{ParamSig, Typed};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
@@ -54,11 +55,20 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
     let ret = fn_ty.ret;
     let mut lifted_body = body.extract(*value);
     lifted_body.params = params.clone();
+    let name = |b: &TermBase| match *b {
+        TermBase::Arg(i) => fn_ty.names.0.get(i as usize).cloned().flatten().unwrap_or_default(),
+        _ => String::new(),
+    };
+    let cond = |i: usize| {
+        let expr = fn_ty.conds.get(i).cloned().flatten()?;
+        Some(Condition { text: expr.render(&name), expr, span: body.expr(lambda).span })
+    };
     let param_sigs: Vec<ParamSig> = params
         .iter()
-        .map(|l| {
+        .enumerate()
+        .map(|(i, l)| {
             let decl = &lifted_body.locals[l.0 as usize];
-            ParamSig { name: decl.name.clone(), ty: decl.ty, mutable: decl.mutable }
+            ParamSig { name: decl.name.clone(), ty: decl.ty, mutable: decl.mutable, cond: cond(i) }
         })
         .collect();
     let span = expr.span;

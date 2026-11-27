@@ -1,0 +1,321 @@
+//! Entailment: whether a comparison follows from what is known about the values at a program point.
+//!
+//! What is known ([`Known`]) is a set of values that are *the same* (copies), *order constraints* `a <= b + k`
+//! (`a < b + k` for floats) and *differences* `a != b`. A query is decided over the graph whose nodes are the
+//! values (one node per class of the same values) and whose edges are the order constraints, completed by the
+//! constraints between constants and the bounds of the integer types: `a <= b + k` follows if the shortest path from
+//! `a` to `b` is at most `k` (difference constraints; Floyd–Warshall over the few values of a query).
+//!
+//! *Floats.* A float may be NaN, which is not even equal to itself: two copies of a float are the same value, but
+//! `x <= x` does not hold. Order edges between floats only come from comparisons that held (no NaN involved),
+//! constants are never NaN, and the path from a float to itself is not assumed to be empty. `x != y` holds for NaN,
+//! so a difference fact needs no such care.
+//!
+//! *Contradictions.* A negative cycle (`a < a`) means that no execution reaches the point: everything holds there.
+
+use std::collections::HashMap;
+
+use super::facts::{Fact, Val};
+use crate::datastructures::types::conditions::CmpOp;
+
+/// The answer to a query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Truth {
+    /// holds whenever the point is reached
+    Holds,
+    /// never holds when the point is reached
+    Fails,
+    Unknown,
+}
+
+impl Truth {
+    pub fn not(self) -> Truth {
+        match self {
+            Truth::Holds => Truth::Fails,
+            Truth::Fails => Truth::Holds,
+            Truth::Unknown => Truth::Unknown,
+        }
+    }
+}
+
+/// The weight of a path: `a <= b + k`, or `a < b + k` if `strict`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Weight {
+    k: i128,
+    strict: bool,
+}
+
+impl Weight {
+    /// Whether the constraint of `self` implies that of `other`.
+    fn implies(self, other: Weight) -> bool {
+        self.k < other.k || (self.k == other.k && (self.strict || !other.strict))
+    }
+
+    fn add(self, other: Weight) -> Weight {
+        Weight { k: self.k.saturating_add(other.k), strict: self.strict || other.strict }
+    }
+}
+
+/// What kind of number a value is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Num {
+    /// an integer (also `u1` and `char`) in the range of its type
+    Int(i128, i128),
+    Float,
+}
+
+/// What is known about the values at a program point, prepared for queries.
+pub(crate) struct Known {
+    /// the class representative of every value that is the same as another one
+    same: HashMap<Val, Val>,
+    /// order constraints `a <= b + k` between representatives (integers are normalized: no strict weights)
+    edges: Vec<(Val, Val, Weight)>,
+    /// differences between representatives
+    differ: Vec<(Val, Val)>,
+    /// the kind of number of the representatives (by their types)
+    nums: HashMap<Val, Num>,
+    /// two different constants are the same value, or a value differs from itself: the point is unreachable
+    contradictory: bool,
+}
+
+impl Known {
+    /// Prepares the facts for queries; `nums` gives the kind of number of the values.
+    pub fn new<'f>(facts: impl IntoIterator<Item = &'f Fact>, nums: HashMap<Val, Num>) -> Known {
+        let facts: Vec<&Fact> = facts.into_iter().collect();
+        let mut parent: HashMap<Val, Val> = HashMap::new();
+        let mut contradictory = false;
+        for f in &facts {
+            if let Fact::Same(a, b) = f {
+                let (ra, rb) = (find(&parent, a), find(&parent, b));
+                contradictory |= ra != rb && ra.is_const() && rb.is_const();
+                if ra != rb {
+                    // constants are the representatives of their classes
+                    let (keep, other) = if rb.is_const() { (rb, ra) } else { (ra, rb) };
+                    parent.insert(other, keep);
+                }
+            }
+        }
+        let same: HashMap<Val, Val> = parent.keys().map(|v| (v.clone(), find(&parent, v))).collect();
+        let rep = |v: &Val| same.get(v).cloned().unwrap_or_else(|| v.clone());
+        let mut known =
+            Known { edges: Vec::new(), differ: Vec::new(), nums: HashMap::new(), same: same.clone(), contradictory };
+        for f in facts {
+            match f {
+                Fact::Le { a, b, k, strict } => known.edges.push((rep(a), rep(b), Weight { k: *k, strict: *strict })),
+                Fact::Ne(a, b) => known.differ.push((rep(a), rep(b))),
+                _ => {}
+            }
+        }
+        // constants need no bounds (and are never NaN)
+        for (v, num) in nums {
+            let r = rep(&v);
+            if !r.is_const() {
+                known.nums.insert(r, num);
+            }
+        }
+        known.contradictory |= known.differ.iter().any(|(a, b)| a == b && known.nums.get(a) != Some(&Num::Float));
+        known
+    }
+
+    fn rep(&self, v: &Val) -> Val {
+        self.same.get(v).cloned().unwrap_or_else(|| v.clone())
+    }
+
+    /// Whether `a op b` holds, fails or is unknown at the point (`float`: the operands are floats).
+    pub fn compare(&self, op: CmpOp, a: &Val, b: &Val, float: bool) -> Truth {
+        let (a, b) = (self.rep(a), self.rep(b));
+        let graph = Graph::new(self, &[&a, &b]);
+        if self.contradictory || graph.contradictory() {
+            return Truth::Holds;
+        }
+        let le = |x: &Val, y: &Val, strict: bool| graph.entails(x, y, strict, float);
+        let same = !float && a == b;
+        let differ = self.differ.iter().any(|(x, y)| (*x == a && *y == b) || (*x == b && *y == a));
+        // `x <= y` and `x != y` give `x < y`
+        let lt = |x: &Val, y: &Val| le(x, y, true) || (differ && le(x, y, false));
+        let lt_either = lt(&a, &b) || lt(&b, &a);
+        let eq = same || (le(&a, &b, false) && le(&b, &a, false));
+        let ne = differ || lt_either;
+        let (holds, fails) = match op {
+            CmpOp::Eq => (eq, ne),
+            CmpOp::Ne => (ne, eq),
+            CmpOp::Lt => (lt(&a, &b), le(&b, &a, false) || same),
+            CmpOp::Le => (le(&a, &b, false) || same, lt(&b, &a)),
+            CmpOp::Gt => (lt(&b, &a), le(&a, &b, false) || same),
+            CmpOp::Ge => (le(&b, &a, false) || same, lt(&a, &b)),
+        };
+        match (holds, fails) {
+            (true, _) => Truth::Holds,
+            (false, true) => Truth::Fails,
+            (false, false) => Truth::Unknown,
+        }
+    }
+}
+
+/// The representative of `v` among the values that are the same.
+fn find(parent: &HashMap<Val, Val>, v: &Val) -> Val {
+    let mut r = v.clone();
+    while let Some(p) = parent.get(&r) {
+        r = p.clone();
+    }
+    r
+}
+
+/// The shortest paths between the values of a query and everything connected to them.
+struct Graph {
+    nodes: Vec<Val>,
+    dist: Vec<Vec<Option<Weight>>>,
+}
+
+impl Graph {
+    fn new(known: &Known, query: &[&Val]) -> Graph {
+        let mut nodes: Vec<Val> = query.iter().map(|v| (*v).clone()).collect();
+        for (a, b, _) in &known.edges {
+            for v in [a, b] {
+                if !nodes.contains(v) {
+                    nodes.push(v.clone());
+                }
+            }
+        }
+        // the bounds of the integer values, as constants
+        let mut extra = Vec::new();
+        for v in &nodes {
+            if let Some(Num::Int(lo, hi)) = known.nums.get(v) {
+                extra.extend([Val::Int(*lo), Val::Int(*hi)]);
+            }
+        }
+        for c in extra {
+            if !nodes.contains(&c) {
+                nodes.push(c);
+            }
+        }
+        let n = nodes.len();
+        let index: HashMap<&Val, usize> = nodes.iter().enumerate().map(|(i, v)| (v, i)).collect();
+        let mut dist = vec![vec![None; n]; n];
+        let relax = |d: &mut Vec<Vec<Option<Weight>>>, i: usize, j: usize, w: Weight| {
+            if d[i][j].is_none_or(|old: Weight| w.implies(old) && w != old) {
+                d[i][j] = Some(w);
+            }
+        };
+        for (i, v) in nodes.iter().enumerate() {
+            if !matches!(v, Val::Float(_)) && known.nums.get(v) != Some(&Num::Float) {
+                dist[i][i] = Some(Weight { k: 0, strict: false });
+            }
+        }
+        for (a, b, w) in &known.edges {
+            relax(&mut dist, index[a], index[b], *w);
+        }
+        for (i, x) in nodes.iter().enumerate() {
+            for (j, y) in nodes.iter().enumerate() {
+                match (x, y) {
+                    (Val::Int(p), Val::Int(q)) => relax(&mut dist, i, j, Weight { k: p - q, strict: false }),
+                    (Val::Float(p), Val::Float(q)) if i != j => {
+                        let (p, q) = (f64::from_bits(*p), f64::from_bits(*q));
+                        if p <= q {
+                            relax(&mut dist, i, j, Weight { k: 0, strict: p < q });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(Num::Int(lo, hi)) = known.nums.get(x) {
+                relax(&mut dist, index[&Val::Int(*lo)], i, Weight { k: 0, strict: false });
+                relax(&mut dist, i, index[&Val::Int(*hi)], Weight { k: 0, strict: false });
+            }
+        }
+        for m in 0..n {
+            for i in 0..n {
+                let Some(im) = dist[i][m] else { continue };
+                for j in 0..n {
+                    if let Some(mj) = dist[m][j] {
+                        relax(&mut dist, i, j, im.add(mj));
+                    }
+                }
+            }
+        }
+        Graph { nodes, dist }
+    }
+
+    /// Whether some value is smaller than itself: the point is unreachable.
+    fn contradictory(&self) -> bool {
+        (0..self.nodes.len()).any(|i| self.dist[i][i].is_some_and(|w| w.implies(Weight { k: 0, strict: true }) || w.k < 0))
+    }
+
+    /// Whether `a <= b` (`a < b` if `strict`) follows.
+    fn entails(&self, a: &Val, b: &Val, strict: bool, float: bool) -> bool {
+        let (Some(i), Some(j)) = (self.position(a), self.position(b)) else { return false };
+        let wanted = match (strict, float) {
+            (true, false) => Weight { k: -1, strict: false },
+            _ => Weight { k: 0, strict },
+        };
+        self.dist[i][j].is_some_and(|w| w.implies(wanted))
+    }
+
+    fn position(&self, v: &Val) -> Option<usize> {
+        self.nodes.iter().position(|x| x == v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::datastructures::ir::mir::{Local, Place};
+
+    fn at(l: u32) -> Val {
+        Val::At(Place::local(Local(l)))
+    }
+
+    fn known(facts: &[Fact], nums: &[(Val, Num)]) -> Known {
+        Known::new(facts, nums.iter().cloned().collect())
+    }
+
+    const U32: Num = Num::Int(0, u32::MAX as i128);
+
+    #[test]
+    fn comparisons_follow_from_orders_constants_and_type_bounds() {
+        // x > 10 (x <= y - 1 with the constant y = 10 reversed: 10 <= x - 1)
+        let k = known(&[Fact::Le { a: Val::Int(10), b: at(1), k: -1, strict: false }], &[(at(1), U32)]);
+        assert_eq!(k.compare(CmpOp::Ne, &at(1), &Val::Int(0), false), Truth::Holds);
+        assert_eq!(k.compare(CmpOp::Ge, &at(1), &Val::Int(11), false), Truth::Holds);
+        assert_eq!(k.compare(CmpOp::Lt, &at(1), &Val::Int(5), false), Truth::Fails);
+        assert_eq!(k.compare(CmpOp::Lt, &at(1), &Val::Int(50), false), Truth::Unknown);
+        // unsigned values are not negative
+        let k = known(&[], &[(at(1), U32)]);
+        assert_eq!(k.compare(CmpOp::Ge, &at(1), &Val::Int(0), false), Truth::Holds);
+    }
+
+    #[test]
+    fn copies_and_chains_of_orders() {
+        // _2 is a copy of _1, _1 < _3, _3 <= _4: _2 < _4
+        let facts = [
+            Fact::Same(at(2), at(1)),
+            Fact::Le { a: at(1), b: at(3), k: -1, strict: false },
+            Fact::Le { a: at(3), b: at(4), k: 0, strict: false },
+        ];
+        let k = known(&facts, &[]);
+        assert_eq!(k.compare(CmpOp::Lt, &at(2), &at(4), false), Truth::Holds);
+        assert_eq!(k.compare(CmpOp::Ne, &at(4), &at(2), false), Truth::Holds);
+        assert_eq!(k.compare(CmpOp::Ge, &at(2), &at(4), false), Truth::Fails);
+    }
+
+    #[test]
+    fn floats_are_not_reflexive() {
+        let k = known(&[Fact::Same(at(2), at(1))], &[(at(1), Num::Float), (at(2), Num::Float)]);
+        // `x == x` fails for NaN
+        assert_eq!(k.compare(CmpOp::Eq, &at(2), &at(1), true), Truth::Unknown);
+        let k = known(&[Fact::Ne(at(1), Val::Float(0f64.to_bits()))], &[(at(1), Num::Float)]);
+        assert_eq!(k.compare(CmpOp::Ne, &at(1), &Val::Float(0f64.to_bits()), true), Truth::Holds);
+        let k = known(&[], &[]);
+        let (zero, one) = (Val::Float(0f64.to_bits()), Val::Float(1f64.to_bits()));
+        assert_eq!(k.compare(CmpOp::Lt, &zero, &one, true), Truth::Holds);
+        assert_eq!(k.compare(CmpOp::Ne, &zero, &zero, true), Truth::Fails);
+    }
+
+    #[test]
+    fn contradictions_make_everything_hold() {
+        let facts = [Fact::Same(at(1), Val::Int(0)), Fact::Same(at(1), Val::Int(1))];
+        assert_eq!(known(&facts, &[]).compare(CmpOp::Eq, &at(1), &Val::Int(7), false), Truth::Holds);
+        let facts = [Fact::Le { a: at(1), b: at(2), k: -1, strict: false }, Fact::Le { a: at(2), b: at(1), k: 0, strict: false }];
+        assert_eq!(known(&facts, &[]).compare(CmpOp::Eq, &at(3), &Val::Int(7), false), Truth::Holds);
+    }
+}

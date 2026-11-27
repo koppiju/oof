@@ -11,6 +11,15 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::{Checker, plural};
 use crate::utils::diag::{Diag, Fix};
 
+/// A local variable declaration as written (`[modifier] [T] name [: cond] [= init]`).
+struct LocalDecl<'a> {
+    modifier: ast::DeclModifier,
+    ty: Option<&'a ast::Type>,
+    name: &'a ast::Ident,
+    cond: Option<&'a ast::Expr>,
+    init: Option<&'a ast::Expr>,
+}
+
 impl<'p> Checker<'p> {
     pub(super) fn check_block(&mut self, b: &ast::Block, ex: Expect) -> ExprId {
         self.b.push_scope();
@@ -75,8 +84,9 @@ impl<'p> Checker<'p> {
     /// Checks a statement; `diverges` is set if it never completes.
     fn check_stmt(&mut self, s: &ast::Stmt, diverges: &mut bool) -> Vec<hir::Stmt> {
         match &s.kind {
-            ast::StmtKind::Local { modifier, ty, name, init } => {
-                vec![self.check_local_decl(*modifier, ty.as_ref(), name, init.as_ref(), s.span, diverges)]
+            ast::StmtKind::Local { modifier, ty, name, cond, init } => {
+                let decl = LocalDecl { modifier: *modifier, ty: ty.as_ref(), name, cond: cond.as_deref(), init: init.as_ref() };
+                vec![self.check_local_decl(decl, s.span, diverges)]
             }
             ast::StmtKind::Unpack { targets, value } => self.check_unpack(targets, value, s.span),
             ast::StmtKind::Expr { expr, semi } => {
@@ -91,16 +101,9 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `T x = e`, `x := e`, `mut T x`, ...: the type is declared or inferred from the initializer.
-    fn check_local_decl(
-        &mut self,
-        modifier: ast::DeclModifier,
-        ty: Option<&ast::Type>,
-        name: &ast::Ident,
-        init: Option<&ast::Expr>,
-        span: Span,
-        diverges: &mut bool,
-    ) -> hir::Stmt {
+    /// `T x = e`, `x := e`, `mut T x`, `T x: cond = e`, ...: the type is declared or inferred from the initializer.
+    fn check_local_decl(&mut self, decl: LocalDecl, span: Span, diverges: &mut bool) -> hir::Stmt {
+        let LocalDecl { modifier, ty, name, cond, init } = decl;
         let declared = ty.map(|t| self.lower_ty(t));
         let init_id = match (declared, init) {
             (Some(t), Some(e)) => {
@@ -133,6 +136,7 @@ impl<'p> Checker<'p> {
         }
         let assign = self.assign_instead(name, declared.is_none(), init, ty);
         let l = self.add_var_local(name, ty, modifier);
+        self.b.local_mut(l).cond = cond.and_then(|c| self.variable_condition(c, name, ty));
         self.b.info_mut(l).declared_uninit = init.is_none();
         self.declare_local_or_fix(&name.name, l, name.span, assign);
         hir::Stmt::Local { local: l, init: init_id }
