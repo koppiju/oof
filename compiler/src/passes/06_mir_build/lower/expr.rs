@@ -19,7 +19,8 @@ impl Builder<'_, '_> {
             ExprKind::Block(b) => self.block_into(dest, b),
             ExprKind::Unsafe(x) => self.expr_into(dest, *x),
             ExprKind::Context(_) => {
-                self.internal_error("a `context` block was not lifted before MIR construction", "run `mir_build::lift` first")
+                let what = "a `context` block was not lifted before MIR construction";
+                self.internal_error(what, "run `mir_build::lift` first")
             }
             ExprKind::Lambda { .. } => {
                 self.internal_error("a lambda was not lifted before MIR construction", "run `mir_build::lift` first")

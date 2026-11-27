@@ -172,5 +172,6 @@ fn destructors_are_called_explicitly_only_if_explicit() {
 
 #[test]
 fn static_mode_arguments_are_checked() {
-    err_labeled("@static(bound)\nu8 main() { 0 }", "the only argument of `@static` is `bounds`", &["static mode is declared here"]);
+    let src = "@static(bound)\nu8 main() { 0 }";
+    err_labeled(src, "the only argument of `@static` is `bounds`", &["static mode is declared here"]);
 }

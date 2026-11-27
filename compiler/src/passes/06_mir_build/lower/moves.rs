@@ -45,22 +45,22 @@ struct Forbidden {
 const WHY_IMMUTABLE: &str = "an immutable link only reads the value it reaches; moving the value out would change it";
 const HINT_IMMUTABLE: &str = "link to the value instead, or move it out through a mutable link (`&mut`); taking an \
                               optional out through a mutable link leaves `none`";
-const WHY_REPLACE: &str = "a value reached through a link cannot be left moved-out: its owner would later find no value \
-                           there";
+const WHY_REPLACE: &str = "a value reached through a link cannot be left moved-out: its owner would later find no \
+                           value there";
 const HINT_REPLACE: &str = "exchange it with `replace(&mut place, new_value)` or `swap(&mut a, &mut b)`, or make the \
                             place optional and take its value (which leaves `none`)";
 const WHY_INDEX: &str = "elements cannot be left moved-out: the array would hold an element without a value";
 const HINT_INDEX: &str = "exchange the element with `replace(&mut a[i], new_value)` or `swap`, or use optional \
                           elements and take them (which leaves `none`)";
-const WHY_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object owned \
-                           by one (the enum is consumed as a whole)";
+const WHY_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object \
+                           owned by one (the enum is consumed as a whole)";
 const HINT_PAYLOAD: &str = "bind the outer payload first and match it on its own";
 const WHY_LOCKED: &str = "the lock binding links to the locked place until the end of the `lock` block";
 const HINT_LOCKED: &str = "move the value after the block";
 const WHY_RECEIVER: &str = "the destructor runs on the destroyed value, whose remaining fields are destroyed after it \
                             returns";
-const HINT_RECEIVER: &str = "declare the field optional (`?T`) to take its value in the destructor (leaving `none`), or \
-                             remove `@implicit` to make the destructor explicit (it consumes `self`)";
+const HINT_RECEIVER: &str = "declare the field optional (`?T`) to take its value in the destructor (leaving `none`), \
+                             or remove `@implicit` to make the destructor explicit (it consumes `self`)";
 const WHY_GLOBAL: &str = "a global variable lives for the whole program and always holds a value";
 const HINT_GLOBAL: &str = "empty an optional global with `replace`";
 

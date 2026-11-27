@@ -111,8 +111,9 @@ impl<'p> Checker<'p> {
         if tys.len() != g.len() {
             let params: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
             let label = self.def_label(def, format!("`{name}[{}]` is declared here", params.join(", ")));
+            let msg = format!("`{name}` takes {} but {} given", super::plural(g.len(), "type argument"), tys.len());
             let d = self
-                .err(span, format!("`{}` takes {} but {} given", name, super::plural(g.len(), "type argument"), tys.len()))
+                .err(span, msg)
                 .with_label(label)
                 .hint(format!("write `{}[{}]`", name, params.join(", ")));
             self.emit(d);

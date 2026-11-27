@@ -69,8 +69,9 @@ impl<'p> Checker<'p> {
                     return self.call_buffer_method(recv, elem, name, args, span, origin);
                 }
                 TyKind::Promise(_) if is_promise_fn(&name.name) => {
+                    let msg = format!("`{}` is not a method: methods never consume their receiver", name.name);
                     let d = self
-                        .err(name.span, format!("`{}` is not a method: methods never consume their receiver", name.name))
+                        .err(name.span, msg)
                         .note(format!("`{}` consumes the promise, so it takes the promise itself", name.name))
                         .hint(format!("use `Promise::{}(p)`", name.name));
                     self.emit(d);

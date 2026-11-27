@@ -128,7 +128,8 @@ impl Hbc<'_, '_> {
                 format!("use {holder} only before this point"),
             ),
         };
-        let d = Diag::error(module, info.origin.span, msg.clone()).local_label(info.origin.span, what).note(why).hint(hint);
+        let d = Diag::error(module, info.origin.span, msg.clone()).local_label(info.origin.span, what);
+        let d = d.note(why).hint(hint);
         let d = self.with_link_sites(d, body, &r, named);
         self.diags.push(d);
         self.verdicts.insert(r.check, Verdict::Refuted(msg));

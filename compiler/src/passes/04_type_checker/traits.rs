@@ -218,8 +218,9 @@ impl<'p> Checker<'p> {
         let (item, sig) = (info.item, &info.f.sig);
         let name = sig.name.name.clone();
         if item.is_pub {
+            let msg = "`pub` is not allowed on the members of a trait impl (they have the trait's visibility)";
             let d = self
-                .err(item.span, "`pub` is not allowed on the members of a trait impl (they have the trait's visibility)")
+                .err(item.span, msg)
                 .hint("remove `pub`");
             self.emit(d);
         }
@@ -253,7 +254,7 @@ impl<'p> Checker<'p> {
             (true, false) => {
                 let label = self.def_label(member, format!("`{trait_name}::{name}` is provided here"));
                 let d = self
-                    .err(sig.name.span, format!("`{}` redefines the provided function `{}::{}`", name, trait_name, name))
+                    .err(sig.name.span, format!("`{name}` redefines the provided function `{trait_name}::{name}`"))
                     .with_label(label)
                     .note("redefining a provided function must be explicit, so that it does not happen by accident")
                     .hint(format!("mark the redefinition `override`: `override .. {}(..)`", name));
@@ -261,7 +262,8 @@ impl<'p> Checker<'p> {
             }
             (false, true) => {
                 let label = self.def_label(member, format!("`{trait_name}::{name}` is declared here without a body"));
-                let msg = format!("`override` on `{}`, which does not replace a provided function of `{}`", name, trait_name);
+                let msg =
+                    format!("`override` on `{name}`, which does not replace a provided function of `{trait_name}`");
                 let d = self.err(sig.span, msg).with_label(label).hint("remove `override`");
                 self.emit(d);
             }
@@ -337,7 +339,8 @@ impl<'p> Checker<'p> {
             let name = self.program.def(m).name.clone();
             let msig = self.member_sig_for(m, self_ty);
             let shown = self.sig_display(&name, &msig);
-            d = d.note(format!("missing `{}`", shown)).with_label(self.def_label(m, format!("`{shown}` is declared here")));
+            let label = self.def_label(m, format!("`{shown}` is declared here"));
+            d = d.note(format!("missing `{}`", shown)).with_label(label);
         }
         let d = d.hint("define every required function of the trait in the impl");
         self.diags.push(d);
@@ -360,7 +363,7 @@ impl<'p> Checker<'p> {
             {
                 let label = self.def_label(def, format!("`{ts}` is declared here"));
                 let d = self
-                    .err(span, format!("`{}` is declared `@impl(Clone)` and cannot implement `Clone` explicitly too", ts))
+                    .err(span, format!("`{ts}` is declared `@impl(Clone)` and cannot implement `Clone` explicitly too"))
                     .with_label(label)
                     .hint("remove `Clone` from `@impl(..)`, or remove this impl");
                 self.emit(d);

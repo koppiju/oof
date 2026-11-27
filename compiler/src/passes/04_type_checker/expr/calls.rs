@@ -279,7 +279,8 @@ impl<'p> Checker<'p> {
         if f.is_unsafe && self.b.unsafe_depth == 0 {
             let d = self
                 .err(span, "a call through an `unsafe fn` pointer requires an unsafe context")
-                .note("an `unsafe fn` may break memory safety if its contract is not kept; the compiler cannot check it")
+                .note("an `unsafe fn` may break memory safety if its contract is not kept; the compiler cannot check \
+                       it")
                 .hint("wrap the call in `unsafe` after checking the function's contract");
             self.emit(d);
         }
@@ -452,8 +453,9 @@ impl<'p> Checker<'p> {
             }
             _ => {
                 let ts = self.ty_str(link_ty);
+                let msg = format!("the first argument of `{name}` must be a mutable link, found `{ts}`");
                 let d = self
-                    .err(args[0].value.span, format!("the first argument of `{}` must be a mutable link, found `{}`", name, ts))
+                    .err(args[0].value.span, msg)
                     .note(format!("`{name}` changes the place the link points to"))
                     .hint(format!("write `{}(&mut place, ..)`", name));
                 self.emit(d);

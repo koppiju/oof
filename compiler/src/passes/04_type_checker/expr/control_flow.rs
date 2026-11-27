@@ -423,7 +423,7 @@ impl<'p> Checker<'p> {
                         let found = self.ety(id);
                         let fs = self.ty_str(found);
                         let msg =
-                            format!("mismatched types: an earlier `break` of this loop has type `{}`, found `{}`", es, fs);
+                            format!("mismatched types: an earlier `break` of this loop has type `{es}`, found `{fs}`");
                         let d = self
                             .err(v.span, msg)
                             .local_label(first, format!("this `break` gives the loop the type `{es}`"))
@@ -456,7 +456,8 @@ impl<'p> Checker<'p> {
         match coerce_to.or(break_ty.map(|b| b.0)) {
             Some(t) if self.resolve(t) != unit && self.kind_of(t) != TyKind::Error => {
                 let ts = self.ty_str(t);
-                let msg = format!("mismatched types: this `loop` must have a value of type `{ts}`, but `break` has none");
+                let msg =
+                    format!("mismatched types: this `loop` must have a value of type `{ts}`, but `break` has none");
                 let first = break_ty.map(|(_, s)| self.here(s, format!("this `break` gives the loop the type `{ts}`")));
                 let hint = format!("write `break e` with an `e` of type `{ts}`");
                 let d = self.err(span, msg).with_label_opt(first).hint(hint);

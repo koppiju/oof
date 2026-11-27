@@ -107,7 +107,8 @@ impl<'p> Checker<'p> {
         let init_id = match (declared, init) {
             (Some(t), Some(e)) => {
                 let ts = self.ty_str(t);
-                let because = ty.map(|a| self.here(a.span, format!("`{}` is declared with type `{ts}` here", name.name)));
+                let declared = format!("`{}` is declared with type `{ts}` here", name.name);
+                let because = ty.map(|a| self.here(a.span, declared));
                 Some(self.check_coerce_because(e, t, because))
             }
             (None, Some(e)) => Some(self.check_expr(e, Expect::None)),

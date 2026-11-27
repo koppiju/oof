@@ -28,11 +28,11 @@ use crate::utils::items::def_module;
 
 const WHY_STRUCTURED: &str = "a context that uses local variables by link, or copies links, must finish while they \
                               live";
-const HINT_STRUCTURED: &str = "consume its promise with `Promise::join` or `Promise::cancel` in their scope, directly or \
-                               through a local variable declared there";
+const HINT_STRUCTURED: &str = "consume its promise with `Promise::join` or `Promise::cancel` in their scope, \
+                               directly or through a local variable declared there";
 
-const WHY_PROMISE_HOLDING: &str = "a promise taken from shared storage could be joined by any thread, so contexts could \
-                                   wait for each other";
+const WHY_PROMISE_HOLDING: &str = "a promise taken from shared storage could be joined by any thread, so contexts \
+                                   could wait for each other";
 const HINT_PROMISE_HOLDING: &str = "keep promises in local variables, owned objects, parameters and results";
 
 /// A violation of the structured-context rule: the location, the message and the related locations.

@@ -154,7 +154,8 @@ fn replace_and_swap() {
 /// Trait and item errors name the declarations involved (D87).
 #[test]
 fn trait_and_item_errors_name_the_declarations() {
-    let src = "trait Show {\n []char name(); }\ncopy struct P(i32 x)\nimpl Show for P {\n []char nmae() { \"p\" } }\nu8 main() { 0 }";
+    let src = "trait Show {\n []char name(); }\ncopy struct P(i32 x)\nimpl Show for P {\n []char nmae() { \"p\" } }\n\
+               u8 main() { 0 }";
     let d = error_with(src, "`nmae` is not a member of the trait `Show`");
     assert_eq!(d.labels_by_line(src), vec!["1: the trait `Show` is declared here"]);
     assert_eq!(d.hints(), vec!["a similar name exists: `name`"]);

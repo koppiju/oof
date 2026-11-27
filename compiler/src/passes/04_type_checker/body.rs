@@ -215,10 +215,13 @@ impl<'p> Checker<'p> {
                     .err(span, format!("`{}` is already declared in this scope", name))
                     .local_label(first, format!("`{name}` is first declared here"))
                     .note("a name is declared once per block; an inner block may declare it again")
-                    .hint(format!("assign the existing variable (`{name} = ..`, if it is `mut`), or choose another name"));
+                    .hint(format!(
+                        "assign the existing variable (`{name} = ..`, if it is `mut`), or choose another name"
+                    ));
                 self.emit(d);
             } else if depth == 2 && !self.b.params.is_empty() {
-                let param = self.b.scopes[0].get(name).copied().filter(|l| self.b.local(*l).kind != hir::LocalKind::This);
+                let is_param = |l: &LocalId| self.b.local(*l).kind != hir::LocalKind::This;
+                let param = self.b.scopes[0].get(name).copied().filter(is_param);
                 if let Some(p) = param {
                     let d = self
                         .err(span, format!("`{}` is a parameter of this function", name))

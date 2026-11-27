@@ -280,7 +280,10 @@ impl<'a> Builder<'a, '_> {
     fn with_local_declaration(&self, d: Diag, l: Local) -> Diag {
         let decl = &self.body.locals[l.0 as usize];
         match &decl.name {
-            Some(name) => d.local_label(decl.span, format!("`{name}` declared here with type `{}`", self.tcx.ty_str(decl.ty))),
+            Some(name) => {
+                let ts = self.tcx.ty_str(decl.ty);
+                d.local_label(decl.span, format!("`{name}` declared here with type `{ts}`"))
+            }
             None => d,
         }
     }

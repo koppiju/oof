@@ -306,7 +306,8 @@ impl<'p> Checker<'p> {
             }
             ids => {
                 let names: Vec<String> = ids.iter().map(|d| format!("`oof::{}`", self.error_id_str(*d))).collect();
-                let mut d = self.err(span, format!("the error id `{}` is ambiguous: write one of {}", name, names.join(", ")));
+                let msg = format!("the error id `{}` is ambiguous: write one of {}", name, names.join(", "));
+                let mut d = self.err(span, msg);
                 for id in ids {
                     let full = self.error_id_str(*id);
                     d = d.with_label(self.def_label(*id, format!("`{full}` is declared here")));

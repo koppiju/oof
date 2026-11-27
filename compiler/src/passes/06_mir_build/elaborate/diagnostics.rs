@@ -159,8 +159,12 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         }
         let partial = !s.maybe_uninit(i) && cx.maybe_moved(i, s);
         let possibly = cx.maybe_any(i, s);
-        let used = if moved { format!("`{name}` is used here after the move") } else { format!("`{var}` is used here") };
-        let mut d = Diag::error(self.module, span, use_message(&name, partial, moved, possibly)).local_label(span, used);
+        let used = match moved {
+            true => format!("`{name}` is used here after the move"),
+            false => format!("`{var}` is used here"),
+        };
+        let msg = use_message(&name, partial, moved, possibly);
+        let mut d = Diag::error(self.module, span, msg).local_label(span, used);
         if moved {
             for m in self.reaching_moves(i, at).into_iter().take(MAX_MOVE_LABELS) {
                 let when = if m.lo >= span.lo { ", in an earlier iteration of the loop" } else { "" };
@@ -176,7 +180,9 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
                 ))
         } else {
             d.note(format!("`{var}` gets no value{} before this use", if possibly { " on some paths" } else { "" }))
-                .hint(format!("assign `{var}` a value on every path before using it, or initialize it where it is declared"))
+                .hint(format!(
+                    "assign `{var}` a value on every path before using it, or initialize it where it is declared"
+                ))
         });
     }
 

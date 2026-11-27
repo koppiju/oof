@@ -437,7 +437,8 @@ impl<'p> Checker<'p> {
                 self.module = key.module;
                 let span = self.program.def(methods[0].0).span;
                 let assoc_def = sets[&assoc][0].0;
-                let label = self.def_label(assoc_def, format!("the associated function `{}` is declared here", key.name));
+                let declared = format!("the associated function `{}` is declared here", key.name);
+                let label = self.def_label(assoc_def, declared);
                 let d = self
                     .err(span, format!("`{}` is declared both as a method and as an associated function", key.name))
                     .with_label(label)
@@ -461,7 +462,8 @@ impl<'p> Checker<'p> {
             if s.modifier == ast::DeclModifier::Mut && !Self::has_attr(&item.attrs, "tls") {
                 let d = self
                     .err(s.name.span, "a mutable global variable must be `@tls` or `smu`")
-                    .note("a mutable global shared by all threads without a lock could be changed by two threads at once")
+                    .note("a mutable global shared by all threads without a lock could be changed by two threads at \
+                           once")
                     .hint("share it with `static smu T name = ..` and access it in `lock` blocks, or give each thread \
                            its own copy with `@tls static mut`");
                 self.emit(d);

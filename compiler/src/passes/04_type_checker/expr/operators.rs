@@ -193,7 +193,7 @@ impl<'p> Checker<'p> {
         // the operands are converted to a common type (`docs/language-reference/src/expr/operators.md#operand-types-and-implicit-conversions`)
         let Some((l, r, t)) = self.unify_operands(l, r) else {
             let (ls, rs) = (self.ty_str(lt), self.ty_str(rt));
-            let links = matches!(self.kind_of(lt), TyKind::Link { .. }) || matches!(self.kind_of(rt), TyKind::Link { .. });
+            let links = [lt, rt].iter().any(|t| matches!(self.kind_of(*t), TyKind::Link { .. }));
             let msg = format!("mismatched operand types for `{}`: `{}` and `{}`", binop_str(op), ls, rs);
             let d = self
                 .err(span, msg)

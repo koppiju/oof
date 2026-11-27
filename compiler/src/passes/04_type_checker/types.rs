@@ -181,7 +181,8 @@ impl<'p> Checker<'p> {
         let binding = self.program.resolve_path(self.module, path);
         if let Some(set) = self.errset_type_of(path, binding.as_ref()) {
             if !args.is_empty() {
-                self.error_hint(t.span, "an error set does not take type arguments", "write the error set without brackets");
+                let hint = "write the error set without brackets";
+                self.error_hint(t.span, "an error set does not take type arguments", hint);
             }
             return set;
         }

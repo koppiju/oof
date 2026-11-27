@@ -335,8 +335,9 @@ impl<'p> Checker<'p> {
                 DefKind::Static => {
                     if self.is_smu_static(d) && !self.b.allow_smu {
                         let label = self.def_label(d, format!("`{name}` is declared `smu` here"));
+                        let msg = format!("the shared-mutable global `{name}` can only be accessed in a `lock` block");
                         let d = self
-                            .err(span, format!("the shared-mutable global `{}` can only be accessed in a `lock` block", name))
+                            .err(span, msg)
                             .with_label(label)
                             .note("other threads may change shared-mutable storage at any time; the lock excludes them")
                             .hint(format!("write `lock {} as v {{ .. }}` (or `as mut v` to modify it)", name));
@@ -487,7 +488,8 @@ impl<'p> Checker<'p> {
             }
             None if fn_tys.is_empty() => self.unsupported_expr(span, origin, "methods as values are"),
             None => {
-                let mut d = self.err(span, format!("`{}` is overloaded; cannot determine which function is meant", name));
+                let msg = format!("`{}` is overloaded; cannot determine which function is meant", name);
+                let mut d = self.err(span, msg);
                 for f in fs {
                     d = d.with_label(self.def_label(*f, format!("an overload of `{name}` is declared here")));
                 }
@@ -584,7 +586,8 @@ impl<'p> Checker<'p> {
     /// Reports the elements `ids` of the list literal at `span`, which have no common type.
     fn report_list_mismatch(&mut self, span: Span, ids: &[ExprId]) {
         let found = self.quoted_types(ids);
-        let mut d = self.err(span, format!("the elements of an array literal must have the same type, found {}", found));
+        let msg = format!("the elements of an array literal must have the same type, found {}", found);
+        let mut d = self.err(span, msg);
         for id in ids {
             let ts = self.ety(*id);
             let ts = self.ty_str(ts);

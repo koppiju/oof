@@ -347,9 +347,13 @@ impl<'p> Checker<'p> {
                     let fields: Vec<String> = sig.fields.iter().map(|f| f.name.clone()).collect();
                     let label = self.def_label(def, format!("`{ts}` is declared here"));
                     let d = self.err(name.span, format!("no field `{}` on type `{}`", name.name, ts)).with_label(label);
-                    let names = if fields.is_empty() { "none".to_string() } else { format!("`{}`", fields.join("`, `")) };
+                    let names = match fields.is_empty() {
+                        true => "none".to_string(),
+                        false => format!("`{}`", fields.join("`, `")),
+                    };
                     let d = d.note(format!("the fields of `{ts}` are {names}"));
-                    let d = self.suggestion_hint(d, &name.name, fields.iter().map(String::as_str), "name one of its fields");
+                    let candidates = fields.iter().map(String::as_str);
+                    let d = self.suggestion_hint(d, &name.name, candidates, "name one of its fields");
                     return self.reject(d, origin);
                 };
                 let (fd, fty, is_pub) = (f.def, f.ty, f.is_pub);

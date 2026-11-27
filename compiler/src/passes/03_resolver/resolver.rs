@@ -418,7 +418,10 @@ impl Loader<'_> {
                 } else {
                     self.diags.push(
                         Diag::error(module, span, "module paths must start with '.', 'src' or 'std'")
-                            .note("'.' names a module relative to the current file, 'src' the directory of the root module")
+                            .note(
+                                "'.' names a module relative to the current file, 'src' the directory of the root \
+                                 module",
+                            )
                             .hint("write `use .name`, `use src.a.b` or `use std.io`"),
                     );
                 }
@@ -540,7 +543,8 @@ impl Loader<'_> {
             }
             ItemKind::Extern(ext) => {
                 if ext.abi != "C" {
-                    let d = Diag::error(module, span, format!("unsupported ABI \"{}\"; only \"C\" is supported", ext.abi))
+                    let msg = format!("unsupported ABI \"{}\"; only \"C\" is supported", ext.abi);
+                    let d = Diag::error(module, span, msg)
                         .hint("write `extern \"C\" { .. }`");
                     self.diags.push(d);
                 }
@@ -584,7 +588,8 @@ impl Loader<'_> {
                             }
                             Some(b) => {
                                 let msg = format!("'{}' is private to module '{}'", entry.name.name, target_name);
-                                let d = self.with_previous(Diag::error(module, entry.name.span, msg), &b, "declared here without `pub`");
+                                let d = Diag::error(module, entry.name.span, msg);
+                                let d = self.with_previous(d, &b, "declared here without `pub`");
                                 let d = d
                                     .note("only `pub` items can be imported by other modules")
                                     .hint(format!("declare '{}' `pub` in module '{}'", entry.name.name, target_name));
@@ -592,11 +597,13 @@ impl Loader<'_> {
                             }
                             None => {
                                 let msg = format!("module '{}' has no item named '{}'", target_name, entry.name.name);
-                                let names: Vec<&str> = self.program.module(target).names.keys().map(String::as_str).collect();
+                                let names = self.program.module(target).names.keys().map(String::as_str);
                                 let d = Diag::error(module, entry.name.span, msg);
                                 let d = match closest(&entry.name.name, names) {
                                     Some(c) => d.hint(format!("a similar name exists: '{c}'")),
-                                    None => d.hint(format!("check the spelling, or declare the item in '{target_name}'")),
+                                    None => {
+                                        d.hint(format!("check the spelling, or declare the item in '{target_name}'"))
+                                    }
                                 };
                                 self.diags.push(d);
                             }

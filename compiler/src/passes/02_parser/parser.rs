@@ -170,7 +170,10 @@ impl Parser {
             pos: 0,
             errors: lex_errors
                 .into_iter()
-                .map(|e| ParseError { msg: e.msg, span: e.loc, notes: vec![format!("hint: {}", e.hint)], labels: vec![] })
+                .map(|e| {
+                    let notes = vec![format!("hint: {}", e.hint)];
+                    ParseError { msg: e.msg, span: e.loc, notes, labels: vec![] }
+                })
                 .collect(),
             line_starts: std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect(),
             item_columns: Vec::new(),
@@ -415,7 +418,8 @@ impl Parser {
     pub(super) fn deepen(&mut self) -> PResult<()> {
         if self.depth >= MAX_DEPTH {
             let span = self.span();
-            self.error_hint("expression is too deeply nested", span, "split the expression with intermediate variables");
+            let hint = "split the expression with intermediate variables";
+            self.error_hint("expression is too deeply nested", span, hint);
             return Err(Fatal);
         }
         self.depth += 1;
