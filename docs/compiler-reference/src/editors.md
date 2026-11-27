@@ -88,10 +88,12 @@ After an edit, the next request waits for the front end only (see above).
   error set. Each entry shows the declaration as detail and its doc comment. The receiver of `.` is typed even in
   half-written code: from its expression if the statement was checked, otherwise from the chain of names `a.b.c`
   before the `.`, starting with a visible local. Private fields and methods are offered only in their module.
-  After the `.` of a receiver that may be moved (a chain of names from a local that reaches no value through a link,
-  of a type that is not copied), the associated functions taking it by value are offered too, labelled `->name`
-  with the detail "moves `obj`"; accepting one writes the name and replaces the `.` by `->` (a
-  [move call](../../language-reference/book/expr/calls.html#move-calls)). After `->`, only those functions are
+  After the `.` of a receiver that `->` may pass by value (a chain of names from a local that reaches no value
+  through a link, or a temporary such as `Point::origin()`), the associated functions taking it by value are offered
+  too, labelled `->name` with their signature as detail and "moves `obj`" beside the label ("copies `obj`" for a
+  value of a copy type, which stays usable); accepting one writes the name and replaces the `.` by `->` (a
+  [move call](../../language-reference/book/expr/calls.html#move-calls)). Only the functions of impls covering the
+  receiver's instance are offered (`impl Box[u32]` not for a `Box[i64]`). After `->`, only those functions are
   offered (`join` and `cancel` for a promise); `>` triggers completion. In a pattern of a `match`, the variants of
   the matched enum (or the ids of a matched error set) come first; they are written without their enum. After
   `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share

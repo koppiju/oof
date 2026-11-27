@@ -311,7 +311,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "oof"
-version = "0.0.1"
+version = "0.0.7-preview"
 dependencies = [
  "ariadne",
  "lsp-types",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "oof-fuzz"
-version = "0.0.1"
+version = "0.0.7-preview"
 dependencies = [
  "clap",
  "oof",
@@ -335,7 +335,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "poof"
-version = "0.0.1"
+version = "0.0.7-preview"
 dependencies = [
  "oof",
  "toml",
