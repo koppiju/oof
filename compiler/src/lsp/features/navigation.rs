@@ -1,49 +1,15 @@
-//! The answers to the requests about a file: hover, go to definition, find references and document symbols. They
-//! are read from the symbol table of the program that owns the file (`analysis`); no pass runs for a request.
+//! Hover, go to definition, find references and document symbols.
 
 use std::collections::HashMap;
 
-use lsp_types::{
-    DocumentSymbol, Hover, HoverContents, Location, MarkupContent, MarkupKind, Position, Range, SymbolKind as LspKind,
-};
+use lsp_types::{DocumentSymbol, Hover, HoverContents, Location, MarkupContent, MarkupKind, Position, SymbolKind as LspKind};
 
-use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
-use crate::datastructures::types::def::ModuleId;
 use crate::utils::diag::Diag;
 
-use super::analysis::ProgramAnalysis;
-use super::convert::ProgramFiles;
+use super::FileView;
 
-/// A file of an analysed program, as the subject of requests.
-pub struct FileView<'a> {
-    analysis: &'a ProgramAnalysis,
-    module: ModuleId,
-    files: ProgramFiles<'a>,
-}
-
-impl<'a> FileView<'a> {
-    pub fn new(analysis: &'a ProgramAnalysis, module: ModuleId) -> Self {
-        FileView { analysis, module, files: ProgramFiles::new(&analysis.program) }
-    }
-
-    fn table(&self) -> &'a SymbolTable {
-        &self.analysis.symbols
-    }
-
-    fn offset(&self, position: Position) -> Option<usize> {
-        Some(self.files.index(self.module)?.offset(position))
-    }
-
-    fn range(&self, span: Span) -> Option<Range> {
-        Some(self.files.index(self.module)?.range(span))
-    }
-
-    /// The symbol named at `position`, with the span of the name.
-    fn symbol_at(&self, position: Position) -> Option<(SymbolId, Span)> {
-        self.table().at(self.module, self.offset(position)?)
-    }
-
+impl FileView<'_> {
     /// The declaration of the symbol named at `position` (the type, signature or inferred type and the doc comment)
     /// and the runtime operations that remain at the position.
     pub fn hover(&self, position: Position) -> Option<Hover> {

@@ -1,0 +1,45 @@
+//! The answers to the requests about a file. They are read from the front end output of the program that owns the
+//! file (`analysis`: the symbol table, the typed bodies) and from its diagnostics; no pass runs for a request.
+//!
+//! - [`navigation`]: hover, go to definition, find references and document symbols
+
+mod navigation;
+
+use lsp_types::{Position, Range};
+
+use crate::datastructures::span::Span;
+use crate::datastructures::symbols::{SymbolId, SymbolTable};
+use crate::datastructures::types::def::ModuleId;
+
+use super::analysis::ProgramAnalysis;
+use super::convert::ProgramFiles;
+
+/// A file of an analysed program, as the subject of requests.
+pub struct FileView<'a> {
+    analysis: &'a ProgramAnalysis,
+    module: ModuleId,
+    files: ProgramFiles<'a>,
+}
+
+impl<'a> FileView<'a> {
+    pub fn new(analysis: &'a ProgramAnalysis, module: ModuleId) -> Self {
+        FileView { analysis, module, files: ProgramFiles::new(&analysis.program) }
+    }
+
+    fn table(&self) -> &'a SymbolTable {
+        &self.analysis.symbols
+    }
+
+    fn offset(&self, position: Position) -> Option<usize> {
+        Some(self.files.index(self.module)?.offset(position))
+    }
+
+    fn range(&self, span: Span) -> Option<Range> {
+        Some(self.files.index(self.module)?.range(span))
+    }
+
+    /// The symbol named at `position`, with the span of the name.
+    fn symbol_at(&self, position: Position) -> Option<(SymbolId, Span)> {
+        self.table().at(self.module, self.offset(position)?)
+    }
+}
