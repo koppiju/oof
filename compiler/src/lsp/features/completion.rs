@@ -1,6 +1,6 @@
 //! Completion: the names in scope at the position (visible locals, the items of the module, its imports and the
-//! prelude, primitive types and the keywords that may start a statement or item there) and the fields and methods of
-//! the receiver after `.`.
+//! prelude, primitive types and the keywords that may start a statement or item there), the fields and methods of the
+//! receiver after `.`, and the items of the module, enum, struct or error set before `::`.
 //!
 //! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
 //! comment. The client filters the items by the name being written.
@@ -8,6 +8,7 @@
 use lsp_types::{CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind, Position};
 
 use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::{FnSig, Typed};
@@ -56,6 +57,7 @@ impl FileView<'_> {
                 let ty = body.as_ref().and_then(|b| self.receiver_type(b, dot));
                 ty.map(|ty| self.member_items(ty)).unwrap_or_default()
             }
+            Trigger::Path(segments) => self.path_items(&segments),
             Trigger::Name { statement } => self.scope_items(body.as_ref(), start, statement),
         }
     }
@@ -152,6 +154,39 @@ impl FileView<'_> {
     fn accessible(&self, def: DefId) -> bool {
         let d = self.analysis.program.def(def);
         d.is_pub || d.module == self.module
+    }
+
+    /// The items of the path `segments` (`a::b::`): the items of a module, the variants and associated functions of
+    /// an enum, the associated functions of a struct, the error ids of an error set.
+    fn path_items(&self, segments: &[&str]) -> Vec<CompletionItem> {
+        let program = &self.analysis.program;
+        let idents = segments.iter().map(|s| ast::Ident { name: s.to_string(), span: Span::new(0, 0) }).collect();
+        let path = ast::Path { segments: idents, span: Span::new(0, 0) };
+        match program.resolve_path(self.module, &path) {
+            Some(Binding::Module(m)) => {
+                let names = &program.module(m).names;
+                let visible = names.values().filter(|b| m == self.module || self.public_binding(b));
+                visible.flat_map(|b| self.binding_items(b)).collect()
+            }
+            Some(Binding::Def(d)) => {
+                // the fields of a struct are not named by paths
+                let children = program.children(d).iter().copied().filter(|c| program.def(*c).kind != DefKind::Field);
+                let typed = self.analysis.typed.as_ref();
+                let is_assoc = |f: &DefId| typed.and_then(|t| fn_sig(t, *f)).is_some_and(|s| s.receiver.is_none());
+                let fns = self.inherent_fns(d).filter(is_assoc);
+                let members: Vec<DefId> = children.chain(fns).filter(|d| self.accessible(*d)).collect();
+                self.def_items(members.into_iter(), Rank::Member)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn public_binding(&self, b: &Binding) -> bool {
+        match b {
+            Binding::Def(d) => self.accessible(*d),
+            Binding::Fns(fs) => fs.iter().any(|f| self.accessible(*f)),
+            Binding::Module(_) => false,
+        }
     }
 
     /// The items for what a name of a namespace is bound to (one per overload of a function).

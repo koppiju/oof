@@ -481,7 +481,7 @@ fn completion_offers_the_names_in_scope() {
 }
 
 #[test]
-fn completion_offers_members_in_half_written_code() {
+fn completion_offers_members_and_path_items_in_half_written_code() {
     let main = uri(&workspace("completion_members").join("main.oof"));
     let mut client = Client::start();
     let text = format!("{COMPLETION_PROGRAM}    q := p.\n}}\n");
@@ -492,5 +492,12 @@ fn completion_offers_members_in_half_written_code() {
     let text = format!("{COMPLETION_PROGRAM}    q := Point::origin().\n    return 0\n}}\n");
     client.change(&main, 2, &text);
     assert_eq!(client.completions_after(&main, &text, "origin().", 0), vec!["x: i32 x", "y: i32 y", "sum: i32 .sum()"]);
+    // paths
+    let text = format!("{COMPLETION_PROGRAM}    c := Color::\n}}\n");
+    client.change(&main, 3, &text);
+    assert_eq!(client.completions_after(&main, &text, "Color::", 0), vec!["Red: Color::Red = 0", "Green: Color::Green = 1"]);
+    let text = format!("{COMPLETION_PROGRAM}    o := Point::or\n}}\n");
+    client.change(&main, 4, &text);
+    assert_eq!(client.completions_after(&main, &text, "Point::or", 0), vec!["origin: Point origin()"]);
     client.shutdown();
 }

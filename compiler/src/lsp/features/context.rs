@@ -20,9 +20,11 @@ use super::FileView;
 
 /// What the text before a position asks to be completed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Trigger {
+pub(super) enum Trigger<'s> {
     /// a member after `receiver.`; the receiver ends at `dot`
     Member { dot: usize },
+    /// an item of the path `a::b::` (its segments)
+    Path(Vec<&'s str>),
     /// a name in scope; `statement`: at the start of a statement or item
     Name { statement: bool },
 }
@@ -43,25 +45,40 @@ fn trimmed(source: &str, offset: usize) -> &str {
 }
 
 /// What the text before `offset` asks to be completed: the name being written starts at the returned offset.
-/// `None` inside a line comment and after the `::` of a path.
-pub(super) fn trigger(source: &str, offset: usize) -> Option<(usize, Trigger)> {
+/// `None` inside a line comment.
+pub(super) fn trigger(source: &str, offset: usize) -> Option<(usize, Trigger<'_>)> {
     let line_start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
     if source[line_start..offset].contains("//") {
         return None;
     }
     let start = name_start(source, offset);
     let before = trimmed(source, start);
-    if before.ends_with("::") {
-        return None;
-    }
     let trigger = if let Some(receiver) = before.strip_suffix('.').filter(|r| !r.ends_with('.')) {
         Trigger::Member { dot: receiver.trim_end().len() }
+    } else if before.ends_with("::") {
+        Trigger::Path(path_before(source, before.len()))
     } else {
         let new_line = source[before.len()..start].contains('\n');
         let statement = before.is_empty() || before.ends_with(['{', '}', ';']) || new_line;
         Trigger::Name { statement }
     };
     Some((start, trigger))
+}
+
+/// The segments of the path `a::b::` that ends at `end` (just after its last `::`).
+fn path_before(source: &str, mut end: usize) -> Vec<&str> {
+    let mut segments = Vec::new();
+    while source[..end].ends_with("::") {
+        let name_end = trimmed(source, end - 2).len();
+        let start = name_start(source, name_end);
+        if start == name_end {
+            break;
+        }
+        segments.push(&source[start..name_end]);
+        end = trimmed(source, start).len();
+    }
+    segments.reverse();
+    segments
 }
 
 /// The chain of names `a.b.c` that ends at `end`, if the text there is one.
@@ -249,7 +266,7 @@ mod tests {
     use super::*;
 
     /// The trigger at the end of `text`.
-    fn at_end(text: &str) -> Option<(usize, Trigger)> {
+    fn at_end(text: &str) -> Option<(usize, Trigger<'_>)> {
         trigger(text, text.len())
     }
 
@@ -257,14 +274,14 @@ mod tests {
     fn triggers_are_read_from_the_text_before_the_position() {
         assert_eq!(at_end("    p.x"), Some((6, Trigger::Member { dot: 5 })));
         assert_eq!(at_end("f(a).\n"), Some((6, Trigger::Member { dot: 4 })));
+        assert_eq!(at_end("x := Color::Re"), Some((12, Trigger::Path(vec!["Color"]))));
+        assert_eq!(at_end("util :: Shape ::"), Some((16, Trigger::Path(vec!["util", "Shape"]))));
         assert_eq!(at_end("{ re"), Some((2, Trigger::Name { statement: true })));
         assert_eq!(at_end("x := a\n    re"), Some((11, Trigger::Name { statement: true })));
         assert_eq!(at_end("x := re"), Some((5, Trigger::Name { statement: false })));
         // a range is not a member access
         assert_eq!(at_end("0.."), Some((3, Trigger::Name { statement: false })));
         assert_eq!(at_end("x := 1 // p."), None);
-        // path items are not names in scope
-        assert_eq!(at_end("x := Color::Re"), None);
     }
 
     #[test]
