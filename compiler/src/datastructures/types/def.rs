@@ -62,7 +62,7 @@ pub struct Def {
 }
 
 /// All definitions of a program, indexed by `DefId`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Defs {
     defs: Vec<Def>,
 }

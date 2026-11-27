@@ -1,7 +1,8 @@
 //! Compiler driver: [`compile`] runs the pipeline load → type check → monomorphization → MIR construction → hybrid
 //! borrow checking → instrumentation report → C code generation → executable; it is reachable from the command line
 //! as `oofc build file.oof -o out` and `oofc check file.oof` ([`main_build`]). [`check`] runs the passes up to hybrid
-//! borrow checking on its own (for the language server, which reads unsaved documents through a [`SourceProvider`]).
+//! borrow checking on its own, split into the [`front_end`] (through type checking) and the [`back_end`]; the language
+//! server runs them separately and reads unsaved documents through a [`SourceProvider`].
 
 use std::path::{Path, PathBuf};
 
@@ -72,54 +73,107 @@ pub struct Rejected {
     pub symbols: SymbolTable,
 }
 
-/// Returns from [`check`] with the program rejected if the passes so far reported errors.
-macro_rules! reject_on_errors {
-    ($program:ident, $diags:ident, $symbols:ident) => {
-        if $diags.has_errors() {
-            return Err(Box::new(Rejected { program: $program, diags: $diags.list, symbols: $symbols }));
-        }
-    };
+/// The output of the front end (loading, resolution and type checking), which the language server answers its
+/// navigation requests from: also produced for programs with errors, as far as the front end got.
+#[derive(Debug)]
+pub struct FrontEnd {
+    pub program: Program,
+    /// the type-checked items and bodies (`None` if the root module could not be read)
+    pub typed: Option<Typed>,
+    /// the declarations and the uses of all names
+    pub symbols: SymbolTable,
+    /// the diagnostics of the front end (errors and warnings)
+    pub diags: Vec<Diag>,
+}
+
+impl FrontEnd {
+    /// Whether the front end rejected the program.
+    pub fn has_errors(&self) -> bool {
+        self.diags.iter().any(|d| d.severity == Severity::Error)
+    }
+}
+
+/// The output of the passes after the front end ([`back_end`]).
+#[derive(Debug)]
+pub struct BackEnd {
+    /// the program after monomorphization and lambda lifting
+    pub typed: Typed,
+    pub mir: MirOutput,
+    pub hbc: HbcOutput,
+    /// the diagnostics of all passes that are not errors (warnings)
+    pub warnings: Vec<Diag>,
 }
 
 /// Runs the pipeline on the program rooted at `path` (module files read through `sources`) from loading through
 /// hybrid borrow checking and static mode, stopping after the first pass that reports errors.
 pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Result<Checked, Box<Rejected>> {
+    let front = front_end(path, sources);
+    let rejected = front.has_errors();
+    let FrontEnd { mut program, typed, symbols, diags } = front;
+    let Some(typed) = typed.filter(|_| !rejected) else {
+        return Err(Box::new(Rejected { program, diags, symbols }));
+    };
+    match back_end(&mut program, typed, diags, options) {
+        Ok(BackEnd { typed, mir, hbc, warnings }) => Ok(Checked { program, typed, symbols, mir, hbc, warnings }),
+        Err(diags) => Err(Box::new(Rejected { program, diags, symbols })),
+    }
+}
+
+/// Loads the program rooted at `path` (module files read through `sources`), type-checks it and builds its symbol
+/// table. A program with syntax errors is type-checked as far as it was loaded (see [`reject_damaged`]).
+pub fn front_end(path: &Path, sources: &dyn SourceProvider) -> FrontEnd {
     let mut diags = Diags::default();
-    let mut program = load_program_from(path, sources, &mut diags);
+    let program = load_program_from(path, sources, &mut diags);
     if diags.has_errors() {
-        return Err(Box::new(reject_damaged(program, diags)));
+        return reject_damaged(program, diags);
     }
     let typed = check_program(&program, &mut diags);
     let symbols = collect_symbols(&program, &typed);
-    reject_on_errors!(program, diags, symbols);
-    let (mut typed, mono_diags) = monomorphization::run(&mut program, typed);
-    diags.list.extend(mono_diags);
-    reject_on_errors!(program, diags, symbols);
-    diags.list.extend(mir_build::lift(&mut program, &mut typed));
-    reject_on_errors!(program, diags, symbols);
-    let mut mir = mir_build::build(&program, &typed);
-    diags.list.append(&mut mir.diags);
-    reject_on_errors!(program, diags, symbols);
-    let settings = hbc::Settings { mode: options.hbc, cycle_checks: !options.no_cycle_checks };
-    let mut hbc = hbc::run(&program, &typed, &mut mir, settings);
-    diags.list.append(&mut hbc.diags);
-    reject_on_errors!(program, diags, symbols);
-    // full instrumentation keeps every check on purpose, so static mode only constrains the optimized analysis
-    if options.hbc == HbcMode::Optimized {
-        diags.list.extend(report::static_mode::violations(&program, &typed, &hbc.table, options.static_mode));
-    }
-    reject_on_errors!(program, diags, symbols);
-    Ok(Checked { program, typed, symbols, mir, hbc, warnings: diags.list })
+    FrontEnd { program, typed: Some(typed), symbols, diags: diags.list }
 }
 
-/// Rejects a program whose loading reported errors (`load_errors`: syntax errors, unreadable modules, conflicting
-/// names), after type-checking what was loaded: the diagnostics of the items that loaded without errors are kept, so
-/// that an error in one function does not hide those of the others. Type errors are dropped if an error lies outside
+/// Returns from [`back_end`] with the diagnostics if the passes so far reported errors.
+macro_rules! return_on_errors {
+    ($diags:ident) => {
+        if $diags.has_errors() {
+            return Err($diags.list);
+        }
+    };
+}
+
+/// Runs the passes after the front end on `program`, type-checked into `typed` without errors: monomorphization,
+/// MIR construction, hybrid borrow checking and static mode. `diags` are the diagnostics of the front end (warnings).
+/// Stops after the first pass that reports errors and returns the diagnostics of all passes then.
+pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: Options) -> Result<BackEnd, Vec<Diag>> {
+    let mut diags = Diags { list: diags };
+    let (mut typed, mono_diags) = monomorphization::run(program, typed);
+    diags.list.extend(mono_diags);
+    return_on_errors!(diags);
+    diags.list.extend(mir_build::lift(program, &mut typed));
+    return_on_errors!(diags);
+    let mut mir = mir_build::build(program, &typed);
+    diags.list.append(&mut mir.diags);
+    return_on_errors!(diags);
+    let settings = hbc::Settings { mode: options.hbc, cycle_checks: !options.no_cycle_checks };
+    let mut hbc = hbc::run(program, &typed, &mut mir, settings);
+    diags.list.append(&mut hbc.diags);
+    return_on_errors!(diags);
+    // full instrumentation keeps every check on purpose, so static mode only constrains the optimized analysis
+    if options.hbc == HbcMode::Optimized {
+        diags.list.extend(report::static_mode::violations(program, &typed, &hbc.table, options.static_mode));
+    }
+    return_on_errors!(diags);
+    Ok(BackEnd { typed, mir, hbc, warnings: diags.list })
+}
+
+/// The front end of a program whose loading reported errors (`load_errors`: syntax errors, unreadable modules,
+/// conflicting names): what was loaded is type-checked; the diagnostics of the items that loaded without errors are
+/// kept, so that an error in one function does not hide those of the others. Type errors are dropped if an error lies outside
 /// the items (an item lost to a syntax error, a failed `use`), since the missing items could cause follow-up errors
 /// anywhere.
-fn reject_damaged(program: Program, mut load_errors: Diags) -> Rejected {
+fn reject_damaged(program: Program, mut load_errors: Diags) -> FrontEnd {
     if program.module_named(ROOT_MODULE).is_none() {
-        return Rejected { program, diags: load_errors.list, symbols: SymbolTable::default() };
+        return FrontEnd { program, typed: None, symbols: SymbolTable::default(), diags: load_errors.list };
     }
     let mut type_diags = Diags::default();
     let typed = check_program(&program, &mut type_diags);
@@ -128,7 +182,7 @@ fn reject_damaged(program: Program, mut load_errors: Diags) -> Rejected {
         let intact = |d: &Diag| !damaged.iter().any(|(m, span)| *m == d.module && span.lo <= d.span.lo && d.span.lo < span.hi);
         load_errors.list.extend(type_diags.list.into_iter().filter(intact));
     }
-    Rejected { program, diags: load_errors.list, symbols }
+    FrontEnd { program, typed: Some(typed), symbols, diags: load_errors.list }
 }
 
 /// The module and span of every top-level item that contains one of the errors among `diags`, or `None` if an error

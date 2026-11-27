@@ -100,7 +100,7 @@ pub struct FnSig {
 }
 
 /// The error ids of the program and the contents of the named error sets (`docs/language-reference/src/items/errsets.md`).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ErrorIds {
     /// every error id of the program, in declaration order (= `DefId` order); at run time, `ids[i]` is represented
     /// by the number `i + 1` (0 is the success of a fallible call)
@@ -119,7 +119,7 @@ impl ErrorIds {
 }
 
 /// Output of the front end.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Typed {
     pub types: Types,
     pub common: Common,

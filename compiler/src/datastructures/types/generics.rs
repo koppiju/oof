@@ -97,7 +97,7 @@ pub struct LangItems {
 
 /// The generic part of the front end's output, consumed by monomorphization. After monomorphization, the
 /// program contains no generic items and this table is empty.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct GenericItems {
     /// the type parameters of every generic struct, enum and function (including members of generic impls and all
     /// trait members)

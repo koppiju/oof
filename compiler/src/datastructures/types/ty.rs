@@ -138,7 +138,7 @@ pub enum ErrsetTy {
 }
 
 /// Interns types so that structurally equal types have equal ids.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Types {
     kinds: Vec<TyKind>,
     map: HashMap<TyKind, TyId>,

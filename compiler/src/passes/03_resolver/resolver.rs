@@ -36,7 +36,7 @@ pub enum Binding {
     Module(ModuleId),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ModuleData {
     pub id: ModuleId,
     /// dotted name, e.g. `src.util.list` or `std.io`; the root module is `src`
@@ -61,7 +61,7 @@ pub struct ImplInfo {
     pub fns: Vec<DefId>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Program {
     pub modules: Vec<ModuleData>,
     pub defs: Defs,
