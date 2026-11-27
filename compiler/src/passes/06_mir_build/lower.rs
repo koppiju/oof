@@ -205,7 +205,7 @@ pub(crate) fn lower_body(
     // consumes its parameter: it is never run by the protocol, which only destroys the fields of such values.
     let is_destructor = tcx.typed.implicit_destructor_owner(owner).is_some();
     let scoped = if is_destructor { vec![] } else { params.clone() };
-    b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped, views: vec![], locks: vec![] });
+    b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped, views: vec![], locks: vec![], consumed: vec![] });
 
     // owners passed in are ownership roots of this frame (the arguments may have been moved out of heap objects,
     // and the receiver of a destructor is a copy of the destroyed object)

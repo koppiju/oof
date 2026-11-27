@@ -37,6 +37,18 @@ pub(super) struct Scope {
     pub views: Vec<HeldView>,
     /// the shared-mutable roots locked by this scope (`lock` on `smu` storage), released at its exit
     pub locks: Vec<(Place, bool)>,
+    /// the sequences consumed by the `for` loop running in this scope: leaving the scope from inside the loop body
+    /// (`return`, a thrown or forwarded error) destroys their elements not reached yet first
+    pub consumed: Vec<ConsumedSeq>,
+}
+
+/// The sequence of a consuming `for` loop while the loop runs: the element `idx` has been moved into the loop
+/// variable, the elements after it are still in `base` (whose length was `len` when the loop was entered).
+#[derive(Debug, Clone)]
+pub(super) struct ConsumedSeq {
+    pub base: Place,
+    pub idx: Local,
+    pub len: Local,
 }
 
 /// The targets of `break` and `continue` in a loop.
@@ -111,7 +123,7 @@ impl Builder<'_, '_> {
 
     /// Opens a scope; returns its depth (the index to pass to [`Self::cleanup`]).
     pub(super) fn push_scope(&mut self, kind: ScopeKind) -> usize {
-        self.scopes.push(Scope { kind, locals: vec![], views: vec![], locks: vec![] });
+        self.scopes.push(Scope { kind, locals: vec![], views: vec![], locks: vec![], consumed: vec![] });
         self.scopes.len() - 1
     }
 
@@ -129,14 +141,31 @@ impl Builder<'_, '_> {
         self.pop_scope();
     }
 
-    /// Emits the exit of `scopes[from..]` (innermost first) without popping them: released views, one
-    /// destruction group of all their locals (reverse declaration order) and the `StorageDead`s.
+    /// Emits the exit of `scopes[from..]` (innermost first) without popping them: released views, one destruction
+    /// group of all their locals (reverse declaration order) and the `StorageDead`s. The scope of a consuming loop
+    /// left from inside its body splits the exit: the scopes inside it are exited first, then the elements not
+    /// reached yet are destroyed (D94).
     pub(super) fn cleanup(&mut self, from: usize) {
+        let mut end = self.scopes.len();
+        for k in (from..end).rev() {
+            if !self.scopes[k].consumed.is_empty() {
+                self.exit_scopes(k + 1, end);
+                for seq in self.scopes[k].consumed.clone() {
+                    self.leave_consumed(&seq);
+                }
+                end = k + 1;
+            }
+        }
+        self.exit_scopes(from, end);
+    }
+
+    /// The exit of `scopes[from..to]` (see [`Self::cleanup`]).
+    fn exit_scopes(&mut self, from: usize, to: usize) {
         let mut views = Vec::new();
         let mut locks = Vec::new();
         let mut places = Vec::new();
         let mut dead = Vec::new();
-        for s in self.scopes[from..].iter().rev() {
+        for s in self.scopes[from..to].iter().rev() {
             views.extend(s.views.iter().rev().map(|v| (v.place.clone(), v.mutable)));
             if !s.locks.is_empty() {
                 locks.push(s.locks.clone());
