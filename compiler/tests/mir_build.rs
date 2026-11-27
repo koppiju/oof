@@ -1000,19 +1000,23 @@ fn context_captures_follow_the_uses() {
     assert_eq!(lifted.arg_count, 5);
 }
 
+/// The errors of context lifting for `src`, which must type-check.
+fn lift_contexts(src: &str) -> Vec<Diag> {
+    let mut diags = Diags::default();
+    let mut program = load_source(src, &mut diags);
+    let mut typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors(), "{:?}", diags.list);
+    mir_build::lift(&mut program, &mut typed)
+}
+
 /// Structured contexts: a promise whose context uses locals by link must be consumed in their scope; links cannot
 /// be copied into a context.
 #[test]
 fn context_lifting_rejects_unstructured_uses() {
-    let lift = |src: &str| {
-        let mut diags = Diags::default();
-        let mut program = load_source(src, &mut diags);
-        let mut typed = check_program(&program, &mut diags);
-        assert!(!diags.has_errors(), "{:?}", diags.list);
-        mir_build::lift(&mut program, &mut typed)
-    };
+    let lift = lift_contexts;
     let msgs = |src: &str| lift(src).into_iter().map(|d| d.msg).collect::<Vec<_>>();
-    let src = "copy struct B(i32 v)\nu8 main() { mut Promise[i32] p = context { 0 }\n {\n b := B(1)\n p = context { b.v } }\n \
+    let src = "copy struct B(i32 v)\nu8 main() { mut Promise[i32] p = context { 0 }\n {\n b := B(1)\n \
+               p = context { &B l = &b\n l.v } }\n \
                i32 r = Promise::join(p)\n 0 }";
     let (labels, hints) = labels_of(src, &lift(src)[0]);
     assert_eq!(labels, vec![
@@ -1021,10 +1025,11 @@ fn context_lifting_rejects_unstructured_uses() {
     ]);
     assert!(hints[0].starts_with("consume its promise with `Promise::join`"), "{hints:?}");
     let lift = msgs;
-    let errs = lift("copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { b.v } }\nu8 main() { i32 r = Promise::join(f())\n 0 }");
+    let errs = lift("copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { &B l = &b\n l.v } }\n\
+                     u8 main() { i32 r = Promise::join(f())\n 0 }");
     assert!(errs.iter().any(|e| e.contains("must be stored in a local variable or joined right away")), "{errs:?}");
     let errs = lift("copy struct B(i32 v)\nu0 g(Promise[i32] p) { i32 r = Promise::join(p) }\n\
-                     u8 main() { b := B(1)\n p := context { b.v }\n g(p)\n 0 }");
+                     u8 main() { b := B(1)\n p := context { &B l = &b\n l.v }\n g(p)\n 0 }");
     assert!(errs.iter().any(|e| e.contains("can only be joined or cancelled")), "{errs:?}");
     // copies and moves only: the promise may go anywhere
     let errs = lift("copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { c := b\n c.v } }\n\
@@ -1032,4 +1037,34 @@ fn context_lifting_rejects_unstructured_uses() {
     assert!(errs.is_empty(), "{errs:?}");
     let errs = lift("u8 main() { x := 1\n &i32 l = &x\n p := context { *l }\n i32 r = Promise::join(p)\n 0 }");
     assert!(errs.iter().any(|e| e.contains("cannot use a copy of the link `l`")), "{errs:?}");
+}
+
+/// D95: a context captures the copy values it reads in place (printed, fields read, receivers) by value, so its
+/// promise may leave the scope; writing such a copy is an error. Move types are still moved, and explicit links
+/// keep the structured rule (see `context_lifting_rejects_unstructured_uses`).
+#[test]
+fn contexts_capture_copy_values_by_value() {
+    use oof::datastructures::ir::hir::CaptureMode::*;
+    let b = build(
+        "use std.io\ncopy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\n@affine struct M(i32 x)\n\
+         Promise[i32] worker(u8 id) {\n b := B(2)\n m := M(3)\n \
+         context {\n  io::print(\"%\", id)\n  n := m\n  b.get() + n.x\n }\n}\n\
+         u8 main() { i32 r = Promise::join(worker(1))\n 0 }",
+    );
+    let modes: Vec<_> = b.typed.contexts.values().cloned().collect();
+    assert_eq!(modes, vec![vec![Copy, Copy, Move]], "`id` (printed) and `b` (a receiver) are copied, `m` is moved");
+    // a write in place to a copied value is an error; through an explicit mutable link it is a capture by link
+    let src = "u8 main() {\n mut n := 1\n p := context {\n  n += 1\n  n\n }\n i32 r = Promise::join(p)\n 0\n}";
+    let errs = lift_contexts(src);
+    let msg = "`n` is a copy captured by the context: writes inside the context would not be seen outside";
+    assert_eq!(errs[0].msg, msg);
+    let (labels, hints) = labels_of(src, &errs[0]);
+    assert_eq!(labels, vec!["2: `n` is declared here; the context gets its own copy when it starts"]);
+    assert_eq!(src[errs[0].span.lo..errs[0].span.hi].trim(), "n");
+    assert!(hints[0].starts_with("to change the value only inside the context"), "{hints:?}");
+    let errs = lift_contexts(
+        "u8 main() {\n mut n := 1\n p := context {\n  &mut i32 l = &mut n\n  n += 1\n  *l\n }\n \
+         i32 r = Promise::join(p)\n 0\n}",
+    );
+    assert!(errs.is_empty(), "{errs:?}");
 }

@@ -1,0 +1,11 @@
+//@ compile-fail: `count` is a copy captured by the context: writes inside the context would not be seen outside
+// A context gets its own copy of the copy values it uses (D95), so writing one inside the context is an error: the
+// enclosing code would still see the old value. Shared state is declared `smu` instead.
+u8 main() {
+    mut count := 0
+    p := context {
+        for i in 0..10 { count += 1 }
+    }
+    Promise::join(p)
+    0
+}

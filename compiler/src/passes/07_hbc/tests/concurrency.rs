@@ -34,7 +34,8 @@ fn waits_while_holding_a_lock_are_refuted() {
 
 #[test]
 fn view_conflicts_name_the_context_start() {
-    let src = "copy struct Acc(i64 total)\nu8 main() { mut acc := Acc(1)\n p := context { acc.total * 2 }\n \
+    let src = "copy struct Acc(i64 total)\nu8 main() { mut acc := Acc(1)\n \
+               p := context { &Acc l = &acc\n l.total * 2 }\n \
                acc.total = 7\n i64 r = Promise::join(p)\n 0 }";
     let d = &run(src).hbc.diags[0];
     assert_eq!(d.labels_by_line(src), vec!["3: the context started here reads `acc` by link"]);
@@ -73,11 +74,12 @@ fn isolation_of_values_without_links_is_proven() {
 
 #[test]
 fn context_views_stay_and_definite_conflicts_are_refuted() {
-    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { a.t }\n i32 b = a.t\n \
+    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { &A l = &a\n l.t }\n i32 b = a.t\n \
                  i32 r = Promise::join(p)\n a.t = 2\n 0 }");
     assert!(o.reasons("main", RtKind::ViewRegistration).contains(&ReasonKind::Threads));
     assert!(errors(&o).is_empty(), "reads and accesses after the join are fine: {:?}", errors(&o));
-    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n p := context { a.t = 3 }\n i32 b = a.t\n \
+    let o = run("copy struct A(i32 t)\nu8 main() { mut a := A(1)\n \
+                 p := context { &mut A l = &mut a\n l.t = 3 }\n i32 b = a.t\n \
                  Promise::join(p)\n 0 }");
     assert!(errors(&o).iter().any(|e| e.contains("`a` cannot be read here: a running context uses it")));
 }
