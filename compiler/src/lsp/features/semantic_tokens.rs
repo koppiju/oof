@@ -1,0 +1,233 @@
+//! Semantic tokens (full document): every name classified by what it denotes, so that editors can tell types from
+//! values where the syntax cannot (D70: `f[x]` applies a generic function to a type argument or indexes a value),
+//! plus keywords, the contextual modifier `copy` and attributes.
+//!
+//! Names are classified by the symbol table (uses and declarations), primitive types and type parameters by their
+//! names; keywords and attributes come from the tokens of the file. A position keeps the first classification it
+//! gets in that order.
+
+use lsp_types::{
+    SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions,
+    SemanticTokensLegend, SemanticTokensOptions,
+};
+
+use crate::datastructures::ir::ast::{self, ItemKind};
+use crate::datastructures::span::Span;
+use crate::datastructures::symbols::{Symbol, SymbolKind};
+use crate::passes::lexer::{Punct, TokenKind, lex};
+use crate::passes::type_checker::is_primitive_type;
+
+use super::FileView;
+
+/// The token types, in the order of the legend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TokenType {
+    Namespace,
+    Type,
+    Struct,
+    Enum,
+    Interface,
+    EnumMember,
+    Function,
+    Method,
+    Property,
+    Parameter,
+    Variable,
+    TypeParameter,
+    Keyword,
+    Modifier,
+    Decorator,
+}
+
+const TOKEN_TYPES: [SemanticTokenType; 15] = [
+    SemanticTokenType::NAMESPACE,
+    SemanticTokenType::TYPE,
+    SemanticTokenType::STRUCT,
+    SemanticTokenType::ENUM,
+    SemanticTokenType::INTERFACE,
+    SemanticTokenType::ENUM_MEMBER,
+    SemanticTokenType::FUNCTION,
+    SemanticTokenType::METHOD,
+    SemanticTokenType::PROPERTY,
+    SemanticTokenType::PARAMETER,
+    SemanticTokenType::VARIABLE,
+    SemanticTokenType::TYPE_PARAMETER,
+    SemanticTokenType::KEYWORD,
+    SemanticTokenType::MODIFIER,
+    SemanticTokenType::DECORATOR,
+];
+
+/// The modifiers of the legend, as bits.
+const DECLARATION: u32 = 1;
+/// a variable declared `mut` or `smu` (not a standard modifier)
+const MUTABLE: u32 = 2;
+/// declared in the standard library
+const DEFAULT_LIBRARY: u32 = 4;
+
+/// The legend of the tokens: what the numbers of [`FileView::semantic_tokens`] mean.
+pub fn legend() -> SemanticTokensOptions {
+    let modifiers = vec![
+        SemanticTokenModifier::DECLARATION,
+        SemanticTokenModifier::new("mutable"),
+        SemanticTokenModifier::DEFAULT_LIBRARY,
+    ];
+    SemanticTokensOptions {
+        legend: SemanticTokensLegend { token_types: TOKEN_TYPES.to_vec(), token_modifiers: modifiers },
+        full: Some(SemanticTokensFullOptions::Bool(true)),
+        range: None,
+        ..SemanticTokensOptions::default()
+    }
+}
+
+/// A classified piece of the file.
+#[derive(Debug, Clone, Copy)]
+struct Token {
+    span: Span,
+    ty: TokenType,
+    modifiers: u32,
+}
+
+impl FileView<'_> {
+    /// The semantic tokens of the file, in the relative encoding of the protocol.
+    pub fn semantic_tokens(&self) -> SemanticTokens {
+        let module = self.analysis.program.module(self.module);
+        let mut tokens = self.symbol_tokens();
+        let (lexed, _) = lex(&module.source);
+        let names: Vec<(Span, &str)> = lexed
+            .iter()
+            .filter_map(|t| match &t.kind {
+                TokenKind::Ident(name) => Some((t.loc, name.as_str())),
+                _ => None,
+            })
+            .collect();
+        let primitives = names.iter().filter(|(_, name)| is_primitive_type(name));
+        tokens.extend(primitives.map(|(span, _)| Token { span: *span, ty: TokenType::Type, modifiers: DEFAULT_LIBRARY }));
+        tokens.extend(type_parameter_tokens(&module.ast.items, &names));
+        tokens.extend(copy_modifiers(&module.ast.items));
+        tokens.extend(keyword_and_attribute_tokens(&lexed));
+        SemanticTokens { result_id: None, data: self.encode(tokens) }
+    }
+
+    /// The uses and declarations of the symbols in the file.
+    fn symbol_tokens(&self) -> Vec<Token> {
+        let program = &self.analysis.program;
+        let table = self.table();
+        let token = |span: Span, s: &Symbol, declaration: bool| {
+            let ty = token_type(s.kind)?;
+            let std = program.module(s.module).name.starts_with("std.");
+            let modifiers = flag(declaration, DECLARATION) | flag(s.mutable, MUTABLE) | flag(std, DEFAULT_LIBRARY);
+            Some(Token { span, ty, modifiers })
+        };
+        let declared = table.symbols().filter(|(_, s)| s.module == self.module && !s.implicit);
+        let declarations = declared.filter_map(|(_, s)| token(s.name_span, s, true));
+        let used = table.references().iter().filter(|r| r.module == self.module);
+        let uses = used.filter_map(|r| token(r.span, table.symbol(r.symbol), false));
+        declarations.chain(uses).collect()
+    }
+
+    /// `tokens` sorted, without overlaps (the first token at a position wins) and in the relative encoding: the line
+    /// and start character of each token relative to the previous one, lengths in UTF-16 code units.
+    fn encode(&self, mut tokens: Vec<Token>) -> Vec<SemanticToken> {
+        let Some(index) = self.files.index(self.module) else { return Vec::new() };
+        // a stable sort keeps the order of classification among tokens at the same position
+        tokens.sort_by_key(|t| t.span.lo);
+        let mut out = Vec::new();
+        let (mut line, mut start, mut end) = (0, 0, 0);
+        for t in tokens.into_iter().filter(|t| t.span.lo < t.span.hi) {
+            if t.span.lo < end {
+                continue;
+            }
+            let range = index.range(t.span);
+            if range.start.line != range.end.line {
+                continue;
+            }
+            let delta_line = range.start.line - line;
+            let delta_start = if delta_line == 0 { range.start.character - start } else { range.start.character };
+            out.push(SemanticToken {
+                delta_line,
+                delta_start,
+                length: range.end.character - range.start.character,
+                token_type: t.ty as u32,
+                token_modifiers_bitset: t.modifiers,
+            });
+            (line, start, end) = (range.start.line, range.start.character, t.span.hi);
+        }
+        out
+    }
+}
+
+/// `bit` if `set`, otherwise no modifier.
+fn flag(set: bool, bit: u32) -> u32 {
+    if set { bit } else { 0 }
+}
+
+/// The token type of the names of symbols of `kind`; `None` for impls, whose symbol is located at the keyword.
+fn token_type(kind: SymbolKind) -> Option<TokenType> {
+    Some(match kind {
+        SymbolKind::Module => TokenType::Namespace,
+        SymbolKind::Struct => TokenType::Struct,
+        SymbolKind::Enum | SymbolKind::Errset => TokenType::Enum,
+        SymbolKind::Extension => TokenType::Type,
+        SymbolKind::Trait => TokenType::Interface,
+        SymbolKind::Variant | SymbolKind::ErrorId => TokenType::EnumMember,
+        SymbolKind::Function | SymbolKind::AssocFn => TokenType::Function,
+        SymbolKind::Method => TokenType::Method,
+        SymbolKind::Field => TokenType::Property,
+        SymbolKind::Param => TokenType::Parameter,
+        SymbolKind::Global | SymbolKind::Local => TokenType::Variable,
+        SymbolKind::Impl => return None,
+    })
+}
+
+/// The type parameters of the items (with their members), at their declarations and at every name `names` (all
+/// names of the file) inside the item that spells one of them.
+fn type_parameter_tokens(items: &[ast::Item], names: &[(Span, &str)]) -> Vec<Token> {
+    let mut out = Vec::new();
+    for item in items {
+        let (generics, members): (&[ast::GenericParam], &[ast::Item]) = match &item.kind {
+            ItemKind::Struct(s) => (&s.generics, &[]),
+            ItemKind::Enum(e) => (&e.generics, &[]),
+            ItemKind::Fn(f) => (&f.sig.generics, &[]),
+            ItemKind::Trait(t) => (&t.generics, &t.items),
+            ItemKind::Impl(i) => (&i.generics, &i.items),
+            _ => (&[], &[]),
+        };
+        out.extend(type_parameter_tokens(members, names));
+        for g in generics {
+            out.push(Token { span: g.name.span, ty: TokenType::TypeParameter, modifiers: DECLARATION });
+            let uses = names.iter().filter(|(span, name)| {
+                *name == g.name.name && *span != g.name.span && item.span.lo <= span.lo && span.hi <= item.span.hi
+            });
+            out.extend(uses.map(|(span, _)| Token { span: *span, ty: TokenType::TypeParameter, modifiers: 0 }));
+        }
+    }
+    out
+}
+
+/// The modifier `copy` of the copy structs and enums (a contextual keyword, so not a keyword token).
+fn copy_modifiers(items: &[ast::Item]) -> impl Iterator<Item = Token> + '_ {
+    let spans = items.iter().filter_map(|item| match &item.kind {
+        ItemKind::Struct(s) => s.copy,
+        ItemKind::Enum(e) => e.copy,
+        _ => None,
+    });
+    spans.map(|span| Token { span, ty: TokenType::Modifier, modifiers: 0 })
+}
+
+/// The keywords and the attributes (`@name`, `@!name`) among the tokens of the file.
+fn keyword_and_attribute_tokens(tokens: &[crate::passes::lexer::Token]) -> Vec<Token> {
+    let mut out = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        match t.kind {
+            TokenKind::Keyword(_) => out.push(Token { span: t.loc, ty: TokenType::Keyword, modifiers: 0 }),
+            TokenKind::Punct(Punct::At) => {
+                let name = tokens[i + 1..].iter().find(|n| n.kind != TokenKind::Punct(Punct::Bang));
+                if let Some(name) = name.filter(|n| matches!(n.kind, TokenKind::Ident(_))) {
+                    out.push(Token { span: t.loc.to(name.loc), ty: TokenType::Decorator, modifiers: 0 });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}

@@ -6,22 +6,24 @@ use std::path::PathBuf;
 use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability,
     DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, HoverParams,
-    HoverProviderCapability, Location, OneOf, ReferenceParams, SaveOptions, ServerCapabilities,
+    HoverProviderCapability, Location, OneOf, ReferenceParams, SaveOptions, SemanticTokensParams,
+    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities,
     TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Url,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::analysis::Analysis;
-use super::features::FileView;
+use super::features::{self, FileView};
 
 /// The requests about a document that the server answers (besides the lifecycle requests).
-const DOCUMENT_REQUESTS: [&str; 5] = [
+const DOCUMENT_REQUESTS: [&str; 6] = [
     "textDocument/hover",
     "textDocument/definition",
     "textDocument/references",
     "textDocument/documentSymbol",
     "textDocument/codeAction",
+    "textDocument/semanticTokens/full",
 ];
 
 /// Whether `method` is a request about a document that the server answers.
@@ -45,6 +47,9 @@ pub fn capabilities() -> ServerCapabilities {
         references_provider: Some(OneOf::Left(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
         code_action_provider: Some(CodeActionProviderCapability::Options(code_actions)),
+        semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
+            features::semantic_tokens_legend(),
+        )),
         ..ServerCapabilities::default()
     }
 }
@@ -92,6 +97,11 @@ impl Documents<'_> {
                     file.code_actions(uri, p.range).into_iter().map(CodeActionOrCommand::CodeAction).collect()
                 };
                 to_value(self.with_file(uri, actions))
+            }
+            "textDocument/semanticTokens/full" => {
+                let p: SemanticTokensParams = request_params(params)?;
+                let tokens = |file: &FileView| SemanticTokensResult::Tokens(file.semantic_tokens());
+                to_value(self.with_file(&p.text_document.uri, tokens))
             }
             _ => unreachable!("`{method}` is not a document request"),
         };

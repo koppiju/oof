@@ -64,6 +64,7 @@ mod traits;
 mod types;
 
 pub use self::symbols::collect_symbols;
+pub use self::types::is_primitive_type;
 
 #[cfg(test)]
 mod tests;

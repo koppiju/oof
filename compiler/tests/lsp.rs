@@ -381,3 +381,56 @@ fn fixes_of_diagnostics_are_quick_fixes() {
     assert_eq!((edit["range"]["end"]["character"].clone(), edit["newText"].clone()), (json!(7), json!("")));
     client.shutdown();
 }
+
+/// The semantic tokens of the document `uri` as `(text, type, modifiers)`, decoded with the legend of the server.
+fn semantic_tokens(client: &mut Client, uri: &str, text: &str) -> Vec<(String, String, Vec<String>)> {
+    let legend = client.capabilities["semanticTokensProvider"]["legend"].clone();
+    let name = |list: &str, i: u64| legend[list][i as usize].as_str().unwrap().to_string();
+    let result = client.request("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": uri } }));
+    let data: Vec<u64> = result["data"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap()).collect();
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut line, mut start) = (0, 0);
+    let mut out = Vec::new();
+    for t in data.chunks(5) {
+        line += t[0] as usize;
+        start = if t[0] == 0 { start + t[1] as usize } else { t[1] as usize };
+        let token = lines[line][start..start + t[2] as usize].to_string();
+        let modifiers = (0..3).filter(|bit| t[4] & (1 << bit) != 0).map(|bit| name("tokenModifiers", bit)).collect();
+        out.push((token, name("tokenTypes", t[3]), modifiers));
+    }
+    out
+}
+
+#[test]
+fn semantic_tokens_tell_types_from_values() {
+    let main = uri(&workspace("semantic_tokens").join("main.oof"));
+    let text = "copy struct Point(i32 x, i32 y)\n@affine struct Cell[T](T value)\nT first[T](T a) { a }\n\
+                u8 main() {\n    mut p := Point(1, 2)\n    p.x = first[i32](3)\n    return 0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let find = |text: &str, n: usize| -> (String, Vec<String>) {
+        let found = tokens.iter().filter(|(t, _, _)| t == text).nth(n);
+        let (_, ty, modifiers) = found.unwrap_or_else(|| panic!("no token `{text}` {n} in {tokens:?}"));
+        (ty.clone(), modifiers.clone())
+    };
+    let strings = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    assert_eq!(find("copy", 0), ("modifier".into(), vec![]));
+    assert_eq!(find("struct", 0), ("keyword".into(), vec![]));
+    assert_eq!(find("Point", 0), ("struct".into(), strings(&["declaration"])));
+    assert_eq!(find("i32", 0), ("type".into(), strings(&["defaultLibrary"])));
+    assert_eq!(find("x", 0), ("property".into(), strings(&["declaration"])));
+    assert_eq!(find("@affine", 0), ("decorator".into(), vec![]));
+    assert_eq!(find("T", 0).0, "typeParameter");
+    assert_eq!(find("T", 3), ("typeParameter".into(), strings(&["declaration"])));
+    assert_eq!(find("first", 1), ("function".into(), vec![]));
+    assert_eq!(find("a", 1), ("parameter".into(), vec![]));
+    assert_eq!(find("p", 0), ("variable".into(), strings(&["declaration", "mutable"])));
+    assert_eq!(find("p", 1), ("variable".into(), strings(&["mutable"])));
+    assert_eq!(find("Point", 1), ("struct".into(), vec![]));
+    // the type argument of `first[i32]` is a type, the field of `p.x` a property
+    assert_eq!(find("i32", 2), ("type".into(), strings(&["defaultLibrary"])));
+    assert_eq!(find("x", 1), ("property".into(), vec![]));
+    assert_eq!(find("return", 0), ("keyword".into(), vec![]));
+    client.shutdown();
+}

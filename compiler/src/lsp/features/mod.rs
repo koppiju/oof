@@ -3,9 +3,13 @@
 //!
 //! - [`navigation`]: hover, go to definition, find references and document symbols
 //! - [`code_actions`]: the mechanical fixes of the diagnostics
+//! - [`semantic_tokens`]: the classification of the names, keywords and attributes
 
 mod code_actions;
 mod navigation;
+mod semantic_tokens;
+
+pub use semantic_tokens::legend as semantic_tokens_legend;
 
 use lsp_types::{Position, Range};
 

@@ -36,6 +36,11 @@ pub(super) fn primitive(name: &str) -> Option<TyKind> {
     })
 }
 
+/// Whether `name` is the name of a primitive type.
+pub fn is_primitive_type(name: &str) -> bool {
+    primitive(name).is_some()
+}
+
 /// The type of an integer literal with suffix `s` (`docs/language-reference/src/lexical/literals.md`).
 pub(super) fn int_suffix_ty(s: IntSuffix) -> IntTy {
     match s {
