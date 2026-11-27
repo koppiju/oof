@@ -86,7 +86,7 @@ of the function may do with it while the context runs:
 
 | Use inside the context | Requirement | While the context runs |
 |---|---|---|
-| copy of a value of a copy type | — | nothing |
+| any use of a copy value (copy type without links), except `&x` / `&mut x` | `x` is not written | nothing |
 | move of a value (incl. owners) | the value must be **isolated** (see below) | the variable is moved-out |
 | read through `x` or `&x` | — | the enclosing code may read `x` but not write it |
 | write through `x` or `&mut x` | `x` is a mutable place | the enclosing code may not access `x` |
@@ -105,15 +105,42 @@ code may not read it until the promise is joined.
 
 ```oof
 mut acc := Acc(5)
-p := context { acc.total * 2 }    // reads `acc`: a shared view on it
+p := context {
+    &Acc a = &acc                 // links to `acc`: a shared view on it
+    a.total * 2
+}
 acc.total = 7                     // error: `acc` cannot be written here: a running context reads it
 i32 r = Promise::join(p)
 acc.total = 7                     // fine: the context has finished
 ```
 
-How a variable is used is decided by its uses in the block: a value of a copy type that is only used as a value is
-copied; a value that is moved (or a part of it) is moved; a variable that is assigned to or linked mutably is used for
-writing; any other use (reading a field, linking immutably, iterating over it) is a read.
+How a variable is used is decided by its uses in the block: a value that is moved (or a part of it) is moved; a
+variable that is assigned to or linked mutably is used for writing; any other use (reading a field, linking
+immutably, iterating over it) is a read.
+
+*Copy values are captured by value* (*since 0.0.5*): a context gets its own copy of every variable of a copy type
+without links that it uses, taken when it starts, also where the block reads it in place (prints it, reads a field,
+calls a method on it). Such a context does not depend on the scope of the variable, so its promise may be returned:
+
+```oof
+Promise[u0] worker(u8 id) {
+    context { io::println("worker %", id) }    // `id` is copied into the context
+}
+```
+
+Writing a copied variable inside the context is an error, since the enclosing code would not see the write:
+
+```oof
+mut count := 0
+p := context { count += 1 }    // error: `count` is a copy captured by the context: writes inside the context
+                               // would not be seen outside
+```
+
+A local copy (`mut c := count`) changes a value inside the context only; state shared with the enclosing code is
+declared `smu` and written in `lock` blocks. A context uses a copy value by link only where it links to it
+explicitly (`&x`, `&mut x`, `with`, `for v in &x`); the enclosing code is then restricted as for any other variable
+used by link, and the promise is structured. The links the compiler inserts for method receivers and comparisons
+do not count as explicit.
 
 A context's view covers the whole storage the variable owns, not only its own storage root: while a context uses a
 variable, accesses to objects it owns (through owners and growable arrays) are checked against the view on the
