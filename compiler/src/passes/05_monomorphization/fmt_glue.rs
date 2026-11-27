@@ -1,10 +1,12 @@
 //! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char`, string or error id (D154) is written by
-//! the formatting intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their `fmt`; an enum
-//! declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143).
+//! the formatting intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their
+//! `fmt`; an enum declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143), in the alternate form of the
+//! formatter qualified by the enum, `Option::Some(1)` (D154). The payload is written to the same formatter, so the
+//! alternate form reaches nested values: `Option::Some(Color::Red)`.
 
 use super::Mono;
 use super::glue::Builder;
-use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic, Stmt};
+use crate::datastructures::ir::hir::{Cond, ExprId, ExprKind, Intrinsic, Stmt};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::format_spec::{FormatSpec, Piece, template};
 
@@ -38,11 +40,18 @@ impl Mono<'_> {
     }
 
     /// `match place { V(a, b) => write "V(" a ", " b ")", U => write "U" }` for the enum value at `place` (D143);
-    /// the fields of a record variant are written with their names, `Rect(w: 1, h: 2)`.
+    /// the fields of a record variant are written with their names, `Rect(w: 1, h: 2)`. Each variant is preceded by
+    /// the qualifier of the enum in the alternate form.
     fn fmt_variants(&mut self, b: &mut Builder, place: ExprId, enum_ty: TyId) -> ExprId {
         let unit = self.typed.common.unit;
+        let TyKind::Enum { def, .. } = *self.typed.types.kind(enum_ty) else { return place };
+        let enum_name = self.program.def(self.generic_def(def)).name.clone();
         self.match_variants(b, place, enum_ty, unit, &mut |this, b, v, links| {
             let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
+            if let Some(qualifier) = this.qualifier(b, &enum_name) {
+                w.pieces.push(Piece::Hole(FormatSpec::default()));
+                w.values.push(qualifier);
+            }
             let open = if links.is_empty() { String::new() } else { "(".to_string() };
             w.pieces.push(Piece::Text(format!("{}{open}", v.name).into_bytes()));
             for (i, (link, ty)) in links.iter().enumerate() {
@@ -94,6 +103,28 @@ impl Mono<'_> {
         w.stmts.push(Stmt::Expr(call));
     }
 
+    /// `if out.alt { "Name::" } else { "" }`: the qualifier of a variant of the enum `name` in the alternate form.
+    fn qualifier(&mut self, b: &mut Builder, name: &str) -> Option<ExprId> {
+        let formatter = self.generic.lang.formatter?;
+        let alt = self.typed.structs.get(&formatter)?.fields.get(1).map(|f| (f.def, f.ty))?;
+        let place = self.formatter_place(b);
+        let cond = b.expr(ExprKind::Field { base: place, field: alt.0, index: 1 }, alt.1);
+        let str_ty = self.typed.types.intern(TyKind::Slice { mutable: false, elem: self.typed.common.char });
+        let then = b.expr(ExprKind::Str(format!("{name}::").into_bytes()), str_ty);
+        let else_ = b.expr(ExprKind::Str(Vec::new()), str_ty);
+        Some(b.expr(ExprKind::If { cond: Cond::Expr(cond), then, else_: Some(else_) }, str_ty))
+    }
+
+    /// The formatter `*out` the body writes to.
+    fn formatter_place(&mut self, b: &mut Builder) -> ExprId {
+        let out = self.out_param(b);
+        let formatter = match self.typed.types.kind(b.expr_ty(out)) {
+            TyKind::Link { target, .. } => *target,
+            _ => b.expr_ty(out),
+        };
+        b.expr(ExprKind::Deref(out), formatter)
+    }
+
     /// The formatter link parameter `out`.
     fn out_param(&mut self, b: &mut Builder) -> ExprId {
         let out = b.body.params[1];
@@ -106,12 +137,7 @@ impl Mono<'_> {
         if w.pieces.is_empty() {
             return;
         }
-        let out = self.out_param(b);
-        let formatter = match self.typed.types.kind(b.expr_ty(out)) {
-            TyKind::Link { target, .. } => *target,
-            _ => b.expr_ty(out),
-        };
-        let fv = b.expr(ExprKind::Deref(out), formatter);
+        let fv = self.formatter_place(b);
         let str_ty = self.typed.types.intern(TyKind::Slice { mutable: false, elem: self.typed.common.char });
         let tmpl = b.expr(ExprKind::Str(template(&std::mem::take(&mut w.pieces))), str_ty);
         let mut args = vec![fv, tmpl];

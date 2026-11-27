@@ -40,7 +40,7 @@ char_literal   = "'" ( ascii character except "'", "\" and line feed | escape ) 
 string_literal = '"' { utf-8 character except '"', "\" and line feed | escape } '"' ;
 f_string       = 'f"' { utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}"
                  | "{" expression [ ":" format_spec ] "}" } '"' ;      // since 0.0.7, see Formatting
-format_spec    = [ [ ascii character ] ( "<" | ">" | "^" ) ] [ "0" ] [ dec_digits ] [ "." dec_digits ]
+format_spec    = [ [ ascii character ] ( "<" | ">" | "^" ) ] [ "#" ] [ "0" ] [ dec_digits ] [ "." dec_digits ]
                  [ "x" | "X" | "o" | "b" ] ;
 escape         = "\n" | "\r" | "\t" | "\0" | "\\" | "\'" | "\"" | "\x" hex_digit hex_digit ;
 

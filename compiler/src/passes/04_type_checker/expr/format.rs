@@ -13,10 +13,15 @@
 //! form `{e:#}` `IoErr::NOT_FOUND`, D154) are written by the formatting intrinsics
 //! (consecutive ones by one `Print` with a template, see `utils::format_spec`); other values by their `Fmt::fmt`,
 //! a call the later passes see like any other. Holes are evaluated from left to right while the text is written.
+//!
+//! The alternate form is a flag of the formatter (`Formatter.alt`, read by `out.alternate()`): the formatter of the
+//! writes has it off, and a hole `{v:#}` written by `Fmt::fmt` gets a formatter with it on. A derived `Fmt` passes
+//! its formatter on to the payload, so the flag reaches nested values (`Option::Some(Color::Red)`).
 
 use super::Expect;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Block, ExprId, ExprKind, Intrinsic, Lit, LocalId, LocalKind, Stmt};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
@@ -107,6 +112,30 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// `out.alternate()` for the formatter place `out`: whether the value is written in its alternate form (D154),
+    /// its field `alt`.
+    pub(super) fn formatter_alternate(
+        &mut self,
+        formatter: DefId,
+        out: ExprId,
+        args: &[ast::Arg],
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        if !args.is_empty() {
+            let d = self
+                .err(span, "`alternate` takes no arguments")
+                .note("`out.alternate()` tells whether the value is written in its alternate form, `{v:#}`")
+                .hint("remove the arguments");
+            self.check_args_unhinted(args);
+            return self.reject(d, origin);
+        }
+        let Some(alt) = self.structs.get(&formatter).and_then(|s| s.fields.get(1)).map(|f| (f.def, f.ty)) else {
+            return self.error_expr(span, origin);
+        };
+        self.add_expr(ExprKind::Field { base: out, field: alt.0, index: 1 }, alt.1, span, origin)
+    }
+
     /// `f"..".to_str()`: the text of the f-string as a new `[char]`.
     pub(super) fn fstring_to_str(&mut self, parts: &[ast::FStrPart], span: Span, origin: ast::NodeId) -> ExprId {
         self.write_parts(Target::Text, fstring_parts(parts), false, span, origin)
@@ -153,7 +182,7 @@ impl<'p> Checker<'p> {
                 let u8 = self.common.u8;
                 let sink_ty = self.types.intern(TyKind::Raw { mutable: true, own: false, target: u8 });
                 let sink = self.add_expr(ExprKind::Cast(null), sink_ty, span, origin);
-                self.add_expr(ExprKind::StructInit { def: formatter, fields: vec![sink] }, formatter_ty, span, origin)
+                self.formatter_value(formatter, sink, false, span, origin)
             }
             Target::Text => match self.lang.text_formatter {
                 Some(f) => {
@@ -162,7 +191,11 @@ impl<'p> Checker<'p> {
                 }
                 None => return self.error_expr(span, origin),
             },
-            Target::Formatter(place) => place,
+            // the holes decide on the alternate form: `out` passes its own on only by `x.fmt(out)`
+            Target::Formatter(place) => {
+                let sink = self.formatter_sink(formatter, place, span, origin);
+                self.formatter_value(formatter, sink, false, span, origin)
+            }
         };
         let f = self.b.add_local("<formatter>", formatter_ty, true, LocalKind::Var, span);
         let mut w =
@@ -217,7 +250,8 @@ impl<'p> Checker<'p> {
                 let (Some(fmt_fn), unit) = (self.lang.fmt_fn, self.common.unit) else { return };
                 self.flush(w, Intrinsic::Print, span, origin);
                 let this = self.link_to(v, t, false);
-                let fv = self.local_expr(w.f, span, origin);
+                let f = if spec.alternate { self.alternate_formatter(w, span, origin) } else { w.f };
+                let fv = self.local_expr(f, span, origin);
                 let fty = self.ety(fv);
                 let out = self.link_to(fv, fty, true);
                 let call = self.add_expr(
@@ -229,6 +263,40 @@ impl<'p> Checker<'p> {
                 w.stmts.push(Stmt::Expr(call));
             }
         }
+    }
+
+    /// `Formatter(sink, alternate)`.
+    fn formatter_value(
+        &mut self,
+        formatter: DefId,
+        sink: ExprId,
+        alternate: bool,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let ty = self.types.intern(TyKind::Struct { def: formatter, args: vec![] });
+        let alt = self.add_expr(ExprKind::Lit(Lit::Bool(alternate)), self.common.bool, span, origin);
+        self.add_expr(ExprKind::StructInit { def: formatter, fields: vec![sink, alt] }, ty, span, origin)
+    }
+
+    /// The sink of the formatter `place`, its first field.
+    fn formatter_sink(&mut self, formatter: DefId, place: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
+        let Some(sink) = self.structs.get(&formatter).and_then(|s| s.fields.first()).map(|f| (f.def, f.ty)) else {
+            return self.error_expr(span, origin);
+        };
+        self.add_expr(ExprKind::Field { base: place, field: sink.0, index: 0 }, sink.1, span, origin)
+    }
+
+    /// A new formatter writing to the sink of `w` in the alternate form, for a hole `{v:#}` written by `Fmt::fmt`.
+    fn alternate_formatter(&mut self, w: &mut Writer, span: Span, origin: ast::NodeId) -> LocalId {
+        let Some(formatter) = self.lang.formatter else { return w.f };
+        let place = self.local_expr(w.f, span, origin);
+        let sink = self.formatter_sink(formatter, place, span, origin);
+        let init = self.formatter_value(formatter, sink, true, span, origin);
+        let ty = self.ety(init);
+        let f = self.b.add_local("<alternate formatter>", ty, true, LocalKind::Var, span);
+        w.stmts.push(Stmt::Local { local: f, init: Some(init) });
+        f
     }
 
     /// How a value of type `t` is written; reports a type that cannot be formatted.
@@ -267,21 +335,26 @@ impl<'p> Checker<'p> {
     }
 
     /// The format specification must fit the value: a radix only for integers, the alternate form `#` only for error
-    /// ids, any specification only for the values the intrinsics write.
+    /// ids and values written by their `Fmt`, any other specification only for the values the intrinsics write.
     fn check_spec(&mut self, kind: &HoleKind, t: TyId, spec: FormatSpec, span: Span) {
         if spec == FormatSpec::default() {
             return;
         }
         let ts = self.ty_str(t);
         let problem = match kind {
-            HoleKind::Fmt => {
-                Some("format specifications apply to numbers, `u1`, `char`, strings and error ids; `Fmt` writes the rest")
-            }
+            HoleKind::Fmt if spec == FormatSpec { alternate: true, ..FormatSpec::default() } => None,
+            HoleKind::Fmt => Some(
+                "a value written by its `Fmt` takes only `#`, its alternate form; the other specifications apply to \
+                 numbers, `u1`, `char`, strings and error ids",
+            ),
             _ if spec.has_radix() && !matches!(self.kind_of(t), TyKind::Int(_)) => {
                 Some("`x`, `X`, `o` and `b` write integers in another radix")
             }
             _ if spec.alternate && !matches!(self.kind_of(t), TyKind::Errset(_)) => {
-                Some("`#` writes an error id with its error set, `IoErr::NOT_FOUND`")
+                Some(
+                    "`#` writes an error id with its error set (`IoErr::NOT_FOUND`) and a value implementing `Fmt` in \
+                     its alternate form (an enum variant with its enum, `Color::Red`)",
+                )
             }
             _ => None,
         };

@@ -6,7 +6,7 @@
 
 ```oof
 @copy
-pub struct Formatter(#mut u8 sink)
+pub struct Formatter(#mut u8 sink, u1 alt)
 
 pub trait Fmt {
     u0 .fmt(&mut Formatter out)
@@ -17,9 +17,13 @@ pub trait Fmt {
 - `Formatter`: where formatted text goes, standard output or a text buffer. It is made by the compiler for
   `io::print`, `io::println` and `.to_str()`; an implementation of `Fmt` receives it and writes with
   `out.write(x)`, where `x` is an f-string or a single value: `out.write(f"({this.x}, {this.y})")`.
+  `out.alternate()` (*D154*) tells whether the value is written in its alternate form: in a hole `{v:#}`, and in the
+  payload a derived `Fmt` writes there. The holes of `out.write(..)` choose their own form (`{x}` plain, `{x:#}`
+  alternate); `this.x.fmt(out)` passes the formatter and its form on.
 - `Fmt`: implemented by the numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`, by every error
   set (written as the error id `NOT_FOUND`, with `{e:#}` as `IoErr::NOT_FOUND`; no `@impl(Fmt)` needed, D154), by
-  `@impl(Fmt)` for a struct or enum whose fields implement it (written `Point(x: 1, y: -2)`), and by hand:
+  `@impl(Fmt)` for a struct or enum whose fields implement it (written `Point(x: 1, y: -2)`, `Some(3)`; with
+  `{v:#}` the variant is qualified by its enum, `Option::Some(3)`, nested payloads included), and by hand:
 
 ```oof
 @copy
@@ -36,4 +40,5 @@ io::println(f"{Point(1, -2)} at {Celsius(21.5)}")   // Point(x: 1, y: -2) at 21.
 ```
 
 `to_str()` formats the value into a new growable array. Format specifications (`{x:>8}`) apply to numbers, `u1`,
-`char`, strings and error ids (`#` to error ids only); a `fmt` implementation formats its value as a whole.
+`char`, strings and error ids; a value written by its `fmt` takes only `#`, its alternate form, and formats itself
+as a whole.
