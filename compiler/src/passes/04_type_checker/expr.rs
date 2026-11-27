@@ -8,6 +8,7 @@ mod concurrency;
 mod control_flow;
 mod errors;
 mod exhaustiveness;
+mod for_loops;
 mod lambdas;
 mod memory;
 mod methods;
