@@ -2,10 +2,13 @@
 //! file (`analysis`: the symbol table, the typed bodies) and from its diagnostics; no pass runs for a request.
 //!
 //! - [`navigation`]: hover, go to definition, find references and document symbols
+//! - [`completion`]: names in scope ([`context`]: what surrounds the position in half-written code)
 //! - [`code_actions`]: the mechanical fixes of the diagnostics
 //! - [`semantic_tokens`]: the classification of the names, keywords and attributes
 
 mod code_actions;
+mod completion;
+mod context;
 mod navigation;
 mod semantic_tokens;
 

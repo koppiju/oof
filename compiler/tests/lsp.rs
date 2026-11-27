@@ -434,3 +434,48 @@ fn semantic_tokens_tell_types_from_values() {
     assert_eq!(find("return", 0), ("keyword".into(), vec![]));
     client.shutdown();
 }
+
+impl Client {
+    /// The completion items at the end of the `n`-th occurrence of `needle` in the document `uri` with contents
+    /// `text`, as `label: detail`.
+    fn completions_after(&mut self, uri: &str, text: &str, needle: &str, n: usize) -> Vec<String> {
+        let offset = text.match_indices(needle).nth(n).unwrap().0 + needle.len();
+        let line = text[..offset].matches('\n').count();
+        let character = text[..offset].rsplit('\n').next().unwrap().encode_utf16().count();
+        let params = json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } });
+        let result = self.request("textDocument/completion", params);
+        let items = result.as_array().unwrap();
+        items.iter().map(|i| format!("{}: {}", i["label"].as_str().unwrap(), i["detail"].as_str().unwrap_or(""))).collect()
+    }
+}
+
+const COMPLETION_PROGRAM: &str = "/// A point on the grid.\ncopy struct Point(i32 x, i32 y)\nimpl Point {\n    \
+    i32 .sum() { this.x + this.y }\n    Point origin() { Point(0, 0) }\n}\ncopy enum Color(Red, Green)\n\
+    i32 twice(i32 n) { n * 2 }\n\nu8 main() {\n    p := Point(1, 2)\n    for k in [1, 2] {\n        inner := k\n    }\n";
+
+#[test]
+fn completion_offers_the_names_in_scope() {
+    let main = uri(&workspace("completion_scope").join("main.oof"));
+    let text = format!("{COMPLETION_PROGRAM}    tw\n");
+    let mut client = Client::start();
+    client.open(&main, &text);
+    let items = client.completions_after(&main, &text, "    tw", 0);
+    assert!(items.contains(&"p: Point p".to_string()), "{items:#?}");
+    assert!(items.contains(&"twice: i32 twice(i32 n)".to_string()), "{items:#?}");
+    assert!(items.contains(&"Point: copy struct Point(i32 x, i32 y)".to_string()), "{items:#?}");
+    assert!(items.contains(&"return: keyword".to_string()) && items.contains(&"u32: primitive type".to_string()));
+    // the prelude
+    assert!(items.iter().any(|i| i.starts_with("swap: ")), "{items:#?}");
+    // locals of a block that ended, of other functions and of later statements are not in scope
+    for hidden in ["inner", "k", "n"] {
+        assert!(!items.iter().any(|i| i.starts_with(&format!("{hidden}: "))), "{hidden}: {items:#?}");
+    }
+    // inside the loop, its binding and the earlier locals are
+    let items = client.completions_after(&main, &text, "inner := ", 0);
+    assert!(items.contains(&"k: i32 k".to_string()) && items.contains(&"p: Point p".to_string()), "{items:#?}");
+    assert!(!items.contains(&"return: keyword".to_string()), "no statement keywords inside an expression");
+    // at the top level: item keywords
+    let items = client.completions_after(&main, &text, "}\ncopy", 0);
+    assert!(items.contains(&"struct: keyword".to_string()), "{items:#?}");
+    client.shutdown();
+}

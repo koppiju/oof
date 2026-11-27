@@ -101,7 +101,8 @@ impl FileView<'_> {
             })
             .collect();
         let primitives = names.iter().filter(|(_, name)| is_primitive_type(name));
-        tokens.extend(primitives.map(|(span, _)| Token { span: *span, ty: TokenType::Type, modifiers: DEFAULT_LIBRARY }));
+        let primitive = |(span, _): &(Span, &str)| Token { span: *span, ty: TokenType::Type, modifiers: DEFAULT_LIBRARY };
+        tokens.extend(primitives.map(primitive));
         tokens.extend(type_parameter_tokens(&module.ast.items, &names));
         tokens.extend(copy_modifiers(&module.ast.items));
         tokens.extend(keyword_and_attribute_tokens(&lexed));

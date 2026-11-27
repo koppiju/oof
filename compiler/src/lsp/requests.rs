@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability,
+    CompletionOptions, CompletionParams, CompletionResponse,
     DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, HoverParams,
     HoverProviderCapability, Location, OneOf, ReferenceParams, SaveOptions, SemanticTokensParams,
     SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities,
@@ -17,13 +18,14 @@ use super::analysis::Analysis;
 use super::features::{self, FileView};
 
 /// The requests about a document that the server answers (besides the lifecycle requests).
-const DOCUMENT_REQUESTS: [&str; 6] = [
+const DOCUMENT_REQUESTS: [&str; 7] = [
     "textDocument/hover",
     "textDocument/definition",
     "textDocument/references",
     "textDocument/documentSymbol",
     "textDocument/codeAction",
     "textDocument/semanticTokens/full",
+    "textDocument/completion",
 ];
 
 /// Whether `method` is a request about a document that the server answers.
@@ -39,13 +41,15 @@ pub fn capabilities() -> ServerCapabilities {
         save: Some(TextDocumentSyncSaveOptions::SaveOptions(SaveOptions { include_text: Some(false) })),
         ..TextDocumentSyncOptions::default()
     };
-    let code_actions = CodeActionOptions { code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]), ..Default::default() };
+    let quick_fixes = Some(vec![CodeActionKind::QUICKFIX]);
+    let code_actions = CodeActionOptions { code_action_kinds: quick_fixes, ..CodeActionOptions::default() };
     ServerCapabilities {
         text_document_sync: Some(TextDocumentSyncCapability::Options(sync)),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
+        completion_provider: Some(CompletionOptions::default()),
         code_action_provider: Some(CodeActionProviderCapability::Options(code_actions)),
         semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
             features::semantic_tokens_legend(),
@@ -102,6 +106,12 @@ impl Documents<'_> {
                 let p: SemanticTokensParams = request_params(params)?;
                 let tokens = |file: &FileView| SemanticTokensResult::Tokens(file.semantic_tokens());
                 to_value(self.with_file(&p.text_document.uri, tokens))
+            }
+            "textDocument/completion" => {
+                let p: CompletionParams = request_params(params)?;
+                let at = p.text_document_position;
+                let items = self.with_file(&at.text_document.uri, |file| file.completion(at.position));
+                to_value(items.map(CompletionResponse::Array))
             }
             _ => unreachable!("`{method}` is not a document request"),
         };
