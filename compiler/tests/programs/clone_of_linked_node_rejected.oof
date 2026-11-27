@@ -5,7 +5,6 @@
 use std.io::println
 
 @impl(Clone)
-@affine
 pub struct Node (
     u32 value,
     ?*mut Node next,

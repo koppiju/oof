@@ -5,7 +5,7 @@
 // yet, in index order.
 use std.io
 
-@affine struct Res(u32 id)
+struct Res(u32 id)
 
 impl Res {
     @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }

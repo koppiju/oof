@@ -7,7 +7,7 @@
 //     node scripts/build-grammar.js
 //
 // The token set follows the compiler: the keywords of the lexer (compiler/src/passes/01_lexer), the contextual words
-// of the parser (`copy`, `smu`, `empty`, `all`), and the productions in docs/language-reference/src/appendix/grammar.md.
+// of the parser (`smu`, `empty`, `all`), and the productions in docs/language-reference/src/appendix/grammar.md.
 // The regular expressions use Oniguruma syntax (the engine of VS Code): `\g<ty>` calls the named group `ty`.
 
 'use strict';
@@ -24,12 +24,12 @@ const alt = (words) => words.join('|');
 /** All reserved words of the lexer. */
 const KEYWORDS = [
     'as', 'assume', 'break', 'catch', 'class', 'context', 'continue', 'discard', 'else', 'enum', 'errset', 'extend',
-    'extern', 'false', 'fn', 'for', 'if', 'ignore', 'impl', 'in', 'lock', 'loop', 'match', 'mut', 'new', 'none', 'oof',
+    'extern', 'false', 'fn', 'for', 'if', 'impl', 'in', 'lock', 'loop', 'match', 'mut', 'new', 'none', 'oof',
     'override', 'pub', 'return', 'Self', 'sizeof', 'some', 'static', 'struct', 'this', 'trait', 'true', 'typeof',
     'unsafe', 'use', 'while',
 ];
-/** Words that cannot start a type or name a binding: the keywords except `Self`, plus the modifiers `copy`, `smu`. */
-const NOT_A_NAME = alt(KEYWORDS.filter((k) => k !== 'Self').concat(['copy', 'smu']));
+/** Words that cannot start a type or name a binding: the keywords except `Self`, plus the modifier `smu`. */
+const NOT_A_NAME = alt(KEYWORDS.filter((k) => k !== 'Self').concat(['smu']));
 /** The predeclared primitive types. */
 const PRIMITIVES = alt(['u0', 'u1', 'char', 'u8', 'u16', 'u32', 'u64', 'usize', 'i8', 'i16', 'i32', 'i64', 'isize',
     'f32', 'f64']);
@@ -39,7 +39,7 @@ const INT_SUFFIX = 'u8|u16|u32|u64|usize|i8|i16|i32|i64|isize';
 const BUILTINS = alt(['replace', 'swap', 'unlinked', 'owns', 'unviewed']);
 
 /**
- * The scope of the modifiers `pub` and `copy`: a storage modifier that themes colour like enum members (light blue in
+ * The scope of the modifier `pub`: a storage modifier that themes colour like enum members (light blue in
  * Dark Modern), the innermost scope deciding the colour. The language server's `visibilityModifier` semantic
  * tokens map to the same scope (package.json).
  */
@@ -165,7 +165,7 @@ const repository = {
     },
 
     attributes: {
-        // `@affine`, `@impl(Clone, Fmt)`, and inner attributes for the whole module: `@!strict`; the attribute with
+        // `@tls`, `@impl(Clone, Fmt)`, and inner attributes for the whole module: `@!strict`; the attribute with
         // its arguments is one token (also `impl` in `@impl` is no keyword here), coloured as an attribute name
         match: `@!?${IDENT}(?:\\([^)]*\\))?`,
         name: 'meta.attribute.oof entity.other.attribute-name.oof',
@@ -217,11 +217,10 @@ const repository = {
                 },
             },
             {
-                match: `(?:\\b(copy)\\s+)?\\b(struct|enum|trait|errset)\\s+(${IDENT})`,
+                match: `\\b(struct|enum|trait|errset)\\s+(${IDENT})`,
                 captures: {
-                    1: { name: shownModifier('copy') },
-                    2: { name: 'storage.type.$2.oof' },
-                    3: { name: 'entity.name.type.$2.oof' },
+                    1: { name: 'storage.type.$1.oof' },
+                    2: { name: 'entity.name.type.$1.oof' },
                 },
             },
         ],
@@ -323,15 +322,15 @@ const repository = {
             { name: 'keyword.control.assume.oof', match: '\\bassume\\b' },
             { name: 'keyword.control.concurrency.oof', match: '\\b(?:context|lock)\\b' },
             { name: 'keyword.control.import.oof', match: '\\b(?:use|extend)\\b' },
-            { name: 'keyword.other.discard.oof', match: '\\b(?:discard|ignore)\\b' },
+            // `discard` has the colour of control flow (0.0.7)
+            { name: 'keyword.control.discard.oof', match: '\\bdiscard\\b' },
             // `unsafe` has the colour of control flow (D126)
             { name: 'keyword.control.unsafe.oof', match: '\\bunsafe\\b' },
             { name: 'storage.type.$0.oof', match: '\\b(?:struct|enum|trait|impl|errset|extern)\\b' },
             { name: 'storage.type.function.oof', match: '\\bfn\\b' },
             { name: 'storage.modifier.$0.oof', match: '\\b(?:mut|override)\\b' },
             { name: shownModifier('pub'), match: '\\bpub\\b' },
-            // contextual: `copy` before `struct`/`enum`, `smu` in declarations and types
-            { name: shownModifier('copy'), match: '\\bcopy\\b(?=\\s+(?:struct|enum)\\b)' },
+            // contextual: `smu` in declarations and types
             { name: 'storage.modifier.smu.oof', match: '\\bsmu\\b(?=\\s+[A-Za-z_?*&#\\[])' },
             // `as` has the colour of modifiers such as `mut` (0.0.7)
             { name: 'storage.modifier.as.oof', match: '\\bas\\b' },

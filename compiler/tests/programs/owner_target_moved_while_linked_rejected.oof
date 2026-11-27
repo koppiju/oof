@@ -3,7 +3,7 @@
 // rejected at compile time (D124), as Rust rejects it
 use std.io
 
-@affine struct N(i32 v, ?*N next, [i32] items)
+struct N(i32 v, ?*N next, [i32] items)
 
 u8 main() {
     mut o := new N(1, some(new N(2, none, new [i32])), new [i32])

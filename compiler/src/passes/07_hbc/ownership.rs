@@ -389,7 +389,8 @@ impl<'r> Ownership<'r> {
                 ));
             }
         } else if cs.iter().any(|(_, c)| matches!(c, Crossing::Link(_) | Crossing::Unknown)) {
-            reasons.push(Reason::new(ReasonKind::StoredLink, "the destination is reached through a stored link"));
+            let what = "the destination is reached through a link stored in another object";
+            reasons.push(Reason::new(ReasonKind::StoredLink, what));
         }
         match owner_local {
             Some(t) if self.from_param.contains(&t) => reasons.push(Reason::new(
@@ -491,12 +492,12 @@ impl Hbc<'_, '_> {
             }
         }
         for (id, t) in updates {
-            let observer = checks.iter().find(|(_, needed)| needed.intersects(&t));
-            match observer {
-                Some((c, _)) => self.observed_by(id, *c),
-                None => {
-                    self.verdicts.insert(id, Verdict::Proven);
-                }
+            let observers: Vec<InstrId> =
+                checks.iter().filter(|(_, needed)| needed.intersects(&t)).map(|(c, _)| *c).collect();
+            if observers.is_empty() {
+                self.verdicts.insert(id, Verdict::Proven);
+            } else {
+                self.observed_by(id, observers);
             }
         }
     }

@@ -10,9 +10,9 @@
 //   optimized/label: exit Some(0) (0 lines of output)
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-@affine struct S0(i32 v, S2 f1)
-@affine struct S1(i32 v, ?&mut i32 f1, ?*S1 f2, *S2 f3, ?&S0 f4)
-@affine struct S2(i32 v, [*S2] f1, ?*S1 f2, ?*S2 f3)
+struct S0(i32 v, S2 f1)
+struct S1(i32 v, ?&mut i32 f1, ?*S1 f2, *S2 f3, ?&S0 f4)
+struct S2(i32 v, [*S2] f1, ?*S1 f2, ?*S2 f3)
 ?*S0 f3(&mut S2 p1, &mut i32 p2) {
     lock *p1 as mut v11 {
         if p1.f1.len > 1 {

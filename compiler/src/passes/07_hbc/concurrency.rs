@@ -138,7 +138,7 @@ fn isolation(
     };
     let mut reasons = Vec::new();
     if rel.tcx.stores_plain_links(ty) {
-        let what = format!("a value of type '{}' may store links to storage outside of it", rel.name(ty));
+        let what = format!("a value of type `{}` may store links to storage outside of it", rel.name(ty));
         reasons.push(Reason::new(ReasonKind::StoredLink, what));
     }
     // shared-mutable objects are not part of the value's subtree (other threads may link to them)
@@ -149,7 +149,7 @@ fn isolation(
             // every link into the objects the value owns is held by one of these holders
             Tracking::Tracked(holders) => reasons.extend(held(holders)),
             Tracking::Untracked => {
-                let what = format!("objects owned by a '{}' may be linked from elsewhere", rel.name(ty));
+                let what = format!("objects owned by a `{}` may be linked from elsewhere", rel.name(ty));
                 reasons.push(Reason::new(ReasonKind::HeapTarget, what));
             }
         }

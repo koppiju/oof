@@ -3,7 +3,7 @@
 use super::*;
 
 const SHAPE: &str = "trait Shape { f64 .area(); Self unit(); u1 .big() { this.area() > 10.0 } }\n\
-                     copy struct Sq(f64 s)\n";
+                     @copy struct Sq(f64 s)\n";
 
 #[test]
 fn trait_impls_and_method_calls() {
@@ -64,28 +64,28 @@ fn trait_declaration_rules() {
 
 #[test]
 fn method_resolution_prefers_inherent_methods_and_detects_ambiguity() {
-    let src = "trait A { u8 .m(); }\ntrait B { u8 .m(); }\ncopy struct S(u8 v)\n\
+    let src = "trait A { u8 .m(); }\ntrait B { u8 .m(); }\n@copy struct S(u8 v)\n\
                impl A for S { u8 .m() { 1 } }\nimpl B for S { u8 .m() { 2 } }\n";
     err(&format!("{src}u8 main() {{ S(0).m() }}"), "`m` is ambiguous");
     ok(&format!("{src}u8 main() {{ A::m(&S(0)) + B::m(&S(0)) }}"));
     // an inherent method wins over trait methods
     ok(&format!("{src}impl S {{ u8 .m() {{ 3 }} }}\nu8 main() {{ S(0).m() }}"));
     // through owners and links
-    ok("trait A { u8 .m(); }\ncopy struct S(u8 v)\nimpl A for S { u8 .m() { this.v } }\nu8 main() { h := new S(1); l := &*h; h.m() + l.m() }");
+    ok("trait A { u8 .m(); }\n@copy struct S(u8 v)\nimpl A for S { u8 .m() { this.v } }\nu8 main() { h := new S(1); l := &*h; h.m() + l.m() }");
 }
 
 #[test]
 fn associated_trait_functions_through_types_and_parameters() {
-    ok("trait Z { Self zero(); }\ncopy struct N(i32 v)\nimpl Z for N { Self zero() { N(0) } }\n\
+    ok("trait Z { Self zero(); }\n@copy struct N(i32 v)\nimpl Z for N { Self zero() { N(0) } }\n\
         T make[T: Z]() { T::zero() }\nu8 main() { N a = make(); b := N::zero(); N c = Z::zero(); 0 }");
     err("trait Z { Self zero(); }\nu8 main() { x := Z::zero(); 0 }", "cannot infer the type argument `Self`");
 }
 
 #[test]
 fn orphan_rule_and_conflicting_impls() {
-    err("trait T { }\ncopy struct S()\nimpl T for S { }\nimpl T for S { }\nu8 main() { 0 }", "conflicting implementations of `T` for `S`");
+    err("trait T { }\n@copy struct S()\nimpl T for S { }\nimpl T for S { }\nu8 main() { 0 }", "conflicting implementations of `T` for `S`");
     err(
-        "trait T { }\ncopy struct B[X](X v)\nimpl T for B[X] { }\nimpl T for B[i32] { }\nu8 main() { 0 }",
+        "trait T { }\n@copy struct B[X](X v)\nimpl T for B[X] { }\nimpl T for B[i32] { }\nu8 main() { 0 }",
         "conflicting implementations",
     );
     err("impl Ord for i32 { Ordering .cmp(&i32 o) { Ordering::Equal } }\nu8 main() { 0 }", "foreign trait `Ord` for the foreign type `i32`");
@@ -95,51 +95,53 @@ fn orphan_rule_and_conflicting_impls() {
 
 #[test]
 fn comparison_operators_use_eq_and_ord() {
-    let src = "copy struct P(i32 x)\n\
+    let src = "@copy struct P(i32 x)\n\
                impl Eq for P { u1 .eq(&P o) { this.x == o.x } }\n\
                impl Ord for P { Ordering .cmp(&P o) { if this.x < o.x { Ordering::Less } else { Ordering::Greater } } }\n\
                u8 main() { a := P(1) == P(2); b := P(1) < P(2); c := P(1) != P(2); 0 }";
     let t = ok(src);
     assert_eq!(local_ty(&t, "a"), "u1");
-    err("copy struct P(i32 x)\nu8 main() { a := P(1) == P(2); 0 }", "operator `==` cannot be applied");
-    err("copy enum C(A, B)\nimpl Eq for C { u1 .eq(&C o) { true } }\nu8 main() { 0 }", "implements `Eq` already");
+    err("@copy struct P(i32 x)\nu8 main() { a := P(1) == P(2); 0 }", "operator `==` cannot be applied");
+    err("@copy enum C(A, B)\nimpl Eq for C { u1 .eq(&C o) { true } }\nu8 main() { 0 }", "implements `Eq` already");
 }
 
 #[test]
 fn clone_and_copy() {
-    ok("@impl(Clone) @affine struct S(*i32 v, ?*S next)\nu8 main() { s := S(new 1, none); t := s.clone(); h := new 2; g := h.clone(); 0 }");
-    err("@affine struct N(*i32 v)\n@impl(Clone) @affine struct S(N n)\nu8 main() { 0 }", "`@impl(Clone)` is not possible for `S`: field `n`");
-    err("@affine struct N(*i32 v)\nu8 main() { n := N(new 1); m := n.clone(); 0 }", "no method `clone`");
-    err("copy struct C(i32 v)\nimpl Clone for C { Self .clone() { C(1) } }\nu8 main() { 0 }", "copy type and cannot implement `Clone`");
-    ok("copy struct C(i32 v)\nu8 main() { a := C(1); b := a; c := a; 0 }");
-    ok("copy struct P(i32 x)\n@impl(Clone) @affine struct C(P p, *P q, [P] r)\nu8 main() { c := C(P(1), new P(2), new [P]); d := c.clone(); 0 }");
-    err("copy struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
-    err("@affine struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
+    ok("@impl(Clone) struct S(*i32 v, ?*S next)\nu8 main() { s := S(new 1, none); t := s.clone(); h := new 2; g := h.clone(); 0 }");
+    err("struct N(*i32 v)\n@impl(Clone) struct S(N n)\nu8 main() { 0 }", "`@impl(Clone)` is not possible for `S`: field `n`");
+    err("struct N(*i32 v)\nu8 main() { n := N(new 1); m := n.clone(); 0 }", "no method `clone`");
+    err("@copy struct C(i32 v)\nimpl Clone for C { Self .clone() { C(1) } }\nu8 main() { 0 }", "copy type and cannot implement `Clone`");
+    ok("@copy struct C(i32 v)\nu8 main() { a := C(1); b := a; c := a; 0 }");
+    ok("@copy struct P(i32 x)\n@impl(Clone) struct C(P p, *P q, [P] r)\nu8 main() { c := C(P(1), new P(2), new [P]); d := c.clone(); 0 }");
+    err("@copy struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
+    err("struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
 }
 
-/// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`
+/// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`, `Fmt` and `Eq`
 /// (`docs/language-reference/src/items/traits.md#impl`).
 #[test]
 fn impl_requests() {
-    warn("@impl(Clone)\ncopy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Clone)` is redundant: `S` is a copy type [every copy type implements `Copy` and `Clone`; hint: remove \
+    warn("@impl(Clone)\n@copy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Clone)` is redundant: `S` is a copy type [every copy type implements `Copy` and `Clone`; hint: remove \
          `Clone` from `@impl`]");
-    warn("@impl(Copy)\ncopy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Copy)` is redundant");
-    err("@impl(Copy)\n@affine struct C(i32 v)\nu8 main() { 0 }", "the move type `C` cannot implement `Copy`");
-    err("@impl(Eq)\n@affine struct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Eq` for `C` [only `Clone`");
-    err("@impl(Clone, Nope)\n@affine struct C(i32 v)\nu8 main() { 0 }", "cannot find trait `Nope`");
-    err("copy struct P(i32 x)\n@impl(P)\n@affine struct C(i32 v)\nu8 main() { 0 }", "`P` is not a trait");
-    err("@impl(Clone[i32])\n@affine struct C(i32 v)\nu8 main() { 0 }", "the arguments of `@impl` must be trait names");
-    err("@impl\n@affine struct C(i32 v)\nu8 main() { 0 }", "`@impl` needs the traits to implement");
+    warn("@impl(Copy)\n@copy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Copy)` is redundant");
+    err("@impl(Copy)\nstruct C(i32 v)\nu8 main() { 0 }", "the move type `C` cannot implement `Copy`");
+    err("@impl(Ord)\nstruct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Ord` for `C` [only `Clone`, `Fmt` and `Eq`");
+    // D143: `@impl(Eq)` compares the fields with `==`
+    ok("@impl(Eq)\n@copy struct P(i32 x, u1 y)\nu8 main() { a := P(1, true) == P(1, true); 0 }");
+    err("@impl(Clone, Nope)\nstruct C(i32 v)\nu8 main() { 0 }", "cannot find trait `Nope`");
+    err("@copy struct P(i32 x)\n@impl(P)\nstruct C(i32 v)\nu8 main() { 0 }", "`P` is not a trait");
+    err("@impl(Clone[i32])\nstruct C(i32 v)\nu8 main() { 0 }", "the arguments of `@impl` must be trait names");
+    err("@impl\nstruct C(i32 v)\nu8 main() { 0 }", "`@impl` needs the traits to implement");
     err(
-        "@impl(Clone)\n@affine struct C(*i32 v)\nimpl Clone for C { Self .clone() { C(new 1) } }\nu8 main() { 0 }",
+        "@impl(Clone)\nstruct C(*i32 v)\nimpl Clone for C { Self .clone() { C(new 1) } }\nu8 main() { 0 }",
         "`C` is declared `@impl(Clone)` and cannot implement `Clone` explicitly too",
     );
     err(
-        "@affine struct N(*i32 v)\n@impl(Clone)\n@affine struct C(i32 a, N n)\nu8 main() { 0 }",
+        "struct N(*i32 v)\n@impl(Clone)\nstruct C(i32 a, N n)\nu8 main() { 0 }",
         "`@impl(Clone)` is not possible for `C`: field `n` of type `N` does not implement `Clone`",
     );
     // a field of a move type that implements `Clone` itself
-    ok("@affine struct N(*i32 v)\nimpl Clone for N { Self .clone() { N(new 1) } }\n@impl(Clone)\n@affine struct C(N n)\n\
+    ok("struct N(*i32 v)\nimpl Clone for N { Self .clone() { N(new 1) } }\n@impl(Clone)\nstruct C(N n)\n\
         u8 main() { c := C(N(new 1)); d := c.clone(); 0 }");
 }
 
@@ -147,19 +149,19 @@ fn impl_requests() {
 /// inline structs: the error is at the attribute and labels every such field.
 #[test]
 fn derived_clone_rejects_link_fields() {
-    let node = "@impl(Clone)\n@affine struct Node(u32 value, ?*mut Node next, ?&mut Node prev)\nu8 main() { 0 }";
+    let node = "@impl(Clone)\nstruct Node(u32 value, ?*mut Node next, ?&mut Node prev)\nu8 main() { 0 }";
     let d = error_with(node, "`Clone` cannot be implemented for `Node`: it has fields that hold links");
     assert_eq!((d.span.lo, d.span.hi), (6, 11), "the error is at `Clone` in the attribute");
     assert!(d.hints().iter().any(|h| h.contains("implement `Clone` for `Node` by hand")), "{d:#?}");
     err_labeled(node, "it has fields that hold links", &["`prev` holds a link: `?&mut Node` stores `&mut Node`"]);
     err_labeled(
-        "@affine struct H(&i32 r)\n@impl(Clone)\n@affine struct O(i32 x, [H; 2] hs, []u8 bytes)\nu8 main() { 0 }",
+        "struct H(&i32 r)\n@impl(Clone)\nstruct O(i32 x, [H; 2] hs, []u8 bytes)\nu8 main() { 0 }",
         "`Clone` cannot be implemented for `O`",
         &["`hs` holds a link: `[H; 2]` stores `&i32`", "`bytes` holds a link (`[]u8`)"],
     );
-    err("@impl(Clone)\n@affine struct R(&i32 r)\nu8 main() { 0 }", "`Clone` cannot be implemented for `R`");
+    err("@impl(Clone)\nstruct R(&i32 r)\nu8 main() { 0 }", "`Clone` cannot be implemented for `R`");
     // owned objects are cloned by their own `Clone`
-    ok("@impl(Clone)\n@affine struct L(i32 v, ?*L next)\nu8 main() { 0 }");
+    ok("@impl(Clone)\nstruct L(i32 v, ?*L next)\nu8 main() { 0 }");
 }
 
 #[test]
@@ -173,7 +175,7 @@ fn replace_and_swap() {
 /// Trait and item errors name the declarations involved (D87).
 #[test]
 fn trait_and_item_errors_name_the_declarations() {
-    let src = "trait Show {\n []char name(); }\ncopy struct P(i32 x)\nimpl Show for P {\n []char nmae() { \"p\" } }\n\
+    let src = "trait Show {\n []char name(); }\n@copy struct P(i32 x)\nimpl Show for P {\n []char nmae() { \"p\" } }\n\
                u8 main() { 0 }";
     let d = error_with(src, "`nmae` is not a member of the trait `Show`");
     assert_eq!(d.labels_by_line(src), vec!["1: the trait `Show` is declared here"]);
@@ -181,10 +183,10 @@ fn trait_and_item_errors_name_the_declarations() {
     let src = "u32 f(u32 a, u1 a) { a }\nu8 main() { 0 }";
     let d = error_with(src, "duplicate parameter name `a`");
     assert_eq!(d.labels_by_line(src), vec!["1: `a` is first declared here"]);
-    let src = "u8 main() {\n x := Shwo(1)\n 0 }\ncopy struct Show(i32 v)";
+    let src = "u8 main() {\n x := Shwo(1)\n 0 }\n@copy struct Show(i32 v)";
     let d = error_with(src, "cannot find function `Shwo`");
     assert_eq!(d.hints(), vec!["a similar name exists: `Show`"]);
-    let src = "copy struct Node(i32 v, Node next)\nu8 main() { 0 }";
+    let src = "@copy struct Node(i32 v, Node next)\nu8 main() { 0 }";
     let d = error_with(src, "`Node` contains itself");
     assert!(d.hints()[0].contains("`*Node`"), "{:?}", d.hints());
 }

@@ -3,7 +3,8 @@
 // also optional owners and links, without moving the optional.
 use std.io
 
-copy struct Node(i32 v)
+@copy
+struct Node(i32 v)
 
 u1 is_empty(&?*Node n) { *n == none }
 

@@ -175,6 +175,21 @@ fn after(body: &Body, holder: Local, at: Location, sites: &mut LinkSites) {
     sites.used.sort_by_key(|s| s.lo);
 }
 
+/// The place whose value the temporary `l` holds: the source of its only assignment, a move out of a place of a
+/// named variable (`_t = move (*curr).next` for the old value of an overwritten `curr.next`).
+pub(crate) fn moved_from_place(body: &Body, l: Local) -> Option<Place> {
+    let mut sources = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+        StatementKind::Assign(dest, rv) if dest.whole_local() == Some(l) => Some(rv),
+        _ => None,
+    });
+    match (sources.next(), sources.next()) {
+        (Some(Rvalue::Use(Operand::Move(q))), None) if q.global.is_some() || body.local(q.local).name.is_some() => {
+            Some(q.clone())
+        }
+        _ => None,
+    }
+}
+
 /// The user variable whose value local `l` holds: `l` itself if it is named, or, for a temporary assigned exactly
 /// once by moving a whole local out (`discard x`, an overwrite of `x`), the variable that local's value came from.
 pub(crate) fn moved_from_variable(body: &Body, l: Local) -> Option<Local> {

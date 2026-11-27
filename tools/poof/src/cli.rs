@@ -47,7 +47,7 @@ options:
   --mode <mode>    use the settings of <mode> (default `dev`; built in: `dev` and `release`)
   --release        short for `--mode release`
 
-The options of `oofc` override the settings of poof.toml: --report[=text|json], --hbc=full|optimized,
+The options of `oofc` override the settings of poof.toml: --report[=text|json|all], --hbc=full|optimized,
 --strict, --static[=bounds], --no-cycle-checks, --ownership-repr=<repr>, --diagnostics=pretty|plain,
 --color=auto|always|never.";
 

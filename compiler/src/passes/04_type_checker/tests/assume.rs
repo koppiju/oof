@@ -28,7 +28,7 @@ fn assume_condition_must_not_branch() {
 
 #[test]
 fn assume_condition_must_not_move() {
-    let src = "@affine struct T(i32 v)\nu1 same(T a, T b) { true }\nu8 main() { t := T(1)\n assume t.v == 1\n 0 }";
+    let src = "struct T(i32 v)\nu1 same(T a, T b) { true }\nu8 main() { t := T(1)\n assume t.v == 1\n 0 }";
     ok(src);
     err(
         "u8 main() { o := new 5\n assume o == o\n 0 }",
@@ -39,7 +39,7 @@ fn assume_condition_must_not_move() {
 #[test]
 fn memory_predicates_are_bool_expressions_on_places() {
     let t = ok(&format!(
-        "{POINT}@affine struct N(i32 v, ?*N next)\n\
+        "{POINT}struct N(i32 v, ?*N next)\n\
          u8 main() {{ n := new N(1, none)\n u1 a = unlinked(n) && !owns(n, n.v) || unviewed(n.v)\n \
          assume unlinked(*n) && unlocked && unlocked()\n 0 }}"
     ));
@@ -60,6 +60,6 @@ fn memory_predicates_take_places() {
 
 #[test]
 fn assume_may_compare_optionals_with_none() {
-    ok("@affine struct N(i32 v)\nu8 main() { mut ?*N o = none\n ?*N p = none\n assume o == none && p != none\n 0 }");
+    ok("struct N(i32 v)\nu8 main() { mut ?*N o = none\n ?*N p = none\n assume o == none && p != none\n 0 }");
     err("u8 main() { n := 1\n assume match n { 1 => true, _ => false }\n 0 }", "but it contains control flow");
 }

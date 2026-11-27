@@ -10,10 +10,15 @@ fn snapshot(program: &str, snapshot: &str, mode: HbcMode) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let compiled = compile(&root.join("tests/programs").join(program), None, Options { hbc: mode, ..Options::default() })
         .unwrap_or_else(|e| panic!("compilation failed: {e:#?}"));
-    let actual = report::text::render(&compiled.report);
+    compare(snapshot, &report::text::render(&compiled.report));
+}
+
+/// Compares `actual` with the snapshot file `snapshot` (or rewrites it).
+fn compare(snapshot: &str, actual: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let path = root.join("tests/snapshots").join(snapshot);
     if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
-        std::fs::write(&path, &actual).expect("write snapshot");
+        std::fs::write(&path, actual).expect("write snapshot");
         return;
     }
     let expected = std::fs::read_to_string(&path).unwrap_or_default();
@@ -25,6 +30,21 @@ fn dlist_report() {
     snapshot("dlist.oof", "dlist.report", HbcMode::Optimized);
 }
 
+/// D133: the remaining check of the append variant with the link counts it needs, as text and as one advice
+/// (`oofc check --report`) whose labels are the bookkeeping operations.
+#[test]
+fn append_report_groups_the_bookkeeping_by_check() {
+    snapshot("append_stops_early.oof", "append_stops_early.report", HbcMode::Optimized);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["check", "tests/programs/append_stops_early.oof", "--report", "--color=never"])
+        .output()
+        .expect("failed to run the compiler");
+    let advice = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(advice.matches("Advice:").count(), 1, "{advice}");
+    compare("append_stops_early.advice", &advice);
+}
+
 #[test]
 fn dlist_report_contents() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -32,9 +52,9 @@ fn dlist_report_contents() {
     let text = report::text::render(&compiled.report);
     // the destruction of the list stays a lifetime check because of the stored `prev`/`tail` links
     assert!(text.contains("destroying `l` at the end of the scope"));
-    assert!(text.contains("stored link — 'Node.prev', 'List.tail' links may point into 'Node'"));
+    assert!(text.contains("links stored in `Node.prev`, `List.tail` fields may point into a `Node`"), "{text}");
     // stored links stay counted
-    assert!(text.contains("`prev` of the new `Node` in `node` stores a new link"), "{text}");
+    assert!(text.contains("counts the link stored in `prev` of the new `Node` in `node` so that the check"), "{text}");
     // installs of fresh nodes are proven: no ownership checks or parent updates remain
     assert!(!text.contains("ownership"));
     // the traversals hold links into nodes that nothing destroys while they run: the links are uncounted
@@ -60,6 +80,14 @@ fn json_report() {
     let json: serde_json::Value = serde_json::from_str(&report::json::render(&compiled.report)).expect("valid json");
     assert_eq!(json["summary"]["checks"], 3);
     assert_eq!(json["items"][0]["item"], "List::push_back");
+    // one entry per operation; a bookkeeping entry names the checks that need it (D133)
+    let entries = json["items"][0]["entries"].as_array().unwrap();
+    let count = entries.iter().find(|e| e["id"] == "l0001").expect("a link count");
+    let observers = count["observed_by"].as_array().unwrap();
+    assert!(observers.contains(&serde_json::json!({ "item": "main", "check": "L0001" })), "{observers:?}");
+    let check = entries.iter().find(|e| e["id"] == "L0001").expect("a check");
+    assert_eq!(check["checks"], "that no link still points into the value when it is destroyed");
+    assert!(check["unproven"].as_array().is_some_and(|u| !u.is_empty()), "{check}");
 }
 
 #[test]

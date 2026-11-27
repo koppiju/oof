@@ -12,7 +12,7 @@ return a        // transfer to the caller
 ```
 
 Which types are copy types is fixed by their declarations: primitive types, links, and the
-[structs](../items/structs.md) and [enums](../items/enums.md) declared `copy` are copied; owners, buffers, promises and
+[structs](../items/structs.md) and [enums](../items/enums.md) declared `@copy` are copied; owners, buffers, promises and
 all other structs and enums are moved.
 
 - If the value's type is a **copy type**, the transfer copies the bits; `a` remains usable.
@@ -89,14 +89,15 @@ instead.
 
 ## Copy
 
-Every struct and enum declared `copy` implements the `Copy` trait: its fields must be copy types, and it cannot have
-a destructor. A struct or enum without `copy` never implements `Copy`, even if all its fields are copy types; leaving
-out `copy` is how values are made unique (a handle, a ticket). `Copy` cannot be implemented by hand (see
+Every struct and enum declared `@copy` implements the `Copy` trait: its fields must be copy types, and it cannot have
+a destructor. A struct or enum without `@copy` never implements `Copy`, even if all its fields are copy types; leaving
+out `@copy` is how values are made unique (a handle, a ticket). `Copy` cannot be implemented by hand (see
 [Traits](../items/traits.md#copy)).
 
 ```oof
-copy struct Point(i32 x, i32 y)
-@affine struct Ticket(u32 id)
+@copy
+struct Point(i32 x, i32 y)
+struct Ticket(u32 id)
 
 p := Point(1, 2)
 q := p                  // copy: `p` stays usable
@@ -108,7 +109,7 @@ v := t                  // error: use of moved value `t`
 ## Clone
 
 `Clone` represents explicit, possibly expensive duplication (`x.clone()`), for example of an owner together with its
-target. Copy types are always `Clone`. A struct without `copy` gets a field-wise implementation with
+target. Copy types are always `Clone`. A struct without `@copy` gets a field-wise implementation with
 [`@impl(Clone)`](../items/traits.md#compiler-implemented-traits), or implements `Clone` with an `impl` block.
 
 ## Explicit moves and swaps

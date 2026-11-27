@@ -1,6 +1,7 @@
 //@ compile-fail: use of moved value `p`
 // moved in one iteration, used in the next
-copy struct Point(i32 x, i32 y)
+@copy
+struct Point(i32 x, i32 y)
 u0 consume(*Point p) { }
 u8 main(  ) {
     p := new Point(1, 2)

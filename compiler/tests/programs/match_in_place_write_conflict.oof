@@ -1,8 +1,8 @@
 //@ panic: runtime check A
 // D121: the arm holds a view of `o` while `p` denotes its payload: writing `o` through another path in the arm
 // conflicts with the view (the payload would be destroyed while `p` denotes it).
-@affine struct P(i32 x)
-@affine enum Opt(Some(P v), Nothing)
+struct P(i32 x)
+enum Opt(Some(P v), Nothing)
 
 u8 main() {
     mut o := Opt::Some(P(1))

@@ -104,11 +104,13 @@ pub struct GenericParam {
     pub bounds: Vec<Path>,
 }
 
-/// A `struct` (`docs/language-reference/src/items/structs.md`): a move type, or a copy type if declared `copy struct`.
+/// A `struct` (`docs/language-reference/src/items/structs.md`): a move type, or a copy type if declared `@copy struct`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructItem {
     /// the span of the `copy` modifier of a copy type
     pub copy: Option<Span>,
+    /// the span of the `linear` modifier of a linear type (D137; without a modifier the type is affine)
+    pub linear: Option<Span>,
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<FieldDef>,
@@ -123,11 +125,13 @@ pub struct FieldDef {
     pub span: Span,
 }
 
-/// An `enum` (`docs/language-reference/src/items/enums.md`): a move type, or a copy type if declared `copy enum`.
+/// An `enum` (`docs/language-reference/src/items/enums.md`): a move type, or a copy type if declared `@copy enum`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumItem {
     /// the span of the `copy` modifier of a copy type
     pub copy: Option<Span>,
+    /// the span of the `linear` modifier of a linear type (D137; without a modifier the type is affine)
+    pub linear: Option<Span>,
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub variants: Vec<Variant>,
@@ -489,8 +493,6 @@ pub enum ExprKind {
     NewBuffer(Type),
     /// `discard e`
     Discard(Box<Expr>),
-    /// `ignore e`: the owning raw pointer `e` is consumed without freeing its memory, a deliberate leak (D128)
-    Ignore(Box<Expr>),
     /// `assume cond`: the condition is checked at run time (a panic if it is false) and is a fact for the static
     /// analyses afterwards (D104)
     Assume(Box<Expr>),

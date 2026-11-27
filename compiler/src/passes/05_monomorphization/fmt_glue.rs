@@ -1,5 +1,6 @@
 //! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char` or string is written by the formatting
-//! intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their `fmt`.
+//! intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their `fmt`; an enum
+//! declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143).
 
 use super::Mono;
 use super::glue::Builder;
@@ -26,14 +27,41 @@ impl Mono<'_> {
                 }
                 w.pieces.push(Piece::Text(b")".to_vec()));
             }
+            TyKind::Enum { def, .. } if self.generic.derived_fmt.contains(&self.generic_def(def)) => {
+                let arms = self.fmt_variants(b, recv, self_ty);
+                w.stmts.push(Stmt::Expr(arms));
+            }
             _ => self.write_value(b, &mut w, recv, self_ty),
         }
         self.flush(b, &mut w);
         b.block(w.stmts, None, unit)
     }
 
+    /// `match place { V(a, b) => write "V(" a ", " b ")", U => write "U" }` for the enum value at `place` (D143);
+    /// the fields of a record variant are written with their names, `Rect(w: 1, h: 2)`.
+    fn fmt_variants(&mut self, b: &mut Builder, place: ExprId, enum_ty: TyId) -> ExprId {
+        let unit = self.typed.common.unit;
+        self.match_variants(b, place, enum_ty, unit, &mut |this, b, v, links| {
+            let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
+            let open = if links.is_empty() { String::new() } else { "(".to_string() };
+            w.pieces.push(Piece::Text(format!("{}{open}", v.name).into_bytes()));
+            for (i, (link, ty)) in links.iter().enumerate() {
+                let sep = if i == 0 { "" } else { ", " };
+                let name = v.field_names.get(i).map(|n| format!("{n}: ")).unwrap_or_default();
+                w.pieces.push(Piece::Text(format!("{sep}{name}").into_bytes()));
+                let value = b.expr(ExprKind::Deref(*link), *ty);
+                this.write_value(b, &mut w, value, *ty);
+            }
+            if !links.is_empty() {
+                w.pieces.push(Piece::Text(b")".to_vec()));
+            }
+            this.flush(b, &mut w);
+            b.block(w.stmts, None, unit)
+        })
+    }
+
     /// The generic struct an instance was made from (the struct itself if it is not an instance).
-    fn generic_def(&self, def: crate::datastructures::types::def::DefId) -> crate::datastructures::types::def::DefId {
+    pub(super) fn generic_def(&self, def: crate::datastructures::types::def::DefId) -> crate::datastructures::types::def::DefId {
         self.adt_origin.get(&def).map(|(d, _)| *d).unwrap_or(def)
     }
 

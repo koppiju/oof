@@ -43,8 +43,10 @@ their trait. A trait impl is usable wherever both the trait and the type can be 
 
 ```oof
 // src/geo.oof
-pub copy struct Point(pub i32 x, i32 y)   // y is private
-copy struct Secret(u32 v)
+@copy
+pub struct Point(pub i32 x, i32 y)   // y is private
+@copy
+struct Secret(u32 v)
 
 pub Secret leak() { Secret(1) }         // error: public function exposes private type `Secret`
 
@@ -77,9 +79,11 @@ accessible where it is written.
 
 ```oof
 // src/money.oof
-pub copy struct Rgb(pub u8 r, pub u8 g, pub u8 b)    // public field-wise constructor
+@copy
+pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)    // public field-wise constructor
 
-pub copy struct Cents(i64 value)                    // private field: private field-wise constructor
+@copy
+pub struct Cents(i64 value)                    // private field: private field-wise constructor
 impl Cents {
     pub Self init(i64 euros, i64 cents) { Self(euros * 100 + cents) }
 }
@@ -102,7 +106,7 @@ a module can fully control how values of its types are created and consumed.
 
 Destroying a value implicitly runs its type's `@implicit` destructor. If that destructor is private, values of the
 type cannot be destroyed implicitly outside the declaring module; a linear type (an explicit destructor, such as the
-private one the compiler provides for a struct without `copy` and `@affine`) is never destroyed implicitly, and its
+private one the compiler provides for a `@linear struct`) is never destroyed implicitly, and its
 values are consumed outside the module only through the module's public consuming functions. The rules are given
 in [Object lifecycle](../ownership/lifecycle.md#destructors).
 

@@ -229,8 +229,8 @@ pub enum Const {
     Bool(bool),
     Char(u8),
     Unit,
-    /// a string literal (`[]char` to static storage)
-    Str(Vec<u8>),
+    /// a string literal in static storage: a link `&[char; N]` to it, or the slice `[]char` of it (`ty`, D136)
+    Str { bytes: Vec<u8>, ty: TyId },
     Fn(DefId),
     /// payload-free enum variant or error id
     Def(DefId),

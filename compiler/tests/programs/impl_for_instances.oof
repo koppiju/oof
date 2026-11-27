@@ -2,7 +2,8 @@
 // Inherent impls for some instances of a generic type (D131): their functions exist only for those instances.
 use std.io
 
-copy struct Node[T](T value)
+@copy
+struct Node[T](T value)
 
 impl Node[T] {
     T .get() { this.value }
@@ -13,7 +14,8 @@ impl Node[u32] {
     Self zero() { Node(0) }
 }
 
-copy struct Pair[A, B](A first, B second)
+@copy
+struct Pair[A, B](A first, B second)
 
 impl Pair[T, u8] {
     u8 .tag() { this.second }

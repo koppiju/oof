@@ -2,9 +2,9 @@
 // skips the destructor, so only this module may do it.
 use std.io
 
-@affine pub struct Token(pub i32 id)
+pub struct Token(pub i32 id)
 
-@affine pub enum Lease(Active(*Token t), Expired)
+pub enum Lease(Active(*Token t), Expired)
 
 impl Lease {
     @implicit pub u0 drop(Self self) {

@@ -1,0 +1,6 @@
+//@ compile-fail: an owning raw pointer `#own T` must be freed, passed on or given up with `ignore(p)` explicitly
+// D128 with D137: an affine struct is destroyed field by field, which cannot free an owning raw pointer; the type must
+// be declared `linear` (or get an `@implicit pub` destructor that consumes the field).
+struct Buf(#own u8 data, usize len)
+
+u8 main() { 0 }

@@ -152,7 +152,6 @@ fn sx(e: &Expr) -> String {
         ExprKind::New(e) => format!("(new {})", sx(e)),
         ExprKind::NewBuffer(t) => format!("(newbuf {})", ty_str(t)),
         ExprKind::Discard(e) => format!("(discard {})", sx(e)),
-        ExprKind::Ignore(e) => format!("(ignore {})", sx(e)),
         ExprKind::FStr(parts) => {
             let parts: Vec<String> = parts
                 .iter()
@@ -420,7 +419,6 @@ fn prefix_operators() {
     assert_eq!(e("- -a"), "(neg (neg a))");
     assert_eq!(e("-a * b"), "(* (neg a) b)");
     assert_eq!(e("discard f()"), "(discard (call f))");
-    assert_eq!(e("ignore p"), "(ignore p)");
     // the type arguments of an associated function's type (D127)
     assert_eq!(e("Vector[u8]::empty()"), "(call Vector::empty::[u8])");
     assert_eq!(e("Pair[i32, u1]::make(1, true)"), "(call Pair::make::[i32, u1] 1 true)");
@@ -993,9 +991,9 @@ fn functions() {
 
 #[test]
 fn structs_and_fields() {
-    let item = only_item("@implicit_discardable pub copy struct Rgb(pub u8 r, pub u8 g, u8 b,)");
+    let item = only_item("@implicit_discardable @copy pub struct Rgb(pub u8 r, pub u8 g, u8 b,)");
     assert!(item.is_pub);
-    assert_eq!(item.attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(), vec!["implicit_discardable"]);
+    assert_eq!(item.attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(), vec!["implicit_discardable", "copy"]);
     let ItemKind::Struct(s) = item.kind else { panic!() };
     assert!(s.copy.is_some());
     assert_eq!(s.name.name, "Rgb");
@@ -1003,38 +1001,62 @@ fn structs_and_fields() {
     assert!(s.fields[0].is_pub && !s.fields[2].is_pub);
     assert_eq!(s.fields[2].name.name, "b");
 
-    let ItemKind::Struct(s) = only_item("copy struct Marker()").kind else { panic!() };
+    let ItemKind::Struct(s) = only_item("@copy struct Marker()").kind else { panic!() };
     assert!(s.fields.is_empty());
-    let ItemKind::Struct(s) = only_item("copy struct Pair[A, B](A first, B second)").kind else { panic!() };
+    let ItemKind::Struct(s) = only_item("@copy struct Pair[A, B](A first, B second)").kind else { panic!() };
     assert_eq!(s.generics.iter().map(|g| g.name.name.as_str()).collect::<Vec<_>>(), vec!["A", "B"]);
     assert_eq!(ty_str(&s.fields[0].ty), "A");
 
-    let ItemKind::Struct(s) = only_item("copy struct Counter(smu i32 hits, pub smu &Node n)").kind else { panic!() };
+    let ItemKind::Struct(s) = only_item("@copy struct Counter(smu i32 hits, pub smu &Node n)").kind else { panic!() };
     let tys: Vec<_> = s.fields.iter().map(|f| ty_str(&f.ty)).collect();
     assert_eq!(tys, vec!["smu i32", "smu &Node"]);
 
-    let errs = module_errors("copy struct S(@implicit_discardable u32 x)");
+    let errs = module_errors("@copy struct S(@implicit_discardable u32 x)");
     assert_eq!(errs, vec![("attributes are not allowed on fields".into(), "@implicit_discardable".into())]);
 }
 
 #[test]
 fn move_types() {
-    let item = only_item("@impl(Clone, Fmt) @affine pub struct List[T]([T] items, pub u32 len)");
+    let item = only_item("@impl(Clone, Fmt) pub struct List[T]([T] items, pub u32 len)");
     assert!(item.is_pub);
     assert_eq!(item.attrs[0].name.name, "impl");
     assert_eq!(item.attrs[0].args.iter().map(sx).collect::<Vec<_>>(), vec!["Clone", "Fmt"]);
-    assert_eq!(item.attrs[1].name.name, "affine");
     let ItemKind::Struct(s) = item.kind else { panic!() };
-    assert!(s.copy.is_none());
+    assert!(s.copy.is_none() && s.linear.is_none());
     assert_eq!((s.name.name.as_str(), s.generics.len(), s.fields.len()), ("List", 1, 2));
     assert_eq!(ty_str(&s.fields[0].ty), "[T]");
-    let ItemKind::Enum(e) = only_item("copy enum Color(Red, Green)").kind else { panic!() };
+    let ItemKind::Enum(e) = only_item("@copy enum Color(Red, Green)").kind else { panic!() };
     assert!(e.copy.is_some());
-    let ItemKind::Enum(e) = only_item("enum Mode(Fast, Slow)").kind else { panic!() };
-    assert!(e.copy.is_none());
-    // `copy` is a contextual keyword: elsewhere it is an identifier
+    let ItemKind::Enum(e) = only_item("@linear enum Mode(Fast, Slow)").kind else { panic!() };
+    assert!(e.copy.is_none() && e.linear.is_some());
+    let ItemKind::Struct(s) = only_item("@linear pub struct File(i32 fd)").kind else { panic!() };
+    assert!(s.linear.is_some());
+    // `copy` and `linear` are contextual keywords: elsewhere they are identifiers
     let ItemKind::Fn(f) = only_item("u32 copy(u32 copy) { copy }").kind else { panic!() };
     assert_eq!(f.sig.name.name, "copy");
+    let ItemKind::Fn(f) = only_item("u32 linear(u32 linear) { linear }").kind else { panic!() };
+    assert_eq!(f.sig.name.name, "linear");
+}
+
+/// D146: the kind of a type is an attribute; `@copy` and `@linear` exclude each other, and the old prefixes are errors
+/// whose fix writes the attribute on the line above.
+#[test]
+fn copy_and_linear_are_attributes() {
+    let src = "@copy @linear struct P(i32 x)";
+    let (module, errors) = parse_module(src);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].msg.starts_with("a type is either `@copy` or `@linear`"), "{}", errors[0].msg);
+    assert_eq!(errors[0].labels.len(), 1, "both attributes are labelled");
+    let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
+    assert!(s.copy.is_some() && s.linear.is_none());
+    let src = "pub copy struct P(i32 x)\n  linear enum E(A)";
+    let (module, errors) = parse_module(src);
+    assert_eq!(errors.len(), 2);
+    assert!(errors[0].msg.starts_with("`copy struct` is written with the attribute `@copy`"), "{}", errors[0].msg);
+    assert_eq!(errors[0].fixes[0].apply(src), "@copy\npub struct P(i32 x)\n  linear enum E(A)");
+    assert_eq!(errors[1].fixes[0].apply(src), "pub copy struct P(i32 x)\n  @linear\n  enum E(A)");
+    let ItemKind::Enum(e) = &module.items[1].kind else { panic!() };
+    assert!(e.linear.is_some(), "the kind is kept, so that checking continues");
 }
 
 /// `class` is gone (D82b): it is reported with a fix and parsed as `struct`, so that checking continues.
@@ -1045,13 +1067,13 @@ fn class_is_reported_and_parsed_as_struct() {
     assert_eq!(errors.len(), 1);
     assert!(errors[0].msg.starts_with("`class` is gone: write `struct`"), "{}", errors[0].msg);
     let fixed: Vec<String> = errors[0].fixes.iter().map(|f| f.apply(src)).collect();
-    assert_eq!(fixed, vec!["pub struct Node(i32 v)", "@affine pub struct Node(i32 v)"]);
+    assert_eq!(fixed, vec!["pub struct Node(i32 v)", "@linear\npub struct Node(i32 v)"]);
     let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
     assert_eq!((s.name.name.as_str(), s.copy), ("Node", None));
     let (module, errors) = parse_module("copy class P(i32 x)");
-    assert_eq!(errors.len(), 1);
-    // a copy type cannot be affine
-    assert_eq!(errors[0].fixes.len(), 1);
+    assert_eq!(errors.len(), 2, "the prefix `copy` and `class`");
+    // a copy type cannot be linear
+    assert_eq!(errors[1].fixes.len(), 1);
     let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
     assert!(s.copy.is_some());
     // `class` stays reserved
@@ -1061,7 +1083,7 @@ fn class_is_reported_and_parsed_as_struct() {
 
 #[test]
 fn enums() {
-    let ItemKind::Enum(en) = only_item("@affine pub enum H(Ok = 200, NotFound, Circle(f32, ?*H), Rect(f32 w, f32 h),)").kind else {
+    let ItemKind::Enum(en) = only_item("pub enum H(Ok = 200, NotFound, Circle(f32, ?*H), Rect(f32 w, f32 h),)").kind else {
         panic!()
     };
     assert_eq!(en.variants.len(), 4);
@@ -1069,16 +1091,16 @@ fn enums() {
     assert!(matches!(&en.variants[1].kind, VariantKind::Unit { discriminant: None }));
     assert!(matches!(&en.variants[2].kind, VariantKind::Tuple(ts) if ts.len() == 2));
     assert!(matches!(&en.variants[3].kind, VariantKind::Record(fs) if fs.len() == 2));
-    let ItemKind::Enum(en) = only_item("@affine enum List[T](Cons(T, ?*List[T]), Nil)").kind else { panic!() };
+    let ItemKind::Enum(en) = only_item("enum List[T](Cons(T, ?*List[T]), Nil)").kind else { panic!() };
     assert_eq!(en.generics.len(), 1);
-    assert_eq!(module_errors("copy enum E(@x A)")[0].0, "attributes are not allowed on enum variants");
+    assert_eq!(module_errors("@copy enum E(@x A)")[0].0, "attributes are not allowed on enum variants");
 }
 
 /// D96: the brace form of a variant list is an error at both braces, but the enum is still parsed (with all variants)
 /// so that later items are checked.
 #[test]
 fn enum_variants_in_braces() {
-    let src = "copy enum Color { Red, Rgb(u8 r, u8 g, u8 b) }\nu8 main() { 0 }";
+    let src = "@copy enum Color { Red, Rgb(u8 r, u8 g, u8 b) }\nu8 main() { 0 }";
     let (module, errors) = parse_module(src);
     assert_eq!(errors.len(), 1);
     let error = &errors[0];
@@ -1086,7 +1108,7 @@ fn enum_variants_in_braces() {
     assert_eq!(&src[error.span.lo..error.span.hi], "{");
     assert_eq!(&src[error.labels[0].0.lo..error.labels[0].0.hi], "}");
     assert_eq!(error.fixes[0].title, "replace `{` by `(` and `}` by `)`");
-    assert_eq!(error.fixes[0].apply(src), "copy enum Color ( Red, Rgb(u8 r, u8 g, u8 b) )\nu8 main() { 0 }");
+    assert_eq!(error.fixes[0].apply(src), "@copy enum Color ( Red, Rgb(u8 r, u8 g, u8 b) )\nu8 main() { 0 }");
     let ItemKind::Enum(en) = &module.items[0].kind else { panic!() };
     assert_eq!(en.variants.len(), 2);
     assert_eq!(module.items.len(), 2);
@@ -1303,7 +1325,7 @@ fn attributes() {
 #[test]
 fn item_errors_and_recovery() {
     // errors in several items: each is reported and the remaining items are parsed
-    let src = "u32 f(u32 a { a }\ncopy struct S(u32)\nu32 X = ;\nu32 g() { 1 }\ncopy enum E(A)";
+    let src = "u32 f(u32 a { a }\n@copy struct S(u32)\nu32 X = ;\nu32 g() { 1 }\n@copy enum E(A)";
     let (module, errors) = parse_module(src);
     let msgs: Vec<_> = errors.iter().map(|e| (e.msg.as_str(), &src[e.span.lo..e.span.hi])).collect();
     assert_eq!(
@@ -1520,7 +1542,7 @@ fn deeply_nested_input_is_rejected_without_overflow() {
 
 #[test]
 fn program_without_semicolons() {
-    let src = "copy struct Point(i32 x, i32 y)
+    let src = "@copy struct Point(i32 x, i32 y)
 i32 main() {
     p := Point(23, 54)
     x, y := p
@@ -1662,7 +1684,7 @@ fn fn_names(module: &Module) -> Vec<String> {
 #[test]
 fn unclosed_blocks_end_before_the_next_item() {
     // half-written code: the blocks of `f` and its `if` are not closed; `g` and `S` stay items of their own
-    let src = "u0 f() {\n    if x {\n        y()\n\nu32 g(u32 a) {\n    a\n}\ncopy struct S(u32 v)\n";
+    let src = "u0 f() {\n    if x {\n        y()\n\nu32 g(u32 a) {\n    a\n}\n@copy struct S(u32 v)\n";
     let (module, errors) = parse_module(src);
     let msgs: Vec<_> = errors.iter().map(|e| (e.msg.as_str(), &src[e.span.lo..e.span.hi])).collect();
     let expected = "expected `}` to close this block before the next item";

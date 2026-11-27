@@ -1,6 +1,7 @@
 //@ compile-fail: the global `current` holds linear values and may not be empty when `main` ends
 // A call of a function that may write the global ends what the program knew about it: `reopen` may refill
 // `current` after it was emptied.
+@linear
 struct Conn(i32 id)
 
 @tls mut ?Conn current = none

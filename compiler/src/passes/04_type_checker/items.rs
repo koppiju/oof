@@ -23,6 +23,7 @@ impl<'p> Checker<'p> {
         let program = self.program;
         for m in &program.modules {
             self.enter_module(m.id);
+            self.check_module_attrs(&m.ast.attrs);
             let module_static = self.static_mode(&m.ast.attrs);
             self.module_static.insert(m.id, module_static);
             for item in &m.ast.items {
@@ -155,10 +156,10 @@ impl<'p> Checker<'p> {
                         item.span,
                         "`Copy` cannot be implemented explicitly",
                         vec![
-                            "the copy types are the primitive types, links, the types declared `copy`, and arrays \
+                            "the copy types are the primitive types, links, the types declared `@copy`, and arrays \
                              and optionals of copy types"
                                 .into(),
-                            "hint: declare the type as `copy struct` or `copy enum` to make it a copy type".into(),
+                            "hint: declare the type as `@copy struct` or `@copy enum` to make it a copy type".into(),
                         ],
                     );
                     continue;
@@ -169,9 +170,11 @@ impl<'p> Checker<'p> {
                         "`Affine` cannot be implemented explicitly",
                         vec![
                             "a type is affine if its values may be destroyed implicitly everywhere: copy types, \
-                             `@affine` types and types with an `@implicit pub` destructor"
+                             structs and enums declared without `@linear`, and types with an `@implicit pub` destructor"
                                 .into(),
-                            "hint: declare the type `@affine`, or give it an `@implicit pub u0 drop(Self self)`".into(),
+                            "hint: remove `@linear` from the type's declaration, or give it an `@implicit pub u0 \
+                             drop(Self self)`"
+                                .into(),
                         ],
                     );
                     continue;
@@ -190,6 +193,7 @@ impl<'p> Checker<'p> {
             let impl_static = self.static_mode(&item.attrs);
             let impl_generics = self.generics.clone();
             for member in &imp.items {
+                self.check_item_attrs(member);
                 let ast::ItemKind::Fn(f) = &member.kind else { continue };
                 let Some(d) = self.def_of(module, member.id) else { continue };
                 self.declare_generics(d, &impl_generics, &f.sig.generics);

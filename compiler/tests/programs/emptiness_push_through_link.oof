@@ -1,6 +1,7 @@
 //@ compile-fail: `ps` holds linear elements and may not be empty when it is destroyed
 // A `push` through a link changes the array the link reaches: the emptiness of `ps` from its creation does not
 // survive it (review finding: the fact used to survive, and `ps` was destroyed holding an element).
+@linear
 struct Tok(i32 id)
 
 u8 main() {

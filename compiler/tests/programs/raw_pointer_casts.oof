@@ -2,7 +2,8 @@
 // `as` converts between any raw pointer types (D123): the pointee and the mutability may change.
 use std.io
 
-copy struct Pair(u32 lo, u32 hi)
+@copy
+struct Pair(u32 lo, u32 hi)
 
 u8 main() {
     mut u64 word = 0

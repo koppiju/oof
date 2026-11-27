@@ -15,7 +15,7 @@ fn overload_resolution() {
 
 #[test]
 fn methods_and_associated_functions() {
-    let src = "copy struct Counter(u32 n)\nimpl Counter {\n Counter zero() { Counter(0) }\n u32 .get() { this.n }\n u0 mut.add(u32 d) { this.n += d }\n}\n";
+    let src = "@copy struct Counter(u32 n)\nimpl Counter {\n Counter zero() { Counter(0) }\n u32 .get() { this.n }\n u0 mut.add(u32 d) { this.n += d }\n}\n";
     let t = ok(&format!(
         "{}u8 main() {{\n mut c := Counter::zero()\n c.add(5)\n u32 v = c.get()\n mut h := new Counter(0)\n h.add(1)\n u32 w = Counter(3).get()\n Counter::add(&mut c, 2)\n 0\n}}",
         src
@@ -41,9 +41,9 @@ fn methods_and_associated_functions() {
         "is an associated function of `Counter`, not a method",
     );
     err(&format!("{}u8 main() {{ c := Counter(0); x := c.nope(); 0 }}", src), "no method `nope` on type `Counter`");
-    err("copy struct C(u32 n)\nimpl C { u0 .reset() { this.n = 0 } }\nu8 main() { 0 }", "immutable link `&C`");
+    err("@copy struct C(u32 n)\nimpl C { u0 .reset() { this.n = 0 } }\nu8 main() { 0 }", "immutable link `&C`");
     ok(
-        "copy struct C(u32 n)\nimpl C { C make() { Self::other() }\n C other() { C(1) }\n Self .me() { C(this.n) } }\nu8 main() { 0 }",
+        "@copy struct C(u32 n)\nimpl C { C make() { Self::other() }\n C other() { C(1) }\n Self .me() { C(this.n) } }\nu8 main() { 0 }",
     );
 }
 
@@ -113,8 +113,8 @@ fn typeof_and_sizeof() {
 fn printing() {
     let src = "use std.io\n";
     ok(&format!("{src}u8 main() {{ io::println(f\"{{1}} x {{2.5:.1}} {{'c':>3}}\"); io::print(7); io::println(\"100%\"); 0 }}"));
-    err(&format!("{src}copy struct P(i32 x)\nu8 main() {{ io::println(f\"{{P(1)}}\"); 0 }}"), "cannot be formatted");
-    ok(&format!("{src}@impl(Fmt) copy struct P(i32 x)\nu8 main() {{ io::println(f\"{{P(1)}}\"); [char] s = P(2).to_str(); 0 }}"));
+    err(&format!("{src}@copy struct P(i32 x)\nu8 main() {{ io::println(f\"{{P(1)}}\"); 0 }}"), "cannot be formatted");
+    ok(&format!("{src}@impl(Fmt) @copy struct P(i32 x)\nu8 main() {{ io::println(f\"{{P(1)}}\"); [char] s = P(2).to_str(); 0 }}"));
     err(&format!("{src}u8 main() {{ io::println(f\"{{1.5:x}}\"); 0 }}"), "does not apply to a value of type `f64`");
     err(&format!("{src}u8 main() {{ s := f\"a\"; 0 }}"), "an f-string is not a value");
 }
@@ -160,7 +160,7 @@ fn globals_with_run_time_initializers() {
 /// able to hold nothing (`?T`, `[T]`): such a linear global must be empty then (a static obligation, `hbc`).
 #[test]
 fn globals_must_be_destroyable() {
-    let conn = "struct Conn(u32 fd)\n";
+    let conn = "@linear struct Conn(u32 fd)\n";
     let t = ok(&format!("{conn}[Conn] conns = new [Conn]\n@tls mut ?Conn c = none\nu8 main() {{ 0 }}"));
     assert_eq!(t.linear_globals.len(), 2);
     err_labeled(
@@ -168,7 +168,7 @@ fn globals_must_be_destroyable() {
         "the `@tls` global `c` of type `Conn` cannot be destroyed when its thread ends",
         &["`Conn` holds linear values"],
     );
-    ok("@affine struct Conn(u32 fd)\n@tls mut ?Conn c = none\n[Conn] conns = new [Conn]\nu8 main() { 0 }");
+    ok("struct Conn(u32 fd)\n@tls mut ?Conn c = none\n[Conn] conns = new [Conn]\nu8 main() { 0 }");
 }
 
 /// Immutable integer and `char` globals with constant initializers are folded (`Typed::static_consts`); mutable
@@ -193,7 +193,7 @@ fn main_signature() {
 /// type (D87).
 #[test]
 fn mismatches_name_the_source_of_the_expected_type() {
-    let src = "copy struct Point(i32 x, i32 y)\nu32 add(u32 a, u1 flag) { a }\nu32 ret() {\n true }\n\
+    let src = "@copy struct Point(i32 x, i32 y)\nu32 add(u32 a, u1 flag) { a }\nu32 ret() {\n true }\n\
                u8 main() {\n u32 x = true\n y := add(1, 2)\n p := Point(1, false)\n 0 }";
     let found = |line: &str| {
         let (_, diags) = check(src);
@@ -227,7 +227,7 @@ fn call_errors_name_the_callee() {
 /// or copied for copy types); `.` keeps calling methods only, and each operator points to the other where it fits.
 #[test]
 fn move_calls() {
-    let src = "struct Tok(u32 n)\nimpl Tok {\n u32 redeem(Self self, u32 d) { n := self.n\n self->drop()\n n + d }\n \
+    let src = "@linear struct Tok(u32 n)\nimpl Tok {\n u32 redeem(Self self, u32 d) { n := self.n\n self->drop()\n n + d }\n \
                u32 .peek() { this.n }\n Tok make() { Tok(1) }\n Tok next(Self self) { Tok(self.n + 1) }\n u0 drop(Self self) {}\n}\n";
     let t = ok(&format!(
         "{src}u8 main() {{\n t := Tok(1)\n u32 a = t.peek()\n u32 b = t->next()->next()->redeem(2)\n 0\n}}"
@@ -236,14 +236,14 @@ fn move_calls() {
     assert_eq!(calls.count(), 4, "`peek` and three move calls");
     // copy values are copied
     ok(
-        "copy struct P(u32 x)\nimpl P { u32 twice(Self self) { self.x * 2 } }\nu8 main() { p := P(2)\n u32 a = p->twice() + p.x\n 0 }",
+        "@copy struct P(u32 x)\nimpl P { u32 twice(Self self) { self.x * 2 } }\nu8 main() { p := P(2)\n u32 a = p->twice() + p.x\n 0 }",
     );
     // generic types and trait members
     ok(
-        "struct Box[T](T v)\nimpl Box[T] { T open(Self self) { self.v } }\nu8 main() { b := Box(3u32)\n u32 v = b->open()\n 0 }",
+        "@linear struct Box[T](T v)\nimpl Box[T] { T open(Self self) { self.v } }\nu8 main() { b := Box(3u32)\n u32 v = b->open()\n 0 }",
     );
     ok(
-        "trait Eat { u32 eat(Self self) }\ncopy struct A(u32 x)\nimpl Eat for A { u32 eat(Self self) { self.x } }\nu8 main() { a := A(1)\n u32 v = a->eat()\n 0 }",
+        "trait Eat { u32 eat(Self self) }\n@copy struct A(u32 x)\nimpl Eat for A { u32 eat(Self self) { self.x } }\nu8 main() { a := A(1)\n u32 v = a->eat()\n 0 }",
     );
 
     let call = |stmt: &str| format!("{src}u8 main() {{\n t := Tok(1)\n {stmt}\n 0\n}}");
@@ -270,13 +270,14 @@ fn owning_raw_pointers() {
                  #mut u8 s = p\n unsafe free(p)\n 0 }}"));
     // a plain pointer becomes owning only in an unsafe context
     err(
-        &format!("{ext}u8 main() {{ mut u8 x = 1\n &mut u8 l = &mut x\n #mut u8 q = l as #mut u8\n #own u8 p = q as #own u8\n ignore p\n 0 }}"),
+        &format!("{ext}u8 main() {{ mut u8 x = 1\n &mut u8 l = &mut x\n #mut u8 q = l as #mut u8\n #own u8 p = q as #own u8\n ignore(p)\n 0 }}"),
         "requires an unsafe context",
     );
-    err_main("u8 x = 1\nignore x", "only owning raw pointers can be leaked with `ignore`");
+    err_main("u8 x = 1\nignore(x)", "only owning raw pointers can be leaked with `ignore`");
+    err_main("ignore()", "`ignore` takes one owning raw pointer, found 0 arguments");
     // through a frozen place the owning pointer only reads
     err(
-        "struct B(#own u8 data)\nimpl B { u0 .poke() { unsafe *this.data = 1 } u0 drop(Self self) { d := self.data\n ignore d } }\n\
+        "@linear struct B(#own u8 data)\nimpl B { u0 .poke() { unsafe *this.data = 1 } u0 drop(Self self) { d := self.data\n d->ignore() } }\n\
          u8 main() { 0 }",
         "cannot assign to this place",
     );

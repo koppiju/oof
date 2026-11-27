@@ -70,6 +70,8 @@ use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, Place, Projection, RETURN_PLACE, RtKind, RtOp,
     RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
 };
+use crate::datastructures::instrumentation::SiteRole;
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
@@ -364,6 +366,25 @@ impl<'a> Builder<'a, '_> {
     fn rt(&mut self, kind: RtKind, op: RtOpKind, desc: String) {
         let id = self.site(kind, desc);
         self.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
+    }
+
+    /// Emits a runtime operation the program writes explicitly (D141: the locks and views of a `lock` block or a
+    /// match arm), located at `span` (the block's header, the arm's binding) instead of the whole construct.
+    fn explicit_rt(&mut self, kind: RtKind, op: RtOpKind, desc: String, span: Span) {
+        self.at_span(span, |b| {
+            let id = b.site(kind, desc);
+            b.sites.set_role(id, SiteRole::Explicit);
+            b.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
+        });
+    }
+
+    /// Runs `f` with the origin of the emitted code located at `span` (same node).
+    fn at_span<R>(&mut self, span: Span, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.origin;
+        self.origin.span = span;
+        let r = f(self);
+        self.origin = saved;
+        r
     }
 
     /// Makes `e` the origin of the emitted code; returns the previous origin (to be restored by the caller).

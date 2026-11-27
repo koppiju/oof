@@ -185,11 +185,28 @@ unpack_target = [ modifier ] identifier | "_" | ".." ;
   note: unpacking takes every field out of the value and skips its destructor, which only the module declaring
         `Ticket` may do
   ```
-- Patterns cannot be nested: each target is a single name.
+- Patterns cannot be nested: each target is a single name (unpack the bound part in a further statement).
+- *Since 0.0.7 (D145).* If the initializer is a link `&S` or `&mut S` (`&p`, `&mut p`, `&*owner`, a link variable),
+  the targets are bound to **links to the fields**: `x, y := &p` gives `x: &T` and `y: &U`, `&mut` links through a
+  `&mut` link (which needs a mutable place, as for any `&mut`). Nothing is moved and no destructor is involved:
+  these are ordinary links, exactly like `&p.x`, and the [lifetime rules](../hbc/lifetime.md) apply to them (a link
+  used after the unpacked value is destroyed is an error or a check). `_` and `..` skip fields; the fields must be
+  visible, as for unpacking a value.
+
+  ```oof
+  mut q := Point(5, 6)
+  a, _ := &mut q          // a: &mut i32
+  *a = 9                  // q is Point(9, 6)
+  l := Line(Point(1, 2), Point(3, 4))
+  first, .. := &l         // first: &Point
+  fx, fy := first         // fx, fy: &i32
+  ```
 
 ```oof
-copy struct Point(i32 x, i32 y)
-copy struct Vec3(f32 x, f32 y, f32 z)
+@copy
+struct Point(i32 x, i32 y)
+@copy
+struct Vec3(f32 x, f32 y, f32 z)
 
 p := Point(23, 54)
 x, y := p                       // x = 23, y = 54

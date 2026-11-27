@@ -40,7 +40,7 @@ shapes.push(Shape(2))                   // valid: no link into the elements exis
 ```
 
 The same holds for local values whose destruction does nothing but end their links: structs, enums, optionals and
-arrays of links without owners, growable arrays and destructors (`copy struct Cursor([]Token rest, i32 moves)`). A
+arrays of links without owners, growable arrays and destructors (`@copy struct Cursor([]Token rest, i32 moves)`). A
 link keeps the extent it had before 0.0.6 where its end is part of what the program means:
 
 - links stored in fields of heap objects, in growable arrays and in globals live until they are overwritten or
@@ -171,7 +171,7 @@ isolation check — and name it:
 
 ```text
 R0002  check  relocation  `push` onto `items` may relocate its buffer
-       reason:  path join — `first` may still link into the checked storage here
+       reason:  `first` may still link into the checked value here
 ```
 
 ### Links in local values
@@ -182,7 +182,8 @@ compiler knows which storage the links *somewhere in the variable's region* may 
 the variable is destroyed, moved away or ends.
 
 ```oof
-copy struct Cursor([]Token rest, i32 moves)
+@copy
+struct Cursor([]Token rest, i32 moves)
 
 mut tokens := new [Token]
 ...
@@ -214,7 +215,7 @@ tokens.push(Token(0, 0))                // no check
 Links that point back into the variable's own region are followed the same way:
 
 ```oof
-@affine struct Node[T](?*mut Node[T] next, ?&mut Node[T] prev, T value)
+struct Node[T](?*mut Node[T] next, ?&mut Node[T] prev, T value)
 
 mut head := Node(none, none, 0)
 head.next = new Node(none, &mut head, 1)    // a link into `head`, stored in storage that `head` owns
@@ -229,7 +230,7 @@ array of links in a local variable counts as a link variable (*path join* or *lo
 
 ```text
 L0002  check  lifetime  overwriting `a` destroys its old value
-       reason:  stored link — 'Shelf.items' links stored in `s` may point into the checked storage here
+       reason:  `Shelf.items` links stored in `s` may point into the checked value here
 ```
 
 The isolation check of a context start (see [Concurrency](../concurrency.md)) is discharged the same way: a value

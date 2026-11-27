@@ -1,7 +1,8 @@
 //@ hbc: full
 //@ panic: runtime check L
 // the optional owner is overwritten while 'r' links to its target, and 'r' is used afterwards
-copy struct Point(i32 x, i32 y)
+@copy
+struct Point(i32 x, i32 y)
 u8 main() {
     mut ?*Point p = some(new Point(1, 2))
     &Point r = &*p?!

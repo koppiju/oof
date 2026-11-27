@@ -192,7 +192,8 @@ impl Builder<'_, '_> {
         let depth = self.scopes.len() - 1;
         for (place, mutable, span) in roots {
             let desc = format!("held view: register the view of a match arm on `{}`", self.desc(&place));
-            self.rt(RtKind::ViewRegistration, RtOpKind::EnterView { place: place.clone(), mutable }, desc);
+            let enter = RtOpKind::EnterView { place: place.clone(), mutable };
+            self.explicit_rt(RtKind::ViewRegistration, enter, desc, span);
             self.scopes[depth].views.push(HeldView { place, mutable, span, arm: true });
         }
     }

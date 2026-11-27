@@ -3,7 +3,7 @@
 // links to that child, so installing `x` there would make the two objects own each other.
 use std.io
 
-@affine struct Node(i32 v, ?*mut Node next)
+struct Node(i32 v, ?*mut Node next)
 
 u0 graft(&mut Node r, &mut Node src) { r.next = src.next }
 

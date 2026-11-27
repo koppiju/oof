@@ -1,0 +1,6 @@
+Some(value: 5) Nothing
+Rect(w: 2, h: 3.5) Circle(1.5) Point
+true false true false true
+Pair(a: 1, b: true) true false
+6 6
+Some(value: Some(value: Rect(w: 2, h: 3.5)))

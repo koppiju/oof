@@ -2,14 +2,16 @@
 // `x in c` and `x !in c` (D129): ranges, arrays, growable arrays, slices and types with a method `contains`.
 use std.io
 
-copy struct Point(i32 x, i32 y)
+@copy
+struct Point(i32 x, i32 y)
 
 impl Eq for Point {
     u1 .eq(&Self o) { this.x == o.x && this.y == o.y }
 }
 
 // a set of small numbers as a bit mask: answers `in` without a scan
-copy struct Bits(u64 mask)
+@copy
+struct Bits(u64 mask)
 
 impl Bits {
     u1 .contains(&u32 n) { *n < 64 && (this.mask >> *n as u64) & 1 == 1 }

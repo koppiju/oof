@@ -5,8 +5,9 @@
 // time (`partially_moved_local_linked_refuted.oof`).
 use std.io
 
-copy struct Leaf(i32 v)
-@affine struct S(i32 v, *Leaf f)
+@copy
+struct Leaf(i32 v)
+struct S(i32 v, *Leaf f)
 
 u8 main() {
     mut a := S(1, new Leaf(2))

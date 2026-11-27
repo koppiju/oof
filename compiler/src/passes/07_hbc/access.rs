@@ -203,8 +203,8 @@ impl Access<'_> {
         }
         let param = self.place.global.is_none() && (1..=body.arg_count as u32).contains(&self.place.local.0);
         let kind = if param { ReasonKind::Parameter } else { ReasonKind::PathJoin };
-        let names: Vec<String> = conflicts.set.iter().take(3).map(|t| format!("'{}'", rel.name(*t))).collect();
-        let on = if names.is_empty() { "the accessed storage".to_string() } else { format!("a {}", names.join(", ")) };
+        let names: Vec<String> = conflicts.set.iter().take(3).map(|t| format!("`{}`", rel.name(*t))).collect();
+        let on = if names.is_empty() { "the accessed storage".to_string() } else { format!("a {}", names.join(" or a ")) };
         let detail = format!("a held view (of a `lock` block or a match arm) on {on} may be active during the access");
         Verdict::Residual(vec![Reason::new(kind, detail)])
     }
@@ -237,13 +237,14 @@ pub(crate) fn recursive(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<
     Some(out)
 }
 
-/// Erasable view registrations (both `enter_view` and the matching `exit_view`), with the observer of every kept
-/// one.
+/// Erasable view registrations (both `enter_view` and the matching `exit_view`), with the observers of every kept
+/// one: the access checks on intersecting roots, else the other registrations on them, else the registration itself
+/// (in a function that may be re-entered while the view is held).
 pub(crate) fn erasable_views(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
     erased: &HashSet<InstrId>,
-) -> (HashSet<InstrId>, HashMap<InstrId, InstrId>) {
+) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
     let checks: Vec<Site> =
         sites(rel, bodies, &access_checks).into_iter().filter(|s| !erased.contains(&s.id)).collect();
     let enters = sites(rel, bodies, &enter_views);
@@ -252,22 +253,22 @@ pub(crate) fn erasable_views(
     let mut kept = HashMap::new();
     let mut erasable_roots: Vec<(DefId, TySet)> = Vec::new();
     for e in &enters {
-        let observer = checks
-            .iter()
-            .find(|c| c.roots.intersects(&e.roots))
-            .map(|c| c.id)
-            .or_else(|| enters.iter().find(|o| o.id != e.id && o.roots.intersects(&e.roots)).map(|o| o.id));
+        let mut observers: Vec<InstrId> =
+            checks.iter().filter(|c| c.roots.intersects(&e.roots)).map(|c| c.id).collect();
+        if observers.is_empty() {
+            observers = enters.iter().filter(|o| o.id != e.id && o.roots.intersects(&e.roots)).map(|o| o.id).collect();
+        }
         let reentrant = rec.as_ref().is_none_or(|r| r.contains(&e.id.item));
-        match observer {
-            None if !reentrant => {
+        match observers.is_empty() {
+            true if !reentrant => {
                 out.insert(e.id);
                 erasable_roots.push((e.id.item, e.roots.clone()));
             }
-            Some(o) => {
-                kept.insert(e.id, o);
+            false => {
+                kept.insert(e.id, observers);
             }
-            None => {
-                kept.insert(e.id, e.id);
+            true => {
+                kept.insert(e.id, vec![e.id]);
             }
         }
     }

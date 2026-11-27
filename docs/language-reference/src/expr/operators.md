@@ -8,7 +8,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 |---|---|---|---|
 | 1 | `::` | path separator | — |
 | 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
-| 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `discard`  `ignore` | prefix | right to left |
+| 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `discard` | prefix | right to left |
 | 4 | `as` | conversion | left to right |
 | 5 | `*`  `/`  `%` | multiplicative | left to right |
 | 6 | `+`  `-` | additive | left to right |
@@ -46,7 +46,7 @@ shift        = additive { ( "<<" | ">>" ) additive } ;
 additive     = mult { ( "+" | "-" ) mult } ;
 mult         = cast { ( "*" | "/" | "%" ) cast } ;
 cast         = prefix { "as" type } ;
-prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" | "ignore" ) prefix
+prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) prefix
              | "unsafe" expression                        // covers the whole following expression
              | "new" "[" type "]"                         // empty growable array, see below
              | postfix ;
@@ -118,7 +118,6 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
 | `new e` | value of type `T` | `*mut T` | heap allocation (*since 0.0.7*; converts to `*T` where expected) |
 | `unsafe e` | any | same as `e` | evaluates `e` in an unsafe context (`e` extends to the end of the expression) |
 | `discard e` | any | `u0` | evaluates `e` and destroys its value |
-| `ignore e` | `#own T` | `u0` | gives up the owning raw pointer without freeing its memory (*since 0.0.7*) |
 
 - Unary `-` applied to an untyped integer literal produces a negative untyped literal: `i8 x = -128` is valid.
   Applied to an unsigned type it is a compile error.
@@ -219,7 +218,8 @@ compared with `==`, so their type must support it (built in or `Eq`); range boun
 scan:
 
 ```oof
-copy struct Bits(u64 mask)
+@copy
+struct Bits(u64 mask)
 
 impl Bits {
     u1 .contains(&u32 n) { *n < 64 && (this.mask >> *n as u64) & 1 == 1 }
@@ -306,7 +306,7 @@ v[i] = make(&mut v)           // make runs before v[i] is located; it may resize
 
 - `sizeof(T)` is a constant expression of type `usize`: the size of a value of type `T` in bytes, including padding.
   `sizeof(u0)` is `0`.
-- `typeof(e)` yields the name of the static type of `e` as a string literal (type `[]char`), for example `"u32"`,
+- `typeof(e)` yields the name of the static type of `e` as a string literal (type `&[char; N]`), for example `"u32"`,
   `"[]mut u8"` or `"std.io::File"`. `e` is not evaluated.
 
 ```oof

@@ -1,6 +1,6 @@
 //@ panic: runtime check O
 // An object is pushed into a growable array owned by its own element: an ownership cycle through the array.
-@affine struct Bag(i32 v, [*mut Bag] kids)
+struct Bag(i32 v, [*mut Bag] kids)
 
 u8 main() {
     mut a := new Bag(1, new [*mut Bag])

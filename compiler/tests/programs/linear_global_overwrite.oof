@@ -1,5 +1,6 @@
 //@ compile-fail: the old value of the global `current` would be destroyed implicitly by this assignment
 // Assigning a linear global destroys its old value implicitly: take it out with `replace` instead.
+@linear
 struct Conn(i32 id)
 @tls mut ?Conn current = none
 u8 main() {

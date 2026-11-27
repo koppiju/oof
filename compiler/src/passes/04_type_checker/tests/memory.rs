@@ -69,7 +69,7 @@ fn owner_to_link_coercions() {
 #[test]
 fn optional_owner_to_optional_link() {
     let t =
-        ok("@affine struct Node(i32 value, ?*Node next)\ni64 sum(&Node n) { mut ?&Node cur = n.next; 0 }\nu8 main() { 0 }");
+        ok("struct Node(i32 value, ?*Node next)\ni64 sum(&Node n) { mut ?&Node cur = n.next; 0 }\nu8 main() { 0 }");
     assert!(has_coercion(&t, Coercion::OptionalOwnerToLink));
 }
 
@@ -116,7 +116,7 @@ fn buffer_literal_takes_expected_element_type() {
 
 #[test]
 fn optional_link_weakening() {
-    let t = ok("copy struct N(i32 v, ?&mut N prev)\ni32 f(&mut N n) { ?&N p = n.prev; 0 }\nu8 main() { 0 }");
+    let t = ok("@copy struct N(i32 v, ?&mut N prev)\ni32 f(&mut N n) { ?&N p = n.prev; 0 }\nu8 main() { 0 }");
     assert!(has_coercion(&t, Coercion::LinkWeaken));
 }
 
@@ -141,11 +141,11 @@ fn place_and_field_errors_name_the_declarations() {
     let d = error_with(src, "cannot assign to this place");
     assert_eq!(d.labels_by_line(src), vec!["2: `x` is declared here without `mut`"]);
     assert_eq!(d.hints(), vec!["declare the variable `mut`: `mut x`"]);
-    let src = "copy struct Point(i32 x, i32 y)\nu8 main() {\n p := Point(1, 2)\n i32 v = p.z\n 0 }";
+    let src = "@copy struct Point(i32 x, i32 y)\nu8 main() {\n p := Point(1, 2)\n i32 v = p.z\n 0 }";
     let d = error_with(src, "no field `z` on type `Point`");
     assert_eq!(d.labels_by_line(src), vec!["1: `Point` is declared here"]);
     assert!(d.notes.contains(&"the fields of `Point` are `x`, `y`".to_string()), "{:?}", d.notes);
-    let src = "copy struct Point(i32 width, i32 y)\nu8 main() {\n p := Point(1, 2)\n i32 v = p.widht\n 0 }";
+    let src = "@copy struct Point(i32 width, i32 y)\nu8 main() {\n p := Point(1, 2)\n i32 v = p.widht\n 0 }";
     assert_eq!(error_with(src, "no field `widht`").hints(), vec!["a similar name exists: `width`"]);
     let src = "u8 main() {\n count := 1\n y := cuont + 1\n 0 }";
     assert_eq!(error_with(src, "cannot find value `cuont`").hints(), vec!["a similar name exists: `count`"]);

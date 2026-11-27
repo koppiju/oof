@@ -119,7 +119,7 @@ fn constant(c: &Const, ty: &dyn Fn(TyId) -> String) -> String {
         Const::Bool(b) => b.to_string(),
         Const::Char(c) => format!("{:?}", *c as char),
         Const::Unit => "()".into(),
-        Const::Str(b) => format!("{:?}", String::from_utf8_lossy(b)),
+        Const::Str { bytes: b, .. } => format!("{:?}", String::from_utf8_lossy(b)),
         Const::Fn(d) => format!("fn#{}", d.0),
         Const::Def(d) => format!("def#{}", d.0),
         Const::None { .. } => "none".into(),

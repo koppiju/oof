@@ -21,7 +21,7 @@ fn smu_and_lock() {
 
 #[test]
 fn lock_binding_is_an_alias() {
-    let src = "use std.io\ncopy struct Stats(i64 hits)\nimpl Stats { u0 mut.hit() { this.hits += 1 }\n i64 .get() { this.hits } }\n";
+    let src = "use std.io\n@copy struct Stats(i64 hits)\nimpl Stats { u0 mut.hit() { this.hits += 1 }\n i64 .get() { this.hits } }\n";
     ok(&format!(
         "{}u8 main() {{\n smu stats := Stats(0)\n lock stats as s {{ io::println(f\"{{s.hits}}\") }}\n lock stats as mut m {{ m.hits = 2; m.hit(); &mut Stats l = &mut m; &Stats k = &m; i64 g = m.get() }}\n 0\n}}",
         src
@@ -93,7 +93,7 @@ fn smu_types() {
     assert_eq!(lock, Some(true));
     err_main("*smu i64 o = new 5i64\ni64 x = *o", "shared-mutable storage can only be accessed in a `lock` block");
     err_main("smu i64 counter = 0\nl := &mut counter", "a link to shared-mutable storage is written `&x`");
-    err("@affine struct S(smu i64 x)\nu8 main() { 0 }", "a `smu` type can only be the target of a link or an owner");
+    err("struct S(smu i64 x)\nu8 main() { 0 }", "a `smu` type can only be the target of a link or an owner");
     ok_main("smu i64 counter = 0\nlock counter as c { }\nlock counter as d { }");
 }
 
@@ -115,7 +115,7 @@ fn smu_globals_with_run_time_initializers() {
     assert!(!t.runtime_inits.contains(&t.init_order[0]), "the constant global `K` comes first");
     assert!(t.init_order[1] < t.init_order[2], "then `b` and `a` in declaration order");
     err_labeled(
-        "struct Conn(u32 fd)\nsmu Conn c = Conn(1)\nu8 main() { 0 }",
+        "@linear struct Conn(u32 fd)\nsmu Conn c = Conn(1)\nu8 main() { 0 }",
         "the `smu` global `c` of type `Conn` cannot be destroyed when the program ends",
         &["`Conn` holds linear values"],
     );

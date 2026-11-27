@@ -43,7 +43,8 @@ bound by `use` and `extend` share it. Two items of a module with the same name a
 function overloads (see [Functions](functions.md#overloading)).
 
 ```oof
-copy struct Point(u32 x, u32 y)
+@copy
+struct Point(u32 x, u32 y)
 u32 Point() { 0 }          // error: `Point` is already declared in this module
 ```
 
@@ -82,29 +83,32 @@ The arguments of an attribute are syntactically expressions; each attribute acce
 
 An attribute applies to the next item, impl member, extern member, or `extend` entry. An *inner* attribute
 `@!name` applies to the whole module and may only appear at the start of a module, before its first item. An
-attribute in an invalid position, an unknown attribute, or the same attribute written twice is a compile error.
+attribute in an invalid position, an unknown attribute, or the same attribute written twice is a compile error (*since
+0.0.7* the compiler checks the name and the position of every attribute against its table of attributes, the one
+editors complete from, and suggests the closest name for a misspelled one).
 
 | Attribute | Applies to | Meaning | Described in |
 |---|---|---|---|
-| `@impl(Trait, ...)` | struct | the compiler implements the traits (`Clone`, `Fmt`) | [Traits](traits.md#compiler-implemented-traits) |
-| `@affine` | struct, enum | values may be destroyed implicitly everywhere (*since 0.0.5*) | [Structs](structs.md#affine-structs) |
+| `@copy` | struct, enum | a copy type (*since 0.0.7*; before, the prefix `copy struct`) | [Structs](structs.md) |
+| `@linear` | struct, enum | a linear type: values must be consumed explicitly (*since 0.0.7*) | [Structs](structs.md#linear-structs) |
+| `@impl(Trait, ...)` | struct, enum (*since 0.0.7*) | the compiler implements the traits (`Clone`, `Fmt`, `Eq`) | [Traits](traits.md#compiler-implemented-traits) |
 | `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
 | `@implicit` | `drop` | the destructor runs implicitly (*since 0.0.5*; destructors are explicit otherwise) | [Object lifecycle](../ownership/lifecycle.md#destructors) |
 | `@implicit` | `init` constructor (planned), `extend` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`extend`](extend.md) |
 | `@explicit` | `extend` entry | explicit conversions | [`extend`](extend.md) |
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
-| `@test` | function | marks a test | [Functions](functions.md#test-functions) |
+| `@test` | function | marks a test (*planned*; reported as unknown until then) | [Functions](functions.md#test-functions) |
 | `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks | [Static mode](../hbc/static-mode.md) |
 
 ```oof
 @impl(Clone)
-@affine pub struct Image(pub u32 width, pub u32 height, [u8] pixels)
+pub struct Image(pub u32 width, pub u32 height, [u8] pixels)
 
 @implicit_discardable
 pub u32 resize(&mut Image img, u32 width) { img.width = width; width }
 ```
 
-The attributes `@copy` and `@clone` of earlier versions no longer exist: a copy type is declared `copy struct` or
-`copy enum`, and `@impl(Clone)` replaces `@clone`. `@explicit` on destructors was removed in 0.0.5: destructors are
+The attribute `@clone` of earlier versions no longer exists: `@impl(Clone)` replaces it. `@copy` (removed in 0.0.5
+for the prefix `copy struct`) is the way to declare a copy type again since 0.0.7 (D146). `@explicit` on destructors was removed in 0.0.5: destructors are
 explicit unless they are `@implicit`. `@pub_init` was removed in 0.0.2: the field-wise
 constructor is public exactly if the type and all its fields are `pub` ([Visibility](visibility.md#construction)).

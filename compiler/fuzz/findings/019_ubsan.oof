@@ -10,8 +10,8 @@
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
 errset Err ( BAD, WORSE )
-@affine struct S0(i32 v, *S1 f1, ?*S1 f2, [*S0] f3)
-@affine struct S1(i32 v, [i32] f1, ?*S0 f2, ?&S1 f3)
+struct S0(i32 v, *S1 f1, ?*S1 f2, [*S0] f3)
+struct S1(i32 v, [i32] f1, ?*S0 f2, ?&S1 f3)
 impl S0 {
     &mut i32 mut.m3(&mut S0 p1, &mut S0 p2) !Err {
         discard p1.f1

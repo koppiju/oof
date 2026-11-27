@@ -6,9 +6,9 @@
 // proven and its check fails, in every lowering.
 use std.io
 
-@affine struct Inner(?*Node a)
-@affine struct Hold(?*smu Inner held)
-@affine struct Node(i32 v, *smu Hold s)
+struct Inner(?*Node a)
+struct Hold(?*smu Inner held)
+struct Node(i32 v, *smu Hold s)
 
 u8 main() {
     smu u1 gof = false

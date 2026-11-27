@@ -2,6 +2,7 @@
 // must be consumed by `Ticket::redeem` (or `Ticket::refund`).
 use std.io
 
+@linear
 pub struct Ticket(i32 id)
 
 impl Ticket {

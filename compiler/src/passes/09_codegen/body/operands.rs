@@ -20,7 +20,7 @@ impl Cx<'_> {
                 Const::Bool(_) => Some(self.typed.common.bool),
                 Const::Char(_) => Some(self.typed.common.char),
                 Const::Unit => Some(self.typed.common.unit),
-                Const::Str(_) => Some(self.typed.common.str),
+                Const::Str { ty, .. } => Some(*ty),
                 Const::None { ty } => match self.kind(*ty) {
                     TyKind::Optional(_) => Some(*ty),
                     _ => None,
@@ -78,10 +78,16 @@ impl Cx<'_> {
             Const::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             Const::Char(c) => format!("((uint8_t){c})"),
             Const::Unit => "/* u0 */ 0".to_string(),
-            Const::Str(bytes) => {
+            Const::Str { bytes, ty } => {
                 let name = self.string_literal(bytes);
-                let cty = self.cty(self.typed.common.str);
-                format!("(({cty}){{{name}, NULL, {}}})", bytes.len())
+                match self.kind(*ty) {
+                    TyKind::Slice { .. } => {
+                        let cty = self.cty(*ty);
+                        format!("(({cty}){{{name}, NULL, {}}})", bytes.len())
+                    }
+                    // `&[char; N]`: the static storage has no header, so the link is uncounted
+                    _ => self.new_link(*ty, &name, "NULL"),
+                }
             }
             Const::Fn(d) => self.fn_name(*d),
             Const::Def(d) => {

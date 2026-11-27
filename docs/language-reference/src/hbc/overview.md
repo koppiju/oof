@@ -20,7 +20,7 @@
 ## An example
 
 ```oof
-@affine struct Node(
+struct Node(
     i32 value,
     ?*mut Node next,    // owner of the next node (which may be changed through it)
     ?&mut Node prev,    // link to the previous node
@@ -36,19 +36,23 @@ u0 push_front(&mut ?*mut Node head, i32 value) {
 }
 ```
 
-Compiling this function produces a report like
+A program that builds a list with this function and destroys it in `main` gets a report like
 
 ```text
-push_front
-  l0001  bookkeeping  lifetime   list.oof:9:20    stored link 'old.prev' is counted
-         reason: the link is stored in a heap object; its lifetime cannot be bounded statically
+main (list.oof:16)
+  L0001  check           lifetime        list.oof:20:1
+         destroying `head` at the end of the scope
+         checks:  that no link still points into the value when it is destroyed
+         reason:  links stored in `Node.prev` fields may point into a `Node`
+         ...
+         needs:   l0001  list.oof:9:20  counts the link stored in `old.prev` so that the check at `list.oof:20` can see it
 ```
 
 The installation of `old` into `node.next` needs no check: `node` was allocated in this function and no link into it
 existed when `old` was installed, so `node` cannot be a descendant of `old`. The stored link must be counted, so that
-destroying the predecessor while its successor still links to it is detected. Since nothing in this function destroys
+destroying the predecessor while its successor still links to it is detected. Since nothing in `push_front` destroys
 nodes, the function itself contains no *check*, only bookkeeping; the checks appear where nodes are destroyed, and the
-report lists them there.
+report lists the bookkeeping under the checks that need it (since 0.0.7).
 
 ## What the model does not do
 

@@ -229,7 +229,8 @@ impl<'p> Checker<'p> {
     // `oof`
     // --------------------------------------------------------------------------------------------
 
-    /// `oof::E` / `oof e` (throw) and `oof::E!!` / `oof e!!` (panic) (`docs/language-reference/src/errors.md#throwing-errors`).
+    /// `oof::E` / `oof e` (throw) and `oof::E!!` / `oof e!!` (panic) (`docs/language-reference/src/errors.md#throwing-errors`);
+    /// `oof::NAME!!` may name an id of no error set (D144).
     pub(super) fn check_oof(
         &mut self,
         target: &ast::OofTarget,
@@ -237,11 +238,18 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        let never = self.common.never;
+        if let (ast::OofTarget::Id(path), true) = (target, abort)
+            && let [name] = path.segments.as_slice()
+            && self.b.errset.is_none_or(|own| self.ids_named(own, &name.name).is_empty())
+        {
+            // D144: a panic may name an id that no error set declares; it only documents why the program stops
+            return self.add_expr(ExprKind::PanicNamed(name.name.clone()), never, span, origin);
+        }
         let error = match target {
             ast::OofTarget::Id(path) => self.oof_id(path, abort, span, origin),
             ast::OofTarget::Value(e) => self.oof_value(e, abort),
         };
-        let never = self.common.never;
         let Some(error) = error else { return self.add_expr(ExprKind::Error, never, span, origin) };
         if !abort {
             self.leave_all_loops(span);
@@ -254,7 +262,7 @@ impl<'p> Checker<'p> {
     /// an id of that set; a panic (`abort`) accepts any id.
     fn oof_id(&mut self, path: &ast::Path, abort: bool, span: Span, origin: ast::NodeId) -> Option<ExprId> {
         let id = if let [name] = path.segments.as_slice() {
-            self.oof_unqualified(&name.name, abort, span)?
+            self.oof_unqualified(&name.name, span)?
         } else {
             match self.error_id_by_path(path) {
                 Ok(Some(id)) => id,
@@ -286,14 +294,11 @@ impl<'p> Checker<'p> {
         Some(self.add_expr(ExprKind::Const(id), ty, path.span, origin))
     }
 
-    /// The error id named `name` in the error set of the function.
-    fn oof_unqualified(&mut self, name: &str, abort: bool, span: Span) -> Option<DefId> {
+    /// The error id named `name` in the error set of the function (a throw; a panic with another name panics with
+    /// that name, D144).
+    fn oof_unqualified(&mut self, name: &str, span: Span) -> Option<DefId> {
         let Some(own) = self.b.errset else {
-            let note = if abort {
-                format!("qualify it with its error set: `oof::Set::{}!!`", name)
-            } else {
-                format!("declare the errors of the function (`T f(..) !Set`), or panic with `oof::Set::{}!!`", name)
-            };
+            let note = format!("declare the errors of the function (`T f(..) !Set`), or panic with `oof::{name}!!`");
             self.error_because(
                 span,
                 format!("cannot find error id `{}`: this function has no error set clause", name),
@@ -308,10 +313,10 @@ impl<'p> Checker<'p> {
                 let set = self.ty_str(own);
                 let msg = format!("`{}` is not an error id of `{}`, the error set of this function", name, set);
                 let clause = self.errset_clause_label();
-                let hint = match abort {
-                    true => format!("qualify it with its error set: `oof::Set::{}!!`", name),
-                    false => format!("add `{name}` to an error set of the clause, or qualify it: `oof::Set::{name}`"),
-                };
+                let hint = format!(
+                    "add `{name}` to an error set of the clause, qualify it (`oof::Set::{name}`), or panic with \
+                     `oof::{name}!!`"
+                );
                 let d = self.err(span, msg).with_label_opt(clause).hint(hint);
                 self.emit(d);
                 None

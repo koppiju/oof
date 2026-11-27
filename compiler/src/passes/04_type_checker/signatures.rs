@@ -484,14 +484,15 @@ impl<'p> Checker<'p> {
     pub(super) fn enum_rules(&mut self) {
         let defs: Vec<DefId> = self.enum_items.keys().copied().collect();
         for def in defs {
-            let (module, item, e) = self.enum_items[&def];
+            let (module, _, e) = self.enum_items[&def];
             self.enter_module(module);
             if self.contains_inline(def, &mut vec![def]) {
                 self.report_infinite_size(e.name.span, &e.name.name);
             }
             self.enter_generic_item(module, def);
             let members = self.enum_members(def, e);
-            self.check_type_kind_rules(def, item, &members);
+            self.check_type_kind_rules(def, &members);
+            self.check_derived_traits(def, &e.name, &members);
         }
     }
 
@@ -500,22 +501,15 @@ impl<'p> Checker<'p> {
     pub(super) fn struct_rules(&mut self) {
         let defs: Vec<DefId> = self.struct_items.keys().copied().collect();
         for def in defs {
-            let (module, item, s) = self.struct_items[&def];
+            let (module, _, s) = self.struct_items[&def];
             self.enter_module(module);
             if self.contains_inline(def, &mut vec![def]) {
                 self.report_infinite_size(s.name.span, &s.name.name);
             }
             self.enter_generic_item(module, def);
             let members = self.struct_members(def, s);
-            self.check_type_kind_rules(def, item, &members);
-            if let Some(clone) = self.lang.clone.filter(|_| self.derived_clone.contains(&def))
-                && !self.check_derived_clone_links(def, s)
-            {
-                self.check_derived_fields(def, s, clone, "the implicit `clone` clones every field");
-            }
-            if let Some(fmt) = self.lang.fmt.filter(|_| self.derived_fmt.contains(&def)) {
-                self.check_derived_fields(def, s, fmt, "the implicit `fmt` writes every field");
-            }
+            self.check_type_kind_rules(def, &members);
+            self.check_derived_traits(def, &s.name, &members);
         }
     }
 

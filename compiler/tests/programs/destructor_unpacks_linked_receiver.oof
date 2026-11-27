@@ -2,8 +2,8 @@
 // A child links back to its heap parent; the destructor of the parent would take the parent apart while the
 // child's destructor, which runs in the same destruction, still follows the link (review finding: NULL dereference).
 use std.io
-@affine struct Leaf(i32 id)
-@affine struct Node(i32 id, ?&Holder back)
+struct Leaf(i32 id)
+struct Node(i32 id, ?&Holder back)
 impl Node {
     @implicit pub u0 drop(Self self) {
         match self.back {
@@ -12,7 +12,7 @@ impl Node {
         }
     }
 }
-@affine struct Holder(*mut Node l, *Leaf leaf, i32 k)
+struct Holder(*mut Node l, *Leaf leaf, i32 k)
 impl Holder {
     @implicit pub u0 drop(Self self) {
         l, leaf, k := self

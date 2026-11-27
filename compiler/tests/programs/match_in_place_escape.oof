@@ -1,7 +1,7 @@
 //@ compile-fail: a link into the payload bound in place by `p` outlives its arm
 // D121: links into a payload bound in place must not outlive the arm: afterwards the value may change its variant.
-@affine struct P(i32 x)
-@affine enum Opt(Some(P v), Nothing)
+struct P(i32 x)
+enum Opt(Some(P v), Nothing)
 
 &P keep(&Opt o) {
     match o {

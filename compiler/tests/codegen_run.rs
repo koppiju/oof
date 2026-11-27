@@ -209,21 +209,20 @@ fn mv(l: Local) -> Operand {
     Operand::Move(Place::local(l))
 }
 
-fn str_(s: &str) -> Operand {
-    Operand::Const(Const::Str(s.as_bytes().to_vec()))
+/// A string constant as the slice `[]char`.
+fn str_(w: &World, s: &str) -> Operand {
+    Operand::Const(Const::Str { bytes: s.as_bytes().to_vec(), ty: w.typed.common.str })
 }
 
 /// `Println(stdout, template, values..)` for a template with a `%` per value: the formatter writing to standard output
 /// is a `Formatter(#mut u8 sink)` with a null sink.
-fn println(w: &mut World, b: &mut B, mut args: Vec<Operand>) {
+fn println(w: &mut World, b: &mut B, template: &str, values: Vec<Operand>) {
     let (formatter, formatter_ty) = w.formatter();
     let f = b.local(formatter_ty);
     let sink_ty = w.ty(TyKind::Raw { mutable: true, own: false, target: w.typed.common.u8 });
     b.set(f, Rvalue::Aggregate(AggregateKind::Struct(formatter), vec![int(0, sink_ty)]));
-    if let Some(Operand::Const(Const::Str(t))) = args.first_mut() {
-        *t = String::from_utf8_lossy(t).replace('%', "{}").into_bytes();
-    }
-    args.insert(0, copy(f));
+    let mut args = vec![copy(f), str_(w, &template.replace('%', "{}"))];
+    args.extend(values);
     let tmp = b.local(w.typed.common.unit);
     b.call(Callee::Intrinsic { kind: Intrinsic::Println, site: None }, args, Place::local(tmp));
 }
@@ -347,7 +346,7 @@ fn factorial_loop_with_switch() {
     let mut b = B::new(main, c.u8, &[]);
     let x = b.local(c.u64);
     b.call(Callee::Fn(fact), vec![int(5, c.u64)], Place::local(x));
-    println(&mut w, &mut b, vec![str_("fact(5) = %"), copy(x)]);
+    println(&mut w, &mut b, "fact(5) = %", vec![copy(x)]);
     let yes = b.block();
     let no = b.block();
     b.term(TerminatorKind::Switch { value: copy(x), targets: vec![(24, no), (120, yes)], otherwise: no });
@@ -371,14 +370,14 @@ fn println_formats_arguments_by_type() {
     let c = w.typed.common;
     let mut b = B::new(main, c.u8, &[]);
     let s = b.local(c.str);
-    b.set(s, Rvalue::Use(str_("text")));
+    b.set(s, Rvalue::Use(str_(&w, "text")));
     let neg = b.local(c.i32);
     b.set(neg, Rvalue::Unary(ast::UnOp::Neg, int(5, c.i32)));
     println(
         &mut w,
         &mut b,
+        "int % str % u1 % char % u64 % f64 %!",
         vec![
-            str_("int % str % u1 % char % u64 % f64 %!"),
             copy(neg),
             copy(s),
             Operand::Const(Const::Bool(true)),
@@ -392,7 +391,7 @@ fn println_formats_arguments_by_type() {
     let f = b.local(formatter_ty);
     let sink_ty = w.ty(TyKind::Raw { mutable: true, own: false, target: c.u8 });
     b.set(f, Rvalue::Aggregate(AggregateKind::Struct(formatter), vec![int(0, sink_ty)]));
-    b.call(Callee::Intrinsic { kind: Intrinsic::Print, site: None }, vec![copy(f), str_("no newline")], Place::local(tmp));
+    b.call(Callee::Intrinsic { kind: Intrinsic::Print, site: None }, vec![copy(f), str_(&w, "no newline")], Place::local(tmp));
     b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
     b.ret();
     w.add(b);
@@ -442,7 +441,7 @@ fn structs_fields_and_links() {
     b.set(x, Rvalue::Use(Operand::Copy(Place::local(l).project(Projection::Deref).project(Projection::Field(0)))));
     let sum = b.local(c.i32);
     b.set(sum, Rvalue::Binary(BinOp::Add, copy(a), copy(x)));
-    println(&mut w, &mut b, vec![str_("% %"), copy(a), copy(x)]);
+    println(&mut w, &mut b, "% %", vec![copy(a), copy(x)]);
     b.set(RETURN_PLACE, Rvalue::Cast(copy(sum), c.u8));
     b.ret();
     w.add(b);
@@ -458,7 +457,7 @@ fn owners_buffers_and_drop() {
     let mut w = World::new("");
     let main = main_def(&mut w);
     let c = w.typed.common;
-    // @affine struct Node(i32 val, ?*Node next)
+    // struct Node(i32 val, ?*Node next)
     let node_def = w.def(DefKind::Struct, "Node", None);
     let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
     let own = w.typed.types.owner(true, node);
@@ -509,7 +508,7 @@ fn owners_buffers_and_drop() {
     );
     let v = b.local(c.i32);
     b.set(v, Rvalue::Binary(BinOp::Add, copy(v1), copy(v2)));
-    println(&mut w, &mut b, vec![str_("% %"), copy(v), copy(has_next)]);
+    println(&mut w, &mut b, "% %", vec![copy(v), copy(has_next)]);
 
     // buffer of owners: push 5 owners, pop one, drop the popped one and the buffer
     let bf = b.local(buf);
@@ -538,7 +537,7 @@ fn owners_buffers_and_drop() {
         second,
         Rvalue::Use(Operand::Copy(Place::local(bf).project(Projection::Index(idx)).project(Projection::Deref))),
     );
-    println(&mut w, &mut b, vec![str_("len % last % second %"), copy(len), copy(last), copy(second)]);
+    println(&mut w, &mut b, "len % last % second %", vec![copy(len), copy(last), copy(second)]);
     b.stmt(StatementKind::Drop(Place::local(popped)));
     b.stmt(StatementKind::Drop(Place::local(bf)));
     b.stmt(StatementKind::Drop(Place::local(n)));
@@ -697,7 +696,7 @@ fn lifetime_check_on_heap_object() {
     let r = b.local(opt_link);
     b.set(r, Rvalue::Link { mutable: false, place: Place::local(o).project(Projection::Deref) });
     b.rt(main, RtKind::LinkCount, 0, RtOpKind::Retain { link: Place::local(r) });
-    println(&mut w, &mut b, vec![str_("%"), Operand::Copy(Place::local(o).project(Projection::Deref))]);
+    println(&mut w, &mut b, "%", vec![Operand::Copy(Place::local(o).project(Projection::Deref))]);
     let u = b.local(c.unit);
     b.call(Callee::Fn(helper), vec![mv(o)], Place::local(u));
     b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
@@ -718,7 +717,7 @@ fn arrays_bounds_check_and_unit_functions() {
     let arr = w.ty(TyKind::Array { elem: c.i64, len: 3 });
 
     let mut b = B::new(noop, c.unit, &[c.unit, c.i64]);
-    println(&mut w, &mut b, vec![str_("noop %"), copy(Local(2))]);
+    println(&mut w, &mut b, "noop %", vec![copy(Local(2))]);
     b.ret();
     w.add(b);
 
@@ -733,7 +732,7 @@ fn arrays_bounds_check_and_unit_functions() {
     let i = b.local(c.usize);
     b.set(i, Rvalue::Use(int(3, c.usize)));
     let element = Operand::Copy(Place::local(a).project(Projection::ConstIndex(1)));
-    println(&mut w, &mut b, vec![str_("% %"), element, copy(len)]);
+    println(&mut w, &mut b, "% %", vec![element, copy(len)]);
     b.rt(main, RtKind::BoundsCheck, 0, RtOpKind::CheckBounds { index: copy(i), len: copy(len) });
     b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
     b.ret();
@@ -811,7 +810,7 @@ fn enum_payloads_via_downcast() {
     b.set(d, Rvalue::Discriminant(Place::local(s)));
     let d2 = b.local(c.u8);
     b.set(d2, Rvalue::Discriminant(Place::local(s2)));
-    println(&mut w, &mut b, vec![str_("% %"), copy(d), copy(d2)]);
+    println(&mut w, &mut b, "% %", vec![copy(d), copy(d2)]);
     let is_rect = b.block();
     let other = b.block();
     b.term(TerminatorKind::Switch { value: copy(d), targets: vec![(1, is_rect)], otherwise: other });
@@ -855,7 +854,7 @@ fn slices_of_arrays_with_bounds() {
         let tail = b.local(slice);
         b.set(tail, Rvalue::SliceOf { mutable: false, place: Place::local(s).project(Projection::Deref), lo: int(2, c.usize), hi: None });
         let first = |sl: Local| Operand::Copy(Place::local(sl).project(Projection::Deref).project(Projection::ConstIndex(0)));
-        println(&mut w, &mut b, vec![str_("% % %"), first(s), copy(len), first(tail)]);
+        println(&mut w, &mut b, "% % %", vec![first(s), copy(len), first(tail)]);
         b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
         b.ret();
         w.add(b);
@@ -904,7 +903,7 @@ fn destroy_group_with_mutual_links() {
         let mut b = B::new(dtor, c.unit, &[node]);
         let v = b.local(c.i32);
         b.set(v, Rvalue::Use(Operand::Copy(Place::local(Local(1)).project(Projection::Field(0)))));
-        println(&mut w, &mut b, vec![str_("drop %"), copy(v)]);
+        println(&mut w, &mut b, "drop %", vec![copy(v)]);
         b.ret();
         w.add(b);
 
@@ -1073,7 +1072,7 @@ fn ownership_check_of_attached_owner() {
             w.repr = repr;
             let main = main_def(&mut w);
             let c = w.typed.common;
-            // @affine struct Node(i32 val, ?*Node next)
+            // struct Node(i32 val, ?*Node next)
             let node_def = w.def(DefKind::Struct, "Node", None);
             let node = w.ty(TyKind::Struct { def: node_def, args: vec![] });
             let own = w.typed.types.owner(true, node);
@@ -1117,7 +1116,7 @@ fn ownership_check_of_attached_owner() {
                 second_node.project(Projection::Field(1)).project(Projection::Payload).project(Projection::Deref);
             let destination = if cycle { third_node } else { Place::local(a).project(Projection::Deref) };
             b.rt(main, RtKind::OwnershipCheck, 0, RtOpKind::CheckNotAncestor { owner: second, destination });
-            println(&mut w, &mut b, vec![str_("ok")]);
+            println(&mut w, &mut b, "ok", vec![]);
             b.stmt(StatementKind::Drop(Place::local(a)));
             b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
             b.ret();

@@ -3,9 +3,9 @@
 // type (since 0.0.6; until 0.0.5 the destructor checked the field at run time, `I`).
 use std.io
 
-@affine struct Leaf(i32 id)
+struct Leaf(i32 id)
 
-@affine struct Guarded(i32 id, Leaf a)
+struct Guarded(i32 id, Leaf a)
 
 impl Guarded {
     @implicit pub u0 drop(Self self) { io::println(f"drop guarded {self.id} (a = {self.a.id})") }

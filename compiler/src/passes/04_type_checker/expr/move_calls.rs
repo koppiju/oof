@@ -37,6 +37,9 @@ impl<'p> Checker<'p> {
                 }
                 return self.promise_intrinsic(&name.name, value, inner, span, origin);
             }
+            TyKind::Raw { own: true, .. } if name.name == "ignore" && args.is_empty() => {
+                return self.ignore_value(value, receiver.span, span, origin);
+            }
             _ => {}
         }
         let fns = self.self_taking_fns(ty, &name.name);

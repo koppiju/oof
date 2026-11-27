@@ -4,7 +4,7 @@
 // leaked).
 use std.io
 
-@affine struct Node(
+struct Node(
     i32 value,
     ?*mut Node next,
     ?&mut Node prev,

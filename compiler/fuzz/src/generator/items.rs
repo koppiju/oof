@@ -1,4 +1,4 @@
-//! Items: struct and enum declarations (all `@affine`), function and method signatures, bodies, and the assembled program.
+//! Items: struct and enum declarations (all affine), function and method signatures, bodies, and the assembled program.
 
 use super::FnCtx;
 use super::Gen;
@@ -34,11 +34,11 @@ impl Gen {
         out.extend((0..self.structs.len()).map(super::exchange::relink_helper));
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
-            out.push(format!("@affine struct {}({})", struct_name(i), fields.join(", ")));
+            out.push(format!("struct {}({})", struct_name(i), fields.join(", ")));
         }
         for (i, e) in self.enums.iter().enumerate() {
             let linked = e.linked.map_or(String::new(), |s| format!(", D(&{})", struct_name(s)));
-            out.push(format!("@affine enum {}(A(i32), B(*mut {}), C{linked})", enum_name(i), struct_name(e.owned)));
+            out.push(format!("enum {}(A(i32), B(*mut {}), C{linked})", enum_name(i), struct_name(e.owned)));
         }
         for (i, s) in self.structs.iter().enumerate() {
             let methods: Vec<usize> =

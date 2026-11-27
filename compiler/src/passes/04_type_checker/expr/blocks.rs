@@ -17,9 +17,7 @@ impl<'p> Checker<'p> {
         let mut stmts = Vec::new();
         let mut diverges = false;
         for s in &b.stmts {
-            if let Some(st) = self.check_stmt(s, &mut diverges) {
-                stmts.push(st);
-            }
+            stmts.extend(self.check_stmt(s, &mut diverges));
         }
         let (tail, ty) = match &b.tail {
             Some(t) => {
@@ -75,12 +73,12 @@ impl<'p> Checker<'p> {
     }
 
     /// Checks a statement; `diverges` is set if it never completes.
-    fn check_stmt(&mut self, s: &ast::Stmt, diverges: &mut bool) -> Option<hir::Stmt> {
+    fn check_stmt(&mut self, s: &ast::Stmt, diverges: &mut bool) -> Vec<hir::Stmt> {
         match &s.kind {
             ast::StmtKind::Local { modifier, ty, name, init } => {
-                Some(self.check_local_decl(*modifier, ty.as_ref(), name, init.as_ref(), s.span, diverges))
+                vec![self.check_local_decl(*modifier, ty.as_ref(), name, init.as_ref(), s.span, diverges)]
             }
-            ast::StmtKind::Unpack { targets, value } => Some(self.check_unpack(targets, value, s.span)),
+            ast::StmtKind::Unpack { targets, value } => self.check_unpack(targets, value, s.span),
             ast::StmtKind::Expr { expr, semi } => {
                 let id = self.check_expr(expr, Expect::None);
                 let t = self.ety_default(id);
@@ -88,7 +86,7 @@ impl<'p> Checker<'p> {
                     *diverges = true;
                 }
                 self.check_unused_value(id, t, expr.span, *semi);
-                Some(hir::Stmt::Expr(id))
+                vec![hir::Stmt::Expr(id)]
             }
         }
     }
@@ -244,11 +242,58 @@ impl<'p> Checker<'p> {
     // unpacking (`docs/language-reference/src/expr/blocks.md#unpacking`)
     // --------------------------------------------------------------------------------------------
 
-    /// `a, mut b, .. := s`: binds the fields of a struct value in declaration order; `..` skips fields.
-    fn check_unpack(&mut self, targets: &[ast::UnpackTarget], value: &ast::Expr, span: Span) -> hir::Stmt {
+    /// `a, mut b, .. := s`: binds the fields of a struct value in declaration order; `..` skips fields. Unpacking a
+    /// link `&s` / `&mut s` binds links to the fields instead (D145).
+    fn check_unpack(&mut self, targets: &[ast::UnpackTarget], value: &ast::Expr, span: Span) -> Vec<hir::Stmt> {
         let v = self.check_expr(value, Expect::None);
         let t = self.ety_default(v);
-        let fields = self.unpacked_fields(t, value.span);
+        let link = match self.kind_of(t) {
+            TyKind::Link { mutable, target } => Some((mutable, target)),
+            _ => None,
+        };
+        let fields = self.unpacked_fields(link.map_or(t, |(_, target)| target), value.span);
+        let bound = self.unpack_targets(targets, fields.as_ref().map(Vec::len), span);
+        let n_fields = fields.as_ref().map_or(bound.len(), Vec::len);
+        // the field types of the locals: the parts of a frozen value are frozen; links to them through a link
+        let field_ty = |this: &mut Self, i: Option<usize>| match (&fields, i, link) {
+            (Some(fs), Some(i), None) => this.part_ty(v, fs[i].ty),
+            (Some(fs), Some(i), Some((mutable, _))) => this.types.link(mutable, fs[i].ty),
+            _ => this.common.error,
+        };
+        let mut locals: Vec<(LocalId, Option<usize>)> = Vec::new();
+        let mut to_declare = Vec::new();
+        for (name, modifier, field_idx) in bound {
+            let fty = field_ty(self, field_idx);
+            let l = self.add_var_local(name, fty, modifier);
+            locals.push((l, field_idx));
+            to_declare.push((name.name.clone(), l, name.span));
+        }
+        for (name, l, span) in to_declare {
+            self.declare_local(&name, l, span);
+        }
+        match (link, fields) {
+            (Some((mutable, target)), Some(fields)) => self.unpack_link(v, t, target, mutable, &fields, &locals),
+            _ => {
+                let mut out: Vec<Option<LocalId>> = vec![None; n_fields];
+                for (l, i) in locals {
+                    if let Some(i) = i.filter(|i| *i < out.len()) {
+                        out[i] = Some(l);
+                    }
+                }
+                vec![hir::Stmt::Unpack { targets: out, value: v }]
+            }
+        }
+    }
+
+    /// The bindings of the unpacking `targets` with the index of the field each one binds (`None` if there is no
+    /// such field), for a struct with `n_fields` fields (`None`: not known after an error); reports a wrong number of
+    /// targets and a second `..`.
+    fn unpack_targets<'t>(
+        &mut self,
+        targets: &'t [ast::UnpackTarget],
+        n_fields: Option<usize>,
+        span: Span,
+    ) -> Vec<(&'t ast::Ident, ast::DeclModifier, Option<usize>)> {
         let rest: Vec<usize> = targets
             .iter()
             .enumerate()
@@ -264,9 +309,10 @@ impl<'p> Checker<'p> {
             );
         }
         let n_targets = targets.len() - rest.len();
-        let n_fields = fields.as_ref().map(|f| f.len()).unwrap_or(n_targets);
+        let known = n_fields.is_some();
+        let n_fields = n_fields.unwrap_or(n_targets);
         let ok_count = if rest.is_empty() { n_targets == n_fields } else { n_targets <= n_fields };
-        if fields.is_some() && !ok_count {
+        if known && !ok_count {
             self.error_because(
                 span,
                 format!("{} for {}", plural(n_targets, "target"), plural(n_fields, "field")),
@@ -274,10 +320,8 @@ impl<'p> Checker<'p> {
                 "write one target per field, `_` for the ones you do not need, or `..` for the rest",
             );
         }
-        // the local bound to each field
-        let mut out: Vec<Option<LocalId>> = vec![None; n_fields];
-        let mut to_declare = Vec::new();
         let rest_at = rest.first().copied();
+        let mut out = Vec::new();
         for (i, target) in targets.iter().enumerate() {
             // targets after `..` count from the last field
             let field_idx = match rest_at {
@@ -286,22 +330,39 @@ impl<'p> Checker<'p> {
             };
             let field_idx = usize::try_from(field_idx).ok().filter(|i| *i < n_fields);
             if let ast::UnpackTarget::Binding { modifier, name } = target {
-                let fty = match (&fields, field_idx) {
-                    // the parts of a frozen value are frozen
-                    (Some(fs), Some(i)) => self.part_ty(v, fs[i].ty),
-                    _ => self.common.error,
-                };
-                let l = self.add_var_local(name, fty, *modifier);
-                if let Some(i) = field_idx {
-                    out[i] = Some(l);
-                }
-                to_declare.push((name.name.clone(), l, name.span));
+                out.push((name, *modifier, field_idx));
             }
         }
-        for (name, l, span) in to_declare {
-            self.declare_local(&name, l, span);
+        out
+    }
+
+    /// `x, y := &p` (D145): the link value `v` (of type `link_ty`, to a `target` struct with `fields`) is kept in a
+    /// hidden local, and each bound local is initialized with a link to its field, `&(*hidden).f` (`&mut` through a
+    /// mutable link). Nothing is moved and the struct's destructor is not involved.
+    fn unpack_link(
+        &mut self,
+        v: ExprId,
+        link_ty: TyId,
+        target: TyId,
+        mutable: bool,
+        fields: &[FieldSig],
+        locals: &[(LocalId, Option<usize>)],
+    ) -> Vec<hir::Stmt> {
+        let span = self.ex(v).span;
+        let hidden = self.b.add_local("<unpacked>", link_ty, false, LocalKind::Var, span);
+        let mut stmts = vec![hir::Stmt::Local { local: hidden, init: Some(v) }];
+        for &(l, i) in locals {
+            let Some(f) = i.and_then(|i| fields.get(i).map(|f| (i, f))) else { continue };
+            let (i, f) = f;
+            let origin = self.ex(v).origin;
+            let base = self.add_expr(ExprKind::Local(hidden), link_ty, span, origin);
+            let place = self.add_expr(ExprKind::Deref(base), target, span, origin);
+            let field = self.add_expr(ExprKind::Field { base: place, field: f.def, index: i as u32 }, f.ty, span, origin);
+            let ty = self.types.link(mutable, f.ty);
+            let link = self.add_expr(ExprKind::Link { mutable, place: field }, ty, span, origin);
+            stmts.push(hir::Stmt::Local { local: l, init: Some(link) });
         }
-        hir::Stmt::Unpack { targets: out, value: v }
+        stmts
     }
 
     /// The fields of the unpacked value of type `t`, which must be a struct whose fields are all visible; `None` after

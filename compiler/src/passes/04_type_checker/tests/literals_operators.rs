@@ -19,6 +19,24 @@ fn literal_defaults() {
 }
 
 #[test]
+fn string_literals_are_links_to_arrays() {
+    let t = ok_main(
+        "s := \"Hello\"\n[]char t = \"Hi\"\nn := s.len\nu1 c = true\nanswer := if c { \"yes\" } else { \"no\" }\n\
+         same := if c { \"ab\" } else { \"cd\" }\nname := typeof(n)",
+    );
+    assert_eq!(local_ty(&t, "s"), "&[char; 5]");
+    assert_eq!(local_ty(&t, "t"), "[]char");
+    assert_eq!(local_ty(&t, "n"), "usize");
+    assert_eq!(local_ty(&t, "answer"), "[]char");
+    assert_eq!(local_ty(&t, "same"), "&[char; 2]");
+    assert_eq!(local_ty(&t, "name"), "&[char; 5]");
+    // a literal converted to a slice is built as one, without a dereference of the link
+    let b = main_body(&t);
+    assert!(b.exprs.iter().any(|e| matches!(&e.kind, ExprKind::Str(s) if s == b"Hi") && ty_name(&t, e.ty) == "[]char"));
+    err_main("mut s := \"ab\"\ns = \"abc\"", "expected `&[char; 2]`, found `&[char; 3]`");
+}
+
+#[test]
 fn literals_take_type_from_context() {
     let t = ok_main("u8 a = 200\nf64 e = 3\ni8 x = -128\nx2 := 7u64\nu64 y = 1 + 2\nf32 z = 1.5");
     assert_eq!(local_ty(&t, "x2"), "u64");
@@ -91,7 +109,7 @@ fn operator_errors() {
 /// `e == none` tests any optional for emptiness, also optionals whose payload has no `==`.
 #[test]
 fn compare_with_none() {
-    let src = "copy struct Node(i32 v)\n";
+    let src = "@copy struct Node(i32 v)\n";
     let t = ok(&format!(
         "{}u8 main() {{ ?*Node n = none\nu1 a = n == none\nu1 b = none != n\n?&i32 l = none\nu1 c = (l) == none\n0 }}",
         src
@@ -139,9 +157,9 @@ fn membership() {
     ok_main("x := 7\nu1 a = x in 0..10\nu1 b = x !in ..=3\n[i32; 3] xs = [1, 2, 3]\nu1 c = 2 in xs\nu1 d = 'c' in 'a'..='z'");
     err_main("[i32; 3] xs = [1, 2, 3]\nu1 c = 2u32 in xs", "mismatched types");
     err_main("u1 c = 2 in 5", "`in` cannot look for elements in a value of type `i32`");
-    err("copy struct P(i32 x)\nu8 main() { [P; 1] ps = [P(1)]\n u1 c = P(1) in ps\n 0 }", "elements of type `P` cannot be compared");
-    err("copy struct P(i32 x)\nu8 main() { u1 c = P(1) in P(0)..P(2)\n 0 }", "values of type `P` have no order");
+    err("@copy struct P(i32 x)\nu8 main() { [P; 1] ps = [P(1)]\n u1 c = P(1) in ps\n 0 }", "elements of type `P` cannot be compared");
+    err("@copy struct P(i32 x)\nu8 main() { u1 c = P(1) in P(0)..P(2)\n 0 }", "values of type `P` have no order");
     // a type answers `in` with its method `contains`
-    ok("copy struct Evens(u32 max)\nimpl Evens { u1 .contains(&u32 n) { *n % 2 == 0 && *n <= this.max } }\n\
+    ok("@copy struct Evens(u32 max)\nimpl Evens { u1 .contains(&u32 n) { *n % 2 == 0 && *n <= this.max } }\n\
         u8 main() { u1 c = 4u32 in Evens(10)\n 0 }");
 }

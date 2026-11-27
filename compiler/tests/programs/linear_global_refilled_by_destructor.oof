@@ -1,10 +1,11 @@
 //@ compile-fail: but the destruction of the global `holder` may refill it after `main` has ended
 // The destructors of other globals run after `main`: one that writes a linear global could leave a value in it.
+@linear
 struct Conn(i32 id)
 
 @tls mut ?Conn current = none
 
-@affine struct Refill(i32 k)
+struct Refill(i32 k)
 
 impl Refill {
     @implicit pub u0 drop(Self self) {

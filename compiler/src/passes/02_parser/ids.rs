@@ -209,7 +209,6 @@ impl Renumber {
             | ExprKind::Link { operand: e, .. }
             | ExprKind::New(e)
             | ExprKind::Discard(e)
-            | ExprKind::Ignore(e)
             | ExprKind::Assume(e)
             | ExprKind::Unwrap(e)
             | ExprKind::Abort(e)

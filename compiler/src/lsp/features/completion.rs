@@ -1,7 +1,8 @@
 //! Completion: the names in scope at the position (visible locals, the items of the module, its imports and the
 //! prelude, primitive types and the keywords that may start a statement or item there), the fields and methods of the
 //! receiver after `.`, the functions taking the receiver by value after `->` (also offered after the `.` of a receiver
-//! that may be moved, as `->name`, D101), and the items of the module, enum, struct or error set before `::`.
+//! that may be moved, as `->name`, D101), the items of the module, enum, struct or error set before `::`, and the
+//! attributes after `@` / `@!` ([`attributes`]).
 //!
 //! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
 //! comment. The client filters the items by the name being written.
@@ -21,6 +22,7 @@ use crate::passes::resolver::{Binding, ImplInfo};
 use super::FileView;
 use super::context::{BodyAt, Trigger, dereferenced, trigger};
 
+mod attributes;
 mod use_paths;
 
 /// The keywords that start a statement (besides expressions).
@@ -33,8 +35,7 @@ const STATEMENT_KEYWORDS: [&str; 16] = [
 const EXPRESSION_KEYWORDS: [&str; 8] = ["true", "false", "none", "some", "this", "new", "typeof", "sizeof"];
 
 /// The keywords and contextual keywords that start an item.
-const ITEM_KEYWORDS: [&str; 12] =
-    ["struct", "copy", "enum", "errset", "trait", "impl", "extern", "use", "extend", "pub", "mut", "smu"];
+const ITEM_KEYWORDS: [&str; 11] = ["struct", "enum", "errset", "trait", "impl", "extern", "use", "extend", "pub", "mut", "smu"];
 
 /// The primitive types.
 const PRIMITIVE_TYPES: [&str; 15] =
@@ -56,10 +57,19 @@ enum Rank {
 
 impl FileView<'_> {
     /// The completions at `position`.
-    pub fn completion(&self, position: Position) -> Vec<CompletionItem> {
+    /// The completions at `position`; `typed` is the character that triggered the request, if one did. `(` and `,`
+    /// trigger completion only inside the arguments of an attribute (`@impl(`).
+    pub fn completion(&self, position: Position, typed: Option<&str>) -> Vec<CompletionItem> {
         let Some(offset) = self.offset(position) else { return Vec::new() };
         let source = &self.analysis.program.module(self.module).source;
         let Some((start, trigger)) = trigger(source, offset) else { return Vec::new() };
+        let site = attributes::attribute_site(source, start);
+        if let Some(site) = site {
+            return self.attribute_items(&site, start);
+        }
+        if matches!(typed, Some("(" | ",")) {
+            return Vec::new();
+        }
         if let Some(path) = use_paths::use_path(source, start) {
             return self.use_path_items(&path);
         }
@@ -150,18 +160,19 @@ impl FileView<'_> {
         }
     }
 
-    /// The error ids that `oof::` may raise in the function the position lies in: those of its error set.
+    /// The error ids after `oof::`: those of the enclosing function's error set, or, in a function without an error
+    /// set, the ids of every error set visible here (for a panic `oof::ID!!`, D144).
     fn raised_error_items(&self, body: Option<&BodyAt>) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
-        let errset = body.and_then(|b| fn_sig(typed, b.owner)).and_then(|s| s.errset);
-        errset.map(|e| self.error_id_items(e)).unwrap_or_default()
+        match body.and_then(|b| fn_sig(typed, b.owner)).and_then(|s| s.errset) {
+            Some(errset) => self.error_id_items(errset),
+            None => self.ids_items(typed.errors.ids.clone()),
+        }
     }
 
-    /// The error ids of the error set type `ty`, each with the declaration of its set as documentation; an id whose
-    /// name occurs in several of the sets is offered qualified (`Set::ID`), as it must be written.
+    /// The error ids of the error set type `ty` (see [`Self::ids_items`]).
     fn error_id_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
-        let program = &self.analysis.program;
         let ids: Vec<DefId> = match typed.types.kind(ty) {
             TyKind::Errset(ErrsetTy::All) => typed.errors.ids.clone(),
             TyKind::Errset(ErrsetTy::Union(sets)) => {
@@ -170,6 +181,13 @@ impl FileView<'_> {
             }
             _ => Vec::new(),
         };
+        self.ids_items(ids)
+    }
+
+    /// The error ids `ids`, each with the declaration of its set as documentation; an id whose name occurs in several
+    /// of the sets is offered qualified (`Set::ID`), as it must be written.
+    fn ids_items(&self, ids: Vec<DefId>) -> Vec<CompletionItem> {
+        let program = &self.analysis.program;
         let name = |d: &DefId| program.def(*d).name.as_str();
         let ambiguous = |d: &DefId| ids.iter().filter(|e| name(e) == name(d)).count() > 1;
         let mut items = Vec::new();

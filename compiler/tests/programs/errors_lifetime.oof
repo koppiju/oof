@@ -6,8 +6,10 @@ use std.io
 
 errset E ( FAIL )
 
-copy struct Node(i32 v)
-copy struct Holder(?&Node link)
+@copy
+struct Node(i32 v)
+@copy
+struct Holder(?&Node link)
 
 u0 attach(&mut Holder h, u1 fail) !E {
     n := new Node(7)

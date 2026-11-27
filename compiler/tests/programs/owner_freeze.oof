@@ -3,7 +3,7 @@
 // `*Node` and read; taking the frozen list apart yields frozen parts, whose nodes are destroyed as usual.
 use std.io
 
-@affine struct Node(i32 v, ?*mut Node next)
+struct Node(i32 v, ?*mut Node next)
 
 impl Node {
     @implicit pub u0 drop(Self self) { io::println(f"drop {self.v}") }

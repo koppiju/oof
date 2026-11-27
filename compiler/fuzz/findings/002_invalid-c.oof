@@ -10,8 +10,8 @@
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
 errset Err ( BAD, WORSE )
-@affine struct S1(i32 v, *S2 f1)
-@affine struct S2(i32 v, i32 f1, ?&mut i32 f2)
+struct S1(i32 v, *S2 f1)
+struct S2(i32 v, i32 f1, ?&mut i32 f2)
 ?&mut S1 f1() !Err {
     none
 }

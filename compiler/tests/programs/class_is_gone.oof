@@ -1,4 +1,4 @@
-//@ compile-fail: `class` is gone: write `struct` (a move type that must be destroyed explicitly) and add `@affine`
+//@ compile-fail: `class` is gone: write `struct` (a move type whose values are destroyed implicitly), or `@linear struct`
 // `class` was removed in 0.0.5 (D82b); it is still reserved to explain the change.
 class Node(i32 v, ?*Node next)
 

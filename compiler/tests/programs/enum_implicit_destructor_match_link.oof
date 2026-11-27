@@ -3,13 +3,13 @@
 // when it is destroyed.
 use std.io
 
-@affine struct Leaf(i32 id)
+struct Leaf(i32 id)
 
 impl Leaf {
     @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
 
-@affine enum E(A(*Leaf l), B)
+enum E(A(*Leaf l), B)
 
 impl E {
     @implicit pub u0 drop(Self self) {

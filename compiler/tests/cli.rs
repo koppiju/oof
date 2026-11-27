@@ -86,7 +86,7 @@ fn static_mode_errors_name_the_attribute_and_the_reason() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("static_mode_check.oof:5:1: note: static mode is declared here"), "{stderr}");
     assert!(stderr.contains("note: `Node.prev` is declared here; the reason above is about it"), "{stderr}");
-    assert!(stderr.contains("note: hint: clear the stored links into the object"), "{stderr}");
+    assert!(stderr.contains("note: hint: clear the links into the object"), "{stderr}");
 }
 
 /// Runs `oofc check <file> <flags>`; returns the exit code, stdout and stderr.
@@ -141,13 +141,28 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert_eq!(code, Some(0));
     let header = "Advice: runtime bounds check B0001 remains in `at`: index into `values`\n";
     assert!(stdout.starts_with(header), "{stdout}");
-    assert!(stdout.contains("tests/programs/static_mode.oof:17:33 ]"), "{stdout}");
+    assert!(stdout.contains("tests/programs/static_mode.oof:18:33 ]"), "{stdout}");
     assert!(stdout.contains("╰────── bounds check"), "{stdout}");
     assert!(stdout.contains("Help: iterate with `for x in a`"), "{stdout}");
-    assert!(stdout.ends_with("2 entries (2 checks, 0 bookkeeping, 0 unsafe) in 2 functions\n"), "{stdout}");
+    assert!(stdout.ends_with("2 checks (with 0 bookkeeping operations), 0 unsafe in 2 functions\n"), "{stdout}");
 
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
-    assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:17:33\n"), "{stdout}");
+    assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:18:33\n"), "{stdout}");
+}
+
+/// D141: the locks and views of `lock` blocks are written by the program, so the report lists them only with
+/// `--report=all`; the checks they cause stay reported either way.
+#[test]
+fn explicit_lock_operations_are_listed_only_with_report_all() {
+    let file = std::path::Path::new("tests/programs/concurrency_transfer.oof");
+    let (code, default, _) = check_with(file, &["--report", "--diagnostics=plain"]);
+    assert_eq!(code, Some(0));
+    assert!(!default.contains("K0001") && !default.contains("acquire the lock"), "{default}");
+    assert!(default.contains("a shared view of `x` while the context runs"), "{default}");
+    let (_, all, _) = check_with(file, &["--report=all", "--diagnostics=plain"]);
+    assert!(all.contains("K0001  blocking"), "{all}");
+    let (_, json, _) = check_with(file, &["--report=json"]);
+    assert!(!json.contains("\"K0001\""), "{json}");
 }
 
 /// `--no-cycle-checks` removes the ownership cycle checks: the report no longer lists them, says how many were

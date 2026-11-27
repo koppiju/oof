@@ -1,10 +1,10 @@
 //! Copy types versus move types (`docs/language-reference/src/items/structs.md`, `docs/language-reference/src/items/enums.md`): a struct or
-//! enum declared `copy` is a copy type, so all its fields (payloads) must be copy types, it cannot have a destructor,
+//! enum declared `@copy` is a copy type, so all its fields (payloads) must be copy types, it cannot have a destructor,
 //! and its type parameters are implicitly bounded by `Copy`; every other struct or enum is moved. Structs may ask
 //! the compiler to implement traits for them with `@impl(Trait, ...)`. Whether a move type is affine or linear is
 //! decided in `affinity.rs`.
 //!
-//! The implicit bounds of the type parameters of a type (`Copy` for copy types, `Affine` for `@affine` types without a
+//! The implicit bounds of the type parameters of a type (`Copy` for copy types, `Affine` for affine types without a
 //! written destructor) are also *implied* where the type is applied to type parameters in the header of an impl
 //! (`impl Pair[T] { .. }`) or in the signature of a function (`T first[T](Pair[T] p)`), so generic code over such
 //! types does not have to repeat them.
@@ -17,24 +17,71 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::{Binding, DROP};
+use crate::datastructures::attributes::{ATTRIBUTES, AttrTarget, attribute, attributes_for};
 use crate::utils::diag::Diag;
+use crate::utils::suggest::closest;
+
+/// A struct or enum with an `@impl(..)` request: its definition, name, `copy` modifier and keyword.
+struct DeclaredType<'a> {
+    def: DefId,
+    name: &'a ast::Ident,
+    copy: Option<Span>,
+    keyword: &'static str,
+}
+
+/// How a struct or enum is declared (D137), with the span of its modifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TypeDecl {
+    /// `@copy struct` / `@copy enum`
+    Copy(Span),
+    /// `@linear struct` / `@linear enum`
+    Linear(Span),
+    /// without a modifier
+    Affine,
+}
+
+/// Where the attributes of an item of kind `kind` apply (`None`: the item takes no attributes).
+fn attr_target(kind: &ast::ItemKind) -> Option<AttrTarget> {
+    match kind {
+        ast::ItemKind::Struct(_) => Some(AttrTarget::Struct),
+        ast::ItemKind::Enum(_) => Some(AttrTarget::Enum),
+        ast::ItemKind::Fn(_) => Some(AttrTarget::Fn),
+        ast::ItemKind::Static(_) => Some(AttrTarget::Global),
+        ast::ItemKind::Impl(_) => Some(AttrTarget::Impl),
+        ast::ItemKind::Use(_)
+        | ast::ItemKind::Extend(_)
+        | ast::ItemKind::Errset(_)
+        | ast::ItemKind::Trait(_)
+        | ast::ItemKind::Extern(_) => None,
+    }
+}
+
+/// "structs", "`use` items", ...: the items of kind `kind`, for messages.
+fn item_kind_name(kind: &ast::ItemKind) -> &'static str {
+    match attr_target(kind) {
+        Some(t) => t.describe(),
+        None => match kind {
+            ast::ItemKind::Use(_) => "`use` items",
+            ast::ItemKind::Extend(_) => "`extend` items",
+            ast::ItemKind::Errset(_) => "error sets",
+            ast::ItemKind::Trait(_) => "traits",
+            _ => "`extern` blocks",
+        },
+    }
+}
 
 /// Attributes that no longer exist, with the replacement to suggest.
-const REMOVED_ATTRS: [(&str, &str); 2] = [
-    ("copy", "declare a copy type as `copy struct` or `copy enum`"),
-    ("clone", "write `@impl(Clone)` to let the compiler implement `Clone`"),
-];
+const REMOVED_ATTRS: [(&str, &str); 1] = [("clone", "write `@impl(Clone)` to let the compiler implement `Clone`")];
 
 impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
     // attributes
     // --------------------------------------------------------------------------------------------
 
-    /// Reports the removed attributes `@copy` and `@clone`, `@impl` on items other than structs, and `@affine` on
-    /// items other than structs and enums.
+    /// Checks the attributes of `item` against the attribute table (`datastructures::attributes`): removed ones
+    /// (`@clone`, `@affine`), unknown ones and ones that do not apply to the kind of item.
     pub(super) fn check_item_attrs(&mut self, item: &ast::Item) {
-        let is_struct = matches!(item.kind, ast::ItemKind::Struct(_));
-        let is_type = is_struct || matches!(item.kind, ast::ItemKind::Enum(_));
+        let target = attr_target(&item.kind);
         for a in &item.attrs {
             if let Some((_, hint)) = REMOVED_ATTRS.iter().find(|(name, _)| *name == a.name.name) {
                 self.error_because(
@@ -43,31 +90,77 @@ impl<'p> Checker<'p> {
                     "it was replaced by a keyword or another attribute (D59)",
                     hint,
                 );
-            } else if a.name.name == "impl" && !is_struct {
-                self.error_because(
-                    a.span,
-                    "`@impl` is only allowed on structs",
-                    "the compiler implements traits from the fields of a struct",
-                    "remove `@impl`",
-                );
-            } else if a.name.name == "affine" && !is_type {
-                self.error_notes(
-                    a.span,
-                    "`@affine` is only allowed on structs and enums",
-                    vec![
-                        "it makes the values of a type destroyable implicitly everywhere".into(),
-                        "hint: remove `@affine`".into(),
-                    ],
-                );
+            } else if a.name.name == "affine" {
+                self.removed_affine(item, a.span);
+            } else if a.name.name == "pub_init" || a.name.name == "explicit" && target == Some(AttrTarget::Fn) {
+                // reported where the item is collected (`@pub_init`) or its signature is checked (`@explicit`)
+            } else {
+                self.check_attr(a, target, item_kind_name(&item.kind));
             }
         }
     }
 
-    /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement: `Clone` and `Fmt` (D115); `Clone`
-    /// (and `Copy`) on a copy struct is redundant.
+    /// Checks the inner attributes `@!name` of the current module.
+    pub(super) fn check_module_attrs(&mut self, attrs: &[ast::Attribute]) {
+        for a in attrs {
+            self.check_attr(a, Some(AttrTarget::Module), "modules");
+        }
+    }
+
+    /// The attribute `a` on an item of kind `target` (`None`: one that takes no attributes, `what` in messages): it
+    /// must exist and apply there.
+    fn check_attr(&mut self, a: &ast::Attribute, target: Option<AttrTarget>, what: &str) {
+        let name = a.name.name.as_str();
+        let Some(spec) = attribute(name) else {
+            let here: Vec<String> = target
+                .map(|t| attributes_for(t).map(|s| format!("`@{}`", s.name)).collect())
+                .unwrap_or_default();
+            let mut d = self.err(a.span, format!("unknown attribute `@{name}`"));
+            if let Some(near) = closest(name, ATTRIBUTES.iter().map(|s| s.name)) {
+                d = d.hint(format!("did you mean `@{near}`?"));
+            }
+            d = match here.is_empty() {
+                true => d.note(format!("{what} take no attributes")),
+                false => d.note(format!("the attributes of {what} are {}", here.join(", "))),
+            };
+            let d = d.fix(self.removal(format!("remove `@{name}`"), a.span));
+            self.emit(d);
+            return;
+        };
+        if target.is_none_or(|t| !spec.applies_to(t)) {
+            let d = self
+                .err(a.span, format!("`@{name}` cannot be written on {what}"))
+                .note(format!("`@{name}` applies to {}: {}", spec.targets_text(), spec.doc))
+                .fix(self.removal(format!("remove `@{name}`"), a.span));
+            self.emit(d);
+        }
+    }
+
+    /// `@affine` (at `attr`) was removed by D137: structs and enums are affine unless declared `@linear`.
+    fn removed_affine(&mut self, item: &ast::Item, attr: Span) {
+        let linear = match &item.kind {
+            ast::ItemKind::Struct(s) => s.linear,
+            ast::ItemKind::Enum(e) => e.linear,
+            _ => None,
+        };
+        let mut d = self
+            .err(attr, "the attribute `@affine` does not exist any more")
+            .note("structs and enums are affine by default: their values are destroyed implicitly where they go out of scope")
+            .note("only types declared `@linear struct` / `@linear enum` must be destroyed explicitly");
+        if let Some(linear) = linear {
+            d = d.local_label(linear, "`@linear` asks for the opposite: values that must be consumed explicitly");
+        }
+        let d = d.fix(self.removal("remove `@affine`", attr));
+        self.emit(d);
+    }
+
+    /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement for structs and enums (D143):
+    /// `Clone`, `Fmt` (D115) and `Eq`; `Clone` (and `Copy`) on a copy type is redundant.
     pub(super) fn collect_impl_requests(&mut self) {
-        let items: Vec<_> = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, *s)).collect();
-        for (def, module, item, s) in items {
+        let structs = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, &s.name, s.copy, "struct"));
+        let enums = self.enum_items.iter().map(|(d, (m, i, e))| (*d, *m, *i, &e.name, e.copy, "enum"));
+        let items: Vec<_> = structs.chain(enums).collect();
+        for (def, module, item, name, copy, keyword) in items {
             self.enter_module(module);
             for a in item.attrs.iter().filter(|a| a.name.name == "impl") {
                 if a.args.is_empty() {
@@ -75,7 +168,8 @@ impl<'p> Checker<'p> {
                 }
                 for arg in &a.args {
                     if let Some(tr) = self.requested_trait(arg) {
-                        self.impl_request(def, s, tr, arg);
+                        let ty = DeclaredType { def, name, copy, keyword };
+                        self.impl_request(&ty, tr, arg);
                     }
                 }
             }
@@ -97,10 +191,10 @@ impl<'p> Checker<'p> {
         self.resolve_trait(path, arg.span)
     }
 
-    /// `@impl(tr)` on the struct `def`.
-    fn impl_request(&mut self, def: DefId, s: &ast::StructItem, tr: DefId, arg: &ast::Expr) {
-        let (name, tn) = (&s.name.name, self.program.def(tr).name.clone());
-        if let Some(copy) = s.copy
+    /// `@impl(tr)` on the struct or enum `ty`.
+    fn impl_request(&mut self, ty: &DeclaredType, tr: DefId, arg: &ast::Expr) {
+        let (def, name, tn) = (ty.def, &ty.name.name, self.program.def(tr).name.clone());
+        if let Some(copy) = ty.copy
             && (Some(tr) == self.lang.clone || Some(tr) == self.lang.copy)
         {
             let msg = format!("`@impl({})` is redundant: `{}` is a copy type", tn, name);
@@ -112,17 +206,19 @@ impl<'p> Checker<'p> {
         } else if Some(tr) == self.lang.copy {
             let msg = format!("the move type `{}` cannot implement `Copy`", name);
             let d = Diag::error(self.module, arg.span, msg)
-                .label(self.module, s.name.span, format!("`{}` is declared without `copy`", name))
-                .note(format!("hint: declare `copy struct {}` if all its fields are copy types", name));
+                .label(self.module, ty.name.span, format!("`{}` is declared without `@copy`", name))
+                .note(format!("hint: declare `copy {} {}` if all its fields are copy types", ty.keyword, name));
             self.diags.push(d);
         } else if Some(tr) == self.lang.clone {
             self.derived_clone.insert(def);
             self.clone_requests.insert(def, arg.span);
         } else if Some(tr) == self.lang.fmt {
             self.derived_fmt.insert(def);
+        } else if Some(tr) == self.lang.eq {
+            self.derived_eq.insert(def);
         } else {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
-            let why = "only `Clone` and `Fmt` can be requested with `@impl`";
+            let why = "only `Clone`, `Fmt` and `Eq` can be requested with `@impl`";
             self.error_because(arg.span, msg, why, format!("write `impl {} for {} {{ .. }}`", tn, name));
         }
     }
@@ -132,26 +228,29 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// The bound that the declaration of the struct or enum `def` puts on its type parameters implicitly: `Copy` for a
-    /// copy type (so that every instance is a copy type), `Affine` for an `@affine` type without a written
-    /// destructor (so that its field-wise implicit destructor can destroy every field of every instance).
+    /// copy type (so that every instance is a copy type), `Affine` for an affine type (declared without `@linear`,
+    /// D137) without a written destructor (so that its field-wise implicit destructor can destroy every field of
+    /// every instance).
     pub(super) fn implicit_param_bound(&self, def: DefId) -> Option<DefId> {
-        let (item, copy) = self.type_decl(def)?;
-        if copy.is_some() {
-            self.lang.copy
-        } else if Self::has_attr(&item.attrs, "affine") && self.program.assoc_fns(def, DROP).is_empty() {
-            self.lang.affine
-        } else {
-            None
+        match self.type_decl(def)? {
+            TypeDecl::Copy(_) => self.lang.copy,
+            TypeDecl::Affine if self.program.assoc_fns(def, DROP).is_empty() => self.lang.affine,
+            _ => None,
         }
     }
 
-    /// The item declaring the struct or enum `def` and the span of its `copy` modifier.
-    pub(super) fn type_decl(&self, def: DefId) -> Option<(&'p ast::Item, Option<Span>)> {
-        match (self.struct_items.get(&def), self.enum_items.get(&def)) {
-            (Some((_, item, s)), _) => Some((item, s.copy)),
-            (None, Some((_, item, e))) => Some((item, e.copy)),
-            (None, None) => None,
-        }
+    /// How the struct or enum `def` is declared: `copy`, `linear` or (without a modifier) affine.
+    pub(super) fn type_decl(&self, def: DefId) -> Option<TypeDecl> {
+        let (copy, linear) = match (self.struct_items.get(&def), self.enum_items.get(&def)) {
+            (Some((_, _, s)), _) => (s.copy, s.linear),
+            (None, Some((_, _, e))) => (e.copy, e.linear),
+            (None, None) => return None,
+        };
+        Some(match (copy, linear) {
+            (Some(copy), _) => TypeDecl::Copy(copy),
+            (None, Some(linear)) => TypeDecl::Linear(linear),
+            (None, None) => TypeDecl::Affine,
+        })
     }
 
     /// Adds the implicit bounds of their declarations to the type parameters of every struct and enum, and the
@@ -242,11 +341,11 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// A copy type `def` (declared with the modifier `copy` at `copy`): every field or payload must be a copy type,
-    /// and it cannot have a destructor; `@affine` (at `affine`) is redundant.
-    pub(super) fn check_copy_type(&mut self, def: DefId, copy: Span, members: &[Member], affine: Option<Span>) {
+    /// and it cannot have a destructor.
+    pub(super) fn check_copy_type(&mut self, def: DefId, copy: Span, members: &[Member]) {
         let n = self.program.def(def).name.clone();
         let declared = format!("`{n}` is declared a copy type here");
-        let hint = format!("hint: remove `copy` to make `{n}` a move type");
+        let hint = format!("hint: remove `@copy` to make `{n}` a move type");
         for m in members {
             if !self.is_copy(m.ty) {
                 let msg = format!("{} of the copy type `{n}` has type `{}`, which is not a copy type", m.desc, self.ty_str(m.ty));
@@ -262,61 +361,69 @@ impl<'p> Checker<'p> {
             let diag = Diag::error(d.module, d.span, format!("the copy type `{n}` cannot have a destructor"))
                 .label(self.module, copy, declared)
                 .note("the values of a copy type are duplicated bit by bit and never destroyed")
-                .note(format!("hint: remove `copy` to make `{n}` a move type with a destructor"));
+                .note(format!("hint: remove `@copy` to make `{n}` a move type with a destructor"));
             self.diags.push(diag);
-        }
-        if let Some(attr) = affine {
-            let d = Diag::warning(self.module, attr, format!("`@affine` is redundant: `{n}` is a copy type"))
-                .label(self.module, copy, format!("`{n}` is declared a copy type here"))
-                .note("copy types are affine: their values may always go out of scope")
-                .note("hint: remove `@affine`");
-            self.diags.push(d);
         }
     }
 
-    /// `@impl(Tr)` of the trait `tr` (`Clone` or `Fmt`, `docs/language-reference/src/items/structs.md#impl`) on the
-    /// struct `def`: every field type must implement `tr` (fields whose type depends on a type parameter: for the
-    /// instances that do); `does` says what the implementation does with every field.
-    pub(super) fn check_derived_fields(&mut self, def: DefId, s: &ast::StructItem, tr: DefId, does: &str) {
-        let sig = self.structs[&def].clone();
+    /// `@impl(Tr)` of the trait `tr` (`Clone`, `Fmt` or `Eq`, `docs/language-reference/src/items/structs.md#impl`)
+    /// on the struct or enum `def` named `name` with the `members` (fields, or the payload fields of all variants):
+    /// every member type must implement `tr` (members whose type depends on a type parameter: for the instances that
+    /// do); `does` says what the implementation does with every member.
+    pub(super) fn check_derived_fields(&mut self, name: &str, members: &[Member], tr: DefId, does: &str) {
         let tn = self.program.def(tr).name.clone();
-        for (f, ast_f) in sig.fields.iter().zip(&s.fields) {
-            if !self.types.has_params(f.ty) && !self.implements(f.ty, tr) {
-                let ts = self.ty_str(f.ty);
-                let msg = format!("field `{}` of type `{}` does not implement `{tn}`", f.name, ts);
+        for m in members {
+            if !self.types.has_params(m.ty) && !self.implements(m.ty, tr) {
+                let ts = self.ty_str(m.ty);
+                let msg = format!("{} of type `{}` does not implement `{tn}`", m.desc, ts);
                 self.error_because(
-                    ast_f.span,
-                    format!("`@impl({tn})` is not possible for `{}`: {}", s.name.name, msg),
+                    m.span,
+                    format!("`@impl({tn})` is not possible for `{name}`: {msg}"),
                     does,
-                    format!("implement `{tn}` for `{ts}`, or write `impl {tn} for {} {{ .. }}` by hand", s.name.name),
+                    format!("implement `{tn}` for `{ts}`, or write `impl {tn} for {name} {{ .. }}` by hand"),
                 );
             }
         }
     }
 
-    /// `@impl(Clone)` on the struct `def` (D138): no field may hold a link (or slice), also not inside an
+    /// The traits requested with `@impl(..)` of the struct or enum `def` named `name` with the `members`, checked
+    /// against its members (`Clone` also against links, D138).
+    pub(super) fn check_derived_traits(&mut self, def: DefId, name: &ast::Ident, members: &[Member]) {
+        if let Some(clone) = self.lang.clone.filter(|_| self.derived_clone.contains(&def))
+            && !self.check_derived_clone_links(def, name, members)
+        {
+            self.check_derived_fields(&name.name, members, clone, "the implicit `clone` clones every field");
+        }
+        if let Some(fmt) = self.lang.fmt.filter(|_| self.derived_fmt.contains(&def)) {
+            self.check_derived_fields(&name.name, members, fmt, "the implicit `fmt` writes every field");
+        }
+        if let Some(eq) = self.lang.eq.filter(|_| self.derived_eq.contains(&def)) {
+            self.check_derived_fields(&name.name, members, eq, "the implicit `eq` compares every field");
+        }
+    }
+
+    /// `@impl(Clone)` on the struct or enum `def` (D138): no member may hold a link (or slice), also not inside an
     /// optional, an array or an inline struct or enum. A clone made field by field would link into the original
     /// value (a cloned list node's `prev` points into the old list), and copying a `&mut` link out of the
     /// read-only `&Self` would give write access through it. The error is reported at `Clone` in the attribute,
-    /// with a label on every such field. Returns whether it was reported.
-    pub(super) fn check_derived_clone_links(&mut self, def: DefId, s: &ast::StructItem) -> bool {
-        let sig = self.structs[&def].clone();
+    /// with a label on every such member. Returns whether it was reported.
+    fn check_derived_clone_links(&mut self, def: DefId, name: &ast::Ident, members: &[Member]) -> bool {
         let mut linking = Vec::new();
-        for (f, ast_f) in sig.fields.iter().zip(&s.fields) {
-            if let Some(link) = self.link_stored_inline(f.ty, &mut Vec::new()) {
-                let (ty, link) = (self.ty_str(f.ty), self.ty_str(link));
+        for m in members {
+            if let Some(link) = self.link_stored_inline(m.ty, &mut Vec::new()) {
+                let (ty, link) = (self.ty_str(m.ty), self.ty_str(link));
                 let label = match ty == link {
-                    true => format!("`{}` holds a link (`{ty}`)", f.name),
-                    false => format!("`{}` holds a link: `{ty}` stores `{link}`", f.name),
+                    true => format!("{} holds a link (`{ty}`)", m.desc),
+                    false => format!("{} holds a link: `{ty}` stores `{link}`", m.desc),
                 };
-                linking.push((ast_f.span, label));
+                linking.push((m.span, label));
             }
         }
         if linking.is_empty() {
             return false;
         }
-        let name = &s.name.name;
-        let at = self.clone_requests.get(&def).copied().unwrap_or(s.name.span);
+        let name = &name.name;
+        let at = self.clone_requests.get(&def).copied().unwrap_or(self.program.def(def).span);
         let msg = format!("`Clone` cannot be implemented for `{name}`: it has fields that hold links");
         let mut d = self.err(at, msg);
         for (span, label) in linking {

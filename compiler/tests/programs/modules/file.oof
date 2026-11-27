@@ -2,6 +2,7 @@
 // `File` is consumed only by `File::close`.
 use std.io
 
+@linear
 pub struct File(i32 fd)
 
 impl File {

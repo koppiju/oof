@@ -194,6 +194,7 @@ emptiness of [arrays of linear elements](../ownership/lifecycle.md#arrays-of-lin
   returns the old one.
 
 ```oof
+@linear
 struct Conn(i32 id)
 smu [Conn] pool = new [Conn]
 @tls mut ?Conn current = none

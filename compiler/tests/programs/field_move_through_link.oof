@@ -1,8 +1,9 @@
 //@ compile-fail: out of `b.p`: the field is reached through a link and is not optional
 // A non-optional field cannot be moved out through a link (since 0.0.6; before, its availability was tracked at
 // run time by the checks `I`). Declaring the field `?*Point` lets `steal` take it, leaving `none`.
-copy struct Point(i32 x, i32 y)
-@affine struct Box(*Point p, i32 k)
+@copy
+struct Point(i32 x, i32 y)
+struct Box(*Point p, i32 k)
 *Point steal(&mut Box b) { b.p }
 u8 main() {
     mut b := new Box(new Point(1, 2), 3)

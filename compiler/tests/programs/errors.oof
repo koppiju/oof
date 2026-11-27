@@ -55,7 +55,8 @@ u32 sum_valid([[]char; 4] xs) {
     total
 }
 
-copy struct Store([i32; 3] items)
+@copy
+struct Store([i32; 3] items)
 
 impl Store {
     &i32 .get(usize i) !RangeErr {

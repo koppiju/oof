@@ -63,8 +63,8 @@ functions and of their instances refer to the generic definitions.
 
 - **Hover** shows the declaration of the name under the cursor in source syntax: the type of a local or parameter
   (also an inferred one, `mut usize i`), the type of a field, the signature of a function or method
-  (`u0 mut.shift(i32 d)`), the kind of a type (`copy struct Point(i32 x, i32 y)`, `affine struct`, `linear struct`,
-  `copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
+  (`u0 mut.shift(i32 d)`), the kind of a type (`@copy struct Point(i32 x, i32 y)`, `affine struct`, `@linear struct`,
+  `@copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
   (*field* in `Point`) and its doc comment (the `///` lines before the declaration). At an operation with a
   remaining runtime check, the hover also shows the entry of the instrumentation report with its reasons and hints.
 - **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, error id, or
@@ -97,7 +97,15 @@ After an edit, the next request waits for the front end only (see above).
   `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share
   a name), each with the declaration of its set. In a `use` or `extend` item, completion offers the roots `std`
   and `src`, after `std.` the modules of the standard library, after `.` or `src.` (and further components) the
-  modules and directories there, unsaved files included, and after `::` the public items of the module.
+  modules and directories there, unsaved files included, and after `::` the public items of the module. *Since
+  0.0.7* the separator is corrected on the way: after `use .geo.` the public items of `geo` are offered as well,
+  labelled `::Point`, and accepting one writes `use .geo::Point`; after `use std::` the submodules are offered as
+  `.io`, and accepting one writes `use std.io`. Also *since 0.0.7*, attributes are completed from the compiler's table of attributes: after `@` (which triggers completion)
+  the attributes that apply to the item that follows (`@impl` before a struct, `@tls` before a global, `@implicit`
+  in an `impl` block, ...), after `@!` at the start of a module the inner attributes, and inside `@impl(` (and after
+  each `,` there; `(` and `,` trigger completion only in attribute arguments) the traits the compiler can implement
+  that the attribute does not list yet, without `Clone` for a type with link fields. Each entry says what the attribute does; `@impl` is inserted as `@impl(..)` with the
+  cursor between the parentheses, and `@static` is offered with and without `(bounds)`.
 - **Signature help** shows the declaration of the function, method, constructor (`Point(`) or variant called at
   the cursor and highlights the parameter of the argument being written, counted by the commas before the cursor
   (nested calls and brackets are skipped). In a move call `x->f(` the receiver is the first argument, so the second
@@ -111,18 +119,19 @@ After an edit, the next request waits for the front end only (see above).
 - **Semantic tokens** classify every name by what it denotes, so that types and values are told apart where the
   syntax cannot (`f[x]` applies a generic function to the type `x` or indexes the array `f`): structs, enums,
   traits, type parameters, primitive types, functions, methods, fields, parameters, locals and globals, variants
-  and error ids, modules; besides keywords, the contextual modifier `copy` and attributes (`@affine`). Mutable
+  and error ids, modules; besides keywords, attributes (`@copy`, `@impl(Clone)`). Mutable
   variables (`mut`, `smu`) carry the modifier `mutable`, declarations `declaration`, names of the standard library
   `defaultLibrary`. A function called with `->` is a method, like one called with `.`. Only the control-flow
-  keywords (`if`, `match`, `return`, `use`, ...) and `unsafe` (*since 0.0.7*) have the type `keyword`; the others
+  keywords (`if`, `match`, `return`, `use`, ...), `unsafe` and `discard` (*since 0.0.7*) have the type `keyword`; the others
   have types of their own that editors can colour separately: `declarationKeyword` (`struct`, `enum`, `trait`,
   `impl`, `errset`, `extern`, `fn`), `modifierKeyword` (`mut`, `override`, and since 0.0.7 `as` and the `own` of
-  `#own T`), `visibilityModifier` (`pub`, `copy`) and `constantKeyword` (`true`, `false`, `none`, `some`). The
-  operator words (`new`, `typeof`, `sizeof`), `this`, `Self`, `discard` and `ignore` are left to the editor's syntax
+  `#own T`), `visibilityModifier` (`pub`) and `constantKeyword` (`true`, `false`, `none`, `some`). The
+  operator words (`new`, `typeof`, `sizeof`), `this` and `Self` are left to the editor's syntax
   colouring. Keywords in the holes of f-strings are classified like any others. The VS Code extension maps these
   types to the scopes its grammar uses for the same words.
 - **Code actions** offer the mechanical fixes of diagnostics as quick fixes: replacing `class` by `struct` (or
-  `@affine struct`), removing `static` from a global, replacing the braces of an enum's variant list by parentheses,
+  adding `@linear`), removing the removed attribute `@affine`, declaring a struct `@linear` whose fields cannot be
+  destroyed implicitly, rewriting the prefixes `copy struct` / `linear struct` to the attributes `@copy` / `@linear`, removing `static` from a global, replacing the braces of an enum's variant list by parentheses,
   removing `@explicit` or a misplaced `@implicit`, replacing `!!` on an optional by `?!`, and removing `!` or `!!`
   after a value that cannot fail. The same fixes appear as hints in the output of `oofc check`.
 

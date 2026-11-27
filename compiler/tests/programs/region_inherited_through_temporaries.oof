@@ -5,7 +5,7 @@
 // closed as the region of the parameter, which the caller built with a link inside. (The analysis lost that
 // dependency when the temporaries died, and proved the check.)
 use std.io
-@affine struct Node(i32 v, ?*mut Node next, ?&Node prev)
+struct Node(i32 v, ?*mut Node next, ?&Node prev)
 ?*mut Node behead(?*mut Node t) {
     mut ?*mut Node tt = t
     mut n := tt?!

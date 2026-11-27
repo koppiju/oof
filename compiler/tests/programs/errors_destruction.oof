@@ -5,7 +5,7 @@ use std.io
 
 errset E ( BAD )
 
-@affine struct Noisy(i32 id)
+struct Noisy(i32 id)
 
 impl Noisy {
     @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }

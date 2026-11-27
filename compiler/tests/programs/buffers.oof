@@ -1,7 +1,7 @@
 //@ run
 use std.io
 
-@affine struct Item(i32 v, ?*Item child)
+struct Item(i32 v, ?*Item child)
 
 u8 main() {
     mut b := new [i32]

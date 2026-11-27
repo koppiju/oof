@@ -38,7 +38,7 @@ fn one_instance_per_type_argument_list() {
 #[test]
 fn generic_structs_become_concrete_structs() {
     let (p, t) = mono(
-        "copy struct Pair[A, B](A first, B second)\n\
+        "@copy struct Pair[A, B](A first, B second)\n\
          u8 main() { p := Pair(1u8, true); q := Pair(p, 2); 0 }",
     );
     // `Formatter` is the struct of the standard library that f-strings are written to
@@ -65,7 +65,7 @@ fn generic_structs_become_concrete_structs() {
 #[test]
 fn trait_calls_resolve_to_impls_and_provided_functions() {
     let (p, t) = mono(
-        "copy struct P(i32 v)\n\
+        "@copy struct P(i32 v)\n\
          impl Ord for P { Ordering .cmp(&P o) { if this.v < o.v { Ordering::Less } else if this.v == o.v { Ordering::Equal } else { Ordering::Greater } } }\n\
          u1 f(P a, P b) { a < b }\n\
          u8 main() { x := 3 < 4; 0 }",
@@ -80,7 +80,7 @@ fn trait_calls_resolve_to_impls_and_provided_functions() {
 fn intrinsic_impls_are_synthesized() {
     let (p, t) = mono(
         "use std.cmp::max;\n\
-         @impl(Clone) @affine struct S(*i32 v)\n\
+         @impl(Clone) struct S(*i32 v)\n\
          u8 main() { m := max(1, 2); s := S(new 1); c := s.clone(); 0 }",
     );
     let names = body_names(&p, &t);

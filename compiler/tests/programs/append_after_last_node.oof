@@ -1,10 +1,9 @@
 //@ run
-//@ report: 0 entries
+//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe in 0 functions
 // The owner's example of D132: the loop ends when `curr.next` is `none`, so storing the new node into it destroys
 // nothing — no lifetime check, and no link counts that only the check would observe.
 use std.io::println
 
-@affine
 pub struct Node (
     u32 value,
     ?*mut Node next,

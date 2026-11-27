@@ -4,7 +4,7 @@
 use super::*;
 
 /// Nodes that can be linked from other nodes (stored links keep the lifetime checks of their destruction).
-const PEER: &str = "@affine struct Node(i32 v, ?&Node peer)\n\
+const PEER: &str = "struct Node(i32 v, ?&Node peer)\n\
                     u0 link(&mut Node a, &Node b) { a.peer = some(b) }\n";
 
 /// `main` creating two linked nodes and unlinking them, followed by `rest`; `b` is destroyed before `a`, so its
@@ -88,7 +88,7 @@ fn facts_depend_on_the_index_locals_of_their_places() {
 }
 
 /// A list whose nodes link back to their predecessors (stored links keep the lifetime checks of overwrites).
-const LIST: &str = "@affine struct Node(u32 value, ?*mut Node next, ?&mut Node prev)\n";
+const LIST: &str = "struct Node(u32 value, ?*mut Node next, ?&mut Node prev)\n";
 
 /// `append` walking to the last node and storing a new node into its `next` (the owner's example of D132),
 /// with `before` run before the store, and a `main` calling it.

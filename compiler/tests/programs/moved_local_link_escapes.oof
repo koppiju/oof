@@ -3,9 +3,11 @@
 // in a heap object would dangle, so the lifetime check `L` of the storage fails.
 use std.io
 
-copy struct Node(i32 v)
-@affine struct S(i32 a, *Node b)
-copy struct Holder(?&i32 r)
+@copy
+struct Node(i32 v)
+struct S(i32 a, *Node b)
+@copy
+struct Holder(?&i32 r)
 
 S escape(&mut Holder h) {
     s := S(1, new Node(2))

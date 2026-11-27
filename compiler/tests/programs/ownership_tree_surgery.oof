@@ -3,8 +3,8 @@
 // (unlinking, rotation through a cursor link) or from beside it (moving a subtree to a sibling).
 use std.io
 
-@affine struct Node(i32 v, ?*mut Node next)
-@affine struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)
+struct Node(i32 v, ?*mut Node next)
+struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)
 
 u0 unlink_after(&mut Node p) {
     mut ?*mut Node victim = p.next

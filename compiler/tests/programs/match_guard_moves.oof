@@ -3,7 +3,7 @@
 // nothing if its guard fails, and the next arm sees the unchanged scrutinee (book: expr/match.md, "Guards").
 use std.io
 
-@affine struct Leaf(
+struct Leaf(
     i32 id,
 )
 
@@ -13,7 +13,7 @@ impl Leaf {
     }
 }
 
-@affine enum Tree(
+enum Tree(
     Leaf(*Leaf),
     Pair(*Leaf, *Leaf),
 )

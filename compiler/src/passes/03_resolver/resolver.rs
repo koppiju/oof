@@ -117,6 +117,13 @@ fn std_module_source(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The source of the embedded standard library module `name` and the names of the intrinsic functions it declares
+/// (for tools that list a module's items without loading it).
+pub fn std_module(name: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    let source = std_module_source(name)?;
+    Some((source, std_module_intrinsics(name).iter().map(|(n, _)| *n).collect()))
+}
+
 /// Intrinsic functions declared by embedded standard library modules.
 fn std_module_intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
     match name {
@@ -124,6 +131,7 @@ fn std_module_intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
         PRELUDE => &[
             ("replace", Intrinsic::Replace),
             ("swap", Intrinsic::Swap),
+            ("ignore", Intrinsic::Ignore),
             ("unlinked", Intrinsic::Unlinked),
             ("owns", Intrinsic::Owns),
             ("unviewed", Intrinsic::Unviewed),
@@ -711,8 +719,8 @@ mod tests {
     #[test]
     fn collects_items_and_children() {
         let (p, d) = load(
-            "copy struct Point(i32 x, i32 y)\n\
-             copy enum Color(Red, Green)\n\
+            "@copy struct Point(i32 x, i32 y)\n\
+             @copy enum Color(Red, Green)\n\
              errset IoErr ( NOT_FOUND, DENIED )\n\
              i32 add(i32 a, i32 b) { return a + b; }\n\
              i32 add(i32 a) { return a; }\n",
@@ -735,13 +743,13 @@ mod tests {
 
     #[test]
     fn duplicate_items_are_reported() {
-        let src = "copy struct A(i32 x)\ncopy struct A(i32 y)\n";
+        let src = "@copy struct A(i32 x)\n@copy struct A(i32 y)\n";
         let (_, d) = load(src);
         assert_eq!(d.errors().count(), 1);
         let e = d.errors().next().unwrap();
         assert_eq!(e.labels_by_line(src), vec!["1: first declared here"]);
         assert_eq!(e.hints(), vec!["rename one of the items"]);
-        let src = "copy struct B(i32 x, u1 x)\n";
+        let src = "@copy struct B(i32 x, u1 x)\n";
         let (_, d) = load(src);
         assert_eq!(d.errors().next().unwrap().labels_by_line(src), vec!["1: first declared here"]);
     }
@@ -778,7 +786,7 @@ mod tests {
 
     #[test]
     fn impl_functions_are_associated() {
-        let (p, d) = load("copy struct C(i32 n)\nimpl C { C make() { return C(0); } u0 mut.inc() { this.n += 1; } }\n");
+        let (p, d) = load("@copy struct C(i32 n)\nimpl C { C make() { return C(0); } u0 mut.inc() { this.n += 1; } }\n");
         assert!(!d.has_errors(), "{:?}", d.list);
         let Some(Binding::Def(c)) = p.lookup(p.root, "C") else { panic!() };
         assert_eq!(p.assoc_fns(c, "make").len(), 1);
@@ -794,7 +802,7 @@ mod tests {
     fn modules_are_named_after_their_files() {
         let mut files = Overlay::default();
         files.set(PathBuf::from("/p/examples/app.oof"), "use .geo.shapes\nuse src.app\nu8 main() { 0 }\n".into());
-        files.set(PathBuf::from("/p/examples/geo/shapes.oof"), "pub copy struct S(i32 x)\n".into());
+        files.set(PathBuf::from("/p/examples/geo/shapes.oof"), "@copy pub struct S(i32 x)\n".into());
         let mut diags = Diags::default();
         let p = load_program_from(FsPath::new("/p/examples/app.oof"), &files, &mut diags);
         assert!(!diags.has_errors(), "{:?}", diags.list);

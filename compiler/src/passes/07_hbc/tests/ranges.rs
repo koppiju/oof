@@ -178,7 +178,7 @@ fn ranges_of_linked_locals_are_unknown() {
     assert_eq!(checked(through_call), vec![Add]);
     let through_write = "u0 f(usize n) { mut i := 0usize\n r := &mut i\n if i < n { *r = n\n i += 1 } }";
     assert_eq!(checked(through_write), vec![Add]);
-    let by_destructor = "@affine struct Bumper(&mut u8 p)\nimpl Bumper { @implicit pub u0 drop(Self self) { *self.p = 255 } }\n\
+    let by_destructor = "struct Bumper(&mut u8 p)\nimpl Bumper { @implicit pub u0 drop(Self self) { *self.p = 255 } }\n\
                          u0 f() { mut u8 i = 0\n if i < 10 { { b := Bumper(&mut i) }\n i += 1 } }";
     assert_eq!(checked(by_destructor), vec![Add]);
 }
@@ -231,7 +231,7 @@ fn loop_heads_are_the_targets_of_back_edges() {
 // ---- field range invariants ----
 
 /// A generator whose state every store keeps below 2^31, and code using it.
-const RNG: &str = "copy struct Rng(u64 state)\n\
+const RNG: &str = "@copy struct Rng(u64 state)\n\
                    impl Rng { u64 mut.next() { this.state = (this.state * 1103515245 + 12345) % 2147483648\n \
                    this.state >> 4 } }\n";
 
@@ -247,7 +247,7 @@ fn ranges_of_fields_stored_within_bounds() {
     assert!(o.all_unchecked("next"));
     // loads anywhere in the program, also through links and inside other values
     assert_eq!(checked_with_rng("u64 f(&Rng r) { r.state * 1000 }"), vec![]);
-    let nested = "@affine struct W(Rng rng, i64 n)\nu64 f(&mut W w) { x := w.rng.next()\n w.rng.state * 1000 }";
+    let nested = "struct W(Rng rng, i64 n)\nu64 f(&mut W w) { x := w.rng.next()\n w.rng.state * 1000 }";
     assert_eq!(checked_with_rng(nested), vec![]);
     // stores by callees through a link to the whole value are stores like any other
     let reset = "u0 reset(&mut Rng r) { r.state = 2147483647 }\nu64 f(&Rng r) { r.state * 2 + 1 }";
@@ -297,7 +297,7 @@ fn ranges_of_fields_written_behind_the_analysis_are_unknown() {
 /// Invariants belong to a field of a type, not to a field name.
 #[test]
 fn ranges_of_fields_are_per_type() {
-    let o = run("copy struct A(u8 n)\ncopy struct B(u8 n)\n\
+    let o = run("@copy struct A(u8 n)\n@copy struct B(u8 n)\n\
                  u8 fa(&A a) { a.n + 1 }\nu8 fb(&B b) { b.n + 1 }\n\
                  u8 main() { a := A(10)\n b := B(255)\n 0 }");
     assert!(o.all_unchecked("fa"));
@@ -308,12 +308,12 @@ fn ranges_of_fields_are_per_type() {
 /// a parameter type has none.
 #[test]
 fn ranges_of_fields_of_generic_structs() {
-    let o = run("copy struct Tagged[T](T value, u8 tag)\n\
+    let o = run("@copy struct Tagged[T](T value, u8 tag)\n\
                  u8 tag(&Tagged[u8] t) { t.tag + 1 }\nu8 value(&Tagged[u8] t) { t.value + 1 }\n\
                  u8 main() { a := Tagged[u8](1, 10)\n b := Tagged[i64](7, 20)\n 0 }");
     assert!(o.all_unchecked("tag"));
     assert_eq!(o.checked("value"), vec![Add]);
-    let wide = run("copy struct Tagged[T](T value, u8 tag)\nu8 tag(&Tagged[u8] t) { t.tag + 1 }\n\
+    let wide = run("@copy struct Tagged[T](T value, u8 tag)\nu8 tag(&Tagged[u8] t) { t.tag + 1 }\n\
                     u8 main() { a := Tagged[u8](1, 10)\n b := Tagged[i64](7, 255)\n 0 }");
     assert_eq!(wide.checked("tag"), vec![Add]);
 }

@@ -3,9 +3,11 @@
 // function per instantiation), nested lambdas and callbacks without parameters.
 use std.io
 
-copy struct Op(char symbol, fn i32 (i32, i32) apply)
+@copy
+struct Op(char symbol, fn i32 (i32, i32) apply)
 
-copy struct Counter(u32 n)
+@copy
+struct Counter(u32 n)
 
 impl Counter {
     u32 .scaled(u32 k) {

@@ -16,6 +16,7 @@ use crate::datastructures::ir::hir::{self, Capture, CaptureMode, ExprId, Intrins
 use crate::datastructures::ir::mir::{
     Callee, Operand, Place, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, Wait,
 };
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -27,26 +28,36 @@ impl Builder<'_, '_> {
         let places: Vec<(Place, &LockTarget)> = targets.iter().map(|t| (self.place(t.place), t)).collect();
         let locks: Vec<(Place, bool)> =
             places.iter().filter(|(_, t)| t.smu).map(|(p, t)| (p.clone(), t.mutable)).collect();
+        // D141: everything about the block is located at its header `lock a as x, b as y`
+        let header = self.lock_header(targets);
         if !locks.is_empty() {
             let names: Vec<String> = locks.iter().map(|(p, _)| format!("`{}`", self.desc(p))).collect();
-            self.deadlock_check(Wait::Lock, format!("lock {}", names.join(", ")));
+            self.at_span(header, |b| b.deadlock_check(Wait::Lock, format!("lock {}", names.join(", "))));
             let desc = format!("blocking: acquire the lock of {} (may wait for another thread)", names.join(", "));
-            self.rt(RtKind::LockAcquire, RtOpKind::AcquireLocks { targets: locks.clone() }, desc);
+            self.explicit_rt(RtKind::LockAcquire, RtOpKind::AcquireLocks { targets: locks.clone() }, desc, header);
             self.scopes[depth].locks = locks;
         }
         for (p, t) in places {
             if !t.smu {
                 let desc = format!("held view: register a view of `{}`", self.desc(&p));
-                self.rt(RtKind::ViewRegistration, RtOpKind::EnterView { place: p.clone(), mutable: t.mutable }, desc);
-                let span = self.hir.expr(t.place).span;
-                self.scopes[depth].views.push(HeldView { place: p.clone(), mutable: t.mutable, span, arm: false });
+                let enter = RtOpKind::EnterView { place: p.clone(), mutable: t.mutable };
+                self.explicit_rt(RtKind::ViewRegistration, enter, desc, header);
+                let view = HeldView { place: p.clone(), mutable: t.mutable, span: header, arm: false };
+                self.scopes[depth].views.push(view);
             }
             let l = self.declare(t.binding);
             self.lock_bindings.insert(l);
-            self.assign(Place::local(l), Rvalue::Link { mutable: t.mutable, place: p });
+            let link = Rvalue::Link { mutable: t.mutable, place: p };
+            self.at_span(header, |b| b.assign(Place::local(l), link));
         }
         self.expr_into(dest, body);
         self.pop_scope();
+    }
+
+    /// The header `lock a as x, ..` of a `lock` block with the `targets`: from the keyword to the last binding.
+    fn lock_header(&self, targets: &[LockTarget]) -> Span {
+        let end = targets.iter().map(|t| self.hir.local(t.binding).span.hi).max().unwrap_or(self.origin.span.lo);
+        Span::new(self.origin.span.lo, end.max(self.origin.span.lo))
     }
 
     /// The deadlock check `D` before a wait (`what` describes it).

@@ -2,7 +2,7 @@
 // The `lock` block holds a view on the frame storage of `x` (through the link `h`); the write to `x` inside the
 // block concerns the same private root, so its check stays.
 use std.io
-@affine struct Cell(i32 v)
+struct Cell(i32 v)
 u8 main() {
     mut x := Cell(1)
     h := &mut x

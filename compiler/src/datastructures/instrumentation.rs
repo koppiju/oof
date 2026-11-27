@@ -41,6 +41,10 @@ pub enum SiteRole {
     /// the test of a memory predicate in the condition of an `assume`: part of the assumption's check, which the
     /// report lists instead
     AssumedTest,
+    /// an operation the program writes explicitly (D141): acquiring and releasing the locks and views of a `lock`
+    /// block, and the views of a match arm with in-place bindings. The report lists it only on request
+    /// (`--report=all`); the checks such an operation causes elsewhere stay reported
+    Explicit,
 }
 
 /// How much of the instrumentation is removed statically.
@@ -185,29 +189,16 @@ pub enum ReasonKind {
     /// another runtime operation (access or ownership checks and their bookkeeping) reads the
     /// metadata of a local variable, so the variable keeps its header and links into it stay counted
     MetadataUse,
-}
-
-impl ReasonKind {
-    pub fn name(self) -> &'static str {
-        match self {
-            ReasonKind::UnknownCallee => "unknown callee",
-            ReasonKind::StoredLink => "stored link",
-            ReasonKind::PathJoin => "path join",
-            ReasonKind::Loop => "loop",
-            ReasonKind::DynamicIndex => "dynamic index",
-            ReasonKind::Parameter => "parameter",
-            ReasonKind::Threads => "threads",
-            ReasonKind::HeapTarget => "heap target",
-            ReasonKind::MetadataUse => "metadata use",
-            ReasonKind::Assumed => "assumed",
-        }
-    }
+    /// an optional place is destroyed or overwritten where the analysis cannot show that it is `none` (D132); the
+    /// detail names the place. A missing fact rather than a cause: the report lists it as the reason the check is
+    /// not proven
+    MaybeSome,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Reason {
     pub kind: ReasonKind,
-    /// what exactly failed, e.g. "'Node.prev' links may point to this object"
+    /// what exactly failed, e.g. "links stored in `Node.prev` fields may point into a `Node`"
     pub detail: String,
     /// the declarations the reason is about (e.g. the field `Node.prev`), shown as locations by static-mode errors
     pub about: Vec<DefId>,
@@ -243,6 +234,8 @@ pub struct Classified {
     pub verdict: Verdict,
     /// the `assume` that the program could write instead of the check, if its kind has a memory predicate
     pub assumable: Option<Assumable>,
+    /// for a kept bookkeeping operation: the checks (and tests) that may observe it, which it exists for (D133)
+    pub observers: Vec<InstrId>,
 }
 
 /// The condition of an `assume` that states what a check tests (`unlinked(node)`), and the operation before which
@@ -302,8 +295,6 @@ pub enum EntryKind {
     Blocking,
     /// the test of a memory predicate (`if unlinked(x)`): it reads the metadata of a check, but cannot fail
     Test,
-    /// a deliberate leak (`M`): `ignore p` gives up an owning raw pointer without freeing its memory (D128)
-    Leak,
 }
 
 impl EntryKind {
@@ -315,7 +306,6 @@ impl EntryKind {
             EntryKind::Unsafe => "unsafe",
             EntryKind::Blocking => "blocking",
             EntryKind::Test => "test",
-            EntryKind::Leak => "leak",
         }
     }
 }
@@ -335,6 +325,13 @@ pub fn category(kind: RtKind) -> &'static str {
     }
 }
 
+/// A check of the report, named by its item and id (`List::push_back`, `L0002`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckRef {
+    pub item: String,
+    pub check: String,
+}
+
 /// One entry of the instrumentation report.
 #[derive(Debug, Clone, Serialize)]
 pub struct ReportEntry {
@@ -345,8 +342,18 @@ pub struct ReportEntry {
     /// `file:line:col`
     pub location: String,
     pub operation: String,
+    /// for checks and tests: what is checked at run time, in plain words
+    pub checks: Option<String>,
+    /// why the operation is needed here
     pub reasons: Vec<String>,
+    /// for checks: what the compiler does not know, so that it could not prove the check
+    pub unproven: Vec<String>,
     pub hints: Vec<String>,
+    /// for bookkeeping: the checks (and tests) it exists for, which read what it maintains (D133)
+    pub observed_by: Vec<CheckRef>,
+    /// the kind of runtime operation (`None` for unsafe contexts; not part of the JSON form)
+    #[serde(skip)]
+    pub rt: Option<RtKind>,
     /// the module and span of the operation, for showing it in the source (not part of the JSON form)
     #[serde(skip)]
     pub site: (ModuleId, Span),
@@ -380,8 +387,6 @@ pub struct ReportSummary {
     pub blocking: usize,
     /// tests of memory predicates (outside of `assume` statements)
     pub tests: usize,
-    /// deliberate leaks (`ignore p`, `M` entries)
-    pub leaks: usize,
     pub functions: usize,
     /// runtime operations of the full instrumentation
     pub instrumented: usize,

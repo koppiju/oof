@@ -5,8 +5,10 @@ use std.io
 
 errset E ( MISSING )
 
-copy struct Item(i32 v)
-copy struct Shelf([Item; 2] items)
+@copy
+struct Item(i32 v)
+@copy
+struct Shelf([Item; 2] items)
 
 &Item find(&Shelf s, i32 v) !E {
     for i in 0..2 {

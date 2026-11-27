@@ -2,8 +2,8 @@
 // `main` holds a link into a node that `push` installed in the list: the region passed to `clear` is not closed,
 // so the check in `clear` stays.
 use std.io
-@affine struct Node(i32 v, ?*mut Node next)
-@affine struct List(?*mut Node head)
+struct Node(i32 v, ?*mut Node next)
+struct List(?*mut Node head)
 u0 push(&mut List l, *mut Node n) {
     mut m := n
     m.next = l.head

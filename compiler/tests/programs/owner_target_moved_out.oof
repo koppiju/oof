@@ -3,7 +3,7 @@
 // are destroyed, then only the storage of the target (book: ownership/copy-move.md, "Transfers").
 use std.io
 
-@affine struct Leaf(
+struct Leaf(
     i32 id,
 )
 
@@ -13,12 +13,12 @@ impl Leaf {
     }
 }
 
-@affine struct Pair(
+struct Pair(
     *Leaf a,
     *Leaf b,
 )
 
-@affine enum Shape(
+enum Shape(
     Dot,
     Two(*Leaf, *Leaf),
 )

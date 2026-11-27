@@ -24,7 +24,7 @@
 //! - `signatures.rs`: signatures of structs, enums, functions and globals; enum and struct rules,
 //! - `structs.rs`: copy types versus move types: copy fields, implicit bounds of type parameters, `@impl(...)`
 //!   requests,
-//! - `affinity.rs`: affine and linear move types: `@affine`, provided and `@implicit` destructors, `Affine`,
+//! - `affinity.rs`: affine and `linear` move types, provided and `@implicit` destructors, `Affine`,
 //! - `ctors.rs`: user-defined constructors (`Self init(..)`): their signatures and how they are found,
 //! - `errsets.rs`: error sets, error set types and clauses, error ids,
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
@@ -181,6 +181,8 @@ pub(super) struct Checker<'p> {
     /// the span of `Clone` in the `@impl(..)` of every type in `derived_clone`
     clone_requests: HashMap<DefId, Span>,
     derived_fmt: HashSet<DefId>,
+    /// the structs and enums declared `@impl(Eq)` (D143)
+    derived_eq: HashSet<DefId>,
     lang: LangItems,
     /// the type parameters of every generic item
     item_generics: HashMap<DefId, Generics>,
@@ -237,6 +239,7 @@ impl<'p> Checker<'p> {
             derived_clone: HashSet::new(),
             clone_requests: HashMap::new(),
             derived_fmt: HashSet::new(),
+            derived_eq: HashSet::new(),
             lang: LangItems::default(),
             item_generics: HashMap::new(),
             obligations: Vec::new(),
@@ -260,6 +263,7 @@ impl<'p> Checker<'p> {
             impls: self.trait_impls,
             derived_clone: self.derived_clone,
             derived_fmt: self.derived_fmt,
+            derived_eq: self.derived_eq,
             lang: self.lang,
             ..Default::default()
         };

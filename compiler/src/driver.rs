@@ -34,6 +34,9 @@ pub struct Options {
     pub static_mode: StaticMode,
     /// `--no-cycle-checks`: remove the ownership cycle checks (ownership cycles then leak)
     pub no_cycle_checks: bool,
+    /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
+    /// `lock` blocks, D141)
+    pub report_explicit: bool,
 }
 
 /// Result of a successful compilation.
@@ -211,19 +214,19 @@ fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Spa
 /// compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
     let checked = check(path, &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
-    let report = emit(&checked, out, &[]).map_err(|e| vec![e])?;
+    let report = emit(&checked, out, &[], options.report_explicit).map_err(|e| vec![e])?;
     Ok(Compiled { report, table: checked.hbc.table })
 }
 
 /// The passes after [`check`]: builds the instrumentation report and, if `out` is given, generates the C code and
 /// compiles it into the executable `out` (with the C compiler flags `cflags`, then those of `OOFC_CFLAGS`). Returns
-/// the report, or the error of the C compiler.
-fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String]) -> Result<Report, String> {
+/// the report (with the explicit operations if `explicit`), or the error of the C compiler.
+fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], explicit: bool) -> Result<Report, String> {
     if std::env::var_os("OOFC_DUMP_MIR").is_some() {
         dump_mir(checked);
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
-    let report = report::build(program, typed, &hbc.table);
+    let report = report::build(program, typed, &hbc.table, explicit);
     if let Some(out) = out {
         let c = codegen::emit_c(program, typed, &mir.bodies, &hbc.ownership, &hbc.headers);
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
@@ -260,11 +263,11 @@ fn dump_mir(checked: &Checked) {
 }
 
 /// The command line synopsis, printed on usage errors.
-pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \
+pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all]] [--hbc=full|optimized] \
                      [--strict|--static[=bounds]] [--no-cycle-checks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
-                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--no-cycle-checks] \
+                     oofc check <file.oof> [--report[=text|json|all]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--no-cycle-checks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
                      oofc lsp";
@@ -326,6 +329,10 @@ impl Job {
     pub fn apply_flag(&mut self, flag: &str) -> Result<bool, String> {
         match flag {
             "--report" | "--report=text" => self.report = Some(report::Format::Text),
+            "--report=all" => {
+                self.report = Some(report::Format::Text);
+                self.options.report_explicit = true;
+            }
             "--report=json" => self.report = Some(report::Format::Json),
             "--hbc=full" => self.options.hbc = HbcMode::Full,
             "--hbc=optimized" | "--hbc=opt" => self.options.hbc = HbcMode::Optimized,
@@ -398,7 +405,7 @@ pub fn run(job: &Job) -> i32 {
         }
     };
     print_diags(&checked.program, &checked.warnings, job);
-    match emit(&checked, job.out.as_deref(), &job.cflags) {
+    match emit(&checked, job.out.as_deref(), &job.cflags, job.options.report_explicit) {
         Ok(report) => {
             print_report(&checked.program, &report, job);
             0

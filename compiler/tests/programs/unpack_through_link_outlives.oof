@@ -1,0 +1,17 @@
+//@ compile-fail: destroying `p` at the end of the scope, but `r` may still link into it and is used afterwards
+// D145: a link bound by unpacking through a link is an ordinary link: it must not outlive the unpacked value.
+use std.io
+
+struct Point(u8 x, u8 y)
+
+u8 main() {
+    q := Point(0, 0)
+    mut &u8 r = &q.x
+    {
+        p := Point(1, 2)
+        x, _ := &p
+        r = x
+    }
+    io::println(f"{r}")
+    0
+}

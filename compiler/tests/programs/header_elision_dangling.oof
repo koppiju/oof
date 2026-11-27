@@ -1,11 +1,12 @@
 //@ panic: runtime check L
 // The lifetime check of a type that keeps its header still fires when headerless roots are destroyed in the same
 // group: `Payload` objects and the array storage have no header, the `Node` that `peer` links to does.
-copy struct Payload(i64 weight)
+@copy
+struct Payload(i64 weight)
 
-@affine struct Node(i64 id, ?&Node peer, *Payload payload)
+struct Node(i64 id, ?&Node peer, *Payload payload)
 
-@affine struct Net([*mut Node] nodes)
+struct Net([*mut Node] nodes)
 
 u0 shrink(&mut Net net, usize keep) {
     while net.nodes.len > keep {

@@ -1,33 +1,37 @@
 List::push_back (dlist.oof:20)
-  l0001  bookkeeping     lifetime        dlist.oof:21:25
-         `prev` of the new `Node` in `node` stores a new link
-         reason:  stored link — observed by L0002 in `List::push_back`
-         hint:    disappears when the checks that observe it are proven
-  l0002  bookkeeping     lifetime        dlist.oof:22:30
-         `new_tail` stores a new link
-         reason:  stored link — observed by L0002 in `List::push_back`
-         hint:    disappears when the checks that observe it are proven
-  l0003  bookkeeping     lifetime        dlist.oof:23:9
-         `t` stores a new link
-         reason:  stored link — observed by L0002 in `List::push_back`
-         hint:    disappears when the checks that observe it are proven
   L0001  check           lifetime        dlist.oof:24:13
          overwriting `t.next` destroys its old value
-         reason:  stored link — 'Node.prev', 'List.tail' links may point into 'Node'
-         hint:    clear the stored links into the object before destroying it, or keep the linked objects in one destruction group
+         checks:  that no link still points into the value when it is destroyed
+         reason:  links stored in `Node.prev`, `List.tail` fields may point into a `Node`
+         unproven: the compiler cannot show that `t.next` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
+         unproven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
+         hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
+         needs:   l0001  dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 24 can see it
+         needs:   l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 24 can see it
+         needs:   l0003  dlist.oof:23:9  counts the link stored in `t` so that the check in line 24 can see it
+         needs:   l0004  dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 24 can see it
   L0002  check           lifetime        dlist.oof:26:13
          overwriting `this.head` destroys its old value
-         reason:  stored link — 'Node.prev', 'List.tail' links may point into 'Node'
-         hint:    clear the stored links into the object before destroying it, or keep the linked objects in one destruction group
-  l0004  bookkeeping     lifetime        dlist.oof:28:21
-         `this.tail` stores a new link
-         reason:  stored link — observed by L0002 in `List::push_back`
-         hint:    disappears when the checks that observe it are proven
+         checks:  that no link still points into the value when it is destroyed
+         reason:  links stored in `Node.prev`, `List.tail` fields may point into a `Node`
+         unproven: the compiler cannot show that `this.head` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
+         unproven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
+         hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
+         needs:   l0001  dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 26 can see it
+         needs:   l0002  dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 26 can see it
+         needs:   l0003  dlist.oof:23:9  counts the link stored in `t` so that the check in line 26 can see it
+         needs:   l0004  dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 26 can see it
 
 main (dlist.oof:53)
   L0001  check           lifetime        dlist.oof:58:1
          destroying `l` at the end of the scope
-         reason:  stored link — 'Node.prev', 'List.tail' links may point into 'Node'
-         hint:    clear the stored links into the object before destroying it, or keep the linked objects in one destruction group
+         checks:  that no link still points into the value when it is destroyed
+         reason:  links stored in `Node.prev`, `List.tail` fields may point into a `Node`
+         unproven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
+         hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
+         needs:   l0001 in `List::push_back` dlist.oof:21:25 counts the link stored in `prev` of the new `Node` in `node` so that the check in line 58 can see it
+         needs:   l0002 in `List::push_back` dlist.oof:22:30 counts the link stored in `new_tail` so that the check in line 58 can see it
+         needs:   l0003 in `List::push_back` dlist.oof:23:9  counts the link stored in `t` so that the check in line 58 can see it
+         needs:   l0004 in `List::push_back` dlist.oof:28:21 counts the link stored in `this.tail` so that the check in line 58 can see it
 
-7 entries (3 checks, 4 bookkeeping, 0 unsafe) in 2 functions
+3 checks (with 4 bookkeeping operations), 0 unsafe in 2 functions

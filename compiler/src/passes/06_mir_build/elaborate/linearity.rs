@@ -4,7 +4,7 @@
 //!
 //! A value cannot be destroyed implicitly in a module if destroying it would run a destructor that is
 //! - explicit (not `@implicit`: only ever called explicitly, `T::drop(x)`; this includes the destructor the compiler
-//!   provides for a struct or enum declared without `copy` and `@affine`), or
+//!   provides for a struct or enum declared `@linear`), or
 //! - private to another module (values of such a type must be moved back into their module to be destroyed);
 //!
 //! promises (`Promise[T]`) behave as if their destructor were private to the standard library: they are consumed
@@ -17,7 +17,7 @@
 //!
 //! A struct or enum with a destructor is responsible for its fields (payloads): destroying it implicitly checks only
 //! the type itself. The fields that remain at the end of the body of an `@implicit` destructor are destroyed
-//! implicitly by the destruction protocol, so none of them may be linear (D82b: an `@affine` type with linear fields
+//! implicitly by the destruction protocol, so none of them may be linear (D82b, D137: an affine type with linear fields
 //! consumes them in its destructor); the body of an explicit destructor destroys `self` field by field, which is
 //! checked like any other drop site.
 //!
@@ -294,7 +294,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// its type.
     fn how_to_consume(&self, rule: &Rule) -> String {
         if let Rule::OwnRaw = rule {
-            return "pass it on (to the function that frees it) or give it up with `ignore`".to_string();
+            return "pass it on (to the function that frees it) or give it up with `ignore(p)`".to_string();
         }
         let (fns, owner) = match rule {
             Rule::Promise => (vec!["Promise::join".to_string(), "Promise::cancel".to_string()], None),
@@ -380,7 +380,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 let p = named.unwrap_or("p");
                 return format!(
                     "hint: pass `{p}` to the function that frees the memory (e.g. `free({p})`), return or store it, or \
-                     leak the memory deliberately with `ignore {p}`"
+                     leak the memory deliberately with `ignore({p})`"
                 );
             }
             Rule::Explicit(s) | Rule::Private(s) => *s,
@@ -394,7 +394,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         };
         match rule {
             Rule::Explicit(_) if dtor.provided => {
-                format!("hint: {consume}, or declare `{n}` `@affine` to destroy its values implicitly")
+                format!("hint: {consume}, or remove `@linear` from the declaration of `{n}` to destroy its values implicitly")
             }
             Rule::Explicit(_) => format!("hint: {consume}, or mark the destructor of `{n}` `@implicit`"),
             _ => format!(
@@ -417,8 +417,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::Explicit(s) if tcx.typed.destructor(*s).is_some_and(|d| d.provided) => {
                 let n = self.decl_name(*s);
                 let m = tcx.program.module(tcx.def_module(*s)).display_name();
-                format!("`{n}` is linear (declared without `copy` and `@affine`): its values are destroyed only by \
-                         calling `{n}::drop` in module `{m}`")
+                format!("`{n}` is declared `@linear`: its values are destroyed only by calling `{n}::drop` in module \
+                         `{m}`")
             }
             Rule::Explicit(s) => {
                 let n = self.decl_name(*s);

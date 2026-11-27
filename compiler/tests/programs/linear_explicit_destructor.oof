@@ -3,9 +3,10 @@
 // function); destroying the value explicitly destroys its fields after the destructor's body.
 use std.io
 
-@affine struct Inner(i32 v)
+struct Inner(i32 v)
 impl Inner { @implicit pub u0 drop(Self self) { io::println(f"inner {self.v} destroyed") } }
 
+@linear
 struct Handle(i32 fd, *Inner inner)
 impl Handle {
     u0 drop(Self self) { io::println(f"closing {self.fd}") }

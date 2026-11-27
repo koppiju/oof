@@ -28,7 +28,7 @@ The reference describes the language as designed. Parts that the compiler does n
 ```oof
 use std.io
 
-@affine struct Node(
+struct Node(
     i32 value,
     ?*mut Node next,  // owner of the successor (`*Node` would make it read-only)
     ?&mut Node prev,  // link to the predecessor (non-owning)

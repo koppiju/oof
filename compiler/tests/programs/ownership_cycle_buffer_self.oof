@@ -1,6 +1,6 @@
 //@ panic: runtime check O
 // A growable array handle is stored into one of its own elements (through a link into the element storage).
-@affine struct Elem(i32 v, ?[Elem] sub)
+struct Elem(i32 v, ?[Elem] sub)
 u0 put(&mut Elem e, [Elem] b) { e.sub = some(b) }
 u8 main() {
     mut b := new [Elem]

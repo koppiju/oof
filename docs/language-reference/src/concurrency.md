@@ -189,7 +189,7 @@ smu stats := Stats(0, 0)
 The modifier `smu` declares a *shared-mutable* variable. Its storage carries a reader-writer lock and may be used by
 several contexts at the same time. `smu` is also part of types: a link to shared-mutable storage has type `&smu T`, an
 owner of a shared-mutable heap object `*smu T` (never `*mut smu T`: the lock, not the owner, gives write access; a
-`*smu T` inside a frozen value stays lockable for writing), and fields of structs without `copy` can be declared `smu`.
+`*smu T` inside a frozen value stays lockable for writing), and fields of structs without `@copy` can be declared `smu`.
 A `smu` place can only be accessed inside a `lock` block; a plain link `&T` to it cannot be formed.
 
 ```oof
@@ -236,7 +236,8 @@ view. Inside the block the place is accessed through the binding, which denotes 
 - On ordinary storage (not `smu`), a lock block is a [held view](hbc/links-views.md#held-views): conflicts are rejected
   statically or panic, they never wait.
 
-The report lists every lock acquisition on `smu` storage that may wait (code `K`). Links taken through the binding
+A lock acquisition on `smu` storage may wait (code `K`); since the program writes it, the report lists it only with
+`--report=all` (*since 0.0.7*, see [The instrumentation report](hbc/report.md#explicit-operations)). Links taken through the binding
 of a lock block on `smu` storage remain checked when they are used: an access to shared-mutable storage through a
 link outlasting the block (a check `A`) panics unless the thread holds the lock.
 

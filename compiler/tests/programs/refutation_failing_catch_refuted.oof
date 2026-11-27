@@ -3,8 +3,8 @@
 // the move out of `x.inner` while `r` links into it fails whenever it does.
 use std.io
 errset Err ( BAD )
-@affine struct Inner(i32 v, [i32] items)
-@affine struct Outer(i32 v, Inner inner)
+struct Inner(i32 v, [i32] items)
+struct Outer(i32 v, Inner inner)
 
 i32 measure(&mut Inner p) !Err {
     if p.v > 5 { return oof::BAD }

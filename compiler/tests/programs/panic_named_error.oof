@@ -1,0 +1,8 @@
+//@ panic: panic: error THIS_SHOULD_NOT_HAPPEN
+// D144: `oof::NAME!!` panics with an error id that no error set declares; the name says why the program stops.
+use std.io
+
+u8 main() {
+    io::println("before")
+    oof::THIS_SHOULD_NOT_HAPPEN!!
+}

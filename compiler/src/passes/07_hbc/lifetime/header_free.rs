@@ -81,7 +81,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                 if let Tgt::Local(l) = x {
                     reasons.entry(l).or_default().insert(Reason::new(
                         ReasonKind::MetadataUse,
-                        format!("other runtime operations use the metadata of `{}`", name(l)),
+                        format!("other runtime checks read what is recorded about `{}` at run time", name(l)),
                     ));
                 }
             }

@@ -22,6 +22,8 @@ pub enum ReportSetting {
     Off,
     Text,
     Json,
+    /// the text report with the operations the program writes explicitly (D141, like `oofc --report=all`)
+    All,
 }
 
 /// Compiler settings; a key that is `None` keeps the value of the layer below (in the end, the compiler's default).
@@ -86,7 +88,12 @@ impl Settings {
         let v = Value { key: k, value };
         match k.name {
             "report" => {
-                let names = [("off", ReportSetting::Off), ("text", ReportSetting::Text), ("json", ReportSetting::Json)];
+                let names = [
+                    ("off", ReportSetting::Off),
+                    ("text", ReportSetting::Text),
+                    ("json", ReportSetting::Json),
+                    ("all", ReportSetting::All),
+                ];
                 self.report = Some(v.choice(&names)?);
             }
             "hbc" => self.hbc = Some(v.choice(&[("optimized", HbcMode::Optimized), ("full", HbcMode::Full)])?),
@@ -140,7 +147,9 @@ impl Settings {
                 ReportSetting::Off => None,
                 ReportSetting::Text => Some(report::Format::Text),
                 ReportSetting::Json => Some(report::Format::Json),
+                ReportSetting::All => Some(report::Format::Text),
             };
+            job.options.report_explicit = r == ReportSetting::All;
         }
         let options = &mut job.options;
         options.hbc = self.hbc.unwrap_or(options.hbc);
@@ -288,6 +297,12 @@ mod tests {
         assert_eq!(s.cflags, Some(vec!["-march=native".to_string()]));
         assert_eq!(parse("static = true").unwrap().static_mode, Some(StaticMode::Checks));
         assert_eq!(parse("static = \"strict\"").unwrap().static_mode, Some(StaticMode::Strict));
+        // D141: `report = "all"` is the text report with the explicit lock operations
+        let all = parse("report = \"all\"").unwrap();
+        assert_eq!(all.report, Some(ReportSetting::All));
+        let mut job = oof::driver::Job::new("main.oof".into(), None);
+        all.apply(&mut job);
+        assert!(job.options.report_explicit && job.report == Some(report::Format::Text));
     }
 
     #[test]

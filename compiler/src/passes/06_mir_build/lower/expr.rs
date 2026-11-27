@@ -40,6 +40,7 @@ impl Builder<'_, '_> {
             ExprKind::Handle { call, ok, handler } => self.handle_into(dest, *call, *ok, handler),
             ExprKind::Throw(error) => self.throw(*error),
             ExprKind::PanicWithError(error) => self.panic_with_error(*error),
+            ExprKind::PanicNamed(name) => self.terminate(TerminatorKind::Panic(format!("error {name}"))),
             ExprKind::Error => self.terminate(TerminatorKind::Panic("compile error".into())),
             ExprKind::Assign { op, place, value } => self.assign_expr(*op, *place, *value),
             ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {

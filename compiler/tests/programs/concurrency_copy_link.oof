@@ -1,6 +1,7 @@
 //@ compile-fail: a context cannot use a copy of the link `l`
 // A link copied into a context could reach storage of the enclosing code that no view protects.
-copy struct Box(i32 v)
+@copy
+struct Box(i32 v)
 
 u8 main() {
     b := Box(1)

@@ -135,10 +135,10 @@ it assumes (`condition` for a plain condition) and the reason *assumed*:
 main (workers.oof:12)
   S0001  check (assumed) condition       workers.oof:15:5
          `workers.len == 0`
-         reason:  assumed — the program assumes `workers.len == 0`
+         reason:  the program assumes `workers.len == 0`
 ```
 
-The summary counts these checks among all checks: `3 entries (3 checks (1 assumed), 0 bookkeeping, 0 unsafe)`. An
+The summary counts these checks among all checks: `3 checks (1 assumed, with 0 bookkeeping operations), 0 unsafe`. An
 `assume a && b` has one entry per conjunct.
 Every runtime check of a program is therefore either inserted by the compiler (and reported with the reason why it
 could not be proven) or written in the source as an `assume` (and reported as assumed).

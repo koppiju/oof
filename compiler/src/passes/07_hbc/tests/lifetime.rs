@@ -13,18 +13,18 @@ fn local_link_is_uncounted() {
 
 #[test]
 fn local_link_passed_to_reader_is_uncounted() {
-    let o = run("copy struct P(i32 x)\ni32 get(&P p) { p.x }\nu8 main() { p := P(1)\n &P r = &p\n y := get(r)\n 0 }");
+    let o = run("@copy struct P(i32 x)\ni32 get(&P p) { p.x }\nu8 main() { p := P(1)\n &P r = &p\n y := get(r)\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
     assert!(o.all_proven("main", RtKind::LinkCount));
 }
 
 #[test]
 fn local_link_stored_in_heap_is_counted() {
-    let o = run("copy struct P(i32 x)\ncopy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
+    let o = run("@copy struct P(i32 x)\n@copy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
          u8 main() { mut h := new H(none)\n { p := P(1)\n keep(&p, &mut *h) }\n 0 }");
     assert_eq!(o.reasons("main", RtKind::LifetimeCheck), vec![ReasonKind::StoredLink], "`h` outlives `p`");
     // the link is put behind a parameter: the caller follows it there, and both die together
-    let o = run("copy struct P(i32 x)\ncopy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
+    let o = run("@copy struct P(i32 x)\n@copy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
          u8 main() { mut h := new H(none)\n p := P(1)\n keep(&p, &mut *h)\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
@@ -33,7 +33,7 @@ fn local_link_stored_in_heap_is_counted() {
 /// object is gone, so is the link.
 #[test]
 fn local_link_stored_in_an_owned_object_is_followed() {
-    let o = run("copy struct P(i32 x)\ncopy struct H(&P p)\nu0 hold(&P p) { h := new H(p) }\n\
+    let o = run("@copy struct P(i32 x)\n@copy struct H(&P p)\nu0 hold(&P p) { h := new H(p) }\n\
          u8 main() { p := P(1)\n hold(&p)\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
     assert!(o.all_proven("hold", RtKind::LinkCount));
@@ -43,7 +43,7 @@ fn local_link_stored_in_an_owned_object_is_followed() {
 /// link stored in a heap object the check stays, with a local link released by the same group it is proven.
 #[test]
 fn partially_moved_local_keeps_its_storage_check() {
-    let o = run("copy struct N(i32 v)\n@affine struct S(i32 a, *N b)\ncopy struct H(?&i32 r)\n\
+    let o = run("@copy struct N(i32 v)\nstruct S(i32 a, *N b)\n@copy struct H(?&i32 r)\n\
          u0 keep(&mut H h) { s := S(1, new N(2))\n h.r = some(&s.a)\n x := s.b }\n\
          u8 main() { mut h := new H(none)\n keep(h)\n 0 }");
     assert!(o.reasons("keep", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
@@ -54,7 +54,7 @@ fn partially_moved_local_keeps_its_storage_check() {
 /// both checks are proven and `s` needs no header.
 #[test]
 fn partially_moved_local_with_local_link_is_proven() {
-    let o = run("use std.io\ncopy struct N(i32 v)\n@affine struct S(i32 a, *N b)\n\
+    let o = run("use std.io\n@copy struct N(i32 v)\nstruct S(i32 a, *N b)\n\
          u8 main() { s := S(1, new N(2))\n { r := &s.a\n io::println(f\"{*r}\") }\n x := s.b\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
@@ -103,7 +103,7 @@ fn links_to_buffer_handles_do_not_keep_relocation_checks() {
 
 #[test]
 fn stored_links_keep_heap_checks() {
-    let o = run("@affine struct N(i32 v, ?*N next, ?&N prev)\n\
+    let o = run("struct N(i32 v, ?*N next, ?&N prev)\n\
          u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n \
          a = new N(3, none, none)\n 0 }");
     assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
@@ -113,7 +113,7 @@ fn stored_links_keep_heap_checks() {
 /// released before its check.
 #[test]
 fn links_between_objects_of_one_group_need_no_check() {
-    let o = run("@affine struct N(i32 v, ?*N next, ?&N prev)\n\
+    let o = run("struct N(i32 v, ?*N next, ?&N prev)\n\
          u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n 0 }");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
@@ -129,7 +129,7 @@ fn relocation_under_a_definite_link_is_not_refuted() {
 
 #[test]
 fn definite_violation_is_refuted() {
-    let src = "copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n r.x as u8 }";
+    let src = "@copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n &P r = &*p?!\n p = none\n r.x as u8 }";
     let o = run(src);
     assert_eq!(o.hbc.diags.len(), 1);
     let d = &o.hbc.diags[0];
@@ -147,7 +147,7 @@ fn definite_violation_is_refuted() {
 
 #[test]
 fn conditional_violation_is_not_refuted() {
-    let o = run("copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n mut ?&P r = none\n \
+    let o = run("@copy struct P(i32 x)\nu8 main() { mut ?*P p = some(new P(1))\n mut ?&P r = none\n \
          if true { r = some(&*p?!) }\n p = none\n 0 }");
     assert!(o.hbc.diags.is_empty());
 }
@@ -164,7 +164,7 @@ fn links_returned_by_fallible_calls_are_tracked() {
 #[test]
 fn lifetime_check_on_an_error_path_is_kept() {
     // throwing destroys `n` while the caller's holder links to it: the check of that exit stays
-    let o = run("errset E ( FAIL )\ncopy struct Node(i32 v)\ncopy struct Holder(?&Node link)\n\
+    let o = run("errset E ( FAIL )\n@copy struct Node(i32 v)\n@copy struct Holder(?&Node link)\n\
          u0 attach(&mut Holder h, u1 fail) !E {\n n := new Node(7)\n h.link = some(&*n)\n if fail { oof::FAIL }\n h.link = none\n}\n\
          u8 main() { 0 }");
     let v = o.verdicts("attach", RtKind::LifetimeCheck);
@@ -176,9 +176,9 @@ fn lifetime_check_on_an_error_path_is_kept() {
 /// so the caller's local behind the link keeps its header, although the caller performs no operation on it.
 #[test]
 fn local_linked_to_a_callee_using_its_metadata_keeps_its_header() {
-    let o = run("use std.io\ncopy struct I(i32 v)\ncopy struct O(i32 id, I inner)\n\
+    let o = run("use std.io\n@copy struct I(i32 v)\n@copy struct O(i32 id, I inner)\n\
          u0 touch(&mut I p) { lock *p as mut v { io::println(f\"{p.v}\") } }\n\
-         copy struct Q(i32 v)\ni32 read(&Q q) { q.v }\n\
+         @copy struct Q(i32 v)\ni32 read(&Q q) { q.v }\n\
          u8 main() { mut o := O(1, I(2))\n touch(&mut o.inner)\n q := Q(3)\n k := read(&q)\n 0 }");
     let main = &o.mir.bodies[&o.def("main")];
     let named = |l: &crate::datastructures::ir::mir::Local| main.local(*l).name.clone();
@@ -215,7 +215,7 @@ fn links_proving_buffer_storage_are_refuted() {
 /// link was created and where it is used, and offers `assume unlinked(..)` as the runtime alternative.
 #[test]
 fn a_link_used_after_its_target_is_destroyed_is_an_error() {
-    let src = "copy struct P(i32 x)\nu8 main() { mut p := new P(1)\n mut q := new P(2)\n mut &P r = &*q\n \
+    let src = "@copy struct P(i32 x)\nu8 main() { mut p := new P(1)\n mut q := new P(2)\n mut &P r = &*q\n \
                if p.x > 0 { r = &*p }\n p = new P(3)\n r.x as u8 }";
     let o = run(src);
     assert_eq!(o.hbc.diags.len(), 1);
@@ -239,7 +239,7 @@ fn a_link_used_after_its_target_is_destroyed_is_an_error() {
 /// D124: links that are not used after a destruction have ended: the check is proven, as Rust accepts such code.
 #[test]
 fn a_link_not_used_after_its_target_is_destroyed_has_ended() {
-    let o = run("copy struct P(i32 x)\nu8 main() { mut p := new P(1)\n &P r = &*p\n i32 v = r.x\n p = new P(3)\n 0 }");
+    let o = run("@copy struct P(i32 x)\nu8 main() { mut p := new P(1)\n &P r = &*p\n i32 v = r.x\n p = new P(3)\n 0 }");
     assert!(o.hbc.diags.is_empty() && o.all_proven("main", RtKind::LifetimeCheck));
 }
 
@@ -247,7 +247,7 @@ fn a_link_not_used_after_its_target_is_destroyed_has_ended() {
 /// test is not proven (it was, by the types of heap objects alone, although the target is a caller's variable).
 #[test]
 fn a_test_through_a_link_parameter_is_not_proven() {
-    let o = run("copy struct N(i32 v)\nu1 f(&N n) { unlinked(*n) }\n\
+    let o = run("@copy struct N(i32 v)\nu1 f(&N n) { unlinked(*n) }\n\
                  u8 main() { x := N(1)\n a := &x\n u1 b = f(&x)\n a.v as u8 }");
     assert_eq!(o.reasons("f", RtKind::LifetimeCheck), vec![ReasonKind::Parameter]);
 }

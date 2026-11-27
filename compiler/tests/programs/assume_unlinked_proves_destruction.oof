@@ -1,11 +1,11 @@
 //@ run
-//@ report: 2 entries (1 check (1 assumed), 1 bookkeeping, 0 unsafe) in 1 function
+//@ report: 1 check (1 assumed, with 1 bookkeeping operation), 0 unsafe in 1 function
 // `assume unlinked(x)` checks once that nothing links into `x` and proves the lifetime check of destroying `x`
 // later (D104): the destruction of `a` and `b` at the end of `main` needs no check of its own (the link count of
 // `Node` objects stays, the test reads it). Nothing links into `a`: that is proven without an assumption.
 use std.io
 
-@affine struct Node(i32 v, ?&Node peer)
+struct Node(i32 v, ?&Node peer)
 
 u8 main() {
     mut a := new Node(1, none)

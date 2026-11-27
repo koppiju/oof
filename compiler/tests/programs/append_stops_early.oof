@@ -1,0 +1,46 @@
+//@ run
+// A variant of the append of `append_after_none_test.oof` that may stop early: after the loop `curr.next` is not known
+// to be `none` (the `break` leaves it `some`), so overwriting it keeps a lifetime check, and the link counts that
+// check needs stay too. Its grouped report is snapshot-tested (`tests/report.rs`, D133).
+use std.io::println
+
+pub struct Node (
+    u32 value,
+    ?*mut Node next,
+    ?&mut Node prev,
+)
+
+impl Node
+{
+    pub Node make_head(u32 value) {
+        Node(value, none, none)
+    }
+
+    // appends after the last node, but stops early when it meets a node with the given value: then the rest of the
+    // list is replaced
+    pub u0 mut.append(u32 value, u32 stop) {
+        mut &mut Node curr = this
+        while some(next) = &mut curr.next {
+            if next.value == stop { break }
+            curr = next
+        }
+        curr.next = new Node(value, none, curr)
+    }
+
+    pub u0 .print() {
+        mut &Node curr = this
+        while some(next) = &curr.next {
+            println(f"value = {next.value}")
+            curr = next
+        }
+    }
+}
+
+u8 main() {
+    mut h := Node::make_head(1)
+    h.append(2, 0)
+    h.append(3, 0)
+    h.append(4, 3)
+    h.print()
+    0
+}

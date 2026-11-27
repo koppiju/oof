@@ -175,9 +175,9 @@ u8 main() {
 
   Links, owners, slices, optionals, structs and enums cannot appear in foreign signatures.
 - **Strings.** String literals are stored with a terminating zero byte after their last byte, which is not part of
-  the slice (see [Literals](lexical/literals.md#string-literals)). Converting a slice link to a raw pointer
-  (`s as #char`) yields the address of its first element, so a *string literal* converted this way is a valid C
-  string. Other slices are not zero-terminated; passing them to functions that expect C strings is undefined behavior
+  the array (see [Literals](lexical/literals.md#string-literals)). Converting a slice or a link to an array to a raw
+  pointer (`s as #char`) yields the address of its first element, so a *string literal* converted this way is a
+  valid C string. Other slices are not zero-terminated; passing them to functions that expect C strings is undefined behavior
   unless a zero byte has been appended explicitly.
 - Memory allocated by C must be released by C; memory allocated by `new` must not be passed to C's `free`.
 - A panic must not propagate into C code; since panics abort the program (no unwinding), this needs no precaution.

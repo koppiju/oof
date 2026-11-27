@@ -4,7 +4,8 @@
 use std.io
 use std.cmp::{max, min}
 
-copy struct Version(u32 major, u32 minor)
+@copy
+struct Version(u32 major, u32 minor)
 
 impl Eq for Version {
     u1 .eq(&Version o) { this.major == o.major && this.minor == o.minor }

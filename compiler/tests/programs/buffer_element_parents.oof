@@ -1,7 +1,8 @@
 // regression: owners in a growable array used its element storage as ownership parent; growing the array freed
 // the storage and the ownership check walked freed memory (full instrumentation)
-copy struct Val(i64 v)
-@affine struct Item(*Val val)
+@copy
+struct Val(i64 v)
+struct Item(*Val val)
 u0 put(&mut Item it, *Val v) { it.val = v }       // O check: walks the ownership parents of `it`
 u0 move_last_to_front(&mut [*mut Item] b) {
     last := b.pop()?!

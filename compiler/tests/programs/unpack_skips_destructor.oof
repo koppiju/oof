@@ -3,15 +3,16 @@
 // (`a` lives until the end of `main`), `_` destroys its field right away, and a linear field must be consumed by the
 // code that unpacked it. A value of the same type that is not unpacked runs its destructor.
 use std.io
-@affine struct Leaf(i32 id)
+struct Leaf(i32 id)
 impl Leaf {
     @implicit pub u0 drop(Self self) { io::println(f"drop leaf {self.id}") }
 }
+@linear
 struct Ticket(i32 n)
 u0 redeem(Ticket t) { n := t.n
  Ticket::drop(t)
  io::println(f"redeemed {n}") }
-@affine struct Pair(*Leaf a, Leaf b, ?Ticket t)
+struct Pair(*Leaf a, Leaf b, ?Ticket t)
 impl Pair {
     @implicit pub u0 drop(Self self) {
         io::println(f"drop pair {self.a.id} {self.b.id}")

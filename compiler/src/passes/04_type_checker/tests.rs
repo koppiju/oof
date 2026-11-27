@@ -30,7 +30,7 @@ use crate::passes::resolver::load_source;
 use crate::utils::diag::{Diag, Diags, Severity};
 
 /// A struct declaration used by several tests.
-const POINT: &str = "copy struct Point(i32 x, i32 y)\n";
+const POINT: &str = "@copy struct Point(i32 x, i32 y)\n";
 
 fn check(src: &str) -> (Typed, Diags) {
     let mut diags = Diags::default();

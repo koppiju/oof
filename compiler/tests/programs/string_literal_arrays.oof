@@ -1,0 +1,27 @@
+//@ run
+//@ report: 0 checks
+// D136: a string literal is a link `&[char; N]` to static storage; it becomes a slice only where one is expected.
+use std.io
+
+extern "C" {
+    usize strlen(#char s);
+}
+
+u0 show([]char s) {
+    io::println(s)
+}
+
+?[]char describe(i32 n) { if n > 0 { "positive" } }
+
+u8 main() {
+    s := "Hello"
+    show(s)
+    show("World")
+    io::println(f"{s.len} {typeof(s)} [{s:>7}] {s[1]}")
+    answer := if s.len > 3 { "yes" } else { "no" }
+    show(answer)
+    if some(d) = describe(1) { show(d) }
+    n := unsafe strlen("C string" as #char)
+    io::println(f"{n}")
+    0
+}

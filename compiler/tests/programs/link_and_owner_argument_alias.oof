@@ -3,8 +3,9 @@
 // `keep` may be partially moved, so its remaining fields are destroyed one by one at the end of the block that
 // owns it, and each of those destructions checks the object that `view` links to: `view` (used afterwards) and the
 // caller's argument must stay counted.
-copy struct Leaf(i32 v)
-@affine struct Node(i32 v, ?*Leaf leaf, [i32] items)
+@copy
+struct Leaf(i32 v)
+struct Node(i32 v, ?*Leaf leaf, [i32] items)
 u0 take(&mut Node view, *Node keep, u1 give) {
     {
         k := keep

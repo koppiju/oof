@@ -9,7 +9,7 @@
 //   optimized/label: sanitizer: AddressSanitizer: heap-use-after-free; READ of size 8; AddressSanitizer: heap-use-after-free r-optimized-label.c:82 in oof_check_20
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-@affine struct S1(i32 v, ?*S1 f1, i32 f2, i32 f3, ?*S1 f4)
+struct S1(i32 v, ?*S1 f1, i32 f2, i32 f3, ?*S1 f4)
 u8 main() {
     mut i32 cs = 0
     mut *S1 x8 = new S1(1, some(new S1(1, none, 1, 1, none)), cs, cs, some(new S1(1, none, cs, cs, none)))

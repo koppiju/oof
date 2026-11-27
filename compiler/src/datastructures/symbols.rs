@@ -54,7 +54,7 @@ pub struct Symbol {
     /// the symbol this one is declared in: the struct of a field, the enum of a variant, the impl of a method, the
     /// function of a local
     pub parent: Option<SymbolId>,
-    /// the declaration in source syntax, as hover shows it: `u32 add(u32 a, u32 b)`, `copy struct Point(..)`,
+    /// the declaration in source syntax, as hover shows it: `u32 add(u32 a, u32 b)`, `@copy struct Point(..)`,
     /// `mut u32 x` (with the inferred type of a local)
     pub signature: String,
     /// the doc comment of the declaration (its `///` lines, without the markers)

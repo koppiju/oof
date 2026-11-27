@@ -4,8 +4,10 @@
 //! - `Clone::clone`: a copy for copy types; for an owner `*T`, a new allocation holding a clone of the target; for
 //!   a growable array `[T]`, a new one with clones of the elements; for an array, an array of clones of the
 //!   elements; for `?*T`, `none` or an owner of a clone; for a struct declared `@impl(Clone)`, the struct value of
-//!   the clones of its fields (`docs/language-reference/src/items/structs.md#impl`),
-//! - `Eq::eq` of the types with a built-in `==`: `*this == *other`,
+//!   the clones of its fields (`docs/language-reference/src/items/structs.md#impl`), for an enum the same variant
+//!   with clones of its payload (`derive_glue.rs`),
+//! - `Eq::eq` of the types with a built-in `==`: `*this == *other`; of the structs and enums declared `@impl(Eq)`
+//!   field by field (`derive_glue.rs`),
 //! - `Ord::cmp` of the types with built-in `<`: `Less`, `Equal` or `Greater` by `<` and `==`,
 //! - `Fmt::fmt` of numbers, `u1`, `char` and strings, and of the structs declared `@impl(Fmt)` (`fmt_glue.rs`).
 //!
@@ -63,7 +65,7 @@ impl Builder {
         ExprId(self.body.exprs.len() as u32 - 1)
     }
 
-    fn pat(&mut self, kind: PatKind, ty: TyId) -> PatId {
+    pub(super) fn pat(&mut self, kind: PatKind, ty: TyId) -> PatId {
         let origin = NodeId(self.body.pats.len() as u32 + 1);
         self.body.pats.push(Pat { kind, ty, span: self.span, origin });
         PatId(self.body.pats.len() as u32 - 1)
@@ -109,6 +111,8 @@ impl Mono<'_> {
             self.clone_value(&mut b, self_ty, ret)
         } else if Some(member) == lang.fmt_fn {
             self.fmt_value(&mut b, self_ty)
+        } else if Some(member) == lang.eq_fn && self.is_derived_eq(self_ty) {
+            self.eq_derived(&mut b, self_ty)
         } else if Some(member) == lang.eq_fn {
             let (l, r) = self.deref_params(&mut b, self_ty);
             let bool_ty = self.typed.common.bool;
@@ -173,7 +177,7 @@ impl Mono<'_> {
     }
 
     /// `*this` and `*other` (the first two parameters).
-    fn deref_params(&mut self, b: &mut Builder, self_ty: TyId) -> (ExprId, ExprId) {
+    pub(super) fn deref_params(&mut self, b: &mut Builder, self_ty: TyId) -> (ExprId, ExprId) {
         let (this, other) = (b.body.params[0], b.body.params[1]);
         let deref = |b: &mut Builder, l: LocalId| {
             let lt = b.body.locals[l.0 as usize].ty;
@@ -212,7 +216,7 @@ impl Mono<'_> {
     }
 
     /// `Clone::clone(&place)` for a place of type `ty` (`link` is the link to it).
-    fn clone_call(&mut self, b: &mut Builder, ty: TyId, link: ExprId) -> ExprId {
+    pub(super) fn clone_call(&mut self, b: &mut Builder, ty: TyId, link: ExprId) -> ExprId {
         let (Some(clone), Some(clone_fn)) = (self.generic.lang.clone, self.generic.lang.clone_fn) else { return link };
         let callee = self.resolve_member(clone, clone_fn, ty);
         b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![link] }, ty)
@@ -264,6 +268,7 @@ impl Mono<'_> {
                     .collect();
                 b.expr(ExprKind::StructInit { def, fields: values }, ret)
             }
+            TyKind::Enum { .. } => self.clone_enum(b, recv, self_ty),
             // the type checker admits no other types
             _ => recv,
         }

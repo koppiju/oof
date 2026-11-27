@@ -6,8 +6,10 @@
   token type `attribute`, coloured violet and bold by default (configuration defaults of the extension).
 - f-strings (`f"x = {x:>8}"`, 0.0.7): the holes are coloured as code, `{{`/`}}` as escapes and the format
   specification as a placeholder; the `%` placeholders of plain strings are gone.
-- `unsafe` has the colour of control flow, `as` and the `own` of `#own T` that of modifiers such as `mut`; `ignore`
-  is coloured like `discard`.
+- `unsafe` and `discard` have the colour of control flow, `as` and the `own` of `#own T` that of modifiers such as
+  `mut`; `ignore` is a function of the prelude now and coloured as one.
+- Typing `f"` auto-closes the f-string (`f""` with the cursor inside), like `"`; typing the closing quote types over
+  it instead of adding another one.
 
 - The TextMate grammar covers the whole language of 0.0.7: all keywords, the contextual modifiers `copy` and `smu`,
   the builtin error sets `empty` and `all`, attributes, types with their sigils (`*mut T`, `&smu T`, `[]mut T`,

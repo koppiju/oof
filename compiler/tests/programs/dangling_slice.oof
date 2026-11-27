@@ -1,6 +1,7 @@
 //@ panic: runtime check L
 // A slice into a local array is stored into a heap object that outlives the array.
-copy struct Holder(?[]i32 items)
+@copy
+struct Holder(?[]i32 items)
 
 u8 main() {
     mut h := new Holder(none)

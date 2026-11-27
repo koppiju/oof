@@ -4,9 +4,9 @@
 // S2, another context may move the owner of S2 into S4 under the lock of S4, and the put-back would close the
 // cycle X -> S4 -> S2 -> X. The check stays. (The verdict depends on the types only; the context here installs
 // an unrelated object, so that the outcome does not depend on the timing.)
-@affine struct Inner(?*Node a)
-@affine struct Hold(?*smu Inner held)
-@affine struct Node(i32 v, *smu Hold s)
+struct Inner(?*Node a)
+struct Hold(?*smu Inner held)
+struct Node(i32 v, *smu Hold s)
 
 u8 main() {
     *smu Hold s4 = new Hold(none)

@@ -292,7 +292,7 @@ impl<'p> Checker<'p> {
         let required = match (implicit, is_copy) {
             (true, true) => format!("the type arguments of the copy type `{by}` must be copy types"),
             (true, false) => format!(
-                "the type arguments of the `@affine` type `{by}` must be affine: its implicit field-wise destructor \
+                "the type arguments of the affine type `{by}` must be affine: its implicit field-wise destructor \
                  destroys them"
             ),
             (false, _) => format!("required by a bound of `{}`", by),
@@ -300,17 +300,17 @@ impl<'p> Checker<'p> {
         let note = match self.kind_of(ob.ty) {
             TyKind::Param { name, .. } => format!("hint: add the bound to the type parameter: `{}: {}`", name, tr),
             _ if implicit && is_copy => {
-                format!("hint: remove `copy` from `{by}` to allow type arguments that are not copy types")
+                format!("hint: remove `@copy` from `{by}` to allow type arguments that are not copy types")
             }
             _ if implicit => format!(
-                "hint: write an `@implicit pub u0 drop(Self self)` for `{by}` to allow type arguments that are not \
-                 affine"
+                "hint: declare `{by}` `@linear`, or write an `@implicit pub u0 drop(Self self)` for it, to allow type \
+                 arguments that are not affine"
             ),
             _ if is_copy => "`Copy` cannot be implemented: the copy types are the primitive types, links, the types \
-                declared `copy`, and arrays and optionals of copy types"
+                declared `@copy`, and arrays and optionals of copy types"
                 .to_string(),
             _ if Some(ob.trait_) == self.lang.affine => "`Affine` cannot be implemented: the affine types are the copy \
-                types, `@affine` types and types with an `@implicit pub` destructor"
+                types, structs and enums declared without `@linear`, and types with an `@implicit pub` destructor"
                 .to_string(),
             _ => format!("hint: implement it: `impl {} for {} {{ .. }}`", tr, ts),
         };
@@ -324,7 +324,7 @@ impl<'p> Checker<'p> {
     /// (`docs/language-reference/src/items/traits.md#intrinsic-traits`; primitive types implement `Eq` and `Ord` where the
     /// operators are built in), or by an `impl` (whose own bounds must hold for the matched type arguments).
     ///
-    /// Recursive types (`@impl(Clone) @affine struct Tree(?*Tree left)`) are handled coinductively: a goal that is already
+    /// Recursive types (`@impl(Clone) struct Tree(?*Tree left)`) are handled coinductively: a goal that is already
     /// being proven is assumed to hold.
     pub(super) fn implements(&mut self, ty: TyId, tr: DefId) -> bool {
         let ty = self.resolve(ty);
@@ -362,7 +362,9 @@ impl<'p> Checker<'p> {
         if Some(tr) == lang.clone && self.is_intrinsic_clone(ty) {
             return true;
         }
-        if (Some(tr) == lang.eq && self.supports_eq(ty)) || (Some(tr) == lang.ord && self.supports_ord(ty)) {
+        if Some(tr) == lang.eq && (self.supports_eq(ty) || self.is_derived_eq(ty))
+            || Some(tr) == lang.ord && self.supports_ord(ty)
+        {
             return true;
         }
         if Some(tr) == lang.fmt && self.is_intrinsic_fmt(ty) {
@@ -412,11 +414,36 @@ impl<'p> Checker<'p> {
         match self.kind_of(ty) {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => elem == self.common.char,
-            TyKind::Struct { def, args } if self.derived_fmt.contains(&def) => {
-                let fields = self.struct_field_tys(def, &args);
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_fmt.contains(&def) => {
+                let fields = self.member_tys(def, &args);
                 fields.into_iter().all(|f| self.implements(f, fmt))
             }
             _ => false,
+        }
+    }
+
+    /// Whether the language implements `Eq` for `ty` beyond the built-in `==`: the structs and enums declared
+    /// `@impl(Eq)` whose fields (payload fields) implement it (D143).
+    pub(super) fn is_derived_eq(&mut self, ty: TyId) -> bool {
+        let Some(eq) = self.lang.eq else { return false };
+        match self.kind_of(ty) {
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_eq.contains(&def) => {
+                let fields = self.member_tys(def, &args);
+                fields.into_iter().all(|f| self.implements(f, eq))
+            }
+            _ => false,
+        }
+    }
+
+    /// The field types of the struct, or the payload types of every variant of the enum, `def` with type arguments
+    /// `args`.
+    fn member_tys(&mut self, def: DefId, args: &[TyId]) -> Vec<TyId> {
+        match self.enums.get(&def) {
+            Some(e) => {
+                let tys: Vec<TyId> = e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect();
+                tys.into_iter().map(|t| self.types.subst(t, args)).collect()
+            }
+            None => self.struct_field_tys(def, args),
         }
     }
 
@@ -433,8 +460,8 @@ impl<'p> Checker<'p> {
                 TyKind::Owner { target, .. } => self.implements(target, clone),
                 _ => false,
             },
-            TyKind::Struct { def, args } if self.derived_clone.contains(&def) => {
-                let fields = self.struct_field_tys(def, &args);
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_clone.contains(&def) => {
+                let fields = self.member_tys(def, &args);
                 fields.into_iter().all(|f| self.implements(f, clone))
             }
             _ => false,

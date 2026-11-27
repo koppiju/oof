@@ -25,6 +25,7 @@ exist; they are never chained.
 | `[T; N]`, `[T]` | `[]T` (and `[]mut T` from mutable places) | slice of all elements |
 | `&[T; N]`, `&[T]` | `[]T` | slice of all elements of the linked array or buffer |
 | `&mut [T; N]`, `&mut [T]` | `[]mut T` (or `[]T`) | |
+| string literal `&[char; N]` | `[]char` | the slice of the literal's static storage (*since 0.0.7*) |
 | `?*T`, `?*mut T` | `?&T` (`?&mut T` from a `?*mut T` that is not frozen) | optional link to the owner's target |
 | `T` | `?T` | wraps in `some`; a `*mut T` may freeze on the way (`?*T x = new T(..)`) |
 | `none` | `?T` | |
@@ -65,7 +66,8 @@ Error: mismatched types: expected `f32`, found `u32`
 The branches of an `if`/`else`, the arms of a `match` and the elements of a list literal must agree on one type.
 If the context expects a type `T`, each of them is converted to `T`. Otherwise the type is that of the first
 (non-diverging) branch, arm or element to whose type all the others convert implicitly; if there is none, the
-expression is ill-typed.
+expression is ill-typed. Read-only links to arrays of the same element type but different lengths, such as
+string literals, meet in the slice type: `if c { "yes" } else { "no" }` has type `[]char` (*since 0.0.7*).
 
 ## Explicit conversions
 
@@ -75,7 +77,8 @@ expression is ill-typed.
 - integer ↔ floating point: rounding toward zero, saturating at the bounds, `NaN` becomes `0`,
 - `char` ↔ `u8`, `u1` → integer (`false` = 0, `true` = 1),
 - enum without payload → integer (its discriminant),
-- link → raw pointer of the same mutability, raw pointer ↔ `usize`,
+- link → raw pointer of the same mutability, raw pointer ↔ `usize`; a link to an array `&[T; N]` also converts to a
+  pointer to its first element (`"text" as #char`, *since 0.0.7*),
 - raw pointer → raw pointer of any pointee and mutability: `p as #u8`, `p as #mut Header` (*since 0.0.7*; like
   pointer casts in C, only the type changes, the address stays). Writing through a `#mut` pointer derived from an
   immutable source remains undefined behavior ([Unsafe code](../unsafe.md#undefined-behavior)),

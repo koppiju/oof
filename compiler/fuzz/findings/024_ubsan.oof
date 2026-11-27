@@ -9,9 +9,9 @@
 //   optimized/label: sanitizer: <work>/r-optimized-label.c.d/r-optimized-label.c:258:9: runtime error: load of null pointer of type 'struct oof_S_3'
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-@affine struct S0(i32 v, *S1 f1)
-@affine struct S1(i32 v, ?*S1 f1, [i32] f2)
-@affine enum E0(A(i32), B(*S1), C)
+struct S0(i32 v, *S1 f1)
+struct S1(i32 v, ?*S1 f1, [i32] f2)
+enum E0(A(i32), B(*S1), C)
 impl S0 {
     ?&S1 mut.m4(i32 p1, i32 p2, &mut S0 p3) {
         mut E0 x5 = E0::B(p3.f1)

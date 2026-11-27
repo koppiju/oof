@@ -110,8 +110,8 @@ into an element through such a link gets the holder as parent, never the storage
 no parent pointing to freed memory. Without this, the following cycle would go unnoticed:
 
 ```oof
-@affine struct Elem(i32 v, ?*Holder child)
-@affine struct Holder([Elem] items)
+struct Elem(i32 v, ?*Holder child)
+struct Holder([Elem] items)
 
 mut x := new Holder(new [Elem])
 x.items.push(Elem(1, none))

@@ -57,7 +57,7 @@ fn errset_declaration_rules() {
     err("errset E ( A )\nerrset U = all | E\nu8 main() { 0 }", "`all` cannot be an operand of an error set union");
     err("errset E ( A )\nerrset U = empty | E\nu8 main() { 0 }", "`empty` cannot be an operand");
     err("errset E ( A )\nerrset U = E | Nope\nu8 main() { 0 }", "cannot find error set `Nope`");
-    err("copy struct S(u32 x)\nerrset E ( A )\nerrset U = E | S\nu8 main() { 0 }", "`S` is not an error set");
+    err("@copy struct S(u32 x)\nerrset E ( A )\nerrset U = E | S\nu8 main() { 0 }", "`S` is not an error set");
     err(
         "errset E ( A )\nerrset F ( B )\npub errset U = E | F\nu8 main() { 0 }",
         "the public error set `U` cannot contain the private error set `E`",
@@ -132,7 +132,7 @@ fn fallible_calls_must_be_handled() {
     err(&with_sets("u8 main() { discard div(1, 2)\n 0 }"), "unhandled errors of `MathErr`");
     err(
         &with_sets(
-            "copy struct S(u32 x)\nimpl S { u32 .get() !IoErr { this.x } }\nu8 main() { s := S(1)\n x := s.get() + 1\n 0 }",
+            "@copy struct S(u32 x)\nimpl S { u32 .get() !IoErr { this.x } }\nu8 main() { s := S(1)\n x := s.get() + 1\n 0 }",
         ),
         "unhandled errors of `IoErr` from call to `get`",
     );
@@ -251,8 +251,9 @@ fn panicking_with_errors() {
     assert_eq!(panics, 2);
     // an unqualified id is looked up in the function's own set
     ok(&with_sets("u32 f() !IoErr { oof::DENIED!! }\nu8 main() { 0 }"));
-    err(&with_sets("u8 main() { oof::OVERFLOW!!\n 0 }"), "qualify it with its error set");
-    err(&with_sets("u32 f() !IoErr { oof::OVERFLOW!! }\nu8 main() { 0 }"), "qualify it with its error set");
+    // D144: another unqualified name panics with that name (see `panics_may_name_undeclared_error_ids`)
+    ok(&with_sets("u8 main() { oof::OVERFLOW!!\n 0 }"));
+    ok(&with_sets("u32 f() !IoErr { oof::OVERFLOW!! }\nu8 main() { 0 }"));
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -264,7 +265,7 @@ fn functions_that_cannot_have_error_sets() {
     err(&with_sets("u8 main() !MathErr { 0 }"), "`main` cannot have an error set clause");
     ok(&with_sets("u8 main() !empty { 0 }"));
     err(
-        &with_sets("copy struct S(u32 x)\nimpl S { @implicit pub u0 drop(Self self) !MathErr { } }\nu8 main() { 0 }"),
+        &with_sets("@copy struct S(u32 x)\nimpl S { @implicit pub u0 drop(Self self) !MathErr { } }\nu8 main() { 0 }"),
         "a destructor cannot have an error set clause",
     );
     err(
@@ -323,4 +324,15 @@ fn error_handling_errors_name_the_clause() {
     let src = "u8 main() {\n a := [1, true]\n 0 }";
     let d = error_with(src, "the elements of an array literal must have the same type");
     assert_eq!(d.labels.len(), 2, "{:?}", d.labels);
+}
+
+/// D144: `oof::NAME!!` may name an id that no error set declares (it panics printing the name); a throw still needs an
+/// id of the function's error set.
+#[test]
+fn panics_may_name_undeclared_error_ids() {
+    let t = ok("u8 main() {\n oof::SHOULD_NOT_HAPPEN!!\n}\n");
+    assert!(main_body(&t).exprs.iter().any(|e| matches!(&e.kind, ExprKind::PanicNamed(n) if n == "SHOULD_NOT_HAPPEN")));
+    ok("errset E ( BAD )\nu8 f() !E {\n oof::ELSEWHERE!!\n}\nu8 main() { 0 }");
+    err("u8 main() {\n oof::NOPE\n}\n", "cannot find error id `NOPE`: this function has no error set clause");
+    err("errset E ( BAD )\nu8 f() !E {\n oof::NOPE\n}\nu8 main() { 0 }", "or panic with `oof::NOPE!!`");
 }

@@ -14,6 +14,7 @@ use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, Operand, Place, RtOpKind, StatementKind, TerminatorKind,
 };
+use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::assumable;
 use crate::passes::hbc::dataflow::in_cycle;
 use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
@@ -83,7 +84,7 @@ pub(crate) struct Linking<'a> {
 ///   are local links: a *path join* or *loop*. Most of them end at their last use (D124), so such a holder is
 ///   usually used after the check ([`live_local_holders`]).
 pub(crate) fn held_links(rel: &TypeRel, body: &Body, linking: &Linking, into: &str) -> Vec<Reason> {
-    let name = |h: &Local| format!("`{}`", rel.tcx.place_desc(&body.locals, &Place::local(*h)));
+    let name = |h: &Local| rel.tcx.place_ref_in(body, &Place::local(*h));
     let names = |hs: &[Local]| hs.iter().map(name).collect::<BTreeSet<String>>().into_iter().collect::<Vec<_>>();
     let (stored, local): (Vec<Local>, Vec<Local>) =
         linking.holders.iter().partition(|h| rel.links_in_heap(body.local(**h).ty));
@@ -112,7 +113,7 @@ pub(crate) fn live_local_holders(rel: &TypeRel, body: &Body, linking: &Linking) 
 }
 
 /// How the reasons of [`held_links`] name heap storage of a tracked region.
-pub(crate) const INTO_CHECKED_STORAGE: &str = "into the checked storage here";
+pub(crate) const INTO_CHECKED_STORAGE: &str = "into the checked value here";
 
 /// A lifetime check that link variables (or local values of links) used after it may make fail: a static
 /// obligation (D124), reported by [`Hbc::live_links_error`] unless a fact proves the check.
@@ -190,6 +191,27 @@ impl Checks<'_, '_> {
         }
     }
 
+    /// The missing fact if `p` is an optional that is destroyed where the analysis cannot show that it is `none`
+    /// (then it would destroy nothing, D132).
+    fn maybe_some(&self, p: &Place) -> Option<Reason> {
+        let ty = self.rel.place_ty(&self.body.locals, p)?;
+        if !matches!(self.rel.kind(ty), TyKind::Optional(_)) {
+            return None;
+        }
+        // a temporary holding the old value of an overwritten place stands for that place
+        let temporary = p.global.is_none() && self.body.local(p.local).name.is_none();
+        let source = match temporary {
+            true => explain::moved_from_place(self.body, p.local)?,
+            false => p.clone(),
+        };
+        let place = self.rel.tcx.place_desc(&self.body.locals, &source);
+        let what = format!(
+            "the compiler cannot show that `{place}` is `none` here (it knows that only after a failed `some(..)` test \
+             or an assignment of `none` that no later write undoes)"
+        );
+        Some(Reason::new(ReasonKind::MaybeSome, what))
+    }
+
     /// The reason of the test of `unlinked(p)` for a place `p` reached through a link (D130): the test asks whether
     /// links other than that access path point into the root containing `p`, which may be a variable of another
     /// function (a caller's, through a link parameter) that the analyses of this body do not see.
@@ -233,6 +255,9 @@ impl Hbc<'_, '_> {
                         if test {
                             cx.through_link(p, &mut found);
                         }
+                    }
+                    if !test && !found.reasons.is_empty() {
+                        found.reasons.extend(places.iter().filter_map(|p| cx.maybe_some(p)));
                     }
                     if !test && !found.live.is_empty() {
                         obligations.push(LiveLinks { check: id, holders: found.live.clone(), target: found.target });
@@ -388,12 +413,15 @@ impl Hbc<'_, '_> {
             if erasable.contains(id) {
                 self.verdicts.insert(*id, Verdict::Proven);
             } else {
-                let observer = inspected.iter().find(|(_, i)| i.intersects(s)).or(inspected.first()).map(|(c, _)| *c);
-                match observer {
-                    Some(c) => self.observed_by(*id, c),
-                    None => {
-                        self.verdicts.insert(*id, Verdict::Residual(Vec::new()));
-                    }
+                let mut observers: Vec<InstrId> =
+                    inspected.iter().filter(|(_, i)| i.intersects(s)).map(|(c, _)| *c).collect();
+                if observers.is_empty() {
+                    observers.extend(inspected.first().map(|(c, _)| *c));
+                }
+                if observers.is_empty() {
+                    self.verdicts.insert(*id, Verdict::Residual(Vec::new()));
+                } else {
+                    self.observed_by(*id, observers);
                 }
             }
         }

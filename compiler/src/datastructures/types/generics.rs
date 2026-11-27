@@ -120,8 +120,10 @@ pub struct GenericItems {
     pub impls: Vec<TraitImpl>,
     /// the move types declared `@impl(Clone)` (field-wise clone, `docs/language-reference/src/items/structs.md#impl`)
     pub derived_clone: HashSet<DefId>,
-    /// the structs declared `@impl(Fmt)` (field-wise formatting `Point(x: 1, y: 2)`, D115)
+    /// the structs and enums declared `@impl(Fmt)` (field-wise formatting `Point(x: 1, y: 2)`, D115, D143)
     pub derived_fmt: HashSet<DefId>,
+    /// the structs and enums declared `@impl(Eq)` (field-wise comparison, D143)
+    pub derived_eq: HashSet<DefId>,
     pub lang: LangItems,
 }
 

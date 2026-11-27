@@ -99,7 +99,7 @@ Shared-mutable objects always keep the full header (its access state is the lock
 every heap root keeps the full header, and so does every root under `--hbc=full`.
 
 ```oof
-@affine struct Tree(?*Tree left, ?*Tree right)
+struct Tree(?*Tree left, ?*Tree right)
 
 *Tree build(u32 depth) {
     if depth == 0 { return new Tree(none, none) }

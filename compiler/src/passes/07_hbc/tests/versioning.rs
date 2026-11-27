@@ -98,7 +98,7 @@ fn versioning_needs_invariant_unsigned_operands() {
     assert_eq!(shape_of(difference).overflow_tests, 1);
     // operands that are not locals (a field) may change by calls
     assert!(unversioned(
-        "copy struct P(usize w)\nusize f(&P p, usize n) { mut s := 0usize\n for j in 0..n { s = p.w * n + j }\n s }"
+        "@copy struct P(usize w)\nusize f(&P p, usize n) { mut s := 0usize\n for j in 0..n { s = p.w * n + j }\n s }"
     ));
 }
 

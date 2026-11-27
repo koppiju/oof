@@ -4,7 +4,8 @@ trait Show {
     u8 .describe() { this.id() }
 }
 
-copy struct A(u8 v)
+@copy
+struct A(u8 v)
 
 impl Show for A {
     u8 .id() { this.v }

@@ -1,5 +1,6 @@
 //@ compile-fail: declare the global optional (`?Conn`)
 // A non-optional linear global could never be consumed: a value is never moved out of a global.
+@linear
 struct Conn(i32 id)
 
 smu Conn conn = Conn(1)

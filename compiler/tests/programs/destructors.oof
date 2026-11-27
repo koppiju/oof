@@ -1,7 +1,7 @@
 //@ run
 use std.io
 
-@affine struct Leaf(
+struct Leaf(
     i32 id,
 )
 
@@ -11,7 +11,7 @@ impl Leaf {
     }
 }
 
-@affine struct Tree(
+struct Tree(
     i32 id,
     *Leaf left,
     Leaf right,

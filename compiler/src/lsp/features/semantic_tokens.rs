@@ -1,13 +1,13 @@
 //! Semantic tokens (full document): every name classified by what it denotes, so that editors can tell types from
 //! values where the syntax cannot (D70: `f[x]` applies a generic function to a type argument or indexes a value),
-//! plus keywords, the contextual modifier `copy` and attributes (one token each, with their arguments, of the custom
-//! type `attribute`). Functions called with `->` are methods, like the ones called with `.`.
+//! plus keywords and attributes (one token each, with their arguments, of the custom type `attribute`; also `@copy`
+//! and `@linear`, D146). Functions called with `->` are methods, like the ones called with `.`.
 //!
-//! Only the control-flow keywords (and `unsafe`, D126) are sent as `keyword` (which VS Code colours like
+//! Only the control-flow keywords (and `unsafe`, D126, and `discard`, 0.0.7) are sent as `keyword` (which VS Code colours like
 //! `keyword.control`); the others have token types of their own (declaring, modifying and constant keywords, the
-//! modifiers `pub` and `copy`), which the VS Code extension maps to the TextMate scopes its grammar gives them, so both
-//! colour a word alike. `as` and the contextual `own` of `#own T` are modifying keywords like `mut` (0.0.7). The
-//! keywords that are operators (`new`, `typeof`, `sizeof`), `this`, `Self`, `discard`, `ignore` and the reserved words
+//! modifier `pub`), which the VS Code extension maps to the TextMate scopes its grammar gives
+//! them, so both colour a word alike. `as` and the contextual `own` of `#own T` are modifying keywords like `mut` (0.0.7). The
+//! keywords that are operators (`new`, `typeof`, `sizeof`), `this`, `Self` and the reserved words
 //! are left to the grammar. Keywords in the holes of f-strings are classified too.
 //!
 //! Names are classified by the symbol table (uses and declarations), primitive types and type parameters by their
@@ -43,13 +43,13 @@ enum TokenType {
     Variable,
     TypeParameter,
     Keyword,
-    /// an attribute with its arguments: `@affine`, `@impl(Clone, Fmt)`, `@!static(bounds)`
+    /// an attribute with its arguments: `@tls`, `@impl(Clone, Fmt)`, `@!static(bounds)`
     Attribute,
     /// `struct`, `enum`, `trait`, `impl`, `errset`, `extern`, `fn`
     DeclarationKeyword,
     /// `mut`, `override`, `unsafe`
     ModifierKeyword,
-    /// `pub` and `copy`
+    /// `pub`
     VisibilityModifier,
     /// `true`, `false`, `none`, `some`
     ConstantKeyword,
@@ -126,7 +126,6 @@ impl FileView<'_> {
         let primitive = |(span, _): &(Span, &str)| Token { span: *span, ty: TokenType::Type, modifiers: DEFAULT_LIBRARY };
         tokens.extend(primitives.map(primitive));
         tokens.extend(type_parameter_tokens(&module.ast.items, &names));
-        tokens.extend(copy_modifiers(&module.ast.items));
         tokens.extend(keyword_and_attribute_tokens(&lexed, &module.source));
         SemanticTokens { result_id: None, data: self.encode(tokens) }
     }
@@ -227,16 +226,6 @@ fn type_parameter_tokens(items: &[ast::Item], names: &[(Span, &str)]) -> Vec<Tok
     out
 }
 
-/// The modifier `copy` of the copy structs and enums (a contextual keyword, so not a keyword token).
-fn copy_modifiers(items: &[ast::Item]) -> impl Iterator<Item = Token> + '_ {
-    let spans = items.iter().filter_map(|item| match &item.kind {
-        ItemKind::Struct(s) => s.copy,
-        ItemKind::Enum(e) => e.copy,
-        _ => None,
-    });
-    spans.map(|span| Token { span, ty: TokenType::VisibilityModifier, modifiers: 0 })
-}
-
 /// The functions called with `->` (D101) are classified as methods, like the functions called with `.`: the
 /// symbol tokens among `tokens` at those names become methods, and the functions of promises (`p->join()`,
 /// `p->cancel()`, which have no symbols) are returned as methods of the standard library.
@@ -264,12 +253,14 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
     use Keyword as K;
     Some(match k {
         K::If | K::Else | K::Match | K::While | K::For | K::Loop | K::In | K::Return | K::Break | K::Continue
-        | K::Oof | K::Catch | K::Assume | K::Context | K::Lock | K::Use | K::Extend | K::Unsafe => TokenType::Keyword,
+        | K::Oof | K::Catch | K::Assume | K::Context | K::Lock | K::Use | K::Extend | K::Unsafe | K::Discard => {
+            TokenType::Keyword
+        }
         K::Struct | K::Enum | K::Trait | K::Impl | K::Errset | K::Extern | K::Fn => TokenType::DeclarationKeyword,
         K::Mut | K::Override | K::As => TokenType::ModifierKeyword,
         K::Pub => TokenType::VisibilityModifier,
         K::True | K::False | K::None | K::Some => TokenType::ConstantKeyword,
-        K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Discard | K::Ignore | K::Class | K::Static => {
+        K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Class | K::Static => {
             return None;
         }
     })

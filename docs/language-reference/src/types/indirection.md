@@ -69,7 +69,8 @@ Only two things end a freeze: shared-mutable storage (`*smu T`, `&smu T`), which
 whoever reaches it, and mutable raw pointers (`#mut T`), whose use is `unsafe`.
 
 ```oof
-copy struct Cursor(&mut i32 pos)
+@copy
+struct Cursor(&mut i32 pos)
 
 u0 peek(&Cursor c) {
     i32 p = *c.pos         // ok: reading
@@ -78,7 +79,7 @@ u0 peek(&Cursor c) {
 ```
 
 ```oof
-@affine struct Node(i32 v, ?*mut Node next)
+struct Node(i32 v, ?*mut Node next)
 
 *Node list = new Node(1, some(new Node(2, none)))
 list.next?!.v = 3          // error: the second node is owned by a value reached through the read-only owner `*Node`
@@ -126,6 +127,9 @@ object while links to it still exist, the compiler rejects the program, or — i
 the program panics at run time *before* the object is destroyed. The rules, and the way the compiler reports every
 such runtime check, are described in [Memory safety: hybrid borrow checking](../hbc/index.md).
 
+Links to several fields at once come from unpacking through a link (*since 0.0.7*): `x, y := &a` binds `x` to `&a.x`
+and `y` to `&a.y` (see [Unpacking](../expr/blocks.md#unpacking)).
+
 Mutability of the link and of the link variable are independent: `mut &Point r` can be redirected to another point
 but cannot modify the point; `&mut Point r` can modify the point but cannot be redirected.
 
@@ -146,8 +150,9 @@ raw pointer is *linear*. Every `#own T` value must be consumed exactly once, by
 
 - passing it by value (to `free`, to a function that stores it, ...), returning it, or storing it in a field or
   variable, or
-- `ignore p`, a deliberate leak of the memory, which the [instrumentation report](../hbc/report.md) lists (entry
-  kind *leak*, `M`).
+- `ignore(p)` (or `p->ignore()`), a function of the prelude that gives the pointer up without freeing its memory:
+  a deliberate leak, written in the source (and therefore not an entry of the
+  [instrumentation report](../hbc/report.md)).
 
 Letting it go out of scope is a compile error with these options as hints. `#own T` is always mutable (there is no
 `#own mut T`). Using it as an address does not consume it: arithmetic (`p + 1`), indexing (`p[i]`, an address, see
@@ -171,6 +176,7 @@ extern "C" {
     u0 free(#own u8 p)
 }
 
+@linear
 struct Vector[T](#own T data, usize len, usize cap)
 
 impl Vector[T] {

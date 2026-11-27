@@ -3,7 +3,7 @@
 // explicit type arguments, generic enums, and owners inside generic types.
 use std.io
 
-@affine struct Pair[A, B](A first, B second)
+struct Pair[A, B](A first, B second)
 
 impl Pair[A, B] {
     Pair[B, A] swapped(Self p) {
@@ -14,7 +14,8 @@ impl Pair[A, B] {
     &A .left() { &this.first }
 }
 
-copy enum Maybe[T](Nothing, Just(T))
+@copy
+enum Maybe[T](Nothing, Just(T))
 
 T or_else[T](Maybe[T] m, T fallback) {
     match m {

@@ -1,17 +1,20 @@
-//! Text form of the report (`--report`).
+//! Text form of the report (`--report --diagnostics=plain`), grouped by check (D133).
 //!
 //! ```text
-//! List::remove (list.oof:40)
-//!   L0001  check        lifetime        list.oof:52:5
-//!          destroying `node` at the end of the scope
-//!          reason:  stored link — 'Node.prev' links may point into 'Node'
-//!          hint:    clear the stored links into the object before destroying it, ...
+//! Node::append (append.oof:21)
+//!   L0001  check           lifetime        append.oof:27:9
+//!          overwriting `curr.next` destroys its old value
+//!          checks:  that no link still points into the value when it is destroyed
+//!          reason:  links stored in `Node.prev` fields may point into a `Node`
+//!          unproven: the compiler cannot show that `curr.next` is `none` here (..)
+//!          hint:    clear the links into the object before destroying it, ...
+//!          needs:   l0001  append.oof:22:30 counts the link stored in `curr` so that the check in line 27 can see it
 //!
-//! 1 entry (1 check, 0 bookkeeping, 0 unsafe) in 1 function
+//! 1 check (with 1 bookkeeping operation), 0 unsafe in 1 function
 //! ```
 //!
 //! The checks of `assume` statements are checks of kind `check (assumed)`; the summary counts them among the checks
-//! (`3 checks (1 assumed)`):
+//! (`3 checks (1 assumed, with ..)`):
 //!
 //! ```text
 //! main (a.oof:3)
@@ -21,21 +24,25 @@
 
 use std::fmt::Write as _;
 
-use crate::datastructures::instrumentation::{Report, ReportSummary};
+use super::{entry_ref, groups, wording};
+use crate::datastructures::instrumentation::{Report, ReportEntry, ReportSummary};
 
-/// The text form of `report`: the entries grouped by item, followed by the [`summary`].
+/// The text form of `report`: the groups (D133) by item — each check with what it checks, why it is needed, why it
+/// is not proven, hints, and the bookkeeping it needs — followed by the [`summary`].
 pub fn render(report: &Report) -> String {
     let mut s = String::new();
+    let groups = groups::groups(report);
     for item in &report.items {
+        let mut in_item = groups.iter().filter(|g| g.item == item.item).peekable();
+        if in_item.peek().is_none() {
+            continue;
+        }
         let _ = writeln!(s, "{} ({})", item.item, item.location);
-        for e in &item.entries {
-            let _ = writeln!(s, "  {:<6} {:<15} {:<15} {}", e.id, e.kind.name(), e.category, e.location);
-            let _ = writeln!(s, "         {}", e.operation);
-            for r in &e.reasons {
-                let _ = writeln!(s, "         reason:  {r}");
-            }
-            for h in &e.hints {
-                let _ = writeln!(s, "         hint:    {h}");
+        for g in in_item {
+            entry(&mut s, g.head);
+            for (item, b) in &g.bookkeeping {
+                let id = entry_ref(item, g.item, b);
+                let _ = writeln!(s, "         needs:   {id:<6} {:<15} {}", b.location, wording::purpose(b, g.head));
             }
         }
         s.push('\n');
@@ -44,37 +51,41 @@ pub fn render(report: &Report) -> String {
     s
 }
 
-/// `1 entry (1 check, 0 bookkeeping, 0 unsafe) in 1 function`, ending with a newline.
+/// The lines of one entry.
+fn entry(s: &mut String, e: &ReportEntry) {
+    let _ = writeln!(s, "  {:<6} {:<15} {:<15} {}", e.id, e.kind.name(), e.category, e.location);
+    let _ = writeln!(s, "         {}", e.operation);
+    if let Some(what) = &e.checks {
+        let _ = writeln!(s, "         checks:  {what}");
+    }
+    for r in &e.reasons {
+        let _ = writeln!(s, "         reason:  {r}");
+    }
+    for u in &e.unproven {
+        let _ = writeln!(s, "         unproven: {u}");
+    }
+    for h in &e.hints {
+        let _ = writeln!(s, "         hint:    {h}");
+    }
+}
+
+/// `1 check (with 3 bookkeeping operations), 0 unsafe in 1 function`, ending with a newline.
 pub fn summary(sum: &ReportSummary) -> String {
-    let n = sum.checks + sum.bookkeeping + sum.unsafe_contexts + sum.blocking + sum.tests + sum.leaks;
-    let blocking = match sum.blocking {
-        0 => String::new(),
-        b => format!(", {b} blocking"),
-    };
-    let tests = match sum.tests {
-        0 => String::new(),
-        1 => ", 1 test".to_string(),
-        t => format!(", {t} tests"),
-    };
-    let leaks = match sum.leaks {
-        0 => String::new(),
-        1 => ", 1 leak".to_string(),
-        l => format!(", {l} leaks"),
-    };
-    let disabled = disabled_note(sum);
+    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let assumed = match sum.assumed {
         0 => String::new(),
-        a => format!(" ({a} assumed)"),
+        a => format!("{a} assumed, "),
     };
+    let optional = |n: usize, one: &str, many: &str| if n == 0 { String::new() } else { format!(", {}", plural(n, one, many)) };
     format!(
-        "{n} {} ({} {}{assumed}, {} bookkeeping, {} unsafe{blocking}{tests}{leaks}) in {} {}{disabled}\n",
-        if n == 1 { "entry" } else { "entries" },
-        sum.checks,
-        if sum.checks == 1 { "check" } else { "checks" },
-        sum.bookkeeping,
+        "{} ({assumed}with {}), {} unsafe{}{} in {}{}\n",
+        plural(sum.checks, "check", "checks"),
+        plural(sum.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
         sum.unsafe_contexts,
-        sum.functions,
-        if sum.functions == 1 { "function" } else { "functions" },
+        optional(sum.blocking, "blocking", "blocking"),
+        optional(sum.tests, "test", "tests"),
+        plural(sum.functions, "function", "functions"),
+        disabled_note(sum),
     )
 }
 

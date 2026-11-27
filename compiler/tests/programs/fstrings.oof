@@ -3,10 +3,11 @@
 // `@impl(Fmt)` and by hand, generic holes, and `.to_str()`.
 use std.io
 
-@impl(Fmt) copy struct Point(i32 x, i32 y)
-@impl(Fmt) @affine struct Line(Point a, Point b, [char] name)
+@copy
+@impl(Fmt) struct Point(i32 x, i32 y)
+@impl(Fmt) struct Line(Point a, Point b, [char] name)
 
-@affine struct Celsius(f64 deg)
+struct Celsius(f64 deg)
 impl Fmt for Celsius {
     u0 .fmt(&mut Formatter out) { out.write(f"{this.deg:.1}°C") }
 }

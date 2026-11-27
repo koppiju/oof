@@ -1,14 +1,17 @@
 //@ run
-//@ report: 0 entries (0 checks, 0 bookkeeping, 0 unsafe)
+//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe
 // Links kept in local structs, enums and arrays, and in heap storage that a local owns, are followed like link
 // variables (book: hbc/lifetime.md, "Links in local values"): every destruction, `push` and `pop` below happens
 // when the values that hold links into the affected storage are gone.
 use std.io
 
-copy struct Token(i32 kind, i32 value)
-copy struct Cursor([]Token rest, i32 moves)
-copy enum Pick(One(&Token), Two(&Token, &Token), Nothing)
-@affine struct Index([&Token] found, ?&Token best)
+@copy
+struct Token(i32 kind, i32 value)
+@copy
+struct Cursor([]Token rest, i32 moves)
+@copy
+enum Pick(One(&Token), Two(&Token, &Token), Nothing)
+struct Index([&Token] found, ?&Token best)
 
 i32 weigh(Pick p) {
     match p {

@@ -4,8 +4,9 @@
 // so the old link was never released and the lifetime check failed.)
 use std.io
 
-copy struct Item(i32 v)
-@affine struct Shelf([&Item] items)
+@copy
+struct Item(i32 v)
+struct Shelf([&Item] items)
 
 impl Shelf {
     u0 mut.put(usize i, &Item x) { this.items[i] = x }

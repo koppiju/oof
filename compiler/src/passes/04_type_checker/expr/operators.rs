@@ -581,7 +581,7 @@ impl<'p> Checker<'p> {
 
     /// Whether `as` converts from `fk` to `tk` (beyond the implicit conversions): between numeric types,
     /// `char` ↔ `u8`, `u1`/C-like enum → integer, links/slices → raw pointers of the same target (not adding
-    /// mutability), between any raw pointer types (D123), and raw pointer ↔ `usize`.
+    /// mutability; a link to an array also to a pointer to its first element, as `"hi" as #char`), between any raw pointer types (D123), and raw pointer ↔ `usize`.
     fn cast_allowed(&mut self, fk: &TyKind, tk: &TyKind) -> bool {
         match (fk, tk) {
             (TyKind::Error, _) | (_, TyKind::Error) | (TyKind::Never, _) => true,
@@ -592,9 +592,17 @@ impl<'p> Checker<'p> {
             (TyKind::Raw { .. }, TyKind::Raw { .. }) => true,
             (TyKind::Link { mutable: m, target: a }, TyKind::Raw { mutable: rm, own: false, target: b })
             | (TyKind::Slice { mutable: m, elem: a }, TyKind::Raw { mutable: rm, own: false, target: b }) => {
-                (*m || !*rm) && self.eq_infer(*a, *b, true).is_some()
+                (*m || !*rm) && (self.eq_infer(*a, *b, true).is_some() || self.is_array_of(*a, *b))
             }
             (TyKind::Raw { .. }, TyKind::Int(IntTy::Usize)) | (TyKind::Int(IntTy::Usize), TyKind::Raw { .. }) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether `ty` is an array type with elements of type `elem`.
+    fn is_array_of(&mut self, ty: TyId, elem: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::Array { elem: e, .. } => self.eq_infer(e, elem, true).is_some(),
             _ => false,
         }
     }

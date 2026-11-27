@@ -5,7 +5,7 @@
 // (book: hbc/links-views.md, "Which accesses are checked").
 use std.io
 
-@affine struct Cell(i64 v)
+struct Cell(i64 v)
 
 i64 scale(&mut Cell c, i64 by) {
     mut i64 before = c.v                    // not inside the `lock` block, and no caller holds a view
