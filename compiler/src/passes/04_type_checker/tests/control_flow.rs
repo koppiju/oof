@@ -43,6 +43,35 @@ fn for_loops() {
     err_main("for x in 0.0..1.0 { }", "the bounds of a range must be integers or characters, found `f64`");
 }
 
+/// D94: the binder says how the loop variable gets the elements: `&x` / `&mut x` (or an annotated link type) link
+/// to them, `x` moves them out of the consumed container.
+#[test]
+fn for_loop_binders() {
+    let src = "struct T(u32 n)\nimpl T { u32 .get() { this.n }\n u0 drop(Self self) {} }\nu8 main() {\n";
+    let t = ok(&format!(
+        "{src}mut ts := new [T(1), T(2)]\nfor &t in ts {{ u32 a = t.get() }}\nfor &mut m in ts {{ m.n = 3 }}\n\
+         for &mut T w in ts {{ w.n = 4 }}\nfor v in ts {{ v->drop() }}\n0\n}}"
+    ));
+    // (struct types are rendered as `struct` here)
+    for (name, ty) in [("t", "&struct"), ("m", "&mut struct"), ("w", "&mut struct"), ("v", "struct")] {
+        assert_eq!(local_ty(&t, name), ty, "{name}");
+    }
+    let iters: Vec<&ForIter> = main_body(&t)
+        .exprs
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ExprKind::For { iter, .. } => Some(iter),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(iters[0], ForIter::Elements { mutable: false, .. }));
+    assert!(matches!(iters[3], ForIter::Consume { .. }));
+    err_main("xs := new [1u32]\nfor &mut x in xs { }", "cannot iterate mutably over this place");
+    err_main("[]u32 s = &[1, 2]\nfor &mut x in s { }", "cannot iterate mutably over the elements of `[]u32`");
+    assert_eq!(fixed("u8 main() { for &i in 0..3 { }\n0 }", "cannot link"), "u8 main() { for i in 0..3 { }\n0 }");
+    err_main("xs := new [1u32]\nfor &x in &xs { }", "the iterand `&a` already links to the elements");
+}
+
 /// Untyped range bounds take their type from the uses of the loop variable, defaulting to `i32`.
 #[test]
 fn for_range_type_inferred_from_uses() {

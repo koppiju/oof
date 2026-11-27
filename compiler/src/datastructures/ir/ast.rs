@@ -435,6 +435,16 @@ pub struct Arg {
     pub value: Expr,
 }
 
+/// How the variable of a `for` loop is bound to the elements (D94).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForBinder {
+    /// `for x` / `for mut x`: the variable gets each element as the iterand yields it (moved out of a consumed
+    /// container, or a link into a slice)
+    Value { mutable: bool },
+    /// `for &x` / `for &mut x` (written at `span`): the variable links to each element
+    Link { mutable: bool, span: Span },
+}
+
 /// The operator of a method-call expression and where it is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallOp {
@@ -497,7 +507,8 @@ pub enum ExprKind {
     If { cond: Box<Cond>, then: Block, else_: Option<Box<Expr>> },
     While { cond: Box<Cond>, body: Block },
     Loop { body: Block },
-    For { is_mut: bool, ty: Option<Type>, binding: Ident, iter: Box<Expr>, body: Block },
+    /// `for [mut | & | &mut] [T] x in iter { body }`
+    For { binder: ForBinder, ty: Option<Type>, binding: Ident, iter: Box<Expr>, body: Block },
     Match { scrutinee: Box<Expr>, arms: Vec<MatchArm> },
     /// `lock place as [mut] name {, place as [mut] name} { .. }`
     Lock { targets: Vec<LockTarget>, body: Block },

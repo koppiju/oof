@@ -855,16 +855,29 @@ impl Parser {
         Ok(Cond::Expr(self.expr()?))
     }
 
-    /// `for [mut] [T] x in e { }`
+    /// `for [mut | & | &mut] [T] x in e { }`. A `&` starts the binder `&x` / `&mut x` only if the name and `in`
+    /// follow; otherwise it starts the type of the loop variable (`for &mut Node n in ..`).
     fn for_expr(&mut self) -> PResult<ExprKind> {
         self.expect_kw(Keyword::For)?;
-        let is_mut = self.eat_kw(Keyword::Mut);
+        let binder = if self.at(Punct::And) && self.at_link_binder() {
+            let lo = self.bump().lo;
+            let mutable = self.eat_kw(Keyword::Mut);
+            ForBinder::Link { mutable, span: self.span_from(lo) }
+        } else {
+            ForBinder::Value { mutable: self.eat_kw(Keyword::Mut) }
+        };
         let ty = if self.at_ident() && self.nth_is_kw(1, Keyword::In) { None } else { Some(self.ty()?) };
         let binding = self.expect_ident()?;
         self.expect_kw(Keyword::In)?;
         let iter = self.expr()?;
         let body = self.block()?;
-        Ok(ExprKind::For { is_mut, ty, binding, iter: Box::new(iter), body })
+        Ok(ExprKind::For { binder, ty, binding, iter: Box::new(iter), body })
+    }
+
+    /// At `&` of `&x in` or `&mut x in`.
+    fn at_link_binder(&self) -> bool {
+        let name = if self.nth_is_kw(1, Keyword::Mut) { 2 } else { 1 };
+        matches!(self.token(name).kind, TokenKind::Ident(_)) && self.nth_is_kw(name + 1, Keyword::In)
     }
 
     /// `match e { arms }`

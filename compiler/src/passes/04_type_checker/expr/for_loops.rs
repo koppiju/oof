@@ -1,5 +1,12 @@
-//! `for` loops (`docs/language-reference/src/expr/control-flow.md#for`) over ranges and over the elements of arrays,
-//! growable arrays and slices. A body with a value makes the loop collect the values (D65, `collect.rs`).
+//! `for` loops (`docs/language-reference/src/expr/control-flow.md#for`, D94) over ranges and over the elements of
+//! arrays, growable arrays and slices. The binder says how the loop variable gets each element:
+//!
+//! - `for &x in a` / `for &mut x in a` link to the elements of the place `a` (also written `for x in &a`); so does
+//!   `for &T x in a`, whose annotation is the link type;
+//! - `for x in a` over an array or a growable array consumes it: each element is moved into `x`;
+//! - `for x in s` over a slice (or a link to an array or growable array) links to the elements.
+//!
+//! A body with a value makes the loop collect the values (D65, `collect.rs`).
 
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
@@ -8,39 +15,47 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::body::LoopCx;
+use crate::utils::diag::Fix;
+
+/// The parts of a `for` expression (`ast::ExprKind::For`).
+pub(super) struct ForParts<'a> {
+    pub(super) binder: ast::ForBinder,
+    pub(super) ty: Option<&'a ast::Type>,
+    pub(super) binding: &'a ast::Ident,
+    pub(super) iter: &'a ast::Expr,
+    pub(super) body: &'a ast::Block,
+}
+
+/// The element type of a container type: an array or a growable array.
+fn container_elem(k: &TyKind) -> Option<TyId> {
+    match k {
+        TyKind::Array { elem, .. } | TyKind::Buffer(elem) => Some(*elem),
+        _ => None,
+    }
+}
 
 impl<'p> Checker<'p> {
-    /// `for x in lo..hi`, `for x in &a` / `&mut a` (links to the elements), `for x in s` (a slice: links to its
-    /// elements; an array or growable array: consumed, the elements are moved out)
-    /// (`docs/language-reference/src/expr/control-flow.md#for`). A body with a value makes the loop collect the values (D65).
-    // the parameters are the fields of `ast::ExprKind::For` and the expectation
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn check_for(
-        &mut self,
-        is_mut: bool,
-        ty: Option<&ast::Type>,
-        binding: &ast::Ident,
-        iter: &ast::Expr,
-        body: &ast::Block,
-        ex: Expect,
-        span: Span,
-        origin: ast::NodeId,
-    ) -> ExprId {
-        let annot = ty.map(|t| (self.lower_ty(t), t.span));
-        let (it, elem) = match &unparen(iter).kind {
+    /// `for <binder> x in iter { body }`.
+    pub(super) fn check_for(&mut self, f: ForParts, ex: Expect, span: Span, origin: ast::NodeId) -> ExprId {
+        let annot = f.ty.map(|t| (self.lower_ty(t), t.span));
+        let (it, elem) = match &unparen(f.iter).kind {
             ast::ExprKind::Range { lo, hi, inclusive } => {
+                self.reject_link_binder(f.binder, "a range yields numbers, which are not stored anywhere");
                 let (Some(lo), Some(hi)) = (lo, hi) else {
                     let d = self
-                        .err(iter.span, "the range of a `for` loop needs both bounds")
+                        .err(f.iter.span, "the range of a `for` loop needs both bounds")
                         .note("an open range has no end to stop at")
                         .hint("write both bounds, e.g. `for i in 0..n`, or use `loop` with `break`");
                     self.emit(d);
                     return self.error_expr(span, origin);
                 };
-                self.check_range_iter(lo, hi, *inclusive, annot.map(|a| a.0), iter.span)
+                self.check_range_iter(lo, hi, *inclusive, annot.map(|a| a.0), f.iter.span)
             }
-            ast::ExprKind::Link { mutable, operand } => self.check_link_iter(*mutable, operand, iter.span),
-            _ => self.check_value_iter(iter),
+            ast::ExprKind::Link { mutable, operand } => {
+                self.reject_link_binder(f.binder, "the iterand `&a` already links to the elements");
+                self.check_link_iter(*mutable, operand, f.iter.span)
+            }
+            _ => self.check_value_iter(&f, annot.map(|a| a.0)),
         };
         if let (Some((t, tspan)), false) = (annot, matches!(it, ForIter::Range { .. }))
             && self.eq_infer(t, elem, true).is_none()
@@ -48,21 +63,30 @@ impl<'p> Checker<'p> {
             let (a, b) = (self.ty_str(t), self.ty_str(elem));
             let d = self
                 .err(tspan, format!("the loop variable has type `{}`, not `{}`", b, a))
-                .local_label(iter.span, format!("the elements have type `{b}`"))
+                .local_label(f.iter.span, format!("the elements have type `{b}`"))
                 .hint(format!("declare the loop variable with type `{b}`, or leave out its type"));
             self.emit(d);
         }
         self.b.loops.push(LoopCx::new(false, None));
         self.b.push_scope();
-        let l = self.b.add_local(&binding.name, elem, is_mut, LocalKind::Binding, binding.span);
-        self.declare_local(&binding.name, l, binding.span);
+        let mutable = matches!(f.binder, ast::ForBinder::Value { mutable: true });
+        let l = self.b.add_local(&f.binding.name, elem, mutable, LocalKind::Binding, f.binding.span);
+        self.declare_local(&f.binding.name, l, f.binding.span);
         let body_ex = self.for_body_expect(ex);
-        let body_id = self.check_block(body, body_ex);
+        let body_id = self.check_block(f.body, body_ex);
         self.b.pop_scope();
         let lp = self.b.loops.pop().expect("the loop of the body");
-        let count = if lp.has_break || lp.has_continue { None } else { self.iteration_count(iter, &it) };
-        let (body_id, collect, ty) = self.collect_for(body_id, body.span, ex, count);
+        let count = if lp.has_break || lp.has_continue { None } else { self.iteration_count(f.iter, &it) };
+        let (body_id, collect, ty) = self.collect_for(body_id, f.body.span, ex, count);
         self.add_expr(ExprKind::For { binding: l, iter: it, body: body_id, collect }, ty, span, origin)
+    }
+
+    /// Reports a binder `&x` / `&mut x` where the elements cannot be linked to (`why`), with the fix to remove it.
+    fn reject_link_binder(&mut self, binder: ast::ForBinder, why: &str) {
+        let ast::ForBinder::Link { span, .. } = binder else { return };
+        let fix = self.removal("remove the `&`: the loop variable holds each value", span);
+        let d = self.err(span, "the loop variable cannot link to the elements here").note(why).fix(fix);
+        self.emit(d);
     }
 
     /// `lo..hi` of integers or characters, of the annotated type `annot` if given. Without annotation, the type
@@ -141,42 +165,98 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// A slice or a link value (iterated by links), or an array or growable array value (consumed).
-    fn check_value_iter(&mut self, iter: &ast::Expr) -> (ForIter, TyId) {
-        let v = self.check_expr(iter, Expect::None);
+    /// An iterand that is not a range or `&a`: an array or a growable array, a slice, or a link to an array or
+    /// growable array.
+    fn check_value_iter(&mut self, f: &ForParts, annot: Option<TyId>) -> (ForIter, TyId) {
+        let v = self.check_expr(f.iter, Expect::None);
         let vt = self.ety_default(v);
-        match self.kind_of(vt) {
-            TyKind::Slice { mutable, elem } => {
-                let et = self.types.link(mutable, elem);
-                (ForIter::Elements { seq: v, mutable }, et)
+        let kind = self.kind_of(vt);
+        match kind {
+            TyKind::Array { .. } | TyKind::Buffer(_) => self.owned_iter(f, v, annot),
+            TyKind::Slice { mutable, elem } => self.linked_iter(f, v, mutable, elem, annot),
+            TyKind::Link { mutable, target } if container_elem(&self.kind_of(target)).is_some() => {
+                let elem = container_elem(&self.kind_of(target)).expect("a container");
+                let seq = self.deref_expr(v, target);
+                self.linked_iter(f, seq, mutable, elem, annot)
             }
-            TyKind::Array { elem, .. } | TyKind::Buffer(elem) => (ForIter::Consume { seq: v }, elem),
-            TyKind::Link { mutable, target } => match self.kind_of(target) {
-                TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
-                    let d = self.add_expr(ExprKind::Deref(v), target, iter.span, iter.id);
-                    let et = self.types.link(mutable, elem);
-                    (ForIter::Elements { seq: d, mutable }, et)
-                }
-                _ => {
-                    let ts = self.ty_str(vt);
-                    let d = self
-                        .err(iter.span, format!("cannot iterate over a value of type `{}`", ts))
-                        .note("a link is iterated only if it links to an array or a growable array")
-                        .hint("iterate over a link to an array, a growable array or a slice");
-                    self.emit(d);
-                    (ForIter::Consume { seq: v }, self.common.error)
-                }
-            },
             TyKind::Error => (ForIter::Consume { seq: v }, self.common.error),
             _ => {
                 let ts = self.ty_str(vt);
+                let note = match kind {
+                    TyKind::Link { .. } => "a link is iterated only if it links to an array or a growable array",
+                    _ => "a `for` loop iterates over a range, an array, a growable array or a slice",
+                };
                 let d = self
-                    .err(iter.span, format!("cannot iterate over a value of type `{}`", ts))
-                    .note("a `for` loop iterates over a range, an array, a growable array or a slice")
+                    .err(f.iter.span, format!("cannot iterate over a value of type `{}`", ts))
+                    .note(note)
                     .hint("iterate over a range `a..b`, an array, a growable array or a slice");
                 self.emit(d);
                 (ForIter::Consume { seq: v }, self.common.error)
             }
+        }
+    }
+
+    /// The loop over the array or growable array `seq`: linking or consuming.
+    fn owned_iter(&mut self, f: &ForParts, seq: ExprId, annot: Option<TyId>) -> (ForIter, TyId) {
+        let elem = container_elem(&self.kind_of(self.ety(seq))).expect("a container");
+        match self.links_to_elements(f.binder, annot, elem) {
+            Some(mutable) => {
+                if mutable {
+                    self.require_mutable_place(seq, f.iter.span, "cannot iterate mutably over this place");
+                }
+                (ForIter::Elements { seq, mutable }, self.types.link(mutable, elem))
+            }
+            None => (ForIter::Consume { seq }, elem),
+        }
+    }
+
+    /// The loop over `seq`, a slice or the target of a link (`mutable`: it gives write access), which does not own
+    /// its elements of type `elem`: linking (mutably if the binder or the annotation asks for it, otherwise as
+    /// `seq` allows).
+    fn linked_iter(
+        &mut self,
+        f: &ForParts,
+        seq: ExprId,
+        mutable: bool,
+        elem: TyId,
+        annot: Option<TyId>,
+    ) -> (ForIter, TyId) {
+        let link = match self.links_to_elements(f.binder, annot, elem) {
+            Some(true) if !mutable => {
+                self.report_immutable_elements(f, seq);
+                false
+            }
+            asked => asked.unwrap_or(mutable),
+        };
+        (ForIter::Elements { seq, mutable: link }, self.types.link(link, elem))
+    }
+
+    /// Reports `for &mut x in s` where `s` (the sequence `seq`) gives read access only.
+    fn report_immutable_elements(&mut self, f: &ForParts, seq: ExprId) {
+        let ts = self.ty_str(self.ety(seq));
+        let d = self
+            .err(f.iter.span, format!("cannot iterate mutably over the elements of `{}`", ts))
+            .note(format!("`{ts}` gives read access to its elements only"));
+        let title = "link immutably: `for &x in ..`";
+        let d = match f.binder {
+            ast::ForBinder::Link { span, .. } => d.fix(Fix::replace(title, span, "&")),
+            _ => d.hint(title),
+        };
+        self.emit(d);
+    }
+
+    /// Whether the loop variable links to the elements of type `elem`, and if so, whether mutably: written `&x` /
+    /// `&mut x`, or annotated with a link to the element type (`for &mut Node n in nodes`).
+    fn links_to_elements(&mut self, binder: ast::ForBinder, annot: Option<TyId>, elem: TyId) -> Option<bool> {
+        match (binder, annot.map(|t| self.kind_of(t))) {
+            (ast::ForBinder::Link { mutable, .. }, _) => Some(mutable),
+            (ast::ForBinder::Value { .. }, Some(TyKind::Link { mutable, target }))
+                if !matches!(self.kind_of(elem), TyKind::Link { .. })
+                    && self.eq_infer(target, elem, false).is_some() =>
+            {
+                Some(mutable)
+            }
+            _ => None,
         }
     }
 }

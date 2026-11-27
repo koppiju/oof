@@ -187,9 +187,14 @@ fn sx(e: &Expr) -> String {
             format!("(while {} {})", cond_sx(cond), block_sx(body))
         }
         ExprKind::Loop { body } => format!("(loop {})", block_sx(body)),
-        ExprKind::For { is_mut, ty, binding, iter, body } => format!(
+        ExprKind::For { binder, ty, binding, iter, body } => format!(
             "(for{}{} {} {} {})",
-            if *is_mut { " mut" } else { "" },
+            match binder {
+                ForBinder::Value { mutable: false } => "",
+                ForBinder::Value { mutable: true } => " mut",
+                ForBinder::Link { mutable: false, .. } => " &",
+                ForBinder::Link { mutable: true, .. } => " &mut",
+            },
             ty.as_ref().map(|t| format!(" {}", ty_str(t))).unwrap_or_default(),
             binding.name,
             sx(iter),
@@ -650,6 +655,10 @@ fn loops() {
     assert_eq!(e("for u32 x in xs { }"), "(for u32 x xs {})");
     assert_eq!(e("for &mut *Node n in &mut nodes { }"), "(for &mut *Node n (&mut nodes) {})");
     assert_eq!(e("for mut Point p in ps { }"), "(for mut Point p ps {})");
+    // D94: `&x` / `&mut x` link to the elements; `&` followed by a type is a type
+    assert_eq!(e("for &x in xs { }"), "(for & x xs {})");
+    assert_eq!(e("for &mut x in self.items { }"), "(for &mut x (. self items) {})");
+    assert_eq!(e("for &mut Node n in nodes { }"), "(for &mut Node n nodes {})");
 }
 
 #[test]
