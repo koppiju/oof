@@ -242,6 +242,8 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
                 u8 main() {\n    a := [1, 2, 3]\n    p := Point(1, 2)\n    mut i := 0usize\n    while i < 5 { x := a[i]; i += 1 }\n    return sum(p) as u8\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
+    // the remaining runtime checks are known once the diagnostics are published
+    assert_eq!(client.diagnostics(&main).len(), 1);
     let point = client.hover(&main, text, "Point", 2).unwrap();
     assert!(point.contains("copy struct Point(i32 x, i32 y)") && point.contains("A point on the grid."), "{point}");
     let sum = client.hover(&main, text, "sum", 1).unwrap();

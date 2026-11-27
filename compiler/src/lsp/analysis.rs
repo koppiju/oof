@@ -1,11 +1,19 @@
-//! Runs the pipeline over the open documents and keeps what the requests need: the diagnostics of every file and,
-//! per checked program, its modules, symbol table and remaining runtime operations.
+//! Runs the pipeline over the open documents and keeps what the requests need: per checked program its modules,
+//! front end output (typed items and bodies, symbol table), diagnostics and remaining runtime operations.
 //!
-//! Every open document is checked as the root of a program unless a program checked before already contains it. The
-//! pipeline runs through hybrid borrow checking (no code generation); if it succeeds, the runtime operations that
-//! remain become `oof-hbc` diagnostics. A program whose root declares `main` is a complete program: its diagnostics
-//! replace those of a document checked on its own (a module of the program, which may be missing context such as the
-//! source root of its `src` paths), and it answers the requests about its files.
+//! The pipeline runs in two steps, so that requests do not wait for hybrid borrow checking (D74: the passes stay a
+//! pipeline; the server just stops after the pass a request needs):
+//!
+//! 1. [`analyse`] runs the front end (loading through type checking and the symbol table) of every program;
+//!    navigation and editing requests are answered from it;
+//! 2. a [`BackEndJob`] runs the passes after the front end, through hybrid borrow checking, on a copy of each
+//!    program the front end accepted; the runtime operations that remain become `oof-hbc` diagnostics. The server
+//!    runs the job in the background and publishes the diagnostics when it is done.
+//!
+//! Every open document is checked as the root of a program unless a program checked before already contains it. A
+//! program whose root declares `main` is a complete program: its diagnostics replace those of a document checked on
+//! its own (a module of the program, which may be missing context such as the source root of its `src` paths), and
+//! it answers the requests about its files.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -14,7 +22,8 @@ use lsp_types::{Diagnostic, Url};
 
 use crate::datastructures::symbols::SymbolTable;
 use crate::datastructures::types::def::ModuleId;
-use crate::driver::{self, Checked, Options, Rejected};
+use crate::datastructures::types::sigs::Typed;
+use crate::driver::{self, BackEnd, FrontEnd, Options};
 use crate::passes::report;
 use crate::passes::resolver::{Binding, Overlay, Program};
 use crate::utils::diag::Diag;
@@ -29,15 +38,46 @@ pub type FileDiagnostics = BTreeMap<Url, Vec<Diagnostic>>;
 #[derive(Debug)]
 pub struct ProgramAnalysis {
     pub program: Program,
+    /// the type-checked items and bodies of the front end (before monomorphization; `None` if the root module could
+    /// not be read)
+    pub typed: Option<Typed>,
     pub symbols: SymbolTable,
-    /// one note per runtime operation that remains, at its site (none for a rejected program)
+    /// the errors and warnings of the passes that ran
+    pub diags: Vec<Diag>,
+    /// one note per runtime operation that remains, at its site (none for a rejected program and until the back end
+    /// ran)
     pub residual: Vec<Diag>,
+    /// the front end accepted the program and its back end has not been started yet
+    back_end_pending: bool,
 }
 
 impl ProgramAnalysis {
+    fn new(front: FrontEnd) -> Self {
+        let back_end_pending = !front.has_errors() && front.typed.is_some();
+        let FrontEnd { program, typed, symbols, diags } = front;
+        ProgramAnalysis { program, typed, symbols, diags, residual: Vec::new(), back_end_pending }
+    }
+
     /// The module of the program whose file is `path`.
     pub fn module_of(&self, path: &Path) -> Option<ModuleId> {
         self.program.modules.iter().find(|m| m.file == path).map(|m| m.id)
+    }
+
+    /// The diagnostics of the program's files: the errors and warnings of the passes and the remaining runtime
+    /// operations. An error in a generic function may be found in several of its instances; it is reported once.
+    fn file_diagnostics(&self) -> FileDiagnostics {
+        let files = ProgramFiles::new(&self.program);
+        let mut by_file: FileDiagnostics = files.urls().map(|url| (url.clone(), Vec::new())).collect();
+        let compiler = self.diags.iter().map(|d| (d, DiagSource::Compiler));
+        for (d, source) in compiler.chain(self.residual.iter().map(|d| (d, DiagSource::Hbc))) {
+            if let Some((url, diagnostic)) = files.diagnostic(d, source) {
+                let file = by_file.entry(url).or_default();
+                if !file.contains(&diagnostic) {
+                    file.push(diagnostic);
+                }
+            }
+        }
+        by_file
     }
 }
 
@@ -47,7 +87,6 @@ pub struct Analysis {
     programs: Vec<ProgramAnalysis>,
     /// the program that determines the diagnostics of each file (and answers the requests about it)
     owners: HashMap<PathBuf, usize>,
-    pub diagnostics: FileDiagnostics,
 }
 
 impl Analysis {
@@ -62,8 +101,8 @@ impl Analysis {
         self.owners.get(path).is_some_and(|i| declares_main(&self.programs[*i].program))
     }
 
-    /// Adds a checked program with the diagnostics of its files; a complete program takes over its files.
-    fn add(&mut self, analysis: ProgramAnalysis, diagnostics: FileDiagnostics) {
+    /// Adds a program checked by the front end; a complete program takes over its files.
+    fn add(&mut self, analysis: ProgramAnalysis) {
         let complete = declares_main(&analysis.program);
         let index = self.programs.len();
         for module in &analysis.program.modules {
@@ -72,61 +111,108 @@ impl Analysis {
                 *owner = index;
             }
         }
-        for (url, file_diagnostics) in diagnostics {
-            if complete {
-                self.diagnostics.insert(url, file_diagnostics);
-            } else {
-                self.diagnostics.entry(url).or_insert(file_diagnostics);
+        self.programs.push(analysis);
+    }
+
+    /// The inputs of the back end for the programs whose back end has not run yet (copies, so that the back end can
+    /// run in the background while the requests are answered from the front end), or `None` if there are none. The
+    /// programs count as checked from now on.
+    pub fn back_end_job(&mut self) -> Option<BackEndJob> {
+        let mut programs = Vec::new();
+        for (index, p) in self.programs.iter_mut().enumerate().filter(|(_, p)| p.back_end_pending) {
+            p.back_end_pending = false;
+            if let Some(typed) = &p.typed {
+                let (program, typed, diags) = (p.program.clone(), typed.clone(), p.diags.clone());
+                programs.push(BackEndInput { index, program, typed, diags });
             }
         }
-        self.programs.push(analysis);
+        (!programs.is_empty()).then_some(BackEndJob { programs })
+    }
+
+    /// Takes over the diagnostics and remaining runtime operations found by the back end (`results` of a job of
+    /// this analysis).
+    pub fn apply(&mut self, results: BackEndResults) {
+        for result in results.programs {
+            let program = &mut self.programs[result.index];
+            program.diags = result.diags;
+            program.residual = result.residual;
+        }
+    }
+
+    /// The diagnostics of every file of the analysed programs. A file belonging to several programs shows the
+    /// diagnostics of its owner (see [`Analysis::add`]).
+    pub fn diagnostics(&self) -> FileDiagnostics {
+        let mut out = FileDiagnostics::new();
+        for (index, program) in self.programs.iter().enumerate() {
+            let owned = |url: &Url| url.to_file_path().is_ok_and(|path| self.owners.get(&path) == Some(&index));
+            for (url, diagnostics) in program.file_diagnostics() {
+                if owned(&url) {
+                    out.insert(url, diagnostics);
+                } else {
+                    out.entry(url).or_insert(diagnostics);
+                }
+            }
+        }
+        out
     }
 }
 
-/// Checks the programs rooted at the open documents `roots` (contents taken from `sources`).
+/// The back end of one program: a copy of its front end output.
+struct BackEndInput {
+    /// the program in the [`Analysis`]
+    index: usize,
+    program: Program,
+    typed: Typed,
+    /// the diagnostics of the front end (warnings)
+    diags: Vec<Diag>,
+}
+
+/// The back end of the programs of an [`Analysis`] that the front end accepted (see [`Analysis::back_end_job`]).
+pub struct BackEndJob {
+    programs: Vec<BackEndInput>,
+}
+
+/// What the back end found in one program.
+struct BackEndResult {
+    index: usize,
+    /// the errors and warnings of all passes
+    diags: Vec<Diag>,
+    /// one note per runtime operation that remains
+    residual: Vec<Diag>,
+}
+
+/// The results of a [`BackEndJob`], for [`Analysis::apply`].
+pub struct BackEndResults {
+    programs: Vec<BackEndResult>,
+}
+
+impl BackEndJob {
+    /// Runs the passes after the front end, through hybrid borrow checking, on every program of the job.
+    pub fn run(self) -> BackEndResults {
+        let programs = self.programs.into_iter().map(BackEndInput::run).collect();
+        BackEndResults { programs }
+    }
+}
+
+impl BackEndInput {
+    fn run(self) -> BackEndResult {
+        let BackEndInput { index, mut program, typed, diags } = self;
+        match driver::back_end(&mut program, typed, diags, Options::default()) {
+            Ok(BackEnd { typed, hbc, warnings, .. }) => {
+                let residual = report::residual_diags(&report::build(&program, &typed, &hbc.table));
+                BackEndResult { index, diags: warnings, residual }
+            }
+            Err(diags) => BackEndResult { index, diags, residual: Vec::new() },
+        }
+    }
+}
+
+/// Runs the front end on the programs rooted at the open documents `roots` (contents taken from `sources`).
 pub fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay) -> Analysis {
     let mut out = Analysis::default();
     for root in roots {
         if !out.in_complete_program(root) {
-            let (analysis, diagnostics) = analyse_program(root, sources);
-            out.add(analysis, diagnostics);
-        }
-    }
-    out
-}
-
-/// Checks the program rooted at `root`; returns it with the diagnostics of its files.
-fn analyse_program(root: &Path, sources: &Overlay) -> (ProgramAnalysis, FileDiagnostics) {
-    let (analysis, compiler) = match driver::check(root, sources, Options::default()) {
-        Ok(checked) => {
-            let Checked { program, typed, symbols, hbc, warnings, .. } = checked;
-            let residual = report::residual_diags(&report::build(&program, &typed, &hbc.table));
-            (ProgramAnalysis { program, symbols, residual }, warnings)
-        }
-        Err(rejected) => {
-            let Rejected { program, diags, symbols } = *rejected;
-            (ProgramAnalysis { program, symbols, residual: Vec::new() }, diags)
-        }
-    };
-    let files = ProgramFiles::new(&analysis.program);
-    let mut by_file: FileDiagnostics = files.urls().map(|url| (url.clone(), Vec::new())).collect();
-    for (url, diagnostic) in diagnostics(&compiler, &analysis.residual, &files) {
-        by_file.entry(url).or_default().push(diagnostic);
-    }
-    (analysis, by_file)
-}
-
-/// The diagnostics of a program with their files: the errors and warnings of the passes (`compiler`) and the
-/// remaining runtime operations (`residual`). An error in a generic function may be found in several of its
-/// instances; it is reported once.
-fn diagnostics(compiler: &[Diag], residual: &[Diag], files: &ProgramFiles) -> Vec<(Url, Diagnostic)> {
-    let tagged = compiler.iter().map(|d| (d, DiagSource::Compiler)).chain(residual.iter().map(|d| (d, DiagSource::Hbc)));
-    let mut out: Vec<(Url, Diagnostic)> = Vec::new();
-    for (d, source) in tagged {
-        if let Some(entry) = files.diagnostic(d, source)
-            && !out.contains(&entry)
-        {
-            out.push(entry);
+            out.add(ProgramAnalysis::new(driver::front_end(root, sources)));
         }
     }
     out

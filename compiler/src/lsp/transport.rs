@@ -47,15 +47,14 @@ impl Message {
     }
 }
 
-/// A connection to the client: reads messages from `input`, writes messages to `output`.
-pub struct Connection<R, W> {
+/// The incoming half of the connection to the client: reads messages from `input`.
+pub struct Receiver<R> {
     input: BufReader<R>,
-    output: W,
 }
 
-impl<R: Read, W: Write> Connection<R, W> {
-    pub fn new(input: R, output: W) -> Self {
-        Connection { input: BufReader::new(input), output }
+impl<R: Read> Receiver<R> {
+    pub fn new(input: R) -> Self {
+        Receiver { input: BufReader::new(input) }
     }
 
     /// The next message, or `None` at the end of the input.
@@ -66,11 +65,6 @@ impl<R: Read, W: Write> Connection<R, W> {
         let raw: RawMessage =
             serde_json::from_slice(&body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         Ok(Some(Message::from_raw(raw)))
-    }
-
-    /// Whether more input is already buffered, i.e. another message has (at least partially) arrived.
-    pub fn has_buffered_input(&self) -> bool {
-        !self.input.buffer().is_empty()
     }
 
     /// Reads the header part of a message and returns its `Content-Length`, or `None` at the end of the input.
@@ -98,6 +92,18 @@ impl<R: Read, W: Write> Connection<R, W> {
                 length = Some(value);
             }
         }
+    }
+
+}
+
+/// The outgoing half of the connection to the client: writes messages to `output`.
+pub struct Sender<W> {
+    output: W,
+}
+
+impl<W: Write> Sender<W> {
+    pub fn new(output: W) -> Self {
+        Sender { output }
     }
 
     /// Sends the successful response to the request `id`.
@@ -130,8 +136,8 @@ mod tests {
         format!("Content-Length: {}\r\n\r\n{body}", body.len())
     }
 
-    fn connection(input: &str) -> Connection<&[u8], Vec<u8>> {
-        Connection::new(input.as_bytes(), Vec::new())
+    fn receiver(input: &str) -> Receiver<&[u8]> {
+        Receiver::new(input.as_bytes())
     }
 
     #[test]
@@ -144,12 +150,11 @@ mod tests {
             frame(r#"{"jsonrpc":"2.0","id":7,"result":null}"#),
         ]
         .concat();
-        let mut c = connection(&input);
+        let mut c = receiver(&input);
         assert_eq!(
             c.receive().unwrap(),
             Some(Message::Request { id: json!(1), method: "initialize".into(), params: json!({"x": 1}) })
         );
-        assert!(c.has_buffered_input());
         assert_eq!(c.receive().unwrap(), Some(Message::Notification { method: "exit".into(), params: Value::Null }));
         assert_eq!(c.receive().unwrap(), Some(Message::Response));
         assert_eq!(c.receive().unwrap(), None);
@@ -157,15 +162,15 @@ mod tests {
 
     #[test]
     fn rejects_malformed_frames() {
-        assert!(connection("Content-Type: x\r\n\r\n{}").receive().is_err());
-        assert!(connection("Content-Length: 10\r\n").receive().is_err());
-        assert!(connection("Content-Length: 99\r\n\r\n{}").receive().is_err());
-        assert!(connection(&frame("not json")).receive().is_err());
+        assert!(receiver("Content-Type: x\r\n\r\n{}").receive().is_err());
+        assert!(receiver("Content-Length: 10\r\n").receive().is_err());
+        assert!(receiver("Content-Length: 99\r\n\r\n{}").receive().is_err());
+        assert!(receiver(&frame("not json")).receive().is_err());
     }
 
     #[test]
     fn sends_framed_messages() {
-        let mut c = connection("");
+        let mut c = Sender::new(Vec::new());
         c.respond(json!(3), json!(null)).unwrap();
         c.notify("n", json!({"a": "ü"})).unwrap();
         let out = String::from_utf8(c.output).unwrap();

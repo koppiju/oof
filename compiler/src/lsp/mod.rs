@@ -23,8 +23,8 @@ use std::io;
 
 /// Runs the language server on stdin/stdout until the client exits; returns the process exit code.
 pub fn main() -> i32 {
-    let mut conn = transport::Connection::new(io::stdin(), io::stdout().lock());
-    match server::Server::default().serve(&mut conn) {
+    let mut out = transport::Sender::new(io::stdout().lock());
+    match server::Server::default().serve(transport::Receiver::new(io::stdin()), &mut out) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("oofc lsp: {e}");
