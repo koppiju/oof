@@ -72,19 +72,24 @@ impl<'p> Checker<'p> {
         let (item, sig) = (info.item, &info.f.sig);
         match self.ctor_problem(def) {
             Some(CtorProblem::NotAStruct) => {
-                self.error(sig.name.span, "only structs can declare a constructor `init`")
+                self.error_because(
+                    sig.name.span,
+                    "only structs can declare a constructor `init`",
+                    "the values of an enum are built by its variants",
+                    "rename the function, or construct the enum with a variant: `E::V(..)`",
+                )
             }
-            Some(CtorProblem::Malformed) => self.error_note(
+            Some(CtorProblem::Malformed) => self.error_because(
                 sig.span,
                 "a constructor must be declared as `Self init(..)`",
-                "a constructor is an associated function that returns the new value; build it with the field-wise \
-                 constructor `Self(..)`",
+                "a constructor is an associated function that returns the new value",
+                "declare it as `Self init(..)` and build the value with the field-wise constructor `Self(..)`",
             ),
-            Some(CtorProblem::FieldTys) => self.error_note(
+            Some(CtorProblem::FieldTys) => self.error_because(
                 sig.span,
                 "the parameter types of this constructor are the field types",
-                "it would be ambiguous with the field-wise constructor; give it different parameter types, or use \
-                 the field-wise constructor",
+                "it would be ambiguous with the field-wise constructor",
+                "give it different parameter types, or use the field-wise constructor",
             ),
             None => {}
         }
@@ -114,10 +119,11 @@ impl<'p> Checker<'p> {
             return false;
         }
         let ty = &path.segments[path.segments.len() - 2].name;
-        self.error_note(
+        self.error_because(
             span,
             format!("the constructor `{}::{}` cannot be named", ty, CTOR_NAME),
-            format!("a constructor is called through its type: `{}(..)`", ty),
+            "constructors are chosen among the overloads by the arguments of `T(..)`",
+            format!("call it through its type: `{}(..)`", ty),
         );
         true
     }

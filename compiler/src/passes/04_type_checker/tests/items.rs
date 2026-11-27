@@ -137,8 +137,8 @@ fn copy_types_hold_copy_types_only() {
 /// structs and enums.
 #[test]
 fn removed_and_misplaced_type_attributes() {
-    err("@copy\ncopy struct S(i32 v)\nu8 main() { 0 }", "the attribute `@copy` does not exist [hint: declare a copy type");
-    err("@clone\n@affine struct C(*i32 v)\nu8 main() { 0 }", "the attribute `@clone` does not exist [hint: write `@impl(Clone)`");
+    err("@copy\ncopy struct S(i32 v)\nu8 main() { 0 }", "hint: declare a copy type");
+    err("@clone\n@affine struct C(*i32 v)\nu8 main() { 0 }", "hint: write `@impl(Clone)`");
     err("@copy\ncopy enum E { A }\nu8 main() { 0 }", "the attribute `@copy` does not exist");
     err("@impl(Clone)\ncopy enum E { A }\nu8 main() { 0 }", "`@impl` is only allowed on structs");
     err("@impl(Clone)\nu8 main() { 0 }", "`@impl` is only allowed on structs");

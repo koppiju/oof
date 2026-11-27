@@ -20,8 +20,8 @@ use crate::utils::diag::Diag;
 
 /// Attributes that no longer exist, with the replacement to suggest.
 const REMOVED_ATTRS: [(&str, &str); 2] = [
-    ("copy", "hint: declare a copy type as `copy struct` or `copy enum`"),
-    ("clone", "hint: write `@impl(Clone)` to let the compiler implement `Clone`"),
+    ("copy", "declare a copy type as `copy struct` or `copy enum`"),
+    ("clone", "write `@impl(Clone)` to let the compiler implement `Clone`"),
 ];
 
 impl<'p> Checker<'p> {
@@ -36,7 +36,12 @@ impl<'p> Checker<'p> {
         let is_type = is_struct || matches!(item.kind, ast::ItemKind::Enum(_));
         for a in &item.attrs {
             if let Some((_, hint)) = REMOVED_ATTRS.iter().find(|(name, _)| *name == a.name.name) {
-                self.error_note(a.span, format!("the attribute `@{}` does not exist", a.name.name), *hint);
+                self.error_because(
+                    a.span,
+                    format!("the attribute `@{}` does not exist", a.name.name),
+                    "it was replaced by a keyword or another attribute (D59)",
+                    hint,
+                );
             } else if a.name.name == "impl" && !is_struct {
                 self.error_because(
                     a.span,

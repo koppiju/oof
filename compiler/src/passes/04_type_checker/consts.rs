@@ -33,11 +33,16 @@ impl<'p> Checker<'p> {
         match self.const_int(self.module, e) {
             Ok(n) if n >= 0 => n as u64,
             Ok(_) => {
-                self.error(e.span, negative_msg);
+                self.error_hint(e.span, negative_msg, "use a length of 0 or more");
                 0
             }
             Err(msg) => {
-                self.error(e.span, msg);
+                self.error_because(
+                    e.span,
+                    msg,
+                    "a length is computed at compile time",
+                    "write an integer literal or an expression of constants",
+                );
                 0
             }
         }
@@ -159,7 +164,12 @@ impl<'p> Checker<'p> {
             K::Some(x) | K::Paren(x) => self.validate_const(x, deps),
             K::Unary { op, operand } => {
                 if *op == ast::UnOp::Deref {
-                    self.error(e.span, "dereferencing is not allowed in a constant expression");
+                    self.error_because(
+                        e.span,
+                        "dereferencing is not allowed in a constant expression",
+                        "a constant is computed before the program runs, when no object exists",
+                        "compute the value in a function at run time",
+                    );
                 }
                 self.validate_const(operand, deps)
             }
@@ -185,7 +195,13 @@ impl<'p> Checker<'p> {
                     if let Some((_, item, s)) = self.static_items.get(&d)
                         && Self::is_mutable_static(item, s)
                     {
-                        self.error(e.span, "a mutable global variable cannot be read in a constant expression");
+                        let label = self.def_label(d, "the global variable is declared mutable here");
+                        let diag = self
+                            .err(e.span, "a mutable global variable cannot be read in a constant expression")
+                            .with_label(label)
+                            .note("a constant is computed before the program runs; a mutable global may change later")
+                            .hint("read an immutable global, or set the value at run time");
+                        self.emit(diag);
                     }
                     deps.push((d, e.span));
                 }
@@ -200,11 +216,21 @@ impl<'p> Checker<'p> {
                     _ => false,
                 };
                 if !is_ctor {
-                    self.error(e.span, "function calls are not constant expressions");
+                    self.error_because(
+                        e.span,
+                        "function calls are not constant expressions",
+                        "the initializers of globals are computed at compile time; only constructors may be called",
+                        "compute the value at run time, e.g. in `main`, and store it in a `@tls static mut` global",
+                    );
                 }
                 args.iter().for_each(|a| self.validate_const(&a.value, deps));
             }
-            _ => self.error(e.span, "the initializer of a global variable must be a constant expression"),
+            _ => self.error_because(
+                e.span,
+                "the initializer of a global variable must be a constant expression",
+                "globals are initialized before the program runs",
+                "use literals, other immutable globals, operators and constructors",
+            ),
         }
     }
 
@@ -229,7 +255,18 @@ impl<'p> Checker<'p> {
                             path.iter().map(|p| format!("`{}`", self.program.def(*p).name)).collect();
                         let (module, _, s) = self.static_items[&start];
                         self.module = module;
-                        self.error(s.name.span, format!("cyclic initialization of {}", names.join(", ")));
+                        let mut d = self.err(s.name.span, format!("cyclic initialization of {}", names.join(", ")));
+                        for (p, next) in path.iter().zip(path.iter().skip(1).chain([&start])) {
+                            let read = deps[p].iter().find(|(n, _)| n == next).map(|(_, s)| *s);
+                            let (pm, nn) = (self.static_items[p].0, self.program.def(*next).name.clone());
+                            if let Some(at) = read {
+                                d = d.label(pm, at, format!("`{nn}` is read here"));
+                            }
+                        }
+                        let d = d
+                            .note("each global of the cycle needs the value of the next one before it has its own")
+                            .hint("break the cycle: initialize one of the globals without the others");
+                        self.emit(d);
                     }
                 } else if !path.contains(&n) && deps.contains_key(&n) {
                     path.push(n);

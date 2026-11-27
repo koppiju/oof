@@ -82,12 +82,15 @@ impl<'p> Checker<'p> {
                 let ts = self.ty_str(ty);
                 // `opt!!` was the unwrap of optionals before 0.0.2
                 let hint = if matches!(self.kind_of(ty), TyKind::Optional(_)) { "; unwrap an optional with `?!`" } else { "" };
-                self.error(
+                let msg = format!(
+                    "{} can only be applied to a call of a fallible function, found a value of type `{}`{}",
+                    what, ts, hint
+                );
+                self.error_because(
                     e.span,
-                    format!(
-                        "{} can only be applied to a call of a fallible function, found a value of type `{}`{}",
-                        what, ts, hint
-                    ),
+                    msg,
+                    "only a call of a function with an error set clause (`!E`) can fail",
+                    format!("remove {what}: the value cannot fail"),
                 );
                 None
             }
@@ -101,23 +104,41 @@ impl<'p> Checker<'p> {
         let set = self.ty_str(errset);
         let action = format!("cannot {} errors of `{}`", verb, set);
         if self.b.context_depth > 0 {
-            self.error(span, format!("{} out of a `context` block", action));
+            self.error_because(
+                span,
+                format!("{} out of a `context` block", action),
+                "a context runs on its own thread; its errors cannot reach the function that started it",
+                "handle the errors in the context with `catch { .. }`, and return them as its value",
+            );
             return;
         }
         let own = self.b.errset;
         match own {
-            None if self.b.lambda.is_some() => self.error(span, format!("{}: a lambda cannot fail", action)),
-            None => self.error_note(
+            None if self.b.lambda.is_some() => self.error_hint(
                 span,
-                format!("{}: this function has no error set clause", action),
-                format!("declare the errors of the function: `T f(..) !{}`", set),
+                format!("{}: a lambda cannot fail", action),
+                "handle the errors in the lambda with `catch { .. }`",
             ),
+            None => {
+                let ret = self.return_type_label();
+                let d = self
+                    .err(span, format!("{}: this function has no error set clause", action))
+                    .with_label_opt(ret)
+                    .note("only a function declared with an error set clause (`!E`) can fail")
+                    .hint(format!("declare the errors of the function: `T f(..) !{}`", set));
+                self.emit(d);
+            }
             Some(own) if !self.errset_subset(errset, own) => {
                 let own = self.ty_str(own);
-                self.error(
-                    span,
-                    format!("{}: `{}` is not a subset of `{}`, the error set of this function", action, set, own),
-                );
+                let msg = format!("{}: `{}` is not a subset of `{}`, the error set of this function", action, set, own);
+                let clause = self.errset_clause_label();
+                let d = self
+                    .err(span, msg)
+                    .with_label_opt(clause)
+                    .note(format!("the function may only fail with the errors of `{own}`"))
+                    .hint(format!("add the errors of `{set}` to the clause (`!{own} | {set}`), or handle them with \
+                                   `catch`"));
+                self.emit(d);
             }
             Some(_) => {}
         }
@@ -159,10 +180,14 @@ impl<'p> Checker<'p> {
             None => {
                 let (a, b) = (self.ty_str(fc.value), self.ety(block));
                 let b = self.ty_str(b);
-                self.error(
-                    span,
-                    format!("the call and the `catch` block have incompatible types: `{}` and `{}`", a, b),
-                );
+                let msg = format!("the call and the `catch` block have incompatible types: `{}` and `{}`", a, b);
+                let d = self
+                    .err(span, msg)
+                    .local_label(expr.span, format!("the call returns `{a}`"))
+                    .local_label(handler.span, format!("the `catch` block has type `{b}`"))
+                    .note("the value of `call catch { .. }` is the call's value or the block's value")
+                    .hint(format!("give the `catch` block a value of type `{a}`, or leave it with `return`"));
+                self.emit(d);
                 self.common.error
             }
         };
@@ -222,11 +247,15 @@ impl<'p> Checker<'p> {
             match self.error_id_by_path(path) {
                 Ok(Some(id)) => id,
                 Ok(None) => {
-                    self.error(path.span, format!("`{}` is not an error id", path_str(path)));
+                    self.error_hint(
+                        path.span,
+                        format!("`{}` is not an error id", path_str(path)),
+                        "name an error id of an error set: `oof::Set::ID`",
+                    );
                     return None;
                 }
                 Err(msg) => {
-                    self.error(path.span, msg);
+                    self.error_hint(path.span, msg, "name an error id of an error set: `oof::Set::ID`");
                     return None;
                 }
             }
@@ -253,9 +282,10 @@ impl<'p> Checker<'p> {
             } else {
                 format!("declare the errors of the function (`T f(..) !Set`), or panic with `oof::Set::{}!!`", name)
             };
-            self.error_note(
+            self.error_because(
                 span,
                 format!("cannot find error id `{}`: this function has no error set clause", name),
+                "an unqualified error id is looked up in the error set of the function",
                 note,
             );
             return None;
@@ -265,16 +295,24 @@ impl<'p> Checker<'p> {
             [] => {
                 let set = self.ty_str(own);
                 let msg = format!("`{}` is not an error id of `{}`, the error set of this function", name, set);
-                if abort {
-                    self.error_note(span, msg, format!("qualify it with its error set: `oof::Set::{}!!`", name));
-                } else {
-                    self.error(span, msg);
-                }
+                let clause = self.errset_clause_label();
+                let hint = match abort {
+                    true => format!("qualify it with its error set: `oof::Set::{}!!`", name),
+                    false => format!("add `{name}` to an error set of the clause, or qualify it: `oof::Set::{name}`"),
+                };
+                let d = self.err(span, msg).with_label_opt(clause).hint(hint);
+                self.emit(d);
                 None
             }
             ids => {
                 let names: Vec<String> = ids.iter().map(|d| format!("`oof::{}`", self.error_id_str(*d))).collect();
-                self.error(span, format!("the error id `{}` is ambiguous: write one of {}", name, names.join(", ")));
+                let mut d = self.err(span, format!("the error id `{}` is ambiguous: write one of {}", name, names.join(", ")));
+                for id in ids {
+                    let full = self.error_id_str(*id);
+                    d = d.with_label(self.def_label(*id, format!("`{full}` is declared here")));
+                }
+                let d = d.hint("qualify the error id with its error set");
+                self.emit(d);
                 None
             }
         }
@@ -294,7 +332,12 @@ impl<'p> Checker<'p> {
             TyKind::Error => None,
             _ => {
                 let ts = self.ty_str(ty);
-                self.error(e.span, format!("`oof` needs an error id, found a value of type `{}`", ts));
+                self.error_because(
+                    e.span,
+                    format!("`oof` needs an error id, found a value of type `{}`", ts),
+                    "`oof e` fails with the error id `e`",
+                    "write `oof Set::ID`, or `oof e` with an `e` of an error set type",
+                );
                 None
             }
         }

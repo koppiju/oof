@@ -91,7 +91,11 @@ impl<'p> Checker<'p> {
                         ast::PatKind::Lit { negative, lit } => match this.lit_pat_value(*negative, lit, ty, q.span) {
                             Some(Ok(v)) => Some(v),
                             Some(Err(_)) => {
-                                this.error(q.span, "range patterns are not allowed for `bool`");
+                                this.error_hint(
+                                    q.span,
+                                    "range patterns are not allowed for `bool`",
+                                    "match `true` and `false` separately",
+                                );
                                 None
                             }
                             None => None,

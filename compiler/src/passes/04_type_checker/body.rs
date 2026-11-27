@@ -209,13 +209,23 @@ impl<'p> Checker<'p> {
         }
         let depth = self.b.scopes.len();
         if let Some(scope) = self.b.scopes.last() {
-            if scope.contains_key(name) {
-                self.error(span, format!("`{}` is already declared in this scope", name));
+            if let Some(first) = scope.get(name) {
+                let first = self.b.local(*first).span;
+                let d = self
+                    .err(span, format!("`{}` is already declared in this scope", name))
+                    .local_label(first, format!("`{name}` is first declared here"))
+                    .note("a name is declared once per block; an inner block may declare it again")
+                    .hint(format!("assign the existing variable (`{name} = ..`, if it is `mut`), or choose another name"));
+                self.emit(d);
             } else if depth == 2 && !self.b.params.is_empty() {
-                let is_param =
-                    self.b.scopes[0].get(name).is_some_and(|l| self.b.local(*l).kind != hir::LocalKind::This);
-                if is_param {
-                    self.error(span, format!("`{}` is a parameter of this function", name));
+                let param = self.b.scopes[0].get(name).copied().filter(|l| self.b.local(*l).kind != hir::LocalKind::This);
+                if let Some(p) = param {
+                    let d = self
+                        .err(span, format!("`{}` is a parameter of this function", name))
+                        .local_label(self.b.local(p).span, format!("the parameter `{name}` is declared here"))
+                        .note("the outermost block of a function cannot redeclare a parameter")
+                        .hint("choose another name, or declare the parameter `mut` and assign it");
+                    self.emit(d);
                 }
             }
         }

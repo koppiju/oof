@@ -58,7 +58,12 @@ impl<'p> Checker<'p> {
             None => {
                 let pt = self.ety(p);
                 if !self.is_error_or_never(pt) {
-                    self.error(t.place.span, "the target of a `lock` must be a place");
+                    self.error_because(
+                        t.place.span,
+                        "the target of a `lock` must be a place",
+                        "a `lock` block locks storage that exists before and after it",
+                        "lock a variable, a field, or the target of a link",
+                    );
                 }
             }
             Some(PlaceMut::Immutable(why)) if t.mutable && !smu => {
@@ -67,14 +72,20 @@ impl<'p> Checker<'p> {
             _ => {}
         }
         if !smu && self.is_inside_smu(p) {
-            self.error_note(
+            self.error_because(
                 t.place.span,
                 "a part of shared-mutable storage cannot be locked on its own",
+                "the lock belongs to the whole shared-mutable variable",
                 "lock the whole variable and access the part through the binding",
             );
         }
         if self.points_into_inline_payload(p) {
-            self.error(t.place.span, "a lock cannot be taken on the inline payload of an optional");
+            self.error_because(
+                t.place.span,
+                "a lock cannot be taken on the inline payload of an optional",
+                "the payload of `?T` lives inside the optional and goes away when it is set to `none`",
+                "store the payload behind an owner (`?*T`)",
+            );
         }
         (p, smu)
     }
@@ -136,15 +147,20 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         if !is_promise_fn(&name.name) {
-            self.error_note(
+            self.error_because(
                 name.span,
                 format!("no associated function `{}` on `Promise`", name.name),
                 "a promise is consumed by `Promise::join(p)` or `Promise::cancel(p)`",
+                "call `Promise::join(p)` to wait for the value, or `Promise::cancel(p)`",
             );
             return self.reject_call(args, span, origin);
         }
         let [ast::Arg { name: None, value }] = args else {
-            self.error(span, format!("`Promise::{}` takes exactly one positional argument: the promise", name.name));
+            self.error_hint(
+                span,
+                format!("`Promise::{}` takes exactly one positional argument: the promise", name.name),
+                format!("write `Promise::{}(p)`", name.name),
+            );
             return self.reject_call(args, span, origin);
         };
         let p = self.check_expr(value, Expect::None);
@@ -177,15 +193,16 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         if name.name != "cancelled" {
-            self.error_note(
+            self.error_because(
                 name.span,
                 format!("no function `{}` in `context`", name.name),
                 "`context::cancelled()` tells a context whether it has been cancelled",
+                "call `context::cancelled()`",
             );
             return self.reject_call(args, span, origin);
         }
         if !args.is_empty() {
-            self.error(span, "`context::cancelled` takes no arguments");
+            self.error_hint(span, "`context::cancelled` takes no arguments", "write `context::cancelled()`");
             return self.reject_call(args, span, origin);
         }
         let ty = self.common.bool;

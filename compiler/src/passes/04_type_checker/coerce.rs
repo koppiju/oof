@@ -113,10 +113,11 @@ impl<'p> Checker<'p> {
                     TyKind::Int(it) => it.range(),
                     _ => (0, 0),
                 };
-                self.error_note(
+                self.error_because(
                     span,
                     format!("integer literal `{}` does not fit in `{}`", value, t),
                     format!("the range of `{}` is {}..={}", t, lo, hi),
+                    "use a wider type, or a value in the range",
                 );
                 self.infer.bind(v, ty);
                 Some(RANK_EXACT)
@@ -128,7 +129,12 @@ impl<'p> Checker<'p> {
                 let t = self.ty_str(ty);
                 let span =
                     self.b.exprs.iter().rev().find(|e| InferTable::var_of(&self.types, e.ty).is_some()).map(|e| e.span);
-                self.error(span.unwrap_or_default(), format!("a negative value cannot have the unsigned type `{}`", t));
+                self.error_because(
+                    span.unwrap_or_default(),
+                    format!("a negative value cannot have the unsigned type `{}`", t),
+                    format!("`{t}` has no negative values"),
+                    "use a signed type (e.g. `i64`), or a value of 0 or more",
+                );
                 self.infer.bind(v, ty);
                 Some(RANK_EXACT)
             }

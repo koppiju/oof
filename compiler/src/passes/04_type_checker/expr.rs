@@ -197,9 +197,19 @@ impl<'p> Checker<'p> {
                         let (lo, hi) = it.range();
                         if v < lo || v > hi {
                             if negative && !it.is_signed() {
-                                self.error(span, format!("cannot negate a value of the unsigned type `{}`", it.name()));
+                                self.error_because(
+                                    span,
+                                    format!("cannot negate a value of the unsigned type `{}`", it.name()),
+                                    format!("`{}` has no negative values", it.name()),
+                                    "use a signed type, e.g. the suffix `i64`",
+                                );
                             } else {
-                                self.error(span, format!("integer literal `{}` does not fit in `{}`", v, it.name()));
+                                self.error_because(
+                                    span,
+                                    format!("integer literal `{}` does not fit in `{}`", v, it.name()),
+                                    format!("the range of `{}` is {lo}..={hi}", it.name()),
+                                    "use a wider type, or a value in the range",
+                                );
                             }
                         }
                         self.types.int(it)
@@ -249,11 +259,13 @@ impl<'p> Checker<'p> {
         let decl = self.b.local(l);
         let (ty, smu, name) = (decl.ty, decl.smu, decl.name.clone());
         if smu && !self.b.allow_smu {
-            self.error_note(
-                span,
-                format!("the shared-mutable variable `{}` can only be accessed in a `lock` block", name),
-                format!("write `lock {} as v {{ .. }}` (or `as mut v` to modify it)", name),
-            );
+            let decl = self.here(self.b.local(l).span, format!("`{name}` is declared `smu` here"));
+            let d = self
+                .err(span, format!("the shared-mutable variable `{}` can only be accessed in a `lock` block", name))
+                .with_label(decl)
+                .note("other threads may change shared-mutable storage at any time; the lock excludes them")
+                .hint(format!("write `lock {} as v {{ .. }}` (or `as mut v` to modify it)", name));
+            self.emit(d);
         }
         let id = self.add_expr(ExprKind::Local(l), ty, span, origin);
         if self.b.info(l).lock_alias
@@ -509,7 +521,7 @@ impl<'p> Checker<'p> {
                     match self.join_branches(&mut ids) {
                         Some(t) => t,
                         None => {
-                            self.error(span, "the elements of an array literal must have the same type");
+                            self.report_list_mismatch(span, &ids);
                             self.common.error
                         }
                     }
@@ -526,10 +538,7 @@ impl<'p> Checker<'p> {
                     match self.join_branches(&mut ids) {
                         Some(t) => t,
                         None => {
-                            let found = self.quoted_types(&ids);
-                            let msg =
-                                format!("the elements of an array literal must have the same type, found {}", found);
-                            self.error(span, msg);
+                            self.report_list_mismatch(span, &ids);
                             self.common.error
                         }
                     }
@@ -537,7 +546,12 @@ impl<'p> Checker<'p> {
             }
         };
         if self.is_zero_sized_value_ty(elem) {
-            self.error(span, "array elements cannot have type `u0`");
+            self.error_because(
+                span,
+                "array elements cannot have type `u0`",
+                "`u0` has no values to store",
+                "store values of another type, or count the elements instead",
+            );
         }
         let ty = self.types.intern(TyKind::Array { elem, len: xs.len() as u64 });
         self.add_expr(ExprKind::List(ids), ty, span, origin)
@@ -565,6 +579,21 @@ impl<'p> Checker<'p> {
         }
         let ty = self.types.intern(TyKind::Array { elem: et, len: n });
         self.add_expr(ExprKind::Repeat { elem: v, count: n }, ty, span, origin)
+    }
+
+    /// Reports the elements `ids` of the list literal at `span`, which have no common type.
+    fn report_list_mismatch(&mut self, span: Span, ids: &[ExprId]) {
+        let found = self.quoted_types(ids);
+        let mut d = self.err(span, format!("the elements of an array literal must have the same type, found {}", found));
+        for id in ids {
+            let ts = self.ety(*id);
+            let ts = self.ty_str(ts);
+            d = d.local_label(self.ex(*id).span, format!("this element has type `{ts}`"));
+        }
+        let d = d
+            .note("an array stores values of one type")
+            .hint("convert the elements to one type (e.g. with `as`), or declare the element type: `[T; n] a = [..]`");
+        self.emit(d);
     }
 
     /// The types of `ids` for diagnostics: "`a`, `b`, `c`".

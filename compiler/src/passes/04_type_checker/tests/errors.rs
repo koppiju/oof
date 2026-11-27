@@ -301,3 +301,22 @@ fn error_set_types_display_their_sets() {
     });
     assert_eq!(s.as_deref(), Some("src::IoErr"));
 }
+
+/// Error-handling and declaration errors name the clause, the first declaration and the reads of a cycle (D87).
+#[test]
+fn error_handling_errors_name_the_clause() {
+    let src = "errset IoErr { NOT_FOUND }\nerrset ParseErr { BAD }\nu32 read() !IoErr { 1 }\n\
+               u32 parse() !ParseErr {\n read()!\n }\nu8 main() { 0 }";
+    let d = error_with(src, "`IoErr` is not a subset of `ParseErr`");
+    assert_eq!(d.labels_by_line(src), vec!["4: the function may fail with the errors of `ParseErr`, declared here"]);
+    assert!(d.hints()[0].starts_with("add the errors of `IoErr` to the clause"), "{:?}", d.hints());
+    let src = "u8 main() {\n x := 1\n x := 2\n 0 }";
+    let d = error_with(src, "`x` is already declared in this scope");
+    assert_eq!(d.labels_by_line(src), vec!["2: `x` is first declared here"]);
+    let src = "i32 A = B\ni32 B = A\nu8 main() { 0 }";
+    let d = error_with(src, "cyclic initialization");
+    assert_eq!(d.labels.len(), 2, "{:?}", d.labels);
+    let src = "u8 main() {\n a := [1, true]\n 0 }";
+    let d = error_with(src, "the elements of an array literal must have the same type");
+    assert_eq!(d.labels.len(), 2, "{:?}", d.labels);
+}

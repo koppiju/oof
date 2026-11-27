@@ -128,23 +128,24 @@ impl<'p> Checker<'p> {
                 Some(n) => format!("it runs {n} times"),
                 None => "the number of its elements is not known at compile time".to_string(),
             };
-            self.error_note(
+            self.error_because(
                 span,
                 format!("this `for` loop cannot produce a `{es}`: {why}"),
                 "a loop yields an array only if it runs a constant number of times and cannot skip an element \
-                 (`continue`, `break`, or a body of type `?T` that is filtered); collect into a growable array `[T]`",
+                 (`continue`, `break`, or a body of type `?T` that is filtered)",
+                "collect into a growable array `[T]`",
             );
             return false;
         }
         if !self.is_plain_copy(elem) {
             let ts = self.ty_str(elem);
-            self.error_note(
+            self.error_because(
                 span,
                 format!(
                     "this `for` loop cannot produce a `{es}`: its elements of type `{ts}` are not plain copy values"
                 ),
-                "a loop collects into an array only copy values that hold no links or slices; collect move values and \
-                 values holding links into a growable array `[T]`",
+                "a loop collects into an array only copy values that hold no links or slices",
+                "collect move values and values holding links into a growable array `[T]`",
             );
             return false;
         }

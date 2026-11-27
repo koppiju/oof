@@ -117,7 +117,12 @@ impl<'p> Checker<'p> {
             (Some(t), _) => t,
             (None, Some(id)) => self.inferred_local_ty(id, name),
             (None, None) => {
-                self.error(name.span, format!("`{}` needs a type or an initializer", name.name));
+                self.error_because(
+                    name.span,
+                    format!("`{}` needs a type or an initializer", name.name),
+                    "the type of a variable is declared or taken from its initial value",
+                    format!("write `T {} = ..`, `T {}` or `{} := ..`", name.name, name.name, name.name),
+                );
                 self.common.error
             }
         };
@@ -140,9 +145,10 @@ impl<'p> Checker<'p> {
         if t == self.common.never {
             self.common.error
         } else if self.contains_never(t) {
-            self.error_note(
+            self.error_because(
                 name.span,
                 format!("cannot infer the type of `{}`", name.name),
+                "a part of the initializer never has a value (e.g. an empty list or `none`)",
                 format!("declare the type explicitly: `T {} = ..`", name.name),
             );
             self.common.error
@@ -173,18 +179,24 @@ impl<'p> Checker<'p> {
         }
         let ts = self.ty_str(t);
         if let Some(note) = self.unused_block_value_note(id) {
-            self.error_note(span, format!("unused value of type `{}`", ts), note);
+            let d = self
+                .err(span, format!("unused value of type `{}`", ts))
+                .note(note)
+                .hint("end the block with a statement, or use `discard e` to evaluate and drop the value");
+            self.emit(d);
         } else if !semi {
-            self.error_note(
+            self.error_because(
                 span,
                 format!("unused value of type `{}`", ts),
-                "only the last expression of a block is its value; use `discard e` to evaluate and drop a value",
+                "only the last expression of a block is its value",
+                "use `discard e` to evaluate and drop a value",
             );
         } else if !self.is_implicitly_discardable_call(id) {
             let what = if self.is_call(id) { "result" } else { "value" };
-            self.error_note(
+            self.error_because(
                 span,
                 format!("unused {} of type `{}`", what, ts),
+                "a value that is computed but never used is likely a mistake",
                 "use `discard e` to evaluate and drop a value",
             );
         }
@@ -243,13 +255,23 @@ impl<'p> Checker<'p> {
             .map(|(i, _)| i)
             .collect();
         if rest.len() > 1 {
-            self.error(span, "`..` can appear at most once in an unpacking");
+            self.error_because(
+                span,
+                "`..` can appear at most once in an unpacking",
+                "with two `..` it is not clear which fields each one skips",
+                "keep one `..`",
+            );
         }
         let n_targets = targets.len() - rest.len();
         let n_fields = fields.as_ref().map(|f| f.len()).unwrap_or(n_targets);
         let ok_count = if rest.is_empty() { n_targets == n_fields } else { n_targets <= n_fields };
         if fields.is_some() && !ok_count {
-            self.error(span, format!("{} for {}", plural(n_targets, "target"), plural(n_fields, "field")));
+            self.error_because(
+                span,
+                format!("{} for {}", plural(n_targets, "target"), plural(n_fields, "field")),
+                "an unpacking binds one target per field, in field order",
+                "write one target per field, `_` for the ones you do not need, or `..` for the rest",
+            );
         }
         // the local bound to each field
         let mut out: Vec<Option<LocalId>> = vec![None; n_fields];
@@ -305,7 +327,11 @@ impl<'p> Checker<'p> {
             TyKind::Error => None,
             _ => {
                 let ts = self.ty_str(t);
-                self.error(span, format!("unpacking requires a value of a struct type, found `{}`", ts));
+                self.error_hint(
+                    span,
+                    format!("unpacking requires a value of a struct type, found `{}`", ts),
+                    "unpack a struct value, or bind the value to one variable",
+                );
                 None
             }
         }

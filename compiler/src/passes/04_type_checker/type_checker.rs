@@ -282,16 +282,6 @@ impl<'p> Checker<'p> {
     // diagnostics
     // --------------------------------------------------------------------------------------------
 
-    pub(super) fn error(&mut self, span: Span, msg: impl Into<String>) {
-        let d = Diag::error(self.module, span, msg);
-        self.diags.push(d);
-    }
-
-    pub(super) fn error_note(&mut self, span: Span, msg: impl Into<String>, note: impl Into<String>) {
-        let d = Diag::error(self.module, span, msg).note(note);
-        self.diags.push(d);
-    }
-
     /// An error at `span` in the current module, to be completed with labels and notes and reported with
     /// [`Self::emit`].
     pub(super) fn err(&self, span: Span, msg: impl Into<String>) -> Diag {

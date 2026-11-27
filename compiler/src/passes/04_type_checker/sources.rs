@@ -79,6 +79,15 @@ impl<'p> Checker<'p> {
         Some(self.def_label(cand.def, format!("variant `{name}` is declared here")))
     }
 
+    /// A label at the error set clause of the function being checked (`!E`), if it has one.
+    pub(super) fn errset_clause_label(&mut self) -> Option<Label> {
+        let set = self.ty_str(self.b.errset?);
+        let info = self.fn_items.get(&self.b.owner?)?;
+        let (first, last) = (info.f.sig.errset.first()?, info.f.sig.errset.last()?);
+        let msg = format!("the function may fail with the errors of `{set}`, declared here");
+        Some(Label { module: info.module, span: first.span.to(last.span), msg })
+    }
+
     /// A label at the return type of the function being checked.
     pub(super) fn return_type_label(&mut self) -> Option<Label> {
         let ts = self.ty_str(self.b.ret?);
