@@ -13,6 +13,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::{Checker, path_str};
+use crate::utils::diag::Fix;
 
 /// A checked call of a fallible function.
 struct FallibleCall {
@@ -67,9 +68,9 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Checks the operand of `catch` or `!` (named `what`): it must be a call of a fallible function. `None` after an
-    /// error.
-    fn check_fallible_call(&mut self, e: &ast::Expr, what: &str) -> Option<FallibleCall> {
+    /// Checks the operand of `catch`, `!` or `!!` (named `what`, an operator written at `operator`): it must be a
+    /// call of a fallible function. `None` after an error.
+    fn check_fallible_call(&mut self, e: &ast::Expr, what: &str, operator: Option<Span>) -> Option<FallibleCall> {
         let call = match self.check_call_expr(e, Expect::None) {
             Some(c) => c,
             None => self.check_expr(e, Expect::None),
@@ -78,20 +79,23 @@ impl<'p> Checker<'p> {
         match self.kind_of(ty) {
             TyKind::Fallible { value, errset } => Some(FallibleCall { call, value, errset }),
             TyKind::Error => None,
-            _ => {
+            kind => {
                 let ts = self.ty_str(ty);
                 // `opt!!` was the unwrap of optionals before 0.0.2
-                let hint = if matches!(self.kind_of(ty), TyKind::Optional(_)) { "; unwrap an optional with `?!`" } else { "" };
+                let unwrap = matches!(kind, TyKind::Optional(_)) && what == "`!!`";
+                let hint = if unwrap { "; unwrap an optional with `?!`" } else { "" };
                 let msg = format!(
                     "{} can only be applied to a call of a fallible function, found a value of type `{}`{}",
                     what, ts, hint
                 );
-                self.error_because(
-                    e.span,
-                    msg,
-                    "only a call of a function with an error set clause (`!E`) can fail",
-                    format!("remove {what}: the value cannot fail"),
-                );
+                let d = self.err(e.span, msg).note("only a call of a function with an error set clause (`!E`) can fail");
+                let remove = format!("remove {what}: the value cannot fail");
+                let d = match operator {
+                    Some(span) if unwrap => d.fix(Fix::replace("replace `!!` by `?!`", span, "?!")),
+                    Some(span) => d.fix(Fix::replace(remove, span, "")),
+                    None => d.hint(remove),
+                };
+                self.emit(d);
                 None
             }
         }
@@ -159,7 +163,7 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let fc = self.check_fallible_call(expr, "`catch`");
+        let fc = self.check_fallible_call(expr, "`catch`", None);
         self.b.push_scope();
         let errset = fc.as_ref().map(|c| c.errset).unwrap_or(self.common.error);
         let binding = binding.map(|b| {
@@ -198,7 +202,8 @@ impl<'p> Checker<'p> {
 
     /// `call!`: forwards the error to the caller (`docs/language-reference/src/errors.md#forwarding-errors`).
     pub(super) fn check_forward(&mut self, expr: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
-        let Some(fc) = self.check_fallible_call(expr, "`!`") else { return self.error_expr(span, origin) };
+        let operator = Span::new(span.hi.saturating_sub(1), span.hi);
+        let Some(fc) = self.check_fallible_call(expr, "`!`", Some(operator)) else { return self.error_expr(span, origin) };
         self.check_may_fail(fc.errset, "forward", span);
         self.handled(fc, Handler::Forward, span, origin)
     }
@@ -206,7 +211,8 @@ impl<'p> Checker<'p> {
     /// `call!!`: panics if the fallible call fails (`docs/language-reference/src/errors.md#aborting-on-errors`). Optionals are
     /// unwrapped with `?!` instead (D76).
     pub(super) fn check_abort(&mut self, e: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
-        let Some(fc) = self.check_fallible_call(e, "`!!`") else { return self.error_expr(span, origin) };
+        let operator = Span::new(span.hi.saturating_sub(2), span.hi);
+        let Some(fc) = self.check_fallible_call(e, "`!!`", Some(operator)) else { return self.error_expr(span, origin) };
         self.handled(fc, Handler::Abort, span, origin)
     }
 

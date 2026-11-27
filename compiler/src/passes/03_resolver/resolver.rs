@@ -305,7 +305,8 @@ impl Loader<'_> {
         let (mut ast, errors) = parse_module(&source);
         for e in errors {
             let d = e.labels.into_iter().fold(Diag::error(id, e.span, e.msg), |d, (span, msg)| d.label(id, span, msg));
-            self.diags.push(e.notes.into_iter().fold(d, Diag::note));
+            let d = e.notes.into_iter().fold(d, Diag::note);
+            self.diags.push(e.fixes.into_iter().fold(d, Diag::fix));
         }
         destructors::add_provided_destructors(&mut ast);
         self.by_name.insert(name.clone(), id);

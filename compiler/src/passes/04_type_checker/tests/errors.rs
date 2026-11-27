@@ -154,7 +154,11 @@ fn handlers_apply_to_calls_of_fallible_functions_only() {
     );
     err(&with_sets("u32 g() { 1 }\nu32 f() !MathErr { g()! }\nu8 main() { 0 }"), "`!` can only be applied to a call");
     // `!!` handles errors only; the optional result of an infallible call is unwrapped with `?!` (D76)
-    err(&with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()!!\n 0 }"), "unwrap an optional with `?!`");
+    let abort = with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()!!\n 0 }");
+    err(&abort, "unwrap an optional with `?!`");
+    assert_eq!(fixed(&abort, "`!!`"), abort.replace("g()!!", "g()?!"));
+    let forward = with_sets("u32 g() { 1 }\nu32 f() !MathErr { g()! }\nu8 main() { 0 }");
+    assert_eq!(fixed(&forward, "`!`"), forward.replace("g()!", "g()"));
     let t = ok(&with_sets("?u32 g() { some(1) }\nu8 main() { u32 x = g()?!\n 0 }"));
     assert!(handlers(&t).is_empty());
     // `f()!!?!`: `!!` handles the error, `?!` unwraps the optional

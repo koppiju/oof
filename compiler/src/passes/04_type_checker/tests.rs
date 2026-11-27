@@ -63,6 +63,14 @@ fn err(src: &str, needle: &str) {
     );
 }
 
+/// The source `src` after the first fix of the error whose message contains `needle`.
+#[track_caller]
+fn fixed(src: &str, needle: &str) -> String {
+    let (_, diags) = check(src);
+    let found = diags.errors().find(|d| d.msg.contains(needle));
+    found.unwrap_or_else(|| panic!("no error containing {needle:?} in:\n{src}")).fixed(src)
+}
+
 /// Expects an error containing `needle` (in its message or notes) with a label containing each of `labels`.
 #[track_caller]
 fn err_labeled(src: &str, needle: &str, labels: &[&str]) {

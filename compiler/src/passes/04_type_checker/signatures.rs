@@ -291,23 +291,17 @@ impl<'p> Checker<'p> {
     /// `@implicit` is checked by `check_ctor_sig`).
     fn check_destructor_attrs(&mut self, attrs: &[ast::Attribute], may_be_implicit: bool) {
         if let Some(a) = attrs.iter().find(|a| a.name.name == "explicit") {
-            self.error_notes(
-                a.span,
-                "the attribute `@explicit` does not exist",
-                vec![
-                    "destructors are explicit by default now: they run only where `T::drop(x)` is called (since \
-                     0.0.5)"
-                        .into(),
-                    "hint: remove `@explicit`".into(),
-                ],
-            );
+            let d = self
+                .err(a.span, "the attribute `@explicit` does not exist")
+                .note("destructors are explicit by default now: they run only where `T::drop(x)` is called (since 0.0.5)")
+                .fix(self.removal("remove `@explicit`", a.span));
+            self.emit(d);
         }
         if let Some(a) = attrs.iter().find(|a| a.name.name == "implicit").filter(|_| !may_be_implicit) {
-            self.error_notes(
-                a.span,
-                "`@implicit` can only be used on destructors (`u0 drop(Self self)`)",
-                vec!["hint: remove `@implicit`".into()],
-            );
+            let d = self
+                .err(a.span, "`@implicit` can only be used on destructors (`u0 drop(Self self)`)")
+                .fix(self.removal("remove `@implicit`", a.span));
+            self.emit(d);
         }
     }
 

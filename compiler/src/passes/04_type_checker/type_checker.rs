@@ -82,7 +82,7 @@ use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, 
 use crate::datastructures::types::sigs::{EnumSig, ErrorIds, FnSig, StructSig, Typed};
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
-use crate::utils::diag::{Diag, Diags};
+use crate::utils::diag::{Diag, Diags, Edit, Fix};
 
 /// Type-checks a loaded program. Errors are reported to `diags`; the result is complete (with error types and
 /// `ExprKind::Error` nodes where checking failed) even if errors were reported.
@@ -286,6 +286,12 @@ impl<'p> Checker<'p> {
     /// [`Self::emit`].
     pub(super) fn err(&self, span: Span, msg: impl Into<String>) -> Diag {
         Diag::error(self.module, span, msg)
+    }
+
+    /// The fix (titled `title`) that removes `span` of the current module with the blanks after it.
+    pub(super) fn removal(&self, title: impl Into<String>, span: Span) -> Fix {
+        let edit = Edit::removal(&self.program.module(self.module).source, span);
+        Fix { title: title.into(), edits: vec![edit] }
     }
 
     pub(super) fn emit(&mut self, d: Diag) {

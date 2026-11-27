@@ -160,10 +160,9 @@ fn destructors_are_called_explicitly_only_if_explicit() {
         "copy struct F(i32 fd)\nimpl F {\n @implicit\n u0 close(Self self) { }\n}\nu8 main() { 0 }",
         "`@implicit` can only be used on destructors (`u0 drop(Self self)`) [hint: remove `@implicit`]",
     );
-    err(
-        "struct F(i32 fd)\nimpl F {\n @explicit\n u0 drop(Self self) { }\n}\nu8 main() { 0 }",
-        "the attribute `@explicit` does not exist [destructors are explicit by default now",
-    );
+    let explicit = "struct F(i32 fd)\nimpl F {\n @explicit\n u0 drop(Self self) { }\n}\nu8 main() { 0 }";
+    err(explicit, "the attribute `@explicit` does not exist [destructors are explicit by default now");
+    assert_eq!(fixed(explicit, "`@explicit`"), "struct F(i32 fd)\nimpl F {\n u0 drop(Self self) { }\n}\nu8 main() { 0 }");
     err(
         "@affine struct F(i32 fd)\nimpl F { @implicit pub u0 drop(mut Self self) { } }\nu8 main() { 0 }",
         "the receiver of an `@implicit` destructor cannot be `mut`",

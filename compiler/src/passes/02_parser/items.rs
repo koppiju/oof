@@ -5,6 +5,7 @@ use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
 use crate::datastructures::span::Span;
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
+use crate::utils::diag::{Edit, Fix};
 
 /// Where an item appears; impl, trait and extern blocks contain only functions.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,18 +119,16 @@ impl Parser {
             TokenKind::Keyword(Keyword::Extend) => ItemKind::Extend(self.extend_item()?),
             _ if self.at_copy_modifier() => {
                 let copy = Some(self.bump());
-                self.type_item(copy)?
+                self.type_item(lo, copy)?
             }
-            TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => self.type_item(None)?,
+            TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => self.type_item(lo, None)?,
             TokenKind::Keyword(Keyword::Errset) => ItemKind::Errset(self.errset_item()?),
             TokenKind::Keyword(Keyword::Static) => {
                 let span = self.span();
                 self.bump();
-                self.error_hint(
-                    "global variables are declared without `static`: write `u32 MAX = 10`",
-                    span,
-                    "remove `static`",
-                );
+                let removal = Edit { span: Span::new(span.lo, self.span().lo), text: String::new() };
+                let fix = Fix { title: "remove `static`".into(), edits: vec![removal] };
+                self.error_fixes("global variables are declared without `static`: write `u32 MAX = 10`", span, vec![fix]);
                 ItemKind::Static(self.global_item()?)
             }
             _ if self.at_kw(Keyword::Mut) || self.at_smu_qualifier() => ItemKind::Static(self.global_item()?),
@@ -272,20 +271,25 @@ impl Parser {
             && matches!(self.peek_at(1), TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum))
     }
 
-    /// A struct or enum declaration after its `copy` modifier (if any). The removed `class` is reported and parsed
-    /// as `struct`, so that checking continues.
-    fn type_item(&mut self, copy: Option<Span>) -> PResult<ItemKind> {
+    /// A struct or enum declaration (of the item starting at `item_lo`) after its `copy` modifier (if any). The
+    /// removed `class` is reported and parsed as `struct`, so that checking continues.
+    fn type_item(&mut self, item_lo: usize, copy: Option<Span>) -> PResult<ItemKind> {
         if self.at_kw(Keyword::Enum) {
             return Ok(ItemKind::Enum(self.enum_item(copy)?));
         }
         if self.at_kw(Keyword::Class) {
             let span = self.span();
-            self.error_hint(
-                "`class` is gone: write `struct` (a move type that must be destroyed explicitly) and add `@affine` \
-                 to destroy its values implicitly",
-                span,
-                "replace `class` by `struct`, or by `@affine struct` if values may go out of scope",
-            );
+            let to_struct = Edit { span, text: "struct".into() };
+            let mut fixes = vec![Fix { title: "replace `class` by `struct`".into(), edits: vec![to_struct.clone()] }];
+            // a copy type cannot be affine
+            if copy.is_none() {
+                let affine = Edit { span: Span::new(item_lo, item_lo), text: "@affine ".into() };
+                let title = "replace `class` by `struct` and add `@affine` if values may go out of scope".into();
+                fixes.push(Fix { title, edits: vec![affine, to_struct] });
+            }
+            let msg = "`class` is gone: write `struct` (a move type that must be destroyed explicitly) and add \
+                       `@affine` to destroy its values implicitly";
+            self.error_fixes(msg, span, fixes);
         }
         Ok(ItemKind::Struct(self.struct_item(copy)?))
     }
@@ -386,16 +390,16 @@ impl Parser {
 
     /// Reports the variant list of an enum written in braces (the form before D96), at both braces.
     fn braced_variants_error(&mut self, open: Span, close: Span) {
+        let edits = vec![Edit { span: open, text: "(".into() }, Edit { span: close, text: ")".into() }];
         self.push_error(ParseError {
-            msg: "enum variants are listed in parentheses: `enum Foo(A, B)`".into(),
-            span: open,
             notes: vec![
                 "the variants are written like the fields of a struct (`struct Point(u32 x, u32 y)`); braces \
                  enclose blocks and bodies only"
                     .into(),
-                "hint: replace `{` by `(` and `}` by `)`".into(),
             ],
             labels: vec![(close, "... and this `}` by `)`".into())],
+            fixes: vec![Fix { title: "replace `{` by `(` and `}` by `)`".into(), edits }],
+            ..ParseError::new("enum variants are listed in parentheses: `enum Foo(A, B)`", open)
         });
     }
 

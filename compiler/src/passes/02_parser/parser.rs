@@ -40,6 +40,7 @@ pub use self::ids::renumber_module;
 use crate::datastructures::ir::ast;
 use crate::passes::lexer::{lex, Keyword, Punct, Token, TokenKind};
 use crate::datastructures::span::Span;
+use crate::utils::diag::Fix;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
@@ -49,6 +50,20 @@ pub struct ParseError {
     pub notes: Vec<String>,
     /// secondary locations with their messages
     pub labels: Vec<(Span, String)>,
+    /// mechanical fixes, shown as hints after the notes
+    pub fixes: Vec<Fix>,
+}
+
+impl ParseError {
+    /// An error without notes, labels and fixes.
+    pub fn new(msg: impl Into<String>, span: Span) -> Self {
+        ParseError { msg: msg.into(), span, notes: vec![], labels: vec![], fixes: vec![] }
+    }
+
+    /// An error with a hint that tells how to fix it.
+    pub fn with_hint(msg: impl Into<String>, span: Span, hint: &str) -> Self {
+        ParseError { notes: vec![format!("hint: {hint}")], ..ParseError::new(msg, span) }
+    }
 }
 
 /// Parses a whole module. Lexer errors are included in the returned errors.
@@ -171,8 +186,7 @@ impl Parser {
             errors: lex_errors
                 .into_iter()
                 .map(|e| {
-                    let notes = vec![format!("hint: {}", e.hint)];
-                    ParseError { msg: e.msg, span: e.loc, notes, labels: vec![] }
+                    ParseError::with_hint(e.msg, e.loc, e.hint)
                 })
                 .collect(),
             line_starts: std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect(),
@@ -335,7 +349,12 @@ impl Parser {
 
     /// An error with a hint that tells how to fix it.
     pub(super) fn error_hint(&mut self, msg: impl Into<String>, span: Span, hint: &str) {
-        self.errors.push(ParseError { msg: msg.into(), span, notes: vec![format!("hint: {hint}")], labels: vec![] });
+        self.errors.push(ParseError::with_hint(msg, span, hint));
+    }
+
+    /// An error with the mechanical fixes that resolve it.
+    pub(super) fn error_fixes(&mut self, msg: impl Into<String>, span: Span, fixes: Vec<Fix>) {
+        self.errors.push(ParseError { fixes, ..ParseError::new(msg, span) });
     }
 
     /// Records a complete error: message, notes (hints prefixed with `hint: `) and labelled secondary locations.
@@ -361,7 +380,7 @@ impl Parser {
                 _ => format!("write {what} here, or remove the {found}"),
             };
             let labels = self.unclosed_delimiter().into_iter().collect();
-            self.push_error(ParseError { msg, span, notes: vec![format!("hint: {hint}")], labels });
+            self.push_error(ParseError { labels, ..ParseError::with_hint(msg, span, &hint) });
         }
         Fatal
     }
@@ -487,6 +506,7 @@ impl Parser {
                 "hint: add the missing `}` before the item, or indent the line if it belongs to the block".into(),
             ],
             labels: vec![(self.span(), "the next item starts here, at the indentation of the enclosing item".into())],
+            fixes: vec![],
         });
         true
     }

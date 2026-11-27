@@ -967,14 +967,18 @@ fn move_types() {
 /// `class` is gone (D82b): it is reported with a fix and parsed as `struct`, so that checking continues.
 #[test]
 fn class_is_reported_and_parsed_as_struct() {
-    let (module, errors) = parse_module("pub class Node(i32 v)");
+    let src = "pub class Node(i32 v)";
+    let (module, errors) = parse_module(src);
     assert_eq!(errors.len(), 1);
     assert!(errors[0].msg.starts_with("`class` is gone: write `struct`"), "{}", errors[0].msg);
-    assert!(errors[0].notes[0].starts_with("hint: "));
+    let fixed: Vec<String> = errors[0].fixes.iter().map(|f| f.apply(src)).collect();
+    assert_eq!(fixed, vec!["pub struct Node(i32 v)", "@affine pub struct Node(i32 v)"]);
     let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
     assert_eq!((s.name.name.as_str(), s.copy), ("Node", None));
     let (module, errors) = parse_module("copy class P(i32 x)");
     assert_eq!(errors.len(), 1);
+    // a copy type cannot be affine
+    assert_eq!(errors[0].fixes.len(), 1);
     let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
     assert!(s.copy.is_some());
     // `class` stays reserved
@@ -1008,7 +1012,8 @@ fn enum_variants_in_braces() {
     assert_eq!(error.msg, "enum variants are listed in parentheses: `enum Foo(A, B)`");
     assert_eq!(&src[error.span.lo..error.span.hi], "{");
     assert_eq!(&src[error.labels[0].0.lo..error.labels[0].0.hi], "}");
-    assert!(error.notes.iter().any(|n| n.starts_with("hint: replace `{` by `(`")));
+    assert_eq!(error.fixes[0].title, "replace `{` by `(` and `}` by `)`");
+    assert_eq!(error.fixes[0].apply(src), "copy enum Color ( Red, Rgb(u8 r, u8 g, u8 b) )\nu8 main() { 0 }");
     let ItemKind::Enum(en) = &module.items[0].kind else { panic!() };
     assert_eq!(en.variants.len(), 2);
     assert_eq!(module.items.len(), 2);
@@ -1050,6 +1055,8 @@ fn globals() {
     assert!(module.items[0].is_pub);
     let errs = module_errors("static u32 MAX = 10");
     assert_eq!(errs, vec![("global variables are declared without `static`: write `u32 MAX = 10`".into(), "static".into())]);
+    let (_, errors) = parse_module("static mut u32 n = 1");
+    assert_eq!(errors[0].fixes[0].apply("static mut u32 n = 1"), "mut u32 n = 1");
 }
 
 #[test]
