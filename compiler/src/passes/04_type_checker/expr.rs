@@ -11,6 +11,7 @@ mod exhaustiveness;
 mod lambdas;
 mod memory;
 mod methods;
+mod move_calls;
 mod operators;
 pub(super) mod overloads;
 mod patterns;

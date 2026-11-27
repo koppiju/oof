@@ -6,6 +6,7 @@
 //! as the operand of a handler, which produces a `Handle` node of type `T` (`catch`: the join of `T` and the
 //! handler's type). Forwarding and throwing require the error to be in the error set of the current function.
 
+use super::methods::MemberCall;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Handler, LocalKind};
@@ -37,8 +38,9 @@ impl<'p> Checker<'p> {
         let (span, origin) = (e.span, e.id);
         match &e.kind {
             ast::ExprKind::Call { callee, args } => Some(self.check_call(callee, args, ex, span, origin)),
-            ast::ExprKind::MethodCall { receiver, name, type_args, args } => {
-                Some(self.check_method_call(receiver, name, type_args, args, ex, span, origin))
+            ast::ExprKind::MethodCall { receiver, op, name, type_args, args } => {
+                let call = MemberCall { receiver, op: *op, name, type_args, args };
+                Some(self.check_method_call(call, ex, span, origin))
             }
             _ => None,
         }

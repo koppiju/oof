@@ -99,6 +99,14 @@ pub struct FnSig {
     pub static_mode: StaticDecl,
 }
 
+impl FnSig {
+    /// Whether the function is an associated function whose first parameter is `Self` by value, which
+    /// `x->f(..)` calls with `x` (D101).
+    pub fn takes_self(&self) -> bool {
+        self.receiver.is_none() && self.self_ty.is_some() && self.params.first().map(|p| p.ty) == self.self_ty
+    }
+}
+
 /// The error ids of the program and the contents of the named error sets (`docs/language-reference/src/items/errsets.md`).
 #[derive(Debug, Clone, Default)]
 pub struct ErrorIds {

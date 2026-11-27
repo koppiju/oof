@@ -52,8 +52,16 @@ fn context_blocks() {
 fn promises_are_consumed_by_associated_functions() {
     let t = ok_main("p := context { 1 }\ni32 r = Promise::join(p)");
     assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Intrinsic { kind: Intrinsic::Join, .. })));
-    err_main("p := context { 1 }\ni32 r = p.join()", "use `Promise::join(p)`");
-    err_main("p := context { 1 }\n&Promise[i32] l = &p\nl.cancel()", "use `Promise::cancel(p)`");
+    err_main("p := context { 1 }\ni32 r = p.join()", "replace `.` by `->`");
+    err_main("p := context { 1 }\n&Promise[i32] l = &p\nl.cancel()", "`x->cancel(..)` moves `x`");
+    let t = ok_main("p := context { 1 }\ni32 r = p->join()\nq := context { 2 }\nq->cancel()");
+    let joins = main_body(&t)
+        .exprs
+        .iter()
+        .filter(|e| matches!(e.kind, ExprKind::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. }));
+    assert_eq!(joins.count(), 2);
+    err_main("p := context { 1 }\ni32 r = p->join(1)", "`p->join()` takes no arguments");
+    err_main("p := context { 1 }\np->wait()", "`->wait` needs a function `wait` that takes `Promise[i32]` by value");
     err_main("p := context { 1 }\nPromise::wait(p)", "no associated function `wait` on `Promise`");
     err_main("p := context { 1 }\ni32 r = Promise::join(p, p)", "takes exactly one positional argument");
     err_main("i32 r = Promise::join(5)", "expected a promise `Promise[T]`, found `i32`");

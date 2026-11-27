@@ -355,7 +355,8 @@ impl Parser {
                             None => vec![],
                         };
                         let args = self.call_args()?;
-                        ExprKind::MethodCall { receiver: Box::new(e), name, type_args, args }
+                        let op = CallOp { moves: false, span: dot };
+                        ExprKind::MethodCall { receiver: Box::new(e), op, name, type_args, args }
                     } else {
                         let field = mk(ExprKind::Field { base: Box::new(e), name }, self.span_from(lo));
                         match brackets {
@@ -367,6 +368,7 @@ impl Parser {
                         }
                     }
                 }
+                TokenKind::Punct(Punct::Arrow) => self.move_call(e)?,
                 TokenKind::Punct(Punct::Bang) => {
                     self.bump();
                     ExprKind::Forward(Box::new(e))
@@ -399,9 +401,43 @@ impl Parser {
         matches!(
             self.peek(),
             TokenKind::Punct(
-                Punct::LParen | Punct::LBracket | Punct::Dot | Punct::Bang | Punct::BangBang | Punct::QuestionBang
+                Punct::LParen
+                    | Punct::LBracket
+                    | Punct::Dot
+                    | Punct::Arrow
+                    | Punct::Bang
+                    | Punct::BangBang
+                    | Punct::QuestionBang
             ) | TokenKind::Keyword(Keyword::Catch)
         )
+    }
+
+    /// `receiver->name[T](args)` after `receiver`: a call of an associated function that takes the receiver
+    /// itself as its first parameter (D101). Unlike `.`, `->` is always followed by a call.
+    fn move_call(&mut self, receiver: Expr) -> PResult<ExprKind> {
+        let arrow = self.bump();
+        if !self.at_ident() {
+            let msg = format!("expected the name of a function after `->`, found {}", describe(self.peek()));
+            self.error_hint(msg, arrow, "`->` moves the value into a function: write `x->f(..)`");
+            return Err(Fatal);
+        }
+        let name = self.expect_ident()?;
+        let type_args = match self.at(Punct::LBracket) && !self.at_line_break() {
+            true => {
+                let args = self.bracket_args()?;
+                self.type_args_of(args)
+            }
+            false => vec![],
+        };
+        if !self.at(Punct::LParen) {
+            let msg = format!("expected the arguments of `{}` after `->{}`", name.name, name.name);
+            let hint = format!("`->` calls a function and has no field access: write `x->{}(..)`", name.name);
+            self.error_hint(msg, name.span, &hint);
+            return Err(Fatal);
+        }
+        let args = self.call_args()?;
+        let op = CallOp { moves: true, span: arrow };
+        Ok(ExprKind::MethodCall { receiver: Box::new(receiver), op, name, type_args, args })
     }
 
     /// `( [ [name :] e {, [name :] e} [,] ] )`

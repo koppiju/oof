@@ -435,6 +435,14 @@ pub struct Arg {
     pub value: Expr,
 }
 
+/// The operator of a method-call expression and where it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallOp {
+    /// `->`: the receiver is moved into the called function (D101); `.`: a method gets a link to it
+    pub moves: bool,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Lit(Lit),
@@ -472,7 +480,9 @@ pub enum ExprKind {
     Range { lo: Option<Box<Expr>>, hi: Option<Box<Expr>>, inclusive: bool },
 
     Call { callee: Box<Expr>, args: Vec<Arg> },
-    MethodCall { receiver: Box<Expr>, name: Ident, type_args: Vec<Type>, args: Vec<Arg> },
+    /// `receiver.name(args)` (a method, the receiver is linked) or `receiver->name(args)` (an associated function
+    /// whose first parameter is `Self`, the receiver is moved into it; D101)
+    MethodCall { receiver: Box<Expr>, op: CallOp, name: Ident, type_args: Vec<Type>, args: Vec<Arg> },
     Field { base: Box<Expr>, name: Ident },
     Index { base: Box<Expr>, index: Box<Expr> },
     /// `e?!` — unwrap an optional, panicking on `none` (D76)

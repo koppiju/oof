@@ -330,7 +330,7 @@ impl<'a> Walker<'a, '_> {
                 }
             }
             K::Call { callee, args } => self.call(e.id, callee, args),
-            K::MethodCall { receiver, name, type_args, args } => {
+            K::MethodCall { receiver, name, type_args, args, .. } => {
                 self.expr(receiver);
                 if let Some(callee) = self.body.as_ref().and_then(|s| s.find(e.id, called)) {
                     self.record_def(name.span, callee);

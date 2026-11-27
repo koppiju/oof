@@ -2,7 +2,7 @@
 //! owners and links until a type is reached that has a method `m`, first among its inherent methods, then among the
 //! methods of the traits in scope implemented for it (`docs/language-reference/src/items/traits.md#method-resolution`; for a type
 //! parameter, the traits of its bounds). The receiver is passed as a link. Growable arrays have the built-in methods
-//! `push` and `pop`; promises have none (they are consumed by `Promise::join(p)`).
+//! `push` and `pop`; promises have none (they are consumed by `p->join()`, see `move_calls.rs`).
 
 use super::Expect;
 use super::concurrency::is_promise_fn;
@@ -14,6 +14,12 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::ctors::CTOR_NAME;
+use crate::utils::diag::Fix;
+
+/// The fix that replaces the `.` at `dot` of a call of the consuming function `name` by `->` (D101).
+fn move_call_fix(dot: Span, name: &str) -> Fix {
+    Fix::replace(format!("replace `.` by `->`: `x->{name}(..)` moves `x` into `{name}`"), dot, "->")
+}
 
 /// The receiver of a method call after dereferencing: a place.
 struct Receiver {
@@ -43,19 +49,28 @@ enum MethodLookup {
     None,
 }
 
+/// A method-call expression as written: `receiver.name[T](args)` or `receiver->name[T](args)` (D101).
+pub(super) struct MemberCall<'a> {
+    pub(super) receiver: &'a ast::Expr,
+    pub(super) op: ast::CallOp,
+    pub(super) name: &'a ast::Ident,
+    pub(super) type_args: &'a [ast::Type],
+    pub(super) args: &'a [ast::Arg],
+}
+
 impl<'p> Checker<'p> {
-    // the parameters describe the call
-    #[allow(clippy::too_many_arguments)]
+    /// A method call `receiver.name(args)`, or a move call `receiver->name(args)` (`move_calls.rs`).
     pub(super) fn check_method_call(
         &mut self,
-        receiver: &ast::Expr,
-        name: &ast::Ident,
-        type_args: &[ast::Type],
-        args: &[ast::Arg],
+        call: MemberCall,
         ex: Expect,
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        if call.op.moves {
+            return self.check_move_call(call, ex, span, origin);
+        }
+        let MemberCall { receiver, op, name, type_args, args } = call;
         let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
         let m = MethodName { name, explicit };
         let mut place = self.check_expr(receiver, Expect::None);
@@ -72,8 +87,9 @@ impl<'p> Checker<'p> {
                     let msg = format!("`{}` is not a method: methods never consume their receiver", name.name);
                     let d = self
                         .err(name.span, msg)
+                        .local_label(op.span, "`.` passes a link to the promise")
                         .note(format!("`{}` consumes the promise, so it takes the promise itself", name.name))
-                        .hint(format!("use `Promise::{}(p)`", name.name));
+                        .fix(move_call_fix(op.span, &name.name));
                     self.emit(d);
                     return self.reject_call(args, span, origin);
                 }
@@ -87,7 +103,7 @@ impl<'p> Checker<'p> {
                     return self.reject_call(args, span, origin);
                 }
                 MethodLookup::AssocOnly => {
-                    self.report_assoc_fn_as_method(ty, name);
+                    self.report_assoc_fn_as_method(ty, name, op.span);
                     return self.reject_call(args, span, origin);
                 }
                 MethodLookup::None => {}
@@ -120,10 +136,26 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Reports the call of the associated function `name` of `ty` as a method; a constructor (`init`) is called as
-    /// `T(..)`, other associated functions as `T::f(..)`.
-    fn report_assoc_fn_as_method(&mut self, ty: TyId, name: &ast::Ident) {
+    /// Reports the call of the associated function `name` of `ty` as a method (with `.` at `dot`). One that takes
+    /// `Self` by value is called with `->` (D101); a constructor (`init`) is called as `T(..)`, other associated
+    /// functions as `T::f(..)`.
+    fn report_assoc_fn_as_method(&mut self, ty: TyId, name: &ast::Ident, dot: Span) {
         let type_name = self.ty_str(ty);
+        if let Some(f) = self.self_taking_fns(ty, &name.name).first() {
+            let msg = format!(
+                "`{}` takes `{}` by value and is not a method: methods never consume their receiver",
+                name.name, type_name
+            );
+            let label =
+                self.def_label(*f, format!("`{}` is declared here with `Self` as its first parameter", name.name));
+            let d = self
+                .err(name.span, msg)
+                .with_label(label)
+                .local_label(dot, "`.` passes a link to the value, but `->` moves it into the function")
+                .fix(move_call_fix(dot, &name.name));
+            self.emit(d);
+            return;
+        }
         let call = if name.name == CTOR_NAME {
             format!("{}(..)", type_name)
         } else {
@@ -266,7 +298,7 @@ impl<'p> Checker<'p> {
         let members = self.trait_members_named(ty, name, true);
         match members.as_slice() {
             [m] => MethodLookup::Trait(*m),
-            [] if assoc_only => MethodLookup::AssocOnly,
+            [] if assoc_only || !self.trait_members_named(ty, name, false).is_empty() => MethodLookup::AssocOnly,
             [] => MethodLookup::None,
             _ => MethodLookup::Ambiguous(members),
         }

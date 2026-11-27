@@ -160,13 +160,14 @@ fn sx(e: &Expr) -> String {
             format!("({} {} {})", if *inclusive { "..=" } else { ".." }, opt_sx(lo), opt_sx(hi))
         }
         ExprKind::Call { callee, args } => format!("(call {}{})", sx(callee), args_sx(args)),
-        ExprKind::MethodCall { receiver, name, type_args, args } => {
+        ExprKind::MethodCall { receiver, op, name, type_args, args } => {
             let targs = if type_args.is_empty() {
                 String::new()
             } else {
                 format!("::[{}]", type_args.iter().map(ty_str).collect::<Vec<_>>().join(", "))
             };
-            format!("(mcall {} {}{}{})", sx(receiver), name.name, targs, args_sx(args))
+            let call = if op.moves { "mvcall" } else { "mcall" };
+            format!("({} {} {}{}{})", call, sx(receiver), name.name, targs, args_sx(args))
         }
         ExprKind::Field { base, name } => format!("(. {} {})", sx(base), name.name),
         ExprKind::Index { base, index } => format!("(idx {} {})", sx(base), sx(index)),
@@ -444,6 +445,19 @@ fn postfix_operators() {
     assert_eq!(e("f() catch e { oof e; }"), "(catch (call f) e {(oof e)})");
     assert_eq!(e("a + f() catch { 0 }"), "(+ a (catch (call f) {tail 0}))");
     assert_eq!(e("(*slot)?!"), "(unwrap (paren (deref slot)))");
+}
+
+/// `x->f(..)` moves `x` into `f` (D101); it binds like `.` and chains with it.
+#[test]
+fn move_calls() {
+    assert_eq!(e("p->join()"), "(mvcall p join)");
+    assert_eq!(e("a->f(1)->g().h()"), "(mcall (mvcall (mvcall a f 1) g) h)");
+    assert_eq!(e("a.b->conv[u32](x)"), "(mvcall (. a b) conv::[u32] x)");
+    assert_eq!(e("-a->f()"), "(neg (mvcall a f))");
+    let errs = module_errors("u0 f() { p->len }");
+    assert_eq!(errs[0], ("expected the arguments of `len` after `->len`".into(), "len".into()));
+    let errs = module_errors("u0 f() { p->(1) }");
+    assert_eq!(errs[0], ("expected the name of a function after `->`, found `(`".into(), "->".into()));
 }
 
 #[test]

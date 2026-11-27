@@ -4,7 +4,7 @@ use super::Expect;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Intrinsic, LocalKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::PlaceMut;
 
@@ -150,8 +150,8 @@ impl<'p> Checker<'p> {
             self.error_because(
                 name.span,
                 format!("no associated function `{}` on `Promise`", name.name),
-                "a promise is consumed by `Promise::join(p)` or `Promise::cancel(p)`",
-                "call `Promise::join(p)` to wait for the value, or `Promise::cancel(p)`",
+                "a promise is consumed by `Promise::join` or `Promise::cancel`",
+                "call `p->join()` to wait for the value, or `p->cancel()`",
             );
             return self.reject_call(args, span, origin);
         }
@@ -165,9 +165,9 @@ impl<'p> Checker<'p> {
         };
         let p = self.check_expr(value, Expect::None);
         let pt = self.ety_default(p);
-        let inner = match self.kind_of(pt) {
-            TyKind::Promise(inner) => inner,
-            TyKind::Error => return self.error_expr(span, origin),
+        match self.kind_of(pt) {
+            TyKind::Promise(inner) => self.promise_intrinsic(&name.name, p, inner, span, origin),
+            TyKind::Error => self.error_expr(span, origin),
             _ => {
                 let ts = self.ty_str(pt);
                 let msg = format!("mismatched types: expected a promise `Promise[T]`, found `{}`", ts);
@@ -175,10 +175,22 @@ impl<'p> Checker<'p> {
                     .err(value.span, msg)
                     .note("`Promise::join` and `Promise::cancel` take the promise of a `context` block")
                     .hint("pass the value of a `context { .. }` expression");
-                return self.reject(d, origin);
+                self.reject(d, origin)
             }
-        };
-        let kind = if name.name == "cancel" { Intrinsic::Cancel } else { Intrinsic::Join };
+        }
+    }
+
+    /// `Promise::join(p)` or `Promise::cancel(p)` (`name`, one of [`is_promise_fn`]) of the checked promise `p`
+    /// with the value type `inner`; also written `p->join()` (D101).
+    pub(super) fn promise_intrinsic(
+        &mut self,
+        name: &str,
+        p: ExprId,
+        inner: TyId,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let kind = if name == "cancel" { Intrinsic::Cancel } else { Intrinsic::Join };
         let ty = if kind == Intrinsic::Cancel { self.common.unit } else { inner };
         self.add_expr(ExprKind::Intrinsic { kind, args: vec![p] }, ty, span, origin)
     }

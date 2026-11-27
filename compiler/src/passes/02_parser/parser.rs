@@ -582,6 +582,7 @@ pub(super) fn punct_str(p: Punct) -> &'static str {
         ColonEq => ":=",
         DotDot => "..",
         FatArrow => "=>",
+        Arrow => "->",
         BangBang => "!!",
         QuestionBang => "?!",
         QuestionQuestion => "??",

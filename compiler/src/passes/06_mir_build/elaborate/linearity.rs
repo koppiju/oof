@@ -338,7 +338,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         let tcx = self.tcx;
         let s = match rule {
             Rule::Promise => {
-                return "hint: join the promise with `Promise::join(p)` or cancel it with `Promise::cancel(p)`".into();
+                return "hint: join the promise with `p->join()` or cancel it with `p->cancel()`".into();
             }
             Rule::Explicit(s) | Rule::Private(s) => *s,
         };
@@ -346,7 +346,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         let dtor = tcx.typed.destructor(s).expect("a linear type has a destructor");
         let callable = tcx.program.def(dtor.def).is_pub || m == self.module;
         let consume = match callable {
-            true => format!("consume the value (e.g. `{n}::drop(x)`)"),
+            true => "consume the value (e.g. `x->drop()`)".to_string(),
             false => format!("consume the value with a consuming function of `{n}`"),
         };
         match rule {

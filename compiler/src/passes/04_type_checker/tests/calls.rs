@@ -166,3 +166,42 @@ fn call_errors_name_the_callee() {
     let d = error_with(src, "no overload of `f`");
     assert_eq!(d.labels_by_line(src).len(), 2, "{:?}", d.labels_by_line(src));
 }
+
+/// D101: `x->f(..)` calls the associated function `f` whose first parameter is `Self`, passing `x` by value (moved,
+/// or copied for copy types); `.` keeps calling methods only, and each operator points to the other where it fits.
+#[test]
+fn move_calls() {
+    let src = "struct Tok(u32 n)\nimpl Tok {\n u32 redeem(Self self, u32 d) { n := self.n\n self->drop()\n n + d }\n \
+               u32 .peek() { this.n }\n Tok make() { Tok(1) }\n Tok next(Self self) { Tok(self.n + 1) }\n u0 drop(Self self) {}\n}\n";
+    let t = ok(&format!(
+        "{src}u8 main() {{\n t := Tok(1)\n u32 a = t.peek()\n u32 b = t->next()->next()->redeem(2)\n 0\n}}"
+    ));
+    let calls = main_body(&t).exprs.iter().filter(|e| matches!(e.kind, ExprKind::Call { .. }));
+    assert_eq!(calls.count(), 4, "`peek` and three move calls");
+    // copy values are copied
+    ok(
+        "copy struct P(u32 x)\nimpl P { u32 twice(Self self) { self.x * 2 } }\nu8 main() { p := P(2)\n u32 a = p->twice() + p.x\n 0 }",
+    );
+    // generic types and trait members
+    ok(
+        "struct Box[T](T v)\nimpl[T] Box[T] { T open(Self self) { self.v } }\nu8 main() { b := Box(3u32)\n u32 v = b->open()\n 0 }",
+    );
+    ok(
+        "trait Eat { u32 eat(Self self) }\ncopy struct A(u32 x)\nimpl Eat for A { u32 eat(Self self) { self.x } }\nu8 main() { a := A(1)\n u32 v = a->eat()\n 0 }",
+    );
+
+    let call = |stmt: &str| format!("{src}u8 main() {{\n t := Tok(1)\n {stmt}\n 0\n}}");
+    let dot = call("u32 v = t.redeem(1)");
+    err_labeled(
+        &dot,
+        "`redeem` takes `Tok` by value and is not a method",
+        &["with `Self` as its first parameter", "`.` passes a link"],
+    );
+    assert_eq!(fixed(&dot, "`redeem` takes"), dot.replace("t.redeem", "t->redeem"));
+    let arrow = call("u32 v = t->peek()\n t->drop()");
+    err_labeled(&arrow, "`->peek` needs a function `peek` that takes `Tok` by value", &["declared here as a method"]);
+    assert_eq!(fixed(&arrow, "`->peek`"), arrow.replace("t->peek", "t.peek"));
+    err(&call("t2 := t->make()\n t2->drop()"), "call it as `Tok::make(..)`");
+    err(&call("l := &t\n l->drop()\n t->drop()"), "`->` does not dereference");
+    err(&call("t->drop(1)"), "expected 0 arguments, found 1");
+}
