@@ -337,3 +337,40 @@ fn panics_may_name_undeclared_error_ids() {
     err("u8 main() {\n oof::NOPE\n}\n", "cannot find error id `NOPE`: this function has no error set clause");
     err("errset E ( BAD )\nu8 f() !E {\n oof::NOPE\n}\nu8 main() { 0 }", "or panic with `oof::NOPE!!`");
 }
+
+// ------------------------------------------------------------------------------------------------
+// formatting (D154)
+// ------------------------------------------------------------------------------------------------
+
+/// Every error set implements `Fmt`: a caught error of a set or a combined set can be written into an f-string, as
+/// its id or (`#`) qualified, padded like a string, passed for a `Fmt` bound and converted with `.to_str()`.
+#[test]
+fn every_error_set_implements_fmt() {
+    let src = "use std.io\nu0 show[T: Fmt](T v) { io::println(f\"{v}\") }\n\
+               u32 open() !AppErr { oof::IoErr::DENIED }\n\
+               u8 main() {\n\
+               x := div(1, 0) catch e { io::println(f\"failed: {e} {e:#} {e:>12} {e:<#20.6}\"); 0 }\n\
+               y := open() catch e { show(e); [char] s = e.to_str(); 0 }\n\
+               0\n}";
+    ok(&with_sets(src));
+}
+
+/// The alternate form `#` is for error ids only; a radix does not apply to them.
+#[test]
+fn format_specifications_of_error_ids() {
+    let src = "use std.io\nu8 main() {\n x := div(1, 0) catch e { io::println(f\"{e:x}\"); 0 }\n io::println(f\"{1:#}\")\n 0\n}";
+    err(&with_sets(src), "the format specification `x` does not apply to a value of type `MathErr`");
+    err(&with_sets(src), "`#` writes an error id with its error set");
+}
+
+/// `@impl(Fmt)` on an error set is redundant: a warning whose fix removes the attribute. The compiler implements
+/// no other trait for error sets.
+#[test]
+fn impl_fmt_on_an_error_set_is_redundant() {
+    let src = "@impl(Fmt)\nerrset E ( A )\nu8 main() { 0 }";
+    warn(src, "`@impl(Fmt)` is redundant: every error set implements `Fmt`");
+    let (_, diags) = check(src);
+    let d = diags.list.iter().find(|d| d.msg.contains("is redundant")).expect("the warning");
+    assert_eq!(d.fixed(src), "errset E ( A )\nu8 main() { 0 }");
+    err("@impl(Clone)\nerrset E ( A )\nu8 main() { 0 }", "`@impl` cannot be written on error sets");
+}

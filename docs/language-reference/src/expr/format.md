@@ -34,6 +34,7 @@ the writes of the text before them. Its value must be *formattable*:
 | `u1` | `true`, `false` |
 | `char` | the byte |
 | `[]char`, `[char; N]` (string literals `&[char; N]` are links to one), `[char]` | the bytes of the string |
+| error set types (*since 0.0.7, D154*) | the error id, `NOT_FOUND`; with `#` qualified by its set, `IoErr::NOT_FOUND` |
 | types implementing [`Fmt`](../../../stdlib-reference/book/fmt.html) | as their `fmt` writes them |
 
 Links and owners are formatted as their targets (`{r}` with `r: &Point` formats the `Point`); a value is never
@@ -44,7 +45,7 @@ implement `Fmt` for a struct whose fields are formattable: `Point(x: 1, y: -2)`.
 ## Format specifications
 
 ```text
-format_spec = [ [ fill ] align ] [ "0" ] [ width ] [ "." precision ] [ radix ] ;
+format_spec = [ [ fill ] align ] [ "#" ] [ "0" ] [ width ] [ "." precision ] [ radix ] ;
 align       = "<" | ">" | "^" ;          // left, right, centered
 radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), octal, binary
 ```
@@ -55,9 +56,11 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
   of a string.
 - `radix` writes an integer in another base, without prefix; a negative signed integer is written as the bits of
   its type (`{-1i8:x}` is `ff`).
+- `#`, the alternate form, writes an error id qualified by the error set that declares it: `{e:#}` is
+  `IoErr::NOT_FOUND` where `{e}` is `NOT_FOUND`. An error id is padded and truncated like a string (`{e:<#20}`).
 
-A specification applies to numbers, `u1`, `char` and strings; on a value written by its `fmt` it is an error, and so
-is a radix on a value that is not an integer.
+A specification applies to numbers, `u1`, `char`, strings and error ids; on a value written by its `fmt` it is an
+error, and so is a radix on a value that is not an integer and `#` on a value that is not an error id.
 
 ## Implementing `Fmt`
 

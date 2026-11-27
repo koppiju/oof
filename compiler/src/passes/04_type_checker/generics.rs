@@ -408,16 +408,13 @@ impl<'p> Checker<'p> {
         None
     }
 
-    /// Whether `ty` implements `Clone` without an impl (`docs/language-reference/src/items/traits.md#clone`): copy types, owners
-    /// and growable arrays of clone types, arrays of clone types, optionals of copy types and of owners of clone types
-    /// (an inline payload cannot be linked, so other optionals cannot be cloned), and move types declared `@impl(Clone)`
-    /// whose fields are clone types.
     /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, strings (`[]char`, `[N]char`,
-    /// `[char]`), and the structs declared `@impl(Fmt)` whose fields implement it.
+    /// `[char]`), error sets (every one, D154), and the structs and enums declared `@impl(Fmt)` whose fields
+    /// implement it.
     pub(super) fn is_intrinsic_fmt(&mut self, ty: TyId) -> bool {
         let Some(fmt) = self.lang.fmt else { return false };
         match self.kind_of(ty) {
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => true,
             TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => elem == self.common.char,
             TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_fmt.contains(&def) => {
                 let fields = self.member_tys(def, &args);
@@ -452,6 +449,10 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// Whether `ty` implements `Clone` without an impl (`docs/language-reference/src/items/traits.md#clone`): copy types, owners
+    /// and growable arrays of clone types, arrays of clone types, optionals of copy types and of owners of clone types
+    /// (an inline payload cannot be linked, so other optionals cannot be cloned), and move types declared `@impl(Clone)`
+    /// whose fields are clone types.
     pub(super) fn is_intrinsic_clone(&mut self, ty: TyId) -> bool {
         if self.is_copy(ty) {
             return true;

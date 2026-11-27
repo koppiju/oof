@@ -1,0 +1,42 @@
+//@ run
+// Every error set implements `Fmt` (D154): a caught error is written as its id (`{e}`), qualified by the set that
+// declares it (`{e:#}`), padded like a string, through a generic `Fmt` bound and converted with `.to_str()`; the
+// errors come from a combined set.
+use std.io
+
+errset ParseErr ( EMPTY, BAD_DIGIT )
+errset RangeErr ( TOO_BIG )
+errset NumErr = ParseErr | RangeErr
+
+u32 parse([]char s, u32 max) !NumErr {
+    if s.len == 0 { oof::EMPTY }
+    mut u32 v = 0
+    for i in 0..s.len {
+        u8 c = s[i] as u8
+        if c < '0' as u8 || c > '9' as u8 { oof::BAD_DIGIT }
+        v = v * 10 + (c - '0' as u8) as u32
+    }
+    if v > max { oof::TOO_BIG }
+    v
+}
+
+u0 show[T: Fmt](T value) { io::println(f"<{value}>") }
+
+u8 main() {
+    [[]char; 4] inputs = ["7", "", "x1", "500"]
+    for i in 0..4 {
+        u32 v = parse(inputs[i], 100) catch e {
+            io::println(f"failed: {e} ({e:#})")
+            continue
+        }
+        io::println(f"parsed: {v}")
+    }
+    u32 fallback = parse("", 1) catch e {
+        io::println(f"[{e:>8}] [{e:<#18}]")
+        show(e)
+        [char] s = e.to_str()
+        io::println(f"{s.len}")
+        0
+    }
+    0
+}

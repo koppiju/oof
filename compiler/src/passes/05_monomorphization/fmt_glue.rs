@@ -1,5 +1,5 @@
-//! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char` or string is written by the formatting
-//! intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their `fmt`; an enum
+//! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char`, string or error id (D154) is written by
+//! the formatting intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their `fmt`; an enum
 //! declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143).
 
 use super::Mono;
@@ -65,12 +65,12 @@ impl Mono<'_> {
         self.adt_origin.get(&def).map(|(d, _)| *d).unwrap_or(def)
     }
 
-    /// Writes the value at `place` of type `ty`: by the intrinsic if it is primitive or a string, else by its
-    /// `Fmt::fmt`.
+    /// Writes the value at `place` of type `ty`: by the intrinsic if it is primitive, a string or an error id, else
+    /// by its `Fmt::fmt`.
     fn write_value(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, ty: TyId) {
         let ch = self.typed.common.char;
         let value = match self.typed.types.kind(ty).clone() {
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => Some(place),
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => Some(place),
             TyKind::Slice { elem, .. } if elem == ch => Some(place),
             TyKind::Array { elem, .. } | TyKind::Buffer(elem) if elem == ch => {
                 let slice = self.typed.types.intern(TyKind::Slice { mutable: false, elem: ch });

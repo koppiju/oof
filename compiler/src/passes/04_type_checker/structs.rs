@@ -93,8 +93,12 @@ impl<'p> Checker<'p> {
                 );
             } else if a.name.name == "affine" {
                 self.removed_affine(item, a.span);
-            } else if a.name.name == "pub_init" || a.name.name == "explicit" && target == Some(AttrTarget::Fn) {
-                // reported where the item is collected (`@pub_init`) or its signature is checked (`@explicit`)
+            } else if a.name.name == "pub_init"
+                || a.name.name == "explicit" && target == Some(AttrTarget::Fn)
+                || a.name.name == "impl" && matches!(item.kind, ast::ItemKind::Errset(_))
+            {
+                // reported where the item is collected (`@pub_init`), its signature is checked (`@explicit`) or the
+                // traits are known (`@impl` on an error set)
             } else {
                 self.check_attr(a, target, item_kind_name(&item.kind));
             }
@@ -156,8 +160,16 @@ impl<'p> Checker<'p> {
     }
 
     /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement for structs and enums (D143):
-    /// `Clone`, `Fmt` (D115) and `Eq`; `Clone` (and `Copy`) on a copy type is redundant.
+    /// `Clone`, `Fmt` (D115) and `Eq`; `Clone` (and `Copy`) on a copy type is redundant, and so is `@impl(Fmt)` on
+    /// an error set (D154).
     pub(super) fn collect_impl_requests(&mut self) {
+        let errsets: Vec<_> = self.errset_items.values().map(|(m, i, e)| (*m, *i, &e.name)).collect();
+        for (module, item, name) in errsets {
+            self.enter_module(module);
+            for a in item.attrs.iter().filter(|a| a.name.name == "impl") {
+                self.errset_impl_request(a, name);
+            }
+        }
         let structs = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, &s.name, s.copy, "struct"));
         let enums = self.enum_items.iter().map(|(d, (m, i, e))| (*d, *m, *i, &e.name, e.copy, "enum"));
         let items: Vec<_> = structs.chain(enums).collect();
@@ -175,6 +187,29 @@ impl<'p> Checker<'p> {
                 }
             }
         }
+    }
+
+    /// `@impl(..)` (`a`) on the error set `name`: every error set implements `Fmt` (D154), so `@impl(Fmt)` is
+    /// redundant (a warning with a fix removing it); the compiler implements no other trait for error sets.
+    fn errset_impl_request(&mut self, a: &ast::Attribute, name: &ast::Ident) {
+        let traits: Vec<Option<DefId>> = a.args.iter().map(|arg| self.requested_trait(arg)).collect();
+        if traits.iter().any(Option::is_none) {
+            return;
+        }
+        if traits.is_empty() || traits.iter().any(|t| *t != self.lang.fmt) {
+            self.check_attr(a, None, "error sets");
+            return;
+        }
+        let msg = "`@impl(Fmt)` is redundant: every error set implements `Fmt`";
+        let d = Diag::warning(self.module, a.span, msg)
+            .label(self.module, name.span, format!("`{}` is an error set", name.name))
+            .note(format!(
+                "a caught error is written as its id with `{{e}}` (`NOT_FOUND`), qualified with `{{e:#}}` \
+                 (`{}::NOT_FOUND`)",
+                name.name
+            ))
+            .fix(self.removal("remove `@impl(Fmt)`", a.span));
+        self.emit(d);
     }
 
     /// The trait named by an argument of `@impl`.

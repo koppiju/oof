@@ -53,7 +53,7 @@ impl Cx<'_> {
             }
             TerminatorKind::Panic(msg) => format!("{};", self.panic_call(f, msg, origin)),
             TerminatorKind::PanicError { error, call } => {
-                let names = self.error_names();
+                let names = self.error_names(true);
                 let e = self.operand(f, error, None);
                 let callee = call.as_ref().map(|c| c_str(c.as_bytes())).unwrap_or_else(|| "NULL".into());
                 let (file, line, col) = self.location(f.module, origin.span.lo);

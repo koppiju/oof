@@ -147,7 +147,8 @@ impl Cx<'_> {
         s
     }
 
-    /// The statement writing the value `a` (a number, `u1`, `char` or `[]char`) to `sink` as `spec` says.
+    /// The statement writing the value `a` (a number, `u1`, `char`, `[]char` or an error id) to `sink` as `spec`
+    /// says.
     fn format_operand(&mut self, f: &FnCx, sink: &str, a: &Operand, spec: &FormatSpec) -> String {
         let ty = self.operand_ty(f, a);
         let v = self.operand(f, a, ty);
@@ -177,6 +178,12 @@ impl Cx<'_> {
             Some(TyKind::Char) => format!("oofrt_fmt_char({sink}, {v}, {spec_c}); "),
             Some(TyKind::Slice { elem, .. }) if matches!(self.kind(elem), TyKind::Char) => {
                 format!("oofrt_fmt_str({sink}, (const uint8_t *)({v}).ptr, ({v}).len, {spec_c}); ")
+            }
+            // its name, `NOT_FOUND`, or with `#` its qualified name `IoErr::NOT_FOUND` (D154)
+            Some(TyKind::Errset(_)) => {
+                let names = self.error_names(spec.alternate);
+                let padding = c_spec(&FormatSpec { alternate: false, ..*spec });
+                format!("oofrt_fmt_cstr({sink}, {names}[{v}], {padding}); ")
             }
             // the type checker admits no other values
             _ => format!("oofrt_fmt_i64({sink}, (int64_t)({v}), {spec_c}); "),
