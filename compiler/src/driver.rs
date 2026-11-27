@@ -195,13 +195,13 @@ fn reject_damaged(program: Program, mut load_errors: Diags) -> FrontEnd {
 }
 
 /// The module and span of every top-level item that contains one of the errors among `diags`, or `None` if an error
-/// lies outside the items or in a `use` or `extend` item (which affects the names of the whole module).
+/// lies outside the items or in a `use` or `ext` item (which affects the names of the whole module).
 fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Span)>> {
     let mut damaged = Vec::new();
     for d in diags.iter().filter(|d| d.severity == Severity::Error) {
         let items = &program.modules.get(d.module.0 as usize)?.ast.items;
         let item = items.iter().find(|i| i.span.lo <= d.span.lo && d.span.lo < i.span.hi.max(i.span.lo + 1))?;
-        if matches!(item.kind, ItemKind::Use(_) | ItemKind::Extend(_)) {
+        if matches!(item.kind, ItemKind::Use(_) | ItemKind::Ext(_)) {
             return None;
         }
         damaged.push((d.module, item.span));

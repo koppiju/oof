@@ -44,9 +44,10 @@
 //! Generic items are checked once, with their type parameters as opaque types (`generics.rs`); traits and their
 //! impls are checked in `traits.rs`. Monomorphization (pass 5) instantiates them.
 //!
-//! Features outside of the current scope (`extend`, ...) are rejected with a "not supported yet" diagnostic.
+//! Features outside of the current scope are rejected with a "not supported yet" diagnostic.
 
 mod affinity;
+mod aliases;
 mod body;
 mod coerce;
 mod numeric_notes;
@@ -55,12 +56,14 @@ mod consts;
 mod ctors;
 mod errsets;
 mod expr;
+mod exts;
 mod generics;
 mod impl_headers;
 mod impl_instances;
 mod infer;
 mod init_order;
 mod items;
+mod named_types;
 mod place;
 mod signatures;
 mod structs;
@@ -83,9 +86,10 @@ use crate::datastructures::instrumentation::{StaticDecl, StaticMode};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir;
 use crate::datastructures::span::Span;
+use crate::datastructures::types::aliases::TypeAliases;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
-use crate::datastructures::types::sigs::{EnumSig, ErrorIds, FnSig, StructSig, Typed};
+use crate::datastructures::types::sigs::{EnumSig, ErrorIds, ExtSig, FnSig, StructSig, Typed};
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Edit, Fix};
@@ -95,6 +99,8 @@ use crate::utils::diag::{Diag, Diags, Edit, Fix};
 pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
     let mut cx = Checker::new(program, diags);
     cx.collect_items();
+    cx.alias_sigs();
+    cx.ext_sigs();
     cx.collect_impls();
     cx.errset_sigs();
     cx.struct_sigs();
@@ -170,6 +176,18 @@ pub(super) struct Checker<'p> {
     errset_items: BTreeMap<DefId, ItemOf<'p, ast::ErrsetItem>>,
     fn_items: BTreeMap<DefId, FnInfo<'p>>,
     static_items: BTreeMap<DefId, ItemOf<'p, ast::StaticItem>>,
+    /// the type aliases (`use <type> as Name`)
+    alias_items: BTreeMap<DefId, ItemOf<'p, ast::NamedType>>,
+    /// the expansion of every alias lowered so far, in terms of its parameters
+    alias_tys: HashMap<DefId, TyId>,
+    /// the aliases whose expansion is being lowered (to detect aliases that refer to themselves)
+    alias_lowering: HashSet<DefId>,
+    /// see [`Typed::aliases`]
+    aliases: TypeAliases,
+    /// the `ext` declarations
+    ext_items: BTreeMap<DefId, exts::ExtDecl<'p>>,
+    /// see [`Typed::exts`]
+    exts: HashMap<DefId, ExtSig>,
     impl_items: Vec<ImplInfo<'p>>,
     traits: HashMap<DefId, TraitSig>,
     /// the `impl Trait for T` blocks
@@ -232,6 +250,12 @@ impl<'p> Checker<'p> {
             errset_items: BTreeMap::new(),
             fn_items: BTreeMap::new(),
             static_items: BTreeMap::new(),
+            alias_items: BTreeMap::new(),
+            alias_tys: HashMap::new(),
+            alias_lowering: HashSet::new(),
+            aliases: TypeAliases::default(),
+            ext_items: BTreeMap::new(),
+            exts: HashMap::new(),
             impl_items: Vec::new(),
             traits: HashMap::new(),
             module_static: HashMap::new(),
@@ -283,10 +307,12 @@ impl<'p> Checker<'p> {
         }
         generic.generics = self.item_generics;
         Typed {
+            aliases: self.aliases,
             types: self.types,
             common: self.common,
             structs: self.structs,
             enums: self.enums,
+            exts: self.exts,
             fns: self.fns,
             errors: self.errors,
             smu_statics: self

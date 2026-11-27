@@ -67,6 +67,9 @@ functions and of their instances refer to the generic definitions.
   `@copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
   (*field* in `Point`) and its doc comment (the `///` lines before the declaration). At an operation with a
   remaining runtime check, the hover also shows the entry of the instrumentation report with its reasons and hints.
+  Types are shown under the names of the type aliases of the module (`Text t` for `use [char] as Text`); the hover of
+  an alias shows its declaration and, if the declaration names another alias, the expanded type
+  (`use Text as Name // = [char]`).
 - **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, error id, or
   to the file of a module (`util::` or `use .util`).
 - **Find references** lists the uses of the name in all modules of the program (with the declaration if the editor
@@ -97,7 +100,7 @@ After an edit, the next request waits for the front end only (see above).
   offered (`join` and `cancel` for a promise); `>` triggers completion. In a pattern of a `match`, the variants of
   the matched enum (or the ids of a matched error set) come first; they are written without their enum. After
   `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share
-  a name), each with the declaration of its set. In a `use` or `extend` item, completion offers the roots `std`
+  a name), each with the declaration of its set. In a `use` or `ext` item, completion offers the roots `std`
   and `src`, after `std.` the modules of the standard library, after `.` or `src.` (and further components) the
   modules and directories there, unsaved files included, and after `::` the public items of the module. *Since
   0.0.7* the separator is corrected on the way: after `use .geo.` the public items of `geo` are offered as well,

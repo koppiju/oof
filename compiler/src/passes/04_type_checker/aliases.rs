@@ -1,0 +1,71 @@
+//! Type aliases (`use <type> as Name[params]`, D150, `docs/language-reference/src/items/modules.md#type-aliases`).
+//!
+//! An alias is another name for a type: wherever it is written, the type checker uses its expansion with the type
+//! arguments substituted, so an alias and its type are interchangeable (its parameters: `named_types.rs`).
+//! Expansions are lowered on first use, so aliases may refer to aliases declared later; an alias that refers to
+//! itself is an error.
+//!
+//! Diagnostics show a type under the name of an alias visible in the module of the message
+//! ([`TypeAliases`]), so the messages use the names the code was written with.
+
+use super::Checker;
+use crate::datastructures::ir::ast;
+use crate::datastructures::types::aliases::VisibleAlias;
+use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::ty::TyId;
+use crate::passes::resolver::Binding;
+use crate::utils::diag::Diag;
+
+impl<'p> Checker<'p> {
+    /// Lowers the expansion of every alias and records the aliases visible in each module.
+    pub(super) fn alias_sigs(&mut self) {
+        let defs: Vec<DefId> = self.alias_items.keys().copied().collect();
+        for d in defs {
+            let expansion = self.alias_ty(d);
+            self.aliases.set_expansion(d, expansion);
+        }
+        let program = self.program;
+        for m in &program.modules {
+            let mut names: Vec<(&String, DefId)> = m
+                .names
+                .iter()
+                .filter_map(|(n, b)| match b {
+                    Binding::Def(d) if program.def(*d).kind == DefKind::TypeAlias => Some((n, *d)),
+                    _ => None,
+                })
+                .collect();
+            // the most specific alias is tried first: aliases without parameters before generic ones
+            names.sort_by_key(|(n, d)| (self.generics_of(*d).len(), *n));
+            for (name, d) in names {
+                let Some(&expansion) = self.alias_tys.get(&d) else { continue };
+                let params = self.generics_of(d).len();
+                self.aliases.add(m.id, VisibleAlias { name: name.clone(), expansion, params });
+            }
+        }
+    }
+
+    /// The type the alias `def` stands for, in terms of its parameters (`Param 0 ..`).
+    pub(super) fn alias_ty(&mut self, def: DefId) -> TyId {
+        if let Some(t) = self.alias_tys.get(&def) {
+            return *t;
+        }
+        let Some(&(module, _, named)) = self.alias_items.get(&def) else { return self.common.error };
+        if !self.alias_lowering.insert(def) {
+            self.report_cyclic_alias(def, named);
+            self.alias_tys.insert(def, self.common.error);
+            return self.common.error;
+        }
+        let ty = self.lower_named_type(def, module, named, "alias");
+        self.alias_lowering.remove(&def);
+        *self.alias_tys.entry(def).or_insert(ty)
+    }
+
+    fn report_cyclic_alias(&mut self, def: DefId, named: &ast::NamedType) {
+        let (name, module) = (&self.program.def(def).name, self.program.def(def).module);
+        let d = Diag::error(module, named.target.span, format!("the type alias `{name}` refers to itself"))
+            .label(module, named.name.span, format!("`{name}` is declared here"))
+            .note("an alias is only another name for its type, so it cannot be part of that type")
+            .hint("declare a struct or enum for a recursive type: `struct Node(u32 value, ?*Node next)`");
+        self.emit(d);
+    }
+}

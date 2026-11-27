@@ -1,4 +1,4 @@
-//! Items (`items/*.md`): modules, attributes, `use`, `extend`, structs, enums, error sets, functions, statics,
+//! Items (`items/*.md`): modules, attributes, `use`, `ext`, structs, enums, error sets, functions, statics,
 //! traits, impls and extern blocks.
 
 use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
@@ -129,8 +129,15 @@ impl Parser {
         let is_pub = self.eat_kw(Keyword::Pub);
         let kind = match self.peek() {
             _ if ctx == Ctx::Member => ItemKind::Fn(self.fn_item()?),
-            TokenKind::Keyword(Keyword::Use) => ItemKind::Use(self.use_item()?),
-            TokenKind::Keyword(Keyword::Extend) => ItemKind::Extend(self.extend_item()?),
+            TokenKind::Keyword(Keyword::Use) => self.use_item()?,
+            TokenKind::Keyword(Keyword::Ext) => {
+                self.bump();
+                ItemKind::Ext(self.ext_item()?)
+            }
+            _ if self.at_old_extend() => {
+                self.old_extend();
+                ItemKind::Ext(self.ext_item()?)
+            }
             _ if self.at_type_modifier().is_some() => {
                 let modifiers = self.type_modifiers(lo);
                 self.type_item(lo, modifiers)?
@@ -722,7 +729,7 @@ impl Parser {
     }
 
     // --------------------------------------------------------------------------------------------
-    // use and extend
+    // use and ext
     // --------------------------------------------------------------------------------------------
 
     /// `[.] a {. b}`; returns (relative, components).
@@ -759,9 +766,19 @@ impl Parser {
         Ok(entries)
     }
 
-    /// `use P [as n];`, `use P::*;`, `use P::x [as y];`, `use P::{ ... };`
-    fn use_item(&mut self) -> PResult<UseItem> {
+    /// Whether a module path starts at the current token: `.name` or `root.name` (a type is never followed by `.`).
+    fn at_module_path(&self) -> bool {
+        self.at(Punct::Dot) || (self.at_ident() && self.nth_is(1, Punct::Dot))
+    }
+
+    /// `use P [as n];`, `use P::*;`, `use P::x [as y];`, `use P::{ ... };`, or a type alias `use <type> as N[..];`
+    fn use_item(&mut self) -> PResult<ItemKind> {
         self.expect_kw(Keyword::Use)?;
+        if !self.at_module_path() {
+            let named = self.named_type("use")?;
+            self.end_stmt()?;
+            return Ok(ItemKind::Alias(named));
+        }
         let (relative, module) = self.module_path()?;
         let tree = if self.eat_kw(Keyword::As) {
             UseTree::Module { alias: Some(self.expect_ident()?) }
@@ -771,21 +788,61 @@ impl Parser {
             UseTree::Module { alias: None }
         };
         self.end_stmt()?;
-        Ok(UseItem { relative, module, tree })
+        Ok(ItemKind::Use(UseItem { relative, module, tree }))
     }
 
-    /// `extend P::entry;`, `extend P::{ entries };`, `extend prim as Name;`
-    fn extend_item(&mut self) -> PResult<ExtendItem> {
-        self.expect_kw(Keyword::Extend)?;
-        let item = if self.at_ident() && self.nth_is_kw(1, Keyword::As) {
-            // extension of a primitive type
-            let entry = self.use_entry()?;
-            ExtendItem { relative: false, module: vec![], entries: vec![entry] }
-        } else {
+    /// `<type> as Name [ [params] ]` of a `use` or `ext` item (after `keyword`).
+    fn named_type(&mut self, keyword: &str) -> PResult<NamedType> {
+        let target = self.ty()?;
+        if !self.eat_kw(Keyword::As) {
+            let mut error = ParseError::new(format!("expected `as` and a name after the type of `{keyword}`"), self.span());
+            error.labels.push((target.span, "this is read as a type, since it is not a module path".into()));
+            error.notes.push("module paths start with `.`, `src.` or `std.`; anything else is a type".into());
+            error.notes.push(format!("hint: name the type with `{keyword} <type> as Name`, or write a module path"));
+            self.push_error(error);
+            return Err(Fatal);
+        }
+        let name = self.expect_ident()?;
+        let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        Ok(NamedType { target, name, generics })
+    }
+
+    /// Whether the parser is at the keyword `extend`, renamed to `ext` (D150): the word `extend` followed by the
+    /// start of a module path, of an `as` entry or of a type that is not a name (types are named in `CamelCase`, so
+    /// no item starts like that otherwise).
+    fn at_old_extend(&self) -> bool {
+        if !matches!(self.peek(), TokenKind::Ident(word) if word == "extend") {
+            return false;
+        }
+        match self.peek_at(1) {
+            TokenKind::Punct(Punct::Dot | Punct::LBracket | Punct::Star | Punct::And | Punct::Hash | Punct::Question) => {
+                true
+            }
+            TokenKind::Ident(_) => self.nth_is_kw(2, Keyword::As) || self.nth_is(2, Punct::Dot),
+            _ => false,
+        }
+    }
+
+    /// Reports and skips the old keyword `extend` (see [`Self::at_old_extend`]) with a fix that renames it.
+    fn old_extend(&mut self) {
+        let span = self.bump();
+        let fix = Fix { title: "write `ext`".into(), edits: vec![Edit { span, text: "ext".into() }] };
+        let mut error = ParseError::new("the keyword `extend` is spelled `ext`", span);
+        error.notes.push("`extend` was renamed to `ext`; the meaning of the item is unchanged".into());
+        error.notes.push("hint: write `ext` instead of `extend`".into());
+        error.fixes.push(fix);
+        self.push_error(error);
+    }
+
+    /// `ext P::entry;`, `ext P::{ entries };`, `ext <type> as Name[..];` (after the keyword)
+    fn ext_item(&mut self) -> PResult<ExtItem> {
+        let item = if self.at_module_path() {
             let (relative, module) = self.module_path()?;
             self.expect(Punct::ColonColon)?;
             let entries = self.use_entries()?;
-            ExtendItem { relative, module, entries }
+            ExtItem::Entries { relative, module, entries }
+        } else {
+            ExtItem::Type(self.named_type("ext")?)
         };
         self.end_stmt()?;
         Ok(item)

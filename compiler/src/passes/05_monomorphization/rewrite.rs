@@ -29,7 +29,7 @@ impl Mono<'_> {
             let mut kind = std::mem::replace(&mut body.exprs[i].kind, ExprKind::Error);
             match &mut kind {
                 ExprKind::Call { callee, ty_args, .. } | ExprKind::FnRef { def: callee, ty_args } => {
-                    let concrete: Vec<TyId> = ty_args.iter().map(|t| self.concrete(*t, args)).collect();
+                    let concrete: Vec<TyId> = ty_args.iter().map(|t| self.concrete_keeping_exts(*t, args)).collect();
                     *callee = self.resolve_callee(*callee, &concrete);
                     ty_args.clear();
                 }

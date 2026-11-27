@@ -8,14 +8,14 @@ a module.
 
 A program is built from a *root module*: the file named on the compiler command line. The *source root* `src` is the
 directory that contains the root module. The program consists of the root module and every module reachable from
-it through `use` and `extend` declarations.
+it through `use` and `ext` declarations.
 
 A module is identified by its file. If one file is reached through several paths (for example once relative and
 once through `src`), it is the same module, and it is compiled once.
 
 ## Module paths
 
-`use` and `extend` declarations name modules with *module paths*. Module paths use `.` as separator:
+`use` and `ext` declarations name modules with *module paths*. Module paths use `.` as separator:
 
 ```text
 module_path = root "." identifier { "." identifier }
@@ -50,7 +50,9 @@ It is a compile error if the file does not exist, or if a module imports itself.
 
 ```text
 use_decl     = "use" module_path [ "as" identifier ] terminator
-             | "use" module_path "::" import_tail terminator ;
+             | "use" module_path "::" import_tail terminator
+             | "use" named_type terminator ;                   // a type alias
+named_type   = type "as" identifier [ generic_params ] ;
 import_tail  = import_entry
              | "{" import_entry { "," import_entry } [ "," ] "}"
              | "*" ;
@@ -94,7 +96,7 @@ use src.geo::{ shapes::Circle }              // error: paths are not allowed ins
 Besides the named items, an item import also binds the module itself under the last component of `P`, as if
 `use P` had been written. This *implicit module binding* is weaker than all other bindings:
 
-- An explicit binding of the same name (an item of the module, or a name bound explicitly by `use` or `extend`)
+- An explicit binding of the same name (an item of the module, or a name bound explicitly by `use` or `ext`)
   takes precedence. The implicit binding is then not made.
 - If two implicit module bindings for the same name refer to different modules, neither is made. Using the name
   is then an error.
@@ -121,10 +123,55 @@ use std.math::*           // sqrt, sin, cos, PI, ...
 f64 sin(f64 x) { x }      // hides math's sin in this module; math::sin is still reachable
 ```
 
+### Type aliases
+
+*Since 0.0.7.* `use T as Name`, where `T` is any type that is not a module path, declares a *type alias*: `Name`
+is another name for `T`. The alias and its type are the same type and can be used interchangeably. An alias does not
+create a new type: to create one, use [`ext`](ext.md).
+
+```oof
+use [char] as Text
+use fn u0 (&mut Event) as Callback
+pub use [[f64]] as Matrix          // exported like any item
+
+Text t = new ['h', 'i']
+[char] same = t                    // the same type
+```
+
+A declaration names a module if its path starts with `.`, `src.` or `std.`; anything else is a type. `use io::File
+as F` is therefore an alias for the type `File` of the module bound as `io`, which has the same effect as importing
+it as `F`.
+
+**Generic aliases.** Names in brackets after the alias name are its type parameters. They are used in the type
+like the parameters of a generic struct, with optional bounds (`Name[T: Ord]`):
+
+```oof
+use [T] as List[T]
+use List[List[f64]] as Grid
+use fn B (A) as Map[A, B]
+
+List[u64] v = new [1, 2]           // [u64]
+```
+
+The rules for aliases:
+
+1. An alias is an item. Its name follows the [collision rules](#collisions) and, like every item name, cannot be
+   reused by a local variable or parameter (names are never shadowed). It cannot be the name of a primitive type.
+2. `pub use T as Name` makes the alias public; importers use it like any item (`use src.geo::{ Matrix }`).
+3. A type parameter must be a name that does not denote anything visible in the module (as in
+   [impl headers](traits.md)), and it must occur in the type. A generic alias must be given all its type arguments.
+4. An alias can name other aliases, also ones declared later in the module. An alias that refers to itself, directly
+   or through other aliases, is an error: a recursive type needs a struct or enum.
+5. If the type is a struct or enum, the alias also names its members: `use Color as Hue` allows `Hue::Red`, and
+   `use Vec[u32] as Ints` allows `Ints::new()`.
+6. Diagnostics and hover show a type under the name of an alias visible in the module where the type is shown
+   (aliases without parameters first, then by name), so that messages use the names of the code. Hover on an alias
+   shows its declaration and, if it is not visible there, the type it expands to.
+
 ### Collisions
 
 Two explicit bindings of the same name in one module are a compile error. This applies to item declarations,
-`use` entries, and `extend` entries alike. An exception is importing the *same* item twice, which is allowed and
+`use` entries, and `ext` entries alike. An exception is importing the *same* item twice, which is allowed and
 has no effect. Rename one of the colliding names with `as`:
 
 ```oof
@@ -159,7 +206,7 @@ A name used in an expression or type is looked up in this order:
 
 1. local variables and parameters of enclosing blocks, innermost first (see [Blocks](../expr/blocks.md)),
 2. generic parameters of the enclosing items,
-3. items of the current module and names bound explicitly by `use` or `extend`,
+3. items of the current module and names bound explicitly by `use` or `ext`,
 4. implicit module bindings,
 5. wildcard-imported names,
 6. the *prelude*: the primitive types, the intrinsic traits `Copy` and `Clone`, the comparison traits `Eq` and

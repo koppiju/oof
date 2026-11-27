@@ -7,8 +7,26 @@ use super::ty::{ErrsetTy, FloatTy, TyId, TyKind};
 /// Renders `ty` in source syntax. `kind_of` yields the kind of a type (after resolving inference variables, if
 /// any); `name_of` the name of a struct, enum or error set as it should appear (plain or module-qualified).
 pub fn render_ty(ty: TyId, kind_of: &mut dyn FnMut(TyId) -> TyKind, name_of: &dyn Fn(DefId) -> String) -> String {
+    render_ty_aliased(ty, kind_of, name_of, &|_| None)
+}
+
+/// [`render_ty`] that shows a type (or a component of it) under the name of a type alias (D150) where `alias_of`
+/// yields one: the alias's name and its type arguments (`List[u32]` for `[u32]`).
+pub fn render_ty_aliased(
+    ty: TyId,
+    kind_of: &mut dyn FnMut(TyId) -> TyKind,
+    name_of: &dyn Fn(DefId) -> String,
+    alias_of: &dyn Fn(TyId) -> Option<(String, Vec<TyId>)>,
+) -> String {
+    if let Some((name, args)) = alias_of(ty) {
+        if args.is_empty() {
+            return name;
+        }
+        let args: Vec<String> = args.into_iter().map(|t| render_ty_aliased(t, kind_of, name_of, alias_of)).collect();
+        return format!("{name}[{}]", args.join(", "));
+    }
     let kind = kind_of(ty);
-    let mut r = |t: TyId| render_ty(t, &mut *kind_of, name_of);
+    let mut r = |t: TyId| render_ty_aliased(t, &mut *kind_of, name_of, alias_of);
     let mutability = |mutable: bool| if mutable { "mut " } else { "" };
     match kind {
         TyKind::Unit => "u0".into(),
@@ -17,8 +35,10 @@ pub fn render_ty(ty: TyId, kind_of: &mut dyn FnMut(TyId) -> TyKind, name_of: &dy
         TyKind::Int(it) => it.name().into(),
         TyKind::Float(FloatTy::F32) => "f32".into(),
         TyKind::Float(FloatTy::F64) => "f64".into(),
-        TyKind::Struct { def, args } | TyKind::Enum { def, args } if args.is_empty() => name_of(def),
-        TyKind::Struct { def, args } | TyKind::Enum { def, args } => {
+        TyKind::Struct { def, args } | TyKind::Enum { def, args } | TyKind::Ext { def, args } if args.is_empty() => {
+            name_of(def)
+        }
+        TyKind::Struct { def, args } | TyKind::Enum { def, args } | TyKind::Ext { def, args } => {
             let args: Vec<String> = args.iter().map(|a| r(*a)).collect();
             format!("{}[{}]", name_of(def), args.join(", "))
         }

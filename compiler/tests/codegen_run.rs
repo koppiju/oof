@@ -44,10 +44,12 @@ impl World {
         program.root = ModuleId(0);
         let (types, common) = Types::new();
         let typed = Typed {
+            aliases: Default::default(),
             types,
             common,
             structs: HashMap::new(),
             enums: HashMap::new(),
+            exts: HashMap::new(),
             fns: HashMap::new(),
             errors: Default::default(),
             statics: HashMap::new(),

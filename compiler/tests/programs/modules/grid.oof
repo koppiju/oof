@@ -1,0 +1,14 @@
+// Type aliases exported by a module (D150).
+pub use [[f64]] as Matrix
+use [f64] as Row
+
+/// A `rows` x `cols` matrix of zeros.
+pub Matrix zeros(usize rows, usize cols) {
+    mut Matrix m = new [Row]
+    for _ in 0..rows {
+        mut Row r = new [f64]
+        for _ in 0..cols { r.push(0.0) }
+        m.push(r)
+    }
+    m
+}

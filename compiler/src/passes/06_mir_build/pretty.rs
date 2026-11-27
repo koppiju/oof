@@ -33,6 +33,7 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
         TyKind::Float(FloatTy::F64) => "f64".into(),
         TyKind::Struct { def, .. } => format!("struct#{}", def.0),
         TyKind::Enum { def, .. } => format!("enum#{}", def.0),
+        TyKind::Ext { def, .. } => format!("ext#{}", def.0),
         TyKind::Errset(ErrsetTy::All) => "errset(all)".into(),
         TyKind::Errset(ErrsetTy::Union(sets)) => {
             let sets: Vec<String> = sets.iter().map(|d| format!("#{}", d.0)).collect();

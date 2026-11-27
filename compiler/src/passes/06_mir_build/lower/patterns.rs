@@ -245,7 +245,7 @@ impl Builder<'_, '_> {
 
     /// Reports the by-value binding `binding` of a payload field of the enum at `e` if the enum is declared in another
     /// module and has a destructor of its own (written, or the private one of a linear type): binding its payload by
-    /// value unpacks the enum and skips the destructor, which only the declaring module may do (an `extend` of the
+    /// value unpacks the enum and skips the destructor, which only the declaring module may do (an `ext` of the
     /// type elsewhere does not count).
     fn check_unpackable_here(&mut self, e: &Place, binding: LocalId) {
         let Some(TyKind::Enum { def, .. }) = self.place_kind(e) else { return };

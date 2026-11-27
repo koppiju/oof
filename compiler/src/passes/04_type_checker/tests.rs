@@ -2,6 +2,7 @@
 //! The shared helpers are here, the tests are in `tests/`, by topic.
 
 mod affinity;
+mod aliases;
 mod assume;
 mod blocks;
 mod calls;
@@ -9,6 +10,7 @@ mod collect;
 mod concurrency;
 mod control_flow;
 mod enums;
+mod exts;
 mod errors;
 mod generics;
 mod items;

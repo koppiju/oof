@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use super::aliases::TypeAliases;
 use super::def::DefId;
 use super::generics::GenericItems;
 use super::ty::{Common, TyId, Types};
@@ -61,6 +62,25 @@ pub struct EnumSig {
     /// implements `Copy`: declared `@copy enum` (`docs/language-reference/src/items/enums.md`)
     pub is_copy: bool,
     pub destructor: Option<Destructor>,
+}
+
+/// Which conversions exist between an `ext` type and its representation (`@implicit`, `@explicit` or none).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtConversion {
+    None,
+    /// with `as` in both directions
+    Explicit,
+    /// implicitly (and with `as`) in both directions
+    Implicit,
+}
+
+/// A type created by `ext` (D150, `docs/language-reference/src/items/ext.md`): a nominal type that has the
+/// representation of another type.
+#[derive(Debug, Clone)]
+pub struct ExtSig {
+    /// the representation, in terms of the type parameters of the `ext` type (`Param 0 ..`)
+    pub repr: TyId,
+    pub conversion: ExtConversion,
 }
 
 impl EnumSig {
@@ -132,10 +152,14 @@ pub type JoinedParams = HashMap<DefId, Vec<bool>>;
 /// Output of the front end.
 #[derive(Debug, Clone)]
 pub struct Typed {
+    /// the type aliases visible in each module, for showing types under their alias names
+    pub aliases: TypeAliases,
     pub types: Types,
     pub common: Common,
     pub structs: HashMap<DefId, StructSig>,
     pub enums: HashMap<DefId, EnumSig>,
+    /// the types created by `ext` (erased by monomorphization)
+    pub exts: HashMap<DefId, ExtSig>,
     pub fns: HashMap<DefId, FnSig>,
     pub errors: ErrorIds,
     /// type and initializer of global variables

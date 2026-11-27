@@ -108,9 +108,9 @@ overloaded. A struct or enum without `@copy` and without a written `drop` gets a
 
 1. An inherent impl `impl T { ... }` must be in the module that declares `T`. A module may contain several inherent
    impls of the same type. Their members form one scope.
-2. `T` must be a struct, an enum, or a type created by [`extend`](extend.md) in this module. Inherent impls of
+2. `T` must be a struct, an enum, or a type created by [`ext`](ext.md) in this module. Inherent impls of
    primitive types and built-in type constructors (`&T`, `?T`, `[T; N]`, ...) are not allowed. Use
-   [`extend`](extend.md) to create a local type first.
+   [`ext`](ext.md) to create a local type first.
 3. Members are private unless marked `pub`. Overloading follows [Functions](functions.md#overloading).
 
 ## Traits
@@ -373,7 +373,7 @@ own its components:
 Rule 1 applies to the implementing type as written: for `impl Tr for Box[i32]`, the module declaring `Box` (or
 `Tr`) may write the impl.
 
-To implement a foreign trait for a foreign type, create a local type with [`extend`](extend.md) and implement the
+To implement a foreign trait for a foreign type, create a local type with [`ext`](ext.md) and implement the
 trait for that:
 
 ```oof
@@ -382,6 +382,6 @@ use std.time::Instant
 
 impl Display for Instant { /* ... */ }    // error: neither `Display` nor `Instant` is declared in this module
 
-extend std.time::Instant as Stamp
+ext std.time::Instant as Stamp
 impl Display for Stamp { /* ... */ }      // ok: `Stamp` is declared here
 ```

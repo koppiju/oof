@@ -38,7 +38,7 @@ const STATEMENT_KEYWORDS: [&str; 16] = [
 const EXPRESSION_KEYWORDS: [&str; 8] = ["true", "false", "none", "some", "this", "new", "typeof", "sizeof"];
 
 /// The keywords and contextual keywords that start an item.
-const ITEM_KEYWORDS: [&str; 11] = ["struct", "enum", "errset", "trait", "impl", "extern", "use", "extend", "pub", "mut", "smu"];
+const ITEM_KEYWORDS: [&str; 11] = ["struct", "enum", "errset", "trait", "impl", "extern", "use", "ext", "pub", "mut", "smu"];
 
 /// The primitive types.
 const PRIMITIVE_TYPES: [&str; 15] =
@@ -441,6 +441,7 @@ fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
     match kind {
         SymbolKind::Module => CompletionItemKind::MODULE,
         SymbolKind::Struct | SymbolKind::Extension => CompletionItemKind::STRUCT,
+        SymbolKind::TypeAlias => CompletionItemKind::TYPE_PARAMETER,
         SymbolKind::Enum | SymbolKind::Errset => CompletionItemKind::ENUM,
         SymbolKind::Variant | SymbolKind::ErrorId => CompletionItemKind::ENUM_MEMBER,
         SymbolKind::Field => CompletionItemKind::FIELD,
@@ -459,6 +460,7 @@ fn def_kind(kind: DefKind) -> Option<(CompletionItemKind, &'static str)> {
         DefKind::Module => (CompletionItemKind::MODULE, "module"),
         DefKind::Struct | DefKind::Extension => (CompletionItemKind::STRUCT, "struct"),
         DefKind::Primitive => (CompletionItemKind::STRUCT, "primitive type"),
+        DefKind::TypeAlias => (CompletionItemKind::TYPE_PARAMETER, "type alias"),
         DefKind::Enum | DefKind::Errset => (CompletionItemKind::ENUM, "enum"),
         DefKind::Variant | DefKind::ErrorId => (CompletionItemKind::ENUM_MEMBER, "variant"),
         DefKind::Field => (CompletionItemKind::FIELD, "field"),

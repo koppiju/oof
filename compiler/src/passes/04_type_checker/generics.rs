@@ -164,6 +164,7 @@ impl<'p> Checker<'p> {
             }
             (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
             | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })
+            | (TyKind::Ext { def: d1, args: a1 }, TyKind::Ext { def: d2, args: a2 })
                 if d1 == d2 =>
             {
                 for (p, a) in a1.iter().zip(&a2) {
@@ -355,6 +356,10 @@ impl<'p> Checker<'p> {
         }
         if Some(tr) == lang.copy {
             return self.is_copy(ty);
+        }
+        // an `ext` type inherits the impls of its representation unless it implements the trait itself (D150)
+        if let Some(repr) = self.ext_repr(ty) {
+            return self.find_impl(ty, tr).is_some() || self.implements(repr, tr);
         }
         if Some(tr) == lang.affine {
             return self.is_affine(ty);

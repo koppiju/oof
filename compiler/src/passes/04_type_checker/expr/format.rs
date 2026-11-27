@@ -192,7 +192,13 @@ impl<'p> Checker<'p> {
     /// Checks the value of a hole and adds its write to `w`.
     fn write_hole(&mut self, w: &mut Writer, e: &ast::Expr, spec: FormatSpec, span: Span, origin: ast::NodeId) {
         let v = self.check_expr(e, Expect::None);
-        let v = self.autoderef(v, |k| !matches!(k, TyKind::Link { .. } | TyKind::Owner { .. }));
+        let mut v = self.autoderef(v, |k| !matches!(k, TyKind::Link { .. } | TyKind::Owner { .. }));
+        // an `ext` type without a `Fmt` impl of its own is written as its representation (D150)
+        while let Some(repr) = self.ext_repr(self.ety(v))
+            && !self.lang.fmt.is_some_and(|f| self.find_impl(self.ety(v), f).is_some())
+        {
+            v = self.reinterpret(v, repr);
+        }
         let t = self.ety_default(v);
         let Some(kind) = self.hole_kind(t, e.span) else { return };
         self.check_spec(&kind, t, spec, e.span);
@@ -233,7 +239,7 @@ impl<'p> Checker<'p> {
                 Some(HoleKind::Text)
             }
             TyKind::Error | TyKind::Never => None,
-            TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Param { .. }
+            TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Param { .. } | TyKind::Ext { .. }
                 if self.lang.fmt.is_some_and(|f| self.implements(t, f)) =>
             {
                 Some(HoleKind::Fmt)

@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::def::{DefId, ModuleId};
-use super::sigs::FnSig;
+use super::sigs::{ExtSig, FnSig};
 use super::ty::{TyId, TyKind, Types};
 use crate::datastructures::ir::hir;
 
@@ -147,6 +147,20 @@ impl Types {
         })
     }
 
+    /// `ty` with every `ext` type replaced by its representation (with the type arguments substituted), also inside
+    /// representations. The type checker rejects `ext` types whose representation contains themselves, so this
+    /// terminates.
+    pub fn erase_exts(&mut self, exts: &HashMap<DefId, ExtSig>, ty: TyId) -> TyId {
+        self.map_ty(ty, &mut |types, t| match types.kind(t) {
+            TyKind::Ext { def, args } => {
+                let (repr, args) = (exts.get(def)?.repr, args.clone());
+                let repr = types.subst(repr, &args);
+                Some(types.erase_exts(exts, repr))
+            }
+            _ => None,
+        })
+    }
+
     /// Whether `ty` contains a type parameter.
     pub fn has_params(&self, ty: TyId) -> bool {
         let mut found = false;
@@ -164,6 +178,7 @@ impl Types {
         let new = match kind {
             TyKind::Struct { def, args } => TyKind::Struct { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Enum { def, args } => TyKind::Enum { def, args: args.iter().map(|a| m(self, *a)).collect() },
+            TyKind::Ext { def, args } => TyKind::Ext { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Fallible { value, errset } => TyKind::Fallible { value: m(self, value), errset },
             TyKind::Array { elem, len } => TyKind::Array { elem: m(self, elem), len },
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
@@ -189,10 +204,18 @@ impl Types {
     /// Parameters that do not occur in `pattern` stay `None`.
     pub fn instance_args(&self, pattern: TyId, actual: TyId) -> Option<Vec<Option<TyId>>> {
         let mut args = Vec::new();
-        self.match_instance(pattern, actual, &mut args).then_some(args)
+        self.match_instance(pattern, actual, true, &mut args).then_some(args)
     }
 
-    fn match_instance(&self, pattern: TyId, actual: TyId, args: &mut Vec<Option<TyId>>) -> bool {
+    /// [`Self::instance_args`] where untyped literals and error types in `actual` match only themselves.
+    pub fn exact_instance_args(&self, pattern: TyId, actual: TyId) -> Option<Vec<Option<TyId>>> {
+        let mut args = Vec::new();
+        self.match_instance(pattern, actual, false, &mut args).then_some(args)
+    }
+
+    /// Matches `pattern` against `actual`, binding the parameters of `pattern` in `args`; `lenient`: untyped
+    /// literals and error types in `actual` match anything.
+    fn match_instance(&self, pattern: TyId, actual: TyId, lenient: bool, args: &mut Vec<Option<TyId>>) -> bool {
         let (pk, ak) = (self.kind(pattern), self.kind(actual));
         if let TyKind::Param { index, .. } = pk {
             let i = *index as usize;
@@ -207,26 +230,33 @@ impl Types {
                 }
             };
         }
-        if matches!(ak, TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never) {
+        if lenient && matches!(ak, TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never) {
             return true;
         }
+        let mut m = |p: &TyId, a: &TyId| self.match_instance(*p, *a, lenient, args);
         match (pk, ak) {
             (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
-            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 }) => {
-                d1 == d2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(p, a)| self.match_instance(*p, *a, args))
+            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })
+            | (TyKind::Ext { def: d1, args: a1 }, TyKind::Ext { def: d2, args: a2 }) => {
+                d1 == d2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(p, a)| m(p, a))
             }
-            (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => lp == la && self.match_instance(*p, *a, args),
+            (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => lp == la && m(p, a),
             (TyKind::Optional(p), TyKind::Optional(a))
             | (TyKind::Buffer(p), TyKind::Buffer(a))
             | (TyKind::Promise(p), TyKind::Promise(a))
-            | (TyKind::Smu(p), TyKind::Smu(a)) => self.match_instance(*p, *a, args),
+            | (TyKind::Smu(p), TyKind::Smu(a)) => m(p, a),
             (TyKind::Owner { mutable: mp, target: p }, TyKind::Owner { mutable: ma, target: a })
             | (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
-            | (TyKind::Slice { mutable: mp, elem: p }, TyKind::Slice { mutable: ma, elem: a }) => {
-                mp == ma && self.match_instance(*p, *a, args)
-            }
+            | (TyKind::Slice { mutable: mp, elem: p }, TyKind::Slice { mutable: ma, elem: a }) => mp == ma && m(p, a),
             (TyKind::Raw { mutable: mp, own: op, target: p }, TyKind::Raw { mutable: ma, own: oa, target: a }) => {
-                mp == ma && op == oa && self.match_instance(*p, *a, args)
+                mp == ma && op == oa && m(p, a)
+            }
+            (TyKind::Fn(fp), TyKind::Fn(fa)) => {
+                fp.is_unsafe == fa.is_unsafe
+                    && fp.errset == fa.errset
+                    && fp.params.len() == fa.params.len()
+                    && m(&fp.ret, &fa.ret)
+                    && fp.params.iter().zip(&fa.params).all(|(p, a)| m(p, a))
             }
             _ => pattern == actual,
         }
@@ -237,7 +267,9 @@ impl Types {
         let kind = self.kind(ty);
         f(kind);
         match kind {
-            TyKind::Struct { args, .. } | TyKind::Enum { args, .. } => args.iter().for_each(|a| self.visit_ty(*a, f)),
+            TyKind::Struct { args, .. } | TyKind::Enum { args, .. } | TyKind::Ext { args, .. } => {
+                args.iter().for_each(|a| self.visit_ty(*a, f))
+            }
             TyKind::Fallible { value: t, .. }
             | TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)

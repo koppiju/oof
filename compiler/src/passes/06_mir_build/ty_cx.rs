@@ -71,6 +71,7 @@ impl<'a> TyCx<'a> {
             | TyKind::Smu(_)
             | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
+            TyKind::Ext { .. } => unreachable!("monomorphization erases `ext` types"),
         }
     }
 

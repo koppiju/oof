@@ -387,7 +387,7 @@ impl<'p> Checker<'p> {
                 for f in &mut sig.fields {
                     f.ty = self.types.subst(f.ty, &args);
                 }
-                // the module declaring the struct (an `extend` of it in another module does not count)
+                // the module declaring the struct (an `ext` of it in another module does not count)
                 let private = sig.fields.iter().find(|f| !f.is_pub);
                 if let Some(f) = private
                     && self.program.def(def).module != self.module

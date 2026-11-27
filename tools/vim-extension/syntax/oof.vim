@@ -22,7 +22,7 @@ syn keyword oofConditional if else match
 syn keyword oofRepeat      while for loop
 syn keyword oofStatement   return break continue discard assume unsafe
 syn keyword oofKeyword     catch context lock in new oof use fn typeof sizeof
-syn keyword oofStructure   struct enum errset trait impl extend extern
+syn keyword oofStructure   struct enum errset trait impl ext extern
 " `class` (replaced by `struct`, 0.0.5) and `static` (0.0.2) are reserved without meaning: shown as errors.
 syn keyword oofObsolete    class static
 " `as` and `mut` share the colour of modifiers (0.0.7), `unsafe` that of control flow (D126)
@@ -60,7 +60,7 @@ let s:type = '\%([?*&#]\s*\%(\%(mut\|smu\)\>\s*\)\=\|\[\s*\]\s*\%(mut\>\s*\)\=\|
       \ . '\%(\[[^]]*\]\|\%(unsafe\s\+\)\=fn\>[^(]*([^)]*)\%(\s*!\s*\h\w*\%(\s*|\s*\h\w*\)*\)\='
       \ . '\|\h\w*\%(::\h\w*\)*\%(\[[^]]*\]\)\=\)'
 let s:not_type = '\%(\<\%(return\|break\|continue\|discard\|assume\|oof\|new\|unsafe\|if\|else\|while\|for\|loop'
-      \ . '\|match\|lock\|context\|use\|extend\|struct\|enum\|trait\|impl\|errset\|extern\|mut\|smu\|pub\|as\|in'
+      \ . '\|match\|lock\|context\|use\|ext\|struct\|enum\|trait\|impl\|errset\|extern\|mut\|smu\|pub\|as\|in'
       \ . '\|catch\|some\|none\|true\|false\|this\|typeof\|sizeof\)\>\)\@!'
 let s:prefix = '\%(@!\=\h\w*\%(([^)]*)\)\=\s\+\|\%(pub\|override\|unsafe\)\s\+\)*'
 execute 'syn match oofFunctionDef display ''\%(^\s*' . s:prefix . s:not_type . s:type

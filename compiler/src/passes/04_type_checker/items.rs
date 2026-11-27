@@ -39,7 +39,13 @@ impl<'p> Checker<'p> {
         self.check_item_attrs(item);
         match &item.kind {
             ast::ItemKind::Use(_) => {}
-            ast::ItemKind::Extend(_) => self.unsupported(item.span, "`extend` is"),
+            ast::ItemKind::Alias(a) => {
+                if let Some(d) = self.def_of(module, item.id) {
+                    self.declare_named_type(d, a, "alias");
+                    self.alias_items.insert(d, (module, item, a));
+                }
+            }
+            ast::ItemKind::Ext(e) => self.collect_ext(module, item, e),
             ast::ItemKind::Errset(e) => {
                 if let Some(d) = self.def_of(module, item.id) {
                     self.errset_items.insert(d, (module, item, e));
@@ -137,7 +143,7 @@ impl<'p> Checker<'p> {
             self.enter_generic_item(module, def);
             let self_ty = self.lower_ty(&imp.self_ty);
             let self_def = match self.kind_of(self_ty) {
-                TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => Some(def),
+                TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } => Some(def),
                 _ => None,
             };
             let trait_ = match &imp.trait_ {
@@ -224,9 +230,9 @@ impl<'p> Checker<'p> {
             if !self.is_error_or_never(self_ty) {
                 self.error_because(
                     imp.self_ty.span,
-                    "the type of an inherent `impl` must be a struct or an enum",
+                    "the type of an inherent `impl` must be a struct, an enum or an `ext` type",
                     "only traits can be implemented for other types",
-                    "implement a trait for the type (`impl Trait for T`), or wrap it in a struct",
+                    "implement a trait for the type (`impl Trait for T`), or make a type of it with `ext T as Name`",
                 );
             }
             return false;

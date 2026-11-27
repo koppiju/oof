@@ -1,4 +1,4 @@
-//! Completion in `use` and `extend` items: the roots `std` and `src`, the modules and directories after a `.` of a
+//! Completion in `use` and `ext` items: the roots `std` and `src`, the modules and directories after a `.` of a
 //! module path (`use std.`, `use .`, `use src.net.`), and the public items of a module after `::` (`use .geo::`,
 //! `use .geo::{ Point, `). Module paths are resolved like the resolver resolves them ([`module_target`]), and the
 //! directories are listed through the program's [`SourceProvider`], so unsaved files count.
@@ -18,7 +18,7 @@ use super::super::FileView;
 use super::super::context::is_name_char;
 use super::{Rank, plain_item};
 
-/// What the text of a `use` or `extend` item before the name being written asks for.
+/// What the text of a `use` or `ext` item before the name being written asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct UsePath<'s> {
     /// the path starts with `.`
@@ -31,13 +31,13 @@ pub(super) struct UsePath<'s> {
     separator: Option<Span>,
 }
 
-/// The module path being written in the `use` or `extend` item that the line of `start` (the start of the name
+/// The module path being written in the `use` or `ext` item that the line of `start` (the start of the name
 /// being written) begins with, if any.
 pub(super) fn use_path(source: &str, start: usize) -> Option<UsePath<'_>> {
     let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
     let line = source[line_start..start].trim_start();
     let line = line.strip_prefix("pub").filter(|l| l.starts_with(char::is_whitespace)).unwrap_or(line).trim_start();
-    let rest = ["use", "extend"]
+    let rest = ["use", "ext"]
         .iter()
         .find_map(|k| line.strip_prefix(k).filter(|r| r.starts_with(char::is_whitespace)))?
         .trim_start();
@@ -65,7 +65,7 @@ pub(super) fn use_path(source: &str, start: usize) -> Option<UsePath<'_>> {
 }
 
 impl FileView<'_> {
-    /// The completions of the module path `path` of a `use` or `extend` item.
+    /// The completions of the module path `path` of a `use` or `ext` item.
     pub(super) fn use_path_items(&self, path: &UsePath) -> Vec<CompletionItem> {
         let mut items = if path.items { self.module_item_names(path) } else { self.module_names(path) };
         if let Some(separator) = path.separator {
@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(at_end("use std."), path(false, &["std"], false));
         assert_eq!(at_end("x\n  use ."), path(true, &[], false));
         assert_eq!(at_end("pub use .geo."), path(true, &["geo"], false));
-        assert_eq!(at_end("extend src.a.b."), path(false, &["src", "a", "b"], false));
+        assert_eq!(at_end("ext src.a.b."), path(false, &["src", "a", "b"], false));
         assert_eq!(at_end("use .geo::"), path(true, &["geo"], true));
         assert_eq!(at_end("use std.io::{ println, "), path(false, &["std", "io"], true));
         // not a module path being written

@@ -1,0 +1,27 @@
+//@ run
+// D150: `use <type> as Name` names any type; the alias and its type are interchangeable, also across modules.
+use std.io
+use src.modules.grid::{ Matrix, zeros }
+use fn f64 (f64) as Scale
+use [T] as List[T]
+
+f64 twice(f64 x) { x * 2.0 }
+
+u0 apply(&mut Matrix m, Scale f) {
+    for i in 0..m.len {
+        for j in 0..m[i].len { m[i][j] = f(m[i][j]) + 1.0 }
+    }
+}
+
+T last[T: Copy](&List[T] xs) { xs[xs.len - 1] }
+
+u8 main() {
+    mut m := zeros(2, 3)
+    apply(&mut m, twice)
+    apply(&mut m, twice)
+    [[f64]] same = m
+    io::println(f"{same.len} rows, last {last(&same[1])}")
+    List[u64] v = new [4, 5, 6]
+    io::println(f"{last(&v)}")
+    0
+}

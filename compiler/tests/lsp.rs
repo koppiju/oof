@@ -1106,3 +1106,46 @@ fn completion_offers_only_the_methods_of_impls_covering_the_instance() {
     let items = client.completions_after(&main, &text, "b.", 0);
     assert!(items.iter().any(|i| i.starts_with("get")) && !items.iter().any(|i| i.starts_with("twice")), "{items:#?}");
 }
+
+#[test]
+fn type_aliases_have_hover_completion_and_definitions() {
+    let main = uri(&workspace("aliases").join("main.oof"));
+    let text = "/// Text as a growable array.\nuse [char] as Text\nuse Text as Name\nuse [T] as List[T]\n\n\
+                u64 count(&List[u64] xs) { xs.len }\n\nu8 main() {\n    Name n = new ['a']\n    t := n\n    Te\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    // the alias with its expansion and docs
+    let hover = client.hover(&main, text, "Text", 1).unwrap();
+    assert!(hover.contains("use [char] as Text") && hover.contains("Text as a growable array."), "{hover}");
+    let hover = client.hover(&main, text, "Name", 1).unwrap();
+    assert!(hover.contains("use Text as Name // = [char]") && hover.contains("*type alias*"), "{hover}");
+    // types are shown under the alias names of the module (the first by name if several fit)
+    let local = client.hover(&main, text, "t :=", 0).unwrap();
+    assert!(local.contains("Name t"), "{local}");
+    let count = client.hover(&main, text, "count", 0).unwrap();
+    assert!(count.contains("u64 count(&List[u64] xs)"), "{count}");
+    // go to the declaration of the alias
+    let definition = client.request("textDocument/definition", at(&main, text, "Text", 2));
+    assert_eq!(definition["range"]["start"], position(text, "Text", 1), "{definition}");
+    let items = client.completions_after(&main, text, "    Te", 0);
+    assert!(items.contains(&"Text: use [char] as Text".to_string()), "{items:#?}");
+    client.shutdown();
+}
+
+#[test]
+fn ext_types_have_hover_and_definitions() {
+    let main = uri(&workspace("exts").join("main.oof"));
+    let text = "/// Lengths in meters.\next u64 as Meters\nimpl Meters { u1 .long() { *this > 1000 } }\n\n\
+                u8 main() {\n    Meters d = 5\n    x := d.long()\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert!(client.diagnostics(&main).is_empty());
+    let hover = client.hover(&main, text, "Meters", 2).unwrap();
+    assert!(hover.contains("ext u64 as Meters") && hover.contains("Lengths in meters."), "{hover}");
+    let local = client.hover(&main, text, "d.long", 0).unwrap();
+    assert!(local.contains("Meters d"), "{local}");
+    let definition = client.request("textDocument/definition", at(&main, text, "long", 1));
+    assert_eq!(definition["range"]["start"], position(text, "long", 0), "{definition}");
+    client.shutdown();
+}

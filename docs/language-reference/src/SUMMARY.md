@@ -17,7 +17,7 @@
     - [Functions](items/functions.md)
     - [Global variables](items/globals.md)
     - [Traits and implementations](items/traits.md)
-    - [`extend`](items/extend.md)
+    - [`ext`](items/ext.md)
     - [`extern`](items/extern.md)
 - [Expressions and statements](expr/index.md)
     - [Blocks and declarations](expr/blocks.md)

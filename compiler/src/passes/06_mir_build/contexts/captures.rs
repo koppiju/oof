@@ -256,6 +256,8 @@ impl Classifier<'_, '_> {
                 _ => self.walk(*inner, Use::Value),
             },
             ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.walk(*base, self.base_use(u, ty)),
+            // the same place, seen with an `ext` type or its representation
+            ExprKind::Coerce { kind: Coercion::Reinterpret, expr } => self.walk(*expr, u),
             ExprKind::Index { base, index } => {
                 let bu = match self.kind(self.ty(*base)) {
                     TyKind::Slice { .. } => Use::Value,

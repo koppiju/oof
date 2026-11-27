@@ -74,6 +74,10 @@ impl<'p> Checker<'p> {
                 let affine = [self.lang.copy, self.lang.affine].into_iter().flatten().any(|b| bounds.contains(&b));
                 if affine { Affinity::Everywhere } else { Affinity::Nowhere }
             }
+            TyKind::Ext { .. } => match self.ext_repr(ty) {
+                Some(r) => self.affinity(r),
+                None => Affinity::Everywhere,
+            },
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => match self.destructor_of(def) {
                 None => Affinity::Everywhere,
                 Some(d) if !d.implicit => Affinity::Nowhere,

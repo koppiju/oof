@@ -97,7 +97,11 @@ impl<'a> Walker<'a, '_> {
     fn item(&mut self, item: &'a ast::Item) {
         match &item.kind {
             ItemKind::Use(u) => self.use_item(u),
-            ItemKind::Extend(_) => {}
+            ItemKind::Alias(a) | ItemKind::Ext(ast::ExtItem::Type(a)) => {
+                self.generic_bounds(&a.generics);
+                self.ty(&a.target);
+            }
+            ItemKind::Ext(_) => {}
             ItemKind::Struct(s) => {
                 self.generic_bounds(&s.generics);
                 s.fields.iter().for_each(|f| self.ty(&f.ty));

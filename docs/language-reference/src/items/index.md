@@ -9,7 +9,7 @@ module = { inner_attribute } { item } ;
 item   = { attribute } [ "pub" ] item_kind ;
 
 item_kind = use_decl            // modules.md
-          | extend_decl         // extend.md
+          | ext_decl         // ext.md
           | struct_decl         // structs.md
           | enum_decl           // enums.md
           | errset_decl         // errsets.md
@@ -39,7 +39,7 @@ to other globals, but the references must not form a cycle.
 ## Names
 
 Each module has a single namespace for its items. Types, functions, globals, traits, error sets, and the names
-bound by `use` and `extend` share it. Two items of a module with the same name are a compile error, except for
+bound by `use` and `ext` share it. Two items of a module with the same name are a compile error, except for
 function overloads (see [Functions](functions.md#overloading)).
 
 ```oof
@@ -65,7 +65,7 @@ path = ( identifier | "Self" ) { "::" identifier } ;
 | `IoErr::NOT_FOUND` | error `NOT_FOUND` of error set `IoErr` |
 | `geo::Point::origin` | combinations of the above |
 
-Modules are never named by a `.`-separated path outside of `use` and `extend` declarations.
+Modules are never named by a `.`-separated path outside of `use` and `ext` declarations.
 
 ## Attributes
 
@@ -81,7 +81,7 @@ attr_args       = "(" [ expression { "," expression } [ "," ] ] ")" ;
 The arguments of an attribute are syntactically expressions; each attribute accepts only specific arguments
 (for example `@static(bounds)`).
 
-An attribute applies to the next item, impl member, extern member, or `extend` entry. An *inner* attribute
+An attribute applies to the next item, impl member, extern member, or `ext` entry. An *inner* attribute
 `@!name` applies to the whole module and may only appear at the start of a module, before its first item. An
 attribute in an invalid position, an unknown attribute, or the same attribute written twice is a compile error (*since
 0.0.7* the compiler checks the name and the position of every attribute against its table of attributes, the one
@@ -94,8 +94,8 @@ editors complete from, and suggests the closest name for a misspelled one).
 | `@impl(Trait, ...)` | struct, enum (*since 0.0.7*) | the compiler implements the traits (`Clone`, `Fmt`, `Eq`) | [Traits](traits.md#compiler-implemented-traits) |
 | `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
 | `@implicit` | `drop` | the destructor runs implicitly (*since 0.0.5*; destructors are explicit otherwise) | [Object lifecycle](../ownership/lifecycle.md#destructors) |
-| `@implicit` | `init` constructor (planned), `extend` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`extend`](extend.md) |
-| `@explicit` | `extend` entry | explicit conversions | [`extend`](extend.md) |
+| `@implicit` | `init` constructor (planned), `ext` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`ext`](ext.md) |
+| `@explicit` | `ext` entry | explicit conversions | [`ext`](ext.md) |
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
 | `@test` | function | marks a test (*planned*; reported as unknown until then) | [Functions](functions.md#test-functions) |
 | `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks | [Static mode](../hbc/static-mode.md) |

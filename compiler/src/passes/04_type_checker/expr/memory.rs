@@ -119,6 +119,11 @@ impl<'p> Checker<'p> {
             }
             match k {
                 TyKind::Owner { target, .. } | TyKind::Link { target, .. } => v = self.deref_expr(v, target),
+                // the members of an `ext` type are those of its representation (D150)
+                TyKind::Ext { .. } => {
+                    let repr = self.ext_repr(t).expect("an ext type");
+                    v = self.reinterpret(v, repr);
+                }
                 _ => return v,
             }
         }
@@ -387,7 +392,7 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         let b = self.check_expr(base, Expect::None);
-        let b = self.autoderef(b, |k| !matches!(k, TyKind::Owner { .. } | TyKind::Link { .. }));
+        let b = self.autoderef(b, |k| !matches!(k, TyKind::Owner { .. } | TyKind::Link { .. } | TyKind::Ext { .. }));
         let bt = self.ety(b);
         match self.kind_of(bt) {
             TyKind::Struct { def, args } => {

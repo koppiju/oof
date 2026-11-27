@@ -3,9 +3,10 @@
 use super::{Checker, path_str};
 use crate::datastructures::ir::ast;
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind};
+use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind, Types};
+use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
-use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::display::render_ty_aliased;
 use crate::passes::resolver::{Binding, Program};
 
 /// The name of an item, qualified with its module if `qualified`.
@@ -219,8 +220,13 @@ impl<'p> Checker<'p> {
                     self.common.error
                 }
                 DefKind::Extension => {
-                    self.unsupported(t.span, "`extend` types are");
-                    self.common.error
+                    let args = self.lower_type_args(d, args, t.span);
+                    self.types.intern(TyKind::Ext { def: d, args })
+                }
+                DefKind::TypeAlias => {
+                    let expansion = self.alias_ty(d);
+                    let args = self.lower_type_args(d, args, t.span);
+                    self.types.subst(expansion, &args)
                 }
                 kind => {
                     let name = path_str(path);
@@ -256,13 +262,14 @@ impl<'p> Checker<'p> {
         self.ty_string(ty, true)
     }
 
+    /// `ty` in source syntax, under the names of the aliases visible in the current module (unless `qualified`).
     fn ty_string(&mut self, ty: TyId, qualified: bool) -> String {
-        let (infer, types, program) = (&mut self.infer, &mut self.types, self.program);
-        let mut kind_of = |t: TyId| {
-            let t = infer.shallow(types, t);
-            types.kind(t).clone()
-        };
-        render_ty(ty, &mut kind_of, &|d| def_name(program, d, qualified))
+        let infer = &mut self.infer;
+        let resolve = &mut |types: &mut Types, t: TyId| InferTable::var_of(types, t).map(|_| infer.shallow(types, t));
+        let ty = self.types.map_ty(ty, resolve);
+        let (types, program, aliases, module) = (&self.types, self.program, &self.aliases, self.module);
+        let alias_of = |t: TyId| if qualified { None } else { aliases.name_of(types, module, t) };
+        render_ty_aliased(ty, &mut |t| types.kind(t).clone(), &|d| def_name(program, d, qualified), &alias_of)
     }
 
     /// Whether `name` denotes the built-in `Promise` type (not shadowed by an item of the current module).
@@ -285,6 +292,7 @@ impl<'p> Checker<'p> {
             TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(inner),
             // a copy type (its type arguments are bounded by `Copy`)
             TyKind::Struct { def, .. } => self.structs.get(&def).is_some_and(|s| s.is_copy),
+            TyKind::Ext { .. } => self.ext_repr(ty).is_some_and(|r| self.is_copy(r)),
             // a type parameter bounded by `Copy`
             TyKind::Param { index, .. } => self.lang.copy.is_some_and(|c| {
                 self.generics.params.get(index as usize).is_some_and(|p| p.bounds.contains(&c))
@@ -306,6 +314,7 @@ impl<'p> Checker<'p> {
         let stored: Vec<TyId> = match self.types.kind(ty).clone() {
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Param { .. } => return true,
             TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => vec![t],
+            TyKind::Ext { .. } => self.ext_repr(ty).into_iter().collect(),
             TyKind::Struct { def, args } => {
                 let sig = self.structs.get(&def);
                 let fields: Vec<TyId> = sig.iter().flat_map(|s| s.fields.iter().map(|f| f.ty)).collect();
@@ -364,11 +373,15 @@ impl<'p> Checker<'p> {
         self.types.kind(ty).clone()
     }
 
+    /// Whether the type is an integer type (or an `ext` type of one, whose values the operators accept, D150).
     pub(super) fn is_int(&mut self, ty: TyId) -> bool {
+        let ty = self.primitive_repr(ty).unwrap_or(ty);
         matches!(self.kind_of(ty), TyKind::Int(_) | TyKind::IntVar(_))
     }
 
+    /// Whether the type is a number type (or an `ext` type of one).
     pub(super) fn is_numeric(&mut self, ty: TyId) -> bool {
+        let ty = self.primitive_repr(ty).unwrap_or(ty);
         matches!(self.kind_of(ty), TyKind::Int(_) | TyKind::IntVar(_) | TyKind::Float(_) | TyKind::FloatVar(_))
     }
 
@@ -383,6 +396,9 @@ impl<'p> Checker<'p> {
 
     /// Whether `==` is defined for the type.
     pub(super) fn supports_eq(&mut self, ty: TyId) -> bool {
+        if let Some(r) = self.primitive_repr(ty) {
+            return self.supports_eq(r);
+        }
         match self.kind_of(ty) {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never => true,
@@ -398,6 +414,9 @@ impl<'p> Checker<'p> {
 
     /// Whether `<`, `<=`, `>`, `>=` are defined for the type.
     pub(super) fn supports_ord(&mut self, ty: TyId) -> bool {
+        if let Some(r) = self.primitive_repr(ty) {
+            return self.supports_ord(r);
+        }
         matches!(
             self.kind_of(ty),
             TyKind::Char

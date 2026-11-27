@@ -160,7 +160,9 @@ impl<'p> Checker<'p> {
     pub(super) fn add_trait_impl(&mut self, module: ModuleId, def: DefId, tr: DefId, self_ty: TyId) {
         let trait_module = self.program.def(tr).module;
         let type_module = match self.kind_of(self_ty) {
-            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => Some(self.program.def(def).module),
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } => {
+                Some(self.program.def(def).module)
+            }
             _ => None,
         };
         if module != trait_module && type_module != Some(module) {

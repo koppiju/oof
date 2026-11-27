@@ -207,6 +207,8 @@ pub enum Coercion {
     ErrsetSubset,
     /// calls an `@implicit` constructor
     ImplicitCtor(DefId),
+    /// a value or place of an `ext` type as one of its representation or back (D150): the bits are unchanged
+    Reinterpret,
     /// an owning raw pointer place `#own T` → `#mut T` / `#T` (D128): a copy of the address; the owning pointer is
     /// not consumed
     RawAddress,

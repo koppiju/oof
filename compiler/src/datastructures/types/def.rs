@@ -23,8 +23,10 @@ pub enum DefKind {
     Static,
     Trait,
     Impl,
-    /// a type created by `extend`
+    /// a type created by `ext`
     Extension,
+    /// another name for a type (`use <type> as Name`, D150)
+    TypeAlias,
     /// a primitive type (`u8`, `u1`, ...)
     Primitive,
 }
@@ -45,6 +47,7 @@ impl DefKind {
             DefKind::Trait => "a trait",
             DefKind::Impl => "an impl",
             DefKind::Extension => "an extension type",
+            DefKind::TypeAlias => "a type alias",
             DefKind::Primitive => "a primitive type",
         }
     }
