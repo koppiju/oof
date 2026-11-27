@@ -479,3 +479,18 @@ fn completion_offers_the_names_in_scope() {
     assert!(items.contains(&"struct: keyword".to_string()), "{items:#?}");
     client.shutdown();
 }
+
+#[test]
+fn completion_offers_members_in_half_written_code() {
+    let main = uri(&workspace("completion_members").join("main.oof"));
+    let mut client = Client::start();
+    let text = format!("{COMPLETION_PROGRAM}    q := p.\n}}\n");
+    client.open(&main, &text);
+    let items = client.completions_after(&main, &text, "p.", 0);
+    assert_eq!(items, vec!["x: i32 x", "y: i32 y", "sum: i32 .sum()"]);
+    // a receiver that is not a name
+    let text = format!("{COMPLETION_PROGRAM}    q := Point::origin().\n    return 0\n}}\n");
+    client.change(&main, 2, &text);
+    assert_eq!(client.completions_after(&main, &text, "origin().", 0), vec!["x: i32 x", "y: i32 y", "sum: i32 .sum()"]);
+    client.shutdown();
+}

@@ -1,17 +1,21 @@
 //! Completion: the names in scope at the position (visible locals, the items of the module, its imports and the
-//! prelude, primitive types and the keywords that may start a statement or item there).
+//! prelude, primitive types and the keywords that may start a statement or item there) and the fields and methods of
+//! the receiver after `.`.
 //!
 //! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
 //! comment. The client filters the items by the name being written.
 
 use lsp_types::{CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind, Position};
 
+use crate::datastructures::ir::ast;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::passes::resolver::Binding;
+use crate::datastructures::types::sigs::{FnSig, Typed};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::{Binding, ImplInfo};
 
 use super::FileView;
-use super::context::{BodyAt, Trigger, trigger};
+use super::context::{BodyAt, Trigger, dereferenced, trigger};
 
 /// The keywords that start a statement (besides expressions).
 const STATEMENT_KEYWORDS: [&str; 15] = [
@@ -34,6 +38,7 @@ const PRIMITIVE_TYPES: [&str; 15] =
 #[derive(Debug, Clone, Copy)]
 enum Rank {
     Local,
+    Member,
     Item,
     Primitive,
     Keyword,
@@ -46,8 +51,13 @@ impl FileView<'_> {
         let source = &self.analysis.program.module(self.module).source;
         let Some((start, trigger)) = trigger(source, offset) else { return Vec::new() };
         let body = self.body_at(start);
-        let Trigger::Name { statement } = trigger;
-        self.scope_items(body.as_ref(), start, statement)
+        match trigger {
+            Trigger::Member { dot } => {
+                let ty = body.as_ref().and_then(|b| self.receiver_type(b, dot));
+                ty.map(|ty| self.member_items(ty)).unwrap_or_default()
+            }
+            Trigger::Name { statement } => self.scope_items(body.as_ref(), start, statement),
+        }
     }
 
     /// The names in scope at `offset` (in `body`, if it lies in one) and the keywords that may follow.
@@ -76,6 +86,72 @@ impl FileView<'_> {
         let keyword = |k: &str| plain_item(k, CompletionItemKind::KEYWORD, "keyword", Rank::Keyword);
         items.extend(keywords.into_iter().map(keyword));
         items
+    }
+
+    /// The fields and methods of a receiver of type `ty`, after automatic dereferencing; private members only in
+    /// the module that declares them.
+    fn member_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let (field, method) = (CompletionItemKind::FIELD, CompletionItemKind::METHOD);
+        let builtin = |members: &[(&str, CompletionItemKind, &str)]| -> Vec<CompletionItem> {
+            members.iter().map(|(name, kind, detail)| plain_item(name, *kind, detail, Rank::Member)).collect()
+        };
+        match typed.types.kind(dereferenced(typed, ty)) {
+            TyKind::Struct { def, .. } => {
+                let fields = typed.structs.get(def).into_iter().flat_map(|s| s.fields.iter().map(|f| f.def));
+                let members: Vec<DefId> = fields.chain(self.methods(typed, *def)).collect();
+                self.def_items(members.into_iter().filter(|d| self.accessible(*d)), Rank::Member)
+            }
+            TyKind::Enum { def, .. } => {
+                let methods = self.methods(typed, *def).into_iter().filter(|d| self.accessible(*d));
+                self.def_items(methods, Rank::Member)
+            }
+            TyKind::Buffer(_) => builtin(&[
+                ("len", field, "usize len"),
+                ("push", method, "u0 .push(T value)"),
+                ("pop", method, "?T .pop()"),
+            ]),
+            TyKind::Array { .. } | TyKind::Slice { .. } => builtin(&[("len", field, "usize len")]),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The methods of the struct or enum `def`: those of its inherent impls, then those of the traits it implements
+    /// (once per name).
+    fn methods(&self, typed: &Typed, def: DefId) -> Vec<DefId> {
+        let program = &self.analysis.program;
+        let inherent = self.inherent_fns(def);
+        let implemented = typed.generic.impls.iter().filter(|imp| match typed.types.kind(imp.self_ty) {
+            TyKind::Struct { def: d, .. } | TyKind::Enum { def: d, .. } => *d == def,
+            _ => false,
+        });
+        let traits = implemented.filter_map(|imp| typed.generic.traits.get(&imp.trait_));
+        let traits = traits.flat_map(|t| t.members.iter().copied());
+        let mut out: Vec<DefId> = Vec::new();
+        for f in inherent.chain(traits) {
+            let is_method = fn_sig(typed, f).is_some_and(|s| s.receiver.is_some());
+            if is_method && !out.iter().any(|g| program.def(*g).name == program.def(f).name) {
+                out.push(f);
+            }
+        }
+        out
+    }
+
+    /// The functions of the inherent impls of the struct or enum `def`.
+    fn inherent_fns(&self, def: DefId) -> impl Iterator<Item = DefId> + '_ {
+        let program = &self.analysis.program;
+        let names_def = move |imp: &&ImplInfo| match &imp.self_ty.kind {
+            ast::TypeKind::Path { path, .. } => program.resolve_path(imp.module, path) == Some(Binding::Def(def)),
+            _ => false,
+        };
+        let inherent = program.impls.iter().filter(|imp| imp.trait_.is_none()).filter(names_def);
+        inherent.flat_map(|imp| imp.fns.iter().copied())
+    }
+
+    /// Whether the definition `def` may be named in this file: public, or declared in its module.
+    fn accessible(&self, def: DefId) -> bool {
+        let d = self.analysis.program.def(def);
+        d.is_pub || d.module == self.module
     }
 
     /// The items for what a name of a namespace is bound to (one per overload of a function).
@@ -113,6 +189,11 @@ impl FileView<'_> {
         });
         CompletionItem { documentation, ..plain_item(&s.name, completion_kind(s.kind), &s.signature, rank) }
     }
+}
+
+/// The signature of the function `f`, generic or not.
+fn fn_sig(typed: &Typed, f: DefId) -> Option<&FnSig> {
+    typed.fns.get(&f).or_else(|| typed.generic.fns.get(&f))
 }
 
 /// An item with a label, a kind and a detail.

@@ -1,21 +1,28 @@
 //! What surrounds a position in a file, for completion and signature help, which are asked for in half-written code:
-//! the text just before the position ([`Trigger`]) and the checked body the position lies in ([`BodyAt`]) with the
-//! locals visible there.
+//! the text just before the position ([`Trigger`]), the checked body the position lies in ([`BodyAt`]) with the
+//! locals visible there, and the types of expressions in it.
 //!
 //! The parser recovers at statement and item boundaries, so the body being written is usually type-checked up to
-//! the statement at the position.
+//! the statement at the position. Where the text at the position did not make it into the typed HIR (a statement
+//! the parser dropped), receivers are resolved from their text instead: a chain of names `a.b.c` starting with a
+//! visible local.
 
 use std::collections::HashMap;
 
 use crate::datastructures::ir::ast::{self, ItemKind};
-use crate::datastructures::ir::hir::{self, LocalId, PatId};
+use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::types::ty::{TyId, TyKind};
 
 use super::FileView;
 
 /// What the text before a position asks to be completed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Trigger {
+    /// a member after `receiver.`; the receiver ends at `dot`
+    Member { dot: usize },
     /// a name in scope; `statement`: at the start of a statement or item
     Name { statement: bool },
 }
@@ -36,7 +43,7 @@ fn trimmed(source: &str, offset: usize) -> &str {
 }
 
 /// What the text before `offset` asks to be completed: the name being written starts at the returned offset.
-/// `None` inside a line comment, after the `.` of a member access and after the `::` of a path.
+/// `None` inside a line comment and after the `::` of a path.
 pub(super) fn trigger(source: &str, offset: usize) -> Option<(usize, Trigger)> {
     let line_start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
     if source[line_start..offset].contains("//") {
@@ -44,13 +51,36 @@ pub(super) fn trigger(source: &str, offset: usize) -> Option<(usize, Trigger)> {
     }
     let start = name_start(source, offset);
     let before = trimmed(source, start);
-    let member = before.strip_suffix('.').is_some_and(|r| !r.ends_with('.'));
-    if member || before.ends_with("::") {
+    if before.ends_with("::") {
         return None;
     }
-    let new_line = source[before.len()..start].contains('\n');
-    let statement = before.is_empty() || before.ends_with(['{', '}', ';']) || new_line;
-    Some((start, Trigger::Name { statement }))
+    let trigger = if let Some(receiver) = before.strip_suffix('.').filter(|r| !r.ends_with('.')) {
+        Trigger::Member { dot: receiver.trim_end().len() }
+    } else {
+        let new_line = source[before.len()..start].contains('\n');
+        let statement = before.is_empty() || before.ends_with(['{', '}', ';']) || new_line;
+        Trigger::Name { statement }
+    };
+    Some((start, trigger))
+}
+
+/// The chain of names `a.b.c` that ends at `end`, if the text there is one.
+pub(super) fn name_chain(source: &str, end: usize) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut end = end;
+    loop {
+        let start = name_start(source, end);
+        if start == end {
+            return Vec::new();
+        }
+        names.push(&source[start..end]);
+        match trimmed(source, start).strip_suffix('.') {
+            Some(rest) if !rest.ends_with('.') => end = rest.trim_end().len(),
+            _ => break,
+        }
+    }
+    names.reverse();
+    names
 }
 
 /// The checked body that a position lies in, with where its locals are visible.
@@ -112,6 +142,22 @@ impl<'a> BodyAt<'a> {
         locals.sort();
         locals
     }
+
+    /// The visible local named `name` at `offset`.
+    pub fn local_named(&self, name: &str, offset: usize) -> Option<LocalId> {
+        self.visible_locals(offset).into_iter().find(|l| self.body.local(*l).name == name)
+    }
+
+    /// The outermost expression that ends at `end` (the receiver before a `.`).
+    pub fn expr_ending_at(&self, end: usize) -> Option<ExprId> {
+        let mut found: Option<(ExprId, Span)> = None;
+        for (i, e) in self.body.exprs.iter().enumerate() {
+            if e.span.hi == end && e.span.lo < end && found.is_none_or(|(_, span)| e.span.lo < span.lo) {
+                found = Some((ExprId(i as u32), e.span));
+            }
+        }
+        found.map(|(e, _)| e)
+    }
 }
 
 /// The locals bound by the pattern `pat` and its sub-patterns.
@@ -124,6 +170,14 @@ fn bindings(body: &hir::Body, pat: PatId) -> Vec<LocalId> {
         hir::PatKind::Or(alternatives) => alternatives.iter().flat_map(|a| bindings(body, *a)).collect(),
         _ => Vec::new(),
     }
+}
+
+/// The type after automatic dereferencing through owners, links and shared-mutable storage, as member access does.
+pub(super) fn dereferenced(typed: &Typed, mut ty: TyId) -> TyId {
+    while let TyKind::Owner(target) | TyKind::Link { target, .. } | TyKind::Smu(target) = typed.types.kind(ty) {
+        ty = *target;
+    }
+    ty
 }
 
 impl<'a> FileView<'a> {
@@ -146,6 +200,34 @@ impl<'a> FileView<'a> {
         let body = typed.bodies.get(&owner).or_else(|| typed.generic.bodies.get(&owner));
         let body = body.or_else(|| typed.statics.get(&owner).map(|(_, b)| b))?;
         Some(BodyAt::new(owner, body))
+    }
+
+    /// The type of the receiver that ends at `end` (before a `.`), in `body`: the type of the expression there, or
+    /// the type reached by the chain of names there from a visible local.
+    pub(super) fn receiver_type(&self, body: &BodyAt, end: usize) -> Option<TyId> {
+        if let Some(e) = body.expr_ending_at(end) {
+            return Some(body.body.expr(e).ty);
+        }
+        let source = &self.analysis.program.module(self.module).source;
+        let chain = name_chain(source, end);
+        let (first, fields) = chain.split_first()?;
+        let mut ty = body.body.local(body.local_named(first, end)?).ty;
+        for field in fields {
+            ty = self.field_type(ty, field)?;
+        }
+        Some(ty)
+    }
+
+    /// The type of the field `name` of a value of type `ty` (after dereferencing).
+    fn field_type(&self, ty: TyId, name: &str) -> Option<TyId> {
+        let typed = self.analysis.typed.as_ref()?;
+        match typed.types.kind(dereferenced(typed, ty)) {
+            TyKind::Struct { def, .. } => {
+                let fields = &typed.structs.get(def)?.fields;
+                fields.iter().find(|f| f.name == name).map(|f| f.ty)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -173,15 +255,23 @@ mod tests {
 
     #[test]
     fn triggers_are_read_from_the_text_before_the_position() {
+        assert_eq!(at_end("    p.x"), Some((6, Trigger::Member { dot: 5 })));
+        assert_eq!(at_end("f(a).\n"), Some((6, Trigger::Member { dot: 4 })));
         assert_eq!(at_end("{ re"), Some((2, Trigger::Name { statement: true })));
         assert_eq!(at_end("x := a\n    re"), Some((11, Trigger::Name { statement: true })));
         assert_eq!(at_end("x := re"), Some((5, Trigger::Name { statement: false })));
         // a range is not a member access
         assert_eq!(at_end("0.."), Some((3, Trigger::Name { statement: false })));
         assert_eq!(at_end("x := 1 // p."), None);
-        // members and path items are not names in scope
-        assert_eq!(at_end("    p.x"), None);
+        // path items are not names in scope
         assert_eq!(at_end("x := Color::Re"), None);
     }
 
+    #[test]
+    fn name_chains_end_at_a_position() {
+        assert_eq!(name_chain("q := this.a.b", 13), vec!["this", "a", "b"]);
+        // the receiver of `b` is not a name
+        assert_eq!(name_chain("f(x).b", 6), Vec::<&str>::new());
+        assert_eq!(name_chain("x + ", 4), Vec::<&str>::new());
+    }
 }
