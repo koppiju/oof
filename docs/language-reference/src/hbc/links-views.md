@@ -111,6 +111,11 @@ i64 scale(&mut Cell c, i64 by) {
 }
 ```
 
+The view of a context is registered at run time only if an access that may conflict with it can run while it is
+held (*since 0.0.7*): between the start and the join in the starting function, or anywhere through a link that may
+reach the viewed storage. Accesses after the join do not need it; an access that conflicts on every run is a compile
+error, one that may conflict keeps its check `A` and the view.
+
 Held views exist for code that relies on exclusive access across calls, typically container implementations that keep
 raw pointers into their storage, and for performance-critical loops. Ordinary code rarely needs them: link
 parameters, method receivers (`this`) and returned links are links, not held views.

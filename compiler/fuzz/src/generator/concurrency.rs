@@ -19,8 +19,9 @@ use super::scope::Place;
 use super::types::{SLOT, Ty};
 
 /// Helper items of programs with contexts: `fz_signal(&f)` sets a flag, `fz_wait(&f)` spins until it is set and
-/// clears it.
+/// clears it; `fz_join(p)` joins a promise passed to it (D149: the join of the caller's context is visible there).
 pub const SYNC_HELPERS: &[&str] = &[
+    "i32 fz_join(Promise[i32] p) { p->join() }",
     "u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }",
     "u0 fz_wait(&smu u1 f) {",
     "    mut waiting := true",
@@ -102,6 +103,7 @@ impl Gen {
         // the locals of the context die at the end of this block, before the other side goes on
         let value = self.fresh("r");
         self.block(&format!("{value} :="), "", |g| {
+            let mark = g.scope.vars.len();
             if let Some(p) = moved_in {
                 let name = g.fresh("x");
                 g.line(format!("mut {name} := {}", p.text));
@@ -111,8 +113,13 @@ impl Gen {
                 let n = g.rng.range(1, 4);
                 g.stmts(n);
             }
+            // the value leaves the context: it must not link to the context's own variables (D151)
+            let inner = g.scope.vars.split_off(mark);
             let v = g.fresh("v");
             let e = g.ensure_expr(result);
+            let added = g.scope.vars.split_off(mark);
+            g.scope.vars.extend(inner);
+            g.scope.vars.extend(added);
             g.line(format!("{result} {v} = {e}"));
             g.line(v);
         });
@@ -152,7 +159,10 @@ impl Gen {
 
     /// Joins `promise` and uses its value.
     fn join(&mut self, promise: &str, result: Ty) {
-        let joined = format!("Promise::join({promise})");
+        let joined = match result == Ty::Int && self.rng.chance(40) {
+            true => format!("fz_join({promise})"),
+            false => format!("Promise::join({promise})"),
+        };
         if result != Ty::Int {
             let name = self.fresh("x");
             let mutable = self.rng.chance(50);

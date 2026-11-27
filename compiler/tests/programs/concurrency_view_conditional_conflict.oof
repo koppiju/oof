@@ -1,0 +1,18 @@
+//@ panic: access conflicts with the exclusive view of a running context
+// D149: the view of a context stays registered when an access that may conflict with it lies between the start
+// and the join: `l` links to `p` here (the compiler cannot tell), so the write through it fails at run time.
+use std.io
+struct Point(u32 x, u32 y)
+
+u8 main() {
+    mut p := Point(23, 56)
+    mut q := Point(1, 2)
+    mut n := 0
+    for i in 0..3 { n += i }
+    &mut Point l = if n > 2 { &mut p } else { &mut q }
+    promise := context { p.x += 1 }
+    l.y += 1
+    promise->join()
+    io::println(f"{p.x} {p.y}")
+    0
+}

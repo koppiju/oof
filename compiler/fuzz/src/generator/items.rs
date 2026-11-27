@@ -147,8 +147,14 @@ impl Gen {
                 .rng
                 .chance(25)
                 .then(|| Receiver { of_struct: self.rng.below(self.structs.len()), mutable: self.rng.chance(60) });
-            let params = (0..self.rng.range(0, 3)).map(|_| self.param()).collect();
+            let mut params: Vec<(String, Ty, bool)> = (0..self.rng.range(0, 3)).map(|_| self.param()).collect();
             let ret = self.ret_type();
+            // a returned link comes from a parameter: one into a local is a compile error (D151)
+            if let Some(link) = ret.as_ref().and_then(returned_link)
+                && !params.iter().any(|(_, t, _)| *t == link)
+            {
+                params.push((self.fresh("p"), link, false));
+            }
             let fallible = self.rng.chance(25);
             let name = if receiver.is_some() { self.fresh("m") } else { self.fresh("f") };
             self.fns.push(FnSig { name, params, ret, fallible, receiver });
@@ -207,11 +213,11 @@ impl Gen {
         for (name, ty, mutable) in &sig.params {
             self.scope.declare(name.clone(), ty.clone(), *mutable);
         }
-        let params = self.scope.vars.len();
+        self.cur.params_end = self.scope.vars.len();
         let n = self.rng.range(2, 6);
         self.stmts(n);
         if let Some(ret) = &sig.ret {
-            let value = self.return_value(ret, params);
+            let value = self.return_value(ret);
             // a line starting with `(` would continue the previous line as a call
             if value.starts_with('(') {
                 self.line(format!("return {value}"));
@@ -222,19 +228,38 @@ impl Gen {
         self.end_fn(&sig.header())
     }
 
-    /// The value returned at the end of a function body. Returned links usually point into the parameters: a link
-    /// into a local of the function always dangles, which ends most runs right there.
-    fn return_value(&mut self, ret: &Ty, params: usize) -> String {
-        let returns_link = matches!(ret, Ty::Link(..)) || matches!(ret, Ty::Opt(t) if matches!(**t, Ty::Link(..)));
-        if returns_link && self.rng.chance(85) {
-            let locals = self.scope.vars.split_off(params);
-            let value = self.expr(ret, 0);
-            self.scope.vars.extend(locals);
-            if let Some(v) = value {
-                return v;
-            }
+    /// The value returned at the end of a function body, made of the parameters the function was given by link
+    /// and globals where possible (every function returning a link has a parameter of that link type): a link into
+    /// a local of the function that reaches the result is a compile error (D151).
+    pub(super) fn return_value(&mut self, ret: &Ty) -> String {
+        let sig = self.fns[self.cur.callable].clone();
+        let params = self.cur.params_end;
+        // only links the function was given (and globals) may be returned: hide the locals and the value parameters
+        let locals = self.scope.vars.split_off(params);
+        let hidden: Vec<usize> = (0..params)
+            .filter(|i| sig.params.iter().any(|(n, t, _)| *n == self.scope.vars[*i].name && returned_link(t).is_none()))
+            .collect();
+        let values: Vec<_> = hidden.iter().rev().map(|i| (*i, self.scope.vars.remove(*i))).collect();
+        let mut value = self.expr(ret, 0);
+        if value.is_none() && returned_link(ret).is_none() {
+            value = Some(self.ensure_expr(ret));
         }
-        self.ensure_expr(ret)
+        for (i, v) in values.into_iter().rev() {
+            self.scope.vars.insert(i, v);
+        }
+        self.scope.vars.extend(locals);
+        if let Some(v) = value {
+            return v;
+        }
+        let link = returned_link(ret).expect("other values are constructed above");
+        // the parameter of the returned link type (one that is never assigned)
+        let unassigned = sig.params.iter().find(|(_, t, m)| *t == link && !m);
+        let param = unassigned.or_else(|| sig.params.iter().find(|p| p.1 == link));
+        match param {
+            Some((name, ..)) if matches!(ret, Ty::Opt(_)) => format!("some({name})"),
+            Some((name, ..)) => name.clone(),
+            None => self.ensure_expr(ret),
+        }
     }
 
     fn main_body(&mut self) -> Vec<String> {
@@ -299,5 +324,14 @@ impl Gen {
             Ty::Enum(e) => format!("{}::C", enum_name(*e)),
             _ => self.ensure_expr(ty),
         }
+    }
+}
+
+/// The link type a function returning `ret` returns: `ret` itself or the link in an optional.
+fn returned_link(ret: &Ty) -> Option<Ty> {
+    match ret {
+        Ty::Link(..) => Some(ret.clone()),
+        Ty::Opt(t) if matches!(**t, Ty::Link(..)) => Some((**t).clone()),
+        _ => None,
     }
 }

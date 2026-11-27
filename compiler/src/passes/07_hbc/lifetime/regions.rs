@@ -587,7 +587,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
     loop {
         let mut changed = false;
         for d in &defs {
-            let flow = LinkFlow { rel, body: &bodies[d], summaries, pin_in_place: false };
+            let flow = LinkFlow::new(rel, &bodies[d], summaries);
             let regions = FnRegions::new(&flow);
             let summary = regions.summary(&slots(&flow));
             analyses.insert(*d, regions);

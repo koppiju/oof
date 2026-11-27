@@ -76,7 +76,7 @@ pub(crate) fn compute(
     let mut counted: HashSet<Holder> = HashSet::new();
     for d in &defs {
         let body = &bodies[d];
-        let flow = LinkFlow { rel, body, summaries, pin_in_place: false };
+        let flow = LinkFlow::new(rel, body, summaries);
         let exposed = exposure(rel, &flow, summaries, &links[d]);
         let targets = flow.all_targets();
         for h in (0..body.locals.len() as u32).map(Local).filter(|h| flow.holder(*h)) {

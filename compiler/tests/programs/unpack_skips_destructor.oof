@@ -23,7 +23,7 @@ u8 main() {
     p := Pair(new Leaf(1), Leaf(2), none)
     a, _, t := p
     io::println(f"unpacked {a.id}")
-    if some(t) = t { redeem(t) }
+    if some(ticket) = t { redeem(ticket) }
     q := Pair(new Leaf(3), Leaf(4), some(Ticket(5)))
     io::println("end")
     0

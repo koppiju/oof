@@ -22,8 +22,8 @@ fn known_count_collects_into_array() {
 fn constant_global_bound_is_a_known_count() {
     let t = ok("usize N = 2 * 2\nu8 main() {\nk := for i in 0..N { i }\n0\n}");
     assert_eq!(local_ty(&t, "k"), "[usize; 4]");
-    // a local shadowing the global is not a constant
-    let t = ok("usize N = 4\nu8 main() {\nmut N := 3usize\nk := for i in 0..N { i }\n0\n}");
+    // a local is not a constant
+    let t = ok("usize N = 4\nu8 main() {\nmut n := 3usize\nk := for i in 0..n { i }\n0\n}");
     assert_eq!(local_ty(&t, "k"), "[usize]");
 }
 

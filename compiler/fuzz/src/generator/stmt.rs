@@ -87,7 +87,7 @@ impl Gen {
             (Replace, 6),
             (Swap, 6),
             (Relink, 8),
-            (Context, if nest { 5 } else { 0 }),
+            (Context, if nest { self.limits.context_weight } else { 0 }),
             (SmuLet, 1),
             (SmuLock, 4),
         ];
@@ -537,13 +537,7 @@ impl Gen {
         let value = if self.cur.is_main {
             Some("0".to_string())
         } else {
-            match self.cur.ret.clone() {
-                Some(t) => match self.expr(&t, 0) {
-                    Some(v) => Some(v),
-                    None => return false,
-                },
-                None => None,
-            }
+            self.cur.ret.clone().map(|t| self.return_value(&t))
         };
         let Some(cond) = self.expr(&Ty::Bool, 0) else { return false };
         let ret = value.map_or("return".to_string(), |v| format!("return {v}"));

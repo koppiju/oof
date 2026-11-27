@@ -1205,9 +1205,16 @@ fn context_lifting_rejects_unstructured_uses() {
     let errs = lift("@copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { &B l = &b\n l.v } }\n\
                      u8 main() { i32 r = Promise::join(f())\n 0 }");
     assert!(errs.iter().any(|e| e.contains("must be stored in a local variable or joined right away")), "{errs:?}");
+    // D149: a function that joins its promise parameter may be given the promise, one that passes it on may not
     let errs = lift("@copy struct B(i32 v)\nu0 g(Promise[i32] p) { i32 r = Promise::join(p) }\n\
                      u8 main() { b := B(1)\n p := context { &B l = &b\n l.v }\n g(p)\n 0 }");
-    assert!(errs.iter().any(|e| e.contains("can only be joined or cancelled")), "{errs:?}");
+    assert!(errs.is_empty(), "{errs:?}");
+    let src = "@copy struct B(i32 v)\nPromise[i32] g(Promise[i32] p) { p }\n\
+               u8 main() { b := B(1)\n p := context { &B l = &b\n l.v }\n i32 r = Promise::join(g(p))\n 0 }";
+    let errs = lift(src);
+    assert!(errs.iter().any(|e| e.contains("can only be joined or cancelled, or passed to a function that joins it")));
+    let (labels, _) = labels_of(src, &lift_contexts(src)[0]);
+    assert!(labels.contains(&"2: `g` does not only join or cancel `p`".to_string()), "{labels:?}");
     // copies and moves only: the promise may go anywhere
     let errs = lift("@copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { c := b\n c.v } }\n\
                      u8 main() { i32 r = Promise::join(f())\n 0 }");

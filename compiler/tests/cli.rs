@@ -158,7 +158,8 @@ fn explicit_lock_operations_are_listed_only_with_report_all() {
     let (code, default, _) = check_with(file, &["--report", "--diagnostics=plain"]);
     assert_eq!(code, Some(0));
     assert!(!default.contains("K0001") && !default.contains("acquire the lock"), "{default}");
-    assert!(default.contains("a shared view of `x` while the context runs"), "{default}");
+    // D149: no access check reads the views of the contexts while they run, so they are erased
+    assert!(!default.contains("a shared view of `x` while the context runs"), "{default}");
     let (_, all, _) = check_with(file, &["--report=all", "--diagnostics=plain"]);
     assert!(all.contains("K0001  blocking"), "{all}");
     let (_, json, _) = check_with(file, &["--report=json"]);

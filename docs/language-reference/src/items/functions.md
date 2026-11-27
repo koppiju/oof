@@ -59,7 +59,18 @@ u32 countdown(mut u32 n) {
    a panic such as `oof::E!!`, a `loop` that is never left, or a call of a standard library function that never
    returns).
 4. The returned value is transferred to the caller. A link may be returned only if it does not point into the
-   function's own locals or parameters. See [Lifetime protection](../hbc/lifetime.md).
+   function's own locals or parameters. Returning one — directly, or inside an optional, a struct, an enum or an
+   array that is returned — is a compile error, never a runtime check (*since 0.0.7*): the link would dangle on
+   every path that returns it. The error names the local, where the link is created and where it is returned. (A
+   link stored through a parameter, `h.r = some(&local)`, is checked at run time instead: it may be cleared before
+   the function returns.) See [Lifetime protection](../hbc/lifetime.md).
+
+   ```oof
+   &Point max() {
+       p := Point(23, 45)
+       &p                  // error: `max` returns a link to the local variable `p`, which is destroyed when
+   }                       // `max` returns; return `Point` itself, take `&mut Point` or allocate with `new`
+   ```
 
 ```oof
 i32 sign(i32 x) {

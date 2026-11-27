@@ -15,8 +15,8 @@ impl Worker {
             Lease::drop(l)
         }
         if some(p) = self.job { io::println(f"job result {Promise::join(p)}") }
-        if some(hs) = self.helpers {
-            mut hs := hs
+        if some(taken) = self.helpers {
+            mut hs := taken
             while some(h) = hs.pop() { io::println(f"helper result {Promise::join(h)}") }
         }
     }

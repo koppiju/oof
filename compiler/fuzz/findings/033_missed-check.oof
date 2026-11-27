@@ -1,0 +1,75 @@
+// oof-fuzz finding: missed-check
+// generated from seed 149718 (minimized)
+// violation:
+//   full/parent: panic: runtime check T0002 in main failed: the value is not isolated: it contains a link to storage outside of it   at <program>:42:12 (0 lines of output)
+//   optimized/parent: exit Some(0) (0 lines of output)
+// outcomes of the minimized program:
+//   full/parent: panic: runtime check T0002 in main failed: the value is not isolated: it contains a link to storage outside of it   at <program>:42:12 (0 lines of output)
+//   full/label: panic: runtime check T0002 in main failed: the value is not isolated: it contains a link to storage outside of it   at <program>:42:12 (0 lines of output)
+//   optimized/parent: exit Some(0) (0 lines of output)
+//   optimized/label: exit Some(0) (0 lines of output)
+// re-check: cargo run -p oof-fuzz --release -- check <this file>
+use std.io
+smu u1 fz_f2 = false
+smu u1 fz_f3 = false
+smu u1 fz_f5 = false
+smu u1 fz_f6 = false
+i32 fz_join(Promise[i32] p) { p->join() }
+u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }
+u0 fz_wait(&smu u1 f) {
+    mut waiting := true
+    while waiting {
+        lock *f as mut s {
+            waiting = !s
+            s = false
+        }
+    }
+}
+struct S0(i32 v, ?&i32 f1, ?&S0 f2)
+struct S1(i32 v, ?*mut S0 f1)
+u8 main() {
+    mut i32 cs = 0
+    p20 := context {
+        r21 := {
+            *mut S0 v24 = new S0(cs, none, none)
+            v24
+        }
+        fz_signal(&fz_f2)
+        r21
+    }
+    fz_wait(&fz_f2)
+    mut *mut S0 x25 = Promise::join(p20)
+    p26 := context {
+        fz_wait(&fz_f3)
+        r27 := {
+            mut *mut S0 x31 = replace(&mut x25, new S0(1, some(&cs), none))
+            i32 v33 = 1
+            v33
+        }
+        r27
+    }
+    fz_signal(&fz_f3)
+    cs = (cs * 1 + Promise::join(p26)) % 100003
+    p50 := context {
+        fz_wait(&fz_f5)
+        r51 := {
+            p52 := context {
+                r53 := {
+                    *mut S0 v54 = new S0(1, none, none)
+                    v54
+                }
+                fz_signal(&fz_f6)
+                r53
+            }
+            fz_wait(&fz_f6)
+            assume unlinked(*x25)
+            mut *mut S0 x57 = Promise::join(p52)
+            *mut S1 v61 = new S1(1, some(new S0(1, none, none)))
+            v61
+        }
+        r51
+    }
+    fz_signal(&fz_f5)
+    mut *mut S1 x62 = Promise::join(p50)
+    0
+}

@@ -8,7 +8,8 @@ use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
-use crate::utils::diag::{Diag, Label};
+use crate::passes::resolver::Binding;
+use crate::utils::diag::{Diag, Fix, Label};
 
 /// Facts about a local that only the type checker needs.
 #[derive(Debug, Default)]
@@ -206,38 +207,75 @@ impl<'p> Checker<'p> {
         self.error_expr(span, origin)
     }
 
-    /// Declares a new local in the innermost scope, reporting redeclarations in the same scope and locals that
-    /// shadow a parameter in the outermost block of a function body.
+    /// Declares a new local in the innermost scope. Names are never shadowed (D152): a local must not have the
+    /// name of a parameter or of a local visible at this point, nor of an item visible in the module.
     pub(super) fn declare_local(&mut self, name: &str, local: LocalId, span: Span) {
+        self.declare_local_or_fix(name, local, span, None);
+    }
+
+    /// [`Self::declare_local`], offering `assign` (rewriting the declaration into an assignment of the visible
+    /// variable) if the name is taken by one.
+    pub(super) fn declare_local_or_fix(&mut self, name: &str, local: LocalId, span: Span, assign: Option<Fix>) {
         if name == "_" {
             return;
         }
-        let depth = self.b.scopes.len();
-        if let Some(scope) = self.b.scopes.last() {
-            if let Some(first) = scope.get(name) {
-                let first = self.b.local(*first).span;
-                let d = self
-                    .err(span, format!("`{}` is already declared in this scope", name))
-                    .local_label(first, format!("`{name}` is first declared here"))
-                    .note("a name is declared once per block; an inner block may declare it again")
-                    .hint(format!(
-                        "assign the existing variable (`{name} = ..`, if it is `mut`), or choose another name"
-                    ));
-                self.emit(d);
-            } else if depth == 2 && !self.b.params.is_empty() {
-                let is_param = |l: &LocalId| self.b.local(*l).kind != hir::LocalKind::This;
-                let param = self.b.scopes[0].get(name).copied().filter(is_param);
-                if let Some(p) = param {
-                    let d = self
-                        .err(span, format!("`{}` is a parameter of this function", name))
-                        .local_label(self.b.local(p).span, format!("the parameter `{name}` is declared here"))
-                        .note("the outermost block of a function cannot redeclare a parameter")
-                        .hint("choose another name, or declare the parameter `mut` and assign it");
-                    self.emit(d);
-                }
+        if let Some(first) = self.visible_local(name) {
+            let decl = self.b.local(first);
+            let (first_span, is_param) = (decl.span, decl.kind == hir::LocalKind::Param);
+            let same_scope = self.b.scopes.last().is_some_and(|s| s.contains_key(name));
+            let msg = match (same_scope, is_param) {
+                (true, _) => format!("`{name}` is already declared in this scope"),
+                (false, true) => format!("`{name}` is a parameter of this function"),
+                (false, false) => format!("`{name}` is already declared in an enclosing block"),
+            };
+            let what = if is_param { "the parameter" } else { "the variable" };
+            let mut d = self
+                .err(span, msg)
+                .local_label(first_span, format!("{what} `{name}` is declared here"))
+                .local_label(span, format!("this declares a second variable named `{name}`"))
+                .note("names are not shadowed in oof: a name denotes one variable in the whole function from its declaration on")
+                .hint(format!("rename it, or assign the existing variable with `{name} = ..`"));
+            if let Some(fix) = assign {
+                d = d.fix(fix);
             }
+            self.emit(d);
+        } else {
+            self.check_not_an_item(name, span);
         }
         self.b.declare(name, local);
+    }
+
+    /// The local or parameter named `name` that is visible here (not one of the code around a lambda, which the
+    /// lambda cannot use).
+    pub(super) fn visible_local(&self, name: &str) -> Option<LocalId> {
+        self.b.lookup(name).filter(|l| !self.b.is_capture(*l) && self.b.local(*l).kind != hir::LocalKind::This)
+    }
+
+    /// Reports a local or parameter `name` declared at `span` that has the name of an item visible in the module.
+    pub(super) fn check_not_an_item(&mut self, name: &str, span: Span) {
+        let Some(binding) = self.program.lookup(self.module, name) else { return };
+        let (what, at) = match binding {
+            Binding::Def(d) => {
+                let def = self.program.def(d);
+                (format!("{} `{name}`", def.kind.described()), Some((def.module, def.span)))
+            }
+            Binding::Fns(fs) => {
+                let def = self.program.def(fs[0]);
+                (format!("the function `{name}`"), Some((def.module, def.span)))
+            }
+            Binding::Module(_) => (format!("the module `{name}`"), None),
+        };
+        let mut d = self.err(span, format!("`{name}` is already the name of {what}")).local_label(
+            span,
+            format!("this variable would hide {what}"),
+        );
+        if let Some((module, at)) = at {
+            d = d.label(module, at, format!("{what} is declared here"));
+        }
+        let d = d
+            .note("names are not shadowed in oof: a variable cannot take the name of a visible item")
+            .hint("rename the variable");
+        self.emit(d);
     }
 
     /// Resolves inference variables in a type, deeply. Unbound variables stay variables.

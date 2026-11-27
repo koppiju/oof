@@ -19,6 +19,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--count N` | number of programs (default 100) |
 | `--jobs J` | parallel jobs (default 4); each job runs one program at a time (4 compilations + 4 runs) |
 | `--statements N` | approximate maximum number of statements per program (default 36) |
+| `--context-weight W` | weight of context blocks among the statements (default 5; e.g. 20 for a campaign on contexts) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
 | `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |
@@ -93,7 +94,8 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   link in a link variable through a link to the variable.
 - `concurrency.rs`: context blocks — with statements, with a value moved in (which must be isolated), or *quiet*
   ones that only compute an integer from what they read — a few statements of the enclosing code while the context
-  is not joined, and the join; shared-mutable integers (`smu i32`, local and global) and `lock` blocks on them.
+  is not joined, and the join (directly, or by the helper `fz_join`, which joins the promise passed to it: D149 ends
+  the context's views and links there); shared-mutable integers (`smu i32`, local and global) and `lock` blocks on them.
   **Contexts are deterministic:** the two sides never run at the same time. They hand over through a shared-mutable
   flag (`fz_wait`/`fz_signal`): either the context runs first and the enclosing code continues while its views are
   still held, or the context starts only when the enclosing code has reached the join — and then uses whatever the

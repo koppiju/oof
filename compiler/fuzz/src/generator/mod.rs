@@ -34,11 +34,13 @@ pub struct Limits {
     pub statements: usize,
     /// maximum nesting depth of blocks
     pub block_depth: usize,
+    /// the weight of context blocks among the statements that may nest
+    pub context_weight: usize,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { statements: 36, block_depth: 3 }
+        Limits { statements: 36, block_depth: 3, context_weight: 5 }
     }
 }
 
@@ -67,6 +69,8 @@ struct FnCtx {
     /// `break`/`continue` are possible in loops nested deeper than this (the others lie outside of the context
     /// block, or would skip the join of a promise)
     break_floor: usize,
+    /// the number of variables in scope before the body: the globals and the parameters
+    params_end: usize,
 }
 
 struct Gen {

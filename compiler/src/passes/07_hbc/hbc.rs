@@ -24,14 +24,16 @@
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, origin), `o`, lowering of `O` |
 //! | [`lifetime`] | `L`, `R` (links into locals, regions of owned heap storage, counted heap root types, refutation), `l` |
-//! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` |
-//! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
+//! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` (also of contexts) |
+//! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
 //! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
+//! | [`returned_links`] | static obligation: no link into the function's own frame reaches its result or an out-parameter (D151) |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
+//! | [`promises`] | how promises move from the start of their context to its join (for the views and links of contexts) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
@@ -71,7 +73,9 @@ pub(crate) mod global_writes;
 pub(crate) mod lifetime;
 pub(crate) mod linear_globals;
 pub(crate) mod ownership;
+pub(crate) mod promises;
 pub(crate) mod ranges;
+pub(crate) mod returned_links;
 pub(crate) mod summaries;
 pub(crate) mod types;
 pub(crate) mod uncounted;
@@ -141,6 +145,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut diags = emptiness::check(&rel, program, &mir.bodies, &failure_free);
     diags.extend(linear_globals::check(&rel, program, &mir.bodies));
     diags.extend(in_place::check(&rel, program, &mir.bodies));
+    diags.extend(returned_links::check(&rel, program, &mir.bodies));
     emptiness::remove_obligations(&mut mir.bodies);
     let mut root_headers = RootHeaders::default();
     let mut disabled = HashSet::new();
@@ -314,7 +319,11 @@ impl Hbc<'_, '_> {
         for id in views {
             self.verdicts.insert(id, Verdict::Proven);
         }
-        for (id, o) in kept {
+        let (views, context_kept) = access::erasable_context_views(rel, &mir.bodies, &regions, &self.proven());
+        for id in views {
+            self.verdicts.insert(id, Verdict::Proven);
+        }
+        for (id, o) in kept.into_iter().chain(context_kept) {
             self.observed_by(id, o);
         }
         self.erase(mir);
@@ -326,7 +335,7 @@ impl Hbc<'_, '_> {
         let mut refutations = Vec::new();
         for d in &defs {
             let body = &mir.bodies[d];
-            let flow = LinkFlow { rel, body, summaries: &summaries, pin_in_place: false };
+            let flow = LinkFlow::new(rel, body, &summaries);
             links.insert(*d, lifetime::local_links(&flow, &names));
             let refuted = MustLinks::new(rel, body).refutations().into_iter();
             refutations.extend(refuted.filter(|r| !infeasible.contains(&r.check)).map(|r| (*d, r)));

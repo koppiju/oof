@@ -72,8 +72,8 @@ inferred:
 
 **Type arguments or index.** `name[x]` is written like an index. Which one it is depends on what `name` denotes:
 if it names a local or global variable, the brackets are an index; if it names a function, a type or a variant,
-they are type arguments, and `x` must be a type. A local variable shadows a function of the same name, so in
-`id := [1, 2]; id[0]` the brackets index the array. Brackets with several arguments, or with an argument that can
+they are type arguments, and `x` must be a type. A local variable cannot take the name of a function
+([no shadowing](../expr/blocks.md#no-shadowing)), so the meaning is never ambiguous. Brackets with several arguments, or with an argument that can
 only be a type (`f[?u32]`, `f[[]u8]`), are always type arguments. After a method name, brackets followed by call
 arguments are type arguments (`v.map[u32](f)`); otherwise they index a field (`x.items[i]`). An element of a field
 that holds functions is called with parentheses: `(x.handlers[i])(e)`.

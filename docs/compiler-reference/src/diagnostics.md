@@ -73,6 +73,7 @@ cannot see them (checked at run time):
 | ``` `ps` holds linear elements and may not be empty when it is destroyed ``` | [arrays of linear elements](../../language-reference/book/ownership/lifecycle.html#arrays-of-linear-elements) |
 | ``` the global `g` holds linear values and may not be empty when `main` ends ``` (or *when the context ends*, for a `@tls` global) | [linear globals](../../language-reference/book/items/globals.html#linear-globals) (*since 0.0.6*) |
 | ``` the global `g` holds linear values, but the destruction of the global `h` may refill it after `main` has ended ``` | linear globals |
+| ``` `max` returns a link to the local variable `p`, which is destroyed when `max` returns ``` | [returned links](../../language-reference/book/items/functions.html) (*since 0.0.7*, D151); labels the local, the link creation and the return |
 
 Each names the value, labels its declaration, the operations that may have refilled it and the point where it must
 be empty, and proposes how to empty it.

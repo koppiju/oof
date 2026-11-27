@@ -1,0 +1,21 @@
+//@ compile-fail: `ref` is already declared in an enclosing block
+// D152: names are not shadowed. `ref := ..` in the inner block would declare a second `ref`, leaving the outer one
+// uninitialized; the error proposes the assignment `ref = ..`.
+use std.io
+
+struct Point(u32 x, u32 y)
+
+&Point max(&Point a, &Point b) {
+    if a.x > b.x { a } else { b }
+}
+
+u8 main() {
+    a := Point(1, 2)
+    b := Point(3, 4)
+    &Point ref
+    {
+        ref := max(&a, &b)
+    }
+    io::println(f"{ref.x}")
+    0
+}
