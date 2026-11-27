@@ -92,7 +92,7 @@ extend_entry    = { attribute } identifier [ "as" identifier ] ;
 // type declarations                                          (Structs, Enums, Error sets)
 struct_decl     = [ "copy" ] "struct" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;
 field           = [ "pub" ] type identifier ;
-enum_decl       = [ "copy" ] "enum" identifier [ generic_params ] "{" variant { "," variant } [ "," ] "}" ;
+enum_decl       = [ "copy" ] "enum" identifier [ generic_params ] "(" variant { "," variant } [ "," ] ")" ;
 variant         = identifier [ "=" const_expr ]                       // unit variant
                 | identifier "(" type { "," type } [ "," ] ")"         // tuple variant
                 | identifier "(" field { "," field } [ "," ] ")" ;     // record variant

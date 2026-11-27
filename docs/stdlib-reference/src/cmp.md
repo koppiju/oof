@@ -6,7 +6,7 @@ implementing `Ord` call `lt`, `le`, `gt` and `ge`
 where the operators are built in.
 
 ```oof
-pub copy enum Ordering { Less, Equal, Greater }
+pub copy enum Ordering(Less, Equal, Greater)
 
 pub trait Eq {
     bool .eq(&Self other)

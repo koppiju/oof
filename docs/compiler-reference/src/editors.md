@@ -48,7 +48,7 @@ functions and of their instances refer to the generic definitions.
 - **Hover** shows the declaration of the name under the cursor in source syntax: the type of a local or parameter
   (also an inferred one, `mut usize i`), the type of a field, the signature of a function or method
   (`u0 mut.shift(i32 d)`), the kind of a type (`copy struct Point(i32 x, i32 y)`, `affine struct`, `linear struct`,
-  `copy enum Color { Red, Green }`), variants, error sets and error ids, globals and modules, where it is declared
+  `copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
   (*field* in `Point`) and its doc comment (the `///` lines before the declaration). At an operation with a
   remaining runtime check, the hover also shows the entry of the instrumentation report with its reasons and hints.
 - **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, error id, or

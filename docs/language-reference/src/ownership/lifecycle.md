@@ -39,8 +39,8 @@ depends on it:
 
 | declaration | destructor | values are destroyed implicitly |
 |---|---|---|
-| `struct T(..)` / `enum T {..}` | provided: explicit, private, field-wise | never (*linear*) |
-| `@affine struct T(..)` / `@affine enum T {..}` | provided: implicit, public, field-wise | everywhere (*affine*) |
+| `struct T(..)` / `enum T(..)` | provided: explicit, private, field-wise | never (*linear*) |
+| `@affine struct T(..)` / `@affine enum T(..)` | provided: implicit, public, field-wise | everywhere (*affine*) |
 | `u0 drop(Self self) { .. }` | written, explicit | never (*linear*) |
 | `@implicit u0 drop(Self self) { .. }` | written, implicit, private | inside the declaring module only |
 | `@implicit pub u0 drop(Self self) { .. }` | written, implicit, public | everywhere |
