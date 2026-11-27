@@ -95,11 +95,13 @@ impl Mono<'_> {
         let (module, span, name) = (d.module, d.span, d.name.clone());
         if !self.diags.iter().any(|x| x.span == span && x.module == module) {
             self.diags.push(
-                Diag::error(module, span, format!("instantiating `{}` does not terminate", name)).note(format!(
-                    "its type arguments grow without bound (nesting deeper than {}); a generic function must not \
-                     call itself with ever larger type arguments",
-                    MAX_TYPE_DEPTH
-                )),
+                Diag::error(module, span, format!("instantiating `{}` does not terminate", name))
+                    .note(format!(
+                        "its type arguments grow without bound (nesting deeper than {}); a generic function must not \
+                         call itself with ever larger type arguments",
+                        MAX_TYPE_DEPTH
+                    ))
+                    .hint("call the function recursively with the same type arguments, or use a non-generic helper"),
             );
         }
         true

@@ -95,5 +95,6 @@ fn runaway_instantiation_is_reported() {
     let typed = check_program(&program, &mut diags);
     assert!(!diags.has_errors(), "{:#?}", diags.list);
     let (_, errs) = super::run(&mut program, typed);
-    assert!(errs.iter().any(|e| e.msg.contains("does not terminate")), "{errs:#?}");
+    let e = errs.iter().find(|e| e.msg.contains("does not terminate")).expect("the error");
+    assert_eq!(e.hints().len(), 1, "{e:#?}");
 }
