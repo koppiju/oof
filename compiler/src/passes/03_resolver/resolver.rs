@@ -14,6 +14,7 @@ use std::path::{Path as FsPath, PathBuf};
 
 use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
 use crate::utils::diag::{Diag, Diags};
+use crate::utils::suggest::closest;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::ast::{self, ItemKind, NodeId, UseTree};
 use crate::passes::parser::parse_module;
@@ -331,7 +332,10 @@ impl Loader<'_> {
             Ok(source) => Some(self.add_module(name, file, source)),
             Err(e) => {
                 let (module, span) = requested_at.unwrap_or((ModuleId(0), Span::default()));
-                self.diags.push(Diag::error(module, span, format!("cannot read module file '{}': {}", file.display(), e)));
+                let d = Diag::error(module, span, format!("cannot read module file '{}': {}", file.display(), e))
+                    .note("a module `a.b` of the program is the file `a/b.oof` next to the root module")
+                    .hint(format!("create the file '{}', or correct the module path", file.display()));
+                self.diags.push(d);
                 None
             }
         }
@@ -376,8 +380,14 @@ impl Loader<'_> {
                 names.insert(name.name.clone(), if is_fn { Binding::Fns(vec![def]) } else { Binding::Def(def) });
             }
             Some(Binding::Fns(fns)) if is_fn => fns.push(def),
-            Some(_) => {
-                self.diags.push(Diag::error(module, name.span, format!("'{}' is declared more than once in this module", name.name)));
+            Some(existing) => {
+                let existing = existing.clone();
+                let msg = format!("'{}' is declared more than once in this module", name.name);
+                let d = self.with_previous(Diag::error(module, name.span, msg), &existing, "first declared here");
+                let d = d
+                    .note("only functions can be overloaded; other items need a name of their own")
+                    .hint("rename one of the items");
+                self.diags.push(d);
             }
         }
     }
@@ -408,7 +418,8 @@ impl Loader<'_> {
                 } else {
                     self.diags.push(
                         Diag::error(module, span, "module paths must start with '.', 'src' or 'std'")
-                            .note("'.' names a module relative to the current file, 'src' the directory of the root module"),
+                            .note("'.' names a module relative to the current file, 'src' the directory of the root module")
+                            .hint("write `use .name`, `use src.a.b` or `use std.io`"),
                     );
                 }
                 return;
@@ -431,8 +442,12 @@ impl Loader<'_> {
                 let d = self.new_def(DefKind::Struct, &s.name.name, module, parent, item.is_pub, s.name.span);
                 let mut fields = Vec::new();
                 for f in &s.fields {
-                    if fields.iter().any(|x: &DefId| self.program.def(*x).name == f.name.name) {
-                        self.diags.push(Diag::error(module, f.name.span, format!("duplicate field '{}'", f.name.name)));
+                    if let Some(first) = fields.iter().find(|x: &&DefId| self.program.def(**x).name == f.name.name) {
+                        let first = self.program.def(*first).span;
+                        let d = Diag::error(module, f.name.span, format!("duplicate field '{}'", f.name.name))
+                            .label(module, first, "first declared here")
+                            .hint("rename one of the fields");
+                        self.diags.push(d);
                     }
                     let fd = self.new_def(DefKind::Field, &f.name.name, module, Some(d), f.is_pub, f.name.span);
                     self.program.node_defs.insert((module, f.id), fd);
@@ -507,7 +522,10 @@ impl Loader<'_> {
                         self.program.node_defs.insert((module, member.id), fd);
                         fns.push(fd);
                     } else {
-                        self.diags.push(Diag::error(module, member.span, "only functions can be declared in an impl"));
+                        let d = Diag::error(module, member.span, "only functions can be declared in an impl")
+                            .note("an impl adds functions to a type; fields belong to the struct declaration")
+                            .hint("move the item out of the impl");
+                        self.diags.push(d);
                     }
                 }
                 self.program.impls.push(ImplInfo {
@@ -522,7 +540,9 @@ impl Loader<'_> {
             }
             ItemKind::Extern(ext) => {
                 if ext.abi != "C" {
-                    self.diags.push(Diag::error(module, span, format!("unsupported ABI \"{}\"; only \"C\" is supported", ext.abi)));
+                    let d = Diag::error(module, span, format!("unsupported ABI \"{}\"; only \"C\" is supported", ext.abi))
+                        .hint("write `extern \"C\" { .. }`");
+                    self.diags.push(d);
                 }
                 for member in &ext.items {
                     self.collect_item(module, member, None);
@@ -562,16 +582,24 @@ impl Loader<'_> {
                                 let name = entry.alias.as_ref().unwrap_or(&entry.name);
                                 self.bind(module, name, b);
                             }
-                            Some(_) => self.diags.push(Diag::error(
-                                module,
-                                entry.name.span,
-                                format!("'{}' is private to module '{}'", entry.name.name, target_name),
-                            )),
-                            None => self.diags.push(Diag::error(
-                                module,
-                                entry.name.span,
-                                format!("module '{}' has no item named '{}'", target_name, entry.name.name),
-                            )),
+                            Some(b) => {
+                                let msg = format!("'{}' is private to module '{}'", entry.name.name, target_name);
+                                let d = self.with_previous(Diag::error(module, entry.name.span, msg), &b, "declared here without `pub`");
+                                let d = d
+                                    .note("only `pub` items can be imported by other modules")
+                                    .hint(format!("declare '{}' `pub` in module '{}'", entry.name.name, target_name));
+                                self.diags.push(d);
+                            }
+                            None => {
+                                let msg = format!("module '{}' has no item named '{}'", target_name, entry.name.name);
+                                let names: Vec<&str> = self.program.module(target).names.keys().map(String::as_str).collect();
+                                let d = Diag::error(module, entry.name.span, msg);
+                                let d = match closest(&entry.name.name, names) {
+                                    Some(c) => d.hint(format!("a similar name exists: '{c}'")),
+                                    None => d.hint(format!("check the spelling, or declare the item in '{target_name}'")),
+                                };
+                                self.diags.push(d);
+                            }
                         }
                     }
                     // `use P::x` also binds the module P (weakly: explicit names take precedence)
@@ -583,11 +611,26 @@ impl Loader<'_> {
         }
     }
 
+    /// `d` with a label `msg` at the declaration the binding `b` stands for (the first overload of a function).
+    fn with_previous(&self, d: Diag, b: &Binding, msg: &str) -> Diag {
+        let def = match b {
+            Binding::Def(d) => *d,
+            Binding::Fns(fs) => fs[0],
+            Binding::Module(_) => return d,
+        };
+        let decl = self.program.def(def);
+        d.label(decl.module, decl.span, msg)
+    }
+
     fn bind(&mut self, module: ModuleId, name: &ast::Ident, b: Binding) {
         let names = &mut self.program.modules[module.0 as usize].names;
         match names.get(&name.name) {
             Some(existing) if *existing != b => {
-                self.diags.push(Diag::error(module, name.span, format!("'{}' is already defined in this module", name.name)));
+                let existing = existing.clone();
+                let msg = format!("'{}' is already defined in this module", name.name);
+                let d = self.with_previous(Diag::error(module, name.span, msg), &existing, "the other definition");
+                let d = d.hint(format!("import it under another name: `{} as other`", name.name));
+                self.diags.push(d);
             }
             _ => {
                 names.insert(name.name.clone(), b);
@@ -638,8 +681,22 @@ mod tests {
 
     #[test]
     fn duplicate_items_are_reported() {
-        let (_, d) = load("copy struct A(i32 x)\ncopy struct A(i32 y)\n");
+        let src = "copy struct A(i32 x)\ncopy struct A(i32 y)\n";
+        let (_, d) = load(src);
         assert_eq!(d.errors().count(), 1);
+        let e = d.errors().next().unwrap();
+        assert_eq!(e.labels_by_line(src), vec!["1: first declared here"]);
+        assert_eq!(e.hints(), vec!["rename one of the items"]);
+        let src = "copy struct B(i32 x, bool x)\n";
+        let (_, d) = load(src);
+        assert_eq!(d.errors().next().unwrap().labels_by_line(src), vec!["1: first declared here"]);
+    }
+
+    #[test]
+    fn unknown_imports_suggest_similar_names() {
+        let (_, d) = load("use std.io::{ prinltn };\n");
+        let e = d.errors().next().expect("an error");
+        assert_eq!(e.hints(), vec!["a similar name exists: 'println'"]);
     }
 
     #[test]
