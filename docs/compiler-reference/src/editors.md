@@ -83,9 +83,15 @@ After an edit, the next request waits for the front end only (see above).
   error set. Each entry shows the declaration as detail and its doc comment. The receiver of `.` is typed even in
   half-written code: from its expression if the statement was checked, otherwise from the chain of names `a.b.c`
   before the `.`, starting with a visible local. Private fields and methods are offered only in their module.
+  After the `.` of a receiver that may be moved (a chain of names from a local that reaches no value through a link,
+  of a type that is not copied), the associated functions taking it by value are offered too, labelled `->name`
+  with the detail "moves `obj`"; accepting one writes the name and replaces the `.` by `->` (a
+  [move call](../../language-reference/book/expr/calls.html#move-calls)). After `->`, only those functions are
+  offered (`join` and `cancel` for a promise); `>` triggers completion.
 - **Signature help** shows the declaration of the function, method, constructor (`Point(`) or variant called at
   the cursor and highlights the parameter of the argument being written, counted by the commas before the cursor
-  (nested calls and brackets are skipped).
+  (nested calls and brackets are skipped). In a move call `x->f(` the receiver is the first argument, so the second
+  parameter is highlighted.
 - **Rename** (with `prepareRename`) changes a local, parameter, item, field, method, variant or error id at its
   declaration and every use in all modules of the program, including the names of named arguments
   (`Point(x: 1)`); a trait method is renamed together with the methods implementing it. It is refused, with the
@@ -97,7 +103,7 @@ After an edit, the next request waits for the front end only (see above).
   traits, type parameters, primitive types, functions, methods, fields, parameters, locals and globals, variants
   and error ids, modules; besides keywords, the contextual modifier `copy` and attributes (`@affine`). Mutable
   variables (`mut`, `smu`) carry the modifier `mutable`, declarations `declaration`, names of the standard library
-  `defaultLibrary`.
+  `defaultLibrary`. A function called with `->` is a method, like one called with `.`.
 - **Code actions** offer the mechanical fixes of diagnostics as quick fixes: replacing `class` by `struct` (or
   `@affine struct`), removing `static` from a global, replacing the braces of an enum's variant list by parentheses,
   removing `@explicit` or a misplaced `@implicit`, replacing `!!` on an optional by `?!`, and removing `!` or `!!`

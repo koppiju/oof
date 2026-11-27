@@ -7,7 +7,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | Level | Operators | Kind | Associativity |
 |---|---|---|---|
 | 1 | `::` | path separator | — |
-| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
+| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
 | 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `unsafe`  `discard` | prefix | right to left |
 | 4 | `as` | conversion | left to right |
 | 5 | `*`  `/`  `%` | multiplicative | left to right |
@@ -83,7 +83,8 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
 
 ## Postfix operators
 
-- **Call** `f(args)`, **method call** `e.m(args)`: see [Calls and methods](calls.md).
+- **Call** `f(args)`, **method call** `e.m(args)`, **move call** `e->f(args)` (*since 0.0.6*): see
+  [Calls and methods](calls.md).
 - **Index** `e[i]`: `e` is an array `[T; N]`, a slice `[]T`/`[]mut T` or a growable array `[T]`, or an
   owner or link to one of these (dereferenced automatically). `i` has type `usize` (untyped literals and narrower
   unsigned types convert). The result is a place of type `T`; see [Arrays and slices](../types/arrays.md) for the

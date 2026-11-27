@@ -174,6 +174,7 @@ prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "unsafe" | "
 postfix         = primary_expr { call_args
                                | "[" bracket_arg { "," bracket_arg } [ "," ] "]"   // index or type arguments
                                | "." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]
+                               | "->" identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] call_args  // move call (since 0.0.6)
                                | "!"                                  // forward error
                                | "!!"                                 // panic on error
                                | "?!"                                 // unwrap or panic (since 0.0.2)

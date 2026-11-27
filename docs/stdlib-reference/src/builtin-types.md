@@ -34,3 +34,5 @@ by exactly one of
 pub T  Promise::join(Promise[T] p)      // waits for the context and returns its value
 pub u0 Promise::cancel(Promise[T] p)    // requests cancellation, waits for the context to stop, discards the value
 ```
+
+called as `p->join()` and `p->cancel()` (the move-call operator, *since 0.0.6*; `Promise::join(p)` is the same call).

@@ -35,7 +35,7 @@ preceded by the check `E`, which panics if an element is left:
 mut ps := new [Promise[i64]]
 for i in 0..n { ps.push(context { work(i) }) }
 mut total := 0i64
-while some(p) = ps.pop() { total += Promise::join(p) }
+while some(p) = ps.pop() { total += p->join() }
 // E: `ps` is empty here — proven statically, the check is removed
 ```
 

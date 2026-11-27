@@ -33,7 +33,7 @@ Promise[i64] sum = context {
     total
 }
 i64 right_sum = sum_of(&right)                  // runs concurrently with the context
-i64 all = Promise::join(sum) + right_sum        // waits for the context and takes its result
+i64 all = sum->join() + right_sum              // waits for the context and takes its result
 ```
 
 `Promise[T]` is a *linear* type of the standard library, so a promise cannot be destroyed
@@ -43,6 +43,10 @@ implicitly (see [Object lifecycle](ownership/lifecycle.md#destructors)). It must
 pub T  Promise::join(Promise[T] p)      // waits for the context and returns its value
 pub u0 Promise::cancel(Promise[T] p)    // requests cancellation, waits for the context to stop, discards the value
 ```
+
+usually called with the [move-call operator](expr/calls.md#move-calls) (*since 0.0.6*): `p->join()` is
+`Promise::join(p)`, `p->cancel()` is `Promise::cancel(p)`. Methods never consume their receiver, so `p.join()` is an
+error with the fix to write `p->join()`.
 
 Forgetting to join or cancel a promise is a compile error. Promises can be collected in a growable array; an array of
 promises may be destroyed once it is empty, which is checked at run time (`E`) unless the compiler proves it — as it
@@ -56,7 +60,7 @@ for i in 0..8 {
     workers.push(context { work(k) })
 }
 mut total := 0i64
-while some(w) = workers.pop() { total += Promise::join(w) }
+while some(w) = workers.pop() { total += w->join() }
 ```
 
 Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `bool`, `false`
@@ -69,7 +73,7 @@ p := context {
     while !context::cancelled() { rounds += 1 }
     rounds
 }
-Promise::cancel(p)
+p->cancel()
 ```
 
 Contexts are therefore *structured*: a promise whose context uses variables of the enclosing function by link cannot be
@@ -110,7 +114,7 @@ p := context {
     a.total * 2
 }
 acc.total = 7                     // error: `acc` cannot be written here: a running context reads it
-i32 r = Promise::join(p)
+i32 r = p->join()
 acc.total = 7                     // fine: the context has finished
 ```
 

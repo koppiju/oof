@@ -60,7 +60,7 @@ impl Socket {
 
 1. A destructor is *explicit* unless it is marked `@implicit` (*since 0.0.5*; before, destructors were implicit
    unless marked `@explicit`, which no longer exists). An explicit destructor is an ordinary consuming function: it is
-   only called explicitly, `T::drop(x)`, where it is visible, and it is never run by implicit destruction. Calling it
+   only called explicitly, `T::drop(x)` or `x->drop()` (*since 0.0.6*, see [Move calls](../expr/calls.md#move-calls)), where it is visible, and it is never run by implicit destruction. Calling it
    runs its body and then destroys the fields of `x` that the body did not move out (which must not be linear
    themselves).
 2. An `@implicit` destructor runs when a value is destroyed implicitly, and it cannot be called explicitly

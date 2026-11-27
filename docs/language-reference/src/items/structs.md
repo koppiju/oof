@@ -175,7 +175,7 @@ of scope, be overwritten or `discard`ed, and be destroyed as part of other value
 
    impl Worker {
        @implicit pub u0 drop(Self self) {
-           if some(p) = self.job { discard Promise::join(p) }   // joined when the worker goes out of scope
+           if some(p) = self.job { discard p->join() }   // joined when the worker goes out of scope
        }
    }
    ```
