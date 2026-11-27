@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability,
-    CompletionOptions, CompletionParams, CompletionResponse,
-    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, HoverParams,
-    HoverProviderCapability, Location, OneOf, ReferenceParams, SaveOptions, SemanticTokensParams,
-    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, SignatureHelpOptions,
-    SignatureHelpParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Url,
+    CompletionOptions, CompletionParams, CompletionResponse, DocumentSymbolParams, DocumentSymbolResponse,
+    GotoDefinitionParams, GotoDefinitionResponse, HoverParams, HoverProviderCapability, Location, OneOf,
+    ReferenceParams, RenameOptions, RenameParams, SaveOptions, SemanticTokensParams, SemanticTokensResult,
+    SemanticTokensServerCapabilities, ServerCapabilities, SignatureHelpOptions, SignatureHelpParams,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
+    TextDocumentSyncSaveOptions, Url, WorkDoneProgressOptions, WorkspaceEdit,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -19,7 +19,7 @@ use super::analysis::Analysis;
 use super::features::{self, FileView};
 
 /// The requests about a document that the server answers (besides the lifecycle requests).
-const DOCUMENT_REQUESTS: [&str; 8] = [
+const DOCUMENT_REQUESTS: [&str; 10] = [
     "textDocument/hover",
     "textDocument/definition",
     "textDocument/references",
@@ -28,7 +28,18 @@ const DOCUMENT_REQUESTS: [&str; 8] = [
     "textDocument/semanticTokens/full",
     "textDocument/completion",
     "textDocument/signatureHelp",
+    "textDocument/prepareRename",
+    "textDocument/rename",
 ];
+
+/// Why a document request has no result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequestError {
+    /// the parameters are malformed
+    InvalidParams(String),
+    /// the request cannot be carried out, for the reason given (shown to the user)
+    Failed(String),
+}
 
 /// Whether `method` is a request about a document that the server answers.
 pub fn is_document_request(method: &str) -> bool {
@@ -59,6 +70,10 @@ pub fn capabilities() -> ServerCapabilities {
             trigger_characters: Some(vec!["(".into(), ",".into()]),
             ..SignatureHelpOptions::default()
         }),
+        rename_provider: Some(OneOf::Right(RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: WorkDoneProgressOptions::default(),
+        })),
         code_action_provider: Some(CodeActionProviderCapability::Options(code_actions)),
         semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
             features::semantic_tokens_legend(),
@@ -75,9 +90,9 @@ pub struct Documents<'s> {
 }
 
 impl Documents<'_> {
-    /// The result of the document request `method` (see [`is_document_request`]); an error message if the
-    /// parameters are malformed. Requests about files that no analysed program contains have the result `null`.
-    pub fn answer(&self, method: &str, params: Value) -> Result<Value, String> {
+    /// The result of the document request `method` (see [`is_document_request`]), or why there is none. Requests
+    /// about files that no analysed program contains have the result `null`.
+    pub fn answer(&self, method: &str, params: Value) -> Result<Value, RequestError> {
         let result = match method {
             "textDocument/hover" => {
                 let p: HoverParams = request_params(params)?;
@@ -127,6 +142,17 @@ impl Documents<'_> {
                 let at = p.text_document_position_params;
                 to_value(self.with_file(&at.text_document.uri, |file| file.signature_help(at.position)).flatten())
             }
+            "textDocument/prepareRename" => {
+                let p: TextDocumentPositionParams = request_params(params)?;
+                let range = self.with_file(&p.text_document.uri, |file| file.prepare_rename(p.position));
+                to_value(range.transpose().map_err(RequestError::Failed)?)
+            }
+            "textDocument/rename" => {
+                let p: RenameParams = request_params(params)?;
+                let at = p.text_document_position;
+                let edit = self.with_file(&at.text_document.uri, |file| file.rename(at.position, &p.new_name));
+                to_value(edit.transpose().map_err(RequestError::Failed)?.map(|e| self.client_edit(e)))
+            }
             _ => unreachable!("`{method}` is not a document request"),
         };
         Ok(result)
@@ -137,6 +163,13 @@ impl Documents<'_> {
         let path = uri.to_file_path().ok()?;
         let (program, module) = self.analysis.file(&path)?;
         Some(f(&FileView::new(program, module)))
+    }
+
+    /// `edit` with the URIs spelled as the client spelled them (see [`client_uri`]).
+    fn client_edit(&self, edit: WorkspaceEdit) -> WorkspaceEdit {
+        let client = |(uri, edits)| (client_uri(self.open, uri), edits);
+        let changes = edit.changes.map(|changes| changes.into_iter().map(client).collect());
+        WorkspaceEdit { changes, ..edit }
     }
 
     /// `location` with the URI spelled as the client spelled it (see [`client_uri`]).
@@ -152,9 +185,9 @@ pub fn client_uri(open: &BTreeMap<PathBuf, Url>, uri: Url) -> Url {
     opened.cloned().unwrap_or(uri)
 }
 
-/// The parameters of a request, or the message of the error response if they are malformed.
-fn request_params<T: DeserializeOwned>(params: Value) -> Result<T, String> {
-    serde_json::from_value(params).map_err(|e| format!("invalid parameters: {e}"))
+/// The parameters of a request, or the error response if they are malformed.
+fn request_params<T: DeserializeOwned>(params: Value) -> Result<T, RequestError> {
+    serde_json::from_value(params).map_err(|e| RequestError::InvalidParams(format!("invalid parameters: {e}")))
 }
 
 pub fn to_value(value: impl serde::Serialize) -> Value {

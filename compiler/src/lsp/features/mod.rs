@@ -5,6 +5,7 @@
 //! - [`completion`]: names in scope, members after `.` and path items after `::` ([`context`]: what surrounds the
 //!   position in half-written code)
 //! - [`signature_help`]: the parameters of the call at the position
+//! - [`rename`]: renaming a name in the whole program
 //! - [`code_actions`]: the mechanical fixes of the diagnostics
 //! - [`semantic_tokens`]: the classification of the names, keywords and attributes
 
@@ -12,6 +13,7 @@ mod code_actions;
 mod completion;
 mod context;
 mod navigation;
+mod rename;
 mod semantic_tokens;
 mod signature_help;
 

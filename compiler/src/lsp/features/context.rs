@@ -29,9 +29,9 @@ pub(super) enum Trigger<'s> {
     Name { statement: bool },
 }
 
-/// Whether `c` can be part of a name.
+/// Whether `c` can be part of a name (names are ASCII).
 pub(super) fn is_name_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 /// The start of the name that ends at `offset` (`offset` itself if there is none).

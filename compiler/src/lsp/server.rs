@@ -17,10 +17,10 @@ use serde_json::Value;
 use crate::passes::resolver::Overlay;
 
 use super::analysis::{self, Analysis, BackEndResults, FileDiagnostics};
-use super::requests::{self, Documents, to_value};
+use super::requests::{self, Documents, RequestError, to_value};
 use super::transport::{
-    INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Message, Receiver, SERVER_NOT_INITIALIZED,
-    Sender,
+    INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Message, REQUEST_FAILED, Receiver,
+    SERVER_NOT_INITIALIZED, Sender,
 };
 
 /// Where the server is in the lifecycle of the protocol.
@@ -164,7 +164,8 @@ impl Server {
         let documents = Documents { analysis: &self.analysis, open: &self.open };
         match panic::catch_unwind(AssertUnwindSafe(|| documents.answer(method, params))) {
             Ok(Ok(result)) => out.respond(id, result),
-            Ok(Err(message)) => out.respond_error(id, INVALID_PARAMS, &message),
+            Ok(Err(RequestError::InvalidParams(message))) => out.respond_error(id, INVALID_PARAMS, &message),
+            Ok(Err(RequestError::Failed(message))) => out.respond_error(id, REQUEST_FAILED, &message),
             Err(_) => out.respond_error(id, INTERNAL_ERROR, &format!("the server failed on the request `{method}`")),
         }
     }

@@ -14,6 +14,8 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 /// JSON-RPC error code: the server failed on the request.
 pub const INTERNAL_ERROR: i64 = -32603;
+/// LSP error code: the request is valid but cannot be carried out (e.g. a rename of a name of the standard library).
+pub const REQUEST_FAILED: i64 = -32803;
 /// LSP error code: a request other than `initialize` arrived before `initialize`.
 pub const SERVER_NOT_INITIALIZED: i64 = -32002;
 

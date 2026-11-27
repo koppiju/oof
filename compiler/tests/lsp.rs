@@ -94,14 +94,27 @@ impl Client {
 
     /// Sends a request and returns the result of its response (skipping notifications sent meanwhile).
     fn request(&mut self, method: &str, params: Value) -> Value {
+        let response = self.response(method, params);
+        assert!(response.get("error").is_none(), "{response}");
+        response["result"].clone()
+    }
+
+    /// Sends a request that fails and returns the message of the error.
+    fn request_error(&mut self, method: &str, params: Value) -> String {
+        let response = self.response(method, params);
+        assert_eq!(response["error"]["code"], json!(-32803), "{response}");
+        response["error"]["message"].as_str().unwrap().to_string()
+    }
+
+    /// Sends a request and returns its response (skipping notifications sent meanwhile).
+    fn response(&mut self, method: &str, params: Value) -> Value {
         self.next_id += 1;
         let id = self.next_id;
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         loop {
             let message = self.receive();
             if message["id"] == json!(id) {
-                assert!(message.get("error").is_none(), "{message}");
-                return message["result"].clone();
+                return message;
             }
         }
     }
@@ -227,11 +240,15 @@ impl Client {
 }
 
 #[test]
-fn the_capabilities_include_the_navigation_requests() {
+fn the_capabilities_include_the_navigation_and_editing_requests() {
     let client = Client::start();
     for capability in ["hoverProvider", "definitionProvider", "referencesProvider", "documentSymbolProvider"] {
         assert_eq!(client.capabilities[capability], json!(true), "{capability}: {}", client.capabilities);
     }
+    let capabilities = &client.capabilities;
+    assert_eq!(capabilities["renameProvider"]["prepareProvider"], json!(true));
+    assert_eq!(capabilities["completionProvider"]["triggerCharacters"], json!([".", ":"]));
+    assert_eq!(capabilities["semanticTokensProvider"]["full"], json!(true));
     client.shutdown();
 }
 
@@ -547,5 +564,91 @@ fn signature_help_shows_the_parameter_of_the_argument_being_written() {
     assert_eq!((help["signatures"][0]["label"].clone(), help["activeParameter"].clone()), (json!(add.0), json!(1)));
     // outside of calls
     assert_eq!(client.signature_at_end(&main, 7, &format!("{program}    x := 1")), None);
+    client.shutdown();
+}
+
+/// The edits of a workspace edit as `(uri, start position, new text)`, sorted.
+fn edits(edit: &Value) -> Vec<(String, Value, String)> {
+    let mut out = Vec::new();
+    for (uri, edits) in edit["changes"].as_object().unwrap() {
+        for e in edits.as_array().unwrap() {
+            out.push((uri.clone(), e["range"]["start"].clone(), e["newText"].as_str().unwrap().to_string()));
+        }
+    }
+    out.sort_by_key(|(uri, start, _)| (uri.clone(), start["line"].as_u64(), start["character"].as_u64()));
+    out
+}
+
+#[test]
+fn rename_changes_every_occurrence_in_the_program() {
+    let dir = workspace("rename");
+    let util_text = "pub copy struct Cell(pub u8 v)\npub trait Get {\n    u8 .get()\n}\nimpl Get for Cell {\n    \
+                     u8 .get() { this.v }\n}\npub u8 answer(u8 base) {\n    return base + 1\n}\n";
+    std::fs::write(dir.join("util.oof"), util_text).unwrap();
+    let (main, util) = (uri(&dir.join("main.oof")), uri(&dir.join("util.oof")));
+    let text = "use .util\nuse .util::{Cell, Get}\n\nu8 main() {\n    x := util::answer(1)\n    c := Cell(v: x)\n    \
+                return util::answer(c.v) + c.get() + x\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let rename = |needle: &str, n: usize, new_name: &str| {
+        let mut params = at(&main, text, needle, n);
+        params["newName"] = json!(new_name);
+        params
+    };
+    // a local
+    let params = rename("x", 1, "y");
+    let found = edits(&client.request("textDocument/rename", params));
+    let expected: Vec<_> = (0..3).map(|n| (main.clone(), position(text, "x", n), "y".to_string())).collect();
+    assert_eq!(found, expected);
+    // a function, across modules
+    let params = rename("answer", 0, "reply");
+    let found = edits(&client.request("textDocument/rename", params));
+    let expected = vec![
+        (main.clone(), position(text, "answer", 0), "reply".to_string()),
+        (main.clone(), position(text, "answer", 1), "reply".to_string()),
+        (util.clone(), position(util_text, "answer", 0), "reply".to_string()),
+    ];
+    assert_eq!(found, expected);
+    // a field: its uses and the names of named arguments
+    let params = rename("v", 1, "value");
+    let found: Vec<_> = edits(&client.request("textDocument/rename", params)).into_iter().map(|(u, p, _)| (u, p)).collect();
+    let mut expected = vec![(main.clone(), position(text, "v:", 0)), (main.clone(), position(text, "v)", 0))];
+    expected.extend([(util.clone(), position(util_text, "v)", 0)), (util.clone(), position(util_text, "v }", 0))]);
+    assert_eq!(found, expected);
+    // a trait method with its implementation
+    let params = rename("get", 0, "fetch");
+    let found: Vec<_> = edits(&client.request("textDocument/rename", params)).into_iter().map(|(u, p, _)| (u, p)).collect();
+    let expected = vec![
+        (main.clone(), position(text, "get", 0)),
+        (util.clone(), position(util_text, "get", 0)),
+        (util.clone(), position(util_text, "get", 1)),
+    ];
+    assert_eq!(found, expected);
+    // prepareRename gives the range of the name
+    let range = client.request("textDocument/prepareRename", at(&main, text, "answer", 1));
+    assert_eq!(range["start"], position(text, "answer", 1), "{range}");
+    client.shutdown();
+}
+
+#[test]
+fn rename_refuses_names_that_cannot_change() {
+    let dir = workspace("rename_refused");
+    std::fs::write(dir.join("util.oof"), "pub u8 one() { 1 }\n").unwrap();
+    let main = uri(&dir.join("main.oof"));
+    let text = "use .util\n\nu8 main() {\n    mut a := 1u8\n    mut b := 2u8\n    swap(&mut a, &mut b)\n    return util::one()\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let message = client.request_error("textDocument/prepareRename", at(&main, text, "swap", 0));
+    assert_eq!(message, "`swap` is declared in the standard library (`std.prelude`), which cannot be changed");
+    let message = client.request_error("textDocument/prepareRename", at(&main, text, "util::", 0));
+    assert!(message.starts_with("modules are named by their files: rename the file `"), "{message}");
+    for (new_name, reason) in [("while", "`while` is a keyword"), ("1st", "`1st` is not a name")] {
+        let mut params = at(&main, text, "a :=", 0);
+        params["newName"] = json!(new_name);
+        let message = client.request_error("textDocument/rename", params);
+        assert!(message.starts_with(reason), "{message}");
+    }
+    let message = client.request_error("textDocument/prepareRename", at(&main, text, "return", 0));
+    assert_eq!(message, "there is no name to rename here");
     client.shutdown();
 }

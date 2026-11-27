@@ -79,6 +79,8 @@ pub struct Reference {
 #[derive(Debug, Default)]
 pub struct SymbolTable {
     symbols: Vec<Symbol>,
+    /// the entity of each symbol
+    entities: Vec<Entity>,
     references: Vec<Reference>,
     /// the locations of the references
     referenced: HashSet<(ModuleId, Span)>,
@@ -101,6 +103,7 @@ impl SymbolTable {
     pub fn add(&mut self, entity: Entity, symbol: Symbol) -> SymbolId {
         let id = SymbolId(self.symbols.len() as u32);
         self.symbols.push(symbol);
+        self.entities.push(entity);
         match entity {
             Entity::Def(d) => self.defs.insert(d, id),
             Entity::Local { owner, local } => self.locals.insert((owner, local), id),
@@ -129,6 +132,11 @@ impl SymbolTable {
 
     pub fn symbol(&self, id: SymbolId) -> &Symbol {
         &self.symbols[id.0 as usize]
+    }
+
+    /// What the symbol `id` is the symbol of.
+    pub fn entity(&self, id: SymbolId) -> Entity {
+        self.entities[id.0 as usize]
     }
 
     pub fn symbols(&self) -> impl Iterator<Item = (SymbolId, &Symbol)> {
@@ -190,6 +198,7 @@ mod tests {
         assert_eq!(table.at(ModuleId(0), 5), None, "implicit declarations are not names");
         assert_eq!(table.at(ModuleId(1), 0), None);
         assert_eq!(table.of(Entity::Def(DefId(1))), Some(this));
+        assert_eq!(table.entity(this), Entity::Def(DefId(1)));
         assert_eq!(table.of(Entity::Module(ModuleId(0))), None);
     }
 }
