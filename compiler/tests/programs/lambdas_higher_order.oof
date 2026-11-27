@@ -6,7 +6,7 @@ use std.io
 i64 fold([]i64 xs, i64 init, fn i64 (i64, i64) f) {
     mut acc := init
     for x in xs {
-        acc = f(acc, *x)
+        acc = f(acc, x)
     }
     acc
 }
@@ -14,7 +14,7 @@ i64 fold([]i64 xs, i64 init, fn i64 (i64, i64) f) {
 u32 count([]i64 xs, fn bool (i64) keep) {
     mut n := 0u32
     for x in xs {
-        if keep(*x) {
+        if keep(x) {
             n += 1
         }
     }
@@ -23,7 +23,7 @@ u32 count([]i64 xs, fn bool (i64) keep) {
 
 u0 each([]i64 xs, fn u0 (i64) f) {
     for x in xs {
-        f(*x)
+        f(x)
     }
 }
 

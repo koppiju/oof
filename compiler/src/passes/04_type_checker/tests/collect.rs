@@ -29,7 +29,7 @@ fn constant_global_bound_is_a_known_count() {
 
 #[test]
 fn unknown_count_collects_into_growable_array() {
-    let t = ok_main("mut n := 3\nv := for i in 0..n { i }\n[]i32 s = &[1, 2]\nw := for x in s { *x }");
+    let t = ok_main("mut n := 3\nv := for i in 0..n { i }\n[]i32 s = &[1, 2]\nw := for x in s { x }");
     assert_eq!(local_ty(&t, "v"), "[i32]");
     assert_eq!(local_ty(&t, "w"), "[i32]");
 }

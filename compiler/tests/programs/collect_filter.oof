@@ -11,7 +11,7 @@ use std.io
 
 i32 total([]i32 xs) {
     mut s := 0
-    for x in xs { s += *x }
+    for x in xs { s += x }
     s
 }
 

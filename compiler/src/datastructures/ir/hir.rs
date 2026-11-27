@@ -577,10 +577,21 @@ pub enum Collect {
 pub enum ForIter {
     /// `for i in lo..hi` / `lo..=hi`
     Range { lo: ExprId, hi: ExprId, inclusive: bool },
-    /// `for x in &a` / `&mut a` over arrays, slices and buffers; `x` is a link to the element
-    Elements { seq: ExprId, mutable: bool },
-    /// `for x in a` consuming an array or buffer
+    /// over the elements of the array, slice or growable array place `seq` (reached through links and owners),
+    /// which stays usable: `for &x in a`, `for &mut x in a`, `for x in &a` (links), or `for x in a` with copy
+    /// elements (copies)
+    Elements { seq: ExprId, access: ElemAccess },
+    /// `for x in a` consuming an array or growable array: its elements are moved into `x` (D94)
     Consume { seq: ExprId },
+}
+
+/// How the variable of a `for` loop over the elements of a place gets each element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElemAccess {
+    /// a link (`&T` / `&mut T`) to the element
+    Link { mutable: bool },
+    /// a copy of the element (copy element types); the length is read once, before the first iteration
+    Copy,
 }
 
 #[derive(Debug, Clone)]

@@ -17,8 +17,8 @@
 use super::Mono;
 use crate::datastructures::ir::ast::{BinOp, NodeId};
 use crate::datastructures::ir::hir::{
-    Arm, BindingMode, Block, Body, Cond, ExprId, ExprKind, ForIter, Handler, Intrinsic, Lit, LocalDecl, LocalId,
-    LocalKind, Pat, PatId, PatKind, Stmt,
+    Arm, BindingMode, Block, Body, Cond, ElemAccess, ExprId, ExprKind, ForIter, Handler, Intrinsic, Lit, LocalDecl,
+    LocalId, LocalKind, Pat, PatId, PatKind, Stmt,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -283,7 +283,7 @@ impl Mono<'_> {
         let value = self.clone_call(b, elem, e_expr);
         let push = b.expr(ExprKind::Intrinsic { kind: Intrinsic::Push, args: vec![out_link, value] }, unit);
         let body = b.block(vec![Stmt::Expr(push)], None, unit);
-        let iter = ForIter::Elements { seq: recv, mutable: false };
+        let iter = ForIter::Elements { seq: recv, access: ElemAccess::Link { mutable: false } };
         let lp = b.expr(ExprKind::For { binding: e, iter, body, collect: None }, unit);
         let result = b.expr(ExprKind::Local(out), ret);
         b.block(vec![Stmt::Local { local: out, init: Some(empty) }, Stmt::Expr(lp)], Some(result), ret)

@@ -5,7 +5,7 @@ use std.io
 
 i32 sum([]i32 s) {
     mut t := 0
-    for x in s { t += *x }
+    for x in s { t += x }
     t
 }
 

@@ -8,7 +8,7 @@ u8 main() {
     table := for i in 1..=3 { for j in 1..=4 { i * j } }
     io::println("%", typeof(table))
     for row in &table {
-        for x in row { io::print("% ", *x) }
+        for x in row { io::print("% ", x) }
         io::println("")
     }
 

@@ -3,14 +3,17 @@
 //!
 //! - `for &x in a` / `for &mut x in a` link to the elements of the place `a` (also written `for x in &a`); so does
 //!   `for &T x in a`, whose annotation is the link type;
-//! - `for x in a` over an array or a growable array consumes it: each element is moved into `x`;
-//! - `for x in s` over a slice (or a link to an array or growable array) links to the elements.
+//! - `for x in a` over an *owning container* (an array, a growable array, or an owner of one) copies the elements
+//!   of a place if they are copy values (the container stays usable); otherwise the container is consumed and each
+//!   element is moved into `x`;
+//! - `for x in s` over a slice (or a link to an array or growable array) copies copy elements; move elements can
+//!   only be linked.
 //!
 //! A body with a value makes the loop collect the values (D65, `collect.rs`).
 
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{ExprId, ExprKind, ForIter, LocalKind};
+use crate::datastructures::ir::hir::{ElemAccess, ExprId, ExprKind, ForIter, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
@@ -26,7 +29,7 @@ pub(super) struct ForParts<'a> {
     pub(super) body: &'a ast::Block,
 }
 
-/// The element type of a container type: an array or a growable array.
+/// The element type of an owning container type: an array or a growable array.
 fn container_elem(k: &TyKind) -> Option<TyId> {
     match k {
         TyKind::Array { elem, .. } | TyKind::Buffer(elem) => Some(*elem),
@@ -149,7 +152,7 @@ impl<'p> Checker<'p> {
                     self.require_mutable_place(p, span, "cannot iterate mutably over this place");
                 }
                 let et = self.types.link(mutable, elem);
-                (ForIter::Elements { seq: p, mutable }, et)
+                (ForIter::Elements { seq: p, access: ElemAccess::Link { mutable } }, et)
             }
             TyKind::Error => (ForIter::Consume { seq: p }, self.common.error),
             _ => {
@@ -165,13 +168,17 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// An iterand that is not a range or `&a`: an array or a growable array, a slice, or a link to an array or
-    /// growable array.
+    /// An iterand that is not a range or `&a`: an owning container (or an owner of one), a slice, or a link to an
+    /// array or growable array.
     fn check_value_iter(&mut self, f: &ForParts, annot: Option<TyId>) -> (ForIter, TyId) {
         let v = self.check_expr(f.iter, Expect::None);
         let vt = self.ety_default(v);
         let kind = self.kind_of(vt);
         match kind {
+            TyKind::Owner(target) if container_elem(&self.kind_of(target)).is_some() => {
+                let seq = self.deref_expr(v, target);
+                self.owned_iter(f, seq, annot)
+            }
             TyKind::Array { .. } | TyKind::Buffer(_) => self.owned_iter(f, v, annot),
             TyKind::Slice { mutable, elem } => self.linked_iter(f, v, mutable, elem, annot),
             TyKind::Link { mutable, target } if container_elem(&self.kind_of(target)).is_some() => {
@@ -196,7 +203,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The loop over the array or growable array `seq`: linking or consuming.
+    /// The loop over the owning container `seq`: linking, copying (copy elements of a place) or consuming.
     fn owned_iter(&mut self, f: &ForParts, seq: ExprId, annot: Option<TyId>) -> (ForIter, TyId) {
         let elem = container_elem(&self.kind_of(self.ety(seq))).expect("a container");
         match self.links_to_elements(f.binder, annot, elem) {
@@ -204,15 +211,17 @@ impl<'p> Checker<'p> {
                 if mutable {
                     self.require_mutable_place(seq, f.iter.span, "cannot iterate mutably over this place");
                 }
-                (ForIter::Elements { seq, mutable }, self.types.link(mutable, elem))
+                (ForIter::Elements { seq, access: ElemAccess::Link { mutable } }, self.types.link(mutable, elem))
+            }
+            None if self.is_copy(elem) && self.place_mut(seq).is_some() => {
+                (ForIter::Elements { seq, access: ElemAccess::Copy }, elem)
             }
             None => (ForIter::Consume { seq }, elem),
         }
     }
 
     /// The loop over `seq`, a slice or the target of a link (`mutable`: it gives write access), which does not own
-    /// its elements of type `elem`: linking (mutably if the binder or the annotation asks for it, otherwise as
-    /// `seq` allows).
+    /// its elements of type `elem`: linking, or copying copy elements.
     fn linked_iter(
         &mut self,
         f: &ForParts,
@@ -226,9 +235,14 @@ impl<'p> Checker<'p> {
                 self.report_immutable_elements(f, seq);
                 false
             }
-            asked => asked.unwrap_or(mutable),
+            Some(mutable) => mutable,
+            None if self.is_copy(elem) => return (ForIter::Elements { seq, access: ElemAccess::Copy }, elem),
+            None => {
+                self.report_moved_elements(f, seq, elem);
+                false
+            }
         };
-        (ForIter::Elements { seq, mutable: link }, self.types.link(link, elem))
+        (ForIter::Elements { seq, access: ElemAccess::Link { mutable: link } }, self.types.link(link, elem))
     }
 
     /// Reports `for &mut x in s` where `s` (the sequence `seq`) gives read access only.
@@ -240,6 +254,22 @@ impl<'p> Checker<'p> {
         let title = "link immutably: `for &x in ..`";
         let d = match f.binder {
             ast::ForBinder::Link { span, .. } => d.fix(Fix::replace(title, span, "&")),
+            _ => d.hint(title),
+        };
+        self.emit(d);
+    }
+
+    /// Reports `for x in s` where `s` (the sequence `seq`) does not own its move elements of type `elem`.
+    fn report_moved_elements(&mut self, f: &ForParts, seq: ExprId, elem: TyId) {
+        let (ts, es) = (self.ty_str(self.ety(seq)), self.ty_str(elem));
+        let d = self
+            .err(f.iter.span, format!("cannot move the elements of type `{}` out of `{}`", es, ts))
+            .note(format!("`{ts}` links to elements that it does not own, and values of `{es}` are moved, not copied"));
+        let title = "link to the elements: `for &x in ..`";
+        let d = match (f.binder, f.ty) {
+            (ast::ForBinder::Value { mutable: false }, None) => {
+                d.fix(Fix::replace(title, Span::new(f.binding.span.lo, f.binding.span.lo), "&"))
+            }
             _ => d.hint(title),
         };
         self.emit(d);

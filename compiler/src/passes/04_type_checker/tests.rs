@@ -19,7 +19,9 @@ mod symbols;
 mod traits;
 
 use super::check_program;
-use crate::datastructures::ir::hir::{BindingMode, Body, Coercion, ExprKind, ForIter, Intrinsic, Lit, PatKind};
+use crate::datastructures::ir::hir::{
+    BindingMode, Body, Coercion, ElemAccess, ExprKind, ForIter, Intrinsic, Lit, PatKind,
+};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::resolver::load_source;

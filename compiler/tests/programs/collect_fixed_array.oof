@@ -10,7 +10,7 @@ copy struct Point(i32 x, i32 y)
 
 i32 sum([]i32 xs) {
     mut s := 0
-    for x in xs { s += *x }
+    for x in xs { s += x }
     s
 }
 

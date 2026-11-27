@@ -26,7 +26,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::datastructures::ir::hir::{
-    BindingMode, Body, CaptureMode, Coercion, Cond, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatId, PatKind,
+    BindingMode, Body, CaptureMode, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatId,
+    PatKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -332,10 +333,11 @@ impl Classifier<'_, '_> {
             ExprKind::For { iter, body, .. } => {
                 match iter {
                     ForIter::Range { lo, hi, .. } => self.walk_all(&[*lo, *hi], Use::Value),
-                    ForIter::Elements { seq, mutable } => {
+                    ForIter::Elements { seq, access } => {
+                        let mutable = *access == ElemAccess::Link { mutable: true };
                         let su = match self.kind(self.ty(*seq)) {
                             TyKind::Slice { .. } => Use::Value,
-                            _ => Use::Link { mutable: *mutable },
+                            _ => Use::Link { mutable },
                         };
                         self.walk(*seq, su)
                     }

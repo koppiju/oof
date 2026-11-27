@@ -5,11 +5,22 @@ use super::Builder;
 use super::collect::ForBody;
 use super::scopes::{LoopCx, ScopeKind};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{Collect, ExprId, ForIter, Intrinsic, LocalId};
+use crate::datastructures::ir::hir::{Collect, ElemAccess, ExprId, ForIter, Intrinsic, LocalId};
 use crate::datastructures::ir::mir::{
     BlockId, Callee, Const, Local, Operand, Place, Projection, Rvalue, StatementKind,
 };
 use crate::datastructures::types::ty::TyKind;
+
+/// How the variable of a loop over the elements of a place gets each element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ElemMode {
+    /// a link to the element
+    Link { mutable: bool },
+    /// a copy of the element (the container stays usable)
+    Copy,
+    /// the element, moved out of the consumed container
+    Move,
+}
 
 /// The blocks of a `for` loop: the condition (`header`), the increment (`latch`, target of `continue`) and the
 /// block after the loop (`exit`).
@@ -49,12 +60,16 @@ impl Builder<'_, '_> {
         let blocks = LoopBlocks { header: self.new_block(), latch: self.new_block(), exit: self.new_block() };
         match iter {
             ForIter::Range { lo, hi, inclusive } => self.range_loop(binding, *lo, *hi, *inclusive, body, blocks),
-            ForIter::Elements { seq, mutable } => {
+            ForIter::Elements { seq, access } => {
                 let mut base = self.place(*seq);
                 if matches!(self.place_kind(&base), Some(TyKind::Link { .. } | TyKind::Owner(_))) {
                     base = base.project(Projection::Deref);
                 }
-                self.elements_loop(base, binding, Some(*mutable), body, blocks);
+                let mode = match access {
+                    ElemAccess::Link { mutable } => ElemMode::Link { mutable: *mutable },
+                    ElemAccess::Copy => ElemMode::Copy,
+                };
+                self.elements_loop(base, binding, mode, body, blocks);
             }
             ForIter::Consume { seq } => {
                 // the sequence is moved into an unscoped temporary; its elements are moved out one by one, the
@@ -65,7 +80,7 @@ impl Builder<'_, '_> {
                 let s =
                     if matches!(self.kind(sty), TyKind::Buffer(_)) { self.temp(sty) } else { self.temp_unscoped(sty) };
                 self.temp_scope(|this| this.expr_into(&Place::local(s), *seq));
-                self.elements_loop(Place::local(s), binding, None, body, blocks);
+                self.elements_loop(Place::local(s), binding, ElemMode::Move, body, blocks);
             }
         }
         self.cur = blocks.exit;
@@ -120,22 +135,22 @@ impl Builder<'_, '_> {
         self.goto(blocks.header);
     }
 
-    /// `for x in base` over the elements of an array, slice or buffer place: `x` links to the element
-    /// (`link == Some(mutable)`) or receives it by move (a consuming loop).
-    fn elements_loop(&mut self, base: Place, binding: LocalId, link: Option<bool>, body: &ForBody, blocks: LoopBlocks) {
+    /// `for x in base` over the elements of an array, slice or buffer place; `mode` says how `x` gets each element.
+    fn elements_loop(&mut self, base: Place, binding: LocalId, mode: ElemMode, body: &ForBody, blocks: LoopBlocks) {
         let usize = self.tcx.typed.common.usize;
         let idx = self.temp(usize);
         self.push(StatementKind::Assign(Place::local(idx), Rvalue::Use(self.usize_const(0))));
+        // a copying loop reads the length once: no link keeps the body from changing the container
+        let fixed_len = (mode == ElemMode::Copy).then(|| self.len_of(&base));
         self.goto(blocks.header);
         self.cur = blocks.header;
-        let len = self.temp(usize);
-        self.push(StatementKind::Assign(Place::local(len), Rvalue::Len(base.clone())));
+        let len = fixed_len.unwrap_or_else(|| self.len_of(&base));
         let c = self.compare(BinOp::Lt, Operand::Copy(Place::local(idx)), Operand::Copy(Place::local(len)));
         let body_bb = self.new_block();
         // consuming loops: on `break`, skip the current (moved) element and destroy the rest
-        let (done, brk) = match link {
-            Some(_) => (blocks.exit, blocks.exit),
-            None => (self.new_block(), self.new_block()),
+        let (done, brk) = match mode {
+            ElemMode::Move => (self.new_block(), self.new_block()),
+            _ => (blocks.exit, blocks.exit),
         };
         self.branch(c, body_bb, done);
         self.cur = body_bb;
@@ -144,19 +159,23 @@ impl Builder<'_, '_> {
         self.in_loop(lp, |this| {
             this.push_scope(ScopeKind::Block);
             let l = this.declare(binding);
-            match link {
-                Some(mutable) => {
-                    let desc = format!("bounds check: element of `{}`", this.desc(&base));
-                    this.bounds_check(idx, len, desc);
-                    this.assign(Place::local(l), Rvalue::Link { mutable, place: elem.clone() });
+            let value = match mode {
+                ElemMode::Link { mutable } => {
+                    this.element_bounds_check(&base, idx, len);
+                    Rvalue::Link { mutable, place: elem.clone() }
                 }
-                None => {
+                ElemMode::Copy => {
+                    let current = this.len_of(&base);
+                    this.element_bounds_check(&base, idx, current);
+                    Rvalue::Use(Operand::Copy(elem.clone()))
+                }
+                ElemMode::Move => {
                     let ty = this.body.locals[l.0 as usize].ty;
-                    let op =
-                        if this.tcx.is_copy(ty) { Operand::Copy(elem.clone()) } else { Operand::Move(elem.clone()) };
-                    this.assign(Place::local(l), Rvalue::Use(op));
+                    let copy = this.tcx.is_copy(ty);
+                    Rvalue::Use(if copy { Operand::Copy(elem.clone()) } else { Operand::Move(elem.clone()) })
                 }
-            }
+            };
+            this.assign(Place::local(l), value);
             this.for_body(body);
             this.pop_scope();
         });
@@ -164,7 +183,7 @@ impl Builder<'_, '_> {
         self.cur = blocks.latch;
         self.increment(idx, self.usize_const(1));
         self.goto(blocks.header);
-        if link.is_none() {
+        if mode == ElemMode::Move {
             self.cur = brk;
             self.increment(idx, self.usize_const(1));
             self.goto(done);
@@ -172,10 +191,22 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// A temporary holding the length of the sequence at `base`.
+    fn len_of(&mut self, base: &Place) -> Local {
+        let len = self.temp(self.tcx.typed.common.usize);
+        self.push(StatementKind::Assign(Place::local(len), Rvalue::Len(base.clone())));
+        len
+    }
+
+    /// The bounds check of the access to the element `idx` of `base`, whose length is in `len`.
+    fn element_bounds_check(&mut self, base: &Place, idx: Local, len: Local) {
+        let desc = format!("bounds check: element of `{}`", self.desc(base));
+        self.bounds_check(idx, len, desc);
+    }
+
     /// After a consuming loop (from `done`): destroys the elements `idx..len` that were not moved out, then, for a
     /// growable array, forgets all elements (`pop` into a zero-sized destination only shortens the buffer).
     fn drain_rest(&mut self, base: &Place, elem: &Place, idx: Local, len: Local, done: BlockId, exit: BlockId) {
-        let usize = self.tcx.typed.common.usize;
         let ety = self.place_ty_id(elem);
         self.cur = done;
         let more = self.compare(BinOp::Lt, Operand::Copy(Place::local(idx)), Operand::Copy(Place::local(len)));
@@ -185,8 +216,7 @@ impl Builder<'_, '_> {
         self.branch(more, drop_bb, after);
         if is_buffer {
             self.cur = after;
-            let n = self.temp(usize);
-            self.push(StatementKind::Assign(Place::local(n), Rvalue::Len(base.clone())));
+            let n = self.len_of(base);
             let nonempty = self.compare(BinOp::Lt, self.usize_const(0), Operand::Copy(Place::local(n)));
             let pop_bb = self.new_block();
             self.branch(nonempty, pop_bb, exit);

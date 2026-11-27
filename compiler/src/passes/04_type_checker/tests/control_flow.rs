@@ -29,7 +29,7 @@ fn loops_and_breaks() {
 #[test]
 fn for_loops() {
     let t = ok_main(
-        "[u32; 4] a = [1, 2, 3, 4]\nmut u32 total = 0\nfor i in 0..a.len { total += a[i] }\nfor x in &a { total += *x }\nfor y in a { total += y }\nfor u8 k in 0..=10 { }\nmut [u32] v = new [u32]\nfor e in &mut v { *e = 0 }\nfor c in 'a'..='z' { }\n[]u32 s = &a\nfor q in s { total += *q }",
+        "[u32; 4] a = [1, 2, 3, 4]\nmut u32 total = 0\nfor i in 0..a.len { total += a[i] }\nfor x in &a { total += *x }\nfor y in a { total += y }\nfor u8 k in 0..=10 { }\nmut [u32] v = new [u32]\nfor e in &mut v { *e = 0 }\nfor c in 'a'..='z' { }\n[]u32 s = &a\nfor q in s { total += q }\nfor &r in s { total += *r }",
     );
     let b = main_body(&t);
     let x = b.locals.iter().find(|l| l.name == "x").unwrap();
@@ -43,17 +43,20 @@ fn for_loops() {
     err_main("for x in 0.0..1.0 { }", "the bounds of a range must be integers or characters, found `f64`");
 }
 
-/// D94: the binder says how the loop variable gets the elements: `&x` / `&mut x` (or an annotated link type) link
-/// to them, `x` moves them out of the consumed container.
+/// D94: the binder says how the loop variable gets the elements; over an owning container, copy elements are copied
+/// (the container stays usable) and move elements are moved out of the consumed container.
 #[test]
 fn for_loop_binders() {
     let src = "struct T(u32 n)\nimpl T { u32 .get() { this.n }\n u0 drop(Self self) {} }\nu8 main() {\n";
     let t = ok(&format!(
         "{src}mut ts := new [T(1), T(2)]\nfor &t in ts {{ u32 a = t.get() }}\nfor &mut m in ts {{ m.n = 3 }}\n\
-         for &mut T w in ts {{ w.n = 4 }}\nfor v in ts {{ v->drop() }}\n0\n}}"
+         for &mut T w in ts {{ w.n = 4 }}\nfor v in ts {{ v->drop() }}\nmut xs := new [1u32]\nfor x in xs {{ xs.push(x) }}\n\
+         for mut y in xs {{ y += 1 }}\no := new [5u32, 6]\nfor z in o {{ }}\n0\n}}"
     ));
     // (struct types are rendered as `struct` here)
-    for (name, ty) in [("t", "&struct"), ("m", "&mut struct"), ("w", "&mut struct"), ("v", "struct")] {
+    let tys =
+        [("t", "&struct"), ("m", "&mut struct"), ("w", "&mut struct"), ("v", "struct"), ("x", "u32"), ("z", "u32")];
+    for (name, ty) in tys {
         assert_eq!(local_ty(&t, name), ty, "{name}");
     }
     let iters: Vec<&ForIter> = main_body(&t)
@@ -64,10 +67,12 @@ fn for_loop_binders() {
             _ => None,
         })
         .collect();
-    assert!(matches!(iters[0], ForIter::Elements { mutable: false, .. }));
     assert!(matches!(iters[3], ForIter::Consume { .. }));
+    assert!(matches!(iters[4], ForIter::Elements { access: ElemAccess::Copy, .. }));
     err_main("xs := new [1u32]\nfor &mut x in xs { }", "cannot iterate mutably over this place");
     err_main("[]u32 s = &[1, 2]\nfor &mut x in s { }", "cannot iterate mutably over the elements of `[]u32`");
+    let moved = fixed("u0 f([]Promise[u32] s) { for p in s { } }\nu8 main() { 0 }", "cannot move the elements");
+    assert_eq!(moved, "u0 f([]Promise[u32] s) { for &p in s { } }\nu8 main() { 0 }");
     assert_eq!(fixed("u8 main() { for &i in 0..3 { }\n0 }", "cannot link"), "u8 main() { for i in 0..3 { }\n0 }");
     err_main("xs := new [1u32]\nfor &x in &xs { }", "the iterand `&a` already links to the elements");
 }
