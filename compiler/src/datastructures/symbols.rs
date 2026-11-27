@@ -62,6 +62,8 @@ pub struct Symbol {
     /// declared implicitly (the receiver `this`, located at the name of its method): `name_span` is not a
     /// declaration of the symbol
     pub implicit: bool,
+    /// a variable that can be assigned: a local, parameter or global declared `mut` or `smu`
+    pub mutable: bool,
 }
 
 /// A use of a name.
@@ -170,6 +172,7 @@ mod tests {
             signature: name.into(),
             docs: None,
             implicit: false,
+            mutable: false,
         }
     }
 

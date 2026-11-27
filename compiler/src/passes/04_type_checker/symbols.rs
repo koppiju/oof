@@ -60,6 +60,14 @@ struct Decl<'d> {
     span: Span,
     parent: Option<SymbolId>,
     signature: String,
+    /// a global declared `mut` or `smu`
+    mutable: bool,
+}
+
+impl<'d> Decl<'d> {
+    fn new(name: &'d ast::Ident, kind: SymbolKind, span: Span, parent: Option<SymbolId>, signature: String) -> Self {
+        Decl { name, kind, span, parent, signature, mutable: false }
+    }
 }
 
 impl Declarations<'_> {
@@ -74,6 +82,7 @@ impl Declarations<'_> {
             signature: format!("module {}", module.name),
             docs: None,
             implicit: false,
+            mutable: false,
         };
         self.table.add(Entity::Module(module.id), symbol);
         for item in &module.ast.items {
@@ -93,6 +102,7 @@ impl Declarations<'_> {
             signature: decl.signature,
             docs: doc_comment(&module.source, decl.span.lo),
             implicit: false,
+            mutable: decl.mutable,
         };
         Some(self.table.add(Entity::Def(def?), symbol))
     }
@@ -103,7 +113,7 @@ impl Declarations<'_> {
 
     fn declare_item(&mut self, module: &ModuleData, item: &ast::Item, parent: Option<SymbolId>) {
         let def = self.def(module.id, item.id);
-        let decl = |name, kind, signature| Decl { name, kind, span: item.span, parent, signature };
+        let decl = |name, kind, signature| Decl::new(name, kind, item.span, parent, signature);
         match &item.kind {
             ItemKind::Use(_) => {}
             ItemKind::Extend(e) => self.declare_extensions(module, item, e),
@@ -113,7 +123,7 @@ impl Declarations<'_> {
                 for f in &s.fields {
                     let fd = self.def(module.id, f.id);
                     let signature = self.signatures.field_decl(f.is_pub, self.field_ty(def, fd), &f.name.name);
-                    let decl = Decl { name: &f.name, kind: SymbolKind::Field, span: f.span, parent: id, signature };
+                    let decl = Decl::new(&f.name, SymbolKind::Field, f.span, id, signature);
                     self.declare(module, fd, decl);
                 }
             }
@@ -123,7 +133,7 @@ impl Declarations<'_> {
                 for v in &e.variants {
                     let vd = self.def(module.id, v.id);
                     let signature = self.variant_signature(&e.name.name, def, vd);
-                    let decl = Decl { name: &v.name, kind: SymbolKind::Variant, span: v.span, parent: id, signature };
+                    let decl = Decl::new(&v.name, SymbolKind::Variant, v.span, id, signature);
                     self.declare(module, vd, decl);
                 }
             }
@@ -132,7 +142,7 @@ impl Declarations<'_> {
                 if let (ast::ErrsetBody::Enumeration(ids), Some(d)) = (&e.body, def) {
                     for (ident, id_def) in ids.iter().zip(self.program.children(d)) {
                         let signature = format!("{}::{}", e.name.name, ident.name);
-                        let decl = Decl { name: ident, kind: SymbolKind::ErrorId, span: ident.span, parent: id, signature };
+                        let decl = Decl::new(ident, SymbolKind::ErrorId, ident.span, id, signature);
                         self.declare(module, Some(*id_def), decl);
                     }
                 }
@@ -148,7 +158,8 @@ impl Declarations<'_> {
             }
             ItemKind::Static(s) => {
                 let signature = def.map(|d| self.signatures.global(d, s)).unwrap_or_default();
-                self.declare(module, def, decl(&s.name, SymbolKind::Global, signature));
+                let mutable = s.modifier != ast::DeclModifier::None;
+                self.declare(module, def, Decl { mutable, ..decl(&s.name, SymbolKind::Global, signature) });
             }
             ItemKind::Trait(t) => {
                 let id = self.declare(module, def, decl(&t.name, SymbolKind::Trait, signatures::trait_(t)));
@@ -180,7 +191,7 @@ impl Declarations<'_> {
             let name = entry.alias.as_ref().unwrap_or(&entry.name);
             let Some(Binding::Def(def)) = module.names.get(&name.name) else { continue };
             let signature = format!("extend {}", module.source.get(item.span.lo..item.span.hi).unwrap_or(&name.name));
-            let decl = Decl { name, kind: SymbolKind::Extension, span: item.span, parent: None, signature };
+            let decl = Decl::new(name, SymbolKind::Extension, item.span, None, signature);
             self.declare(module, Some(*def), decl);
         }
     }
@@ -224,6 +235,7 @@ impl Declarations<'_> {
                 signature: self.signatures.local(l),
                 docs: None,
                 implicit: l.kind == hir::LocalKind::This,
+                mutable: l.mutable || l.smu,
             };
             self.table.add(Entity::Local { owner, local: hir::LocalId(i as u32) }, symbol);
         }
