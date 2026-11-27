@@ -344,3 +344,40 @@ fn half_written_code_keeps_the_symbols_and_diagnostics_of_intact_functions() {
     assert!(hover.contains("Point p"), "{hover}");
     client.shutdown();
 }
+
+/// The code actions at the start of the document `uri`.
+fn first_line_actions(client: &mut Client, uri: &str) -> Vec<Value> {
+    let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } });
+    let params = json!({ "textDocument": { "uri": uri }, "range": range, "context": { "diagnostics": [] } });
+    client.request("textDocument/codeAction", params).as_array().unwrap().clone()
+}
+
+#[test]
+fn fixes_of_diagnostics_are_quick_fixes() {
+    let main = uri(&workspace("code_actions").join("main.oof"));
+    let text = "class Node(i32 v)\nstatic u32 N = 1\nu8 main() { 0 }\n";
+    let mut client = Client::start();
+    assert_eq!(client.capabilities["codeActionProvider"]["codeActionKinds"], json!(["quickfix"]));
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main).len(), 2);
+    let actions = first_line_actions(&mut client, &main);
+    let titles: Vec<&str> = actions.iter().map(|a| a["title"].as_str().unwrap()).collect();
+    assert_eq!(
+        titles,
+        vec!["Replace `class` by `struct`", "Replace `class` by `struct` and add `@affine` if values may go out of scope"]
+    );
+    assert_eq!(actions[0]["kind"], json!("quickfix"));
+    assert_eq!(actions[0]["isPreferred"], json!(true));
+    assert!(actions[0]["diagnostics"][0]["message"].as_str().unwrap().starts_with("`class` is gone"));
+    let edits = &actions[1]["edit"]["changes"][&main];
+    assert_eq!(edits[0], json!({ "range": { "start": position(text, "class", 0), "end": position(text, "class", 0) }, "newText": "@affine " }));
+    assert_eq!(edits[1]["newText"], json!("struct"));
+    // the second line: remove `static`
+    let range = json!({ "start": { "line": 1, "character": 3 }, "end": { "line": 1, "character": 3 } });
+    let params = json!({ "textDocument": { "uri": main }, "range": range, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    assert_eq!(actions[0]["title"], json!("Remove `static`"));
+    let edit = &actions[0]["edit"]["changes"][&main][0];
+    assert_eq!((edit["range"]["end"]["character"].clone(), edit["newText"].clone()), (json!(7), json!("")));
+    client.shutdown();
+}

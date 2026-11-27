@@ -1,0 +1,128 @@
+//! The requests about documents: the capabilities that announce them and their dispatch to the features of a file.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use lsp_types::{
+    CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability,
+    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, HoverParams,
+    HoverProviderCapability, Location, OneOf, ReferenceParams, SaveOptions, ServerCapabilities,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Url,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use super::analysis::Analysis;
+use super::features::FileView;
+
+/// The requests about a document that the server answers (besides the lifecycle requests).
+const DOCUMENT_REQUESTS: [&str; 5] = [
+    "textDocument/hover",
+    "textDocument/definition",
+    "textDocument/references",
+    "textDocument/documentSymbol",
+    "textDocument/codeAction",
+];
+
+/// Whether `method` is a request about a document that the server answers.
+pub fn is_document_request(method: &str) -> bool {
+    DOCUMENT_REQUESTS.contains(&method)
+}
+
+/// The capabilities of the server: full document synchronization (diagnostics are pushed) and the document requests.
+pub fn capabilities() -> ServerCapabilities {
+    let sync = TextDocumentSyncOptions {
+        open_close: Some(true),
+        change: Some(TextDocumentSyncKind::FULL),
+        save: Some(TextDocumentSyncSaveOptions::SaveOptions(SaveOptions { include_text: Some(false) })),
+        ..TextDocumentSyncOptions::default()
+    };
+    let code_actions = CodeActionOptions { code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]), ..Default::default() };
+    ServerCapabilities {
+        text_document_sync: Some(TextDocumentSyncCapability::Options(sync)),
+        hover_provider: Some(HoverProviderCapability::Simple(true)),
+        definition_provider: Some(OneOf::Left(true)),
+        references_provider: Some(OneOf::Left(true)),
+        document_symbol_provider: Some(OneOf::Left(true)),
+        code_action_provider: Some(CodeActionProviderCapability::Options(code_actions)),
+        ..ServerCapabilities::default()
+    }
+}
+
+/// The open documents with their analysis, as the subject of document requests.
+pub struct Documents<'s> {
+    pub analysis: &'s Analysis,
+    /// the open documents, by path, with the URI the client opened them with
+    pub open: &'s BTreeMap<PathBuf, Url>,
+}
+
+impl Documents<'_> {
+    /// The result of the document request `method` (see [`is_document_request`]); an error message if the
+    /// parameters are malformed. Requests about files that no analysed program contains have the result `null`.
+    pub fn answer(&self, method: &str, params: Value) -> Result<Value, String> {
+        let result = match method {
+            "textDocument/hover" => {
+                let p: HoverParams = request_params(params)?;
+                let at = p.text_document_position_params;
+                to_value(self.with_file(&at.text_document.uri, |file| file.hover(at.position)).flatten())
+            }
+            "textDocument/definition" => {
+                let p: GotoDefinitionParams = request_params(params)?;
+                let at = p.text_document_position_params;
+                let location = self.with_file(&at.text_document.uri, |file| file.definition(at.position)).flatten();
+                to_value(location.map(|l| GotoDefinitionResponse::Scalar(self.client_location(l))))
+            }
+            "textDocument/references" => {
+                let p: ReferenceParams = request_params(params)?;
+                let at = p.text_document_position;
+                let include_declaration = p.context.include_declaration;
+                let locations =
+                    self.with_file(&at.text_document.uri, |file| file.references(at.position, include_declaration));
+                to_value(locations.map(|ls| ls.into_iter().map(|l| self.client_location(l)).collect::<Vec<_>>()))
+            }
+            "textDocument/documentSymbol" => {
+                let p: DocumentSymbolParams = request_params(params)?;
+                let symbols = |file: &FileView| DocumentSymbolResponse::Nested(file.document_symbols());
+                to_value(self.with_file(&p.text_document.uri, symbols))
+            }
+            "textDocument/codeAction" => {
+                let p: CodeActionParams = request_params(params)?;
+                let uri = &p.text_document.uri;
+                let actions = |file: &FileView| -> Vec<CodeActionOrCommand> {
+                    file.code_actions(uri, p.range).into_iter().map(CodeActionOrCommand::CodeAction).collect()
+                };
+                to_value(self.with_file(uri, actions))
+            }
+            _ => unreachable!("`{method}` is not a document request"),
+        };
+        Ok(result)
+    }
+
+    /// Runs `f` on the file `uri` of the program that owns it; `None` if no analysed program contains the file.
+    fn with_file<T>(&self, uri: &Url, f: impl FnOnce(&FileView) -> T) -> Option<T> {
+        let path = uri.to_file_path().ok()?;
+        let (program, module) = self.analysis.file(&path)?;
+        Some(f(&FileView::new(program, module)))
+    }
+
+    /// `location` with the URI spelled as the client spelled it (see [`client_uri`]).
+    fn client_location(&self, location: Location) -> Location {
+        Location { uri: client_uri(self.open, location.uri), range: location.range }
+    }
+}
+
+/// The URI of a file as the client spelled it when it opened the file (clients may escape characters differently),
+/// or `uri` itself for files that are not open.
+pub fn client_uri(open: &BTreeMap<PathBuf, Url>, uri: Url) -> Url {
+    let opened = uri.to_file_path().ok().and_then(|path| open.get(&path));
+    opened.cloned().unwrap_or(uri)
+}
+
+/// The parameters of a request, or the message of the error response if they are malformed.
+fn request_params<T: DeserializeOwned>(params: Value) -> Result<T, String> {
+    serde_json::from_value(params).map_err(|e| format!("invalid parameters: {e}"))
+}
+
+pub fn to_value(value: impl serde::Serialize) -> Value {
+    serde_json::to_value(value).expect("LSP types serialize to JSON")
+}

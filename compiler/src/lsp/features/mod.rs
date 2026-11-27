@@ -2,7 +2,9 @@
 //! file (`analysis`: the symbol table, the typed bodies) and from its diagnostics; no pass runs for a request.
 //!
 //! - [`navigation`]: hover, go to definition, find references and document symbols
+//! - [`code_actions`]: the mechanical fixes of the diagnostics
 
+mod code_actions;
 mod navigation;
 
 use lsp_types::{Position, Range};
