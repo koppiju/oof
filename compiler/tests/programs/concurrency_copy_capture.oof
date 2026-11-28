@@ -1,7 +1,8 @@
 //@ run
 // Contexts capture the copy values they use by value (D95): `id` is printed inside the context of `worker`, which
 // gets its own copy of it, so the promise of `worker` may be returned. Ten workers count the shared global `x` up
-// together; only the final count is printed, as the order of the threads is not deterministic.
+// together; only the final count is printed, as the order of the threads is not deterministic. The consuming loop
+// joins every worker (D94, D101), so `workers` needs no `mut`.
 use std.io
 
 bool VERBOSE = false
@@ -19,8 +20,8 @@ Promise[u0] worker(u8 id) {
 }
 
 u8 main() {
-    mut workers := for i in 0 .. 10u8 { worker(i) }
-    while some(w) = workers.pop() { Promise::join(w) }
+    workers := for i in 0 .. 10u8 { worker(i) }
+    for w in workers { w->join() }
     lock x as r { io::println("x = %", r) }
     0
 }

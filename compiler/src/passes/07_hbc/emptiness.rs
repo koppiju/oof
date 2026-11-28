@@ -9,12 +9,15 @@
 //!   `pop(P)`),
 //! - `NonEmpty(P)`: the array at `P` holds an element (after `push(P, x)`),
 //! - `PopOf(o, P)`: the optional local `o` holds the result of `pop(P)`,
-//! - `IsSomeOf(c, o)`: the boolean local `c` holds `is_some(o)`.
+//! - `IsSomeOf(c, o)`: the boolean local `c` holds `is_some(o)`,
+//! - `LenOf(n, P)`: the local `n` holds the length of the array at `P`,
+//! - `LengthTest(c, P, b)`: the boolean local `c` holds whether the array at `P` is not empty (`b`: `c` is `0 < n`,
+//!   `n > 0` or `n != 0` with `LenOf(n, P)`) or is empty (`n == 0`); a branch on `c` tells on each edge.
 //!
 //! A check on `P` is proven if `Empty(P)` holds, refuted (a compile error: it fails whenever it is executed) if
 //! `NonEmpty(P)` holds, and residual otherwise. This proves the canonical pattern of spawning contexts into an
-//! array and joining them all, `while some(p) = ps.pop() { Promise::join(p) }`, right before the array's
-//! destruction.
+//! array and joining them all, `while some(p) = ps.pop() { p->join() }` or `for p in ps { p->join() }` (whose
+//! consumed array forgets its elements until its length is 0), right before the array's destruction.
 //!
 //! *Soundness.* A fact about `P` is generated only by the statements above and killed by every statement that may
 //! change the array: an assignment to, a move out of or the destruction of any place of `P`'s local, and every
@@ -27,9 +30,10 @@ use std::collections::{HashMap, HashSet};
 use super::dataflow::{Edges, Visit, calls_before, forward};
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
+use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Const, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -80,6 +84,10 @@ enum Fact {
     NonEmpty(Place),
     PopOf(Local, Place),
     IsSomeOf(Local, Local),
+    /// the local holds the length of the array at the place
+    LenOf(Local, Place),
+    /// the boolean local holds whether the array at the place is not empty (`true`) or is empty (`false`)
+    LengthTest(Local, Place, bool),
 }
 
 type State = HashSet<Fact>;
@@ -90,6 +98,21 @@ fn mentions(f: &Fact, l: Local) -> bool {
         Fact::Empty(p) | Fact::NonEmpty(p) => p.local == l,
         Fact::PopOf(o, p) => *o == l || p.local == l,
         Fact::IsSomeOf(c, o) => *c == l || *o == l,
+        Fact::LenOf(n, p) | Fact::LengthTest(n, p, _) => *n == l || p.local == l,
+    }
+}
+
+/// The local `n` that the comparison `a op b` compares with 0, and whether it holds iff `n` is not 0 (`0 < n`,
+/// `n > 0`, `n != 0`) or iff it is 0 (`n == 0`).
+fn zero_test(op: BinOp, a: &Operand, b: &Operand) -> Option<(Local, bool)> {
+    let zero = |o: &Operand| matches!(o, Operand::Const(Const::Int { value: 0, .. }));
+    let local = |o: &Operand| o.place().and_then(Place::whole_local);
+    match op {
+        BinOp::Lt if zero(a) => Some((local(b)?, true)),
+        BinOp::Gt if zero(b) => Some((local(a)?, true)),
+        BinOp::Ne | BinOp::Eq if zero(b) => Some((local(a)?, op == BinOp::Ne)),
+        BinOp::Ne | BinOp::Eq if zero(a) => Some((local(b)?, op == BinOp::Ne)),
+        _ => None,
     }
 }
 
@@ -150,6 +173,17 @@ impl<'r> Emptiness<'r> {
     fn statement(&self, s: &mut State, st: &StatementKind) {
         match st {
             StatementKind::Assign(dest, rv) => {
+                // a test of a length, read before its operand (often moved) is killed
+                let length_test = match (rv, dest.whole_local()) {
+                    (Rvalue::Binary(op, a, b), Some(c)) => zero_test(*op, a, b).and_then(|(n, nonzero)| {
+                        let array = s.iter().find_map(|f| match f {
+                            Fact::LenOf(m, p) if *m == n => Some(p.clone()),
+                            _ => None,
+                        });
+                        array.map(|p| Fact::LengthTest(c, p, nonzero))
+                    }),
+                    _ => None,
+                };
                 for o in rv.operands() {
                     if let Operand::Move(p) = o {
                         Self::write(s, p);
@@ -165,8 +199,14 @@ impl<'r> Emptiness<'r> {
                             s.insert(Fact::IsSomeOf(c, o));
                         }
                     }
+                    Rvalue::Len(p) if self.tracked(p) => {
+                        if let Some(n) = dest.whole_local() {
+                            s.insert(Fact::LenOf(n, p.clone()));
+                        }
+                    }
                     _ => {}
                 }
+                s.extend(length_test);
             }
             StatementKind::SetNone(p) | StatementKind::Drop(p) => Self::write(s, p),
             StatementKind::DestroyGroup { places, .. } => places.iter().for_each(|p| Self::write(s, p)),
@@ -222,6 +262,23 @@ impl<'r> Emptiness<'r> {
             .collect()
     }
 
+    /// The arrays whose length the boolean local `c` tests: with whether `c` holds iff the array is not empty.
+    fn length_tested_by(s: &State, c: Local) -> Vec<(Place, bool)> {
+        let tests = s.iter().filter_map(|f| match f {
+            Fact::LengthTest(x, p, nonzero) if *x == c => Some((p.clone(), *nonzero)),
+            _ => None,
+        });
+        tests.collect()
+    }
+
+    /// `s` with the fact that the array at `p` is empty (`true`) or holds an element.
+    fn with_emptiness(mut s: State, p: Place, empty: bool) -> State {
+        s.remove(&Fact::NonEmpty(p.clone()));
+        s.remove(&Fact::Empty(p.clone()));
+        s.insert(if empty { Fact::Empty(p) } else { Fact::NonEmpty(p) });
+        s
+    }
+
     fn edges(&self, b: usize, s: &State) -> Edges<State> {
         let mut s = s.clone();
         let bb = &self.body.blocks[b];
@@ -232,12 +289,15 @@ impl<'r> Emptiness<'r> {
         if let TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), then, else_ } = &bb.terminator.kind
             && let Some(c) = c.whole_local()
         {
-            let mut none = s.clone();
+            let (mut yes, mut no) = (s.clone(), s.clone());
             for p in Self::emptied_by(&s, c) {
-                none.remove(&Fact::NonEmpty(p.clone()));
-                none.insert(Fact::Empty(p));
+                no = Self::with_emptiness(no, p, true);
             }
-            return vec![(*then, Some(s)), (*else_, Some(none))];
+            for (p, nonzero) in Self::length_tested_by(&s, c) {
+                yes = Self::with_emptiness(yes, p.clone(), !nonzero);
+                no = Self::with_emptiness(no, p, nonzero);
+            }
+            return vec![(*then, Some(yes)), (*else_, Some(no))];
         }
         successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
     }
