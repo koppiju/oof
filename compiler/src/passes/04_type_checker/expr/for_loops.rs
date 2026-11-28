@@ -5,7 +5,8 @@
 //!   `for &T x in a`, whose annotation is the link type;
 //! - `for x in a` over an *owning container* (an array, a growable array, or an owner of one) copies the elements
 //!   of a place if they are copy values (the container stays usable); otherwise the container is consumed and each
-//!   element is moved into `x`;
+//!   element is moved into `x`. Leaving a consuming loop early destroys the elements not reached yet, which is an
+//!   error for linear elements;
 //! - `for x in s` over a slice (or a link to an array or growable array) copies copy elements; move elements can
 //!   only be linked.
 //!
@@ -79,6 +80,9 @@ impl<'p> Checker<'p> {
         let body_id = self.check_block(f.body, body_ex);
         self.b.pop_scope();
         let lp = self.b.loops.pop().expect("the loop of the body");
+        if matches!(it, ForIter::Consume { .. }) {
+            self.check_early_exits(&lp, f.iter.span, elem);
+        }
         let count = if lp.has_break || lp.has_continue { None } else { self.iteration_count(f.iter, &it) };
         let (body_id, collect, ty) = self.collect_for(body_id, f.body.span, ex, count);
         self.add_expr(ExprKind::For { binding: l, iter: it, body: body_id, collect }, ty, span, origin)
@@ -288,5 +292,28 @@ impl<'p> Checker<'p> {
             }
             _ => None,
         }
+    }
+
+    /// A consuming loop over linear elements (of type `elem`; the iterand is at `iter`) must not be left early: the
+    /// elements not reached yet would be destroyed (D94).
+    fn check_early_exits(&mut self, lp: &LoopCx, iter: Span, elem: TyId) {
+        let Some((first, rest)) = lp.early_exits.split_first() else { return };
+        if self.affinity(elem).holds_in(self.module) {
+            return;
+        }
+        let ts = self.ty_str(elem);
+        let mut d = self
+            .err(*first, "the loop is left here before it has consumed every element")
+            .local_label(iter, format!("the loop moves the elements of type `{ts}` out of this one by one"));
+        for exit in rest {
+            d = d.local_label(*exit, "the loop may also be left here");
+        }
+        let d = d
+            .note(format!(
+                "leaving the loop early destroys the elements not reached yet, but values of the linear type `{ts}` \
+                 cannot be destroyed implicitly"
+            ))
+            .hint("consume every element in the body, or keep the rest in the array: `while some(x) = a.pop() { .. }`");
+        self.emit(d);
     }
 }

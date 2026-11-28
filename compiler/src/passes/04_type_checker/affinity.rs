@@ -34,7 +34,7 @@ pub(super) enum Affinity {
 }
 
 impl Affinity {
-    fn holds_in(self, module: ModuleId) -> bool {
+    pub(super) fn holds_in(self, module: ModuleId) -> bool {
         match self {
             Affinity::Everywhere => true,
             Affinity::Module(m) => m == module,

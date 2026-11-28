@@ -207,6 +207,7 @@ impl<'p> Checker<'p> {
         let operator = Span::new(span.hi.saturating_sub(1), span.hi);
         let Some(fc) = self.check_fallible_call(expr, "`!`", Some(operator)) else { return self.error_expr(span, origin) };
         self.check_may_fail(fc.errset, "forward", span);
+        self.leave_all_loops(span);
         self.handled(fc, Handler::Forward, span, origin)
     }
 
@@ -242,6 +243,9 @@ impl<'p> Checker<'p> {
         };
         let never = self.common.never;
         let Some(error) = error else { return self.add_expr(ExprKind::Error, never, span, origin) };
+        if !abort {
+            self.leave_all_loops(span);
+        }
         let kind = if abort { ExprKind::PanicWithError(error) } else { ExprKind::Throw(error) };
         self.add_expr(kind, never, span, origin)
     }

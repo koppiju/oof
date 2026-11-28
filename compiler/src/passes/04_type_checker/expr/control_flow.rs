@@ -218,6 +218,7 @@ impl<'p> Checker<'p> {
             return self.add_expr(ExprKind::Error, never, span, origin);
         };
         self.b.loops[idx].has_break = true;
+        self.b.loops[idx].early_exits.push(span);
         let v = match value {
             Some(v) => Some(self.check_break_value(idx, v)),
             None => {
@@ -226,6 +227,11 @@ impl<'p> Checker<'p> {
             }
         };
         self.add_expr(ExprKind::Break { value: v }, never, span, origin)
+    }
+
+    /// Records that the code at `span` (a `return`, an error forward or a throw) leaves every enclosing loop.
+    pub(super) fn leave_all_loops(&mut self, span: Span) {
+        self.b.loops.iter_mut().for_each(|lp| lp.early_exits.push(span));
     }
 
     /// The operand of `break e` leaving the loop `self.b.loops[idx]`.
@@ -299,6 +305,7 @@ impl<'p> Checker<'p> {
 
     pub(super) fn check_return(&mut self, value: Option<&ast::Expr>, span: Span, origin: ast::NodeId) -> ExprId {
         let never = self.common.never;
+        self.leave_all_loops(span);
         if self.b.context_depth > 0 {
             let d = self
                 .err(span, "`return` cannot be used in a `context` block")

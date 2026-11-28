@@ -77,6 +77,25 @@ fn for_loop_binders() {
     err_main("xs := new [1u32]\nfor &x in &xs { }", "the iterand `&a` already links to the elements");
 }
 
+/// D94: leaving a consuming loop over linear elements early would destroy the elements not reached yet.
+#[test]
+fn consuming_loops_over_linear_elements_are_not_left_early() {
+    let spawn = "ps := for i in 0..3 { context { i } }\n";
+    ok_main(&format!("{spawn}mut s := 0\nfor p in ps {{ s += p->join()\n if s > 1 {{ continue }} }}"));
+    err_labeled(
+        &format!("u8 main() {{\n{spawn}mut s := 0\nfor p in ps {{ s += p->join()\n if s > 1 {{ break }} }}\n0\n}}"),
+        "the loop is left here before it has consumed every element",
+        &["the loop moves the elements of type `Promise[i32]` out of this one by one"],
+    );
+    err(
+        &format!("u8 main() {{\n{spawn}for p in ps {{ discard p->join()\n return 1 }}\n0\n}}"),
+        "while some(x) = a.pop()",
+    );
+    // a nested loop's `break` leaves only the nested loop; affine elements may be destroyed
+    ok_main(&format!("{spawn}for p in ps {{ discard p->join()\n for i in 0..2 {{ break }} }}"));
+    ok_main("ns := new [new 1u32, new 2u32]\nfor n in ns { if *n > 1 { break } }");
+}
+
 /// Untyped range bounds take their type from the uses of the loop variable, defaulting to `i32`.
 #[test]
 fn for_range_type_inferred_from_uses() {

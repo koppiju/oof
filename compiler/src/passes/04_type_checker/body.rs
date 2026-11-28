@@ -31,11 +31,14 @@ pub(super) struct LoopCx {
     pub has_break: bool,
     /// the loop is the target of a `continue` (a collecting `for` then may skip elements, D65)
     pub has_continue: bool,
+    /// where the loop may be left before its end: the `break`s leaving it, the `return`s, error forwards (`!`) and
+    /// throws (`oof`) inside it (a consuming `for` loop then destroys the remaining elements, D94)
+    pub early_exits: Vec<Span>,
 }
 
 impl LoopCx {
     pub(super) fn new(is_loop: bool, coerce_to: Option<TyId>) -> LoopCx {
-        LoopCx { is_loop, break_ty: None, coerce_to, has_break: false, has_continue: false }
+        LoopCx { is_loop, break_ty: None, coerce_to, has_break: false, has_continue: false, early_exits: Vec::new() }
     }
 }
 

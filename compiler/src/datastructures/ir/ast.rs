@@ -438,8 +438,7 @@ pub struct Arg {
 /// How the variable of a `for` loop is bound to the elements (D94).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForBinder {
-    /// `for x` / `for mut x`: the variable gets each element as the iterand yields it (moved out of a consumed
-    /// container, or a link into a slice)
+    /// `for x` / `for mut x`: the variable holds each element (moved out of a consumed container, or copied)
     Value { mutable: bool },
     /// `for &x` / `for &mut x` (written at `span`): the variable links to each element
     Link { mutable: bool, span: Span },
