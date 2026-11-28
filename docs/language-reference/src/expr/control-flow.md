@@ -126,7 +126,7 @@ current length (bounds check `B`, proven when the container does not change in t
 **Consuming loops.** Iterating with `for x` over an owning container of move elements *consumes* it: the container
 is moved into the loop (so it need not be `mut`, and a place is moved-out afterwards), each element is moved into
 `x`, and the container is destroyed after the loop. A consumed growable array is empty when it is destroyed, which
-the compiler knows statically (see [emptiness](../hbc/runtime-checks.md#emptiness)). If the loop is left early by
+the compiler knows statically (see [arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements)). If the loop is left early by
 `break`, `return` or a thrown or forwarded error, the loop variable is destroyed first and then the elements that
 have not been visited yet, in increasing index order. For a linear element type (see
 [Destructors](../ownership/lifecycle.md#destructors)), that is a compile error: the loop must reach every element,

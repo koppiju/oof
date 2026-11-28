@@ -18,7 +18,7 @@ Each entry consists of
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
 | kind | *check*, *bookkeeping*, *assumption* or *blocking* (an operation that may wait for another thread, `K`) |
-| category | lifetime, relocation, access, ownership, initialization, bounds, linearity (`E`), isolation, deadlock or blocking |
+| category | lifetime, relocation, access, ownership, initialization, bounds, isolation, deadlock or blocking |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying owner 'head'" |
 | reasons | the sources of uncertainty that prevented a proof |
@@ -78,8 +78,7 @@ A reason names a fact the analysis could not establish and why:
 ## Refuted checks
 
 A check that fails *whenever it is executed* — a lifetime check while a link definitely still points into the
-destroyed storage, an emptiness check on an array that definitely holds an element, a lock or join while a lock is
-definitely held — is not reported as an entry but rejected with a compile error (with optimized instrumentation;
+destroyed storage, a lock or join while a lock is definitely held — is not reported as an entry but rejected with a compile error (with optimized instrumentation;
 `--hbc=full` reports nothing as refuted and leaves the failure to run time).
 
 Refutation requires that the check can be executed at all. A check is not refuted if it lies on a path that no

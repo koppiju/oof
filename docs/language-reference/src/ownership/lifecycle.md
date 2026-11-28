@@ -102,9 +102,8 @@ Two kinds of values hold no linear value even though their type could:
   somewhere in the function: a value may then be stored into it through the link at any time, so it counts as
   possibly holding a value and must not go out of scope (let the callee return the value instead of storing it
   through a link);
-- an empty growable array: a `[T]` of a linear `T` may be destroyed, and its destruction is preceded by the runtime
-  check `E` that it is empty ([emptiness](../hbc/runtime-checks.md#emptiness)), proven statically where the
-  compiler knows the array is empty (e.g. right after `pop` returned `none`).
+- an empty growable array: a `[T]` of a linear `T` may be destroyed where the compiler proves it empty (see
+  [Arrays of linear elements](#arrays-of-linear-elements)).
 
 Destructors run in a fixed order. When several objects are destroyed together — all variables leaving a scope, an
 object together with everything it owns — the destructors of all of them run first, *before* any of their storage
@@ -122,3 +121,42 @@ initialization error, checked at run time where the compiler cannot tell (see
 During this phase, the ownership structure of the objects being destroyed is frozen: destructors cannot move owners
 into or out of them. Links between them stay valid until all destructors have run. The details are described in
 [Destruction](../hbc/destruction.md).
+
+### Arrays of linear elements
+
+*Since 0.0.6* (D100; until 0.0.5 a runtime check `E`). The elements of a growable array of a linear type `T` (a
+promise, or a type whose destructor is explicit or not accessible where the array is destroyed) cannot be destroyed
+implicitly. The array itself can: destroying an *empty* array destroys no element. So the destruction of such an
+array is allowed where the compiler proves the array empty, and a compile error everywhere else — a static
+obligation, the same with optimized and with full instrumentation, and never a runtime check.
+
+```oof
+mut ps := new [Promise[i64]]
+for i in 0..n { ps.push(context { work(i) }) }
+mut total := 0i64
+for p in ps { total += p->join() }                    // consumes `ps`: empty by construction
+mut qs := new [context { 1i64 }, context { 2i64 }]
+while some(q) = qs.pop() { total += q->join() }       // `qs` is empty where `pop` returned `none`
+```
+
+The array is proven empty at its destruction if on every path to it, it was created empty (`new [T]`), consumed
+by a `for` loop, emptied by a `pop` that returned `none` or tested to have length 0 (`a.len == 0`, or the false
+branch of `a.len > 0`, `0 < a.len`, `a.len != 0`), and it has not been changed since (no `push`, no call that is given
+the array, no link to the variable holding it anywhere in the function, not shared-mutable, not reached through a
+dereference). Otherwise the program is rejected:
+
+```text
+error: `ps` holds linear elements and may not be empty when it is destroyed
+note: the compiler cannot prove it empty here: it is not known to have been emptied (by a consuming `for` loop, or
+      by `pop` returning `none`) on every path
+hint: consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`
+```
+
+The error labels the declaration of the array, the `push`es that may have added the remaining elements and the
+point of destruction; it says "is destroyed while it still holds an element" where an element was pushed and none
+popped since. A planned `assume a.len == 0` (D86) will let a program state the emptiness and check it at run time
+instead.
+
+Only a growable array destroyed on its own has an emptiness obligation. A struct with a field `[Promise[T]]` cannot
+be destroyed field-wise implicitly: an `@affine` struct declares such a field optional and takes it out in its
+`@implicit` destructor, where the array is emptied on its own ([Affine structs](../items/structs.md#affine-structs)).

@@ -49,9 +49,9 @@ usually called with the [move-call operator](expr/calls.md#move-calls) (*since 0
 error with the fix to write `p->join()`.
 
 Forgetting to join or cancel a promise is a compile error. Promises can be collected in a growable array; an array of
-promises may be destroyed once it is empty, which is checked at run time (`E`) unless the compiler proves it — as it
-does when the promises are popped until `pop` returns `none`
-([emptiness](hbc/runtime-checks.md#emptiness)):
+promises may be destroyed only where the compiler proves it empty — as it does after a consuming `for` loop or when
+the promises are popped until `pop` returns `none`
+([arrays of linear elements](ownership/lifecycle.md#arrays-of-linear-elements)):
 
 ```oof
 mut workers := new [Promise[i64]]

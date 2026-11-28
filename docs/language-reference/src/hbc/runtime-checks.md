@@ -13,7 +13,6 @@ which may fail and then panic, or **bookkeeping**, which cannot fail but maintai
 | `O` | ownership | moving an owner into a place inside a heap object | the destination is owned by the moved object |
 | `I` | initialization | an access to a field that may have been moved out through a link: through a link, or directly to a field of a local that a mutable link reaches; in a destructor, an access to a field of `self` that may have been moved out of the destroyed object ([partially moved objects](destruction.md#partially-moved-objects)) | the field is moved-out |
 | `B` | bounds | indexing with a non-constant index | the index is out of range |
-| `E` | emptiness | the destruction of a growable array whose elements are [linear](../ownership/lifecycle.md#destructors) (e.g. `[Promise[T]]`) | the array still holds an element ([emptiness](#emptiness)) |
 | `T` | isolation | the start of a [context](../concurrency.md#isolation) that is given a value by move or by link | a link connects the value with storage the context cannot use |
 | `D` | deadlock | a wait (a `lock` on shared-mutable storage, `Promise::join`, `Promise::cancel`) that may happen while the thread holds a lock ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage |
 
@@ -25,30 +24,9 @@ Besides checks and bookkeeping, the report lists every *blocking* operation, whi
 
 ### Emptiness
 
-The elements of a growable array of a linear type `T` (a promise, or a type whose destructor is explicit or not
-accessible where the array is destroyed) cannot be destroyed implicitly. The array itself can: destroying an *empty*
-array destroys no element. Since how many elements an array holds is in general known only at run time — a program
-spawns `n` contexts into an array and joins them one by one — the destruction of such an array is allowed and
-preceded by the check `E`, which panics if an element is left:
-
-```oof
-mut ps := new [Promise[i64]]
-for i in 0..n { ps.push(context { work(i) }) }
-mut total := 0i64
-while some(p) = ps.pop() { total += p->join() }
-// E: `ps` is empty here — proven statically, the check is removed
-```
-
-The check is *proven* where the array is known to be empty on every path to its destruction: it was created empty
-(`new [T]`) or `pop` returned `none` on it, and it has not been changed since (no `push`, no call that is given
-the array, no link to the variable holding it anywhere in the function). It is *refuted* — a compile error — where
-the array definitely holds an element (an element was pushed and none popped since). Otherwise it stays, with the
-reason why the array may still hold elements.
-
-Only a growable array destroyed on its own gets an emptiness check. A struct with a field `[Promise[T]]` cannot be
-destroyed field-wise implicitly: an `@affine` struct declares such a field optional and takes it out in its
-`@implicit` destructor, where the array is emptied (or checked) on its own
-([Affine structs](../items/structs.md#affine-structs)).
+Until 0.0.5, the destruction of a growable array of linear elements was preceded by the check `E` that it is empty.
+Since 0.0.6 its emptiness is a static obligation (D100): an array not proven empty is a compile error (see
+[Arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements)).
 
 ## Bookkeeping
 
