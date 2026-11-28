@@ -24,7 +24,8 @@ mut u64 request_count = 0
    if it is followed by `(` or by type parameters `[`. `static` is a reserved word; writing it in front of a global
    variable is an error that suggests removing it.
 2. The type must be written explicitly. The shorthand `name := e` is not allowed. The type must not be `u0`.
-3. Every global variable has an initializer, which must be a [constant expression](#constant-expressions).
+3. Every global variable has an initializer, which must be a [constant expression](#constant-expressions), except
+   for `smu` globals (see [Run-time initializers](#run-time-initializers), since 0.0.6).
 4. A global variable is immutable unless declared `mut` or `smu`. **Every mutable global variable must be either
    `@tls` (thread-local) or `smu`** (shared-mutable, accessed in `lock` blocks; see [Concurrency](../concurrency.md)):
 
@@ -93,13 +94,51 @@ u32 A = B + 1
 u32 B = 2           // ok, A = 3
 u32 C = D
 u32 D = C           // error: cyclic initialization of `C` and `D`
-u32 E = compute()   // error: function calls are not constant expressions
+u32 E = compute()   // error: function calls are not constant expressions (hint: declare the global `smu`)
 ```
 
-*Note:* a future version will allow non-constant initializers, evaluated before `main`.
+Only `smu` globals may have other initializers (see [Run-time initializers](#run-time-initializers)).
 
-## Program initialization
+## Run-time initializers
 
-Global variables (except `@tls` ones) are initialized when the program is loaded, before any code runs. They
-hold no owned objects, so they need no destruction. The main thread's `@tls` variables are initialized when the program
-starts, and those of other threads when the thread starts. Then `main` is called.
+*Since 0.0.6* (D103). The initializer of an `smu` global may be any expression of its type: it may call
+functions, allocate with `new` and build growable arrays. Such an initializer runs before `main`, on the main thread
+(contexts started by the functions it calls are joined in them, as always):
+
+```oof
+smu [Task] tasks = load_tasks()        // calls a function, allocates
+smu u32 count = lock tasks as t { t.len as u32 }
+```
+
+## Initialization order
+
+The initializers run in this order:
+
+1. the constant initializers, each after the globals it reads (they read only immutable globals);
+2. the run-time initializers of the `smu` globals, module by module — a module after the modules it uses (in the
+   order of its `use` items) — and in declaration order within a module.
+
+An initializer may only read the globals initialized before it, also through the functions it calls (or starts as
+contexts, or refers to as function values). Reading a global that is initialized later, or the global itself, is a
+compile error that labels both globals with their places in the order and the read:
+
+```text
+error: the initializer of `total` reads `parts`, which is initialized after it
+note: `total` is initialized 1st among the run-time initializers
+note: `parts` is initialized 2nd among the run-time initializers
+note: `parts` is read here, in `sum_parts`
+hint: declare `parts` before `total`, or compute the value without reading `parts`
+```
+
+## Program initialization and end
+
+The constant initializers that the compiler folds are part of the program; the others run in the order above
+when the program starts, before any other code. The main thread's `@tls` variables are initialized when the
+program starts, and those of other threads when the thread starts. Then `main` is called.
+
+After `main` returns (all contexts have been joined by then: promises are linear and no global may hold one), the
+`smu` globals are destroyed in the reverse initialization order, running the destructors of the objects they own.
+Their types must therefore be affine: an `smu` global holding linear values (for example `[Conn]` of a linear
+`Conn`) is a compile error, since nothing could prove that `main` consumed them (see
+[Arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements)). The other globals are not
+destroyed.
