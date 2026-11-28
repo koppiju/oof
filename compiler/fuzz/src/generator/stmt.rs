@@ -21,6 +21,7 @@ enum Kind {
     If,
     While,
     For,
+    Elements,
     Block,
     IfLet,
     Lock,
@@ -47,7 +48,7 @@ impl Gen {
         use Kind::*;
         let nest = self.cur.blocks < self.limits.block_depth;
         let in_loop = self.cur.loops > 0;
-        let table: [(Kind, usize); 22] = [
+        let table: [(Kind, usize); 23] = [
             (Let, 26),
             (Assign, 16),
             (StoreLink, 8),
@@ -61,6 +62,7 @@ impl Gen {
             (If, if nest { 6 } else { 0 }),
             (While, if nest { 3 } else { 0 }),
             (For, if nest { 3 } else { 0 }),
+            (Elements, if nest { 4 } else { 0 }),
             (Block, if nest { 3 } else { 0 }),
             (IfLet, if nest { 7 } else { 0 }),
             (Lock, if nest { 3 } else { 0 }),
@@ -89,6 +91,7 @@ impl Gen {
                 If => self.if_stmt(),
                 While => self.while_stmt(),
                 For => self.for_stmt(),
+                Elements => self.elements_stmt(),
                 Block => self.block_stmt(),
                 IfLet => self.if_let(),
                 Lock => self.lock(),
@@ -344,6 +347,45 @@ impl Gen {
         let i = self.fresh("i");
         let n = self.rng.range(1, 5);
         self.loop_body(&format!("for {i} in 0..{n}"), None);
+        true
+    }
+
+    /// `for x in b` over a growable array: consuming it (move elements, the array is moved-out afterwards), copying
+    /// its copy elements, or linking to them (`for &x in b`, `for &mut x in b`). The body may leave a consuming
+    /// loop early, which destroys the elements not reached (D94).
+    fn elements_stmt(&mut self) -> bool {
+        let Some(b) = self.pick_place(|s, p| matches!(p.ty, Ty::Buf(_)) && s.readable(p)) else { return false };
+        let Ty::Buf(elem) = &b.ty else { unreachable!() };
+        let elem = (**elem).clone();
+        let consuming = !elem.is_copy() && b.tracked && self.scope.movable(&b) && self.rng.chance(60);
+        // links to links or owners are not generated (the expressions would need explicit dereferences)
+        let linkable = !matches!(elem, Ty::Link(..) | Ty::Owner(_));
+        if !consuming && !elem.is_copy() && !linkable {
+            return false;
+        }
+        let by_value = consuming || (elem.is_copy() && (!linkable || self.rng.chance(50)));
+        let mutable = !by_value && b.mutable && self.rng.chance(40);
+        let (binder, ty) = match (by_value, mutable) {
+            (true, _) => ("", elem),
+            (false, false) => ("&", Ty::link(false, elem)),
+            (false, true) => ("&mut ", Ty::link(true, elem)),
+        };
+        if consuming {
+            self.scope.moved(&b);
+        }
+        let x = self.fresh("x");
+        self.scope.loop_depth += 1;
+        self.cur.loops += 1;
+        self.conditional(&format!("for {binder}{x} in {}", b.text), |g| {
+            match by_value {
+                true => g.scope.declare(x, ty, false),
+                false => g.scope.declare_binding(x, ty, false),
+            }
+            let n = g.rng.range(1, 4);
+            g.stmts(n);
+        });
+        self.cur.loops -= 1;
+        self.scope.loop_depth -= 1;
         true
     }
 

@@ -72,7 +72,8 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   `A(i32) | B(*S) | C`, an error set, and functions and methods with link, owner, optional, buffer-link and struct
   parameters and returned links/owners (calls only go to earlier functions, so nothing recurses).
 - `stmt.rs`: declarations, overwrites (which destroy the old value), stores of links into heap objects, buffer
-  `push`/`pop`/growth loops/element accesses (guarded by `if b.len > K`), calls, `if`/`while`/`for`, blocks,
+  `push`/`pop`/growth loops/element accesses (guarded by `if b.len > K`), loops over the elements of growable arrays
+  (consuming `for x in b`, copying, and linking `for &x` / `for &mut x`), calls, `if`/`while`/`for`, blocks,
   `if some(..) =` (by value or as a link), `lock` blocks, `match`, early `return`, `oof::E` failures,
   `break`/`continue` and `discard`.
 - `expr.rs`: expressions of a required type: literals, reads of places, arithmetic kept below 1000 (no overflow),
