@@ -196,7 +196,10 @@ impl Analysis<'_, '_> {
             StatementKind::DestroyGroup { places, .. } => {
                 out.extend(places.iter().filter_map(|p| self.exact(locals, p)).map(|i| (i, uninit)))
             }
-            StatementKind::Rt(_) | StatementKind::ReleaseLocks { .. } | StatementKind::Nop => {}
+            StatementKind::Rt(_)
+            | StatementKind::EmptyObligation(_)
+            | StatementKind::ReleaseLocks { .. }
+            | StatementKind::Nop => {}
         }
         out
     }

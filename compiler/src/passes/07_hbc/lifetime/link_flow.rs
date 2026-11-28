@@ -78,7 +78,7 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         | RtOpKind::CheckAccess { place, .. }
         | RtOpKind::SetAvailable { place, .. }
         | RtOpKind::CheckAvailable { place } => vec![place],
-        RtOpKind::CheckBufferUnlinked { buffer } | RtOpKind::CheckEmpty { buffer } => vec![buffer],
+        RtOpKind::CheckBufferUnlinked { buffer } => vec![buffer],
         RtOpKind::SetParent { owner, parent_place } => {
             let mut v = vec![owner];
             v.extend(parent_place.iter());
@@ -262,7 +262,10 @@ impl<'r> LinkFlow<'r> {
             StatementKind::ReleaseLocks { targets } => {
                 ev(Event::Uses(targets.iter().flat_map(|(p, _)| self.link_root(s, p)).collect()));
             }
-            StatementKind::StorageLive(_) | StatementKind::SetNone(_) | StatementKind::Nop => {}
+            StatementKind::StorageLive(_)
+            | StatementKind::SetNone(_)
+            | StatementKind::EmptyObligation(_)
+            | StatementKind::Nop => {}
         }
     }
 

@@ -1,69 +1,89 @@
-//! Emptiness checks (`E`) of growable arrays of linear elements.
+//! Emptiness obligations (D100) of growable arrays of linear elements: an array not proven empty at its destruction
+//! is a compile error, in both modes.
 
 use super::*;
+use crate::datastructures::ir::mir::StatementKind;
 
 const SPAWN: &str = "mut ps := new [Promise[i32]]\n for i in 0..3 { ps.push(context { 1 }) }\n";
 
+/// The messages of the unmet obligations of `src` (in optimized and in full mode, which must agree).
+fn unmet(src: &str) -> Vec<String> {
+    let optimized: Vec<String> = run(src).hbc.diags.iter().map(|d| d.msg.clone()).collect();
+    let full: Vec<String> = run_in_mode(src, HbcMode::Full).hbc.diags.iter().map(|d| d.msg.clone()).collect();
+    assert_eq!(optimized, full, "obligations do not depend on the mode");
+    optimized
+}
+
+const UNKNOWN: &str = "`ps` holds linear elements and may not be empty when it is destroyed";
+
 #[test]
-fn emptiness_of_a_new_array_is_proven() {
-    let o = run("u8 main() { ps := new [Promise[i32]]\n 0 }");
-    assert!(o.all_proven("main", RtKind::EmptinessCheck));
+fn a_new_array_is_empty() {
+    assert!(unmet("u8 main() { ps := new [Promise[i32]]\n 0 }").is_empty());
 }
 
 #[test]
-fn emptiness_after_popping_until_none_is_proven() {
-    let o = run(&format!("u8 main() {{ {SPAWN} while some(p) = ps.pop() {{ i32 r = Promise::join(p) }}\n 0 }}"));
-    assert!(o.all_proven("main", RtKind::EmptinessCheck));
+fn an_array_is_empty_after_popping_until_none() {
+    assert!(unmet(&format!("u8 main() {{ {SPAWN} while some(p) = ps.pop() {{ i32 r = p->join() }}\n 0 }}")).is_empty());
 }
 
 #[test]
-fn emptiness_after_a_consuming_loop_is_proven() {
-    let o = run(&format!("u8 main() {{ {SPAWN} for p in ps {{ i32 r = p->join() }}\n 0 }}"));
-    assert!(o.all_proven("main", RtKind::EmptinessCheck));
+fn an_array_is_empty_after_a_consuming_loop() {
+    assert!(unmet(&format!("u8 main() {{ {SPAWN} for p in ps {{ i32 r = p->join() }}\n 0 }}")).is_empty());
 }
 
 #[test]
-fn emptiness_after_a_loop_while_the_length_is_not_zero_is_proven() {
+fn an_array_is_empty_after_a_loop_while_the_length_is_not_zero() {
     let pop = "if some(p) = ps.pop() { i32 r = p->join() }";
     for cond in ["ps.len > 0", "0 < ps.len", "ps.len != 0"] {
-        let o = run(&format!("u8 main() {{ {SPAWN} while {cond} {{ {pop} }}\n 0 }}"));
-        assert!(o.all_proven("main", RtKind::EmptinessCheck), "{cond}");
+        assert!(unmet(&format!("u8 main() {{ {SPAWN} while {cond} {{ {pop} }}\n 0 }}")).is_empty(), "{cond}");
     }
-    let o = run(&format!(
+    let src = format!("u8 main() {{ {SPAWN} if ps.len == 0 {{ return 1 }}\n {pop}\n 0 }}");
+    assert_eq!(unmet(&src), vec![UNKNOWN], "the array may hold two more elements after one `pop`");
+    let src = format!(
         "u8 main() {{ {SPAWN} if ps.len == 0 {{ return 1 }}\n while some(p) = ps.pop() {{ i32 r = p->join() }}\n 0 }}"
-    ));
-    assert!(o.all_proven("main", RtKind::EmptinessCheck));
+    );
+    assert!(unmet(&src).is_empty());
 }
 
 #[test]
-fn emptiness_after_some_pops_stays() {
-    let o = run(&format!("u8 main() {{ {SPAWN} if some(p) = ps.pop() {{ i32 r = Promise::join(p) }}\n 0 }}"));
-    assert_eq!(o.reasons("main", RtKind::EmptinessCheck), vec![ReasonKind::RemainingElements]);
+fn an_array_after_some_pops_is_not_known_to_be_empty() {
+    let src = format!("u8 main() {{ {SPAWN} if some(p) = ps.pop() {{ i32 r = p->join() }}\n 0 }}");
+    assert_eq!(unmet(&src), vec![UNKNOWN]);
+    let d = run(&src).hbc.diags.remove(0);
+    assert!(d.notes.iter().any(|n| n.contains("it is not known to have been emptied")), "{d:#?}");
+    assert_eq!(d.hints(), vec!["consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`"]);
 }
 
 #[test]
-fn emptiness_of_a_linked_array_stays() {
+fn a_linked_array_is_not_known_to_be_empty() {
     // the callee may push through the link
     let src = format!(
         "u0 more(&mut [Promise[i32]] ps) {{ ps.push(context {{ 2 }}) }}\n\
-         u8 main() {{ {SPAWN} while some(p) = ps.pop() {{ i32 r = Promise::join(p) }}\n more(&mut ps)\n \
-         while some(p) = ps.pop() {{ i32 r = Promise::join(p) }}\n 0 }}"
+         u8 main() {{ {SPAWN} while some(p) = ps.pop() {{ i32 r = p->join() }}\n more(&mut ps)\n \
+         while some(p) = ps.pop() {{ i32 r = p->join() }}\n 0 }}"
     );
-    let o = run(&src);
-    assert_eq!(o.reasons("main", RtKind::EmptinessCheck), vec![ReasonKind::RemainingElements]);
+    let d = run(&src).hbc.diags.remove(0);
+    assert_eq!(d.msg, UNKNOWN);
+    assert!(d.notes.iter().any(|n| n.contains("a link to the variable holding the array is created")), "{d:#?}");
 }
 
 #[test]
-fn emptiness_right_after_push_is_refuted() {
+fn an_array_destroyed_right_after_a_push_holds_an_element() {
     let src = "u8 main() { mut ps := new [Promise[i32]]\n ps.push(context { 1 })\n 0\n}";
     let o = run(src);
-    assert!(o.verdicts("main", RtKind::EmptinessCheck).iter().all(|v| matches!(v, Verdict::Refuted(_))));
     assert_eq!(o.hbc.diags.len(), 1);
     let d = &o.hbc.diags[0];
+    assert_eq!(d.msg, "`ps` holds linear elements and is destroyed while it still holds an element");
     assert_eq!(d.labels_by_line(src), vec![
         "1: `ps` is declared here",
         "2: an element is added to `ps` here",
         "4: `ps` is destroyed here, at the end of its scope",
     ]);
-    assert_eq!(d.hints(), vec!["consume the elements first, e.g. `while some(x) = a.pop() { .. }`"]);
+}
+
+#[test]
+fn obligations_are_removed_once_checked() {
+    let o = run(&format!("u8 main() {{ {SPAWN} for p in ps {{ i32 r = p->join() }}\n 0 }}"));
+    let statements = o.mir.bodies.values().flat_map(|b| b.blocks.iter()).flat_map(|bb| bb.statements.iter());
+    assert!(statements.into_iter().all(|st| !matches!(st.kind, StatementKind::EmptyObligation(_))));
 }

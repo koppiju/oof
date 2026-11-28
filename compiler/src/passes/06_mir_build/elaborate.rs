@@ -10,8 +10,8 @@
 //!    maybe-moved per move path, at the entry of every block;
 //! 3. one pass over the reachable code: diagnostics for uses of uninitialized or moved places and second
 //!    assignments to immutable variables ([`diagnostics`]), a drop plan for every drop site ([`plan`]), and errors
-//!    for the implicit destruction of values of linear types at drop sites, or emptiness checks for growable arrays
-//!    of linear elements ([`linearity`]); drop plans:
+//!    for the implicit destruction of values of linear types at drop sites, or emptiness obligations for growable
+//!    arrays of linear elements ([`linearity`]); drop plans:
 //!    members that are definitely initialized are destroyed together, partially moved values field by field
 //!    (after their user destructor, told which fields are available), owners whose target has been (partially)
 //!    moved out as shells (only the target's storage is freed),

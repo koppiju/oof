@@ -205,7 +205,6 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         RtOpKind::CheckBounds { index, len } => format!("check_bounds({}, {})", operand(index, ty), operand(len, ty)),
         RtOpKind::AcquireLocks { targets } => format!("acquire_locks({})", lock_targets(targets)),
         RtOpKind::CheckNoLocksHeld { wait } => format!("check_no_locks_held({wait:?})"),
-        RtOpKind::CheckEmpty { buffer } => format!("check_empty({})", place(buffer)),
     };
     format!("rt {} {k}", instr_id(&op.id))
 }
@@ -234,6 +233,7 @@ fn statement(s: &StatementKind, ty: &dyn Fn(TyId) -> String) -> String {
             }
         }
         StatementKind::Rt(op) => rt(op, ty),
+        StatementKind::EmptyObligation(p) => format!("EmptyObligation({})", place(p)),
         StatementKind::ReleaseLocks { targets } => format!("ReleaseLocks({})", lock_targets(targets)),
         StatementKind::Nop => "nop".into(),
     }

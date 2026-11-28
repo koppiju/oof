@@ -497,13 +497,14 @@ fn implicit_destruction_of_linear_values_is_an_error() {
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
-/// Growable arrays of linear elements may be destroyed: their destruction is preceded by an emptiness check `E`.
+/// Growable arrays of linear elements may be destroyed: their destruction is preceded by an emptiness obligation
+/// (D100), which hybrid borrow checking proves or rejects.
 /// Optionals whose payload a pattern took out (or that are `none` on the failing branch) hold no linear value.
 #[test]
 fn linear_elements_and_payloads_need_no_implicit_destruction() {
     let b = build("u8 main() { mut ps := new [Promise[i32]]\n ps.push(context { 1 })\n while some(p) = ps.pop() { i32 r = Promise::join(p) }\n 0 }");
     assert!(b.errors().is_empty(), "{:?}", b.errors());
-    assert!(b.pretty("main").contains("check_empty(_"), "{}", b.pretty("main"));
+    assert!(b.pretty("main").contains("EmptyObligation(_"), "{}", b.pretty("main"));
     let ok = build("?Promise[i32] f() { none }\nu8 main() { o := f()\n if some(p) = o { i32 r = Promise::join(p) }\n 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     let e = single_error("?Promise[i32] f() { none }\nu8 main() { o := f()\n if false { if some(p) = o { Promise::cancel(p) } }\n 0 }");

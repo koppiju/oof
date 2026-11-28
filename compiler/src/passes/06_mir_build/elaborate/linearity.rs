@@ -23,8 +23,9 @@
 //!
 //! The exception are growable arrays of linear elements (`[Promise[T]]`): destroying an empty one destroys no
 //! element, and whether it is empty is generally known only at run time (e.g. after spawning N contexts and joining
-//! them one by one with `pop`). Their destruction is allowed and marked to be preceded by an emptiness check `E`
-//! (book: `hbc/runtime-checks.md`), which hybrid borrow checking proves where the array is known to be empty.
+//! them one by one with `pop`). Their destruction is allowed and marked to be preceded by an emptiness obligation
+//! (D100, book: `ownership/lifecycle.md`), which hybrid borrow checking must prove: the array is known to be empty
+//! there, or the program is rejected.
 
 use std::collections::HashSet;
 
@@ -107,7 +108,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     }
 
     /// Checks the actions of the drop plan of the site at `origin`; marks the destructions of growable arrays of
-    /// linear elements as needing an emptiness check.
+    /// linear elements with their emptiness obligation.
     pub fn site(&mut self, body: &Body, plan: &mut Plan, origin: Origin) {
         for action in &mut plan.actions {
             let Action { place, flag, role, .. } = &*action;
@@ -122,7 +123,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             };
             let Some(linear) = linear else { continue };
             if matches!(role, Role::Value) && matches!(self.tcx.kind(ty), TyKind::Buffer(_)) {
-                action.check_empty = true;
+                action.must_be_empty = true;
                 continue;
             }
             if self.reported.insert(place.local) {

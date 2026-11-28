@@ -190,7 +190,7 @@ impl<'r> Bounds<'r> {
             // other threads may change shared-mutable storage while the thread does not hold its lock
             StatementKind::ReleaseLocks { .. } => self.kill_aliased(s),
             StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => self.kill_aliased(s),
-            StatementKind::Rt(_) | StatementKind::Nop => {}
+            StatementKind::Rt(_) | StatementKind::EmptyObligation(_) | StatementKind::Nop => {}
         }
     }
 

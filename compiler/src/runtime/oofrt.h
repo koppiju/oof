@@ -424,13 +424,6 @@ static inline void oofrt_check_bounds(uint64_t index, uint64_t len, const oofrt_
     }
 }
 
-/* E: a growable array of linear elements (e.g. promises) is destroyed only when it is empty */
-static inline void oofrt_check_empty(uint64_t len, const oofrt_site *site) {
-    if (len != 0) {
-        oofrt_fail(site, "a growable array of linear elements is destroyed while it still holds elements");
-    }
-}
-
 /* --------------------------------------------------------------------------------------------- */
 /* growable arrays                                                                               */
 /* --------------------------------------------------------------------------------------------- */

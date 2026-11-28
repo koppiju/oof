@@ -257,6 +257,10 @@ pub enum StatementKind {
     DestroyGroup { places: Vec<Place>, partial: Vec<(usize, PartialMember)>, check: Option<InstrId> },
     /// a runtime operation inserted by instrumentation lowering
     Rt(RtOp),
+    /// a static obligation (D100): the growable array at the place, whose elements are linear, is about to be
+    /// destroyed and must be empty. Hybrid borrow checking proves it (`hbc::emptiness`) or reports a compile error,
+    /// and then removes the statement; it never generates code.
+    EmptyObligation(Place),
     /// releases the reader-writer locks of shared-mutable roots acquired by an `AcquireLocks` with the same targets
     /// (at the exit of a `lock` block); not instrumentation, it is never erased
     ReleaseLocks { targets: Vec<(Place, bool)> },
@@ -513,8 +517,6 @@ pub enum RtKind {
     LockAcquire,
     /// check `D`: the thread holds no lock when it is about to wait (deadlock freedom, D45)
     DeadlockCheck,
-    /// check `E`: a growable array of linear elements is empty when it is destroyed
-    EmptinessCheck,
 }
 
 impl RtKind {
@@ -533,7 +535,6 @@ impl RtKind {
             RtKind::IsolationCheck => 'T',
             RtKind::LockAcquire => 'K',
             RtKind::DeadlockCheck => 'D',
-            RtKind::EmptinessCheck => 'E',
         }
     }
 
@@ -607,8 +608,6 @@ pub enum RtOpKind {
     AcquireLocks { targets: Vec<(Place, bool)> },
     /// `D`: the thread is about to wait (`wait`) and must not hold a lock on shared-mutable storage
     CheckNoLocksHeld { wait: Wait },
-    /// `E`: the growable array at `buffer`, whose elements are linear, must be empty (it is about to be destroyed)
-    CheckEmpty { buffer: Place },
 }
 
 /// What a thread waits for (deadlock freedom, D45).

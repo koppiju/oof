@@ -1,5 +1,5 @@
 //@ compile-fail: the `@affine` type `Pool` has members that cannot be destroyed implicitly: field `ps`
-// Only a growable array of linear elements destroyed on its own gets an emptiness check; an `@affine` type whose
+// Only a growable array of linear elements destroyed on its own has an emptiness obligation; an `@affine` type whose
 // field-wise destructor would destroy one implicitly is rejected where it is declared.
 @affine struct Pool([Promise[i32]] ps)
 

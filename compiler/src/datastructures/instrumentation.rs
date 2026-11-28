@@ -128,9 +128,6 @@ pub enum ReasonKind {
     /// another runtime operation (access, ownership or initialization checks and their bookkeeping) reads the
     /// metadata of a local variable, so the variable keeps its header and links into it stay counted
     MetadataUse,
-    /// a growable array may still hold elements: it is not known to have been emptied (by `pop` returning `none`)
-    /// since its last `push`
-    RemainingElements,
 }
 
 impl ReasonKind {
@@ -147,7 +144,6 @@ impl ReasonKind {
             ReasonKind::MovedField => "moved field",
             ReasonKind::PartiallyMoved => "partially moved",
             ReasonKind::MetadataUse => "metadata use",
-            ReasonKind::RemainingElements => "remaining elements",
         }
     }
 }
@@ -259,7 +255,6 @@ pub fn category(kind: RtKind) -> &'static str {
         RtKind::IsolationCheck => "isolation",
         RtKind::LockAcquire => "blocking",
         RtKind::DeadlockCheck => "deadlock",
-        RtKind::EmptinessCheck => "linearity",
     }
 }
 

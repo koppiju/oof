@@ -1,5 +1,6 @@
-//! Emptiness checks (`E`): a growable array of linear elements must be empty when it is destroyed (book:
-//! `hbc/runtime-checks.md`, "E — emptiness").
+//! Emptiness obligations (D100): a growable array of linear elements must be empty when it is destroyed (book:
+//! `ownership/lifecycle.md`, "Arrays of linear elements"). The obligation is static: an array not proven empty at its
+//! destruction is a compile error, in every mode; there is no run-time check.
 //!
 //! A *must* analysis per body over the growable arrays at *tracked* places — places without a dereference, rooted in
 //! a local that is not shared-mutable and whose address is never taken (no link or raw address to any part of it is
@@ -14,26 +15,27 @@
 //! - `LengthTest(c, P, b)`: the boolean local `c` holds whether the array at `P` is not empty (`b`: `c` is `0 < n`,
 //!   `n > 0` or `n != 0` with `LenOf(n, P)`) or is empty (`n == 0`); a branch on `c` tells on each edge.
 //!
-//! A check on `P` is proven if `Empty(P)` holds, refuted (a compile error: it fails whenever it is executed) if
-//! `NonEmpty(P)` holds, and residual otherwise. This proves the canonical pattern of spawning contexts into an
-//! array and joining them all, `while some(p) = ps.pop() { p->join() }` or `for p in ps { p->join() }` (whose
+//! An obligation on `P` is met if `Empty(P)` holds; otherwise it is an error (which says so if `NonEmpty(P)` holds:
+//! the array definitely still holds an element). Obligations in blocks reached only if a call that cannot fail fails
+//! (`feasibility`) are met. This proves the canonical pattern of spawning contexts into an array and joining them
+//! all, `while some(p) = ps.pop() { p->join() }` or `for p in ps { p->join() }` (whose
 //! consumed array forgets its elements until its length is 0), right before the array's destruction.
 //!
 //! *Soundness.* A fact about `P` is generated only by the statements above and killed by every statement that may
 //! change the array: an assignment to, a move out of or the destruction of any place of `P`'s local, and every
 //! call taking such a place (`pop` keeps `Empty(P)`: popping an empty array leaves it empty). Untracked arrays may
 //! change through links, other threads or callees and never get facts. The join is set intersection, so a fact
-//! holds at a check only if it holds on every path to it.
+//! holds at an obligation only if it holds on every path to it.
 
 use std::collections::{HashMap, HashSet};
 
 use super::dataflow::{Edges, Visit, calls_before, forward};
+use super::feasibility::feasible_blocks;
 use super::types::TypeRel;
-use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Const, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Const, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -43,25 +45,38 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
 
-/// An emptiness check: its source span, the checked array and the block it is in.
-struct CheckSite {
+/// An emptiness obligation: its source span (the destruction), the array and the block it is in.
+struct Obligation {
     span: Span,
     buffer: Place,
     block: usize,
 }
 
-/// The error for the refuted emptiness check at `site`: at the destruction (the closing brace of the scope when it
-/// ends there), with the declaration of the array and the `push`es that may have added the remaining element.
-fn refuted(module: ModuleId, body: &Body, site: &CheckSite, msg: String) -> Diag {
-    let decl = body.local(site.buffer.local);
-    let scope_end = site.span.contains(decl.span);
-    let span = if scope_end { site.span.last_byte() } else { site.span };
+/// Why an obligation is not met.
+enum Unmet {
+    /// the array definitely holds an element
+    Holds,
+    /// the array is not known to be empty, for the given reason
+    Unknown(&'static str),
+}
+
+/// The error for the unmet obligation `ob`: at the destruction (the closing brace of the scope when it ends there),
+/// with the declaration of the array and the `push`es that may have added the remaining elements.
+fn unmet_error(module: ModuleId, rel: &TypeRel, body: &Body, ob: &Obligation, why: Unmet) -> Diag {
+    let desc = rel.tcx.place_desc(&body.locals, &ob.buffer);
+    let decl = body.local(ob.buffer.local);
+    let scope_end = ob.span.contains(decl.span);
+    let span = if scope_end { ob.span.last_byte() } else { ob.span };
+    let msg = match why {
+        Unmet::Holds => format!("`{desc}` holds linear elements and is destroyed while it still holds an element"),
+        Unmet::Unknown(_) => format!("`{desc}` holds linear elements and may not be empty when it is destroyed"),
+    };
     let mut d = Diag::error(module, span, msg);
-    if let Some(name) = decl.name.as_deref().filter(|_| site.buffer.projection.is_empty()) {
+    if let Some(name) = decl.name.as_deref().filter(|_| ob.buffer.projection.is_empty()) {
         d = d.local_label(decl.span, format!("`{name}` is declared here"));
-        let pushes = calls_before(body, site.block, |t| match t {
+        let pushes = calls_before(body, ob.block, |t| match t {
             TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, .. }, args, .. }
-                if args.first().and_then(Operand::place) == Some(&site.buffer) =>
+                if args.first().and_then(Operand::place) == Some(&ob.buffer) =>
             {
                 Visit::Found
             }
@@ -74,8 +89,13 @@ fn refuted(module: ModuleId, body: &Body, site: &CheckSite, msg: String) -> Diag
             d = d.local_label(span, format!("`{name}` is destroyed here, at the end of its scope"));
         }
     }
-    d.note("the elements are linear and cannot be destroyed implicitly")
-        .hint("consume the elements first, e.g. `while some(x) = a.pop() { .. }`")
+    if let Unmet::Unknown(reason) = why {
+        d = d.note(format!("the compiler cannot prove it empty here: {reason}"));
+    }
+    d.note(
+        "the elements are linear and cannot be destroyed implicitly, so the array must be empty when it is destroyed",
+    )
+    .hint("consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -211,7 +231,10 @@ impl<'r> Emptiness<'r> {
             StatementKind::SetNone(p) | StatementKind::Drop(p) => Self::write(s, p),
             StatementKind::DestroyGroup { places, .. } => places.iter().for_each(|p| Self::write(s, p)),
             StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => s.retain(|f| !mentions(f, *l)),
-            StatementKind::Rt(_) | StatementKind::ReleaseLocks { .. } | StatementKind::Nop => {}
+            StatementKind::Rt(_)
+            | StatementKind::EmptyObligation(_)
+            | StatementKind::ReleaseLocks { .. }
+            | StatementKind::Nop => {}
         }
     }
 
@@ -302,26 +325,22 @@ impl<'r> Emptiness<'r> {
         successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
     }
 
-    /// The verdict of the emptiness check of the array at `p` in state `s`, with the message if it is refuted.
-    fn verdict(&self, s: &State, p: &Place) -> Verdict {
+    /// Why the obligation on the array at `p` is not met in state `s`; `None` if it is.
+    fn unmet(&self, s: &State, p: &Place) -> Option<Unmet> {
         if s.contains(&Fact::Empty(p.clone())) {
-            return Verdict::Proven;
+            return None;
         }
         if s.contains(&Fact::NonEmpty(p.clone())) {
-            let desc = self.rel.tcx.place_desc(&self.body.locals, p);
-            return Verdict::Refuted(format!(
-                "`{desc}` holds linear elements and is destroyed while it still holds an element"
-            ));
+            return Some(Unmet::Holds);
         }
-        let detail = self.untracked(p).unwrap_or(
-            "the array may still hold elements here: it is not known to have been emptied (`pop` returning `none`) \
-             on every path",
-        );
-        Verdict::Residual(vec![Reason::new(ReasonKind::RemainingElements, detail)])
+        Some(Unmet::Unknown(self.untracked(p).unwrap_or(
+            "it is not known to have been emptied (by a consuming `for` loop, or by `pop` returning `none`) on every \
+             path",
+        )))
     }
 
-    /// The verdicts of the emptiness checks of the body, with their sites.
-    fn run(&self) -> Vec<(InstrId, Verdict, CheckSite)> {
+    /// The unmet obligations of the body (in the blocks marked `feasible`), with why they are not met.
+    fn run(&self, feasible: &[bool]) -> Vec<(Obligation, Unmet)> {
         let join = |acc: &mut State, new: &State| {
             let before = acc.len();
             acc.retain(|f| new.contains(f));
@@ -331,13 +350,12 @@ impl<'r> Emptiness<'r> {
         let ins = forward(self.body, State::new(), &join, &transfer);
         let mut out = Vec::new();
         for (b, s) in ins.into_iter().enumerate() {
-            let Some(mut s) = s else { continue };
+            let Some(mut s) = s.filter(|_| feasible[b]) else { continue };
             for st in &self.body.blocks[b].statements {
-                if let StatementKind::Rt(op) = &st.kind
-                    && let RtOpKind::CheckEmpty { buffer } = &op.kind
+                if let StatementKind::EmptyObligation(buffer) = &st.kind
+                    && let Some(why) = self.unmet(&s, buffer)
                 {
-                    let site = CheckSite { span: st.origin.span, buffer: buffer.clone(), block: b };
-                    out.push((op.id, self.verdict(&s, buffer), site));
+                    out.push((Obligation { span: st.origin.span, buffer: buffer.clone(), block: b }, why));
                 }
                 self.statement(&mut s, &st.kind);
             }
@@ -346,31 +364,28 @@ impl<'r> Emptiness<'r> {
     }
 }
 
-/// Classifies the emptiness checks of all bodies; refuted checks are compile errors unless they are `infeasible`
-/// (see `feasibility`).
-pub(crate) fn classify(
+/// The errors of the unmet emptiness obligations of all bodies (`failure_free`: the functions that cannot fail, see
+/// `feasibility`).
+pub(crate) fn check(
     rel: &TypeRel,
     program: &Program,
     bodies: &HashMap<DefId, Body>,
-    infeasible: &HashSet<InstrId>,
-) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
-    let mut verdicts = HashMap::new();
+    failure_free: &HashSet<DefId>,
+) -> Vec<Diag> {
     let mut diags = Vec::new();
     for (d, body) in bodies {
-        for (id, v, site) in Emptiness::new(rel, body).run() {
-            let v = match v {
-                Verdict::Refuted(_) if infeasible.contains(&id) => Verdict::Residual(vec![Reason::new(
-                    ReasonKind::RemainingElements,
-                    "the array holds an element here, but this point is only reached if a call that cannot fail fails",
-                )]),
-                v => v,
-            };
-            if let Verdict::Refuted(msg) = &v {
-                diags.push(refuted(def_module(program, *d), body, &site, msg.clone()));
-            }
-            verdicts.insert(id, v);
+        let feasible = feasible_blocks(body, failure_free);
+        for (ob, why) in Emptiness::new(rel, body).run(&feasible) {
+            diags.push(unmet_error(def_module(program, *d), rel, body, &ob, why));
         }
     }
     diags.sort_by_key(|d| (d.module, d.span.lo));
-    (verdicts, diags)
+    diags
+}
+
+/// Removes the emptiness obligations from `bodies` once they are checked: they generate no code.
+pub(crate) fn remove_obligations(bodies: &mut HashMap<DefId, Body>) {
+    for bb in bodies.values_mut().flat_map(|b| b.blocks.iter_mut()) {
+        bb.statements.retain(|st| !matches!(st.kind, StatementKind::EmptyObligation(_)));
+    }
 }

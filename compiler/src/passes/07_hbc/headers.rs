@@ -219,8 +219,7 @@ impl<'a> HeaderUses<'a> {
             // these read no header: the availability mask of a destructor, lengths, the thread's lock count
             RtOpKind::CheckReceiverAvailable { .. }
             | RtOpKind::CheckBounds { .. }
-            | RtOpKind::CheckNoLocksHeld { .. }
-            | RtOpKind::CheckEmpty { .. } => {}
+            | RtOpKind::CheckNoLocksHeld { .. } => {}
         }
     }
 

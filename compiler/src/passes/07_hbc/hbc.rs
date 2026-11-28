@@ -4,8 +4,9 @@
 //! `mir_build`), and the mode: [`HbcMode::Full`] keeps every operation, [`HbcMode::Optimized`] runs the analyses.
 //!
 //! **Output:** [`HbcOutput`]: the classified instrumentation table ([`InstrTable`]) and the diagnostics of refuted
-//! checks; in optimized mode the bodies are changed in place: every proven operation is erased, the decisions
-//! that change the code generator's output are recorded (`Body::uncounted_roots`, `Body::uncounted_links`), and
+//! checks and of unmet static obligations ([`emptiness`], checked in both modes); in optimized mode the bodies are
+//! changed in place: every proven operation is erased, the decisions that change the code generator's output are
+//! recorded (`Body::uncounted_roots`, `Body::uncounted_links`), and
 //! integer arithmetic proven not to overflow becomes unchecked (`Rvalue::UncheckedBinary`). The output also names
 //! the metadata header each heap root type needs ([`HbcOutput::headers`]).
 //!
@@ -25,7 +26,7 @@
 //! | [`access`] | `A` (root-type filter), `a`, `i` |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
-//! | [`emptiness`] | `E` (new arrays, `pop` returning `none`, refutation after `push`) |
+//! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
@@ -114,14 +115,17 @@ impl From<HbcMode> for Settings {
 /// Without cycle checks, the ownership checks are removed in both modes.
 pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Settings) -> HbcOutput {
     let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
-    let mut diags = Vec::new();
+    let tcx = TyCx { program, typed };
+    let rel = TypeRel::new(&tcx);
+    // static obligations hold in every mode
+    let failure_free = feasibility::failure_free(&rel, &mir.bodies);
+    let mut diags = emptiness::check(&rel, program, &mir.bodies, &failure_free);
+    emptiness::remove_obligations(&mut mir.bodies);
     let mut root_headers = RootHeaders::default();
     let mut disabled = HashSet::new();
     if settings.mode == HbcMode::Optimized {
-        let tcx = TyCx { program, typed };
-        let rel = TypeRel::new(&tcx);
         let mut hbc = Hbc { program, rel: &rel, verdicts: &mut verdicts, diags: &mut diags };
-        let counted = hbc.optimize(mir, settings.cycle_checks, &mut disabled);
+        let counted = hbc.optimize(mir, &failure_free, settings.cycle_checks, &mut disabled);
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted);
     } else if !settings.cycle_checks {
         disabled = cycle_checks(mir);
@@ -201,14 +205,20 @@ impl Hbc<'_, '_> {
     /// Returns the counted heap root types (`lifetime`, "Links into heap objects").
     /// Without `cycle_checks`, the ownership checks are removed right after their classification (so that the
     /// parent updates only they observe are erased too) and collected in `disabled`.
-    fn optimize(&mut self, mir: &mut MirOutput, cycle_checks: bool, disabled: &mut HashSet<InstrId>) -> TySet {
+    /// `failure_free`: the functions that cannot fail (`feasibility`).
+    fn optimize(
+        &mut self,
+        mir: &mut MirOutput,
+        failure_free: &HashSet<DefId>,
+        cycle_checks: bool,
+        disabled: &mut HashSet<InstrId>,
+    ) -> TySet {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = summaries::compute(rel, &mir.bodies);
         // refutations only in blocks that some execution may reach (ids are stable across erasure)
-        let failure_free = feasibility::failure_free(rel, &mir.bodies);
         let infeasible: HashSet<InstrId> =
-            defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], &failure_free)).collect();
+            defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect();
 
         // 1. checks other than lifetime and relocation
         for d in &defs {
@@ -218,9 +228,6 @@ impl Hbc<'_, '_> {
         }
         self.verdicts.extend(access::classify(rel, &mir.bodies));
         let (verdicts, diags) = concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible);
-        self.verdicts.extend(verdicts);
-        self.diags.extend(diags);
-        let (verdicts, diags) = emptiness::classify(rel, self.program, &mir.bodies, &infeasible);
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);
         if !cycle_checks {

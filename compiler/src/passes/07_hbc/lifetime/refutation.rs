@@ -201,6 +201,7 @@ impl<'r> MustLinks<'r> {
             }
             StatementKind::StorageLive(_)
             | StatementKind::Rt(_)
+            | StatementKind::EmptyObligation(_)
             | StatementKind::ReleaseLocks { .. }
             | StatementKind::Nop => true,
         }

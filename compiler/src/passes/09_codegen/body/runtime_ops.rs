@@ -172,13 +172,6 @@ impl Cx<'_> {
                 let l = self.operand(f, len, None);
                 format!("oofrt_check_bounds((uint64_t)({i}), (uint64_t)({l}), &{site});")
             }
-            RtOpKind::CheckEmpty { buffer } => {
-                let pc = self.place(f, buffer);
-                match self.buffer_lvalue(f, pc) {
-                    Some((b, _)) => format!("oofrt_check_empty(({b}).len, &{site});"),
-                    None => "/* emptiness check on a non-buffer */".to_string(),
-                }
-            }
         }
     }
 

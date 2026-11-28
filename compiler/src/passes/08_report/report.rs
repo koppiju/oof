@@ -268,11 +268,6 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
              shared-mutable storage"
                 .into(),
         ),
-        RtKind::EmptinessCheck => out.push(
-            "consume every element before the array is destroyed, e.g. `while some(x) = a.pop() { .. }` right \
-             before the end of its scope"
-                .into(),
-        ),
     }
     out
 }
