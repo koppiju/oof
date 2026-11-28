@@ -29,7 +29,7 @@ A context block starts the evaluation of its block concurrently with the code th
 ```oof
 Promise[i64] sum = context {
     mut total := 0i64
-    for x in &left { total += *x }
+    for x in left { total += x }
     total
 }
 i64 right_sum = sum_of(&right)                  // runs concurrently with the context
@@ -60,7 +60,7 @@ for i in 0..8 {
     workers.push(context { work(k) })
 }
 mut total := 0i64
-while some(w) = workers.pop() { total += w->join() }
+for w in workers { total += w->join() }        // consumes `workers`: every promise is joined
 ```
 
 Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `bool`, `false`

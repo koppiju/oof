@@ -102,7 +102,7 @@ u32 s = div(x, y) catch { return 1 }         // leave the function
 ?u32 t = div(x, y) catch { none }             // the result type is ?u32
 u0 log_all([]u32 xs) {
     for x in xs {
-        u32 q = div(100, *x) catch { continue }   // x: &u32
+        u32 q = div(100, x) catch { continue }    // x: u32
         io::println("%", q)
     }
 }

@@ -21,6 +21,7 @@ See [Arrays and slices](../../language-reference/book/types/arrays.html).
 | `v.push(x)` | appends `x` (moves it into the array); may relocate the buffer |
 | `v.pop()` | removes the last element and returns it, `?T`: `none` if the array is empty |
 | `v.len`, `v[i]`, slicing | as for arrays |
+| `for x in v`, `for &x in v`, `for &mut x in v` | copies (copy elements) or consumes `v`; links to the elements (since 0.0.6, see [`for`](../../language-reference/book/expr/control-flow.html#for)) |
 
 Growing the buffer may move its elements, so `push` is rejected or checked while links into the array exist
 ([address stability](../../language-reference/book/hbc/address-stability.html)).

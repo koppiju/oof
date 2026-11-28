@@ -217,7 +217,7 @@ condition       = expression
                 | pattern "=" expression ;
 loop_expr       = "loop" block ;
 while_expr      = "while" condition block ;
-for_expr        = "for" [ "mut" ] [ type ] identifier "in" expression block ;
+for_expr        = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression block ;  // "&" binders since 0.0.6
 match_expr      = "match" expression "{" { match_arm } "}" ;
 match_arm       = pattern [ "if" expression ] "=>" ( expression "," | block_like [ "," ] ) ;  // last "," optional
 lock_block      = "lock" lock_target { "," lock_target } block ;

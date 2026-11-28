@@ -55,7 +55,7 @@ u32 y   = if c { 1 }           // error: mismatched types: expected `u32`, found
 ```text
 loop_expr  = "loop" block ;
 while_expr = "while" condition block ;
-for_expr   = "for" [ "mut" ] [ type ] identifier "in" expression block ;
+for_expr   = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression block ;
 ```
 
 Loops have no labels (see [Keywords](../lexical/keywords.md#no-labels)).
@@ -94,45 +94,65 @@ A `while` loop has type `u0`. `break` inside it must not have an operand.
 ### `for`
 
 `for x in e { body }` executes the body once for each element produced by the *iterand* `e`. `e` is evaluated
-once, before the first iteration. The loop variable `x` is a new variable in the scope of each iteration; it is
-immutable unless written `for mut x`. An optional type annotation `for T x in e` must equal the element type.
-A `for` loop whose body has type `u0` (or is diverging) has type `u0`; a `for` loop whose body has a value collects
-the values (see [Collecting loops](#collecting-loops)). `break` inside a `for` loop must not have an operand.
+once, before the first iteration. The loop variable `x` is a new variable in the scope of each iteration. Its
+*binder* says how it gets each element (*since 0.0.6*, D94):
+
+| Binder | The loop variable | Iterands |
+|---|---|---|
+| `for x`, `for mut x` | holds the element: a copy of a copy element; a move element is moved out of the consumed container | ranges, owning containers; slices and links with copy elements |
+| `for &x` | links to the element (`&T`) | arrays, growable arrays, slices, links to them |
+| `for &mut x` | links mutably to the element (`&mut T`); the container must be a mutable place (a slice `[]mut T`, a link `&mut`) | arrays, growable arrays, slices, links to them |
+
+`for mut x` makes the variable mutable (changing it does not change the container). `&` is a binder only if the
+name and `in` follow it (`for &x in a`); otherwise it starts the type of the variable: an optional type annotation
+`for T x in e` must equal the type of the variable, and an annotation with a link to the element type links like the
+binder, `for &mut Node n in nodes` is `for &mut n in nodes`. A `for` loop whose body has type `u0` (or is diverging)
+has type `u0`; a `for` loop whose body has a value collects the values (see [Collecting loops](#collecting-loops)).
+`break` inside a `for` loop must not have an operand.
 
 The iterand must be one of the following:
 
-| Iterand `e` | Element type | Meaning |
+| Iterand `e` | `for x in e` | `for &x in e` / `for &mut x in e` |
 |---|---|---|
-| `a..b`, `a..=b` | the integer type or `char` of the bounds | each value of the range in increasing order |
-| array `[T; N]` (value or place) | `T` | *consuming*: each element is transferred into `x` |
-| growable array `[T]` (value or place) | `T` | *consuming*: each element is moved into `x`; the buffer is freed afterwards |
-| `&a`, `&mut a` with `a` an array or growable array | `&T`, `&mut T` | links to each element |
-| slice `[]T`, `[]mut T` | `&T`, `&mut T` | links to each element |
+| `a..b`, `a..=b` | each value of the range (the integer type or `char` of the bounds), in increasing order | error |
+| *owning container*: array `[T; N]`, growable array `[T]`, or an owner `*[T; N]` / `*[T]` of one (value or place) | copy `T`: a copy of each element, a place stays usable; move `T`: *consuming*, each element is moved into `x` | links to each element |
+| slice `[]T`, `[]mut T`, or a link to an array or growable array (`&[T]`, `&mut [T; N]`, ..) | copy `T`: a copy of each element; move `T`: error (hint: `for &x in e`) | links to each element; `&mut` needs `[]mut T` / `&mut` |
+| `&a`, `&mut a` written as the iterand | links to each element (`&T`, `&mut T`): `for x in &a` is `for &x in a` | error: the iterand already links |
 
 Elements are visited in increasing index order. The bounds of a range and the length of a slice are determined once,
-when the iterand is evaluated.
+when the iterand is evaluated; so is the length of a container whose elements are copied, and each access checks the
+current length (bounds check `B`, proven when the container does not change in the body).
 
-**Consuming loops.** If the iterand is a place, it is moved-out after the loop (for copy element types, it is
-copied and stays usable). If the loop is left early by `break`, `return` or a thrown error, the elements that have
-not been visited yet are destroyed, in increasing index order. As with every variable, the loop variable is
-destroyed at the end of its iteration unless it was moved away; where its type cannot be destroyed implicitly
-(a linear type, see [Destructors](../ownership/lifecycle.md#destructors)), every path through the body must move or
-consume it.
+**Consuming loops.** Iterating with `for x` over an owning container of move elements *consumes* it: the container
+is moved into the loop (so it need not be `mut`, and a place is moved-out afterwards), each element is moved into
+`x`, and the container is destroyed after the loop. A consumed growable array is empty when it is destroyed, which
+the compiler knows statically (see [emptiness](../hbc/runtime-checks.md#emptiness)). If the loop is left early by
+`break`, `return` or a thrown or forwarded error, the loop variable is destroyed first and then the elements that
+have not been visited yet, in increasing index order. For a linear element type (see
+[Destructors](../ownership/lifecycle.md#destructors)), that is a compile error: the loop must reach every element,
+or the elements are taken one by one with `while some(x) = a.pop() { .. }`, which leaves the rest in `a`. As with
+every variable, the loop variable is destroyed at the end of its iteration unless it was moved away; where its type
+is linear, every path through the body must move or consume it.
 
-**Linking loops.** Iterating over `&a` or `&mut a` creates a slice link to `a` that exists for the duration of the
-loop. Like every link, it prevents `a` from being destroyed or relocated in the meantime: growing a growable array
-inside a loop over it is rejected statically or panics at run time
-(see [Address stability](../hbc/address-stability.md)). It does not prevent accesses to `a` through other names;
-each access through `x` is an ordinary access (see [Links and views](../hbc/links-views.md)).
+**Copying loops.** With copy elements, `for x in a` copies each element and leaves the container usable: iterating
+twice over `[u32] v` with `for x in v` is fine.
+
+**Linking loops.** Iterating with `for &x` or `for &mut x` (or over `&a` / `&mut a`) creates a link to each element
+that exists for its iteration. Like every link, it prevents the container from being destroyed or relocated in the
+meantime: growing a growable array inside a loop over it is rejected statically or panics at run time
+(see [Address stability](../hbc/address-stability.md)). It does not prevent accesses to the container through other
+names; each access through `x` is an ordinary access (see [Links and views](../hbc/links-views.md)).
 
 ```oof
 [u32; 4] a = [1, 2, 3, 4]
 for i in 0..a.len { total += a[i] }
-for x in &a { total += *x }
+for x in a { total += x }             // copies; `a` stays usable
+for &x in a { total += *x }           // links
 
 mut [*Node] nodes = collect()
-for &mut *Node n in &mut nodes { n.value = 0 }
-for n in nodes { consume(n) }        // nodes is moved-out afterwards
+for &mut n in nodes { n.value = 0 }   // also: for &mut *Node n in nodes, for n in &mut nodes
+workers := for i in 0..4 { context { work(i) } }
+for w in workers { total += w->join() }   // consumes `workers`, which need not be `mut`
 ```
 
 ### Collecting loops
@@ -140,12 +160,13 @@ for n in nodes { consume(n) }        // nodes is moved-out afterwards
 *Since 0.0.2.* A `for` loop whose body has a value of a type `T` other than `u0` (and is not diverging) is an
 expression: it evaluates to the collection of the values of its iterations, in iteration order. (In 0.0.1 such a
 body was an error, so no loop changed its meaning.) `while` and `loop` never collect; a `loop` has the value of its
-`break`.
+`break`. All binders collect alike: `for &p in people { p.name }` links, `for w in workers { w->join() }`
+consumes (*since 0.0.6*).
 
 ```oof
 squares := for i in 0..5 { i * i }                 // [i32; 5]: [0, 1, 4, 9, 16]
 evens   := for i in 0..10 { if i % 2 == 0 { i } }  // [i32]: [0, 2, 4, 6, 8]
-names   := for p in &people { p.name }             // [[]char] for a growable array `people`
+names   := for &p in people { p.name }             // [[]char] for a growable array `people`
 ```
 
 **Array or growable array.** The loop yields an array `[T; N]` if it runs a number of times `N > 0` that is known at

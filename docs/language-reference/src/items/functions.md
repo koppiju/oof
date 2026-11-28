@@ -18,7 +18,7 @@ u32 add(u32 a, u32 b) {
 
 pub f64 mean([]f64 xs) {
     mut sum := 0.0
-    for x in xs { sum += *x }   // x: &f64
+    for x in xs { sum += x }    // x: f64, a copy of each element
     sum / (xs.len as f64)
 }
 ```
