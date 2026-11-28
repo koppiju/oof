@@ -104,3 +104,21 @@ fn smu_globals() {
     assert_eq!(t.smu_statics.len(), 1);
     err("smu i64 total = 0\nu8 main() { i64 x = total\n 0 }", "can only be accessed in a `lock` block");
 }
+
+/// D103: `smu` globals may have run-time initializers, which run after the constant ones in declaration order.
+#[test]
+fn smu_globals_with_run_time_initializers() {
+    let t = ok("smu [u32] b = make()\nsmu u32 a = lock b as v { v.len as u32 }\nu32 K = 3\n\
+                [u32] make() { new [K, 4] }\nu8 main() { 0 }");
+    assert_eq!(t.init_order.len(), 3);
+    assert_eq!(t.runtime_inits.len(), 2);
+    assert!(!t.runtime_inits.contains(&t.init_order[0]), "the constant global `K` comes first");
+    assert!(t.init_order[1] < t.init_order[2], "then `b` and `a` in declaration order");
+    err("u32 f() { 1 }\nu32 X = f()\nu8 main() { 0 }", "declare the global `smu`");
+    err("mut u32 m = 1\nu32 X = m\nu8 main() { 0 }", "declare this global `smu`");
+    err_labeled(
+        "struct Conn(u32 fd)\nsmu ?Conn c = none\nu8 main() { 0 }",
+        "the `smu` global `c` of type `?Conn` cannot be destroyed when the program ends",
+        &["`?Conn` holds linear values"],
+    );
+}

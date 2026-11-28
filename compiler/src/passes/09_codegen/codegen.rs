@@ -231,44 +231,29 @@ impl<'a> Cx<'a> {
         }
 
         // globals: constants are emitted as C constants (which the C compiler folds into their uses); the others
-        // are initialized by their initializer bodies (if present) before `main`
+        // are initialized by their initializer bodies (if present) before `main`, in the initialization order
         let mut statics: Vec<DefId> = self.typed.statics.keys().copied().collect();
         statics.sort();
-        let mut init = String::from("static void oof_init_globals(void) {\n");
         for def in statics {
+            self.declare_global(def);
+        }
+        let mut init = String::from("static void oof_init_globals(void) {\n");
+        for def in self.typed.init_order.clone() {
             let ty = self.typed.statics[&def].0;
-            if let Some(&value) = self.typed.static_consts.get(&def) {
-                let cty = self.cty(ty);
-                let c = self.constant(&mir::Const::Int { value: value as u128, ty }, None);
-                let _ = writeln!(self.globals, "static const {cty} oof_g_{} = {c};", def.0);
+            if self.typed.static_consts.contains_key(&def) || !self.bodies.contains_key(&def) {
                 continue;
             }
-            let smu = self.typed.smu_statics.contains(&def);
-            if !self.is_zst(ty) {
-                let cty = self.cty(ty);
-                if smu {
-                    // shared-mutable storage is a root of its own: its header holds the lock
-                    let _ = writeln!(
-                        self.globals,
-                        "static struct {{ oofrt_frame_header h; {cty} v; }} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};",
-                        def.0
-                    );
-                } else {
-                    let _ = writeln!(self.globals, "static {cty} oof_g_{};", def.0);
-                }
-            }
-            if self.bodies.contains_key(&def) {
-                let f = self.fn_name(def);
-                if self.is_zst(ty) {
-                    let _ = writeln!(init, "    {f}();");
-                } else {
-                    let field = if smu { ".v" } else { "" };
-                    let _ = writeln!(init, "    oof_g_{}{field} = {f}();", def.0);
-                }
+            let f = self.fn_name(def);
+            if self.is_zst(ty) {
+                let _ = writeln!(init, "    {f}();");
+            } else {
+                let field = if self.typed.smu_statics.contains(&def) { ".v" } else { "" };
+                let _ = writeln!(init, "    oof_g_{}{field} = {f}();", def.0);
             }
         }
         init.push_str("}\n\n");
         functions.push_str(&init);
+        functions.push_str(&self.drop_globals());
 
         let mut main = String::new();
         if let Some(m) = self.typed.main {
@@ -278,9 +263,15 @@ impl<'a> Cx<'a> {
                 None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
             };
             if returns_value {
-                let _ = writeln!(main, "int main(void) {{\n    oof_init_globals();\n    return (int){name}();\n}}");
+                let _ = writeln!(
+                    main,
+                    "int main(void) {{\n    oof_init_globals();\n    int status = (int){name}();\n    oof_drop_globals();\n    return status;\n}}"
+                );
             } else {
-                let _ = writeln!(main, "int main(void) {{\n    oof_init_globals();\n    {name}();\n    return 0;\n}}");
+                let _ = writeln!(
+                    main,
+                    "int main(void) {{\n    oof_init_globals();\n    {name}();\n    oof_drop_globals();\n    return 0;\n}}"
+                );
             }
         }
 
@@ -311,6 +302,46 @@ impl<'a> Cx<'a> {
     }
 
     /// Emits pending glue and type definitions until nothing is left.
+    /// The C definition of the global `def`: a constant for a folded one, otherwise zero-initialized storage (with
+    /// the header holding the lock for an `smu` global, which is a storage root of its own).
+    fn declare_global(&mut self, def: DefId) {
+        let ty = self.typed.statics[&def].0;
+        if let Some(&value) = self.typed.static_consts.get(&def) {
+            let cty = self.cty(ty);
+            let c = self.constant(&mir::Const::Int { value: value as u128, ty }, None);
+            let _ = writeln!(self.globals, "static const {cty} oof_g_{} = {c};", def.0);
+            return;
+        }
+        if self.is_zst(ty) {
+            return;
+        }
+        let cty = self.cty(ty);
+        if self.typed.smu_statics.contains(&def) {
+            let _ = writeln!(
+                self.globals,
+                "static struct {{ oofrt_frame_header h; {cty} v; }} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};",
+                def.0
+            );
+        } else {
+            let _ = writeln!(self.globals, "static {cty} oof_g_{};", def.0);
+        }
+    }
+
+    /// `oof_drop_globals`, run after `main` returns: destroys the `smu` globals in the reverse initialization order
+    /// (D103). The other globals hold no objects that need destruction at the end of the program.
+    fn drop_globals(&mut self) -> String {
+        let mut out = String::from("static void oof_drop_globals(void) {\n");
+        for def in self.typed.init_order.clone().into_iter().rev() {
+            let ty = self.typed.statics[&def].0;
+            if self.typed.smu_statics.contains(&def) && self.needs_drop(ty) {
+                let g = self.glue(ty);
+                let _ = writeln!(out, "    {g}(&oof_g_{}.v, oof_g_{}.h.words);", def.0, def.0);
+            }
+        }
+        out.push_str("}\n\n");
+        out
+    }
+
     fn drain(&mut self) {
         loop {
             if let Some((phase, ty)) = self.phase_queue.pop() {

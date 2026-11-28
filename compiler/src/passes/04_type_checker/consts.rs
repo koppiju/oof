@@ -9,11 +9,27 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
+use crate::utils::diag::Diag;
 
 const NOT_CONST: &str = "expected a constant integer expression";
 
 /// The globals read by the initializer of each global (with the span of the read).
 pub(super) type InitDeps = BTreeMap<DefId, Vec<(DefId, Span)>>;
+
+/// What [`Checker::scan_const`] finds in the initializer of a global: the globals it reads (with the span of the
+/// read) and why it is not a constant expression (empty if it is one).
+#[derive(Default)]
+pub(super) struct ConstScan {
+    pub(super) reads: Vec<(DefId, Span)>,
+    pub(super) problems: Vec<Diag>,
+}
+
+impl ConstScan {
+    /// Records the non-constant form at `span` (`msg`), with the reason and a fix.
+    fn problem(&mut self, cx: &Checker, span: Span, msg: &str, why: &str, hint: &str) {
+        self.problems.push(cx.err(span, msg).note(why).hint(hint));
+    }
+}
 
 /// Truncates `v` to the integer type of `bits` bits (two's complement), as `as` does.
 fn truncate(v: i128, bits: u32, signed: bool) -> i128 {
@@ -156,37 +172,38 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Reports non-constant forms in the initializer of a global variable and collects the globals it reads.
-    pub(super) fn validate_const(&mut self, e: &ast::Expr, deps: &mut Vec<(DefId, Span)>) {
+    /// Collects the non-constant forms in the initializer of a global variable and the globals it reads.
+    pub(super) fn scan_const(&mut self, e: &ast::Expr, scan: &mut ConstScan) {
         use ast::ExprKind as K;
         match &e.kind {
             K::Lit(_) | K::None | K::Sizeof(_) => {}
-            K::Some(x) | K::Paren(x) => self.validate_const(x, deps),
+            K::Some(x) | K::Paren(x) => self.scan_const(x, scan),
             K::Unary { op, operand } => {
                 if *op == ast::UnOp::Deref {
-                    self.error_because(
+                    scan.problem(
+                        self,
                         e.span,
                         "dereferencing is not allowed in a constant expression",
                         "a constant is computed before the program runs, when no object exists",
                         "compute the value in a function at run time",
                     );
                 }
-                self.validate_const(operand, deps)
+                self.scan_const(operand, scan)
             }
             K::Binary { lhs, rhs, .. } => {
-                self.validate_const(lhs, deps);
-                self.validate_const(rhs, deps);
+                self.scan_const(lhs, scan);
+                self.scan_const(rhs, scan);
             }
-            K::Cast { expr, .. } => self.validate_const(expr, deps),
-            K::List(xs) => xs.iter().for_each(|x| self.validate_const(x, deps)),
-            K::Repeat { elem, .. } => self.validate_const(elem, deps),
+            K::Cast { expr, .. } => self.scan_const(expr, scan),
+            K::List(xs) => xs.iter().for_each(|x| self.scan_const(x, scan)),
+            K::Repeat { elem, .. } => self.scan_const(elem, scan),
             K::Block(b) if b.stmts.is_empty() => {
                 if let Some(t) = &b.tail {
-                    self.validate_const(t, deps)
+                    self.scan_const(t, scan)
                 }
             }
             K::Link { mutable: false, operand } if matches!(operand.kind, K::Path { .. }) => {
-                self.validate_const(operand, deps)
+                self.scan_const(operand, scan)
             }
             K::Path { path, .. } => {
                 if let Some(Binding::Def(d)) = self.program.resolve_path(self.module, path)
@@ -200,10 +217,12 @@ impl<'p> Checker<'p> {
                             .err(e.span, "a mutable global variable cannot be read in a constant expression")
                             .with_label(label)
                             .note("a constant is computed before the program runs; a mutable global may change later")
-                            .hint("read an immutable global, or set the value at run time");
-                        self.emit(diag);
+                            .hint(
+                                "read an immutable global, or declare this global `smu` to initialize it at run time",
+                            );
+                        scan.problems.push(diag);
                     }
-                    deps.push((d, e.span));
+                    scan.reads.push((d, e.span));
                 }
             }
             K::Call { callee, args } => {
@@ -216,20 +235,23 @@ impl<'p> Checker<'p> {
                     _ => false,
                 };
                 if !is_ctor {
-                    self.error_because(
+                    scan.problem(
+                        self,
                         e.span,
                         "function calls are not constant expressions",
                         "the initializers of globals are computed at compile time; only constructors may be called",
-                        "compute the value at run time, e.g. in `main`, and store it in a `@tls static mut` global",
+                        "declare the global `smu` to compute its value before `main` runs, or compute it in `main`",
                     );
                 }
-                args.iter().for_each(|a| self.validate_const(&a.value, deps));
+                args.iter().for_each(|a| self.scan_const(&a.value, scan));
             }
-            _ => self.error_because(
+            _ => scan.problem(
+                self,
                 e.span,
                 "the initializer of a global variable must be a constant expression",
                 "globals are initialized before the program runs",
-                "use literals, other immutable globals, operators and constructors",
+                "use literals, other immutable globals, operators and constructors, or declare the global `smu` to \
+                 initialize it at run time",
             ),
         }
     }

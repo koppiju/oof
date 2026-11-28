@@ -55,6 +55,7 @@ mod errsets;
 mod expr;
 mod generics;
 mod infer;
+mod init_order;
 mod items;
 mod place;
 mod signatures;
@@ -151,6 +152,10 @@ pub(super) struct Checker<'p> {
     statics: HashMap<DefId, (TyId, hir::Body)>,
     /// folded values of constant globals (see [`Typed::static_consts`])
     static_consts: HashMap<DefId, i128>,
+    /// see [`Typed::init_order`]
+    init_order: Vec<DefId>,
+    /// see [`Typed::runtime_inits`]
+    runtime_inits: HashSet<DefId>,
     bodies: HashMap<DefId, hir::Body>,
 
     struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
@@ -206,6 +211,8 @@ impl<'p> Checker<'p> {
             static_tys: HashMap::new(),
             statics: HashMap::new(),
             static_consts: HashMap::new(),
+            init_order: Vec::new(),
+            runtime_inits: HashSet::new(),
             bodies: HashMap::new(),
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
@@ -273,6 +280,8 @@ impl<'p> Checker<'p> {
             statics: self.statics,
             contexts: HashMap::new(),
             static_consts: self.static_consts,
+            init_order: self.init_order,
+            runtime_inits: self.runtime_inits,
             bodies: self.bodies,
             main,
             generic,

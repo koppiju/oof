@@ -1,9 +1,10 @@
 //! Item collection (phase 1), checking the bodies of all items (phases 3 and 4) and the rules for `main`
 //! (`docs/language-reference/src/items/index.md`, `docs/language-reference/src/items/functions.md`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::body::BodyCx;
+use super::consts::ConstScan;
 use super::{Checker, FnInfo, ImplInfo};
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::{ast, hir};
@@ -282,12 +283,23 @@ impl<'p> Checker<'p> {
     pub(super) fn check_statics(&mut self) {
         let items: Vec<_> = self.static_items.iter().map(|(d, (m, _, s))| (*d, *m, *s)).collect();
         let mut deps = BTreeMap::new();
+        let mut runtime = HashSet::new();
         for (def, module, s) in items {
             self.enter_module(module);
             let ty = self.static_tys[&def];
-            let mut reads = Vec::new();
-            self.validate_const(&s.value, &mut reads);
-            deps.insert(def, reads);
+            let mut scan = ConstScan::default();
+            self.scan_const(&s.value, &mut scan);
+            let smu = s.modifier == ast::DeclModifier::Smu;
+            if smu && !scan.problems.is_empty() {
+                // D103: a shared-mutable global with a non-constant initializer is initialized before `main`
+                runtime.insert(def);
+            } else {
+                scan.problems.into_iter().for_each(|d| self.emit(d));
+                deps.insert(def, scan.reads);
+            }
+            if smu {
+                self.require_destroyable_global(def, ty, s);
+            }
             self.b = BodyCx::new(def, self.common.unit);
             let value = self.check_coerce(&s.value, ty);
             let body = self.finish_body(value);
@@ -295,6 +307,8 @@ impl<'p> Checker<'p> {
         }
         self.report_init_cycles(&deps);
         self.fold_static_consts();
+        self.init_order = self.init_order(&deps, &runtime);
+        self.runtime_inits = runtime;
     }
 
     pub(super) fn check_fn_bodies(&mut self) {

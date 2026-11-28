@@ -39,6 +39,7 @@ impl World {
             ast: ast::Module { attrs: vec![], items: vec![] },
             names: HashMap::new(),
             globs: vec![],
+            uses: vec![],
         });
         program.root = ModuleId(0);
         let (types, common) = Types::new();
@@ -53,6 +54,8 @@ impl World {
             smu_statics: Default::default(),
             contexts: HashMap::new(),
             static_consts: HashMap::new(),
+            init_order: Vec::new(),
+            runtime_inits: Default::default(),
             bodies: HashMap::new(),
             main: None,
             generic: Default::default(),
@@ -724,6 +727,7 @@ fn globals_are_initialized_before_main() {
         value: oof::datastructures::ir::hir::ExprId(0),
     };
     w.typed.statics.insert(g, (c.u32, hir_body));
+    w.typed.init_order.push(g);
     // initializer: 5
     let mut b = B::new(g, c.u32, &[]);
     b.set(RETURN_PLACE, Rvalue::Use(int(5, c.u32)));

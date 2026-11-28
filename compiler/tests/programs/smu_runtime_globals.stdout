@@ -1,0 +1,7 @@
+registry: defaults
+tasks: 2 slots
+main starts
+drop task 1
+drop task 0
+ran 2 tasks, ids sum 1
+drop task 7

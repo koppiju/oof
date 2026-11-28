@@ -146,6 +146,13 @@ pub struct Typed {
     /// expressions, folded by the type checker (`docs/language-reference/src/items/globals.md`); the code generator emits them as C
     /// constants instead of initializing them at startup
     pub static_consts: HashMap<DefId, i128>,
+    /// the globals whose initializers run before `main`, in the order they run (D103): the globals with constant
+    /// initializers (each after the globals it reads), then the `smu` globals with run-time initializers, module by
+    /// module (a module after the modules it uses) in declaration order. After `main` returns, the `smu` globals are
+    /// destroyed in the reverse order.
+    pub init_order: Vec<DefId>,
+    /// the `smu` globals whose initializers are not constant expressions (D103)
+    pub runtime_inits: HashSet<DefId>,
     /// type-checked function bodies
     pub bodies: HashMap<DefId, hir::Body>,
     /// the `main` function, if the program has one

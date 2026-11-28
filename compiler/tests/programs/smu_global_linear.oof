@@ -1,0 +1,8 @@
+//@ compile-fail: the `smu` global `conns` of type `[Conn]` cannot be destroyed when the program ends
+// `smu` globals are destroyed after `main` returns (D103), so they cannot hold linear values: nothing proves that
+// `main` consumed them.
+struct Conn(u32 fd)
+
+smu [Conn] conns = new [Conn]
+
+u8 main() { 0 }

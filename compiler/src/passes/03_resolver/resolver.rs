@@ -47,6 +47,8 @@ pub struct ModuleData {
     pub names: HashMap<String, Binding>,
     /// modules whose public items are imported with `use M::*`
     pub globs: Vec<ModuleId>,
+    /// the modules named by the `use` items of the module (each once), in source order
+    pub uses: Vec<ModuleId>,
 }
 
 #[derive(Debug, Clone)]
@@ -318,6 +320,7 @@ impl Loader<'_> {
             ast,
             names: HashMap::new(),
             globs: Vec::new(),
+            uses: Vec::new(),
         });
         id
     }
@@ -565,6 +568,10 @@ impl Loader<'_> {
             let ItemKind::Use(u) = &item.kind else { continue };
             let Some((target_name, _)) = self.module_target(module, u.relative, &u.module) else { continue };
             let Some(target) = self.by_name.get(&target_name).copied() else { continue };
+            let uses = &mut self.program.modules[module.0 as usize].uses;
+            if !uses.contains(&target) {
+                uses.push(target);
+            }
             let module_ident = u.module.last().cloned();
 
             match &u.tree {
