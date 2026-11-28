@@ -35,6 +35,7 @@
 //!
 //! **Files:**
 //! - `lambdas.rs`: lambda lifting,
+//! - `init_order.rs`: the initialization order of `smu` globals with run-time initializers (D103),
 //! - `contexts.rs`: context lifting, with the sub-modules in `contexts/`: `captures` (how a context uses the locals
 //!   of the enclosing body) and `structured` (structured contexts, links in shared-mutable storage),
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
@@ -51,6 +52,7 @@
 mod cfg;
 mod contexts;
 mod elaborate;
+mod init_order;
 mod lambdas;
 mod lower;
 pub mod pretty;
@@ -84,10 +86,13 @@ pub struct MirOutput {
 }
 
 /// Phase 0 (HIR → HIR, before [`build`]): lifts every lambda, then every `context` block, into a function of its
-/// own. Returns the errors of context lifting (see [`contexts::lift`]).
+/// own. Returns the errors of context lifting (see [`contexts::lift`]) and of the initialization order of the
+/// globals ([`init_order`], which needs the lifted bodies).
 pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     lambdas::lift(program, typed);
-    contexts::lift(program, typed)
+    let mut diags = contexts::lift(program, typed);
+    diags.extend(init_order::check(program, typed));
+    diags
 }
 
 /// Adds the signature of the function `name` lifted out of the function `def` (named `<def>::<name>`) and returns
