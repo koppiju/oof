@@ -139,7 +139,7 @@ fn definite_violation_is_refuted() {
     assert_eq!(
         d.labels_by_line(src),
         vec![
-            "4: overwriting `p` destroys its old value",
+            "4: overwriting `p` destroys the `P` it holds",
             "3: `r` links into `p` here",
             "5: the link in `r` is still used here",
         ]
@@ -224,11 +224,12 @@ fn a_link_used_after_its_target_is_destroyed_is_an_error() {
     let o = run(src);
     assert_eq!(o.hbc.diags.len(), 1);
     let d = &o.hbc.diags[0];
-    assert_eq!(d.msg, "overwriting `p` destroys its old value, but `r` may still link into it and is used afterwards");
+    let expected = "overwriting `p` destroys the `P` it holds, but `r` may still link into it and is used afterwards";
+    assert_eq!(d.msg, expected);
     assert_eq!(
         d.labels_by_line(src),
         vec![
-            "6: overwriting `p` destroys its old value",
+            "6: overwriting `p` destroys the `P` it holds",
             "4: `r` gets its link here",
             "5: `r` gets its link here",
             "7: the link in `r` is still used here",
@@ -337,4 +338,25 @@ fn stored_link_inside_the_destroyed_group_is_not_refuted() {
          u8 main() {\n mut a := new N(1, none, none)\n a.next = some(new N(2, none, none))\n\
          &mut N b = &mut *a.next?!\n b.prev = some(&*a)\n 0\n}");
     assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+}
+
+/// A link converted to a raw pointer that is only compared does not escape (D161): `keep` gives the callers no
+/// link to store, so overwriting and destroying `n` needs no check.
+#[test]
+fn compared_addresses_do_not_escape() {
+    let o = run("use std.io\nstruct Node(u32 v)\nstruct Holder(?&Node link)\n\
+         u0 keep(&mut Holder h, &Node n) {\n p := &*n as #Node\n if p == &*n as #Node { io::println(\"same\") }\n}\n\
+         u8 main() {\n mut h := Holder(none)\n mut n := new Node(7)\n keep(&mut h, &*n)\n n = new Node(8)\n 0\n}");
+    assert!(o.all_proven("main", RtKind::LifetimeCheck));
+}
+
+/// The other side of D161: a compared raw pointer that is also dereferenced can recreate the link, which `keep`
+/// stores in `h`, so the checks on `n` stay.
+#[test]
+fn compared_addresses_that_are_dereferenced_escape() {
+    let o = run("struct Node(u32 v)\nstruct Holder(?&Node link)\n\
+         u0 keep(&mut Holder h, &Node n) {\n p := &*n as #Node\n if p == &*n as #Node { unsafe { h.link = some(&*p) } }\n}\n\
+         u8 main() {\n mut h := Holder(none)\n mut n := new Node(7)\n keep(&mut h, &*n)\n n = new Node(8)\n 0\n}");
+    let v = o.verdicts("main", RtKind::LifetimeCheck);
+    assert!(!v.is_empty() && v.iter().all(|v| *v != Verdict::Proven), "{v:?}");
 }

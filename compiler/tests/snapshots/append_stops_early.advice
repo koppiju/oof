@@ -1,4 +1,4 @@
-Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `curr.next` destroys its old value
+Advice: runtime check L0001 in `Node::append`: overwriting `curr.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it
     ╭─[ tests/programs/append_stops_early.oof:27:9 ]
     │
  27 │         curr.next = new Node(value, none, curr)
@@ -19,15 +19,13 @@ Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `cur
     │                                           ──┬─  
     │                                             ╰─── counts the link stored in the new `Node` in `curr.next` so that the check in line 27 can see it (l0005)
     │ 
-    │ Help: clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
+    │ Note 1: What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
     │ 
-    │ Note 1: checks: that no link still points into the value when it is destroyed
+    │ Note 2: Why it can't be proven: the field `Node.prev` can hold links into a `Node`, and the compiler does not track which object a link points to once it is stored in another object or passed on.
     │ 
-    │ Note 2: needed because: links stored in `Node.prev` fields may point into a `Node`
+    │ Note 3: Why the old value may not be `none`: the compiler knows that `curr.next` is `none` only after a failed `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
     │ 
-    │ Note 3: not proven: the compiler cannot show that `curr.next` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
-    │ 
-    │ Note 4: not proven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
+    │ Note 4: How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
 ────╯
 
 1 check (with 3 bookkeeping operations), 0 unsafe in 1 function

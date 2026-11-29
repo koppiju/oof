@@ -186,7 +186,7 @@ fn terminator_effect(term: &Terminator, live: &mut BTreeSet<Local>, ending: &BTr
 
 /// The locals a statement uses (reads, writes into or through, or names in a runtime operation) and the locals it
 /// defines or ends as a whole (assignments and `none` of the whole local, destruction, storage).
-fn effect_of(kind: &StatementKind) -> (Vec<Local>, Vec<Local>) {
+pub(crate) fn effect_of(kind: &StatementKind) -> (Vec<Local>, Vec<Local>) {
     let mut used = Vec::new();
     let mut defined = Vec::new();
     // a whole local in a defining position is defined, any other place is a use
@@ -222,7 +222,7 @@ fn effect_of(kind: &StatementKind) -> (Vec<Local>, Vec<Local>) {
 }
 
 /// The locals a terminator uses (its destination only if it is not a whole local).
-fn mentions_of_terminator(term: &Terminator) -> Vec<Local> {
+pub(crate) fn mentions_of_terminator(term: &Terminator) -> Vec<Local> {
     let mut used = Vec::new();
     match &term.kind {
         TerminatorKind::If { cond: op, .. }

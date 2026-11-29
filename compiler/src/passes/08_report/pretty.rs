@@ -1,10 +1,11 @@
 //! The report as source excerpts (`--report`, unless `--diagnostics=plain`): an advice per check at its site, with
-//! the bookkeeping it needs as labelled locations in excerpts below the check's own (D133), what it checks, why it
-//! is needed, why it is not proven and the hints as notes and help; entries without a check (unsafe contexts,
+//! the bookkeeping it needs as labelled locations in excerpts below the check's own (D133), and its explanation as
+//! notes (what is checked, why it can't be proven, how to remove it); entries without a check (unsafe contexts,
 //! blocking operations) get an advice of their own. The [summary](super::text::summary) follows.
 //!
 //! ```text
-//! Advice: runtime lifetime check L0001 remains in `Node::append`: overwriting `curr.next` destroys its old value
+//! Advice: runtime check L0001 in `Node::append`: overwriting `curr.next` destroys the `Node` it holds, and the
+//!         compiler cannot prove that no link still points into it
 //!     ╭─[ append.oof:27:9 ]
 //!     │
 //!  27 │         curr.next = new Node(value, none, curr)
@@ -17,9 +18,10 @@
 //!     │                              ──┬─
 //!     │                                ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0001)
 //!     │
-//!     │ Note 1: checks: that no link still points into the value when it is destroyed
-//!     │ Note 2: needed because: links stored in `Node.prev` fields may point into a `Node`
-//!     │ Note 3: not proven: the compiler cannot show that `curr.next` is `none` here (..)
+//!     │ Note 1: What is checked: before the value is destroyed, the program checks at run time that no link ..
+//!     │ Note 2: Why it can't be proven: the field `Node.prev` can hold links into a `Node`, and ..
+//!     │ Note 3: Why the old value may not be `none`: the compiler knows that `curr.next` is `none` only after ..
+//!     │ Note 4: How to remove it: clear the links into the object before it is destroyed ..
 //! ────╯
 //!
 //! 1 check (with 1 bookkeeping operation), 0 unsafe in 1 function

@@ -1,12 +1,11 @@
 main (main.oof:6)
   S0001  check (assumed) lifetime        main.oof:13:16
-         `unlinked(a)`
-         checks:  the condition of the `assume` statement
-         reason:  the program assumes `unlinked(a)`
-         unproven: the program assumes the condition instead of establishing it
-         hint:    the program assumes the condition and checks it at run time; establish it by a test that the compiler sees (`if`, `while`) to make the check static, and remove the `assume` once the compiler proves it
-         needs:   l0001 in `max` main.oof:3:19   counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)`
-         needs:   l0002 in `max` main.oof:4:11   counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)`
-         needs:   l0001  main.oof:12:17  counts the link `&a` passed to `max` so that the `assume` in line 13 can test `unlinked(a)`
+         the program assumes `unlinked(a)`, and checks it at run time
+         What is checked: the program checks the condition of the `assume` statement at run time; if it does not hold, the program stops with a panic.
+         Why it can't be proven: the program assumes `unlinked(a)` instead of establishing it.
+         How to remove it: establish the condition by a test that the compiler sees (`if`, `while`), and remove the `assume` once the compiler proves it.
+         Needs: l0001 in `max` main.oof:3:19   counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)`
+         Needs: l0002 in `max` main.oof:4:11   counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)`
+         Needs: l0001  main.oof:12:17  counts the link `&a` passed to `max` so that the `assume` in line 13 can test `unlinked(a)`
 
 1 check (1 assumed, with 3 bookkeeping operations), 0 unsafe in 2 functions

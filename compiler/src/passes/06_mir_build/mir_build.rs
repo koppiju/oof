@@ -74,6 +74,7 @@ use crate::utils::diag::Diag;
 
 pub use crate::datastructures::instrumentation::InstrInfo;
 pub(crate) use self::cfg::{predecessors, reachable, successors, successors_mut};
+pub(crate) use self::last_use::{effect_of, mentions_of_terminator};
 pub(crate) use self::sites::Sites;
 pub(crate) use self::ty_cx::{PTy, TyCx};
 

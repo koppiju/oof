@@ -1,0 +1,79 @@
+// The list of `modules/node_list_addresses.oof` for `list_tests_prev.oof`: `pop` tells a one-element list by its
+// tail having no predecessor; overwriting `this.head` and `prev.next` keeps its runtime lifetime checks.
+use std.io
+
+@impl(Fmt)
+struct Node(
+    u32 v,
+    ?*mut Node next,
+    ?&mut Node prev
+)
+
+@impl(Fmt)
+pub struct List (
+    ?*mut Node head,
+    ?&mut Node tail,
+    usize length
+)
+
+impl List
+{
+    pub List empty() {
+        List(none, none, 0)
+    }
+
+    pub u0 mut.push(u32 v) {
+
+        // list already contains some elements
+        if some(tail) = this.tail {
+            assume this.length > 0
+            assume tail.next == none
+
+            tail.next = new Node(v, none, tail)
+            this.tail = tail.next
+        }
+
+        // pushing to an empty list
+        else if none = this.head {
+            assume this.length == 0
+            this.head = new Node(v, none, none)
+            this.tail = this.head
+        }
+
+        else {
+            oof::BROKEN_LIST!!
+        }
+
+        this.length += 1
+    }
+
+    pub ?u32 mut.pop() {
+        if some(tail) = this.tail {
+            value := tail.v
+
+            // multiple elements in the list -> the tail has a predecessor
+            if some(prev) = tail.prev {
+                this.tail = prev
+                prev.next = none
+            }
+
+            // only one element in the list
+            else {
+                this.tail = none
+                this.head = none
+            }
+
+            this.length -= 1
+            value
+        }
+    }
+
+    pub u0 .print() {
+        mut ?&Node it = this.head
+
+        while some(curr) = it {
+            io::println(f"v = {curr.v}")
+            it = curr.next
+        }
+    }
+}

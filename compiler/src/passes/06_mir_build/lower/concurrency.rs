@@ -65,7 +65,7 @@ impl Builder<'_, '_> {
 
     /// The deadlock check `D` before a wait (`what` describes it).
     fn deadlock_check(&mut self, wait: Wait, what: String) {
-        let desc = format!("deadlock check: no lock may be held at `{what}`, which may wait");
+        let desc = format!("deadlock check: `{what}` may wait");
         self.rt(RtKind::DeadlockCheck, RtOpKind::CheckNoLocksHeld { wait }, desc);
     }
 
@@ -123,7 +123,7 @@ impl Builder<'_, '_> {
             });
             let isolation = (c.mode != CaptureMode::Copy && c.mode != CaptureMode::Smu && self.may_reach_others(ty))
                 .then(|| {
-                    let desc = format!("isolation check: no link connects `{name}` with storage the context cannot use");
+                    let desc = format!("isolation check: the context uses `{name}`");
                     self.site(RtKind::IsolationCheck, desc)
                 });
             args.push(SpawnArg { mode: c.mode, view, isolation });

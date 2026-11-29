@@ -35,8 +35,8 @@ pub enum Format {
 }
 
 /// The hint of the test of a memory predicate.
-const TEST_HINT: &str = "the test reads at run time what is recorded about links (and keeps those records up to date); it \
-                         disappears where the compiler proves the predicate";
+const TEST_HINT: &str = "it disappears where the compiler proves the predicate: the test reads at run time what is \
+                         recorded about links, and keeps those records up to date.";
 
 /// Order of the entries of an item: source position, category code, ordinal.
 type SortKey = (usize, u8, u32);
@@ -111,14 +111,18 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
             EntryKind::Test => summary.tests += 1,
             _ => summary.bookkeeping += 1,
         }
+        let operation = operation_text(&e.info.description);
+        let listed_reasons = wording::reasons(&reasons);
         let entry = ReportEntry {
             id: instr_id(&e.info.id),
             kind: entry_kind,
             category: e.info.category.to_string(),
             location: format!("{file}:{line}:{col}"),
-            operation: operation_text(&e.info.description),
+            message: wording::message(entry_kind, Some(kind), &operation, &listed_reasons),
+            explanation: wording::explanation(entry_kind, kind, &reasons),
+            operation,
             checks: wording::checks(kind).map(str::to_string),
-            reasons: wording::reasons(&reasons),
+            reasons: listed_reasons,
             unproven: wording::unproven(kind, &reasons),
             hints: match entry_kind {
                 EntryKind::Test => vec![TEST_HINT.to_string()],
@@ -137,7 +141,8 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
         kind: EntryKind::Unsafe,
         category: "unsafe",
         reason: "memory safety is assumed, not checked",
-        hint: "the programmer is responsible for the safety of this code (see 'Unsafe code and FFI')",
+        why: "Why it is not checked: the programmer is responsible for the safety of this code (see 'Unsafe code and \
+              FFI').",
     };
     summary.unsafe_contexts = add_source_entries(program, &mut items, unsafe_contexts(program, typed), &unsafe_entry);
     let mut out: Vec<(DefId, ItemReport)> = items
@@ -253,20 +258,26 @@ pub fn residual_diags(report: &Report) -> Vec<Diag> {
 /// label per bookkeeping operation the check needs.
 pub(super) fn group_note(g: &groups::Group) -> Diag {
     let e = g.head;
-    let msg = format!("runtime {} {} remains in `{}`: {}", what_entry(e), e.id, g.item, e.operation);
     let (module, span) = e.site;
-    let d = Diag::new(Severity::Note, module, span, msg).with_primary_first();
+    let d = Diag::new(Severity::Note, module, span, headline(e, g.item)).with_primary_first();
     let d = e.related.iter().fold(d, |d, (s, m)| d.label(module, *s, m.clone()));
     let label = |item: &str, b: &ReportEntry| format!("{} ({})", wording::purpose(b, e), entry_ref(item, g.item, b));
     let d = g.bookkeeping.iter().fold(d, |d, (item, b)| d.label(b.site.0, b.site.1, label(item, b)));
-    let d = match &e.checks {
-        Some(what) => d.note(format!("checks: {what}")),
-        None => d,
+    let d = e.explanation.iter().fold(d, |d, n| d.note(n.clone()));
+    e.hints.iter().fold(d, |d, h| d.note(wording::how_to_remove(h)))
+}
+
+/// The headline of the entry `e` of `item`: "runtime check L0001 in `List::pop`: overwriting `prev.next` destroys
+/// the `Node` it holds, and the compiler cannot prove that no link still points into it".
+pub(super) fn headline(e: &ReportEntry, item: &str) -> String {
+    let what = match e.kind {
+        EntryKind::Check | EntryKind::AssumedCheck => "runtime check",
+        EntryKind::Test => "runtime test",
+        EntryKind::Bookkeeping => "bookkeeping",
+        EntryKind::Blocking => "blocking operation",
+        EntryKind::Unsafe => "unsafe context",
     };
-    let reasons = e.reasons.iter().map(|r| format!("needed because: {r}"));
-    let unproven = e.unproven.iter().map(|u| format!("not proven: {u}"));
-    let hints = e.hints.iter().map(|h| format!("hint: {h}"));
-    reasons.chain(unproven).chain(hints).fold(d, Diag::note)
+    format!("{what} {} in `{item}`: {}", e.id, e.message)
 }
 
 /// The id of the entry `e` of `item` as seen from an entry of `from`: `l0001`, or `l0001 in `f`` in another item.
@@ -282,20 +293,14 @@ pub(super) fn what_entry(e: &ReportEntry) -> String {
     }
 }
 
-/// A diagnostic with message `msg` at the site of the residual entry `e`, with its reasons and hints as notes.
+/// A diagnostic with message `msg` at the site of the residual entry `e`, with its explanation and hints as notes.
 fn entry_diag(program: &Program, e: &Classified, severity: Severity, msg: String) -> Diag {
     let module = def_module(program, e.info.id.item);
     let reasons = residual_reasons(&e.verdict);
     let kind = e.info.id.kind;
     let d = Diag::new(severity, module, e.info.origin.span, msg);
-    let d = match wording::checks(kind) {
-        Some(what) => d.note(format!("checks: {what}")),
-        None => d,
-    };
-    let notes = wording::reasons(&reasons).into_iter().map(|r| format!("needed because: {r}"));
-    let unproven = wording::unproven(kind, &reasons).into_iter().map(|u| format!("not proven: {u}"));
-    let hints = wording::hints(kind, &reasons).into_iter().map(|h| format!("hint: {h}"));
-    notes.chain(unproven).chain(hints).fold(d, Diag::note)
+    let d = wording::explanation(entry_kind(kind), kind, &reasons).into_iter().fold(d, Diag::note);
+    wording::hints(kind, &reasons).into_iter().fold(d, |d, h| d.hint(h))
 }
 
 /// `check` as an item path and report id.
@@ -327,7 +332,8 @@ struct SourceKind {
     kind: EntryKind,
     category: &'static str,
     reason: &'static str,
-    hint: &'static str,
+    /// the explanation of the entries, as a sentence
+    why: &'static str,
 }
 
 /// Adds the `entries` as report entries of kind `what` to their items (numbered per item in source order); returns
@@ -351,11 +357,13 @@ fn add_source_entries(
             kind: what.kind,
             category: what.category.into(),
             location: format!("{file}:{line}:{col}"),
+            message: wording::message(what.kind, None, &a.operation, &[]),
+            explanation: vec![what.why.into()],
             operation: a.operation,
             checks: None,
             reasons: vec![what.reason.into()],
             unproven: Vec::new(),
-            hints: vec![what.hint.into()],
+            hints: Vec::new(),
             observed_by: Vec::new(),
             rt: None,
             site: (module, a.span),

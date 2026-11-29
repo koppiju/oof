@@ -198,7 +198,7 @@ pub enum ReasonKind {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Reason {
     pub kind: ReasonKind,
-    /// what exactly failed, e.g. "links stored in `Node.prev` fields may point into a `Node`"
+    /// what exactly failed, e.g. "the field `Node.prev` can hold links into a `Node`"
     pub detail: String,
     /// the declarations the reason is about (e.g. the field `Node.prev`), shown as locations by static-mode errors
     pub about: Vec<DefId>,
@@ -351,6 +351,12 @@ pub struct ReportEntry {
     /// `file:line:col`
     pub location: String,
     pub operation: String,
+    /// the headline as a sentence: what happens and why it needs a runtime operation, e.g. "overwriting `prev.next`
+    /// destroys the `Node` it holds, and the compiler cannot prove that no link still points into it"
+    pub message: String,
+    /// the explanation as complete sentences: what is checked, why it cannot be proven, why an old value may not be
+    /// `none` (the prose form of `checks`, `reasons` and `unproven`)
+    pub explanation: Vec<String>,
     /// for checks and tests: what is checked at run time, in plain words
     pub checks: Option<String>,
     /// why the operation is needed here

@@ -41,11 +41,13 @@ A program that builds a list with this function and destroys it in `main` gets a
 ```text
 main (list.oof:16)
   L0001  check           lifetime        list.oof:20:1
-         destroying `head` at the end of the scope
-         checks:  that no link still points into the value when it is destroyed
-         reason:  links stored in `Node.prev` fields may point into a `Node`
+         destroying `head` at the end of the scope, and the compiler cannot prove that no link still points into it
+         What is checked: before the value is destroyed, the program checks at run time that no link still points
+           into it; if one does, it stops with a panic instead of leaving a dangling link.
+         Why it can't be proven: the field `Node.prev` can hold links into a `Node`, and the compiler does not track
+           which object a link points to once it is stored in another object or passed on.
          ...
-         needs:   l0001  list.oof:9:20  counts the link stored in `old.prev` so that the check at `list.oof:20` can see it
+         Needs: l0001  list.oof:9:20  counts the link stored in `old.prev` so that the check at `list.oof:20` can see it
 ```
 
 The installation of `old` into `node.next` needs no check: `node` was allocated in this function and no link into it

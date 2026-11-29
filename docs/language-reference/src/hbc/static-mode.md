@@ -22,14 +22,13 @@ with the entry's text, reasons and hints, the location of the `@static` attribut
 the declarations the reasons are about:
 
 ```text
-list.oof:6:5: error: static mode forbids the runtime lifetime check L0002 in `link`: overwriting `a.next` destroys its old value
+list.oof:6:5: error: static mode forbids the runtime lifetime check L0002 in `link`: overwriting `a.next` destroys the `Node` it holds
 list.oof:3:1: note: static mode is declared here
 list.oof:1:56: note: `Node.prev` is declared here; the reason above is about it
-  note: checks: that no link still points into the value when it is destroyed
-  note: needed because: `Node.prev` links stored in `a.next` may point into the checked value here
-  note: not proven: the compiler cannot show that `a.next` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
-  note: not proven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
-  note: hint: clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
+  note: What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
+  note: Why it can't be proven: the `Node.prev` fields of the objects `a.next` owns can hold links into the checked value here, and the compiler does not track which object a link points to once it is stored in another object or passed on.
+  note: Why the old value may not be `none`: the compiler knows that `a.next` is `none` only after a failed `some(..)` test or after `none` was assigned to it (with no later write), and neither is the case here.
+  note: hint: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
   note: static mode requires memory safety to be proven at compile time: the analysis could not prove that this check always succeeds, for the reasons above
 ```
 
@@ -58,8 +57,11 @@ for the whole program with `--strict`; the strictest of the declared modes appli
 states it, the `assume` that would replace it; where the operation starts a line, editors offer to insert it:
 
 ```text
-error: strict mode forbids the runtime deadlock check D0001 in `add_one`: no lock may be held at `lock `total``
-note: needed because: `add_one` may be called while a lock is held
+error: strict mode forbids the runtime deadlock check D0001 in `add_one`: `lock `total`` may wait
+note: What is checked: before the thread may wait, the program checks at run time that it holds no lock; if it does,
+      it stops with a panic instead of risking a deadlock.
+note: Why it can't be proven: `add_one` may be called while a lock is held, and this depends on what the callers
+      pass, which the compiler does not see here.
 note: strict mode requires every runtime check to be written in the source as an `assume`: the analysis could not
       prove that this check always succeeds, for the reasons above
 hint: check it at run time where the program knows it holds: insert `assume unlocked`
