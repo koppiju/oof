@@ -102,3 +102,4 @@ cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
 | `docs/compiler-reference` | the compiler reference (mdBook) |
 | `docs/stdlib-reference` | the standard library reference (mdBook) |
 | `tools/vsc-extension` | VS Code extension: syntax colouring, starts `oofc lsp` |
+| `tools/vim-extension` | Vim / Neovim package: syntax colouring, indentation, starts `oofc lsp` (Neovim LSP, vim-lsp) |

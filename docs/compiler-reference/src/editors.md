@@ -122,6 +122,16 @@ relative to its own directory, which may report missing modules that the complet
 The extension in `tools/vsc-extension` colours `.oof` files and starts the language server. The setting
 `oof.server.path` (default `oofc`) names the compiler executable; leave it empty to use only the colouring.
 
+## Vim and Neovim
+
+*(since 0.0.6)* The package in `tools/vim-extension` (installation in its `README.md`) detects `.oof` files, colours
+them, sets the comment string and indents by the nesting of brackets. It starts the language server
+
+- in Neovim with the built-in client: `require("oof").setup({ server_path = "oofc" })` starts `oofc lsp` for every
+  `oof` buffer (`vim.lsp.start`); the workspace root is the nearest directory with a `.git` above the file;
+- in Vim (or Neovim) with [vim-lsp](https://github.com/prabirshrestha/vim-lsp): the server is registered for the
+  filetype `oof`; `g:oof_server_path` (default `oofc`) names the compiler executable.
+
 ## Planned
 
 Not yet supported: workspace symbols, formatting, inlay hints (e.g. inferred types), a check of the new name of a
