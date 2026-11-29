@@ -1,0 +1,64 @@
+//! Facts from memory predicates (D104): an `assume` (or an `if`) on a predicate proves later checks of its kind until
+//! an action that may invalidate it.
+
+use super::*;
+
+/// Nodes that can be linked from other nodes (stored links keep the lifetime checks of their destruction).
+const PEER: &str = "@affine struct Node(i32 v, ?&Node peer)\n\
+                    u0 link(&mut Node a, &Node b) { a.peer = some(b) }\n";
+
+/// `main` creating two linked nodes and unlinking them, followed by `rest`.
+fn peers(rest: &str) -> String {
+    format!(
+        "{PEER}u8 main() {{ mut a := new Node(1, none)\n mut b := new Node(2, none)\n link(&mut *a, &*b)\n \
+         a.peer = none\n {rest}\n 0 }}"
+    )
+}
+
+#[test]
+fn assumed_unlinked_proves_the_destruction_check() {
+    let without = run(&peers(""));
+    assert!(!without.all_proven("main", RtKind::LifetimeCheck), "the destruction of `a` and `b` is checked");
+    let with = run(&peers("assume unlinked(b)\n assume unlinked(a)"));
+    let verdicts = with.verdicts("main", RtKind::LifetimeCheck);
+    // the destruction check and the two tests of the assumptions
+    assert_eq!(verdicts.len(), 3, "{verdicts:?}");
+    assert_eq!(verdicts[0], Verdict::Proven, "{verdicts:?}");
+    assert!(verdicts[1..].iter().all(|v| matches!(v, Verdict::Residual(_))), "{verdicts:?}");
+}
+
+#[test]
+fn a_call_ends_the_fact() {
+    let o = run(&peers("assume unlinked(b)\n assume unlinked(a)\n link(&mut *a, &*b)\n a.peer = none"));
+    assert!(matches!(o.verdicts("main", RtKind::LifetimeCheck)[0], Verdict::Residual(_)));
+}
+
+#[test]
+fn a_repeated_assumption_is_proven_with_a_warning() {
+    let o = run(&peers("assume unlinked(b)\n assume unlinked(b)\n assume unlinked(a)"));
+    let warnings: Vec<&String> = o.hbc.diags.iter().map(|d| &d.msg).collect();
+    assert_eq!(warnings, vec!["this `assume` always holds: `unlinked(b)`"]);
+}
+
+#[test]
+fn a_test_in_an_if_proves_the_checks_of_its_branch() {
+    let o = run(&format!("{PEER}u0 f(*Node n) {{ if unlinked(n) {{ discard n }} }}\nu8 main() {{ 0 }}"));
+    let v = o.verdicts("f", RtKind::LifetimeCheck);
+    assert!(v.contains(&Verdict::Proven), "the destruction in the branch is proven: {v:?}");
+}
+
+#[test]
+fn assumed_unlocked_proves_the_deadlock_check_of_a_wait() {
+    let src = |assume: &str| {
+        format!(
+            "smu i64 total = 0\nu0 add_one() {{ {assume}\n lock total as mut t {{ t += 1 }} }}\n\
+             u0 apply(fn u0 () f) {{ f() }}\n\
+             u8 main() {{ smu i64 other = 0\n lock other as mut o {{ apply(add_one) }}\n 0 }}"
+        )
+    };
+    let without = run(&src(""));
+    assert!(matches!(without.verdicts("add_one", RtKind::DeadlockCheck)[..], [Verdict::Residual(_)]));
+    let with = run(&src("assume unlocked"));
+    let v = with.verdicts("add_one", RtKind::DeadlockCheck);
+    assert!(matches!(v[..], [Verdict::Residual(_), Verdict::Proven]), "the test stays, the wait is proven: {v:?}");
+}

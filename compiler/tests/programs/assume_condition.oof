@@ -1,8 +1,9 @@
 //@ run
 //@ report: S0001  check (assumed) condition
-//@ report: (2 assumed)
+//@ report: (3 assumed)
 // `assume` checks its condition at run time and lets the program continue if it holds (D104); the report lists the
-// check as `check (assumed)`. An `assume` the compiler proves generates no check (and a warning).
+// check as `check (assumed)`, one per conjunct of `&&`. An `assume` the compiler proves generates no check (and a
+// warning).
 use std.io
 
 u8 main() {

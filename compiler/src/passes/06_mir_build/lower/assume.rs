@@ -8,12 +8,25 @@
 //! the first one.
 
 use super::Builder;
-use crate::datastructures::ir::hir::ExprId;
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::hir::{ExprId, ExprKind};
 use crate::datastructures::ir::mir::{Operand, RtKind, RtOp, RtOpKind, StatementKind, TerminatorKind};
 
 impl Builder<'_, '_> {
-    /// `assume cond` (see the module documentation).
+    /// `assume cond` (see the module documentation). A conjunction `a && b` is assumed conjunct by conjunct (the
+    /// same checks in the same order), so that each conjunct is a fact of its own and the failing one is named.
     pub(super) fn assume(&mut self, cond: ExprId) {
+        if let ExprKind::Binary { op: BinOp::And, lhs, rhs } = &self.hir.expr(cond).kind {
+            let (lhs, rhs) = (*lhs, *rhs);
+            self.assume(lhs);
+            self.assume(rhs);
+            return;
+        }
+        self.with_origin(cond, |this| this.assume_conjunct(cond));
+    }
+
+    /// `assume cond` for a condition that is not a conjunction, at the origin of the condition.
+    fn assume_conjunct(&mut self, cond: ExprId) {
         let text = self.source_text(cond);
         let saved = self.assumed_categories.replace(Vec::new());
         let value = self.cond_value(cond);

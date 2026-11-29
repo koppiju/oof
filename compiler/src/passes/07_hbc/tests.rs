@@ -5,6 +5,7 @@ mod access;
 mod bounds;
 mod concurrency;
 mod emptiness;
+mod facts;
 mod full_mode;
 mod function_summaries;
 mod headers;

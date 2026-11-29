@@ -25,6 +25,10 @@ assume <condition>
    assignment to a variable it uses, a write through a link that may reach one, a call that may change what it
    reads.
 
+A condition `a && b` is assumed conjunct by conjunct: `assume a && b` is `assume a` followed by `assume b` (the same
+checks in the same order, with short-circuit evaluation). Each conjunct is a fact of its own and has its own check;
+a failing assumption names the conjunct that is false.
+
 An `assume` is the dynamic counterpart of a test: `if c { .. }` establishes the same fact statically on the branch
 where it holds, and handles the other case; `assume c` establishes it for the rest of the code and panics otherwise.
 
@@ -78,6 +82,27 @@ the check, the predicate is the constant `true` (for `owns`: `false`) and costs 
 `owns` is answered by walking the objects the value at `p` owns, in both representations of the ownership forest
 (O(size of the value)); it changes nothing.
 
+### Facts from predicates
+
+An `assume` (or an `if`) on a predicate is a fact for the analyses, which they use to prove the check it stands for
+later in the code (*since 0.0.6*):
+
+- after `assume unlinked(x)`, the lifetime check of destroying or moving `x` (and the relocation check of `x`) is
+  proven until the next action that might create a link into it: a link creation, a call, an assignment to `x` or
+  through a link, a move out of `x`;
+- after `assume unlocked`, the deadlock check of a wait (a `lock` on shared-mutable storage, `Promise::join`,
+  `Promise::cancel`) is proven until the next `lock` block on shared-mutable storage is entered;
+- after `assume unviewed(p)`, the access checks on the root of `p` are proven until the next view is registered (a
+  `lock` block, a call).
+
+The check behind the predicate runs once, at the `assume`; the later checks it proves disappear from the report. An
+`assume` moved before a loop thus replaces one check per iteration by one check per loop.
+
+Facts are tracked through branches directly on a predicate (`if unlinked(x) { .. }`, `assume unlinked(x)`); a
+condition `unlinked(x) && c` in an `if` is first combined into one value, which loses the fact (nest the `if`s; in
+an `assume` the conjuncts are facts of their own). A lifetime check that an earlier `assume` proves is not reported as failing always: the
+assumption fails first.
+
 ## In the report
 
 An `assume` whose condition the compiler cannot prove is a runtime check: it appears in the
@@ -91,7 +116,8 @@ main (workers.oof:12)
          reason:  assumed — the program assumes `workers.len == 0`
 ```
 
-The summary counts these checks among all checks: `3 entries (3 checks (1 assumed), 0 bookkeeping, 0 unsafe)`.
+The summary counts these checks among all checks: `3 entries (3 checks (1 assumed), 0 bookkeeping, 0 unsafe)`. An
+`assume a && b` has one entry per conjunct.
 Every runtime check of a program is therefore either inserted by the compiler (and reported with the reason why it
 could not be proven) or written in the source as an `assume` (and reported as assumed).
 
@@ -105,7 +131,7 @@ hint: remove the `assume`
 ```
 
 The compiler proves an assumption if its condition is a constant `true` after its analyses (for the memory
-predicates: if the analysis proves the check the predicate stands for).
+predicates: if the analysis proves the check the predicate stands for, or the predicate is already a fact).
 
 The category of an assumption is that of the first memory predicate in its condition (`lifetime` for `unlinked`,
 `ownership` for `owns`, `access` for `unviewed`, `deadlock` for `unlocked`), `condition` otherwise. The predicates in

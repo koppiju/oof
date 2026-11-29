@@ -27,6 +27,7 @@
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
+//! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
@@ -58,6 +59,7 @@ pub(crate) mod concurrency;
 pub(crate) mod dataflow;
 pub(crate) mod emptiness;
 pub(crate) mod erase;
+pub(crate) mod facts;
 pub(crate) mod feasibility;
 pub(crate) mod headers;
 pub(crate) mod lifetime;
@@ -184,6 +186,15 @@ impl Hbc<'_, '_> {
         }
     }
 
+    /// Marks the checks of the given kinds that facts prove (`facts`) as proven, unless they are refuted.
+    fn prove_by_facts(&mut self, by_facts: &HashSet<InstrId>, kinds: &[RtKind]) {
+        for id in by_facts.iter().filter(|id| kinds.contains(&id.kind)) {
+            if !matches!(self.verdicts.get(id), Some(Verdict::Refuted(_))) {
+                self.verdicts.insert(*id, Verdict::Proven);
+            }
+        }
+    }
+
     /// `L3 in `f``: an instrumentation id with its item, for reasons.
     fn code(&self, id: InstrId) -> String {
         format!("{} in `{}`", pretty::instr_id(&id), item_path(self.program, id.item))
@@ -221,6 +232,8 @@ impl Hbc<'_, '_> {
         // refutations only in blocks that some execution may reach (ids are stable across erasure)
         let infeasible: HashSet<InstrId> =
             defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect();
+        // on the full instrumentation: every retain and view registration that may kill a fact is still there
+        let by_facts = facts::proven(rel, &mir.bodies);
 
         // 1. checks other than lifetime and relocation
         for d in &defs {
@@ -232,6 +245,7 @@ impl Hbc<'_, '_> {
         let (verdicts, diags) = concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible);
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);
+        self.prove_by_facts(&by_facts, &[RtKind::AccessCheck, RtKind::DeadlockCheck]);
         if !cycle_checks {
             *disabled = self::cycle_checks(mir);
             for id in disabled.iter() {
@@ -276,7 +290,9 @@ impl Hbc<'_, '_> {
         for d in &defs {
             self.lifetime_checks(&mir.bodies[d], &links[d], &counted);
         }
-        for (d, r) in refutations {
+        self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);
+        // a check that an earlier test proves never fails: the test fails first
+        for (d, r) in refutations.into_iter().filter(|(_, r)| !by_facts.contains(&r.check)) {
             self.refute(&mir.bodies[&d], &mir.instrs, r);
         }
         self.erase(mir);
