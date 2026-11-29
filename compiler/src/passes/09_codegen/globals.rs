@@ -53,10 +53,11 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether the program reads its command-line arguments: whether code of the SAL module [`ARGS_MODULE`] is
-    /// compiled (design of liboof: no setup around `main` for features a program does not use).
+    /// emitted (design of liboof: no setup around `main` for features a program does not use).
     fn uses_args(&self) -> bool {
-        let module = self.program.module_named(ARGS_MODULE);
-        module.is_some_and(|m| self.bodies.keys().any(|d| self.program.def(*d).module == m))
+        let Some(module) = self.program.module_named(ARGS_MODULE) else { return false };
+        let known = |d: &&DefId| (d.0 as usize) < self.program.defs.len();
+        self.emitted.iter().filter(known).any(|d| self.program.def(*d).module == module)
     }
 
     /// The globals of one group in the initialization order: the `@tls` ones (`tls`) or those shared by all threads.

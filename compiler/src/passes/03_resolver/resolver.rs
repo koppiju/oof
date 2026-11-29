@@ -382,10 +382,41 @@ impl Loader<'_> {
         self.program.prelude = prelude;
         next = self.collect_from(next);
         debug_assert_eq!(next, self.program.modules.len());
-        for i in 0..self.program.modules.len() {
-            self.resolve_imports(ModuleId(i as u32));
+        for m in self.import_order() {
+            self.resolve_imports(m);
         }
         self.program
+    }
+
+    /// The modules in an order in which every module comes after the modules it imports from (where the imports
+    /// form no cycle), so that the names a module re-exports (`pub use`) are bound before others import them.
+    fn import_order(&self) -> Vec<ModuleId> {
+        let n = self.program.modules.len();
+        let imported = |m: usize| -> Vec<usize> {
+            let items = &self.program.modules[m].ast.items;
+            let targets = items.iter().filter_map(|item| match &item.kind {
+                ItemKind::Use(u) => self.module_target(ModuleId(m as u32), u.relative, &u.module),
+                _ => None,
+            });
+            targets.filter_map(|(name, _)| self.by_name.get(&name)).map(|id| id.0 as usize).collect()
+        };
+        // depth-first post-order without recursion: (module, whether its imports were pushed)
+        let (mut order, mut seen) = (Vec::with_capacity(n), vec![false; n]);
+        for root in 0..n {
+            let mut stack = vec![(root, false)];
+            while let Some((m, expanded)) = stack.pop() {
+                if expanded {
+                    order.push(ModuleId(m as u32));
+                    continue;
+                }
+                if std::mem::replace(&mut seen[m], true) {
+                    continue;
+                }
+                stack.push((m, true));
+                stack.extend(imported(m).into_iter().filter(|t| !seen[*t]).map(|t| (t, false)));
+            }
+        }
+        order
     }
 
     /// Collects the modules from index `next` on, including the ones loaded meanwhile; returns the number of
@@ -933,6 +964,16 @@ mod tests {
         let (_, d) = load("use std.cpm\n");
         let e = d.errors().next().expect("an error");
         assert_eq!(e.hints(), vec!["a similar module exists: 'std.cmp'"]);
+    }
+
+    #[test]
+    fn re_exports_can_be_imported_by_modules_loaded_before() {
+        let d = load_with_library_module(
+            "use std.probe::{ Ordering }\nu8 main() { 0 }\n",
+            "std.probe",
+            "pub use std.cmp::{ Ordering }\n",
+        );
+        assert!(!d.has_errors(), "{:?}", d.list);
     }
 
     #[test]

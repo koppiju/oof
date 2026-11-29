@@ -1,6 +1,7 @@
 //@ run
-// The pure helpers of `std.str`, `std.path` and `std.cmp`, including the error paths of parsing.
+// The pure helpers of `std.str`, `std.path`, `std.cmp` and `std.mem`, including the error paths of parsing.
 use std.cmp
+use std.mem
 use std.io
 use std.path
 use std.str
@@ -52,5 +53,10 @@ u8 main() {
     show(path::extension("noext"))
     io::println(f"{path::is_absolute("/x")} {path::is_absolute("x")}")
     io::println(f"{3 in [1, 2, 3]} {'z' in "abc"} {cmp::max(2, 7)}")
+    mut [u8; 3] dst = [0; 3]
+    n := mem::copy(&mut dst, [7u8, 8, 9, 10][..])
+    mut v := mem::to_array("ab")
+    mem::append(&mut v, "cd")
+    io::println(f"{n} {dst[2]} {v}")
     0
 }

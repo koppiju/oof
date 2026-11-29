@@ -186,3 +186,18 @@ fn eprintln_formats_like_println() {
     assert_eq!(String::from_utf8_lossy(&out.stderr), "n =   42\ntrue");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "out done\n");
 }
+
+/// Only the library functions a program uses (transitively) are emitted into its C code.
+#[test]
+fn programs_contain_only_the_library_functions_they_use() {
+    let exe = build_program("pruned", "use std.io\nuse std.str\nu8 main() {\n    io::stdout().write(str::trim(\"  x \")) catch {}\n    0\n}\n");
+    let c = std::fs::read_to_string(exe.with_extension("c.d").join("liboof-pruned.c")).unwrap();
+    for used in ["/* str::trim */", "/* str::trim_end */", "/* io::Writer::write */", "/* console::write_out */"] {
+        assert!(c.contains(used), "{used} is missing");
+    }
+    for unused in ["/* io::read_line */", "/* str::split */", "/* console::read */", "/* str::parse_u64 */"] {
+        assert!(!c.contains(unused), "{unused} is emitted although nothing calls it");
+    }
+    let out = Command::new(&exe).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "x");
+}
