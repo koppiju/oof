@@ -3,10 +3,10 @@
 //!
 //! - a place reached through an *immutable* link (or slice, or raw pointer) cannot be moved out of at all;
 //! - an optional (or the payload of one) reached through a mutable link is *taken*: it is left `none`;
-//! - a non-optional field of a struct reached through a mutable link may be moved out; the object's availability is
-//!   then tracked at run time (D34, `i`/`I`);
-//! - any other non-optional value reached through a link cannot be moved out (D14): the place would be left
-//!   moved-out where the compiler cannot see it; `replace`/`swap` exchange it for a new value instead;
+//! - no other value reached through a link can be moved out (D14), a non-optional field of a struct neither (since
+//!   0.0.6; before, its availability was tracked at run time by the checks `I`): the place would be left moved-out
+//!   where the compiler cannot see it; `replace`/`swap` exchange it for a new value instead, and an optional field
+//!   is taken;
 //! - elements cannot be moved out by indexing (unless they are optionals, which are taken), and globals are never
 //!   moved out (book: `items/globals.md`);
 //! - only optional fields are moved (taken) out of the receiver `self` of an `@implicit` destructor: the destructor
@@ -21,7 +21,8 @@
 
 use super::Builder;
 use super::guards::GuardAccess;
-use crate::datastructures::ir::mir::{Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{Local, Operand, Place, Projection, Rvalue, StatementKind};
+use crate::utils::diag::Diag;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -31,15 +32,21 @@ enum MoveOut {
     Plain,
     /// an optional or the payload of one: the value is taken, leaving `none`
     Take,
-    /// a non-optional field of a struct reached through a mutable link (D34)
-    FieldThroughLink((DefId, u32)),
 }
 
-/// Why a value cannot be moved out of a place: the message, the reason and a proposed fix.
+/// Why a value cannot be moved out of a place: the message, the reason, a proposed fix and the field declaration
+/// the fix concerns (if the place is a struct field).
 struct Forbidden {
     msg: String,
     why: &'static str,
     hint: &'static str,
+    field: Option<(DefId, u32)>,
+}
+
+impl Forbidden {
+    fn new(msg: String, why: &'static str, hint: &'static str) -> Forbidden {
+        Forbidden { msg, why, hint, field: None }
+    }
 }
 
 const WHY_IMMUTABLE: &str = "an immutable link only reads the value it reaches; moving the value out would change it";
@@ -49,6 +56,10 @@ const WHY_REPLACE: &str = "a value reached through a link cannot be left moved-o
                            value there";
 const HINT_REPLACE: &str = "exchange it with `replace(&mut place, new_value)` or `swap(&mut a, &mut b)`, or make the \
                             place optional and take its value (which leaves `none`)";
+const WHY_FIELD: &str = "the object would be left without a value in the field while its owner and other links still \
+                         reach it; only an optional field can be emptied (taking it leaves `none`)";
+const HINT_FIELD: &str = "declare the field optional (`?T`) and take its value, or exchange the value with \
+                          `replace(&mut place, new_value)` or `swap(&mut a, &mut b)`";
 const WHY_INDEX: &str = "elements cannot be left moved-out: the array would hold an element without a value";
 const HINT_INDEX: &str = "exchange the element with `replace(&mut a[i], new_value)` or `swap`, or use optional \
                           elements and take them (which leaves `none`)";
@@ -77,9 +88,13 @@ impl Builder<'_, '_> {
         }
         self.check_guard_access(&p, GuardAccess::Move);
         match self.move_kind(&p, ty) {
-            Err(Forbidden { msg, why, hint }) => {
+            Err(Forbidden { msg, why, hint, field }) => {
                 let d = self.error_here(msg).note(why).hint(hint);
                 let d = self.with_local_declaration(d, p.local);
+                let d = match field {
+                    Some(field) => self.with_field_declaration(d, field),
+                    None => d,
+                };
                 self.emit(d);
                 Operand::Move(p)
             }
@@ -97,7 +112,6 @@ impl Builder<'_, '_> {
                 self.push(StatementKind::SetNone(optional));
                 Operand::Move(Place::local(t))
             }
-            Ok(MoveOut::FieldThroughLink(field)) => self.move_field_through_link(p, ty, field),
         }
     }
 
@@ -128,14 +142,14 @@ impl Builder<'_, '_> {
         if let Some(g) = p.global {
             let name = &self.tcx.program.def(g).name;
             let msg = format!("{}: `{name}` is a global variable", what());
-            return Err(Forbidden { msg, why: WHY_GLOBAL, hint: HINT_GLOBAL });
+            return Err(Forbidden::new(msg, WHY_GLOBAL, HINT_GLOBAL));
         }
         let link = self.tcx.last_link(locals, p);
         if let Some(l) = link
             && !self.is_mutable_link(l)
         {
             let msg = format!("{}: it is reached through the immutable link `{}`", what(), self.tcx.ty_str(l));
-            return Err(Forbidden { msg, why: WHY_IMMUTABLE, hint: HINT_IMMUTABLE });
+            return Err(Forbidden::new(msg, WHY_IMMUTABLE, HINT_IMMUTABLE));
         }
         let optional = matches!(self.kind(ty), TyKind::Optional(_));
         if optional || matches!(p.projection.last(), Some(Projection::Payload)) {
@@ -147,28 +161,28 @@ impl Builder<'_, '_> {
                  optional fields can be taken out",
                 what()
             );
-            return Err(Forbidden { msg, why: WHY_RECEIVER, hint: HINT_RECEIVER });
+            return Err(Forbidden::new(msg, WHY_RECEIVER, HINT_RECEIVER));
         }
         if self.tcx.tracked_prefix_len(locals, p) == p.projection.len() {
             return Ok(MoveOut::Plain);
         }
         if link.is_some() {
-            return match self.tcx.struct_field_of(locals, p) {
-                Some(field) => Ok(MoveOut::FieldThroughLink(field)),
-                None => {
-                    let msg = format!("{}: it is reached through a link", what());
-                    Err(Forbidden { msg, why: WHY_REPLACE, hint: HINT_REPLACE })
+            return Err(match self.tcx.struct_field_of(locals, p) {
+                Some(field) => {
+                    let msg = format!("{}: the field is reached through a link and is not optional", what());
+                    Forbidden { msg, why: WHY_FIELD, hint: HINT_FIELD, field: Some(field) }
                 }
-            };
+                None => Forbidden::new(format!("{}: it is reached through a link", what()), WHY_REPLACE, HINT_REPLACE),
+            });
         }
         if p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_))) {
-            return Err(Forbidden { msg: format!("{} by indexing", what()), why: WHY_INDEX, hint: HINT_INDEX });
+            return Err(Forbidden::new(format!("{} by indexing", what()), WHY_INDEX, HINT_INDEX));
         }
         if let Some(k) = p.projection.iter().position(|x| matches!(x, Projection::Downcast(_))) {
             let e = Place { local: p.local, projection: p.projection[..k].to_vec(), global: None };
             if p.projection.len() != k + 2 || self.tcx.tracked_prefix_len(locals, &e) != k {
                 let msg = format!("{}: the enum holding it is nested in another value's payload", what());
-                return Err(Forbidden { msg, why: WHY_PAYLOAD, hint: HINT_PAYLOAD });
+                return Err(Forbidden::new(msg, WHY_PAYLOAD, HINT_PAYLOAD));
             }
         }
         Ok(MoveOut::Plain)
@@ -179,22 +193,11 @@ impl Builder<'_, '_> {
         self.tcx.typed.implicit_destructor_owner(self.owner).is_some()
     }
 
-    /// Moves a non-optional field out of an object reached through a mutable link (D34): the object's availability
-    /// mask records it (`i`), accesses to the field are checked (`I`), and the field is cleared so that destroying
-    /// the object skips it.
-    fn move_field_through_link(&mut self, p: Place, ty: TyId, field: (DefId, u32)) -> Operand {
-        self.moved_fields.insert(field);
-        if !matches!(self.kind(ty), TyKind::Owner(_)) {
-            let msg = "moving a value out of a field reached through a link is only supported for owner fields yet";
-            let d = self.error_here(msg).hint("use an optional field and take its value (which leaves `none`)");
-            self.emit(d);
-            return Operand::Move(p);
-        }
-        let t = self.temp(ty);
-        self.assign(Place::local(t), Rvalue::Use(Operand::Move(p.clone())));
-        let desc = format!("availability update: `{}` is moved out", self.desc(&p));
-        self.rt(RtKind::AvailabilityUpdate, RtOpKind::SetAvailable { place: p.clone(), available: false }, desc);
-        self.push(StatementKind::SetNone(p));
-        Operand::Move(Place::local(t))
+    /// `d` with a label at the declaration of the struct field `field`, proposing to make it optional.
+    fn with_field_declaration(&self, d: Diag, (def, index): (DefId, u32)) -> Diag {
+        let Some(f) = self.tcx.typed.structs.get(&def).and_then(|s| s.fields.get(index as usize)) else { return d };
+        let decl = self.tcx.program.def(f.def);
+        let ts = self.tcx.ty_str(f.ty);
+        d.label(decl.module, decl.span, format!("`{}` is declared here with type `{ts}`; `?{ts}` could be taken", f.name))
     }
 }

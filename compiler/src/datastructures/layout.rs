@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::types::ty::TyId;
 
 /// The metadata header of the heap roots of one type (book: `hbc/runtime-checks.md`, "Header elision"): the
-/// fields of the full header — link count, view state, ownership parent, availability mask, in this order — up
+/// fields of the full header — link count, view state, ownership parent, in this order — up
 /// to the last one a remaining runtime operation may use on a root of the type. The fields have the same offsets
 /// in every layout, so an operation that reaches a root through a link needs not know the root's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -16,9 +16,7 @@ pub enum HeaderLayout {
     Count,
     /// ... and the view state
     Views,
-    /// ... and the ownership parent (or root label)
-    Parent,
-    /// all fields, including the availability mask
+    /// all fields: also the ownership parent (or root label)
     Full,
 }
 
@@ -30,7 +28,7 @@ impl HeaderLayout {
 
     /// Whether the header holds the ownership parent.
     pub fn has_parent(self) -> bool {
-        self >= HeaderLayout::Parent
+        self >= HeaderLayout::Full
     }
 
     /// A short name for dumps and tests.
@@ -39,7 +37,6 @@ impl HeaderLayout {
             HeaderLayout::None => "none",
             HeaderLayout::Count => "count",
             HeaderLayout::Views => "views",
-            HeaderLayout::Parent => "parent",
             HeaderLayout::Full => "full",
         }
     }

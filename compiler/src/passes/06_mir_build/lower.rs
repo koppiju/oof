@@ -31,12 +31,10 @@
 //! - `concurrency.rs`: `lock` blocks, context starts, joins and cancellation,
 //! - `errors.rs`: handled calls of fallible functions, throwing errors and panicking with them,
 //! - `access.rs`: access checks (`A`) for held views (a pass over the lowered body),
-//! - `availability.rs`: availability checks and updates (`I`, `i`) of fields moved out through links,
 //! - `receiver_availability.rs`: availability checks (`I`) of the receiver's fields in user destructors (the
 //!   destroyed object may have been partially moved out).
 
 mod access;
-mod availability;
 mod buffers;
 mod calls;
 mod collect;
@@ -69,7 +67,6 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
-pub(crate) use self::availability::availability;
 pub(crate) use self::receiver_availability::{partially_moved_fields, receiver_availability};
 
 /// Types of places on which views may be held or that are shared-mutable storage ("held-type sets").
@@ -137,8 +134,6 @@ pub(crate) struct Builder<'a, 'b> {
     /// the results (of type `Fallible`) of the calls whose handler is being lowered, innermost last: the place of
     /// `CallValue` is the payload of the last one
     call_results: Vec<Local>,
-    /// fields (struct, index) moved out through a link somewhere in the program (availability tracked at run time)
-    moved_fields: &'b mut HashSet<(DefId, u32)>,
     /// errors: moves the language forbids (`moves.rs`) and constructs that cannot be lowered (yet)
     errors: Vec<Diag>,
 }
@@ -152,7 +147,6 @@ pub(crate) fn lower_body(
     ret: TyId,
     held: &HeldTypes,
     sites: &mut Sites,
-    moved_fields: &mut HashSet<(DefId, u32)>,
 ) -> (Body, Vec<Diag>) {
     let value = hir.expr(hir.value);
     let span = value.span;
@@ -195,7 +189,6 @@ pub(crate) fn lower_body(
         unit_sink: RETURN_PLACE,
         ret_value: Place::local(RETURN_PLACE),
         call_results: Vec::new(),
-        moved_fields,
         errors: Vec::new(),
     };
     b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);

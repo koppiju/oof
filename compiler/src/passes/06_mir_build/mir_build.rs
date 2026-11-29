@@ -16,11 +16,9 @@
 //!    `DestroyGroup { check: None }` statements listing every local of the exited scopes (reverse declaration
 //!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
 //!    operations (`l`, `O`, `o`, `B`, `R`, `a`, `A`) are inserted with provisional ids. Lowering runs over all
-//!    bodies first because the fields moved out (through links) anywhere in the program decide where availability
-//!    is tracked.
-//! 2. per body, availability instrumentation (`I`, `i`) for those fields ([`lower::availability`]), and in user
-//!    destructors the availability checks (`I`) of the receiver's fields that are moved out of values of the
-//!    struct anywhere in the program ([`lower::receiver_availability`]);
+//!    bodies first because the fields moved out anywhere in the program decide where destructors check them.
+//! 2. per body, in user destructors the availability checks (`I`) of the receiver's fields that are moved out of
+//!    values of the struct anywhere in the program ([`lower::receiver_availability`]);
 //! 3. per body, drop elaboration ([`elaborate`]): definite-initialization analysis (maybe-init / maybe-uninit /
 //!    maybe-moved per move path), diagnostics for uses of uninitialized or moved places, and the elaboration of
 //!    drops: drops of definitely uninitialized places are removed, drops of maybe-initialized places get drop
@@ -42,7 +40,7 @@
 //!   descriptions), shared with `hbc` and code generation,
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
 //!   `instrumentation`, `expr`, `statements`, `control_flow`, `loops`, `patterns`, `calls`, `errors` (handled
-//!   calls of fallible functions, `oof`), `access` and `availability`,
+//!   calls of fallible functions, `oof`), `access` and `receiver_availability`,
 //! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`,
 //!   `diagnostics`, `plan` and `rewrite`,
 //! - `sites.rs`: instrumentation sites and their final numbering,
@@ -59,7 +57,7 @@ pub mod pretty;
 mod sites;
 mod ty_cx;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::datastructures::ir::hir;
 use crate::datastructures::ir::mir;
@@ -137,19 +135,17 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     let mut out = MirOutput::default();
 
     // phase 1: lowering of all bodies
-    let mut moved_fields = HashSet::new();
     let mut lowered = Vec::new();
     for (def, hir_body, ret) in items(typed) {
         let module = tcx.def_module(def);
         let mut sites = Sites::default();
-        let (body, errors) = lower::lower_body(&tcx, def, hir_body, ret, &held, &mut sites, &mut moved_fields);
+        let (body, errors) = lower::lower_body(&tcx, def, hir_body, ret, &held, &mut sites);
         out.diags.extend(errors);
         lowered.push((module, body, sites));
     }
     let partially_moved = lower::partially_moved_fields(&tcx, lowered.iter().map(|(_, body, _)| body));
     // phases 2-4 per body
     for (module, mut body, mut sites) in lowered {
-        lower::availability(&tcx, &mut body, &mut sites, &moved_fields);
         lower::receiver_availability(&tcx, &mut body, &mut sites, &partially_moved);
         out.diags.extend(elaborate::elaborate(&tcx, &mut body, &mut sites, module));
         cfg::remove_unreachable(&mut body);

@@ -121,8 +121,6 @@ pub enum ReasonKind {
     /// links into heap objects are only tracked at run time (the static analysis tracks links into local
     /// variables only, see `passes::hbc::lifetime`)
     HeapTarget,
-    /// the field may be moved out through a link somewhere in the program
-    MovedField,
     /// a user destructor accesses a field of its receiver that may have been moved out of the destroyed object
     PartiallyMoved,
     /// another runtime operation (access, ownership or initialization checks and their bookkeeping) reads the
@@ -141,7 +139,6 @@ impl ReasonKind {
             ReasonKind::Parameter => "parameter",
             ReasonKind::Threads => "threads",
             ReasonKind::HeapTarget => "heap target",
-            ReasonKind::MovedField => "moved field",
             ReasonKind::PartiallyMoved => "partially moved",
             ReasonKind::MetadataUse => "metadata use",
         }
@@ -251,7 +248,7 @@ pub fn category(kind: RtKind) -> &'static str {
         RtKind::RelocationCheck => "relocation",
         RtKind::AccessCheck | RtKind::ViewRegistration => "access",
         RtKind::OwnershipCheck | RtKind::ParentUpdate => "ownership",
-        RtKind::InitCheck | RtKind::AvailabilityUpdate => "initialization",
+        RtKind::InitCheck => "initialization",
         RtKind::BoundsCheck => "bounds",
         RtKind::IsolationCheck => "isolation",
         RtKind::LockAcquire => "blocking",

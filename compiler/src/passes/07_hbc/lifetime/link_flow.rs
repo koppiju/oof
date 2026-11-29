@@ -75,9 +75,7 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         RtOpKind::CheckUnlinked { place }
         | RtOpKind::EnterView { place, .. }
         | RtOpKind::ExitView { place, .. }
-        | RtOpKind::CheckAccess { place, .. }
-        | RtOpKind::SetAvailable { place, .. }
-        | RtOpKind::CheckAvailable { place } => vec![place],
+        | RtOpKind::CheckAccess { place, .. } => vec![place],
         RtOpKind::CheckBufferUnlinked { buffer } => vec![buffer],
         RtOpKind::SetParent { owner, parent_place } => {
             let mut v = vec![owner];

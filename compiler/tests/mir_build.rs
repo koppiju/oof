@@ -449,17 +449,22 @@ fn moving_through_an_immutable_link_is_an_error() {
     assert!(e.contains("out of `r.n.next`: it is reached through the immutable link `&Holder`"), "{e}");
 }
 
-/// D14: a whole non-optional value cannot be moved out through a link, not even a mutable one; optionals are taken
-/// (leaving `none`), non-optional fields follow D34.
+/// D14: a non-optional value cannot be moved out through a link, not even a mutable one, and neither can a
+/// non-optional field (since 0.0.6, Q35); optionals are taken (leaving `none`).
 #[test]
-fn moving_a_whole_value_through_a_link_is_an_error() {
+fn moving_a_non_optional_value_through_a_link_is_an_error() {
     let e = single_error(&format!("{NODE}u0 f(&mut Holder r) {{ Holder h = *r }}\nu8 main() {{ 0 }}"));
     assert!(e.contains("cannot move the value of the move type `Holder` out of `*r`: it is reached through a link"), "{e}");
     assert!(e.contains("replace(&mut place, new_value)"), "{e}");
-    let ok = build(&format!("{NODE}u0 f(&mut ?*Node s, &mut Holder r) {{ ?*Node t = *s\n ?*Node u = r.o\n *Node n = r.n }}\nu8 main() {{ 0 }}"));
+    let field = build(&format!("{NODE}u0 f(&mut Holder r) {{ *Node n = r.n }}\nu8 main() {{ 0 }}"));
+    let [d] = field.mir.diags.as_slice() else { panic!("expected one error, got {:#?}", field.mir.diags) };
+    assert!(d.msg.contains("out of `r.n`: the field is reached through a link and is not optional"), "{}", d.msg);
+    assert!(d.labels.iter().any(|l| l.msg == "`n` is declared here with type `*Node`; `?*Node` could be taken"));
+    assert!(d.notes.iter().any(|n| n.starts_with("hint: declare the field optional (`?T`)")), "{:?}", d.notes);
+    let ok = build(&format!("{NODE}u0 f(&mut ?*Node s, &mut Holder r) {{ ?*Node t = *s\n ?*Node u = r.o }}\nu8 main() {{ 0 }}"));
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
     let f = ok.pretty("f");
-    assert_eq!(f.matches("SetNone(").count(), 3, "{f}");
+    assert_eq!(f.matches("SetNone(").count(), 2, "{f}");
 }
 
 /// Elements are never moved out by indexing (unless they are optionals, which are taken); globals are never moved out.

@@ -18,13 +18,6 @@ impl Pair {
     @implicit pub u0 drop(Self self) { io::println("drop pair % (b = %)", self.id, self.b.id) }
 }
 
-// a field moved out of a non-optional owner field through a link (D34): the destructor still runs
-@affine struct Holder(i32 id, *Leaf l)
-
-impl Holder {
-    @implicit pub u0 drop(Self self) { io::println("drop holder %", self.id) }
-}
-
 // reads its field `a` in the destructor: fine as long as `a` is still there when it is destroyed
 @affine struct Guarded(i32 id, Leaf a)
 
@@ -35,8 +28,6 @@ impl Guarded {
 Leaf first(Pair p) {
     p.a
 }
-
-*Leaf steal(&mut Holder h) { h.l }
 
 u0 maybe_take(bool take) {
     p := Pair(3, Leaf(30), new Leaf(31))
@@ -91,12 +82,6 @@ u8 main() {
         z := r.a
         r = Pair(8, Leaf(80), new Leaf(81))
         io::println("kept %", z.id)
-    }
-    io::println("-- through a link")
-    {
-        mut h := new Holder(9, new Leaf(90))
-        s := steal(h)
-        io::println("stole %", s.id)
     }
     io::println("-- destructor reading a field that stays")
     guarded(false)

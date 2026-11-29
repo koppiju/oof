@@ -239,18 +239,15 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
                 out.push("install a freshly allocated object (`new`) or an owner held in a local variable".into());
             }
         }
-        RtKind::InitCheck if has(ReasonKind::PartiallyMoved) => out.push(
+        RtKind::InitCheck => out.push(
             "do not access the field in the destructor, or do not move it out of values of this type (make it \
              optional and take its value, which leaves `none`)"
                 .into(),
         ),
-        RtKind::InitCheck => {
-            out.push("do not move fields out through links; use an optional field and move out of it".into())
-        }
         RtKind::BoundsCheck => {
             out.push("iterate with `for x in a` or `for i in 0..a.len`, or index with constants".into())
         }
-        RtKind::LinkCount | RtKind::ParentUpdate | RtKind::AvailabilityUpdate => {
+        RtKind::LinkCount | RtKind::ParentUpdate => {
             out.push("disappears when the checks that observe it are proven".into())
         }
         RtKind::ViewRegistration if has(ReasonKind::Threads) => out.push(

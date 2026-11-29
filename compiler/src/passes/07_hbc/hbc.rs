@@ -69,7 +69,7 @@ pub(crate) mod versioning;
 use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::instrumentation::{Classified, HbcMode, InstrTable, Reason, ReasonKind, Verdict};
-use crate::datastructures::ir::mir::{Body, InstrId, RtKind, RtOpKind, StatementKind};
+use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
 use crate::datastructures::layout::RootHeaders;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
@@ -236,19 +236,14 @@ impl Hbc<'_, '_> {
                 self.verdicts.insert(*id, Verdict::Proven);
             }
         }
-        let receiver_checks = receiver_checks(&mir.bodies);
-        for i in &mir.instrs {
-            if i.id.kind == RtKind::InitCheck {
-                let r = match receiver_checks.contains(&i.id) {
-                    true => Reason::new(
-                        ReasonKind::PartiallyMoved,
-                        "the field is moved out of values of this type elsewhere, and the destructor runs on \
-                         partially moved values too",
-                    ),
-                    false => Reason::new(ReasonKind::MovedField, "the field may be moved out through a link elsewhere"),
-                };
-                self.verdicts.insert(i.id, Verdict::Residual(vec![r]));
-            }
+        // the availability checks of user destructors (the only ones there are) stay
+        for i in mir.instrs.iter().filter(|i| i.id.kind == RtKind::InitCheck) {
+            let r = Reason::new(
+                ReasonKind::PartiallyMoved,
+                "the field is moved out of values of this type elsewhere, and the destructor runs on partially \
+                 moved values too",
+            );
+            self.verdicts.insert(i.id, Verdict::Residual(vec![r]));
         }
         self.erase(mir);
 
@@ -258,11 +253,7 @@ impl Hbc<'_, '_> {
         for id in views {
             self.verdicts.insert(id, Verdict::Proven);
         }
-        let (avail, kept_i) = access::erasable_availability(rel, &mir.bodies);
-        for id in avail {
-            self.verdicts.insert(id, Verdict::Proven);
-        }
-        for (id, o) in kept.into_iter().chain(kept_i) {
+        for (id, o) in kept {
             self.observed_by(id, o);
         }
         self.erase(mir);
@@ -312,14 +303,3 @@ impl Hbc<'_, '_> {
 
 #[cfg(test)]
 mod tests;
-
-/// The availability checks of receiver fields in user destructors.
-fn receiver_checks(bodies: &HashMap<DefId, Body>) -> HashSet<InstrId> {
-    let stmts = bodies.values().flat_map(|b| b.blocks.iter()).flat_map(|bb| bb.statements.iter());
-    stmts
-        .filter_map(|st| match &st.kind {
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckReceiverAvailable { .. }) => Some(op.id),
-            _ => None,
-        })
-        .collect()
-}

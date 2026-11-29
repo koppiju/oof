@@ -71,9 +71,11 @@ Places reached through a link are not tracked statically, so moving out of them 
 - A **whole non-optional value** cannot be moved out through a link at all (`T x = *r` with `r: &mut T`): the place
   would be left moved-out where the compiler cannot see it. Use `replace` or `swap` (below) to exchange it for a
   new value.
-- A **non-optional field** of an object reached through a mutable link can be moved out, but the object's
-  initialization state then has to be tracked at run time (see [Runtime checks](../hbc/runtime-checks.md)); moving
-  out of an optional field (which leaves `none`) is the preferred alternative.
+- Neither can a **non-optional field** of an object reached through a link (`*Leaf l = r.leaf` with
+  `r: &mut Box`): the object would be left without a value in the field while its owner and other links still reach
+  it. Declare the field optional (`?*Leaf`) and take its value, which leaves `none`, or exchange it with `replace`
+  or `swap`. *Since 0.0.6*; until 0.0.5 such a move was allowed, and the field's availability was tracked at run
+  time by the initialization checks `I`.
 
 Elements of arrays and buffers cannot be moved out by indexing (`a[i]` is a place that can only be copied, linked to
 or assigned), except that optional elements can be moved out (leaving `none`). Use `swap`, `replace` or a consuming loop

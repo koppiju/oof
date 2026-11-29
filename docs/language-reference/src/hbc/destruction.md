@@ -63,8 +63,7 @@ impl Pair {
 ```
 
 This applies to every way a value can be destroyed: at the end of a scope (also when a function fails), when it is
-overwritten, as the target of an owner (the owner is then a shell, see below), and when an object is destroyed after
-one of its fields was moved out through a link. A value that was moved out as a whole is not destroyed at all, and a
+overwritten, and as the target of an owner (the owner is then a shell, see below). A value that was moved out as a whole is not destroyed at all, and a
 partially moved value of a [linear type](../ownership/lifecycle.md#destructors) with a written destructor must still
 be consumed explicitly: destroying what remains of it would run its destructor (the provided field-wise destructor of
 a linear type does not run: its remaining fields are destroyed one by one).
@@ -72,8 +71,7 @@ a linear type does not run: its remaining fields are destroyed one by one).
 A destructor is compiled once, but it runs on complete objects as well as on partially moved ones. The destroying
 code therefore tells the destructor which fields of its receiver are available: a hidden argument with one bit per
 field, computed from what the destroying code knows — statically, from the flags the compiler keeps for fields
-moved out on some paths only (see [Initialization states](../ownership/init-states.md)), or from the null value left
-behind by a move through a link. In the destructor, every access to a field of `self` that is moved out of values of the type
+moved out on some paths only (see [Initialization states](../ownership/init-states.md)). In the destructor, every access to a field of `self` that is moved out of values of the type
 *somewhere in the program* first checks its bit. This is an initialization check `I` and appears in the
 [instrumentation report](report.md) with the reason *partially moved*; accesses to fields that are never moved out
 are not checked. Accessing the receiver as a whole (for example linking to `self`, as a method call does) checks all

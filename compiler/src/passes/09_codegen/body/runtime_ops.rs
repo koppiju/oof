@@ -155,15 +155,6 @@ impl Cx<'_> {
                 let Some(ty) = self.place_ty(&o) else { return String::new() };
                 self.owner_walk(OwnerWalk::NoAncestor, ty, &format!("&{}", o.expr), &dest, &format!("&{site}"))
             }
-            RtOpKind::SetAvailable { place, available: true } => {
-                format!("oofrt_mark_available({}, {}); /* {site} */", self.root_of(f, place), field_bit(place))
-            }
-            RtOpKind::SetAvailable { place, available: false } => {
-                format!("oofrt_mark_moved({}, {}, &{site});", self.root_of(f, place), field_bit(place))
-            }
-            RtOpKind::CheckAvailable { place } => {
-                format!("oofrt_check_available({}, {}, &{site});", self.root_of(f, place), field_bit(place))
-            }
             RtOpKind::CheckReceiverAvailable { place } => {
                 format!("oofrt_check_field_available({AVAIL_PARAM}, {}, &{site});", field_bit(place))
             }

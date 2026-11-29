@@ -509,8 +509,6 @@ pub enum RtKind {
     ViewRegistration,
     /// bookkeeping `o`: update the ownership parent
     ParentUpdate,
-    /// bookkeeping `i`: update an availability bit
-    AvailabilityUpdate,
     /// check `T`: a value used by a context is isolated
     IsolationCheck,
     /// blocking `K`: acquiring the locks of shared-mutable storage, which may wait for another thread
@@ -531,7 +529,6 @@ impl RtKind {
             RtKind::LinkCount => 'l',
             RtKind::ViewRegistration => 'a',
             RtKind::ParentUpdate => 'o',
-            RtKind::AvailabilityUpdate => 'i',
             RtKind::IsolationCheck => 'T',
             RtKind::LockAcquire => 'K',
             RtKind::DeadlockCheck => 'D',
@@ -594,10 +591,6 @@ pub enum RtOpKind {
     SetParent { owner: Place, parent_place: Option<Place> },
     /// `O`: installing `owner` into `destination` must not create a cycle
     CheckNotAncestor { owner: Place, destination: Place },
-    /// `i`: mark field availability
-    SetAvailable { place: Place, available: bool },
-    /// `I`: the field must be available
-    CheckAvailable { place: Place },
     /// `I`: in a user destructor, the field `place` of the receiver (`self.f`) must be available: the destroyed
     /// object may have been partially moved out, the destructor is told which fields are available
     CheckReceiverAvailable { place: Place },

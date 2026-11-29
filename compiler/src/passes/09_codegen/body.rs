@@ -137,8 +137,7 @@ impl Cx<'_> {
                         | RtOpKind::EnterView { place, .. }
                         | RtOpKind::ExitView { place, .. }
                         | RtOpKind::CheckAccess { place, .. }
-                        | RtOpKind::SetAvailable { place, .. }
-                        | RtOpKind::CheckAvailable { place } => places.push(place),
+                        => places.push(place),
                         RtOpKind::SetParent { parent_place: Some(p), .. } => places.push(p),
                         RtOpKind::AcquireLocks { targets } => places.extend(targets.iter().map(|(p, _)| p)),
                         RtOpKind::CheckNotAncestor { destination, .. } => places.push(destination),

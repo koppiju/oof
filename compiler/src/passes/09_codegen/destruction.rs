@@ -161,24 +161,16 @@ impl<'a> Cx<'a> {
     }
 
     /// The call of the implicit destructor of the struct or enum `def` (if any) on the value `value` (a C lvalue,
-    /// passed by value and by address, see `symbols::ORIGINAL_PARAM`), with the availability mask of its fields: field `i` is unavailable if the C condition
-    /// `moved[i]` holds (missing entries: available), and a non-optional owner field also if it is null (moved
-    /// out through a link, D34).
+    /// passed by value and by address, see `symbols::ORIGINAL_PARAM`), with the availability mask of its fields:
+    /// field `i` is unavailable if the C condition `moved[i]` holds (missing entries: available).
     pub(crate) fn destructor_call_on(&mut self, b: &mut String, def: DefId, value: &str, moved: &[Option<String>]) {
         let Some(dtor) = self.typed.implicit_destructor(def) else { return };
         let f = self.fn_name(dtor);
-        let field_tys: Vec<TyId> =
-            self.typed.structs.get(&def).map(|s| s.fields.iter().map(|f| f.ty).collect()).unwrap_or_default();
-        let mut bits = Vec::new();
-        for (i, ty) in field_tys.into_iter().enumerate() {
-            let mut conds: Vec<String> = moved.get(i).cloned().flatten().into_iter().collect();
-            if matches!(self.kind(ty), TyKind::Owner(_)) {
-                conds.push(format!("{value}.f{i} == NULL"));
-            }
-            if !conds.is_empty() {
-                bits.push(format!("((uint64_t)({}) << {})", conds.join(" || "), avail_bit(i as u32)));
-            }
-        }
+        let bits: Vec<String> = moved
+            .iter()
+            .enumerate()
+            .filter_map(|(i, cond)| Some(format!("((uint64_t)({}) << {})", cond.as_ref()?, avail_bit(i as u32))))
+            .collect();
         let mask = match bits.is_empty() {
             true => "~(uint64_t)0".to_string(),
             false => format!("~({})", bits.join(" | ")),
@@ -309,8 +301,7 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// The availability bit of field `i` (in the header's mask of fields moved out through links, and in the mask
-/// passed to a destructor): fields from index 63 on share bit 63.
+/// The availability bit of field `i` in the mask passed to a destructor: fields from index 63 on share bit 63.
 pub(crate) fn avail_bit(i: u32) -> u32 {
     i.min(63)
 }

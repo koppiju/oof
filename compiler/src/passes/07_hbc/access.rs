@@ -1,4 +1,4 @@
-//! Access checks (`A`), held-view registration (`a`) and availability bookkeeping (`i`), analysis notes §6/§7.
+//! Access checks (`A`) and held-view registration (`a`), analysis notes §6.
 //!
 //! **Type filter.** Let `H` be the possible root types of all places on which some `lock` block registers a held
 //! view, a context holds a view, or a `lock` block acquires the lock of shared-mutable storage, and `X` those of the
@@ -12,9 +12,6 @@
 //! remaining access check and no *other* registration may concern its root, and its own site cannot be entered
 //! again while the view is held: the containing function is not recursive and the program makes no indirect
 //! calls (a site re-executes only after the view of its previous execution has been released at the scope exit).
-//!
-//! **Availability.** An availability update (`i`) is erased if no remaining availability check may read the
-//! availability mask of its root.
 
 use std::collections::{HashMap, HashSet};
 
@@ -101,20 +98,6 @@ pub(crate) fn exit_views(op: &RtOpKind) -> Option<&Place> {
 pub(crate) fn access_checks(op: &RtOpKind) -> Option<&Place> {
     match op {
         RtOpKind::CheckAccess { place, .. } => Some(place),
-        _ => None,
-    }
-}
-
-pub(crate) fn availability_checks(op: &RtOpKind) -> Option<&Place> {
-    match op {
-        RtOpKind::CheckAvailable { place } => Some(place),
-        _ => None,
-    }
-}
-
-pub(crate) fn availability_updates(op: &RtOpKind) -> Option<&Place> {
-    match op {
-        RtOpKind::SetAvailable { place, .. } => Some(place),
         _ => None,
     }
 }
@@ -224,27 +207,6 @@ pub(crate) fn erasable_views(
             enters.iter().any(|e| !out.contains(&e.id) && e.id.item == x.id.item && e.roots.intersects(&x.roots));
         if !kept_here && erasable_roots.iter().any(|(f, r)| *f == x.id.item && r == &x.roots) {
             out.insert(x.id);
-        }
-    }
-    (out, kept)
-}
-
-/// Erasable availability updates, with the observer of every kept one.
-pub(crate) fn erasable_availability(
-    rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
-) -> (HashSet<InstrId>, HashMap<InstrId, InstrId>) {
-    let checks = sites(rel, bodies, &availability_checks);
-    let mut out = HashSet::new();
-    let mut kept = HashMap::new();
-    for u in sites(rel, bodies, &availability_updates) {
-        match checks.iter().find(|c| c.roots.intersects(&u.roots)) {
-            Some(c) => {
-                kept.insert(u.id, c.id);
-            }
-            None => {
-                out.insert(u.id);
-            }
         }
     }
     (out, kept)

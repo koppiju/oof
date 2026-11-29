@@ -38,8 +38,6 @@ enum {
      * `hbc/ownership-forest.md`, "Representations"): the ownership parent (header of the owning root) or the
      * ownership root (header of the root of the object's ownership tree); NULL for ownership roots in both */
     OOFRT_OWNER,
-    /* availability bits of fields that may be moved out through links (1 = moved out) */
-    OOFRT_MOVED,
     /* number of words of a full header */
     OOFRT_HEADER_WORDS
 };
@@ -48,7 +46,6 @@ enum {
 
 static inline uint64_t *oofrt_links_of(oofrt_header *h) { return &h[OOFRT_LINKS]; }
 static inline int64_t *oofrt_views_of(oofrt_header *h) { return (int64_t *)&h[OOFRT_VIEWS]; }
-static inline uint64_t *oofrt_moved_of(oofrt_header *h) { return &h[OOFRT_MOVED]; }
 /* the ownership parent or root label (stored as an integer word) */
 static inline oofrt_header *oofrt_owner_of(const oofrt_header *h) { return (oofrt_header *)(uintptr_t)h[OOFRT_OWNER]; }
 static inline void oofrt_set_owner(oofrt_header *h, oofrt_header *owner) { h[OOFRT_OWNER] = (uintptr_t)owner; }
@@ -386,31 +383,6 @@ static inline void oofrt_check_not_root(oofrt_header *owned, oofrt_header *desti
 #ifndef OOFRT_OWNERSHIP_STEP
 #define OOFRT_OWNERSHIP_STEP() ((void)0)
 #endif
-
-/* i / I: availability of fields moved out through links. Every root whose fields may be moved out through links
- * carries a header (`root` is the header of the root containing the field); a link into a root without header has
- * root NULL. Moving a field out of such a root would lose the move, so it fails (an internal error of the compiler's
- * header decision); then no availability check can ever see a field of a root without header moved out. */
-static inline void oofrt_mark_moved(oofrt_header *root, unsigned bit, const oofrt_site *site) {
-    if (!root) {
-        oofrt_fail(site, "internal error: a field is moved out of an object without availability metadata");
-    }
-    *oofrt_moved_of(root) |= (uint64_t)1 << bit;
-}
-
-/* i: the field has been assigned (NULL: a root without header, none of whose fields can have been moved out) */
-static inline void oofrt_mark_available(oofrt_header *root, unsigned bit) {
-    if (root) {
-        *oofrt_moved_of(root) &= ~((uint64_t)1 << bit);
-    }
-}
-
-/* I (NULL: a root without header, see oofrt_mark_moved) */
-static inline void oofrt_check_available(oofrt_header *root, unsigned bit, const oofrt_site *site) {
-    if (root && (*oofrt_moved_of(root) & ((uint64_t)1 << bit))) {
-        oofrt_fail(site, "the field has been moved out");
-    }
-}
 
 /* I in a user destructor: the receiver may have been partially moved out; `avail` holds one bit per field
  * (1 = available), passed by the destruction that runs the destructor */

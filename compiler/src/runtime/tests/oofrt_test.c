@@ -101,7 +101,7 @@ int main(void) {
     long *p = oofrt_alloc(sizeof(long), _Alignof(long), OOFRT_HEADER_WORDS);
     oofrt_header *h = oofrt_header_of(p);
     assert(*oofrt_links_of(h) == 0 && *oofrt_views_of(h) == 0 && oofrt_owner_of(h) == NULL);
-    assert(((uintptr_t)p % 16) == 0);
+    assert(((uintptr_t)p % _Alignof(long)) == 0);
 
     /* link counting */
     oofrt_link l = {p, h};

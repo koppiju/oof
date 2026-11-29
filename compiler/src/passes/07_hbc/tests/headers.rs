@@ -1,7 +1,7 @@
 //! Header layouts: the metadata fields the header of the heap roots of each type holds.
 
 use super::*;
-use crate::datastructures::layout::HeaderLayout::{self, Count, Full, Parent, Views};
+use crate::datastructures::layout::HeaderLayout::{self, Count, Full, Views};
 
 /// The heap root types with less than the full header and their layouts: `T` for objects, `[E]` for element
 /// storage.
@@ -63,16 +63,6 @@ fn views_through_links_keep_the_view_state() {
 }
 
 #[test]
-fn fields_moved_out_through_links_keep_the_full_header() {
-    let o = run("copy struct Leaf(i32 x)\n@affine struct Box(*Leaf leaf)\n\
-         *Leaf steal(&mut Box b) { b.leaf }\nu0 give(&mut Box b, *Leaf l) { b.leaf = l }\n\
-         u8 main() { mut b := new Box(new Leaf(1))\n l := steal(&mut *b)\n give(&mut *b, l)\n 0 }");
-    assert!(!o.all_proven("steal", RtKind::AvailabilityUpdate));
-    assert_eq!(layout(&o, "Box"), Full, "{:?}", layouts(&o));
-    assert!(has(&o, "Leaf"), "{:?}", layouts(&o));
-}
-
-#[test]
 fn uncounted_roots_of_a_checked_group_lose_their_header() {
     // the group destroyed in `f` also owns a `Leaf`, but no link ever points into a `Leaf`
     let o = run("copy struct Leaf(i32 x)\n@affine struct N(i32 v, ?*N next, ?*Leaf leaf)\n\
@@ -93,7 +83,7 @@ fn ownership_operations_keep_the_headers_of_the_whole_tree() {
          leaf := new Leaf(1)\n 0 }}"
     ));
     assert!(!o.all_proven("link", RtKind::OwnershipCheck));
-    assert_eq!((layout(&o, "Node"), layout(&o, "List")), (Parent, Parent), "{:?}", layouts(&o));
+    assert_eq!((layout(&o, "Node"), layout(&o, "List")), (Full, Full), "{:?}", layouts(&o));
     assert!(has(&o, "Leaf"), "{:?}", layouts(&o));
 }
 

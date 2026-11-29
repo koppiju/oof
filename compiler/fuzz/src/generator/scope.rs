@@ -151,13 +151,9 @@ impl Scope {
         if matches!(p.ty, Ty::Opt(_)) {
             return p.mutable;
         }
-        if p.tracked {
-            let locked = self.locked.iter().any(|(v, path)| *v == p.var && overlaps(path, &p.path));
-            var.loop_depth == self.loop_depth && !locked
-        } else {
-            // a non-optional owner field reached through a mutable link (availability tracked at run time)
-            p.mutable && !p.is_target && matches!(p.ty, Ty::Owner(_))
-        }
+        // a non-optional value reached through a link is never moved out (the field would be left without a value)
+        let locked = self.locked.iter().any(|(v, path)| *v == p.var && overlaps(path, &p.path));
+        p.tracked && var.loop_depth == self.loop_depth && !locked
     }
 
     /// Records that the value of the place was moved out.
