@@ -140,10 +140,11 @@ while some(q) = qs.pop() { total += q->join() }       // `qs` is empty where `po
 ```
 
 The array is proven empty at its destruction if on every path to it, it was created empty (`new [T]`), consumed
-by a `for` loop, emptied by a `pop` that returned `none` or tested to have length 0 (`a.len == 0`, or the false
-branch of `a.len > 0`, `0 < a.len`, `a.len != 0`), and it has not been changed since (no `push`, no call that is given
-the array, no link to the variable holding it anywhere in the function, not shared-mutable, not reached through a
-dereference). Otherwise the program is rejected:
+by a `for` loop, emptied by a `pop` that returned `none` or tested to have length 0 (`a.len == 0` in an `if`
+or `while`, or the false branch of `a.len > 0`, `0 < a.len`, `a.len != 0`), and it has not been changed
+since (no `push`, no call that is given the array; it is not shared-mutable and not reached through a dereference).
+A link to the variable holding the array is allowed (*since 0.0.6*): the array may then change through the link, so
+what a test showed holds only until the next call or write through a link. Otherwise the program is rejected:
 
 ```text
 error: `ps` holds linear elements and may not be empty when it is destroyed

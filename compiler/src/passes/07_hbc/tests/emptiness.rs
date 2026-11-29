@@ -55,16 +55,16 @@ fn an_array_after_some_pops_is_not_known_to_be_empty() {
 }
 
 #[test]
-fn a_linked_array_is_not_known_to_be_empty() {
-    // the callee may push through the link
-    let src = format!(
-        "u0 more(&mut [Promise[i32]] ps) {{ ps.push(context {{ 2 }}) }}\n\
-         u8 main() {{ {SPAWN} while some(p) = ps.pop() {{ i32 r = p->join() }}\n more(&mut ps)\n \
-         while some(p) = ps.pop() {{ i32 r = p->join() }}\n 0 }}"
-    );
+fn a_linked_array_is_empty_until_the_next_call() {
+    // the callee may push through the link: the emptiness proven before the call does not survive it
+    let more = "u0 more(&mut [Promise[i32]] ps) { ps.push(context { 2 }) }\n";
+    let drain = "while some(p) = ps.pop() { i32 r = p->join() }";
+    let src = format!("{more}u8 main() {{ {SPAWN} {drain}\n more(&mut ps)\n 0 }}");
     let d = run(&src).hbc.diags.remove(0);
     assert_eq!(d.msg, UNKNOWN);
     assert!(d.notes.iter().any(|n| n.contains("a link to the variable holding the array is created")), "{d:#?}");
+    // emptied after the last call
+    assert!(unmet(&format!("{more}u8 main() {{ {SPAWN} more(&mut ps)\n {drain}\n 0 }}")).is_empty());
 }
 
 #[test]

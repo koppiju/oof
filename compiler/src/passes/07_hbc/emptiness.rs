@@ -3,8 +3,7 @@
 //! destruction is a compile error, in every mode; there is no run-time check.
 //!
 //! A *must* analysis per body over the growable arrays at *tracked* places — places without a dereference, rooted in
-//! a local that is not shared-mutable and whose address is never taken (no link or raw address to any part of it is
-//! created in the body, so it changes only by the statements of the body itself) — with the facts
+//! a local that is not shared-mutable — with the facts
 //!
 //! - `Empty(P)`: the array at `P` is empty (after `P = new [T]`, or on the `false` edge of a branch on the result of
 //!   `pop(P)`),
@@ -23,9 +22,14 @@
 //!
 //! *Soundness.* A fact about `P` is generated only by the statements above and killed by every statement that may
 //! change the array: an assignment to, a move out of or the destruction of any place of `P`'s local, and every
-//! call taking such a place (`pop` keeps `Empty(P)`: popping an empty array leaves it empty). Untracked arrays may
-//! change through links, other threads or callees and never get facts. The join is set intersection, so a fact
-//! holds at an obligation only if it holds on every path to it.
+//! call taking such a place (`pop` keeps `Empty(P)`: popping an empty array leaves it empty). If a link or raw address
+//! to (a part of) the local is created in the body (it is *addressed*), the array may also change through that link:
+//! then its facts are killed by every call (except printing and lengths) and every statement that writes through a
+//! dereference or may run a destructor, which are all the ways the body or a callee can use the link. Other threads
+//! cannot change it while a fact holds: a context that uses the local by link holds a view of it, which conflicts
+//! with the read of the length that established the fact. Untracked arrays (shared-mutable, or behind a dereference)
+//! may change through other threads or links at any time and never get facts. The join is set intersection, so a
+//! fact holds at an obligation only if it holds on every path to it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -95,7 +99,9 @@ fn unmet_error(module: ModuleId, rel: &TypeRel, body: &Body, ob: &Obligation, wh
     d.note(
         "the elements are linear and cannot be destroyed implicitly, so the array must be empty when it is destroyed",
     )
-    .hint("consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`")
+    .hint(
+        "consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`",
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -166,8 +172,6 @@ impl<'r> Emptiness<'r> {
             Some("the array is reached through a dereference or is a global; its length is tracked at run time only")
         } else if self.body.local(p.local).smu {
             Some("the array is shared-mutable; other threads may change it")
-        } else if self.addressed.contains(&p.local) {
-            Some("a link to the variable holding the array is created; the array may change through it")
         } else if !self.is_buffer(p) {
             Some("the place is not a growable array")
         } else {
@@ -183,6 +187,21 @@ impl<'r> Emptiness<'r> {
         self.untracked(p).is_none()
     }
 
+    /// Kills the facts about the arrays of addressed locals (before an operation that may change them through a link).
+    fn through_links(&self, s: &mut State) {
+        s.retain(|f| !self.addressed.iter().any(|l| mentions(f, *l)));
+    }
+
+    /// Whether the statement may write through a link: an assignment through a dereference, or a destruction (which
+    /// may run a destructor).
+    fn writes_through_links(st: &StatementKind) -> bool {
+        match st {
+            StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => dest.has_deref(),
+            StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => true,
+            _ => false,
+        }
+    }
+
     /// Kills the facts about everything rooted in the local of `p`.
     fn write(s: &mut State, p: &Place) {
         if p.global.is_none() {
@@ -191,6 +210,9 @@ impl<'r> Emptiness<'r> {
     }
 
     fn statement(&self, s: &mut State, st: &StatementKind) {
+        if Self::writes_through_links(st) {
+            self.through_links(s);
+        }
         match st {
             StatementKind::Assign(dest, rv) => {
                 // a test of a length, read before its operand (often moved) is killed
@@ -256,7 +278,10 @@ impl<'r> Emptiness<'r> {
                     s.insert(Fact::Empty(b.clone()));
                 }
             }
-            _ => args.iter().filter_map(Operand::place).for_each(|p| Self::write(s, p)),
+            _ => {
+                self.through_links(s);
+                args.iter().filter_map(Operand::place).for_each(|p| Self::write(s, p));
+            }
         }
         Self::write(s, destination);
         if let (Callee::Intrinsic { kind: Intrinsic::Pop, .. }, Some(b), Some(o)) =
@@ -333,10 +358,14 @@ impl<'r> Emptiness<'r> {
         if s.contains(&Fact::NonEmpty(p.clone())) {
             return Some(Unmet::Holds);
         }
-        Some(Unmet::Unknown(self.untracked(p).unwrap_or(
-            "it is not known to have been emptied (by a consuming `for` loop, or by `pop` returning `none`) on every \
-             path",
-        )))
+        let addressed = "a link to the variable holding the array is created, so the array may change through it: \
+                         its length is only known from a test to the next call or write through a link";
+        let unknown = "it is not known to have been emptied (by a consuming `for` loop, or by `pop` returning `none`) on \
+                       every path";
+        Some(Unmet::Unknown(self.untracked(p).unwrap_or(match self.addressed.contains(&p.local) {
+            true => addressed,
+            false => unknown,
+        })))
     }
 
     /// The unmet obligations of the body (in the blocks marked `feasible`), with why they are not met.
