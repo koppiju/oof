@@ -1,0 +1,157 @@
+// Files and directories, built on `sal.fs`. Paths are byte strings (`[]char`); `std.path` joins and splits them.
+//
+// A `File` is linear: every file must be closed with `f->close()`, which can fail. The whole-file functions
+// (`read_all`, `write_all`, ...) open and close the file themselves.
+
+use sal.fs
+use sal.fs::{ OpenFlags }
+
+// From `sal.fs`: `File`, an open file (`read`, `write`, `seek`, `sync` and `close`); `FsErr`, why a file system
+// operation failed; `Metadata`, the `size`, `kind`, `modified_s` and `modified_ns` of a file; `Kind`, what a path
+// names (`File`, `Dir`, `Symlink` or `Other`).
+pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind }
+
+// Opens the file `path` for reading.
+pub File open([]char path) !FsErr {
+    fs::open(path, OpenFlags(true, false, false, false, false, false))!
+}
+
+// Opens the file `path` for writing: creates it if it does not exist and empties it if it does.
+pub File create([]char path) !FsErr {
+    fs::open(path, OpenFlags(false, true, true, false, true, false))!
+}
+
+// Opens the file `path` for appending: creates it if it does not exist; every write goes to its end.
+pub File append([]char path) !FsErr {
+    fs::open(path, OpenFlags(false, true, true, false, false, true))!
+}
+
+// Appends the rest of the file `f` to `out`.
+u0 read_rest(&mut File f, &mut [u8] out) !FsErr {
+    mut [u8; 4096] buf = [0; 4096]
+    loop {
+        n := f.read(&mut buf)!
+        if n == 0 { return }
+        for i in 0..n {
+            if i < buf.len { out.push(buf[i]) }
+        }
+    }
+}
+
+// Appends the rest of the file `f` to `out`.
+u0 read_rest(&mut File f, &mut [char] out) !FsErr {
+    mut [char; 4096] buf = ['\0'; 4096]
+    loop {
+        n := f.read(&mut buf)!
+        if n == 0 { return }
+        for i in 0..n {
+            if i < buf.len { out.push(buf[i]) }
+        }
+    }
+}
+
+// The contents of the file `path`.
+pub [u8] read_all([]char path) !FsErr {
+    mut f := open(path)!
+    mut out := new [u8]
+    read_rest(&mut f, &mut out) catch e {
+        f->close() catch {}
+        oof e
+    }
+    f->close()!
+    out
+}
+
+// The contents of the file `path` as text (bytes, not checked to be UTF-8).
+pub [char] read_text([]char path) !FsErr {
+    mut f := open(path)!
+    mut out := new [char]
+    read_rest(&mut f, &mut out) catch e {
+        f->close() catch {}
+        oof e
+    }
+    f->close()!
+    out
+}
+
+// Writes all of `bytes` to `f`.
+pub u0 write_all(&mut File f, []u8 bytes) !FsErr {
+    mut usize done = 0
+    while done < bytes.len {
+        done += f.write(bytes[done..])!
+    }
+}
+
+// Writes all of `text` to `f`.
+pub u0 write_all(&mut File f, []char text) !FsErr {
+    mut usize done = 0
+    while done < text.len {
+        done += f.write(text[done..])!
+    }
+}
+
+// Replaces the contents of the file `path` (created if missing) by `bytes`.
+pub u0 write_file([]char path, []u8 bytes) !FsErr {
+    mut f := create(path)!
+    write_all(&mut f, bytes) catch e {
+        f->close() catch {}
+        oof e
+    }
+    f->close()!
+}
+
+// Replaces the contents of the file `path` (created if missing) by `text`.
+pub u0 write_file([]char path, []char text) !FsErr {
+    mut f := create(path)!
+    write_all(&mut f, text) catch e {
+        f->close() catch {}
+        oof e
+    }
+    f->close()!
+}
+
+// Whether `path` names an existing file, directory or other entry (following symbolic links).
+pub u1 exists([]char path) {
+    discard fs::metadata(path) catch { return false }
+    true
+}
+
+// The metadata of `path`, following symbolic links.
+pub Metadata metadata([]char path) !FsErr { fs::metadata(path)! }
+
+// Removes the file `path` (`IS_DIR` for a directory: use `remove_dir`).
+pub u0 remove([]char path) !FsErr { fs::remove_file(path)! }
+
+// Removes the empty directory `path` (`NOT_EMPTY` otherwise).
+pub u0 remove_dir([]char path) !FsErr { fs::remove_dir(path)! }
+
+// Renames `from` to `to`, replacing a file `to` if it exists.
+pub u0 rename([]char from, []char to) !FsErr { fs::rename(from, to)! }
+
+// Creates the directory `path`; its parent must exist.
+pub u0 create_dir([]char path) !FsErr { fs::create_dir(path)! }
+
+// The names of the entries of the directory `path` (without `.` and `..`), in the order the system lists them.
+pub [[char]] read_dir([]char path) !FsErr {
+    mut d := fs::open_dir(path)!
+    mut names := new [[char]]
+    read_names(&mut d, &mut names) catch e {
+        d->close() catch {}
+        oof e
+    }
+    d->close()!
+    names
+}
+
+// Appends the names of the remaining entries of `d` to `names`.
+u0 read_names(&mut fs::Dir d, &mut [[char]] names) !FsErr {
+    mut [char; 256] buf = ['\0'; 256]
+    loop {
+        e := d.next(&mut buf)! ?? return
+        mut [char] name = new [char]
+        for i in 0..e.name_len {
+            if i < buf.len { name.push(buf[i]) }
+        }
+        names.push(name)
+    }
+}

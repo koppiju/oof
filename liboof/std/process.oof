@@ -1,0 +1,10 @@
+// The running process. Built on `sal.process`.
+
+use sal.process
+
+// The id of the process.
+pub u32 pid() { process::pid() }
+
+// Ends the process with the exit status `code`. Buffered standard output is written first; destructors do not
+// run.
+pub never exit(u8 code) { process::exit(code) }

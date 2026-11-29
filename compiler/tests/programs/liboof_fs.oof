@@ -1,0 +1,60 @@
+//@ run
+// `std.fs`: whole-file reads and writes, appending, metadata, directories, renaming and removing, and the
+// errors of missing files and directories.
+use std.env
+use std.fs
+use std.io
+use std.path
+use std.process
+
+// A directory in the temporary directory that no other run of this program uses.
+[char] temp_dir() {
+    base := env::var("TMPDIR") ?? f"/tmp".to_str()
+    path::join(base, f"oof-fs-{process::pid()}".to_str())
+}
+
+u0 run([]char dir) !fs::FsErr {
+    fs::create_dir(dir)!
+    a := path::join(dir, "a.txt")
+    fs::write_file(a, "first line\n")!
+    mut f := fs::append(a)!
+    fs::write_all(&mut f, "second line\n") catch e {
+        f->close() catch {}
+        oof e
+    }
+    f->close()!
+    text := fs::read_text(a)!
+    io::print(f"{text}")
+    bytes := fs::read_all(a)!
+    io::println(f"{bytes.len} bytes, first {bytes[0]}, exists {fs::exists(a)}")
+    m := fs::metadata(a)!
+    io::println(f"size {m.size}, a file: {m.kind == fs::Kind::File}")
+    b := path::join(dir, "b.txt")
+    fs::rename(a, b)!
+    io::println(f"after rename: {fs::exists(a)} {fs::exists(b)}")
+    names := fs::read_dir(dir)!
+    for n in names { io::println(f"entry {n}") }
+    fs::remove_dir(dir) catch e { io::println(f"remove a full directory: {e}") }
+    fs::remove(dir) catch e { io::println(f"remove a directory as a file: {e}") }
+    fs::remove(b)!
+    fs::remove_dir(dir)!
+    io::println(f"cleaned up: {!fs::exists(dir)}")
+}
+
+u8 main() {
+    dir := temp_dir()
+    run(dir) catch e {
+        io::println(f"unexpected error {e}")
+        return 1
+    }
+    discard fs::read_all("/no/such/file") catch e {
+        io::println(f"read missing: {e}")
+        new [u8]
+    }
+    fs::write_file("/no/such/dir/file", "x") catch e { io::println(f"write into a missing directory: {e}") }
+    discard fs::read_dir("/no/such/dir") catch e {
+        io::println(f"list missing: {e}")
+        new [[char]]
+    }
+    0
+}

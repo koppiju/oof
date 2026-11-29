@@ -1,0 +1,84 @@
+// Paths as byte strings with `/` as separator (POSIX). Pure functions: nothing here touches the file system.
+
+// The separator of path components.
+pub char SEPARATOR = '/'
+
+// Whether `p` is absolute (starts with `/`).
+pub u1 is_absolute([]char p) {
+    first := 0usize
+    first < p.len && p[first] == SEPARATOR
+}
+
+// Whether `p` ends with a separator.
+u1 ends_with_separator([]char p) {
+    if p.len == 0 { return false }
+    last := p.len - 1
+    last < p.len && p[last] == SEPARATOR
+}
+
+// `base` and `rest` joined by one separator; `rest` alone if it is absolute (starts with `/`) or `base` is empty.
+pub [char] join([]char base, []char rest) {
+    mut [char] out = new [char]
+    if is_absolute(rest) || base.len == 0 {
+        for c in rest { out.push(c) }
+        return out
+    }
+    for c in base { out.push(c) }
+    if !ends_with_separator(base) { out.push(SEPARATOR) }
+    for c in rest { out.push(c) }
+    out
+}
+
+// `p` without trailing separators (except for the root `/` itself).
+[]char without_trailing([]char p) {
+    mut usize hi = p.len
+    while hi > 1 && ends_with_separator(p[..hi]) { hi -= 1 }
+    p[..hi]
+}
+
+// The index of the last separator in `p`, or `none`.
+?usize last_separator([]char p) {
+    mut usize i = p.len
+    while i > 0 {
+        i -= 1
+        if i < p.len && p[i] == SEPARATOR { return i }
+    }
+    none
+}
+
+// Whether `p` is empty or the root `/`: the paths without a last component.
+u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
+
+// The last component of `p` (`"a/b.txt"` → `"b.txt"`, `"a/b/"` → `"b"`), or `none` for `""` and `"/"`.
+pub ?[]char file_name([]char p) {
+    q := without_trailing(p)
+    if empty_or_root(q) { return none }
+    match last_separator(q) {
+        some(i) => q[i + 1..],
+        none => q,
+    }
+}
+
+// `p` without its last component (`"a/b/c"` → `"a/b"`, `"/a"` → `"/"`, `"a"` → `""`), or `none` for `""` and
+// `"/"`.
+pub ?[]char parent([]char p) {
+    q := without_trailing(p)
+    if empty_or_root(q) { return none }
+    match last_separator(q) {
+        some(0) => q[..1],
+        some(i) => q[..i],
+        none => q[..0],
+    }
+}
+
+// The extension of the last component without the dot (`"a/b.tar.gz"` → `"gz"`), or `none` if it has none (a
+// leading dot, as in `".profile"`, starts no extension).
+pub ?[]char extension([]char p) {
+    name := file_name(p) ?? return none
+    mut usize i = name.len
+    while i > 1 {
+        i -= 1
+        if i < name.len && name[i] == '.' { return name[i + 1..] }
+    }
+    none
+}

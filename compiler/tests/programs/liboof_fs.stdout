@@ -1,0 +1,12 @@
+first line
+second line
+23 bytes, first 102, exists true
+size 23, a file: true
+after rename: false true
+entry b.txt
+remove a full directory: NOT_EMPTY
+remove a directory as a file: IS_DIR
+cleaned up: true
+read missing: NOT_FOUND
+write into a missing directory: NOT_FOUND
+list missing: NOT_FOUND

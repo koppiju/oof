@@ -1,0 +1,35 @@
+//@ run
+// `std.env`, `std.time`, `std.random` and `std.process`: the parts with deterministic results.
+use std.env
+use std.io
+use std.process
+use std.random::{ Rng }
+use std.random
+use std.time::{ Duration, Instant }
+use std.time
+
+u8 main() {
+    io::println(f"arguments: {env::args().len} {env::arg_count()} {env::arg(1) == none}")
+    io::println(f"unset variable: {env::var("OOF_SURELY_UNSET_VARIABLE") == none}")
+    cwd := env::current_dir() catch { return 1 }
+    io::println(f"current directory is absolute: {cwd.len > 0 && cwd[0] == '/'}")
+
+    d := Duration::from_millis(1_500)
+    io::println(f"{d.as_secs()} s, {d.as_millis()} ms, {d.as_micros()} us, {d.as_secs_f64()}")
+    io::println(f"{d.plus(Duration::from_secs(1)).as_millis()} {d.minus(Duration::from_secs(2)).as_nanos()} {d == Duration(1_500_000_000)}")
+    start := Instant::now()
+    time::sleep(Duration::from_millis(5))
+    io::println(f"slept at least 5 ms: {start.elapsed().as_millis() >= 5}")
+    io::println(f"since a later instant: {start.since(Instant::now()).as_nanos()}")
+    io::println(f"wall clock after 2020: {time::unix_secs() > 1_577_836_800}")
+
+    mut a := Rng::seeded(1)
+    io::println(f"{a.next()} {a.next()} {a.below(10)} {Rng::seeded(0).next() != 0}")
+    mut r := Rng::from_entropy() catch { return 1 }
+    io::println(f"below 6: {r.below(6) < 6}")
+    mut [u8; 16] bytes = [0; 16]
+    random::fill(&mut bytes) catch { return 1 }
+    discard random::u64_value() catch { return 1 }
+    io::println(f"pid positive: {process::pid() > 0}")
+    process::exit(0)
+}

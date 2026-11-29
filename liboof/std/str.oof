@@ -1,0 +1,187 @@
+// Byte strings (`[]char`): searching, comparing, trimming, splitting and parsing. Characters are bytes; Unicode
+// belongs to `std.utf` (planned). Nothing here allocates except `split`, `lines`, `concat`, `to_upper`, `to_lower`
+// and `from_int`, which return new growable arrays.
+
+// Why `parse_*` rejected its input.
+pub errset ParseErr ( EMPTY, INVALID_DIGIT, OVERFLOW )
+
+// Whether `a` and `b` hold the same bytes.
+pub u1 equal([]char a, []char b) {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if i < b.len && a[i] != b[i] { return false }
+    }
+    true
+}
+
+// Whether `s` starts with `prefix`.
+pub u1 starts_with([]char s, []char prefix) {
+    if prefix.len > s.len { return false }
+    equal(s[..prefix.len], prefix)
+}
+
+// Whether `s` ends with `suffix`.
+pub u1 ends_with([]char s, []char suffix) {
+    if suffix.len > s.len { return false }
+    equal(s[s.len - suffix.len..], suffix)
+}
+
+// The first index at which `needle` occurs in `s`, or `none`; an empty `needle` occurs at 0.
+pub ?usize find([]char s, []char needle) {
+    if needle.len > s.len { return none }
+    for i in 0..s.len - needle.len + 1 {
+        if equal(s[i..i + needle.len], needle) { return i }
+    }
+    none
+}
+
+// The first index of the byte `c` in `s`, or `none`.
+pub ?usize find_char([]char s, char c) {
+    for i in 0..s.len {
+        if s[i] == c { return i }
+    }
+    none
+}
+
+// The last index of the byte `c` in `s`, or `none`.
+pub ?usize rfind_char([]char s, char c) {
+    mut usize i = s.len
+    while i > 0 {
+        i -= 1
+        if i < s.len && s[i] == c { return i }
+    }
+    none
+}
+
+// Whether `needle` occurs in `s`.
+pub u1 contains([]char s, []char needle) { find(s, needle) != none }
+
+// Whether `c` is a space, tab, line feed, carriage return, vertical tab or form feed.
+pub u1 is_space(char c) { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c' }
+
+// Whether `c` is an ASCII digit `0`–`9`.
+pub u1 is_digit(char c) { c >= '0' && c <= '9' }
+
+// `s` without leading white space.
+pub []char trim_start([]char s) {
+    mut usize lo = 0
+    while lo < s.len && is_space(s[lo]) { lo += 1 }
+    s[lo..]
+}
+
+// `s` without trailing white space.
+pub []char trim_end([]char s) {
+    mut usize hi = s.len
+    while hi > 0 {
+        last := hi - 1
+        if last < s.len && is_space(s[last]) { hi = last } else { break }
+    }
+    s[..hi]
+}
+
+// `s` without leading and trailing white space.
+pub []char trim([]char s) { trim_end(trim_start(s)) }
+
+// A copy of `s`.
+pub [char] copy([]char s) {
+    mut [char] out = new [char]
+    for c in s { out.push(c) }
+    out
+}
+
+// The parts of `s` between the occurrences of the byte `sep`, as copies (`"a,,b"` → `"a"`, `""`, `"b"`).
+pub [[char]] split([]char s, char sep) {
+    mut [[char]] parts = new [[char]]
+    mut [char] part = new [char]
+    for c in s {
+        if c == sep {
+            parts.push(replace(&mut part, new [char]))
+        } else {
+            part.push(c)
+        }
+    }
+    parts.push(part)
+    parts
+}
+
+// The lines of `s` without their line breaks (`\n` or `\r\n`); a line break at the end starts no further line.
+pub [[char]] lines([]char s) {
+    mut [[char]] out = new [[char]]
+    for line in split(s, '\n') {
+        out.push(without_cr(line))
+    }
+    // a line break at the end starts no further line
+    if out.len > 0 {
+        last := out.len - 1
+        if last < out.len && out[last].len == 0 { discard out.pop() }
+    }
+    out
+}
+
+// `line` without a carriage return at its end.
+[char] without_cr([char] line) {
+    mut l := line
+    if l.len > 0 {
+        last := l.len - 1
+        if last < l.len && l[last] == '\r' { discard l.pop() }
+    }
+    l
+}
+
+// `a` followed by `b`, as a new string.
+pub [char] concat([]char a, []char b) {
+    mut out := copy(a)
+    for c in b { out.push(c) }
+    out
+}
+
+// A copy of `s` with the ASCII letters in upper case.
+pub [char] to_upper([]char s) {
+    mut [char] out = new [char]
+    for c in s {
+        if c >= 'a' && c <= 'z' { out.push((c as u8 - 32) as char) } else { out.push(c) }
+    }
+    out
+}
+
+// A copy of `s` with the ASCII letters in lower case.
+pub [char] to_lower([]char s) {
+    mut [char] out = new [char]
+    for c in s {
+        if c >= 'A' && c <= 'Z' { out.push((c as u8 + 32) as char) } else { out.push(c) }
+    }
+    out
+}
+
+// The decimal number `s` (digits only, no sign or spaces).
+pub u64 parse_u64([]char s) !ParseErr {
+    if s.len == 0 { oof::EMPTY }
+    mut u64 v = 0
+    for c in s {
+        if !is_digit(c) { oof::INVALID_DIGIT }
+        d := (c as u8 - '0' as u8) as u64
+        if v > (18_446_744_073_709_551_615u64 - d) / 10 { oof::OVERFLOW }
+        v = v * 10 + d
+    }
+    v
+}
+
+// The decimal number `s` with an optional sign (`-12`, `+7`, `42`).
+pub i64 parse_i64([]char s) !ParseErr {
+    first := 0usize
+    mut u1 negative = false
+    mut u1 signed = false
+    if first < s.len {
+        negative = s[first] == '-'
+        signed = negative || s[first] == '+'
+    }
+    digits := if signed { s[1..] } else { s }
+    m := parse_u64(digits)!
+    if negative {
+        if m > 9_223_372_036_854_775_808u64 { oof::OVERFLOW }
+        if m == 9_223_372_036_854_775_808u64 { return -9_223_372_036_854_775_807 - 1 }
+        return -(m as i64)
+    }
+    if m > 9_223_372_036_854_775_807u64 { oof::OVERFLOW }
+    m as i64
+}

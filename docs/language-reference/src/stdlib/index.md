@@ -21,6 +21,31 @@ error: dependencies are not supported yet
    = note: 'dep.<package>' will name a dependency declared in poof.toml once poof manages packages
 ```
 
+## Modules
+
+| Module | Contents | Status |
+|---|---|---|
+| prelude, `std.cmp`, `std.fmt` | the core traits (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`), `min`/`max`, formatting | since 0.0.1 |
+| [`std.io`](std.md#stdio) | `print`/`println`, `eprintln`, `stdout()`/`stderr()` writers, `stdin()`, `read_line` | preview, since 0.0.8 |
+| [`std.fs`](std.md#stdfs) | linear `File`, whole-file reads and writes, metadata, directories | preview, since 0.0.8 |
+| [`std.env`](std.md#stdenv) | arguments, environment variables, current directory | preview, since 0.0.8 |
+| [`std.time`](std.md#stdtime) | `Duration`, `Instant`, wall clock, `sleep` | preview, since 0.0.8 |
+| [`std.random`](std.md#stdrandom) | system randomness, a seeded generator | preview, since 0.0.8 |
+| [`std.process`](std.md#stdprocess) | `pid`, `exit` | preview, since 0.0.8 |
+| [`std.str`](std.md#stdstr), [`std.path`](std.md#stdpath) | byte-string and path helpers | preview, since 0.0.8 |
+| [`sal.*`](sal.md) | `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process` | preview, since 0.0.8 |
+| `cix.*`, `std.num`, `std.bits`, `std.math` | compiler intrinsics and the numeric core | planned |
+
+## Static by construction
+
+The whole library is proven statically: **no function of liboof contains a runtime check**, so it never adds a
+check to the [instrumentation report](../hbc/report.md) of a program. Inside, the library may use raw pointers and
+`unsafe` code to achieve this; where an API could not be proven, its shape was changed instead (the caller passes
+the buffer, a value is returned by copy). A library function may still count a link it creates, but only when a
+check *in the program's own code* needs that count, for example when the program keeps a slice returned by
+`str::trim` into one of its heap objects; a program whose own code is static has no runtime operation in the
+library at all. The test suite checks both properties for programs that use every module.
+
 Programs normally import only `std`. `sal` and `cix` are open to user code too, since drivers, allocators and
 other low-level code need them.
 

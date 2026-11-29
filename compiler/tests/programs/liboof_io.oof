@@ -1,0 +1,24 @@
+//@ run
+// `std.io`: writers for standard output and error, which keep their order with `print`, and line input (standard
+// input is closed when the tests run it, so `read_line` reports the end at once).
+use std.io
+
+u8 main() {
+    io::println("from println")
+    out := io::stdout()
+    out.write("from a writer, ") catch { return 1 }
+    out.write_line("then a line") catch { return 1 }
+    out.write([104u8, 105, 10][..]) catch { return 1 }
+    io::print(f"{1 + 1} ")
+    out.flush() catch { return 1 }
+    io::eprintln("to standard error")
+    io::stderr().write_line("also to standard error") catch { return 1 }
+    line := io::read_line() catch e {
+        io::println(f"read failed: {e}")
+        return 1
+    }
+    io::println(f"end of input: {line == none}")
+    mut [u8; 8] buf = [0; 8]
+    io::println(f"bytes read: {io::stdin().read(&mut buf) catch { 99 }}")
+    0
+}
