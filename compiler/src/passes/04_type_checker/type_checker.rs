@@ -15,7 +15,8 @@
 //!    and discriminants), function signatures and overload sets, global types, then the enum and struct rules that
 //!    need all signatures (trait impls, self-containment, the rules of copy, affine and linear types), then the trait bounds
 //!    of the types written in signatures,
-//! 3. global initializers: type-checked, validated as constant expressions, cyclic initialization reported,
+//! 3. global initializers: type-checked, classified as constant or run-time (D103) and ordered, cycles of
+//!    constant ones reported,
 //! 4. function bodies, then the signature of `main`.
 //!
 //! **Files:**
@@ -27,6 +28,7 @@
 //! - `ctors.rs`: user-defined constructors (`Self init(..)`): their signatures and how they are found,
 //! - `errsets.rs`: error sets, error set types and clauses, error ids,
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
+//! - `init_order.rs`: which global initializers run at run time, their order, and the destruction rule of globals,
 //! - `types.rs`: lowering of AST types, type display, type predicates (copy, numeric, ...),
 //! - `generics.rs`: type parameters, type arguments, type argument inference, trait bounds,
 //! - `traits.rs`: traits, trait impls (members, `override`, the orphan rule), method lookup through traits,
@@ -275,6 +277,12 @@ impl<'p> Checker<'p> {
                 .static_items
                 .iter()
                 .filter(|(_, (_, _, s))| s.modifier == ast::DeclModifier::Smu)
+                .map(|(d, _)| *d)
+                .collect(),
+            tls_statics: self
+                .static_items
+                .iter()
+                .filter(|(_, (_, item, _))| Self::has_attr(&item.attrs, "tls"))
                 .map(|(d, _)| *d)
                 .collect(),
             statics: self.statics,

@@ -139,6 +139,9 @@ pub struct Typed {
     pub statics: HashMap<DefId, (TyId, hir::Body)>,
     /// the shared-mutable (`smu`) global variables (`docs/language-reference/src/concurrency.md#global-variables`)
     pub smu_statics: HashSet<DefId>,
+    /// the thread-local (`@tls`) global variables: every thread has its own instances, initialized when the thread
+    /// starts and destroyed when it ends (`docs/language-reference/src/items/globals.md#tls`)
+    pub tls_statics: HashSet<DefId>,
     /// the functions lifted from `context` blocks (by `mir_build::contexts`, before MIR construction), with the mode
     /// of each parameter (one per captured local, in order)
     pub contexts: HashMap<DefId, Vec<hir::CaptureMode>>,
@@ -146,12 +149,13 @@ pub struct Typed {
     /// expressions, folded by the type checker (`docs/language-reference/src/items/globals.md`); the code generator emits them as C
     /// constants instead of initializing them at startup
     pub static_consts: HashMap<DefId, i128>,
-    /// the globals whose initializers run before `main`, in the order they run (D103): the globals with constant
-    /// initializers (each after the globals it reads), then the `smu` globals with run-time initializers, module by
-    /// module (a module after the modules it uses) in declaration order. After `main` returns, the `smu` globals are
-    /// destroyed in the reverse order.
+    /// the globals with initializers, in the order they run (D103): first the globals shared by all threads, before
+    /// `main` — those with constant initializers (each after the globals it reads), then those with run-time
+    /// initializers, module by module (a module after the modules it uses) in declaration order —, then the `@tls`
+    /// globals in the same two groups (on every thread when it starts). The globals are destroyed in the reverse
+    /// order: the shared ones after `main` returns, the `@tls` ones when their thread ends.
     pub init_order: Vec<DefId>,
-    /// the `smu` globals whose initializers are not constant expressions (D103)
+    /// the globals whose initializers are not constant expressions or read such a global (D103)
     pub runtime_inits: HashSet<DefId>,
     /// type-checked function bodies
     pub bodies: HashMap<DefId, hir::Body>,

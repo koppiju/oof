@@ -52,6 +52,7 @@ impl World {
             errors: Default::default(),
             statics: HashMap::new(),
             smu_statics: Default::default(),
+            tls_statics: Default::default(),
             contexts: HashMap::new(),
             static_consts: HashMap::new(),
             init_order: Vec::new(),

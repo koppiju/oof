@@ -1,0 +1,27 @@
+//@ run
+// Immutable globals with run-time initializers (D103): they may call functions and allocate; one that
+// reads such a global runs at run time too. They run before `main` in declaration order (after the globals of the
+// modules used) and are destroyed after `main` returns, in the reverse order.
+use std.io
+use src.modules.registry::slots
+
+@affine struct Table(u32 id, [u32] rows)
+
+impl Table {
+    @implicit pub u0 drop(Self self) { io::println("drop table % with % rows", self.id, self.rows.len) }
+}
+
+Table make(u32 id, u32 n) {
+    io::println("make table %", id)
+    Table(id, for i in 0..n { i })
+}
+
+Table FIRST = make(1, 2)
+u32 SLOTS = lock slots as s { s.len as u32 }
+u32 TWICE = SLOTS * 2
+Table SECOND = make(2, TWICE)
+
+u8 main() {
+    io::println("main: % % %", FIRST.rows.len, SECOND.rows[3], TWICE)
+    0
+}

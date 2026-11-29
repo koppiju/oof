@@ -1,10 +1,11 @@
 //! Item collection (phase 1), checking the bodies of all items (phases 3 and 4) and the rules for `main`
 //! (`docs/language-reference/src/items/index.md`, `docs/language-reference/src/items/functions.md`).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use super::body::BodyCx;
-use super::consts::ConstScan;
+use super::consts::{ConstScan, InitDeps};
+use super::init_order::runtime_inits;
 use super::{Checker, FnInfo, ImplInfo};
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::{ast, hir};
@@ -278,33 +279,27 @@ impl<'p> Checker<'p> {
     // bodies
     // --------------------------------------------------------------------------------------------
 
-    /// Checks the initializers of the global variables (`docs/language-reference/src/items/globals.md`): their types, that
-    /// they are constant expressions, and that they do not depend on each other cyclically.
+    /// Checks the initializers of the global variables (`docs/language-reference/src/items/globals.md`): their
+    /// types, which of them are constant expressions and which run at run time (D103), that the constant ones do not
+    /// depend on each other cyclically, and that every global can be destroyed implicitly.
     pub(super) fn check_statics(&mut self) {
-        let items: Vec<_> = self.static_items.iter().map(|(d, (m, _, s))| (*d, *m, *s)).collect();
-        let mut deps = BTreeMap::new();
-        let mut runtime = HashSet::new();
-        for (def, module, s) in items {
+        let items: Vec<_> = self.static_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, *s)).collect();
+        let mut scans = BTreeMap::new();
+        for (def, module, item, s) in items {
             self.enter_module(module);
             let ty = self.static_tys[&def];
             let mut scan = ConstScan::default();
             self.scan_const(&s.value, &mut scan);
-            let smu = s.modifier == ast::DeclModifier::Smu;
-            if smu && !scan.problems.is_empty() {
-                // D103: a shared-mutable global with a non-constant initializer is initialized before `main`
-                runtime.insert(def);
-            } else {
-                scan.problems.into_iter().for_each(|d| self.emit(d));
-                deps.insert(def, scan.reads);
-            }
-            if smu {
-                self.require_destroyable_global(def, ty, s);
-            }
+            scans.insert(def, scan);
+            self.require_destroyable_global(def, ty, item, s);
             self.b = BodyCx::new(def, self.common.unit);
             let value = self.check_coerce(&s.value, ty);
             let body = self.finish_body(value);
             self.statics.insert(def, (ty, body));
         }
+        let runtime = runtime_inits(&scans);
+        let deps: InitDeps =
+            scans.into_iter().filter(|(d, _)| !runtime.contains(d)).map(|(d, scan)| (d, scan.reads)).collect();
         self.report_init_cycles(&deps);
         self.fold_static_consts();
         self.init_order = self.init_order(&deps, &runtime);

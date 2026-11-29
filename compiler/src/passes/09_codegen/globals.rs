@@ -3,7 +3,7 @@
 //!
 //! Folded constants are C constants. The other globals are zero-initialized storage that their initializer bodies
 //! fill in the initialization order (`Typed::init_order`), in `oof_init_globals` before `main`; after `main`
-//! returns, `oof_drop_globals` destroys the `smu` globals in the reverse order.
+//! returns, `oof_drop_globals` destroys them in the reverse order.
 
 use std::fmt::Write as _;
 
@@ -60,16 +60,20 @@ impl<'a> Cx<'a> {
         out
     }
 
-    /// `oof_drop_globals`, run after `main` returns: destroys the `smu` globals in the reverse initialization order
-    /// (D103). The other globals hold no objects that need destruction at the end of the program.
+    /// `oof_drop_globals`, run after `main` returns: destroys the globals in the reverse initialization order (D103).
     fn drop_fn(&mut self) -> String {
         let mut out = String::from("static void oof_drop_globals(void) {\n");
         for def in self.typed.init_order.clone().into_iter().rev() {
             let ty = self.typed.statics[&def].0;
-            if self.typed.smu_statics.contains(&def) && self.needs_drop(ty) {
-                let g = self.glue(ty);
-                let _ = writeln!(out, "    {g}(&{}, oof_g_{}.h.words);", self.global_value(def), def.0);
+            if !self.needs_drop(ty) {
+                continue;
             }
+            let g = self.glue(ty);
+            let root = match self.typed.smu_statics.contains(&def) {
+                true => format!("oof_g_{}.h.words", def.0),
+                false => "NULL".into(),
+            };
+            let _ = writeln!(out, "    {g}(&{}, {root});", self.global_value(def));
         }
         out.push_str("}\n\n");
         out

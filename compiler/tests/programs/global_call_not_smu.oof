@@ -1,7 +1,0 @@
-//@ compile-fail: declare the global `smu` to compute its value before `main` runs
-// Only `smu` globals may have run-time initializers (D103); the others keep constant initializers.
-u32 seed() { 42 }
-
-u32 SEED = seed()
-
-u8 main() { 0 }

@@ -1,12 +1,12 @@
-//! The initialization order of the `smu` globals with run-time initializers (D103,
+//! The initialization order of the globals with run-time initializers (D103,
 //! `docs/language-reference/src/items/globals.md#initialization-order`): an initializer may only read the globals
 //! initialized before it ([`Typed::init_order`]), also through the functions it calls.
 //!
 //! Runs on the lifted, monomorphized HIR, where every call names its (concrete) callee. A function is *reached* by
 //! an initializer if it is called, started as a context or referred to as a function value (it may be called through
 //! the pointer) by the initializer or by a reached function, or by the initializer of a constant global they read.
-//! An initializer that reaches a read of a global initialized at run time that comes later in the order (or of its
-//! own global) is an error; calls through function pointers are covered by the function values they come from.
+//! An initializer that reaches a read of a global that comes later in the order (or of its own global) is an error;
+//! calls through function pointers are covered by the function values they come from.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,7 +16,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
-use crate::utils::items::def_module;
+use crate::utils::items::{def_module, item_path};
 
 /// A read of a global by code reached from an initializer.
 struct Read {
@@ -32,12 +32,10 @@ pub(super) fn check(program: &Program, typed: &Typed) -> Vec<Diag> {
     let position: HashMap<DefId, usize> = typed.init_order.iter().enumerate().map(|(i, d)| (*d, i)).collect();
     let mut diags = Vec::new();
     for &g in typed.init_order.iter().filter(|d| typed.runtime_inits.contains(d)) {
-        for read in reads_reached(typed, g) {
-            let later = typed.runtime_inits.contains(&read.global) && position[&read.global] >= position[&g];
-            if later {
-                diags.push(error(program, typed, g, &read));
-                break;
-            }
+        let reads = reads_reached(typed, g);
+        let premature = reads.iter().find(|r| position.get(&r.global).is_some_and(|p| *p >= position[&g]));
+        if let Some(read) = premature {
+            diags.push(read_error(program, typed, g, read));
         }
     }
     diags
@@ -77,16 +75,19 @@ fn reads_reached(typed: &Typed, g: DefId) -> Vec<Read> {
 }
 
 /// The error for the initializer of `g` reaching `read` of a global that is not initialized yet.
-fn error(program: &Program, typed: &Typed, g: DefId, read: &Read) -> Diag {
+fn read_error(program: &Program, typed: &Typed, g: DefId, read: &Read) -> Diag {
     let (decl, other) = (program.def(g), program.def(read.global));
     let (reader, at) = read.at;
+    let tls_read = typed.tls_statics.contains(&read.global) && !typed.tls_statics.contains(&g);
     let msg = if read.global == g {
         format!("the initializer of `{}` reads `{}` itself before it is initialized", decl.name, decl.name)
+    } else if tls_read {
+        let (g, t) = (&decl.name, &other.name);
+        format!("the initializer of `{g}` reads the `@tls` global `{t}`, which is initialized after it")
     } else {
         format!("the initializer of `{}` reads `{}`, which is initialized after it", decl.name, other.name)
     };
-    let primary = read.via.unwrap_or(at);
-    let mut d = Diag::error(def_module(program, g), primary, msg).label(
+    let mut d = Diag::error(def_module(program, g), read.via.unwrap_or(at), msg).label(
         decl.module,
         decl.span,
         format!("`{}` is initialized {}", decl.name, ordinal(typed, g)),
@@ -102,26 +103,39 @@ fn error(program: &Program, typed: &Typed, g: DefId, read: &Read) -> Diag {
         d = d.label(
             def_module(program, reader),
             at,
-            format!("`{}` is read here, in `{}`", other.name, program.def(reader).name),
+            format!("`{}` is read here, in `{}`", other.name, item_path(program, reader)),
         );
     }
     d.note(
-        "the `smu` globals with run-time initializers are initialized before `main`, module by module (a module after \
-            the modules it uses) in declaration order; a global read before its initializer has run holds no value yet",
+        "the globals with run-time initializers are initialized before `main`, module by module (a module after the \
+         modules it uses) in declaration order, and the `@tls` globals after them, on every thread when it starts; a \
+         global read before its initializer has run holds no value yet",
     )
-    .hint(match read.global == g {
-        true => format!("compute the value of `{}` without reading `{}`", decl.name, decl.name),
-        false => format!(
+    .hint(if read.global == g {
+        format!("compute the value of `{}` without reading `{}`", decl.name, decl.name)
+    } else if tls_read {
+        format!("read `{}` in `main` or in the functions it calls, or compute the value without it", other.name)
+    } else {
+        format!(
             "declare `{}` before `{}`, or compute the value without reading `{}`",
             other.name, decl.name, other.name
-        ),
+        )
     })
 }
 
-/// "1st", "2nd", .. in the initialization order, counting the run-time initializers only.
+/// When `g` is initialized: "1st", "2nd", .. in the initialization order, counting the run-time initializers of
+/// the same group (the globals shared by all threads, or the `@tls` globals).
 fn ordinal(typed: &Typed, g: DefId) -> String {
-    let n =
-        typed.init_order.iter().filter(|d| typed.runtime_inits.contains(d)).position(|d| *d == g).map_or(0, |i| i + 1);
+    let tls = typed.tls_statics.contains(&g);
+    if !typed.runtime_inits.contains(&g) {
+        return "on every thread when the thread starts".into();
+    }
+    let n = typed
+        .init_order
+        .iter()
+        .filter(|d| typed.runtime_inits.contains(d) && typed.tls_statics.contains(d) == tls)
+        .position(|d| *d == g)
+        .map_or(0, |i| i + 1);
     let suffix = match (n % 10, n % 100) {
         (1, 11) | (2, 12) | (3, 13) => "th",
         (1, _) => "st",
@@ -129,5 +143,6 @@ fn ordinal(typed: &Typed, g: DefId) -> String {
         (3, _) => "rd",
         _ => "th",
     };
-    format!("{n}{suffix} among the run-time initializers")
+    let group = if tls { " of `@tls` globals" } else { "" };
+    format!("{n}{suffix} among the run-time initializers{group}")
 }

@@ -1,0 +1,8 @@
+//@ compile-fail: the initializer of `area` reads `side`, which is initialized after it
+// Immutable globals with run-time initializers run in declaration order (D103): `side` is declared after `area`.
+u32 measure() { 4 }
+
+u32 area = side * side
+u32 side = measure()
+
+u8 main() { 0 }

@@ -9,7 +9,6 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
-use crate::utils::diag::Diag;
 
 const NOT_CONST: &str = "expected a constant integer expression";
 
@@ -17,17 +16,15 @@ const NOT_CONST: &str = "expected a constant integer expression";
 pub(super) type InitDeps = BTreeMap<DefId, Vec<(DefId, Span)>>;
 
 /// What [`Checker::scan_const`] finds in the initializer of a global: the globals it reads (with the span of the
-/// read) and why it is not a constant expression (empty if it is one).
-#[derive(Default)]
+/// read) and whether it is a constant expression. An initializer that is not one runs at run time (D103).
 pub(super) struct ConstScan {
     pub(super) reads: Vec<(DefId, Span)>,
-    pub(super) problems: Vec<Diag>,
+    pub(super) constant: bool,
 }
 
-impl ConstScan {
-    /// Records the non-constant form at `span` (`msg`), with the reason and a fix.
-    fn problem(&mut self, cx: &Checker, span: Span, msg: &str, why: &str, hint: &str) {
-        self.problems.push(cx.err(span, msg).note(why).hint(hint));
+impl Default for ConstScan {
+    fn default() -> Self {
+        ConstScan { reads: Vec::new(), constant: true }
     }
 }
 
@@ -172,31 +169,23 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Collects the non-constant forms in the initializer of a global variable and the globals it reads.
-    pub(super) fn scan_const(&mut self, e: &ast::Expr, scan: &mut ConstScan) {
+    /// Collects the globals the initializer of a global variable reads and whether it is a constant expression
+    /// (`docs/language-reference/src/items/globals.md#constant-expressions`).
+    pub(super) fn scan_const(&self, e: &ast::Expr, scan: &mut ConstScan) {
         use ast::ExprKind as K;
         match &e.kind {
             K::Lit(_) | K::None | K::Sizeof(_) => {}
-            K::Some(x) | K::Paren(x) => self.scan_const(x, scan),
+            K::Some(x) | K::Paren(x) | K::Cast { expr: x, .. } | K::Repeat { elem: x, .. } => self.scan_const(x, scan),
             K::Unary { op, operand } => {
-                if *op == ast::UnOp::Deref {
-                    scan.problem(
-                        self,
-                        e.span,
-                        "dereferencing is not allowed in a constant expression",
-                        "a constant is computed before the program runs, when no object exists",
-                        "compute the value in a function at run time",
-                    );
-                }
+                // a dereference needs an object, which exists only at run time
+                scan.constant &= *op != ast::UnOp::Deref;
                 self.scan_const(operand, scan)
             }
             K::Binary { lhs, rhs, .. } => {
                 self.scan_const(lhs, scan);
                 self.scan_const(rhs, scan);
             }
-            K::Cast { expr, .. } => self.scan_const(expr, scan),
             K::List(xs) => xs.iter().for_each(|x| self.scan_const(x, scan)),
-            K::Repeat { elem, .. } => self.scan_const(elem, scan),
             K::Block(b) if b.stmts.is_empty() => {
                 if let Some(t) = &b.tail {
                     self.scan_const(t, scan)
@@ -209,50 +198,25 @@ impl<'p> Checker<'p> {
                 if let Some(Binding::Def(d)) = self.program.resolve_path(self.module, path)
                     && self.program.def(d).kind == DefKind::Static
                 {
-                    if let Some((_, item, s)) = self.static_items.get(&d)
-                        && Self::is_mutable_static(item, s)
-                    {
-                        let label = self.def_label(d, "the global variable is declared mutable here");
-                        let diag = self
-                            .err(e.span, "a mutable global variable cannot be read in a constant expression")
-                            .with_label(label)
-                            .note("a constant is computed before the program runs; a mutable global may change later")
-                            .hint(
-                                "read an immutable global, or declare this global `smu` to initialize it at run time",
-                            );
-                        scan.problems.push(diag);
-                    }
+                    // a mutable global may change after the compiler computed the constant
+                    let mutable =
+                        self.static_items.get(&d).is_some_and(|(_, item, s)| Self::is_mutable_static(item, s));
+                    scan.constant &= !mutable;
                     scan.reads.push((d, e.span));
                 }
             }
             K::Call { callee, args } => {
                 // only field-wise constructors of structs and payload-carrying enum variants
-                let is_ctor = match &callee.kind {
+                scan.constant &= match &callee.kind {
                     K::Path { path, .. } => matches!(
                         self.program.resolve_path(self.module, path),
                         Some(Binding::Def(d)) if matches!(self.program.def(d).kind, DefKind::Struct | DefKind::Variant)
                     ),
                     _ => false,
                 };
-                if !is_ctor {
-                    scan.problem(
-                        self,
-                        e.span,
-                        "function calls are not constant expressions",
-                        "the initializers of globals are computed at compile time; only constructors may be called",
-                        "declare the global `smu` to compute its value before `main` runs, or compute it in `main`",
-                    );
-                }
                 args.iter().for_each(|a| self.scan_const(&a.value, scan));
             }
-            _ => scan.problem(
-                self,
-                e.span,
-                "the initializer of a global variable must be a constant expression",
-                "globals are initialized before the program runs",
-                "use literals, other immutable globals, operators and constructors, or declare the global `smu` to \
-                 initialize it at run time",
-            ),
+            _ => scan.constant = false,
         }
     }
 

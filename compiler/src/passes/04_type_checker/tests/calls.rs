@@ -108,11 +108,41 @@ fn statics() {
     );
     err("mut u32 counter = 0\nu8 main() { 0 }", "must be `@tls` or `smu`");
     err("u32 C = D\nu32 D = C\nu8 main() { 0 }", "cyclic initialization");
-    err(
-        "u32 compute() { 1 }\nu32 E = compute()\nu8 main() { 0 }",
-        "function calls are not constant expressions",
-    );
     err("u32 X = 1\nu8 main() { X = 2; 0 }", "is not mutable");
+}
+
+/// D103: every global may have a run-time initializer; one that reads such a global runs at run time too. The
+/// globals shared by all threads come first in the initialization order, the `@tls` globals after them, each group
+/// with the constant initializers first.
+#[test]
+fn globals_with_run_time_initializers() {
+    let t = ok("@tls mut u32 t = 1\n@tls mut u32 u = seed()\nu32 A = E + 1\nu32 E = seed()\nu32 K = 3\n\
+                u32 seed() { 1 }\nu8 main() { 0 }");
+    // declared as `t`, `u`, `A`, `E`, `K` (definitions are numbered in declaration order)
+    let [k, a, e, tc, u] = t.init_order[..] else { panic!("expected 5 initializers: {:?}", t.init_order) };
+    assert!(tc < u && u < a && a < e && e < k, "order K, A, E, t, u: {:?}", t.init_order);
+    assert!(!t.runtime_inits.contains(&k) && !t.runtime_inits.contains(&tc), "`K` and `t` are constant");
+    assert!([a, e, u].iter().all(|d| t.runtime_inits.contains(d)), "`A` reads the run-time global `E`");
+    assert!(t.tls_statics.contains(&tc) && t.tls_statics.contains(&u) && !t.tls_statics.contains(&a));
+    // reading a mutable global makes an initializer a run-time one
+    ok("@tls mut u32 t = 1\n@tls mut u32 u = t + 1\nu8 main() { 0 }");
+}
+
+/// D103: the globals are destroyed implicitly (the `@tls` ones when their thread ends), so their types are affine.
+#[test]
+fn globals_must_be_destroyable() {
+    let conn = "struct Conn(u32 fd)\n";
+    err_labeled(
+        &format!("{conn}[Conn] conns = new [Conn]\nu8 main() {{ 0 }}"),
+        "the global `conns` of type `[Conn]` cannot be destroyed when the program ends",
+        &["`[Conn]` holds linear values"],
+    );
+    err_labeled(
+        &format!("{conn}@tls mut ?Conn c = none\nu8 main() {{ 0 }}"),
+        "the `@tls` global `c` of type `?Conn` cannot be destroyed when its thread ends",
+        &["`?Conn` holds linear values"],
+    );
+    ok("@affine struct Conn(u32 fd)\n@tls mut ?Conn c = none\n[Conn] conns = new [Conn]\nu8 main() { 0 }");
 }
 
 /// Immutable integer and `char` globals with constant initializers are folded (`Typed::static_consts`); mutable
