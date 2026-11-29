@@ -399,6 +399,28 @@ fn fixes_of_diagnostics_are_quick_fixes() {
     client.shutdown();
 }
 
+/// A runtime check that strict mode forbids offers to write it as an `assume` before the operation (D104).
+#[test]
+fn strict_mode_errors_offer_to_insert_an_assume() {
+    let main = uri(&workspace("strict_assume").join("main.oof"));
+    let text = "smu i64 total = 0\n@strict\nu0 add_one() {\n    lock total as mut t { t += 1 }\n}\n\
+                u0 apply(fn u0 () f) { f() }\n\
+                u8 main() {\n    smu i64 other = 0\n    lock other as mut o { apply(add_one) }\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    assert!(diagnostics.iter().any(|d| d["message"].as_str().unwrap().starts_with("strict mode forbids")), "{diagnostics:?}");
+    let at = position(text, "lock total", 0);
+    let params = json!({ "textDocument": { "uri": main }, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    let title = "Check it at run time where the program knows it holds: insert `assume unlocked`";
+    assert_eq!(actions[0]["title"], json!(title), "{actions:?}");
+    let edit = &actions[0]["edit"]["changes"][&main][0];
+    assert_eq!(edit["newText"], json!("assume unlocked\n    "));
+    assert_eq!(edit["range"]["start"], at);
+    client.shutdown();
+}
+
 /// The semantic tokens of the document `uri` as `(text, type, modifiers)`, decoded with the legend of the server.
 fn semantic_tokens(client: &mut Client, uri: &str, text: &str) -> Vec<(String, String, Vec<String>)> {
     let legend = client.capabilities["semanticTokensProvider"]["legend"].clone();

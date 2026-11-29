@@ -83,9 +83,12 @@ pub enum StaticMode {
     /// every residual check is allowed (the default)
     #[default]
     Off,
-    /// `@static`: every residual check except bounds checks (`B`) is an error
+    /// `@strict` / `--strict` (D104): every residual check the compiler inserted, except bounds checks (`B`), is an
+    /// error; the checks of `assume` statements are allowed (every runtime check is written in the source)
+    Strict,
+    /// `@static` / `--static`: every residual check except bounds checks is an error, assumptions included
     Checks,
-    /// `@static(bounds)`: bounds checks are errors as well
+    /// `@static(bounds)` / `--static=bounds`: bounds checks are errors as well
     ChecksAndBounds,
 }
 
@@ -97,8 +100,17 @@ impl StaticMode {
         match self {
             StaticMode::Off => false,
             _ if !kind.is_check() => false,
+            StaticMode::Strict => kind != RtKind::BoundsCheck && kind != RtKind::Assumption,
             StaticMode::Checks => kind != RtKind::BoundsCheck,
             StaticMode::ChecksAndBounds => true,
+        }
+    }
+
+    /// The name of the mode in diagnostics.
+    pub fn name(self) -> &'static str {
+        match self {
+            StaticMode::Strict => "strict mode",
+            _ => "static mode",
         }
     }
 }
@@ -199,6 +211,16 @@ pub enum Verdict {
 pub struct Classified {
     pub info: InstrInfo,
     pub verdict: Verdict,
+    /// the `assume` that the program could write instead of the check, if its kind has a memory predicate
+    pub assumable: Option<Assumable>,
+}
+
+/// The condition of an `assume` that states what a check tests (`unlinked(node)`), and the operation before which
+/// it can be inserted as a statement of its own (`None`: the check is at the end of a scope).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assumable {
+    pub condition: String,
+    pub before: Option<Span>,
 }
 
 impl Classified {

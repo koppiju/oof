@@ -236,8 +236,7 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
             }
             if has(ReasonKind::MetadataUse) {
                 out.push(
-                    "the access, ownership or initialization checks on the variable need its metadata; prove those \
-                     first"
+                    "the access or ownership checks on the variable need its metadata; prove those first"
                         .into(),
                 );
             }

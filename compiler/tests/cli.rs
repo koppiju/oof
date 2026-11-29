@@ -56,6 +56,27 @@ fn check_static_applies_static_mode_to_the_whole_program() {
     assert!(stderr.contains("bounds check B0001 in `at`"), "{stderr}");
 }
 
+/// `oofc check --strict` forbids the checks the compiler inserts (except bounds checks) and allows `assume` (D104).
+#[test]
+fn check_strict_forbids_implicit_checks_and_allows_assume() {
+    let check = |file: &str, flag: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            .args(["check", &format!("tests/programs/{file}"), flag, "--diagnostics=plain"])
+            .output()
+            .expect("failed to run the compiler");
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (code, stderr) = check("dlist.oof", "--strict");
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("strict mode forbids the runtime lifetime check L0001 in `main`"), "{stderr}");
+    assert!(stderr.contains("strict mode is requested for the whole program (`--strict`)"), "{stderr}");
+    assert_eq!(check("static_mode.oof", "--strict").0, Some(0), "bounds checks are allowed");
+    assert_eq!(check("assume_condition.oof", "--strict").0, Some(0), "assumptions are allowed");
+    let (code, stderr) = check("assume_condition.oof", "--static");
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("static mode forbids the assumption S0001 in `main`"), "{stderr}");
+}
+
 /// A static-mode error names the `@static` attribute and the field its reason is about, and proposes a fix.
 #[test]
 fn static_mode_errors_name_the_attribute_and_the_reason() {

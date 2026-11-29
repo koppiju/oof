@@ -381,10 +381,20 @@ impl<'p> Checker<'p> {
         attrs.iter().any(|a| a.name.name == name)
     }
 
-    /// The static mode declared by the `@static` attributes among `attrs` (book: `hbc/static-mode.md`): `@static`
-    /// or `@static(bounds)`, with the attribute. Reports arguments other than `bounds`.
+    /// The static mode declared by the `@static` and `@strict` attributes among `attrs` (book: `hbc/static-mode.md`):
+    /// `@strict`, `@static` or `@static(bounds)`, with the attribute. Reports arguments other than `bounds`.
     fn static_mode(&mut self, attrs: &[ast::Attribute]) -> StaticDecl {
         let mut decl = StaticDecl::default();
+        for a in attrs.iter().filter(|a| a.name.name == "strict") {
+            if let Some(arg) = a.args.first() {
+                let d = Diag::error(self.module, arg.span, "`@strict` takes no arguments")
+                    .local_label(a.span, "strict mode is declared here")
+                    .note("`@strict` forbids every runtime check the compiler would insert, except bounds checks")
+                    .hint("write `@strict`, or `@static(bounds)` to forbid bounds checks as well");
+                self.diags.push(d);
+            }
+            decl = decl.max(StaticDecl { mode: StaticMode::Strict, attr: Some((self.module, a.span)) });
+        }
         for a in attrs.iter().filter(|a| a.name.name == "static") {
             let mut mode = StaticMode::Checks;
             for arg in &a.args {

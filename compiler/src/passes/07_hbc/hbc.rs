@@ -53,6 +53,7 @@
 //! fail, where nothing is refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
 
 pub(crate) mod access;
+pub(crate) mod assumable;
 pub(crate) mod assumptions;
 pub(crate) mod bounds;
 pub(crate) mod concurrency;
@@ -140,12 +141,14 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     for id in &disabled {
         verdicts.insert(*id, Verdict::Proven);
     }
+    let mut assumable = assumable::predicates(&rel, &mir.bodies);
     let entries = mir
         .instrs
         .iter()
         .map(|i| Classified {
             info: i.clone(),
             verdict: verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new())),
+            assumable: assumable.remove(&i.id),
         })
         .collect();
     HbcOutput { table: InstrTable { mode: settings.mode, entries, disabled }, diags, headers: root_headers }

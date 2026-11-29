@@ -12,7 +12,8 @@ impl Matrix { ... }          // all methods
 @!static                     // as the first item of a module: the whole module
 ```
 
-and for whole programs with the compiler flag `--static` (`--static=bounds` corresponds to `@static(bounds)`). The
+and for whole programs with the compiler flag `--static` (`--static=bounds` corresponds to `@static(bounds)`); see
+also [Strict mode](#strict-mode). The
 static mode of a function is the strictest of the modes declared on the function, its `impl` block and its module,
 and the one given on the command line.
 
@@ -30,7 +31,46 @@ list.oof:1:56: note: `Node.prev` is declared here; the reason above is about it
 ```
 
 Bounds checks (`B`) are exempt unless `@static(bounds)` is given, because they are often intended. `@static` takes no
-other argument.
+other argument. *Since 0.0.6* the checks of [`assume`](assume.md) statements (`S`) are errors in static mode too: an
+assumption is checked at run time, and static mode means that no memory-safety check runs at all.
+
+## Strict mode
+
+*Since 0.0.6* (D104). **Strict mode** sits between the default and static mode: every runtime check the *compiler*
+would insert is an error (bounds checks excepted, as in static mode), but the program may write checks itself with
+`assume`. In strict code every runtime check is therefore visible in the source, and can be found by searching for
+`assume` — as `unsafe` code can be found by searching for `unsafe`.
+
+```oof
+@strict
+u0 add_one() {
+    assume unlocked             // allowed: the check is written in the source
+    lock total as mut t { t += 1 }
+}
+```
+
+It is declared with `@strict` (on a function, an `impl` block, or `@!strict` as the first item of a module) and
+for the whole program with `--strict`; the strictest of the declared modes applies (`@static` is stricter than
+`@strict`). A strict-mode error names the kind of the check and, where a [memory predicate](assume.md#memory-predicates)
+states it, the `assume` that would replace it; where the operation starts a line, editors offer to insert it:
+
+```text
+error: strict mode forbids the runtime deadlock check D0001 in `add_one`: no lock may be held at `lock `total``
+note: reason: parameter — `add_one` may be called while a lock is held
+note: strict mode requires every runtime check to be written in the source as an `assume`: the analysis could not
+      prove that this check always succeeds, for the reasons above
+hint: check it at run time where the program knows it holds: insert `assume unlocked`
+note: strict mode is declared here
+```
+
+| mode | checks the compiler inserts | checks of `assume` | bounds checks |
+|---|---|---|---|
+| default | allowed, reported | allowed, reported | allowed |
+| strict (`@strict`, `--strict`) | errors | allowed, reported | allowed |
+| static (`@static`, `--static`) | errors | errors | allowed |
+| `@static(bounds)`, `--static=bounds` | errors | errors | errors |
+
+Static obligations (the emptiness of arrays of linear elements) are errors in every mode.
 
 Bookkeeping entries are not errors. They can only remain in static code if some check *outside* the static region
 observes them; making that region static as well removes them. Blocking entries (`K`, waiting for a lock on

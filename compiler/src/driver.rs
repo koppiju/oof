@@ -28,7 +28,8 @@ pub struct Options {
     pub hbc: HbcMode,
     /// runtime representation of the ownership forest (only affects code generation)
     pub ownership_repr: OwnershipRepr,
-    /// static mode for the whole program (`--static`, `--static=bounds`), in addition to the `@static` declarations
+    /// static mode for the whole program (`--strict`, `--static`, `--static=bounds`), in addition to the `@static`
+    /// and `@strict` declarations
     pub static_mode: StaticMode,
     /// `--no-cycle-checks`: remove the ownership cycle checks (ownership cycles then leak)
     pub no_cycle_checks: bool,
@@ -254,9 +255,9 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \
-                     [--static[=bounds]] [--no-cycle-checks] [--ownership-repr=parent|label] [--diagnostics=pretty|plain] \
+                     [--strict|--static[=bounds]] [--no-cycle-checks] [--ownership-repr=parent|label] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
-                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--static[=bounds]] [--no-cycle-checks] \
+                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--no-cycle-checks] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never]\n       \
                      oofc lsp";
 
@@ -302,6 +303,7 @@ fn parse_build_args(args: &[String], check_only: bool) -> Result<BuildArgs, Stri
             "--report=json" => parsed.report = Some(report::Format::Json),
             "--hbc=full" => parsed.options.hbc = HbcMode::Full,
             "--hbc=optimized" | "--hbc=opt" => parsed.options.hbc = HbcMode::Optimized,
+            "--strict" => parsed.options.static_mode = StaticMode::Strict,
             "--static" => parsed.options.static_mode = StaticMode::Checks,
             "--static=bounds" => parsed.options.static_mode = StaticMode::ChecksAndBounds,
             "--no-cycle-checks" => parsed.options.no_cycle_checks = true,

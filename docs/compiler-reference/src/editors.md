@@ -21,8 +21,12 @@ While you type, the server checks the open files, including changes that are not
 Bookkeeping and blocking operations that remain are shown the same way; entries of `unsafe` contexts are not shown.
 
 The server runs the pipeline through hybrid borrow checking with the default options of `oofc check` (optimized
-analysis, no `--static`); declared `@static` modes apply, so residual checks they forbid appear as errors. It does
-not generate code.
+analysis, no `--static`); declared `@static` and `@strict` modes apply, so residual checks they forbid appear as
+errors. It does not generate code.
+
+*(since 0.0.6)* An error of strict mode for a check that a memory predicate states (`L`, `R`, `A`, `D`) offers a quick
+fix that inserts the `assume` before the operation, where the operation starts a line (`assume unlocked` before a
+`lock` block, `assume unlinked(buffer)` before a `push`); at the end of a scope the hint names the `assume` instead.
 
 *(since 0.0.6)* The pipeline runs in two steps. After an edit, the front end (parsing, name resolution, type
 checking and the definition/reference table) runs first, and all requests below are answered from it; the passes
