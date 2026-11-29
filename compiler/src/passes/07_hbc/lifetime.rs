@@ -34,6 +34,10 @@
 //! releases no-ops in the runtime (`oofrt_retain`/`oofrt_release` ignore null roots), and the lifetime check on
 //! `x` becomes a no-op as well.
 //!
+//! A local that keeps its count because (2) or (3) fails for another check still needs no lifetime check where (1)
+//! holds and no holder may contain a link into it at that check (D160): its count is exact, so it is zero there.
+//! Only escapes (and shared-mutable storage) carry over to every check of the local (`LocalLinks::unseen`).
+//!
 //! (Implemented in [`header_free`].)
 //!
 //! # Links into heap storage owned by locals (regions)

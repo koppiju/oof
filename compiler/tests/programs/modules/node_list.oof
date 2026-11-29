@@ -1,0 +1,55 @@
+// A singly owned list with a back link per node, for `list_dies_whole.oof`: `push` and `pop` assume that nothing
+// links into the node they overwrite or drop, so link counts are kept for those tests at run time (D160).
+use std.io
+
+pub struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
+
+pub struct List(?*mut Node head, ?&mut Node tail, usize length)
+
+impl List {
+    pub List empty() { List(none, none, 0) }
+
+    pub u0 mut.push(u32 v) {
+        if some(tail) = this.tail {
+            tail.next = new Node(v, none, tail)
+            this.tail = &mut *tail.next?!
+        } else {
+            assume unlinked(this.head)
+            this.head = new Node(v, none, none)
+            this.tail = &mut *this.head?!
+        }
+        this.length += 1
+    }
+
+    pub ?u32 mut.pop() {
+        if some(tail) = this.tail {
+            value := tail.v
+            if tail.prev == none {
+                this.tail = none
+                assume unlinked(this.head)
+                this.head = none
+            } else {
+                prev := tail.prev?!
+                this.tail = prev
+                assume unlinked(prev.next)
+                prev.next = none
+            }
+            this.length -= 1
+            some(value)
+        } else {
+            none
+        }
+    }
+
+    pub u0 .print() {
+        if some(first) = &this.head {
+            mut &Node cur = first
+            io::print(f"{cur.v}")
+            while some(n) = &cur.next {
+                io::print(f" {n.v}")
+                cur = n
+            }
+        }
+        io::println("")
+    }
+}
