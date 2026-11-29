@@ -18,7 +18,7 @@ While you type, the server checks the open files, including changes that are not
   lists its reasons and the hints how to make it static. A function without such diagnostics performs no runtime
   checks; this is the editor view of driving a program to [static mode](../../language-reference/book/hbc/static-mode.html).
 
-Bookkeeping and blocking operations that remain are shown the same way; `unsafe` assumptions are not shown.
+Bookkeeping and blocking operations that remain are shown the same way; entries of `unsafe` contexts are not shown.
 
 The server runs the pipeline through hybrid borrow checking with the default options of `oofc check` (optimized
 analysis, no `--static`); declared `@static` modes apply, so residual checks they forbid appear as errors. It does

@@ -63,7 +63,7 @@ fn json_report() {
 }
 
 #[test]
-fn assumptions_are_reported() {
+fn unsafe_contexts_are_reported() {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let file = dir.join("unsafe_report.oof");
     std::fs::write(
@@ -73,7 +73,7 @@ fn assumptions_are_reported() {
     .unwrap();
     let compiled = compile(&file, None, Options::default()).expect("compiles");
     let text = report::text::render(&compiled.report);
-    assert!(text.contains("U0001  assumption   unsafe"), "{text}");
+    assert!(text.contains("U0001  unsafe       unsafe"), "{text}");
     assert!(text.contains("unsafe call to `strlen`"), "{text}");
-    assert_eq!(compiled.report.summary.assumptions, 1);
+    assert_eq!(compiled.report.summary.unsafe_contexts, 1);
 }

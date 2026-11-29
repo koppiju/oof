@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 entries (0 checks, 0 bookkeeping, 0 assumptions)
+//@ report: 0 entries (0 checks, 0 bookkeeping, 0 unsafe)
 // Collecting `for` loops over objects of move types (D65): the values are moved into a growable array `[T]`,
 // also when the number of iterations is known; consuming the source moves its elements into the loop.
 use std.io

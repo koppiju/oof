@@ -1,7 +1,7 @@
 //! The instrumentation report (book: `hbc/report.md`).
 //!
 //! Built from the classified instrumentation table of hybrid borrow checking (every operation that is not
-//! erased becomes an entry) and from the `unsafe` contexts of the program (assumption entries `U`). Rendered as
+//! erased becomes an entry) and from the `unsafe` contexts of the program (entries of kind *unsafe*, `U`). Rendered as
 //! source excerpts ([`pretty`]), text ([`text`]) or JSON ([`json`]); [`summary_line`] is printed after every build.
 
 pub mod json;
@@ -34,8 +34,8 @@ pub enum Format {
 /// Order of the entries of an item: source position, category code, ordinal.
 type SortKey = (usize, u8, u32);
 
-/// An `unsafe` context: an assumption entry.
-struct Assumption {
+/// An `unsafe` context: an entry of kind *unsafe*.
+struct UnsafeContext {
     item: DefId,
     span: Span,
     operation: String,
@@ -85,17 +85,17 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
         let key = (e.info.origin.span.lo, kind.code() as u8, e.info.id.ordinal);
         items.entry(e.info.id.item).or_default().push((key, entry));
     }
-    let mut assumptions = assumptions(program, typed);
-    assumptions.sort_by_key(|a| (a.item, a.span.lo));
+    let mut contexts = unsafe_contexts(program, typed);
+    contexts.sort_by_key(|a| (a.item, a.span.lo));
     let mut ordinal: BTreeMap<DefId, u32> = BTreeMap::new();
-    for a in assumptions {
+    for a in contexts {
         let n = ordinal.entry(a.item).or_default();
         *n += 1;
         let module = def_module(program, a.item);
         let (file, line, col) = short_location(program, module, a.span.lo);
         let entry = ReportEntry {
             id: format!("U{:04}", *n),
-            kind: EntryKind::Assumption,
+            kind: EntryKind::Unsafe,
             category: "unsafe".into(),
             location: format!("{file}:{line}:{col}"),
             operation: a.operation,
@@ -103,7 +103,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
             hints: vec!["the programmer is responsible for the safety of this code (see 'Unsafe code and FFI')".into()],
             site: (module, a.span),
         };
-        summary.assumptions += 1;
+        summary.unsafe_contexts += 1;
         items.entry(a.item).or_default().push(((a.span.lo, b'U', *n), entry));
     }
     let mut out: Vec<(DefId, ItemReport)> = items
@@ -139,12 +139,12 @@ fn entry_kind(kind: RtKind) -> EntryKind {
     }
 }
 
-/// One note per runtime operation that remains in `report` (every entry but the assumptions), at its site: what the
+/// One note per runtime operation that remains in `report` (every entry but the `unsafe` contexts), at its site: what the
 /// operation does, its reasons and the hints how to make it static (the report entries as diagnostics, shown by
 /// editors).
 pub fn residual_diags(report: &Report) -> Vec<Diag> {
     let entries = report.items.iter().flat_map(|item| item.entries.iter().map(move |e| (&item.item, e)));
-    entries.filter(|(_, e)| e.kind != EntryKind::Assumption).map(|(item, e)| entry_note(item, e)).collect()
+    entries.filter(|(_, e)| e.kind != EntryKind::Unsafe).map(|(item, e)| entry_note(item, e)).collect()
 }
 
 /// The note on the entry `e` of the item `item`.
@@ -273,7 +273,7 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
 }
 
 /// The `unsafe` contexts of all bodies (outermost ones only).
-fn assumptions(program: &Program, typed: &Typed) -> Vec<Assumption> {
+fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<UnsafeContext> {
     let mut out = Vec::new();
     let bodies = typed.bodies.iter().chain(typed.statics.iter().map(|(d, (_, b))| (d, b)));
     for (def, body) in bodies {
@@ -297,7 +297,7 @@ fn assumptions(program: &Program, typed: &Typed) -> Vec<Assumption> {
                 ExprKind::Deref(_) => "dereference of a raw pointer".to_string(),
                 _ => "unsafe block".to_string(),
             };
-            out.push(Assumption { item: *def, span: *span, operation });
+            out.push(UnsafeContext { item: *def, span: *span, operation });
         }
     }
     out
@@ -316,7 +316,7 @@ pub fn summary_line(report: &Report) -> String {
         "hbc: {}, {}, {}{blocking} in {}; {} of {} runtime operations eliminated statically{mode}{}",
         plural(s.checks, "check", "checks"),
         plural(s.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
-        plural(s.assumptions, "assumption", "assumptions"),
+        plural(s.unsafe_contexts, "unsafe context", "unsafe contexts"),
         plural(s.functions, "function", "functions"),
         s.eliminated,
         s.instrumented,

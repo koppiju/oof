@@ -17,7 +17,7 @@ Each entry consists of
 | Field | Content |
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
-| kind | *check*, *bookkeeping*, *assumption* or *blocking* (an operation that may wait for another thread, `K`) |
+| kind | *check*, *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
 | category | lifetime, relocation, access, ownership, initialization, bounds, isolation, deadlock or blocking |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying owner 'head'" |
@@ -50,12 +50,14 @@ type arguments cause it. Since an instance's identifiers depend only on the gene
 they are as stable as those of non-generic items: adding a new instantiation elsewhere adds entries but changes
 none.
 
-## Assumptions
+## Unsafe contexts
 
-Besides checks and bookkeeping, the report lists every `unsafe` context (an `unsafe` block or call) as an
-*assumption* entry with the code `U`: a place where memory safety is not checked but assumed, because the programmer
-is responsible for it (see [Unsafe code and FFI](../unsafe.md)). Assumption entries never cause runtime work. A
-program whose report contains neither checks nor assumptions is memory safe by static proof alone.
+Besides checks and bookkeeping, the report lists every `unsafe` context (an `unsafe` block or call) as an entry of
+kind *unsafe* with the code `U`: a place where memory safety is not checked but assumed, because the programmer is
+responsible for it (see [Unsafe code and FFI](../unsafe.md)). These entries never cause runtime work. A program whose
+report contains neither checks nor *unsafe* entries is memory safe by static proof alone.
+
+Since 0.0.6 the kind is called *unsafe*; before, it was called *assumption*.
 
 ## Reasons
 
@@ -136,7 +138,7 @@ Advice: runtime bounds check B0001 remains in `at`: index into `values`
     │ Note: reason: dynamic index — the index is computed at run time and not known to be smaller than the length
 ────╯
 
-1 entry (1 check, 0 bookkeeping, 0 assumptions) in 1 function
+1 entry (1 check, 0 bookkeeping, 0 unsafe) in 1 function
 ```
 
 Two options control the form:

@@ -227,7 +227,8 @@ impl InstrTable {
 pub enum EntryKind {
     Check,
     Bookkeeping,
-    Assumption,
+    /// an `unsafe` context (`U`): memory safety is assumed there, not checked
+    Unsafe,
     /// an operation that may wait for another thread (`K`)
     Blocking,
 }
@@ -237,7 +238,7 @@ impl EntryKind {
         match self {
             EntryKind::Check => "check",
             EntryKind::Bookkeeping => "bookkeeping",
-            EntryKind::Assumption => "assumption",
+            EntryKind::Unsafe => "unsafe",
             EntryKind::Blocking => "blocking",
         }
     }
@@ -290,7 +291,9 @@ pub struct ReportSummary {
     pub mode: String,
     pub checks: usize,
     pub bookkeeping: usize,
-    pub assumptions: usize,
+    /// `unsafe` contexts (`U` entries)
+    #[serde(rename = "unsafe")]
+    pub unsafe_contexts: usize,
     /// operations that may wait for another thread
     pub blocking: usize,
     pub functions: usize,

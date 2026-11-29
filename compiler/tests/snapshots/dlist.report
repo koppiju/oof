@@ -30,4 +30,4 @@ main (dlist.oof:53)
          reason:  stored link — 'Node.prev', 'List.tail' links may point into 'Node'
          hint:    clear the stored links into the object before destroying it, or keep the linked objects in one destruction group
 
-7 entries (3 checks, 4 bookkeeping, 0 assumptions) in 2 functions
+7 entries (3 checks, 4 bookkeeping, 0 unsafe) in 2 functions

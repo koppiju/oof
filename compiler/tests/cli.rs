@@ -122,7 +122,7 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert!(stdout.contains("tests/programs/static_mode.oof:17:33 ]"), "{stdout}");
     assert!(stdout.contains("╰────── bounds check"), "{stdout}");
     assert!(stdout.contains("Help: iterate with `for x in a`"), "{stdout}");
-    assert!(stdout.ends_with("2 entries (2 checks, 0 bookkeeping, 0 assumptions) in 2 functions\n"), "{stdout}");
+    assert!(stdout.ends_with("2 entries (2 checks, 0 bookkeeping, 0 unsafe) in 2 functions\n"), "{stdout}");
 
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
     assert!(stdout.contains("  B0001  check        bounds          static_mode.oof:17:33\n"), "{stdout}");

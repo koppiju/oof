@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 entries (0 checks, 0 bookkeeping, 0 assumptions)
+//@ report: 0 entries (0 checks, 0 bookkeeping, 0 unsafe)
 // Nested collecting `for` loops (D65): an inner loop with a known count is an array element of the outer
 // collection; inner loops with a run-time count collect into growable arrays.
 use std.io

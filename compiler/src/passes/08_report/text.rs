@@ -7,7 +7,7 @@
 //!          reason:  stored link — 'Node.prev' links may point into 'Node'
 //!          hint:    clear the stored links into the object before destroying it, ...
 //!
-//! 1 entry (1 check, 0 bookkeeping, 0 assumptions) in 1 function
+//! 1 entry (1 check, 0 bookkeeping, 0 unsafe) in 1 function
 //! ```
 
 use std::fmt::Write as _;
@@ -35,22 +35,21 @@ pub fn render(report: &Report) -> String {
     s
 }
 
-/// `1 entry (1 check, 0 bookkeeping, 0 assumptions) in 1 function`, ending with a newline.
+/// `1 entry (1 check, 0 bookkeeping, 0 unsafe) in 1 function`, ending with a newline.
 pub fn summary(sum: &ReportSummary) -> String {
-    let n = sum.checks + sum.bookkeeping + sum.assumptions + sum.blocking;
+    let n = sum.checks + sum.bookkeeping + sum.unsafe_contexts + sum.blocking;
     let blocking = match sum.blocking {
         0 => String::new(),
         b => format!(", {b} blocking"),
     };
     let disabled = disabled_note(sum);
     format!(
-        "{n} {} ({} {}, {} bookkeeping, {} {}{blocking}) in {} {}{disabled}\n",
+        "{n} {} ({} {}, {} bookkeeping, {} unsafe{blocking}) in {} {}{disabled}\n",
         if n == 1 { "entry" } else { "entries" },
         sum.checks,
         if sum.checks == 1 { "check" } else { "checks" },
         sum.bookkeeping,
-        sum.assumptions,
-        if sum.assumptions == 1 { "assumption" } else { "assumptions" },
+        sum.unsafe_contexts,
         sum.functions,
         if sum.functions == 1 { "function" } else { "functions" },
     )
