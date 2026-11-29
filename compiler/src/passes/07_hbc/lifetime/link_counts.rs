@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::header_free::LocalLinks;
-use super::link_flow::{Tgt, compared_pointers};
+use super::link_flow::{Tgt, contained_pointers};
 use super::linkable::link_target;
 use crate::datastructures::ir::mir::{Body, InstrId, Local, Place, RtOpKind, StatementKind};
 use crate::datastructures::types::def::DefId;
@@ -126,9 +126,10 @@ impl Retains {
                         }
                     }
                     // an exposure counts like a retain of the converted link: the links created again from the
-                    // pointer count against the roots it may point into, unless the pointer is only compared
+                    // pointer count against the roots it may point into, unless the pointer is contained (only
+                    // compared, or passed to a `@noescape` foreign function)
                     RtOpKind::Expose { link, pointer } => {
-                        let compared = compared.get_or_insert_with(|| compared_pointers(rel, body));
+                        let compared = compared.get_or_insert_with(|| contained_pointers(rel, body));
                         if pointer.whole_local().is_some_and(|l| compared.contains(&l)) {
                             out.uncounted.push(op.id);
                         } else {

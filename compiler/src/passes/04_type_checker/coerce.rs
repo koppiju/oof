@@ -448,6 +448,10 @@ impl<'p> Checker<'p> {
                       (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match, since a read-only owner \
                       stored there could be changed as a mutable one")
             }
+            (_, TyKind::Never) => Some(
+                "hint: a value of type `never` does not exist: the expression must not complete, for example a call \
+                 of a function that does not return (like `sal.rt::exit`), `return`, or an endless `loop`",
+            ),
             (TyKind::Optional(_), _) if self.ends_with_optional_if(e) => {
                 Some("an `if` without `else` is `none` when its condition does not hold; add an `else` branch")
             }

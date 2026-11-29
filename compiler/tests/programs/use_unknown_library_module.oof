@@ -1,0 +1,4 @@
+//@ compile-fail: a similar module exists: 'std.cmp'
+use std.cpm
+
+u8 main() { 0 }

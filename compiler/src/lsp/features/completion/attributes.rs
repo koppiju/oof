@@ -53,6 +53,10 @@ impl FileView<'_> {
                     if t == AttrTarget::Fn && self.before_constructor(start) {
                         written.push("implicit_discardable");
                     }
+                    // only foreign functions promise what they do with their pointers
+                    if t == AttrTarget::Fn && !self.in_extern_block(start) {
+                        written.push("noescape");
+                    }
                     // a type is either `@copy` or `@linear` (D146)
                     let excluded = |a: &&AttrSpec| {
                         written.contains(&a.name)
@@ -80,6 +84,12 @@ impl FileView<'_> {
                 open.map(item).collect()
             }
         }
+    }
+
+    /// Whether `start` lies inside an `extern` block of the module.
+    fn in_extern_block(&self, start: usize) -> bool {
+        let ast = &self.analysis.program.module(self.module).ast;
+        ast.items.iter().any(|i| matches!(i.kind, ItemKind::Extern(_)) && i.span.lo <= start && start <= i.span.hi)
     }
 
     /// The arguments of `@impl` that the struct or enum the attribute at `start` belongs to cannot take: `Clone` if a

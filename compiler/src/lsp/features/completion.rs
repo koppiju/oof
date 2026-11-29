@@ -19,7 +19,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{FnSig, Typed};
-use crate::datastructures::types::ty::{ErrsetTy, TyId, TyKind};
+use crate::datastructures::types::ty::{ErrsetTy, PRIMITIVE_TYPE_NAMES, TyId, TyKind};
 use crate::passes::resolver::{Binding, ImplInfo};
 
 use super::FileView;
@@ -40,9 +40,6 @@ const EXPRESSION_KEYWORDS: [&str; 8] = ["true", "false", "none", "some", "this",
 /// The keywords and contextual keywords that start an item.
 const ITEM_KEYWORDS: [&str; 11] = ["struct", "enum", "errset", "trait", "impl", "extern", "use", "ext", "pub", "mut", "smu"];
 
-/// The primitive types.
-const PRIMITIVE_TYPES: [&str; 15] =
-    ["u0", "u1", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64"];
 
 /// The functions consuming a promise, `p->join()` and `p->cancel()`, with their details.
 const PROMISE_FNS: [(&str, &str); 2] =
@@ -123,7 +120,7 @@ impl FileView<'_> {
             }
         }
         let primitive = |t: &&str| plain_item(t, CompletionItemKind::STRUCT, "primitive type", Rank::Primitive);
-        items.extend(PRIMITIVE_TYPES.iter().map(primitive));
+        items.extend(PRIMITIVE_TYPE_NAMES.iter().map(primitive));
         let keywords: Vec<&str> = match (body.is_some(), statement) {
             (true, true) => STATEMENT_KEYWORDS.iter().chain(&EXPRESSION_KEYWORDS).copied().collect(),
             (true, false) => EXPRESSION_KEYWORDS.to_vec(),

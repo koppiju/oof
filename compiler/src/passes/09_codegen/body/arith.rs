@@ -26,6 +26,8 @@ impl Cx<'_> {
             (TyKind::Float(_), TyKind::Int(i)) => format!("oof_sat_{}((double)({v}))", i.name()),
             (TyKind::Enum { .. }, _) => format!("(({cty})({v}).tag)"),
             (TyKind::Link { .. }, _) => format!("(({cty}){})", self.link_address(from, v)),
+            // a slice converts to a raw pointer to its first element
+            (TyKind::Slice { .. }, TyKind::Raw { .. }) => format!("(({cty})({v}).ptr)"),
             (TyKind::Raw { .. }, TyKind::Int(_)) => format!("(({cty})(uintptr_t)({v}))"),
             (TyKind::Int(_), TyKind::Raw { .. }) => format!("(({cty})(uintptr_t)({v}))"),
             _ => format!("(({cty})({v}))"),

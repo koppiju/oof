@@ -1,0 +1,5 @@
+//@ compile-fail: `@noescape` applies only to functions of `extern` blocks
+@noescape
+u0 f(#u8 p) {}
+
+u8 main() { 0 }

@@ -1,0 +1,2 @@
+// Input and output. `print` and `println` are implemented by the compiler: they write one value or an
+// f-string (`io::println(f"x = {x}")`) to standard output.

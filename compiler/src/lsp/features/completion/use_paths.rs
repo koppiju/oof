@@ -12,7 +12,7 @@ use lsp_types::{CompletionItem, CompletionItemKind, TextEdit};
 use crate::datastructures::ir::ast::{self, ItemKind};
 use crate::datastructures::span::Span;
 use crate::passes::parser::parse_module;
-use crate::passes::resolver::{STD_MODULES, module_target, std_module};
+use crate::passes::resolver::{Layer, Library, library_module, module_target};
 
 use super::super::FileView;
 use super::super::context::is_name_char;
@@ -101,12 +101,11 @@ impl FileView<'_> {
         }
         let module = |name: &str, detail: &str| plain_item(name, CompletionItemKind::MODULE, detail, Rank::Item);
         if !path.relative && path.segments.is_empty() {
-            return vec![module("std", "the standard library"), module("src", "the source root")];
+            let layers = Layer::ALL.into_iter().map(|l| module(l.root(), l.description()));
+            return layers.chain([module("src", "the source root")]).collect();
         }
-        if path.segments.first() == Some(&"std") {
-            let prefix = format!("{}.", path.segments.join("."));
-            let next = STD_MODULES.iter().filter_map(|m| m.strip_prefix(&prefix)).filter(|m| !m.contains('.'));
-            return next.map(|m| module(m, &format!("module {prefix}{m}"))).collect();
+        if !path.relative && Layer::of_module(path.segments[0]).is_some() {
+            return library_entries(&path.segments.join("."));
         }
         let program = &self.analysis.program;
         let current = program.module(self.module);
@@ -134,7 +133,7 @@ impl FileView<'_> {
         if let Some(m) = program.module_named(&dotted) {
             return self.module_items(m);
         }
-        if let Some((source, intrinsics)) = std_module(&dotted) {
+        if let Some((source, intrinsics)) = library_module(&dotted) {
             let function = |name: &&str| plain_item(name, CompletionItemKind::FUNCTION, "function", Rank::Item);
             return intrinsics.iter().map(function).chain(public_items(source)).collect();
         }
@@ -161,6 +160,22 @@ fn item_completion(item: &ast::Item) -> Option<CompletionItem> {
         _ => return None,
     };
     Some(plain_item(&name.name, kind, detail, Rank::Item))
+}
+
+/// The library modules and directories directly below the dotted path `dir` (`std`, `std.collections`).
+fn library_entries(dir: &str) -> Vec<CompletionItem> {
+    let prefix = format!("{dir}.");
+    let mut out: Vec<CompletionItem> = Vec::new();
+    for rest in Library::embedded().module_names().filter_map(|m| m.strip_prefix(&prefix)) {
+        let item = match rest.split_once('.') {
+            Some((sub, _)) => plain_item(sub, CompletionItemKind::FOLDER, "directory", Rank::Item),
+            None => plain_item(rest, CompletionItemKind::MODULE, &format!("module {prefix}{rest}"), Rank::Item),
+        };
+        if !out.iter().any(|o| o.label == item.label && o.kind == item.kind) {
+            out.push(item);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

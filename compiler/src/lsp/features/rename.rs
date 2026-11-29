@@ -11,7 +11,7 @@ use lsp_types::{Location, Position, PrepareRenameResponse, TextEdit, Url, Worksp
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::datastructures::types::def::DefId;
 use crate::passes::lexer::Keyword;
-use crate::passes::resolver::Binding;
+use crate::passes::resolver::{Binding, Layer};
 use crate::passes::type_checker::is_primitive_type;
 
 use super::FileView;
@@ -60,7 +60,7 @@ impl FileView<'_> {
             Some(Binding::Fns(fs)) => fs.first().map(module_of),
             _ => None,
         };
-        match declared_in.filter(|m| m.starts_with("std.")) {
+        match declared_in.filter(|m| Layer::of_module(m).is_some()) {
             Some(m) => std_message(name, &m),
             None => NO_NAME.into(),
         }
@@ -71,7 +71,7 @@ impl FileView<'_> {
         let symbol = self.table().symbol(id);
         let module = self.analysis.program.module(symbol.module);
         match symbol.kind {
-            _ if module.name.starts_with("std.") => Err(std_message(&symbol.name, &module.name)),
+            _ if module.is_library() => Err(std_message(&symbol.name, &module.name)),
             _ if symbol.implicit => Err(format!("`{}` is the receiver of its method and cannot be renamed", symbol.name)),
             SymbolKind::Module => {
                 Err(format!("modules are named by their files: rename the file `{}` instead", module.file.display()))
@@ -109,9 +109,9 @@ impl FileView<'_> {
     }
 }
 
-/// The message of a refused rename of `name`, declared in the module `module` of the standard library.
+/// The message of a refused rename of `name`, declared in the module `module` of the library shipped with the compiler.
 fn std_message(name: &str, module: &str) -> String {
-    format!("`{name}` is declared in the standard library (`{module}`), which cannot be changed")
+    format!("`{name}` is declared in the library shipped with the compiler (`{module}`), which cannot be changed")
 }
 
 /// Whether `name` can be the new name of a symbol (otherwise why not).

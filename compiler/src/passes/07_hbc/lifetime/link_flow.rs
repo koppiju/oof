@@ -53,7 +53,7 @@ use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     BasicBlock, Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind,
-    Rvalue, Statement, StatementKind, TerminatorKind,
+    Rvalue, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
@@ -298,8 +298,8 @@ pub(crate) struct LinkFlow<'r> {
     pub pin_in_place: bool,
     /// the promise holders of the body, which hold the links given to contexts until their promises are joined
     promises: Promises<'r>,
-    /// the raw pointers of the body that are only compared ([`compared_pointers`])
-    compared: BTreeSet<Local>,
+    /// the raw pointers of the body whose values give no access to their targets ([`contained_pointers`])
+    contained: BTreeSet<Local>,
 }
 
 /// Places named by a runtime operation (whose roots' metadata it may read or write).
@@ -330,8 +330,8 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
 
 impl<'r> LinkFlow<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> LinkFlow<'r> {
-        let (promises, compared) = (Promises::new(rel, body), compared_pointers(rel, body));
-        LinkFlow { rel, body, summaries, pin_in_place: false, promises, compared }
+        let (promises, contained) = (Promises::new(rel, body), contained_pointers(rel, body));
+        LinkFlow { rel, body, summaries, pin_in_place: false, promises, contained }
     }
 
     /// The analysis in [`Self::pin_in_place`] mode.
@@ -731,11 +731,11 @@ impl<'r> LinkFlow<'r> {
         self.destructor_effects(s, st, ev);
         match st {
             StatementKind::Assign(dest, rv) => {
-                // an address that is only compared gives no access to its target
-                let compared = dest.whole_local().is_some_and(|l| self.compared.contains(&l));
+                // a contained address gives no access to its target
+                let contained = dest.whole_local().is_some_and(|l| self.contained.contains(&l));
                 let tg = self.rvalue_targets(s, rv);
                 if let Rvalue::RawAddr { place, .. } = rv
-                    && !compared
+                    && !contained
                 {
                     self.escape(s, &self.link_root(s, place), Escape::Stored("a raw pointer".into()), ev);
                 }
@@ -746,7 +746,7 @@ impl<'r> LinkFlow<'r> {
                         Self::clear(s, h);
                     }
                 }
-                if !compared {
+                if !contained {
                     self.assign(s, dest, tg, ev);
                 }
             }
@@ -1072,42 +1072,87 @@ pub(super) fn addressed_locals(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
     linked.filter(in_frame).map(|p| p.local).collect()
 }
 
-/// The raw pointers of a body that are only compared (D163): non-owning raw pointer temporaries and variables
-/// (not parameters) that no statement or terminator uses other than as a whole operand of a comparison, so that
-/// their values never reach a link, a dereference, an integer or other storage. A link converted to such a pointer
-/// (`&*head as #Node == tail as #Node`) or an address taken for it does not escape: nothing can recreate a link or
-/// write through it. Sound because a raw pointer gives access to its target only through a dereference or after its
-/// value reaches another value (an assignment, a cast, a call argument, a field): every use of such a local is a
-/// comparison, which yields only a truth value.
-pub(super) fn compared_pointers(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
+/// The raw pointers of a body whose values give no access to their targets after the statement that uses them
+/// ("contained" pointers): non-owning raw pointer temporaries and variables (not parameters) whose every use is
+///
+/// - a whole operand of a comparison (D163), which yields only a truth value,
+/// - an argument of a call of a foreign function declared `@noescape`, which uses the pointer only during the
+///   call and neither keeps nor returns it (the obligation its declaration takes on), or
+/// - the operand of a conversion into another contained raw pointer (`(s as #char) as #u8`).
+///
+/// A link converted to such a pointer (`&*head as #Node == tail as #Node`, `buf as #mut u8` passed to `read`) or an
+/// address taken for it does not escape: no code can recreate a link from it or store it. Sound because a raw
+/// pointer gives access to its target only through a dereference or after its value reaches another value (an
+/// assignment, a cast, a call argument, a field): each of the uses above ends the pointer's life as a value.
+pub(super) fn contained_pointers(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
     let params: BTreeSet<Local> = body.args().collect();
     let raw = |l: &Local| matches!(rel.kind(body.local(*l).ty), TyKind::Raw { own: false, .. });
     let mut out: BTreeSet<Local> = (1..body.locals.len() as u32).map(Local).filter(|l| !params.contains(l)).collect();
     out.retain(raw);
-    for bb in &body.blocks {
-        // the exposure of a converted link names the pointer, but only records the link's target
-        let exposure =
-            |st: &&Statement| matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::Expose { .. }));
-        for st in bb.statements.iter().filter(|st| !exposure(st)) {
-            let (mut used, _) = effect_of(&st.kind);
-            if let StatementKind::Assign(_, Rvalue::Binary(op, a, b)) = &st.kind
-                && matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
-            {
-                for whole in [a, b].into_iter().filter_map(|o| o.place()?.whole_local()) {
-                    if let Some(i) = used.iter().position(|l| *l == whole) {
-                        used.swap_remove(i);
-                    }
+    // removing a pointer can disqualify the pointers converted into it: repeat until nothing changes
+    loop {
+        let before = out.len();
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                for l in escaping_uses(&st.kind, &out) {
+                    out.remove(&l);
                 }
             }
-            used.iter().for_each(|l| {
-                out.remove(l);
-            });
+            for l in escaping_terminator_uses(rel, &bb.terminator) {
+                out.remove(&l);
+            }
         }
-        mentions_of_terminator(&bb.terminator).iter().for_each(|l| {
-            out.remove(l);
-        });
+        if out.len() == before {
+            return out;
+        }
     }
-    out
+}
+
+/// The locals that the statement `st` uses in a way that is none of the uses [`contained_pointers`] allows, given
+/// the pointers `contained` so far.
+fn escaping_uses(st: &StatementKind, contained: &BTreeSet<Local>) -> Vec<Local> {
+    // the exposure of a converted link names the pointer, but only records the link's target
+    if matches!(st, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::Expose { .. })) {
+        return Vec::new();
+    }
+    let (mut used, _) = effect_of(st);
+    let mut allowed = Vec::new();
+    match st {
+        StatementKind::Assign(
+            _,
+            Rvalue::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, a, b),
+        ) => {
+            allowed.extend([a, b].into_iter().filter_map(|o| o.place()?.whole_local()));
+        }
+        StatementKind::Assign(dest, Rvalue::Cast(o, _))
+            if dest.whole_local().is_some_and(|d| contained.contains(&d)) =>
+        {
+            allowed.extend(o.place().and_then(Place::whole_local));
+        }
+        _ => {}
+    }
+    for whole in allowed {
+        if let Some(i) = used.iter().position(|l| *l == whole) {
+            used.swap_remove(i);
+        }
+    }
+    used
+}
+
+/// The locals that the terminator `t` uses other than as a whole argument of a call of a `@noescape` foreign
+/// function.
+fn escaping_terminator_uses(rel: &TypeRel, t: &Terminator) -> Vec<Local> {
+    let mut used = mentions_of_terminator(t);
+    if let TerminatorKind::Call { callee: Callee::Fn(f), args, .. } = &t.kind
+        && rel.tcx.typed.fns.get(f).is_some_and(|sig| sig.noescape)
+    {
+        for whole in args.iter().filter_map(|a| a.place()?.whole_local()) {
+            if let Some(i) = used.iter().position(|l| *l == whole) {
+                used.swap_remove(i);
+            }
+        }
+    }
+    used
 }
 
 /// Whether all crossings go through owners and growable arrays: the place stays inside the region of its base.

@@ -137,7 +137,7 @@ impl FileView<'_> {
         let table = self.table();
         let token = |span: Span, s: &Symbol, declaration: bool| {
             let ty = token_type(s.kind)?;
-            let std = program.module(s.module).name.starts_with("std.");
+            let std = program.module(s.module).is_library();
             let modifiers = flag(declaration, DECLARATION) | flag(s.mutable, MUTABLE) | flag(std, DEFAULT_LIBRARY);
             Some(Token { span, ty, modifiers })
         };

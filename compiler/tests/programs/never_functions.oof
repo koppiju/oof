@@ -1,0 +1,26 @@
+//@ run
+//@ exit: 3
+// A function returning `never` does not return: here it ends the program through the C library's `exit`, so the
+// caller `pick` needs no value after the call.
+use std.io
+
+extern "C" {
+    never exit(i32 code)
+}
+
+never quit(i32 code) {
+    io::println("bye")
+    unsafe exit(code)
+}
+
+u8 pick(u1 early) {
+    if early { return 1 }
+    quit(3)
+}
+
+u8 main() {
+    io::println(f"{pick(true)}")
+    x := pick(false)
+    io::println(f"not reached {x}")
+    0
+}

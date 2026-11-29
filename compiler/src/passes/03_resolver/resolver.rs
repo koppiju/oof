@@ -21,9 +21,12 @@ use crate::passes::parser::parse_module;
 use crate::datastructures::span::Span;
 
 mod destructors;
+mod library;
 mod sources;
 
 pub use destructors::DROP;
+pub use library::{DEFAULT_PORT, Layer, Library, is_runtime_function};
+use library::{DEPENDENCY_ROOT, ExternRule};
 
 pub use sources::{DiskSources, Overlay, SourceProvider};
 
@@ -56,6 +59,11 @@ impl ModuleData {
     /// dotted name for the standard library (`std.io`).
     pub fn display_name(&self) -> &str {
         self.name.strip_prefix(SOURCE_ROOT).and_then(|n| n.strip_prefix('.')).unwrap_or(&self.name)
+    }
+
+    /// Whether the module belongs to liboof, the library shipped with the compiler (`std`, `sal` or `cix`).
+    pub fn is_library(&self) -> bool {
+        Layer::of_module(&self.name).is_some()
     }
 }
 
@@ -114,48 +122,17 @@ fn root_module_name(file: &FsPath) -> String {
 /// The module whose public names are available in every module (`docs/language-reference/src/items/modules.md#name-resolution`).
 pub const PRELUDE: &str = "std.prelude";
 
-/// Source of the embedded standard library modules.
-fn std_module_source(name: &str) -> Option<&'static str> {
-    match name {
-        "std.io" => Some(
-            "// Input and output. `print` and `println` are implemented by the compiler: they write one value or an\n\
-             // f-string (`io::println(f\"x = {x}\")`) to standard output.\n",
-        ),
-        "std.fmt" => Some(include_str!("std/fmt.oof")),
-        PRELUDE => Some(include_str!("std/prelude.oof")),
-        "std.cmp" => Some(include_str!("std/cmp.oof")),
-        _ => None,
-    }
-}
-
-/// The source of the embedded standard library module `name` and the names of the intrinsic functions it declares
-/// (for tools that list a module's items without loading it).
-pub fn std_module(name: &str) -> Option<(&'static str, Vec<&'static str>)> {
-    let source = std_module_source(name)?;
-    Some((source, std_module_intrinsics(name).iter().map(|(n, _)| *n).collect()))
-}
-
-/// Intrinsic functions declared by embedded standard library modules.
-fn std_module_intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
-    match name {
-        "std.io" => &[("println", Intrinsic::Println), ("print", Intrinsic::Print)],
-        PRELUDE => &[
-            ("replace", Intrinsic::Replace),
-            ("swap", Intrinsic::Swap),
-            ("ignore", Intrinsic::Ignore),
-            ("unlinked", Intrinsic::Unlinked),
-            ("owns", Intrinsic::Owns),
-            ("unviewed", Intrinsic::Unviewed),
-            ("unlocked", Intrinsic::Unlocked),
-        ],
-        _ => &[],
-    }
+/// The source of the library module `name` and the names of the intrinsic functions it declares (for tools that
+/// list a module's items without loading it).
+pub fn library_module(name: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    let source = Library::embedded().source(name)?;
+    Some((source, library::intrinsics(name).iter().map(|(n, _)| *n).collect()))
 }
 
 /// The dotted name and file of the module that the `use`/`ext` path `names` (`.a.b` if `relative`) names in the
 /// module `from`, with the source root `src_dir` (`docs/language-reference/src/items/modules.md#module-paths`); `None`
-/// for a path that starts with neither `.`, `src` nor `std`. Modules of the standard library have no file: theirs is
-/// their name.
+/// for a path that starts with neither `.`, `src` nor the root of a library layer (`std`, `sal`, `cix`). Library
+/// modules have no file: theirs is their name.
 pub fn module_target(from: &ModuleData, src_dir: &FsPath, relative: bool, names: &[&str]) -> Option<(String, PathBuf)> {
     let in_dir = |mut file: PathBuf, names: &[&str]| {
         file.extend(names);
@@ -169,14 +146,12 @@ pub fn module_target(from: &ModuleData, src_dir: &FsPath, relative: bool, names:
     }
     match names.first() {
         Some(&SOURCE_ROOT) => Some((names.join("."), in_dir(src_dir.to_path_buf(), &names[1..]))),
-        Some(&"std") => Some((names.join("."), PathBuf::from(names.join(".")))),
+        Some(root) if Layer::ALL.iter().any(|l| l.root() == *root) => {
+            Some((names.join("."), PathBuf::from(names.join("."))))
+        }
         _ => None,
     }
 }
-
-/// The modules of the embedded standard library (besides the prelude, loaded with every program, they are named
-/// by `use std.name`).
-pub const STD_MODULES: [&str; 4] = ["std.io", PRELUDE, "std.cmp", "std.fmt"];
 
 impl Program {
     /// The source root: the directory of the root module.
@@ -361,6 +336,7 @@ pub fn load_program_from(root_file: &FsPath, sources: &dyn SourceProvider, diags
         by_name: HashMap::new(),
         src_dir: root_file.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
         sources,
+        library: Library::embedded(),
         diags,
     };
     let root = loader.load_file(root_module_name(root_file), root_file.to_path_buf(), None);
@@ -370,11 +346,17 @@ pub fn load_program_from(root_file: &FsPath, sources: &dyn SourceProvider, diags
 
 /// Loads a program consisting of a single module given as source text (used by tests).
 pub fn load_source(source: &str, diags: &mut Diags) -> Program {
+    load_source_with(source, Library::embedded(), diags)
+}
+
+/// Like [`load_source`], with the library modules taken from `library`.
+fn load_source_with(source: &str, library: &Library, diags: &mut Diags) -> Program {
     let mut loader = Loader {
         program: Program::default(),
         by_name: HashMap::new(),
         src_dir: PathBuf::new(),
         sources: &DiskSources,
+        library,
         diags,
     };
     let id = loader.add_module(root_module_name(FsPath::new("main.oof")), PathBuf::from("<input>"), source.to_string());
@@ -387,6 +369,7 @@ struct Loader<'a> {
     by_name: HashMap<String, ModuleId>,
     src_dir: PathBuf,
     sources: &'a dyn SourceProvider,
+    library: &'a Library,
     diags: &'a mut Diags,
 }
 
@@ -442,8 +425,8 @@ impl Loader<'_> {
         if let Some(id) = self.by_name.get(&name) {
             return Some(*id);
         }
-        if let Some(source) = std_module_source(&name) {
-            return Some(self.add_module(name, PathBuf::from(format!("<{}>", file.display())), source.to_string()));
+        if Layer::of_module(&name).is_some() {
+            return self.load_library_module(name, requested_at);
         }
         match self.sources.read(&file) {
             Ok(source) => Some(self.add_module(name, file, source)),
@@ -456,6 +439,81 @@ impl Loader<'_> {
                 None
             }
         }
+    }
+
+    /// Loads the library module `name` (`std.io`); an error at `requested_at` if the library has no such module.
+    fn load_library_module(&mut self, name: String, requested_at: Option<(ModuleId, Span)>) -> Option<ModuleId> {
+        if let Some(source) = self.library.source(&name) {
+            let file = PathBuf::from(format!("<{name}>"));
+            let source = source.to_string();
+            return Some(self.add_module(name, file, source));
+        }
+        let (module, span) = requested_at.unwrap_or((ModuleId(0), Span::default()));
+        let layer = Layer::of_module(&name).expect("a library module name");
+        let d = Diag::error(module, span, format!("there is no module '{name}'"))
+            .note(format!("'{}' names a module of {} shipped with the compiler", layer.root(), layer.description()));
+        let siblings = self.library.module_names().filter(|m| Layer::of_module(m) == Some(layer));
+        let d = match closest(&name, siblings) {
+            Some(c) => d.hint(format!("a similar module exists: '{c}'")),
+            None => d.hint(format!("check the module name; the modules of '{}' are listed in the book", layer.root())),
+        };
+        self.diags.push(d);
+        None
+    }
+
+    /// Checks that the library module `module` may use the module `target` (`None`: a module of the program); user
+    /// modules may use everything.
+    fn check_layer_use(&mut self, module: ModuleId, target: &str, span: Span) {
+        let Some(from) = Layer::of_module(&self.program.module(module).name) else { return };
+        let to = Layer::of_module(target);
+        if from.may_use(to) {
+            return;
+        }
+        let what = to.map_or("the program's own modules".to_string(), |t| format!("'{}' ({})", t.root(), t.description()));
+        let msg = format!("a module of '{}' cannot use '{target}'", from.root());
+        let allowed: Vec<&str> = Layer::ALL.iter().filter(|l| from.may_use(Some(**l))).map(|l| l.root()).collect();
+        let d = Diag::error(module, span, msg)
+            .note(format!("{} builds only on the layers below it; {what} is not one of them", from.description()))
+            .hint(format!("use only modules under {}", allowed.join(", ")));
+        self.diags.push(d);
+    }
+
+    /// Checks that the `extern` block `ext` (at `span`) is allowed in `module`: library layers restrict foreign
+    /// functions ([`Layer::extern_rule`]).
+    fn check_layer_extern(&mut self, module: ModuleId, ext: &ast::ExternItem, span: Span) {
+        let Some(layer) = Layer::of_module(&self.program.module(module).name) else { return };
+        let foreign = |item: &&ast::Item| match &item.kind {
+            ItemKind::Fn(f) => !is_runtime_function(&f.sig.name.name),
+            _ => true,
+        };
+        let (offending, note) = match layer.extern_rule() {
+            ExternRule::Any => return,
+            ExternRule::RuntimeOnly => match ext.items.iter().find(foreign) {
+                Some(item) => (item.span, "std reaches the operating system only through 'sal', so that it is written once for every target"),
+                None => return,
+            },
+            ExternRule::None => (span, "cix consists of declarations that the compiler implements itself"),
+        };
+        let msg = format!("a module of '{}' cannot declare foreign functions", layer.root());
+        let d = Diag::error(module, offending, msg).note(note);
+        let d = match layer {
+            Layer::Std => d.hint("move the foreign function into a 'sal' module and call that from std"),
+            _ => d.hint("declare the function with `@intrinsic` or move it into a 'sal' module"),
+        };
+        self.diags.push(d);
+    }
+
+    /// Reports the `use` or `ext` path `segments` at `span` in `module` if it starts with the reserved root `dep`;
+    /// whether it did.
+    fn reject_dependency_path(&mut self, module: ModuleId, relative: bool, segments: &[ast::Ident], span: Span) -> bool {
+        if relative || segments.first().is_none_or(|s| s.name != DEPENDENCY_ROOT) {
+            return false;
+        }
+        let d = Diag::error(module, span, "dependencies are not supported yet")
+            .note("'dep.<package>' will name a dependency declared in poof.toml once poof manages packages")
+            .hint("copy the dependency's modules next to your sources and use them with `use .name`");
+        self.diags.push(d);
+        true
     }
 
     /// Determines the dotted name and file of the module named by a `use`/`ext` path.
@@ -492,7 +550,7 @@ impl Loader<'_> {
     fn collect(&mut self, module: ModuleId) {
         // intrinsic functions of embedded std modules
         let module_name = self.program.module(module).name.clone();
-        for (name, intrinsic) in std_module_intrinsics(&module_name) {
+        for (name, intrinsic) in library::intrinsics(&module_name) {
             let d = self.new_def(DefKind::Fn, name, module, None, true, Span::default());
             self.program.intrinsics.insert(d, *intrinsic);
             let ident = ast::Ident { name: name.to_string(), span: Span::default() };
@@ -509,14 +567,18 @@ impl Loader<'_> {
         let span = item.span;
         let def = match &item.kind {
             ItemKind::Use(u) => {
+                if self.reject_dependency_path(module, u.relative, &u.module, span) {
+                    return;
+                }
                 if let Some((name, file)) = self.module_target(module, u.relative, &u.module) {
+                    self.check_layer_use(module, &name, span);
                     self.load_file(name, file, Some((module, span)));
                 } else {
                     self.diags.push(
-                        Diag::error(module, span, "module paths must start with '.', 'src' or 'std'")
+                        Diag::error(module, span, "module paths must start with '.', 'src', 'std', 'sal' or 'cix'")
                             .note(
                                 "'.' names a module relative to the current file, 'src' the directory of the root \
-                                 module",
+                                 module, 'std', 'sal' and 'cix' the layers of the library shipped with the compiler",
                             )
                             .hint("write `use .name`, `use src.a.b` or `use std.io`"),
                     );
@@ -526,8 +588,12 @@ impl Loader<'_> {
             ItemKind::Alias(a) => self.declare_named_type(DefKind::TypeAlias, module, item, a),
             ItemKind::Ext(ast::ExtItem::Type(e)) => self.declare_named_type(DefKind::Extension, module, item, e),
             ItemKind::Ext(ast::ExtItem::Entries { relative, module: path, entries }) => {
-                let target = self.module_target(module, *relative, path);
+                let target = match self.reject_dependency_path(module, *relative, path, span) {
+                    true => None,
+                    false => self.module_target(module, *relative, path),
+                };
                 if let Some((name, file)) = target.clone() {
+                    self.check_layer_use(module, &name, span);
                     self.load_file(name, file, Some((module, span)));
                 }
                 for entry in entries {
@@ -649,6 +715,7 @@ impl Loader<'_> {
                         .hint("write `extern \"C\" { .. }`");
                     self.diags.push(d);
                 }
+                self.check_layer_extern(module, ext, span);
                 for member in &ext.items {
                     self.collect_item(module, member, None);
                 }
@@ -851,9 +918,59 @@ mod tests {
         assert_eq!(p.assoc_fns(c, "inc").len(), 1);
     }
 
+    /// Loads `src` with the library extended by the module `name` (with source `module`), which `src` uses.
+    fn load_with_library_module(src: &str, name: &str, module: &str) -> Diags {
+        let mut diags = Diags::default();
+        load_source_with(src, &Library::embedded().with_module(name, module), &mut diags);
+        diags
+    }
+
     #[test]
-    fn the_std_modules_have_sources() {
-        assert!(STD_MODULES.iter().all(|m| std_module_source(m).is_some()));
+    fn library_roots_name_library_modules() {
+        let d = load_with_library_module("use sal.probe\nuse cix.probe2\n", "sal.probe", "pub u32 one() { 1 }\n");
+        let errors: Vec<&str> = d.errors().map(|e| e.msg.as_str()).collect();
+        assert_eq!(errors, ["there is no module 'cix.probe2'"]);
+        let (_, d) = load("use std.cpm\n");
+        let e = d.errors().next().expect("an error");
+        assert_eq!(e.hints(), vec!["a similar module exists: 'std.cmp'"]);
+    }
+
+    #[test]
+    fn dependency_paths_are_reserved() {
+        let src = "use dep.json\n";
+        let (_, d) = load(src);
+        let e = d.errors().next().expect("an error");
+        assert_eq!(e.msg, "dependencies are not supported yet");
+        assert_eq!(d.errors().count(), 1);
+    }
+
+    #[test]
+    fn layers_use_only_lower_layers() {
+        let d = load_with_library_module("use sal.probe\n", "sal.probe", "use std.io\n");
+        let e = d.errors().next().expect("an error");
+        assert_eq!(e.msg, "a module of 'sal' cannot use 'std.io'");
+        assert_eq!(e.hints(), vec!["use only modules under cix, sal"]);
+        let d = load_with_library_module("use cix.probe\n", "cix.probe", "use sal.x\n");
+        assert_eq!(d.errors().next().expect("an error").msg, "a module of 'cix' cannot use 'sal.x'");
+        let d = load_with_library_module("use std.probe\n", "std.probe", "use src.main\n");
+        assert_eq!(d.errors().next().expect("an error").msg, "a module of 'std' cannot use 'src.main'");
+        let d = load_with_library_module("use std.probe\n", "std.probe", "use std.cmp\n");
+        assert!(!d.has_errors(), "{:?}", d.list);
+    }
+
+    #[test]
+    fn std_declares_only_runtime_functions() {
+        let ok = "extern \"C\" {\n    usize oofrt_text_len(#mut u8 t)\n}\n";
+        assert!(!load_with_library_module("use std.probe\n", "std.probe", ok).has_errors());
+        let bad = "extern \"C\" {\n    usize oofrt_text_len(#mut u8 t)\n    i32 getpid()\n}\n";
+        let d = load_with_library_module("use std.probe\n", "std.probe", bad);
+        let e = d.errors().next().expect("an error");
+        assert_eq!(e.msg, "a module of 'std' cannot declare foreign functions");
+        assert_eq!(&bad[e.span.lo..e.span.hi], "i32 getpid()");
+        let d = load_with_library_module("use sal.probe\n", "sal.probe", bad);
+        assert!(!d.has_errors(), "{:?}", d.list);
+        let d = load_with_library_module("use cix.probe\n", "cix.probe", ok);
+        assert_eq!(d.errors().next().expect("an error").msg, "a module of 'cix' cannot declare foreign functions");
     }
 
     #[test]

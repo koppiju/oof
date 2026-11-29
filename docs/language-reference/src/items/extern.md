@@ -31,10 +31,39 @@ extern "C" {
 5. Extern functions are implicitly [`unsafe`](functions.md#unsafe-functions). Every call needs an unsafe context.
    The compiler cannot verify the foreign implementation, so the caller must uphold its contract.
 6. Extern functions cannot have an error set clause, generic parameters, or `mut` parameters.
-7. Parameter and return types must be *FFI-safe*. Only `u0` is allowed as a return type besides those (it is C's
-   `void`).
+7. Parameter and return types must be *FFI-safe*. Only `u0` (C's `void`) and `never` (a `void` function that does
+   not return, C's `_Noreturn`) are allowed as return types besides those.
 
 The C standard library is always linked. Other libraries are linked as configured on the compiler command line.
+
+## `@noescape`
+
+*Since 0.0.8.* By default a raw pointer passed to a foreign function may be kept by it, for example stored in a C
+data structure and returned later, so a link converted to that pointer *escapes*: hybrid borrow checking must assume
+that a link to the pointer's target may be created again later, and keeps the [lifetime check](../hbc/lifetime.md)
+of the target (see [Unsafe code and FFI](../unsafe.md#obligations-towards-hybrid-borrow-checking)). Most C functions
+use their pointer arguments only while they run (`read`, `write`, `memcmp`, `stat`). Declaring such a function
+`@noescape` tells the compiler so:
+
+```oof
+extern "C" {
+    @noescape isize read(i32 fd, #mut u8 buf, usize len)
+}
+
+usize fill([]mut u8 buf) {
+    unsafe read(0, buf as #mut u8, buf.len) as usize   // the link `buf` does not escape: no runtime check
+}
+```
+
+A raw pointer whose only uses are as arguments of `@noescape` functions, as operands of comparisons, or as the
+operand of a conversion into another such pointer (`(s as #char) as #u8`) gives no access to its target after the
+call, so the link it was made from does not escape, and the conversion records no exposure.
+
+`@noescape` is a promise of the programmer, like every `extern` declaration: the foreign function must neither keep
+a pointer argument (or one derived from it) after it returns nor return it. A function that does, such as
+`strchr` (which returns a pointer into its argument) or `pthread_create` (which hands its argument to a new thread),
+must not be declared `@noescape`. `@noescape` on a function that is not foreign is an error: what oof code does with
+a pointer is analysed.
 
 ## FFI-safe types
 

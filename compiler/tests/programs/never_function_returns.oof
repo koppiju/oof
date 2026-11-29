@@ -1,0 +1,6 @@
+//@ compile-fail: a value of type `never` does not exist
+never quit(i32 code) {
+    code + 1
+}
+
+u8 main() { quit(1) }

@@ -127,6 +127,7 @@ fn add_lifted_fn(
         result: ret,
         is_unsafe: false,
         is_extern: false,
+        noescape: false,
         static_mode,
     };
     typed.fns.insert(lifted, sig);
