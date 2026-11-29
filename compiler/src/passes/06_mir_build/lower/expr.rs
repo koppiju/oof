@@ -34,6 +34,7 @@ impl Builder<'_, '_> {
             ExprKind::With { binding, mutable, place, body } => self.with_into(dest, *binding, *mutable, *place, *body),
             ExprKind::Lock { targets, body } => self.lock_into(dest, targets, *body),
             ExprKind::Return(v) => self.return_from(*v),
+            ExprKind::Assume(c) => self.assume(*c),
             ExprKind::Break { value } => self.break_from(*value),
             ExprKind::Continue => self.continue_in(),
             ExprKind::Handle { call, ok, handler } => self.handle_into(dest, *call, *ok, handler),

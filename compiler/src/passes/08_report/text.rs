@@ -9,6 +9,15 @@
 //!
 //! 1 entry (1 check, 0 bookkeeping, 0 unsafe) in 1 function
 //! ```
+//!
+//! The checks of `assume` statements are checks of kind `check (assumed)`; the summary counts them among the checks
+//! (`3 checks (1 assumed)`):
+//!
+//! ```text
+//! main (a.oof:3)
+//!   S0001  check (assumed) condition       a.oof:4:5
+//!          assumption: `n > 0`
+//! ```
 
 use std::fmt::Write as _;
 
@@ -20,7 +29,7 @@ pub fn render(report: &Report) -> String {
     for item in &report.items {
         let _ = writeln!(s, "{} ({})", item.item, item.location);
         for e in &item.entries {
-            let _ = writeln!(s, "  {:<6} {:<12} {:<15} {}", e.id, e.kind.name(), e.category, e.location);
+            let _ = writeln!(s, "  {:<6} {:<15} {:<15} {}", e.id, e.kind.name(), e.category, e.location);
             let _ = writeln!(s, "         {}", e.operation);
             for r in &e.reasons {
                 let _ = writeln!(s, "         reason:  {r}");
@@ -43,8 +52,12 @@ pub fn summary(sum: &ReportSummary) -> String {
         b => format!(", {b} blocking"),
     };
     let disabled = disabled_note(sum);
+    let assumed = match sum.assumed {
+        0 => String::new(),
+        a => format!(" ({a} assumed)"),
+    };
     format!(
-        "{n} {} ({} {}, {} bookkeeping, {} unsafe{blocking}) in {} {}{disabled}\n",
+        "{n} {} ({} {}{assumed}, {} bookkeeping, {} unsafe{blocking}) in {} {}{disabled}\n",
         if n == 1 { "entry" } else { "entries" },
         sum.checks,
         if sum.checks == 1 { "check" } else { "checks" },

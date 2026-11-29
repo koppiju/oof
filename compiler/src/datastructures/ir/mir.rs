@@ -513,6 +513,8 @@ pub enum RtKind {
     LockAcquire,
     /// check `D`: the thread holds no lock when it is about to wait (deadlock freedom, D45)
     DeadlockCheck,
+    /// check `S`: the condition of an `assume` statement holds (D104)
+    Assumption,
 }
 
 impl RtKind {
@@ -529,6 +531,7 @@ impl RtKind {
             RtKind::IsolationCheck => 'T',
             RtKind::LockAcquire => 'K',
             RtKind::DeadlockCheck => 'D',
+            RtKind::Assumption => 'S',
         }
     }
 
@@ -595,6 +598,10 @@ pub enum RtOpKind {
     AcquireLocks { targets: Vec<(Place, bool)> },
     /// `D`: the thread is about to wait (`wait`) and must not hold a lock on shared-mutable storage
     CheckNoLocksHeld { wait: Wait },
+    /// `S`: the condition of an `assume` statement, evaluated into the `bool` local `cond`, is false: the program
+    /// panics, naming the condition (its source `text`). The operation is the only statement of the block an `assume`
+    /// branches to when its condition is false, so the analyses learn the condition from the branch.
+    FailAssumption { cond: Local, text: String },
 }
 
 /// What a thread waits for (deadlock freedom, D45).

@@ -242,6 +242,9 @@ pub enum ExprKind {
     New(ExprId),
     NewBuffer,
     Discard(ExprId),
+    /// `assume cond` (type `u0`): `cond` is a `bool` expression without side effects, checked at run time and a fact
+    /// for the static analyses afterwards (D104)
+    Assume(ExprId),
     Binary { op: BinOp, lhs: ExprId, rhs: ExprId },
     Assign { op: Option<BinOp>, place: ExprId, value: ExprId },
     Cast(ExprId),
@@ -343,6 +346,7 @@ impl ExprKind {
             | ExprKind::Deref(x)
             | ExprKind::New(x)
             | ExprKind::Discard(x)
+            | ExprKind::Assume(x)
             | ExprKind::Cast(x)
             | ExprKind::Coerce { expr: x, .. }
             | ExprKind::Field { base: x, .. }

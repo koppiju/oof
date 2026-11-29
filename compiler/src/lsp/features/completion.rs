@@ -20,9 +20,9 @@ use super::FileView;
 use super::context::{BodyAt, Trigger, dereferenced, trigger};
 
 /// The keywords that start a statement (besides expressions).
-const STATEMENT_KEYWORDS: [&str; 15] = [
+const STATEMENT_KEYWORDS: [&str; 16] = [
     "if", "while", "for", "loop", "match", "return", "break", "continue", "mut", "smu", "lock", "context", "unsafe",
-    "discard", "oof",
+    "discard", "oof", "assume",
 ];
 
 /// The keywords that start an expression.

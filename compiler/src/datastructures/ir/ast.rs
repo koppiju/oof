@@ -480,6 +480,9 @@ pub enum ExprKind {
     NewBuffer(Type),
     /// `discard e`
     Discard(Box<Expr>),
+    /// `assume cond`: the condition is checked at run time (a panic if it is false) and is a fact for the static
+    /// analyses afterwards (D104)
+    Assume(Box<Expr>),
     Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
     /// `place = value` (`op == None`) or `place op= value`
     Assign { op: Option<BinOp>, place: Box<Expr>, value: Box<Expr> },

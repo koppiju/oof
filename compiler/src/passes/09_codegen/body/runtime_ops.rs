@@ -9,7 +9,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::Cx;
 use crate::passes::codegen::destruction::{Phase, avail_bit};
-use crate::passes::codegen::symbols::AVAIL_PARAM;
+use crate::passes::codegen::symbols::{AVAIL_PARAM, c_str};
 use crate::passes::codegen::ownership::OwnerWalk;
 
 impl Cx<'_> {
@@ -136,6 +136,10 @@ impl Cx<'_> {
                 format!("oofrt_lock({args}, &{site});")
             }
             RtOpKind::CheckNoLocksHeld { .. } => format!("oofrt_check_no_locks(&{site});"),
+            RtOpKind::FailAssumption { text, .. } => {
+                let msg = c_str(format!("the assumed condition `{text}` does not hold").as_bytes());
+                format!("oofrt_fail(&{site}, {msg});")
+            }
             RtOpKind::SetParent { owner, parent_place } => {
                 let o = self.place(f, owner);
                 let parent = match parent_place {

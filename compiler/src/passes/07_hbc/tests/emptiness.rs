@@ -51,7 +51,10 @@ fn an_array_after_some_pops_is_not_known_to_be_empty() {
     assert_eq!(unmet(&src), vec![UNKNOWN]);
     let d = run(&src).hbc.diags.remove(0);
     assert!(d.notes.iter().any(|n| n.contains("it is not known to have been emptied")), "{d:#?}");
-    assert_eq!(d.hints(), vec!["consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`"]);
+    assert_eq!(d.hints(), vec![
+        "consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`, or check it at run time \
+         with `assume a.len == 0` before the destruction"
+    ]);
 }
 
 #[test]
@@ -65,6 +68,8 @@ fn a_linked_array_is_empty_until_the_next_call() {
     assert!(d.notes.iter().any(|n| n.contains("a link to the variable holding the array is created")), "{d:#?}");
     // emptied after the last call
     assert!(unmet(&format!("{more}u8 main() {{ {SPAWN} more(&mut ps)\n {drain}\n 0 }}")).is_empty());
+    // or assumed empty after it
+    assert!(unmet(&format!("{more}u8 main() {{ {SPAWN} {drain}\n more(&mut ps)\n assume ps.len == 0\n 0 }}")).is_empty());
 }
 
 #[test]

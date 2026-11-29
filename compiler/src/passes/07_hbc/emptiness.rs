@@ -20,6 +20,9 @@
 //! all, `while some(p) = ps.pop() { p->join() }` or `for p in ps { p->join() }` (whose
 //! consumed array forgets its elements until its length is 0), right before the array's destruction.
 //!
+//! A test of the length can also be an `assume` (`assume a.len == 0`, D104): it branches on its condition like an
+//! `if`, so its `true` edge carries the fact.
+//!
 //! *Soundness.* A fact about `P` is generated only by the statements above and killed by every statement that may
 //! change the array: an assignment to, a move out of or the destruction of any place of `P`'s local, and every
 //! call taking such a place (`pop` keeps `Empty(P)`: popping an empty array leaves it empty). If a link or raw address
@@ -100,7 +103,8 @@ fn unmet_error(module: ModuleId, rel: &TypeRel, body: &Body, ob: &Obligation, wh
         "the elements are linear and cannot be destroyed implicitly, so the array must be empty when it is destroyed",
     )
     .hint(
-        "consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`",
+        "consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`, or check it at run time \
+         with `assume a.len == 0` before the destruction",
     )
 }
 
@@ -359,7 +363,7 @@ impl<'r> Emptiness<'r> {
             return Some(Unmet::Holds);
         }
         let addressed = "a link to the variable holding the array is created, so the array may change through it: \
-                         its length is only known from a test to the next call or write through a link";
+                         its length is only known from a test (or `assume`) to the next call or write through a link";
         let unknown = "it is not known to have been emptied (by a consuming `for` loop, or by `pop` returning `none`) on \
                        every path";
         Some(Unmet::Unknown(self.untracked(p).unwrap_or(match self.addressed.contains(&p.local) {

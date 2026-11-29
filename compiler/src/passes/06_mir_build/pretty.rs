@@ -202,6 +202,7 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         RtOpKind::CheckBounds { index, len } => format!("check_bounds({}, {})", operand(index, ty), operand(len, ty)),
         RtOpKind::AcquireLocks { targets } => format!("acquire_locks({})", lock_targets(targets)),
         RtOpKind::CheckNoLocksHeld { wait } => format!("check_no_locks_held({wait:?})"),
+        RtOpKind::FailAssumption { cond, .. } => format!("fail_assumption(_{})", cond.0),
     };
     format!("rt {} {k}", instr_id(&op.id))
 }

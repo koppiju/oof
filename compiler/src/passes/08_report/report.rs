@@ -12,7 +12,7 @@ pub mod text;
 use std::collections::BTreeMap;
 
 use crate::datastructures::instrumentation::{
-    Classified, EntryKind, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry, ReportSummary, Verdict, category,
+    Classified, EntryKind, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry, ReportSummary, Verdict,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::RtKind;
@@ -69,13 +69,17 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
         let entry_kind = entry_kind(kind);
         match entry_kind {
             EntryKind::Check => summary.checks += 1,
+            EntryKind::AssumedCheck => {
+                summary.checks += 1;
+                summary.assumed += 1;
+            }
             EntryKind::Blocking => summary.blocking += 1,
             _ => summary.bookkeeping += 1,
         }
         let entry = ReportEntry {
             id: instr_id(&e.info.id),
             kind: entry_kind,
-            category: category(kind).to_string(),
+            category: e.info.category.to_string(),
             location: format!("{file}:{line}:{col}"),
             operation: operation_text(&e.info.description),
             reasons: reasons.iter().map(reason_text).collect(),
@@ -134,6 +138,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
 fn entry_kind(kind: RtKind) -> EntryKind {
     match kind {
         _ if kind.is_blocking() => EntryKind::Blocking,
+        RtKind::Assumption => EntryKind::AssumedCheck,
         _ if kind.is_check() => EntryKind::Check,
         _ => EntryKind::Bookkeeping,
     }
@@ -255,6 +260,11 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
         RtKind::LockAcquire => out.push(
             "waits while another thread holds the lock; keep `lock` blocks on shared-mutable storage short".into(),
         ),
+        RtKind::Assumption => out.push(
+            "the program assumes the condition and checks it at run time; establish it by a test that the compiler \
+             sees (`if`, `while`) to make the check static, and remove the `assume` once the compiler proves it"
+                .into(),
+        ),
         RtKind::DeadlockCheck => out.push(
             "do not call functions that may lock or join (or functions through pointers) inside `lock` blocks on \
              shared-mutable storage"
@@ -300,12 +310,16 @@ pub fn summary_line(report: &Report) -> String {
     let s = &report.summary;
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mode = if s.mode == "full" { " [full instrumentation]" } else { "" };
+    let assumed = match s.assumed {
+        0 => String::new(),
+        a => format!(" ({a} assumed)"),
+    };
     let blocking = match s.blocking {
         0 => String::new(),
         n => format!(", {}", plural(n, "blocking operation", "blocking operations")),
     };
     format!(
-        "hbc: {}, {}, {}{blocking} in {}; {} of {} runtime operations eliminated statically{mode}{}",
+        "hbc: {}{assumed}, {}, {}{blocking} in {}; {} of {} runtime operations eliminated statically{mode}{}",
         plural(s.checks, "check", "checks"),
         plural(s.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
         plural(s.unsafe_contexts, "unsafe context", "unsafe contexts"),

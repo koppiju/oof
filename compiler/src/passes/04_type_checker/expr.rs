@@ -1,6 +1,7 @@
 //! Expressions: the dispatcher over all expression kinds, literals, names and array literals
 //! (`docs/language-reference/src/expr/index.md`). The other expression kinds are checked in the sub-modules.
 
+mod assume;
 mod blocks;
 mod calls;
 mod collect;
@@ -134,6 +135,7 @@ impl<'p> Checker<'p> {
                 let unit = self.common.unit;
                 self.add_expr(ExprKind::Discard(v), unit, span, origin)
             }
+            K::Assume(cond) => self.check_assume(cond, span, origin),
             K::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, ex, span, origin),
             K::Assign { op, place, value } => self.check_assign(*op, place, value, span, origin),
             K::Cast { expr, ty } => self.check_cast(expr, ty, span, origin),

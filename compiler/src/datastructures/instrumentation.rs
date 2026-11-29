@@ -21,6 +21,9 @@ pub struct InstrInfo {
     pub id: InstrId,
     pub origin: Origin,
     pub description: String,
+    /// the category of the report entry: [`category`] of the kind, except for assumptions (`S`), whose category
+    /// is that of the memory predicate they assume (or `condition`)
+    pub category: &'static str,
 }
 
 /// How much of the instrumentation is removed statically.
@@ -121,6 +124,8 @@ pub enum ReasonKind {
     /// links into heap objects are only tracked at run time (the static analysis tracks links into local
     /// variables only, see `passes::hbc::lifetime`)
     HeapTarget,
+    /// the program assumes the condition of an `assume` statement, which the analysis does not prove
+    Assumed,
     /// another runtime operation (access or ownership checks and their bookkeeping) reads the
     /// metadata of a local variable, so the variable keeps its header and links into it stay counted
     MetadataUse,
@@ -138,6 +143,7 @@ impl ReasonKind {
             ReasonKind::Threads => "threads",
             ReasonKind::HeapTarget => "heap target",
             ReasonKind::MetadataUse => "metadata use",
+            ReasonKind::Assumed => "assumed",
         }
     }
 }
@@ -220,6 +226,9 @@ impl InstrTable {
 #[serde(rename_all = "lowercase")]
 pub enum EntryKind {
     Check,
+    /// the check of an `assume` statement (`S`)
+    #[serde(rename = "check (assumed)")]
+    AssumedCheck,
     Bookkeeping,
     /// an `unsafe` context (`U`): memory safety is assumed there, not checked
     Unsafe,
@@ -231,6 +240,7 @@ impl EntryKind {
     pub fn name(self) -> &'static str {
         match self {
             EntryKind::Check => "check",
+            EntryKind::AssumedCheck => "check (assumed)",
             EntryKind::Bookkeeping => "bookkeeping",
             EntryKind::Unsafe => "unsafe",
             EntryKind::Blocking => "blocking",
@@ -249,6 +259,7 @@ pub fn category(kind: RtKind) -> &'static str {
         RtKind::IsolationCheck => "isolation",
         RtKind::LockAcquire => "blocking",
         RtKind::DeadlockCheck => "deadlock",
+        RtKind::Assumption => "condition",
     }
 }
 
@@ -282,7 +293,10 @@ pub struct ItemReport {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ReportSummary {
     pub mode: String,
+    /// checks, including the assumed ones
     pub checks: usize,
+    /// checks of `assume` statements
+    pub assumed: usize,
     pub bookkeeping: usize,
     /// `unsafe` contexts (`U` entries)
     #[serde(rename = "unsafe")]

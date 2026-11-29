@@ -151,6 +151,7 @@ fn sx(e: &Expr) -> String {
         ExprKind::New(e) => format!("(new {})", sx(e)),
         ExprKind::NewBuffer(t) => format!("(newbuf {})", ty_str(t)),
         ExprKind::Discard(e) => format!("(discard {})", sx(e)),
+        ExprKind::Assume(e) => format!("(assume {})", sx(e)),
         ExprKind::Binary { op, lhs, rhs } => format!("({} {} {})", binop_str(*op), sx(lhs), sx(rhs)),
         ExprKind::Assign { op, place, value } => {
             format!("({}= {} {})", op.map(binop_str).unwrap_or(""), sx(place), sx(value))
@@ -856,6 +857,7 @@ fn expression_statements_that_look_like_types() {
     assert_eq!(body("&x;"), "{(& x)}");
     assert_eq!(body("[1, 2];"), "{[1, 2]}");
     assert_eq!(body("discard f();"), "{(discard (call f))}");
+    assert_eq!(body("assume a.len == 0 && unlinked(x);"), "{(assume (&& (== (. a len) 0) (call unlinked x)))}");
     assert_eq!(body("oof::E;"), "{(oof ::E)}");
     assert_eq!(body("return x;"), "{(return x)}");
     assert_eq!(body("unsafe f();"), "{(unsafe (call f))}");
@@ -1332,7 +1334,7 @@ const SOUP: &[&str] = &[
     "return", "break", "continue", "oof", "catch", "as", "mut", "var", "unpack", "struct", "class", "enum", "errset",
     "lock", "context", "\n", "\n", "\n", "// c\n",
     "static", "trait", "impl", "extern", "use", "extend", "pub", "override", "some", "none", "this", "Self",
-    "typeof", "sizeof", "discard", "true", "all", "$",
+    "typeof", "sizeof", "discard", "assume", "true", "all", "$",
 ];
 
 struct Lcg(u64);

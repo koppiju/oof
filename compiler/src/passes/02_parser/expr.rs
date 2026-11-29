@@ -162,7 +162,8 @@ impl Parser {
             | TokenKind::Str(_) => true,
             TokenKind::Keyword(k) => matches!(
                 k,
-                Break
+                Assume
+                    | Break
                     | Continue
                     | Discard
                     | False
@@ -621,6 +622,11 @@ impl Parser {
                 Ok(mk(ExprKind::Sizeof(ty), self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Fn) => Err(self.reject_fn_lambda()),
+            TokenKind::Keyword(Keyword::Assume) => {
+                self.bump();
+                let cond = self.expr()?;
+                Ok(mk(ExprKind::Assume(Box::new(cond)), self.span_from(lo)))
+            }
             TokenKind::Keyword(Keyword::Return) => {
                 self.bump();
                 let value = if self.at_operand_start() { Some(Box::new(self.expr()?)) } else { None };

@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use crate::datastructures::instrumentation::InstrInfo;
+use crate::datastructures::instrumentation::{InstrInfo, category};
 use crate::datastructures::ir::mir::{self, InstrId, Origin, RtKind};
 use crate::datastructures::types::def::DefId;
 
@@ -17,6 +17,7 @@ pub(crate) struct SiteRec {
     pub kind: RtKind,
     pub origin: Origin,
     pub description: String,
+    pub category: &'static str,
 }
 
 /// The sites registered for one body.
@@ -29,7 +30,7 @@ impl Sites {
     /// Registers a site; its id carries a provisional ordinal until [`renumber`].
     pub fn add(&mut self, item: DefId, kind: RtKind, origin: Origin, description: String) -> InstrId {
         let ordinal = self.recs.len() as u32;
-        self.recs.push(SiteRec { kind, origin, description });
+        self.recs.push(SiteRec { kind, origin, description, category: category(kind) });
         InstrId { item, kind, ordinal }
     }
 }
@@ -63,6 +64,7 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
                 id: InstrId { item, kind: r.kind, ordinal: *new },
                 origin: r.origin,
                 description: r.description.clone(),
+                category: r.category,
             }
         })
         .collect();

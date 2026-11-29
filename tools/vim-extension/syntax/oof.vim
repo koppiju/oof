@@ -19,7 +19,7 @@ syn match oofOperator display '?!\|??\|!!\|:=\|::\|\.\.=\|\.\.'
 " Keywords
 syn keyword oofConditional if else match
 syn keyword oofRepeat      while for loop
-syn keyword oofStatement   return break continue discard
+syn keyword oofStatement   return break continue discard assume
 syn keyword oofKeyword     as catch context lock in new oof unsafe use fn typeof sizeof
 syn keyword oofStructure   struct enum errset trait impl extend extern
 " `class` is gone (replaced by `struct`); the compiler rejects it, so it is shown as an error.

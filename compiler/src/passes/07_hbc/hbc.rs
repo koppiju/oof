@@ -26,6 +26,7 @@
 //! | [`access`] | `A` (root-type filter), `a`, `i` |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
+//! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
@@ -34,13 +35,13 @@
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
-//! bookkeeping they alone observe (`o`, `a`, `i`) is erased (Observation 2 of the design notes: bookkeeping only
+//! bookkeeping they alone observe (`o`, `a`) is erased (Observation 2 of the design notes: bookkeeping only
 //! serves checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
 //! still read the metadata of a local; its type-level filter uses the result of the uncounted-holder analysis,
 //! which does not depend on `L`/`R` verdicts), then link counts (`l`) are erased where no remaining
-//! lifetime or relocation check can observe them. Finally the arithmetic proven not to overflow loses its overflow
-//! check, and loops whose index arithmetic grows with the loop counter are versioned. Header elision looks at the
-//! final bodies.
+//! lifetime or relocation check can observe them, and the checks of `assume` statements are classified. Finally
+//! the arithmetic proven not to overflow loses its overflow check, and loops whose index arithmetic grows with the
+//! loop counter are versioned. Header elision looks at the final bodies.
 //!
 //! **Invariant:** instrumentation ids are those of the full instrumentation, so the identifiers in reports and
 //! runtime failures do not depend on the precision of the analysis.
@@ -51,6 +52,7 @@
 //! fail, where nothing is refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
 
 pub(crate) mod access;
+pub(crate) mod assumptions;
 pub(crate) mod bounds;
 pub(crate) mod concurrency;
 pub(crate) mod dataflow;
@@ -283,10 +285,16 @@ impl Hbc<'_, '_> {
         self.link_counts(mir, &retains);
         self.erase(mir);
 
-        // 5. overflow checks (not instrumentation sites: they have no verdicts and are not reported)
+        // 5. assumptions (after the tests of memory predicates they may use have been decided)
+        let (verdicts, warnings) = assumptions::classify(self.program, &mir.bodies);
+        self.verdicts.extend(verdicts);
+        self.diags.extend(warnings);
+        self.erase(mir);
+
+        // 6. overflow checks (not instrumentation sites: they have no verdicts and are not reported)
         ranges::elide_overflow_checks(rel, &mut mir.bodies);
 
-        // 6. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
+        // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
         versioning::version_loops(rel, &mut mir.bodies);
         counted
     }

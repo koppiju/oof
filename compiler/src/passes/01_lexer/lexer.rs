@@ -29,6 +29,7 @@ pub enum FloatSuffix {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keyword {
     As,
+    Assume,
     Break,
     Catch,
     Class,
@@ -75,6 +76,7 @@ impl Keyword {
         use Keyword::*;
         Option::Some(match s {
             "as" => As,
+            "assume" => Assume,
             "break" => Break,
             "catch" => Catch,
             "class" => Class,

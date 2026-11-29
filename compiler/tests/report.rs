@@ -73,7 +73,7 @@ fn unsafe_contexts_are_reported() {
     .unwrap();
     let compiled = compile(&file, None, Options::default()).expect("compiles");
     let text = report::text::render(&compiled.report);
-    assert!(text.contains("U0001  unsafe       unsafe"), "{text}");
+    assert!(text.contains("U0001  unsafe          unsafe"), "{text}");
     assert!(text.contains("unsafe call to `strlen`"), "{text}");
     assert_eq!(compiled.report.summary.unsafe_contexts, 1);
 }

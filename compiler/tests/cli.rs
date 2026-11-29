@@ -125,7 +125,7 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert!(stdout.ends_with("2 entries (2 checks, 0 bookkeeping, 0 unsafe) in 2 functions\n"), "{stdout}");
 
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
-    assert!(stdout.contains("  B0001  check        bounds          static_mode.oof:17:33\n"), "{stdout}");
+    assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:17:33\n"), "{stdout}");
 }
 
 /// `--no-cycle-checks` removes the ownership cycle checks: the report no longer lists them, says how many were

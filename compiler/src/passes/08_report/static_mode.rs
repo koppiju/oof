@@ -12,7 +12,7 @@
 //! Checks in a callee are attributed to the callee, not to a static caller: making a function static constrains
 //! the code written in it, and the report entries of its callees are listed under their own names.
 
-use crate::datastructures::instrumentation::{Classified, InstrTable, StaticMode, Verdict, category};
+use crate::datastructures::instrumentation::{Classified, InstrTable, StaticMode, Verdict};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
@@ -49,7 +49,7 @@ fn violation(program: &Program, e: &Classified, by: Option<(ModuleId, Span)>) ->
     let id = &e.info.id;
     let msg = format!(
         "static mode forbids the runtime {} check {} in `{}`: {}",
-        category(id.kind),
+        e.info.category,
         id,
         item_path(program, id.item),
         super::operation_text(&e.info.description),

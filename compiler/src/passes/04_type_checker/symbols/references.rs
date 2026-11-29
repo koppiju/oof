@@ -357,6 +357,7 @@ impl<'a> Walker<'a, '_> {
             | K::Link { operand: x, .. }
             | K::New(x)
             | K::Discard(x)
+            | K::Assume(x)
             | K::Unwrap(x)
             | K::Abort(x)
             | K::Forward(x)
