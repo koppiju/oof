@@ -1,5 +1,5 @@
 //@ run
-//@ report: S0001  check (assumed) deadlock
+//@ report-all: S0001  check (assumed) deadlock
 // `@strict` allows the checks of `assume` (D104): every runtime check of `add_one` is written in its source.
 // `assume unlocked` proves the deadlock check of the `lock` that follows.
 use std.io

@@ -103,10 +103,12 @@ fn links_to_buffer_handles_do_not_keep_relocation_checks() {
 
 #[test]
 fn stored_links_keep_heap_checks() {
+    // (the link is stored only on some paths: a link stored on every path makes the check fail always, D158)
     let o = run("struct N(i32 v, ?*N next, ?&N prev)\n\
-         u8 main() { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n b.prev = some(&*a)\n \
-         a = new N(3, none, none)\n 0 }");
-    assert!(o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
+         u0 f(u1 c) { mut a := new N(1, none, none)\n mut b := new N(2, none, none)\n if c { b.prev = some(&*a) }\n \
+         a = new N(3, none, none) }\nu8 main() { f(true)\n 0 }");
+    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+    assert!(o.reasons("f", RtKind::LifetimeCheck).contains(&ReasonKind::StoredLink));
 }
 
 /// Two objects that link to each other and die in one destruction group need no check: the links of the group are
@@ -267,4 +269,70 @@ fn links_into_the_frame_cannot_be_returned() {
         "5: the link is returned here",
     ]);
     assert!(d.hints()[0].starts_with("return the value itself"), "{:?}", d.hints());
+}
+
+/// The list of D158: `push` stores a link to the head node into `this.tail`, but the head node is the value the
+/// binding `head` moved out of `this.head`.
+const MOVED_HEAD: &str = "struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail, usize length)
+impl List {
+    u0 mut.push(u32 v) {
+        this.head = some(new Node(v, none, none))
+        if some(head) = this.head {
+            this.tail = some(&mut *head)
+        }
+        this.length += 1
+    }
+    u0 mut.forget() { this.tail = none }
+}
+u8 main() { 0 }";
+
+/// D158: destroying a value that a link stored in a field definitely points into fails always: an error with the
+/// move, the store and the destruction as labels, and the fix that binds by link.
+#[test]
+fn stored_link_into_a_destroyed_binding_is_refuted() {
+    let o = run(MOVED_HEAD);
+    assert_eq!(o.hbc.diags.len(), 1, "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+    let d = &o.hbc.diags[0];
+    let expected = "always fails: destroying `head` at the end of the scope, but the link stored in `this.tail`";
+    assert!(d.msg.contains(expected), "{}", d.msg);
+    assert_eq!(
+        d.labels_by_line(MOVED_HEAD),
+        vec![
+            "8: destroying `head` at the end of the scope",
+            "6: `head` takes the value out of `this.head` here (a move)",
+            "7: `this.tail` links into `head` here",
+        ]
+    );
+    assert_eq!(d.hints(), vec!["bind by link: `if some(head) = &mut this.head`"]);
+    let fixed = d.fixed(MOVED_HEAD);
+    assert!(fixed.contains("if some(head) = &mut this.head {"), "{fixed}");
+    assert!(run(&fixed).hbc.diags.is_empty());
+}
+
+/// D158: only a link that is still stored on every path makes the check fail always; clearing the field, storing
+/// conditionally or calling a function (which may change the field) keep the runtime check.
+#[test]
+fn stored_links_that_may_be_gone_are_not_refuted() {
+    let variants = [
+        ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.tail = none\n"),
+        ("this.tail = some(&mut *head)\n", "if v > 0 { this.tail = some(&mut *head) }\n"),
+        ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.forget()\n"),
+    ];
+    for (from, to) in variants {
+        let src = MOVED_HEAD.replace(from, to);
+        let o = run(&src);
+        assert!(o.hbc.diags.is_empty(), "{src}\n{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+        assert!(!o.all_proven("push", RtKind::LifetimeCheck), "{src}");
+    }
+}
+
+/// D158: a link stored in an object that the destroyed value owns is released with it (one destruction group), so
+/// it does not make the check fail.
+#[test]
+fn stored_link_inside_the_destroyed_group_is_not_refuted() {
+    let o = run("struct N(i32 v, ?*mut N next, ?&N prev)\n\
+         u8 main() {\n mut a := new N(1, none, none)\n a.next = some(new N(2, none, none))\n\
+         &mut N b = &mut *a.next?!\n b.prev = some(&*a)\n 0\n}");
+    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
 }

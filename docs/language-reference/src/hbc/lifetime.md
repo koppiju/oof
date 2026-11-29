@@ -17,6 +17,23 @@ p = none                // error: the point is destroyed while 'r' still links t
 io::println(f"{r.x}")
 ```
 
+*Since 0.0.7 (D158)* this includes links stored in fields of other objects: a destruction while such a link still
+points into the value on every path — it is neither overwritten nor cleared before, and no call in between could
+change it — is rejected too. A typical case is a binding that moves a value out of an optional field:
+
+```oof
+u0 mut.push(u32 v) {
+    this.head = some(new Node(v, none, none))
+    if some(head) = this.head {         // the binding moves the node out of `this.head`
+        this.tail = some(&mut *head)    // `this.tail` links into `head`
+    }                                   // error: `head` is destroyed here, but `this.tail` still points into it
+}
+```
+
+The error labels the move, the stored link and the destruction; its fix binds by link instead, which leaves the node
+in `this.head`: `if some(head) = &mut this.head`. If the link is stored only on some paths, or something may clear
+it before the destruction, the lifetime check stays a runtime check.
+
 Where the compiler cannot decide whether links into a storage root may still exist when it is destroyed, it inserts a
 *lifetime check* before the destruction. If the check fails, the program panics before the storage is invalidated:
 

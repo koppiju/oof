@@ -561,7 +561,8 @@ impl<'a> TyCx<'a> {
                 Projection::ConstIndex(i) => s = format!("{s}[{i}]"),
                 // the success value of a fallible result is implicit
                 Projection::Payload if matches!(t, PTy::Ty(ty) if matches!(self.kind(ty), TyKind::Fallible { .. })) => {}
-                Projection::Payload => s.push_str("!!"),
+                // the payload of an optional is unwrapped with `?!`
+                Projection::Payload => s.push_str("?!"),
             }
             t = self.project_ty(t, p);
         }

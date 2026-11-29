@@ -9,6 +9,7 @@ Each `.oof` file is compiled and run by `tests/programs.rs`. Directives in comme
 | `//@ panic: TEXT` | the program must abort, and stderr must contain TEXT |
 | `//@ compile-fail: TEXT` | compilation must fail with a diagnostic containing TEXT |
 | `//@ report: TEXT` | the text instrumentation report (`--report`) must contain TEXT |
+| `//@ report-all: TEXT` | the text report with the operations the program writes itself (`--report=all`: `lock` blocks, `assume`) must contain TEXT |
 | `//@ hbc: full` | compile with full instrumentation (no static elimination); used for programs whose violation the optimizing analysis would reject at compile time |
 
 Programs without `//@ hbc: full` are compiled twice — with optimized hybrid borrow checking (default) and with full

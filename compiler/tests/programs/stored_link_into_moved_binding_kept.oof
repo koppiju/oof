@@ -1,0 +1,25 @@
+//@ run
+//@ report: destroying `head` at the end of the scope
+// Near miss of stored_link_into_moved_binding_refuted.oof (D158): the link is stored only on some paths, so the
+// destruction of `head` is not known to fail and keeps its runtime check (which passes: nothing is stored here).
+use std.io
+
+struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail, usize length)
+
+impl List {
+    u0 mut.push(u32 v) {
+        this.head = some(new Node(v, none, none))
+        if some(head) = this.head {
+            if v > 0 { this.tail = some(&mut *head) }
+        }
+        this.length += 1
+    }
+}
+
+u8 main() {
+    mut l := List(none, none, 0)
+    l.push(0)
+    io::println(f"{l.length}")
+    0
+}

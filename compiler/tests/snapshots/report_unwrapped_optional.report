@@ -1,0 +1,12 @@
+cut (report_unwrapped_optional.oof:6)
+  L0001  check           lifetime        report_unwrapped_optional.oof:7:5
+         overwriting `tail.prev?!.next` destroys its old value
+         checks:  that no link still points into the value when it is destroyed
+         reason:  links stored in `Node.prev` fields may point into a `Node`
+         unproven: the compiler cannot show that `tail.prev?!.next` is `none` here (it knows that only after a failed `some(..)` test or an assignment of `none` that no later write undoes)
+         unproven: the compiler does not follow links once they are stored in other objects or passed on, so it cannot show that none of them points here
+         hint:    clear the links into the object before destroying it (e.g. set `prev` fields to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group
+         needs:   l0001 in `main` report_unwrapped_optional.oof:12:37 counts the link stored in the new `Node` in `b` so that the check in line 7 can see it
+         needs:   l0002 in `main` report_unwrapped_optional.oof:13:9 counts the link `&mut *b` passed to `cut` so that the check in line 7 can see it
+
+1 check (with 2 bookkeeping operations), 0 unsafe in 2 functions

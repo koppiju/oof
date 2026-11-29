@@ -22,7 +22,8 @@ pub enum ReportSetting {
     Off,
     Text,
     Json,
-    /// the text report with the operations the program writes explicitly (D141, like `oofc --report=all`)
+    /// the text report with the operations the program writes explicitly (locks, D141; `assume`, D157; like
+    /// `oofc --report=all`)
     All,
 }
 
@@ -297,7 +298,7 @@ mod tests {
         assert_eq!(s.cflags, Some(vec!["-march=native".to_string()]));
         assert_eq!(parse("static = true").unwrap().static_mode, Some(StaticMode::Checks));
         assert_eq!(parse("static = \"strict\"").unwrap().static_mode, Some(StaticMode::Strict));
-        // D141: `report = "all"` is the text report with the explicit lock operations
+        // D141, D157: `report = "all"` is the text report with the explicit locks and assumptions
         let all = parse("report = \"all\"").unwrap();
         assert_eq!(all.report, Some(ReportSetting::All));
         let mut job = oof::driver::Job::new("main.oof".into(), None);

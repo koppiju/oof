@@ -62,6 +62,16 @@ A write through a `&mut` link field of a frozen value labels the field's declara
 that freezes the value. A rejected conversion between owner types explains the rule: a `*T` never becomes `*mut T`
 again, and inside other types (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match exactly.
 
+## Checks that always fail
+
+With optimized hybrid borrow checking, a runtime check that would fail whenever it runs is a compile error instead
+(`--hbc=full` leaves it to run time):
+
+| Error | Meaning |
+|---|---|
+| ``` lifetime check L0001 always fails: overwriting `p` destroys its old value, but `r` still links into it ``` | a local link variable definitely links into the destroyed value; labels where the link was created, its uses afterwards and its end |
+| ``` lifetime check L0002 always fails: destroying `head` at the end of the scope, but the link stored in `this.tail` still points into it ``` | *since 0.0.7 (D158)*: a link stored in a field definitely points into the destroyed value; labels the move that brought the value into the variable, the store of the link and the destruction; for a value moved out of an optional by `if some(x) = p` (or `while`), the fix *bind by link: `if some(x) = &mut p`* |
+
 ## Static obligations
 
 Some errors are *static obligations* of hybrid borrow checking: properties the compiler must prove, reported in

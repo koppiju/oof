@@ -17,7 +17,7 @@ Each entry consists of
 | Field | Content |
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
-| kind | *check*, *check (assumed)* (the check of an [`assume`](assume.md), `S`), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
+| kind | *check*, *check (assumed)* (the check of an [`assume`](assume.md), `S`, listed only with `--report=all`), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
 | category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, blocking, or condition (an assumed condition) |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying `head` at the end of the scope" |
@@ -44,8 +44,9 @@ at its site, with
 Bookkeeping belongs to the reported operations that read what it maintains at run time: checks, the checks of
 `assume` statements and the tests of memory predicates. A check that is not an entry of its own leads to the entry it
 is part of: the test `unlinked(a)` in `assume unlinked(a)` is part of the assumption's check `S0001`, so the link counts
-the test reads are listed under `S0001` ("counts the link returned by `max` so that the `assume` in line 11 can test
-`unlinked(a)`"). For example
+the test reads belong to `S0001`. Since the program writes the `assume` (D157), bookkeeping that only such checks read
+is hidden with them; `--report=all` lists it under `S0001` ("counts the link returned by `max` so that the `assume` in
+line 11 can test `unlinked(a)`"). For example
 
 ```oof
 &Point max(&Point a, &Point b) {
@@ -65,7 +66,7 @@ u8 main() {
 }
 ```
 
-is reported as one message at the `assume`, with the link count of the argument `&a` in `main` and the two link counts
+has an empty report; with `--report=all` it is reported as one message at the `assume`, with the link count of the argument `&a` in `main` and the two link counts
 of the returned links in `max` as its labels ("counts the link `&a` passed to `max` so that ..."). With optimized
 instrumentation, a bookkeeping operation that no reported operation reads does not exist: the analysis erases it.
 Only `--hbc=full`, which keeps every operation without analysing which check reads it, shows bookkeeping on its own.
@@ -115,10 +116,12 @@ so it is not an entry of the report.
 
 ## Explicit operations
 
-*Since 0.0.7 (D141).* Acquiring and releasing what a `lock` block takes — the reader-writer locks of shared-mutable
+*Since 0.0.7 (D141, D157).* Acquiring and releasing what a `lock` block takes — the reader-writer locks of shared-mutable
 storage (`K`) and the views registered on ordinary storage (`a`) — is written by the program, as are the views of a
-match arm with in-place bindings. These operations are therefore not entries of the report and are not counted in
-its summary; `--report=all` (or `report = "all"` in `poof.toml`) lists them as well. The checks they cause elsewhere
+match arm with in-place bindings, and the check of an [`assume`](assume.md) statement (`S`) with the bookkeeping only
+it reads. These operations are therefore not entries of the report and are not counted in its summary (also not in
+"N of M runtime operations"); `--report=all` (or `report = "all"` in `poof.toml`) lists and counts them as well. An
+`assume` the compiler proves still gets the warning that asks to remove it. The checks they cause elsewhere
 stay reported at their own sites: an access check (`A`) where an access may conflict with a held view, a deadlock
 check (`D`) at a `lock` that may wait while another lock is held.
 

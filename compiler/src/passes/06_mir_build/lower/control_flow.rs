@@ -38,7 +38,8 @@ impl Builder<'_, '_> {
         let p = self.scrutinee(expr);
         let fail = self.new_block();
         let binds = self.test_pat(pat, p, fail);
-        self.bind(binds);
+        // the bindings take their values out of the scrutinee: their moves are located there
+        self.with_origin(expr, |this| this.bind(binds));
         (depth, fail)
     }
 

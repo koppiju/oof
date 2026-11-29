@@ -1,0 +1,15 @@
+//@ run
+// The report names a place behind an optional as the source writes it: `tail.prev?!.next` (snapshot in
+// tests/snapshots/report_unwrapped_optional.report).
+struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
+
+u0 cut(&mut Node tail) {
+    tail.prev?!.next = none
+}
+
+u8 main() {
+    mut a := new Node(1, none, none)
+    mut b := new Node(2, none, some(&mut *a))
+    cut(&mut *b)
+    0
+}

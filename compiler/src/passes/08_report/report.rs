@@ -48,7 +48,7 @@ struct SourceEntry {
     operation: String,
 }
 
-/// Builds the report of a program; the operations the program writes explicitly (D141) only with `explicit`.
+/// Builds the report of a program; the operations the program writes explicitly (D141, D157) only with `explicit`.
 pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: bool) -> Report {
     // (item) -> entries with their sort key
     let mut items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>> = BTreeMap::new();
@@ -60,10 +60,10 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
         instrumented: table.total(),
         ..Default::default()
     };
-    let readers = Readers::new(table, explicit);
+    let readers_of = Readers::new(table, explicit);
     for e in &table.entries {
-        // operations the program writes itself (D141) are neither listed nor counted, unless asked for
-        if !explicit && e.info.role == SiteRole::Explicit {
+        // operations the program writes itself (D141, D157) are neither listed nor counted, unless asked for
+        if !explicit && written(e) {
             summary.instrumented -= 1;
             continue;
         }
@@ -75,13 +75,18 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
             summary.eliminated += 1;
             continue;
         }
+        let (readers, hidden_reader) = readers_of.of(e);
+        // bookkeeping that only operations the program writes read exists only for them: hidden with them
+        if readers.is_empty() && hidden_reader {
+            summary.instrumented -= 1;
+            continue;
+        }
         if !listed(e, explicit) {
             continue;
         }
         let kind = e.info.id.kind;
         let module = def_module(program, e.info.id.item);
         let (file, line, col) = short_location(program, module, e.info.origin.span.lo);
-        let readers = readers.of(e);
         let reasons = residual_reasons(&e.verdict);
         // the analysis names the checks it found; the report names the reported operations that read them
         let reasons = match (readers.as_slice(), reasons.first()) {
@@ -160,10 +165,16 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
     Report { items, summary }
 }
 
+/// Whether the program writes the operation `e` itself, so that the report lists it only on request: the locks and
+/// views of `lock` blocks and match arms (D141), and the check of an `assume` with the tests in its condition (D157).
+fn written(e: &Classified) -> bool {
+    matches!(e.info.role, SiteRole::Explicit | SiteRole::AssumedTest(_)) || e.info.id.kind == RtKind::Assumption
+}
+
 /// Whether the remaining operation `e` has an entry of its own: not the tests of an `assume`, which are part of its
-/// check, and the operations the program writes explicitly (D141) only with `explicit`.
+/// check, and the operations the program writes itself ([`written`]) only with `explicit`.
 fn listed(e: &Classified, explicit: bool) -> bool {
-    !matches!(e.info.role, SiteRole::AssumedTest(_)) && (explicit || e.info.role != SiteRole::Explicit)
+    !matches!(e.info.role, SiteRole::AssumedTest(_)) && (explicit || !written(e))
 }
 
 /// The reported operations that read at run time what a bookkeeping operation maintains (D133).
@@ -179,12 +190,13 @@ impl<'t> Readers<'t> {
     }
 
     /// The reported operations among the observers of `e` (the checks and tests the analysis found to read what `e`
-    /// maintains), in order and without duplicates. The test of a memory predicate in an `assume` is part of the
+    /// maintains), in order and without duplicates, and whether an operation the program writes itself and the
+    /// report does not list reads it too. The test of a memory predicate in an `assume` is part of the
     /// assumption's check, which reads the bookkeeping in its place; an observer without an entry of its own is
     /// followed to the operation it belongs to in the same way. Every remaining bookkeeping operation with
-    /// observers in optimized mode has a reader (possibly an explicit operation the report does not list):
-    /// otherwise nothing would read it and it would have been erased.
-    fn of(&self, e: &Classified) -> Vec<InstrId> {
+    /// observers in optimized mode has a reader (possibly an unlisted one): otherwise nothing would read it and it
+    /// would have been erased.
+    fn of(&self, e: &Classified) -> (Vec<InstrId>, bool) {
         let mut out: Vec<InstrId> = Vec::new();
         let mut unlisted_reader = false;
         for o in &e.observers {
@@ -193,7 +205,7 @@ impl<'t> Readers<'t> {
                 if c.erased() {
                     break;
                 }
-                if c.info.role == SiteRole::Explicit && !self.explicit {
+                if !self.explicit && written(c) {
                     unlisted_reader = true;
                     break;
                 }
@@ -215,7 +227,7 @@ impl<'t> Readers<'t> {
             e.info.id,
             e.observers
         );
-        out
+        (out, unlisted_reader)
     }
 }
 
