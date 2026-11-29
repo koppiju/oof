@@ -1,0 +1,63 @@
+// The C functions of the port `posix`: the C library itself where its interface is the same on every Unix system,
+// and helpers in C where it is not (`errno`, the `O_*` constants, the layouts of `struct stat` and `struct
+// dirent`): the console helpers `oofrt_console_*` of the runtime `oofrt.c` (whose `print` shares the console's
+// buffer) and the `oofsal_*` helpers of `compiler/src/runtime/sal_posix.c`, which is compiled only into programs
+// that call one. Internal to the port: programs use the SAL modules built on it.
+//
+// The helpers return a negative error code on failure (`-code`, one of the constants below) and a non-negative
+// result on success. Paths are passed as pointer and length.
+
+// The error codes of the helpers. Each SAL module maps them to the ids of its error sets.
+pub i64 OTHER = 1
+pub i64 NOT_FOUND = 2
+pub i64 DENIED = 3
+pub i64 EXISTS = 4
+pub i64 IS_DIR = 5
+pub i64 NOT_DIR = 6
+pub i64 NO_SPACE = 7
+pub i64 INTERRUPTED = 8
+pub i64 INVALID = 9
+pub i64 UNSUPPORTED = 10
+pub i64 NOT_EMPTY = 11
+pub i64 BROKEN_PIPE = 12
+pub i64 BUSY = 13
+pub i64 TOO_MANY = 14
+
+extern "C" {
+    pub never abort()
+    pub never exit(i32 status)
+    pub i32 getpid()
+
+    @noescape pub i64 oofsal_open(#char path, usize len, u32 flags)
+    @noescape pub i64 oofsal_read(i32 fd, #mut u8 buf, usize len)
+    @noescape pub i64 oofsal_write(i32 fd, #u8 bytes, usize len)
+    @noescape pub i64 oofsal_seek(i32 fd, i64 offset, i32 whence)
+    @noescape pub i64 oofsal_sync(i32 fd)
+    @noescape pub i64 oofsal_close(i32 fd)
+    @noescape pub i64 oofsal_stat(#char path, usize len, u8 nofollow, #mut u64 size, #mut u8 kind, #mut i64 mtime_s, #mut u32 mtime_ns)
+    @noescape pub i64 oofsal_remove_file(#char path, usize len)
+    @noescape pub i64 oofsal_remove_dir(#char path, usize len)
+    @noescape pub i64 oofsal_rename(#char from, usize from_len, #char to, usize to_len)
+    @noescape pub i64 oofsal_create_dir(#char path, usize len)
+    @noescape pub i64 oofsal_open_dir(#char path, usize len, #mut #mut u8 dir)
+    @noescape pub i64 oofsal_read_dir(#mut u8 dir, #mut u8 name, usize cap, #mut u8 kind)
+    @noescape pub i64 oofsal_close_dir(#mut u8 dir)
+
+    @noescape pub i64 oofrt_console_write(i32 fd, #u8 bytes, usize len)
+    @noescape pub i64 oofrt_console_flush()
+    @noescape pub i64 oofrt_console_read(#mut u8 buf, usize len)
+
+    pub usize oofsal_arg_count()
+    @noescape pub #char oofsal_arg(usize i, #mut usize len)
+    @noescape pub #char oofsal_var(#char name, usize name_len, #mut usize len)
+    @noescape pub i64 oofsal_current_dir(#mut u8 buf, usize cap)
+
+    @noescape pub i64 oofsal_clock(u8 monotonic)
+    @noescape pub i64 oofsal_sleep(u64 ns)
+
+    @noescape pub i64 oofsal_random(#mut u8 buf, usize len)
+
+    pub #mut u8 malloc(usize size)
+    pub #mut u8 realloc(#mut u8 p, usize size)
+    pub u0 free(#mut u8 p)
+}

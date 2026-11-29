@@ -1,0 +1,107 @@
+//@ run
+//@ exit: 3
+// The SAL modules of the port `posix` directly: console, files and directories with their error paths, clocks,
+// randomness, the heap, the process and the environment. Ends through `sal.rt::exit`, which flushes standard
+// output.
+use sal.console
+use sal.env
+use sal.fs
+use sal.heap
+use sal.process
+use sal.random
+use sal.rt
+use sal.time
+use std.io
+
+// A path in the temporary directory that no other run of this program uses.
+[char] temp_path([]char name) {
+    mut [char] p = env::var("TMPDIR") ?? f"/tmp".to_str()
+    for c in f"/oof-sal-{process::pid()}-".to_str() { p.push(c) }
+    for c in name { p.push(c) }
+    p
+}
+
+// Writes to `f`, seeks back and reads.
+u0 write_and_read(&mut fs::File f) !fs::FsErr {
+    discard f.write("hello sal\n")!
+    io::println(f"position {f.seek(fs::Seek::Start(6))!}")
+    mut [char; 16] buf = ['\0'; 16]
+    n := f.read(&mut buf)!
+    io::println(f"read {n} bytes, first '{buf[0]}'")
+}
+
+u0 files() !fs::FsErr {
+    path := temp_path("data.txt")
+    mut f := fs::open(path, fs::OpenFlags(true, true, true, true, false, false))!
+    write_and_read(&mut f) catch e {
+        f->close() catch {}
+        oof e
+    }
+    f->close()!
+    m := fs::metadata(path)!
+    io::println(f"size {m.size}, kind {m.kind}")
+    fs::open(path, fs::OpenFlags(true, false, false, true, false, false)) catch e {
+        io::println(f"create_new on an existing file: {e}")
+        fs::remove_file(path)!
+        return
+    }->close()!
+}
+
+u0 directories() !fs::FsErr {
+    dir := temp_path("dir")
+    fs::create_dir(dir)!
+    fs::create_dir(dir) catch e { io::println(f"create twice: {e}") }
+    mut d := fs::open_dir(dir)!
+    mut [char; 256] name = ['\0'; 256]
+    n := d.next(&mut name) catch e {
+        d->close() catch {}
+        oof e
+    }
+    d->close()!
+    io::println(f"empty directory has an entry: {n != none}")
+    fs::remove_dir(dir)!
+    fs::remove_dir(dir) catch e { io::println(f"remove twice: {e}") }
+}
+
+// The metadata of `path`, or the error printed.
+u0 show_missing([]char path) {
+    m := fs::metadata(path) catch e {
+        io::println(f"missing: {e}")
+        return
+    }
+    io::println(f"unexpected: {m}")
+}
+
+// Opens `path`, which does not exist.
+u0 open_missing([]char path) {
+    f := fs::open(path, fs::OpenFlags(true, false, false, false, false, false)) catch e {
+        io::println(f"open missing: {e}")
+        return
+    }
+    io::println("unexpected: opened")
+    f->close() catch {}
+}
+
+u8 main() {
+    discard console::write_out("console out\n")!!
+    files()!!
+    directories()!!
+    show_missing("/no/such/file")
+    open_missing("/no/such/dir/file")
+    t := time::monotonic_ns()
+    time::sleep_ns(2_000_000)!!
+    io::println(f"monotonic clock advanced: {time::monotonic_ns() - t >= 2_000_000}")
+    io::println(f"wall clock after 2020: {time::wall_ns() > 1_577_836_800_000_000_000}")
+    mut [u8; 32] bytes = [0; 32]
+    random::fill(&mut bytes)!!
+    mut u1 nonzero = false
+    for b in bytes { nonzero = nonzero || b != 0 }
+    io::println(f"random bytes: {nonzero}")
+    p := unsafe heap::alloc(64, 8) ?? return 1
+    unsafe { *p = 7u8 }
+    io::println(f"heap byte {unsafe *p}")
+    unsafe heap::free(p)
+    io::println(f"pid positive: {process::pid() > 0}")
+    io::println(f"only the program name: {env::arg_count() == 1}")
+    rt::exit(3)
+}

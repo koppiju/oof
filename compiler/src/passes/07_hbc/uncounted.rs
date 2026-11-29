@@ -275,6 +275,8 @@ fn constraints(
                     counted.insert((d, t));
                     counted.extend(sources.iter().map(|s| (d, *s)));
                 }
+                // a link converted to a contained raw pointer ends there: nothing can count or release it later
+                (None, Rvalue::Cast(..)) if dest.whole_local().is_some_and(|l| flow.contained(l)) => {}
                 (None, _) => counted.extend(sources.iter().map(|s| (d, *s))),
             }
         }

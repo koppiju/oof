@@ -1,0 +1,13 @@
+// Randomness from the operating system (`getentropy`), suitable for keys and seeds.
+
+use .sys
+
+// Why no random bytes could be obtained.
+pub errset RandomErr ( UNSUPPORTED, OTHER )
+
+// Fills `buf` with random bytes.
+pub u0 fill([]mut u8 buf) !RandomErr {
+    r := unsafe sys::oofsal_random(buf as #mut u8, buf.len)
+    if r == -sys::UNSUPPORTED { oof::UNSUPPORTED }
+    if r < 0 { oof::OTHER }
+}

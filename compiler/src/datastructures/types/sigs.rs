@@ -120,7 +120,8 @@ pub struct FnSig {
     pub is_unsafe: bool,
     /// declared in an `extern "C"` block
     pub is_extern: bool,
-    /// a foreign function declared `@noescape`: it uses its raw pointer arguments only during the call
+    /// a foreign function declared `@noescape`: it uses its raw pointer arguments only during the call and does not
+    /// call back into oof code
     pub noescape: bool,
     /// the static mode declared by `@static` on the function, its impl or its module (book: `hbc/static-mode.md`);
     /// the `--static` flag of the driver raises it for the whole program

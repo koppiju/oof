@@ -6,6 +6,11 @@ use std::process::Command;
 /// Source of the runtime, copied next to the generated C file.
 pub const OOFRT_H: &str = include_str!("../../runtime/oofrt.h");
 pub const OOFRT_C: &str = include_str!("../../runtime/oofrt.c");
+/// Source of the C helpers of the SAL port `posix` (`liboof/sal/posix/sys.oof`).
+pub const SAL_POSIX_C: &str = include_str!("../../runtime/sal_posix.c");
+
+/// The prefix of the C helpers of the SAL port: [`SAL_POSIX_C`] is compiled only into programs that call one.
+const SAL_HELPER_PREFIX: &str = "oofsal_";
 
 /// Writes the C source and the runtime into a directory next to `out_path` and compiles them into the
 /// executable `out_path` with `$CC` (default `cc`).
@@ -39,6 +44,10 @@ pub fn build_executable_with(c_source: &str, out_path: &Path, extra_flags: &[&st
     cmd.args(extra_flags);
     cmd.arg("-I").arg(&dir);
     cmd.arg("-o").arg(out_path).arg(&c_file).arg(dir.join("oofrt.c"));
+    if c_source.contains(SAL_HELPER_PREFIX) {
+        write(&dir.join("sal_posix.c"), SAL_POSIX_C)?;
+        cmd.arg(dir.join("sal_posix.c"));
+    }
     let output = cmd.output().map_err(|e| format!("cannot run C compiler `{cc}`: {e}"))?;
     if !output.status.success() {
         return Err(format!(

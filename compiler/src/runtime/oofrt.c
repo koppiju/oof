@@ -1,11 +1,13 @@
 #define _POSIX_C_SOURCE 200809L
 #include "oofrt.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 _Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column) {
     fflush(stdout);
@@ -752,3 +754,69 @@ void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spe
 void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec) {
     oofrt_fmt_str(sink, (const uint8_t *)s, strlen(s), spec);
 }
+
+/* ---- SAL port `posix`: error codes and the console ------------------------------------------- */
+
+int32_t oofrt_error_code(int e) {
+    switch (e) {
+    case ENOENT: return OOFSAL_ENOT_FOUND;
+    case EACCES:
+    case EPERM:
+    case EROFS: return OOFSAL_EDENIED;
+    case EEXIST: return OOFSAL_EEXISTS;
+    case EISDIR: return OOFSAL_EIS_DIR;
+    case ENOTDIR: return OOFSAL_ENOT_DIR;
+    case ENOSPC:
+#ifdef EDQUOT
+    case EDQUOT:
+#endif
+        return OOFSAL_ENO_SPACE;
+    case EINTR: return OOFSAL_EINTERRUPTED;
+    case EINVAL:
+    case ENAMETOOLONG:
+    case EBADF:
+    case EFAULT: return OOFSAL_EINVALID;
+    case ENOSYS:
+#if defined(ENOTSUP)
+    case ENOTSUP:
+#endif
+#if defined(EOPNOTSUPP) && (!defined(ENOTSUP) || EOPNOTSUPP != ENOTSUP)
+    case EOPNOTSUPP:
+#endif
+        return OOFSAL_EUNSUPPORTED;
+    case ENOTEMPTY: return OOFSAL_ENOT_EMPTY;
+    case EPIPE: return OOFSAL_EBROKEN_PIPE;
+    case EBUSY: return OOFSAL_EBUSY;
+    case EMFILE:
+    case ENFILE: return OOFSAL_ETOO_MANY;
+    default: return OOFSAL_EOTHER;
+    }
+}
+
+/* ---- console ----------------------------------------------------------------------------------------------- */
+
+/* Writes to standard output (`fd` 1) or standard error (2). Standard output goes through the C library's buffer,
+ * which `io::print` shares, so that both keep their order; it is flushed when the program exits or reads from
+ * standard input. Standard error is unbuffered. */
+int64_t oofrt_console_write(int32_t fd, const uint8_t *bytes, size_t len) {
+    FILE *f = fd == 2 ? stderr : stdout;
+    size_t n = fwrite(bytes, 1, len, f);
+    if (n < len && ferror(f)) {
+        clearerr(f);
+        return n > 0 ? (int64_t)n : -(int64_t)oofrt_error_code(errno);
+    }
+    return (int64_t)n;
+}
+
+/* Flushes the buffer of standard output. */
+int64_t oofrt_console_flush(void) {
+    return fflush(stdout) == EOF ? -(int64_t)oofrt_error_code(errno) : 0;
+}
+
+/* Reads from standard input, after flushing standard output (so that a prompt is visible). */
+int64_t oofrt_console_read(uint8_t *buf, size_t len) {
+    fflush(stdout);
+    ssize_t n = read(0, buf, len);
+    return n < 0 ? -(int64_t)oofrt_error_code(errno) : (int64_t)n;
+}
+

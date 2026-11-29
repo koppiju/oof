@@ -47,3 +47,20 @@ fn link_aliasing_a_destroyed_owner_parameter_is_counted() {
     assert!(!take.uncounted_links.contains(&crate::datastructures::ir::mir::Local(1)));
     assert!(o.verdicts("main", RtKind::LinkCount).iter().any(|v| *v != Verdict::Proven));
 }
+
+/// A `@noescape` foreign function destroys nothing of the program, so a link held across a call of it can stay
+/// uncounted; across a call of another foreign function (which may call back into oof code) it is counted.
+#[test]
+fn links_held_across_noescape_calls_are_uncounted() {
+    let src = |attr: &str| {
+        format!(
+            "{NODE}extern \"C\" {{\n {attr} i64 tick()\n}}\n\
+             i32 f(&Node n) {{ discard unsafe tick()\n n.v }}\n\
+             u8 main() {{ a := new Node(1, none)\n discard f(&*a)\n 0 }}"
+        )
+    };
+    let o = run(&src("@noescape"));
+    assert!(o.mir.bodies[&o.def("f")].uncounted_links.contains(&crate::datastructures::ir::mir::Local(1)));
+    let o = run(&src(""));
+    assert!(!o.mir.bodies[&o.def("f")].uncounted_links.contains(&crate::datastructures::ir::mir::Local(1)));
+}

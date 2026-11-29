@@ -253,6 +253,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         uses_metadata: HashMap::new(),
         regions: HashMap::new(),
     };
+    add_noescape_externs(rel, &mut sums);
     let calls: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
     loop {
         let mut changed = false;
@@ -294,6 +295,23 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         if !changed {
             return sums;
         }
+    }
+}
+
+/// Gives the foreign functions declared `@noescape` the summary "no effect" instead of the unknown-callee one: such
+/// a function uses its (raw pointer) arguments only during the call and does not call back into oof code, so it
+/// keeps, returns and destroys nothing of the program and moves no owned storage (the promise of its declaration).
+fn add_noescape_externs(rel: &TypeRel, sums: &mut Summaries) {
+    for (d, sig) in rel.tcx.typed.fns.iter().filter(|(_, sig)| sig.noescape) {
+        let none = vec![false; sig.params.len()];
+        sums.retains.insert(*d, none.clone());
+        sums.leaks.insert(*d, none.clone());
+        sums.departs_into.insert(*d, none.clone());
+        sums.stores_into.insert(*d, none);
+        sums.mixes.insert(*d, vec![Mixed::default(); sig.params.len()]);
+        sums.departs.insert(*d, false);
+        sums.returns_foreign.insert(*d, false);
+        sums.destroys.insert(*d, TySet::default());
     }
 }
 

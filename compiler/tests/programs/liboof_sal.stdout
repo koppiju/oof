@@ -1,0 +1,16 @@
+console out
+position 6
+read 4 bytes, first 's'
+size 10, kind File
+create_new on an existing file: EXISTS
+create twice: EXISTS
+empty directory has an entry: false
+remove twice: NOT_FOUND
+missing: NOT_FOUND
+open missing: NOT_FOUND
+monotonic clock advanced: true
+wall clock after 2020: true
+random bytes: true
+heap byte 7
+pid positive: true
+only the program name: true

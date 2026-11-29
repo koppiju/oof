@@ -586,4 +586,34 @@ size_t oofrt_text_len(void *text);
 const char *oofrt_text_data(void *text);
 void oofrt_text_free(void *text);
 
+/* ---- SAL port `posix` ---------------------------------------------------------------------- */
+
+/* The portable error codes of the helpers of the SAL port `posix` (oofrt.c, sal_posix.c): a helper that can fail
+ * returns `-code`. liboof/sal/posix/sys.oof declares the same values; each SAL module maps them to its error ids. */
+enum {
+    OOFSAL_EOTHER = 1,
+    OOFSAL_ENOT_FOUND = 2,
+    OOFSAL_EDENIED = 3,
+    OOFSAL_EEXISTS = 4,
+    OOFSAL_EIS_DIR = 5,
+    OOFSAL_ENOT_DIR = 6,
+    OOFSAL_ENO_SPACE = 7,
+    OOFSAL_EINTERRUPTED = 8,
+    OOFSAL_EINVALID = 9,
+    OOFSAL_EUNSUPPORTED = 10,
+    OOFSAL_ENOT_EMPTY = 11,
+    OOFSAL_EBROKEN_PIPE = 12,
+    OOFSAL_EBUSY = 13,
+    OOFSAL_ETOO_MANY = 14,
+};
+
+/* The portable code of the error `e` (an `errno` value). */
+int32_t oofrt_error_code(int e);
+
+/* The console (`sal.console`): standard output shares the C library's buffer with `oofrt_out`, so that `print` and
+ * the console keep their order. */
+int64_t oofrt_console_write(int32_t fd, const uint8_t *bytes, size_t len);
+int64_t oofrt_console_flush(void);
+int64_t oofrt_console_read(uint8_t *buf, size_t len);
+
 #endif

@@ -1,0 +1,53 @@
+// The console: standard input, output and error of the process (file descriptors 0, 1 and 2).
+//
+// Standard output is buffered by the C library, in the same buffer as `io::print`, so both keep their order. The
+// buffer is flushed when the program exits normally (also through `sal.rt::exit`), by `flush`, and before every
+// `read`. Standard error is unbuffered. A panic aborts without flushing.
+
+use .sys
+
+// Why console input or output failed.
+pub errset ConsoleErr ( BROKEN_PIPE, INTERRUPTED, NO_SPACE, INVALID, OTHER )
+
+// The console error of the helper error code `code`.
+ConsoleErr error(i64 code) {
+    if code == sys::BROKEN_PIPE { return ConsoleErr::BROKEN_PIPE }
+    if code == sys::INTERRUPTED { return ConsoleErr::INTERRUPTED }
+    if code == sys::NO_SPACE { return ConsoleErr::NO_SPACE }
+    if code == sys::INVALID { return ConsoleErr::INVALID }
+    ConsoleErr::OTHER
+}
+
+// Text (`[]char`) and binary data (`[]u8`) are both bytes to the console: the functions taking or filling a buffer
+// are overloaded for both.
+
+// The result of a helper call that returns a byte count or `-code`.
+usize count(i64 n) !ConsoleErr {
+    if n < 0 { oof error(-n) }
+    n as usize
+}
+
+// Writes `bytes` to standard output; returns the number of bytes written, which may be smaller than `bytes.len`.
+pub usize write_out([]u8 bytes) !ConsoleErr { count(unsafe sys::oofrt_console_write(1, bytes as #u8, bytes.len))! }
+pub usize write_out([]char text) !ConsoleErr {
+    count(unsafe sys::oofrt_console_write(1, (text as #char) as #u8, text.len))!
+}
+
+// Writes `bytes` to standard error; returns the number of bytes written, which may be smaller than `bytes.len`.
+pub usize write_err([]u8 bytes) !ConsoleErr { count(unsafe sys::oofrt_console_write(2, bytes as #u8, bytes.len))! }
+pub usize write_err([]char text) !ConsoleErr {
+    count(unsafe sys::oofrt_console_write(2, (text as #char) as #u8, text.len))!
+}
+
+// Writes the buffered standard output.
+pub u0 flush() !ConsoleErr {
+    n := unsafe sys::oofrt_console_flush()
+    if n < 0 { oof error(-n) }
+}
+
+// Reads from standard input into `buf` (after flushing standard output); returns the number of bytes read, 0 at
+// the end of the input.
+pub usize read([]mut u8 buf) !ConsoleErr { count(unsafe sys::oofrt_console_read(buf as #mut u8, buf.len))! }
+pub usize read([]mut char buf) !ConsoleErr {
+    count(unsafe sys::oofrt_console_read((buf as #mut char) as #mut u8, buf.len))!
+}
