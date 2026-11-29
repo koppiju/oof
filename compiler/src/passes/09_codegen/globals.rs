@@ -2,8 +2,11 @@
 //! initialize and destroy them, and the C `main` that runs these around the program's `main` (D103).
 //!
 //! Folded constants are C constants. The other globals are zero-initialized storage that their initializer bodies
-//! fill in the initialization order (`Typed::init_order`), in `oof_init_globals` before `main`; after `main`
-//! returns, `oof_drop_globals` destroys them in the reverse order.
+//! fill in the initialization order (`Typed::init_order`): the globals shared by all threads in
+//! `oof_init_globals`, before `main`; the `@tls` globals (C `_Thread_local` storage) in `oof_init_tls`, which every
+//! thread runs when it starts — the main thread after `oof_init_globals`, the thread of a context through the hooks
+//! of the runtime (`oofrt_thread_hooks`). They are destroyed in the reverse order: `oof_drop_tls` when a thread
+//! ends (the main thread's after `main` returns), then `oof_drop_globals`.
 
 use std::fmt::Write as _;
 
@@ -19,8 +22,11 @@ impl<'a> Cx<'a> {
         for def in statics {
             self.declare_global(def);
         }
-        let mut out = self.init_fn();
-        out.push_str(&self.drop_fn());
+        let mut out = String::new();
+        for tls in [false, true] {
+            out.push_str(&self.init_fn(tls));
+            out.push_str(&self.drop_fn(tls));
+        }
         out
     }
 
@@ -32,8 +38,14 @@ impl<'a> Cx<'a> {
             false => (format!("{name}();"), "0"),
         };
         format!(
-            "int main(void) {{\n    oof_init_globals();\n    {call}\n    oof_drop_globals();\n    return {status};\n}}\n"
+            "int main(void) {{\n    oof_init_globals();\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    \
+             oof_init_tls();\n    {call}\n    oof_drop_tls();\n    oof_drop_globals();\n    return {status};\n}}\n"
         )
+    }
+
+    /// The globals of one group in the initialization order: the `@tls` ones (`tls`) or those shared by all threads.
+    fn group(&self, tls: bool) -> Vec<DefId> {
+        self.typed.init_order.iter().copied().filter(|d| self.typed.tls_statics.contains(d) == tls).collect()
     }
 
     /// The C expression of the storage of the global `def` (an `smu` global's value is next to its header).
@@ -42,10 +54,11 @@ impl<'a> Cx<'a> {
         format!("oof_g_{}{field}", def.0)
     }
 
-    /// `oof_init_globals`: runs the initializers that are not folded constants, in the initialization order.
-    fn init_fn(&mut self) -> String {
-        let mut out = String::from("static void oof_init_globals(void) {\n");
-        for def in self.typed.init_order.clone() {
+    /// `oof_init_globals` or `oof_init_tls`: runs the initializers of the group that are not folded constants.
+    fn init_fn(&mut self, tls: bool) -> String {
+        let name = if tls { "oof_init_tls" } else { "oof_init_globals" };
+        let mut out = format!("static void {name}(void) {{\n");
+        for def in self.group(tls) {
             if self.typed.static_consts.contains_key(&def) || !self.bodies.contains_key(&def) {
                 continue;
             }
@@ -60,10 +73,11 @@ impl<'a> Cx<'a> {
         out
     }
 
-    /// `oof_drop_globals`, run after `main` returns: destroys the globals in the reverse initialization order (D103).
-    fn drop_fn(&mut self) -> String {
-        let mut out = String::from("static void oof_drop_globals(void) {\n");
-        for def in self.typed.init_order.clone().into_iter().rev() {
+    /// `oof_drop_globals` or `oof_drop_tls`: destroys the globals of the group in the reverse initialization order.
+    fn drop_fn(&mut self, tls: bool) -> String {
+        let name = if tls { "oof_drop_tls" } else { "oof_drop_globals" };
+        let mut out = format!("static void {name}(void) {{\n");
+        for def in self.group(tls).into_iter().rev() {
             let ty = self.typed.statics[&def].0;
             if !self.needs_drop(ty) {
                 continue;
@@ -79,8 +93,9 @@ impl<'a> Cx<'a> {
         out
     }
 
-    /// The C definition of the global `def`: a constant for a folded one, otherwise zero-initialized storage (with
-    /// the header holding the lock for an `smu` global, which is a storage root of its own).
+    /// The C definition of the global `def`: a constant for a folded one, otherwise zero-initialized storage —
+    /// thread-local for a `@tls` global, with the header holding the lock for an `smu` global (a storage root of its
+    /// own).
     fn declare_global(&mut self, def: DefId) {
         let ty = self.typed.statics[&def].0;
         if let Some(&value) = self.typed.static_consts.get(&def) {
@@ -100,7 +115,8 @@ impl<'a> Cx<'a> {
                 def.0
             );
         } else {
-            let _ = writeln!(self.globals, "static {cty} oof_g_{};", def.0);
+            let storage = if self.typed.tls_statics.contains(&def) { "static _Thread_local" } else { "static" };
+            let _ = writeln!(self.globals, "{storage} {cty} oof_g_{};", def.0);
         }
     }
 }

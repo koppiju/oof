@@ -1069,3 +1069,53 @@ fn contexts_capture_copy_values_by_value() {
     );
     assert!(errs.is_empty(), "{errs:?}");
 }
+
+/// D103: the `@tls` globals are initialized after the shared ones, on every thread when it starts. A shared
+/// initializer cannot read them; a context started by an initializer can (its thread initializes its own).
+#[test]
+fn initializers_read_tls_globals_only_on_their_threads() {
+    let src = "@tls mut u32 factor = 3\nu32 scaled(u32 x) { x * factor }\nu32 total = scaled(5)\nu8 main() { 0 }";
+    let errs = lift_contexts(src);
+    let msg = "the initializer of `total` reads the `@tls` global `factor`, which is initialized after it";
+    assert_eq!(errs[0].msg, msg);
+    let (labels, hints) = labels_of(src, &errs[0]);
+    assert_eq!(
+        labels,
+        vec![
+            "3: `total` is initialized 1st among the run-time initializers",
+            "1: `factor` is initialized on every thread when the thread starts",
+            "2: `factor` is read here, in `scaled`",
+        ]
+    );
+    assert!(hints[0].starts_with("read `factor` in `main`"), "{hints:?}");
+    // a context's thread has its own, initialized instance; a `@tls` initializer reads the `@tls` globals before it
+    let ok = "@tls mut u32 factor = 3\n@tls mut u32 twice = factor * 2\n\
+              u32 scaled() { x := context { factor }->join()\n x }\nu32 total = scaled()\nu8 main() { 0 }";
+    assert!(lift_contexts(ok).is_empty());
+    let later = "@tls mut u32 twice = factor * 2\n@tls mut u32 factor = f()\nu32 f() { 3 }\nu8 main() { 0 }";
+    let errs = lift_contexts(later);
+    assert_eq!(errs[0].msg, "the initializer of `twice` reads `factor`, which is initialized after it");
+}
+
+/// D103: a context started by a `@tls` initializer would run the initializer again on its own thread.
+#[test]
+fn tls_initializers_cannot_start_contexts() {
+    let src = "u32 fresh() {\n id := context { 7u32 }->join()\n id\n}\n@tls mut u32 worker = fresh()\nu8 main() { 0 }";
+    let errs = lift_contexts(src);
+    assert_eq!(errs[0].msg, "the initializer of the `@tls` global `worker` starts a context");
+    let (labels, hints) = labels_of(src, &errs[0]);
+    assert_eq!(
+        labels,
+        vec![
+            "5: `worker` is initialized on every thread when the thread starts",
+            "2: the context is started here, in `fresh`",
+        ]
+    );
+    assert!(hints[0].starts_with("start the context in `main`"), "{hints:?}");
+    // shared initializers may start contexts; the context cannot read the global being initialized
+    let src = "[u32] build() {\n n := context { table.len }->join()\n new [n as u32]\n}\n[u32] table = build()\n\
+               u8 main() { 0 }";
+    let errs = lift_contexts(src);
+    assert_eq!(errs[0].msg, "the initializer of `table` reads `table` itself before it is initialized");
+    assert!(errs[0].notes.iter().any(|n| n.contains("made by a context")), "{:?}", errs[0].notes);
+}

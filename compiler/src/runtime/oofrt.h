@@ -263,6 +263,9 @@ oofrt_task *oofrt_task_new(void (*run)(void *env), void *env, void *result);
 /* a: the task holds a view on `root` (exclusive: only its thread may access the root) until it is joined */
 void oofrt_task_view(oofrt_task *task, oofrt_header *root, bool exclusive, const oofrt_site *site);
 void oofrt_task_start(oofrt_task *task);
+/* the functions every context thread runs when it starts and before it ends: they initialize and destroy the
+ * thread's `@tls` globals. Set by the generated `main` before the first context starts. */
+void oofrt_thread_hooks(void (*start)(void), void (*end)(void));
 /* waits for the task and releases its views; the result is then at `oofrt_task_result` until `oofrt_task_free` */
 void oofrt_task_join(oofrt_task *task);
 /* requests cancellation (`context::cancelled()` returns true in the task from then on), then joins */

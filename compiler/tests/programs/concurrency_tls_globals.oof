@@ -1,0 +1,44 @@
+//@ run
+// Run-time initializers of immutable and `@tls` globals (D103): the shared globals are initialized before `main`,
+// then the `@tls` globals — on the main thread before `main`, and on the thread of every context when it starts.
+// A thread's `@tls` globals are destroyed when it ends (the main thread's after `main` returns, before the shared
+// globals), in the reverse initialization order.
+use std.io
+
+@affine struct Log(u32 id)
+
+impl Log {
+    @implicit pub u0 drop(Self self) { io::println("drop log %", self.id) }
+}
+
+[u32] primes() {
+    io::println("init PRIMES")
+    new [2u32, 3, 5, 7]
+}
+
+u32 thread_seed() {
+    io::println("init seed")
+    100
+}
+
+[u32] PRIMES = primes()
+u32 FIRST = PRIMES[0] * 10
+Log SHARED = Log(0)
+@tls mut u32 seed = thread_seed()
+@tls mut u32 calls = 0
+@tls mut ?Log log = some(Log(seed))
+
+u32 work(u32 k) {
+    calls += 1
+    seed += PRIMES[k as usize]
+    seed + calls
+}
+
+u8 main() {
+    io::println("main: FIRST % seed %", FIRST, seed)
+    a := context { work(1) }->join()
+    io::println("context: %", a)
+    io::println("main: % %", work(3), calls)
+    log = some(Log(1))
+    0
+}

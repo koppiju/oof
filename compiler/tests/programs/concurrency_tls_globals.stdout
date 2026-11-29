@@ -1,0 +1,10 @@
+init PRIMES
+init seed
+main: FIRST 20 seed 100
+init seed
+drop log 100
+context: 104
+main: 108 1
+drop log 100
+drop log 1
+drop log 0

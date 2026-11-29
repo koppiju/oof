@@ -339,11 +339,26 @@ void oofrt_task_view(oofrt_task *task, oofrt_header *root, bool exclusive, const
     task->views[task->nviews++] = v;
 }
 
+/* set once by `main` before any context starts (thread creation orders the write before the reads) */
+static void (*oofrt_thread_start)(void);
+static void (*oofrt_thread_end)(void);
+
+void oofrt_thread_hooks(void (*start)(void), void (*end)(void)) {
+    oofrt_thread_start = start;
+    oofrt_thread_end = end;
+}
+
 static void *oofrt_task_main(void *arg) {
     oofrt_task *t = arg;
     oofrt_tid = t->id;
     oofrt_current_task = t;
+    if (oofrt_thread_start) {
+        oofrt_thread_start();
+    }
     t->run(t->env);
+    if (oofrt_thread_end) {
+        oofrt_thread_end();
+    }
     return NULL;
 }
 
