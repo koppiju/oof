@@ -64,7 +64,7 @@ use std::collections::{HashMap, HashSet};
 use crate::datastructures::ir::hir;
 use crate::datastructures::ir::mir;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{Def, DefId};
+use crate::datastructures::types::def::{Def, DefId, DefKind};
 use crate::datastructures::types::sigs::{FnSig, ParamSig, Typed};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
@@ -107,7 +107,12 @@ fn add_lifted_fn(
     params: Vec<ParamSig>,
     ret: TyId,
 ) -> DefId {
-    let (kind, module) = (program.def(def).kind, program.def(def).module);
+    // a function lifted out of a global's initializer is a plain function
+    let kind = match program.def(def).kind {
+        DefKind::Static => DefKind::Fn,
+        kind => kind,
+    };
+    let module = program.def(def).module;
     let lifted = program.defs.add(Def { kind, name, module, parent: Some(def), is_pub: false, span });
     let static_mode = typed.fns.get(&def).map(|s| s.static_mode).unwrap_or_default();
     let sig = FnSig {
