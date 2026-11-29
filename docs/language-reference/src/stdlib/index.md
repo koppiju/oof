@@ -31,7 +31,8 @@ error: dependencies are not supported yet
 | [`std.env`](std.md#stdenv) | arguments, environment variables, current directory | preview, since 0.0.8 |
 | [`std.time`](std.md#stdtime) | `Duration`, `Instant`, wall clock, `sleep` | preview, since 0.0.8 |
 | [`std.random`](std.md#stdrandom) | system randomness, a seeded generator | preview, since 0.0.8 |
-| [`std.process`](std.md#stdprocess) | `pid`, `exit` | preview, since 0.0.8 |
+| [`std.process`](std.md#stdprocess) | `pid`, `exit`, `Command`, linear `Child`, exit statuses, pipes | preview, since 0.0.8 |
+| [`std.mem`](std.md#stdmem) | copying elements between slices and growable arrays | preview, since 0.0.8 |
 | [`std.str`](std.md#stdstr), [`std.path`](std.md#stdpath) | byte-string and path helpers | preview, since 0.0.8 |
 | [`sal.*`](sal.md) | `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process` | preview, since 0.0.8 |
 | `cix.*`, `std.num`, `std.bits`, `std.math` | compiler intrinsics and the numeric core | planned |

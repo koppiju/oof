@@ -105,8 +105,15 @@ caller owns every block it gets (see [Unsafe code and FFI](../unsafe.md)).
 
 ## `sal.process`
 
-`u32 pid()`, the id of the process, and `never exit(u8 code)`, like `sal.rt::exit`. Starting other programs
-(`spawn`, `wait`) is planned.
+`u32 pid()`, the id of the process, and `never exit(u8 code)`, like `sal.rt::exit`.
+
+`Spawned spawn([]char argv, usize argc, Pipes pipes) !ProcessErr` starts the program `argv[0]` with the `argc`
+arguments in `argv`, each followed by a zero byte, through `posix_spawnp` (searched in `PATH`). `Pipes(stdin,
+stdout, stderr)` selects the streams connected to pipes. The result is linear: `child, stdin, stdout, stderr :=
+spawned` gives the `Child` and the parent's pipe ends (`?fs::File`). `ExitStatus c->wait() !ProcessErr` waits for
+the process, also across interruptions by signals (the linear handle is consumed, so the process is always
+reaped), and returns `Exited(code)` or `Signaled(signal)`. `close(?fs::File)` closes an optional pipe end.
+`unsafe File fs::File::from_fd(i32 fd)` turns an open file descriptor into a `File`.
 
 ## The port `posix`
 

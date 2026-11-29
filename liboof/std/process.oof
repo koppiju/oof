@@ -1,6 +1,24 @@
-// The running process. Built on `sal.process`.
+// The running process, and other programs: build a `Command`, start it as a `Child` and wait for it. Built on
+// `sal.process`.
+//
+//     mut cmd := process::Command("ls")
+//     cmd.arg("-l")
+//     status := cmd.status()!          // runs `ls -l` and waits for it
+//     out := process::Command("date").output()!   // captures standard output
 
+use sal.fs
 use sal.process
+use .fs as stdfs
+use .mem
+
+// From `sal.process`: `ProcessErr`, why starting or waiting for a program failed; `ExitStatus`, how a process
+// ended (`Exited(code)` or `Signaled(signal)`, `s.success()`).
+pub use sal.process::{ ExitStatus, ProcessErr }
+// `FsErr`: why reading or writing a pipe failed.
+pub use sal.fs::{ FsErr }
+
+// Why running a program and collecting its output failed.
+pub errset RunErr = ProcessErr | FsErr
 
 // The id of the process.
 pub u32 pid() { process::pid() }
@@ -8,3 +26,104 @@ pub u32 pid() { process::pid() }
 // Ends the process with the exit status `code`. Buffered standard output is written first; destructors do not
 // run.
 pub never exit(u8 code) { process::exit(code) }
+
+// A program to start: its name or path, its arguments, and which of its standard streams are connected to pipes
+// (the others are inherited from this process).
+pub struct Command([char] program, [[char]] args, u1 pipe_stdin, u1 pipe_stdout, u1 pipe_stderr)
+
+impl Command {
+    // The command that starts `program` (searched in `PATH` unless it contains a `/`) without arguments:
+    // `Command("ls")`.
+    pub Self init([]char program) {
+        Self(mem::to_array(program), new [[char]], false, false, false)
+    }
+
+    // Adds the argument `a`.
+    pub u0 mut.arg([]char a) {
+        this.args.push(mem::to_array(a))
+    }
+
+    // Connects the program's standard input to a pipe: write to it through `Child::stdin`.
+    pub u0 mut.pipe_stdin() { this.pipe_stdin = true }
+
+    // Connects the program's standard output to a pipe: read it through `Child::stdout`.
+    pub u0 mut.pipe_stdout() { this.pipe_stdout = true }
+
+    // Connects the program's standard error to a pipe: read it through `Child::stderr`.
+    pub u0 mut.pipe_stderr() { this.pipe_stderr = true }
+
+    // Starts the program.
+    pub Child .spawn() !ProcessErr {
+        mut [char] argv = mem::to_array(this.program[..])
+        argv.push('\0')
+        for &a in this.args[..] {
+            mem::append(&mut argv, a[..])
+            argv.push('\0')
+        }
+        pipes := process::Pipes(this.pipe_stdin, this.pipe_stdout, this.pipe_stderr)
+        child, stdin, stdout, stderr := process::spawn(argv[..], this.args.len + 1, pipes)!
+        Child(child, stdin, stdout, stderr)
+    }
+
+    // Starts the program and waits for it to end.
+    pub ExitStatus .status() !ProcessErr { this.spawn()!->wait()! }
+
+    // Starts the program with its standard output connected to a pipe, collects the output and waits for the
+    // program to end.
+    pub Output .output() !RunErr {
+        mut cmd := Command(this.program[..])
+        for &a in this.args[..] { cmd.arg(a[..]) }
+        cmd.pipe_stdout()
+        cmd.pipe_stderr = this.pipe_stderr
+        mut child := cmd.spawn()!
+        mut [u8] bytes = new [u8]
+        if some(out) = child.take_stdout() {
+            mut f := out
+            stdfs::read_to_end(&mut f, &mut bytes) catch e {
+                f->close() catch {}
+                discard child->wait() catch { ExitStatus::Exited(0) }
+                oof e
+            }
+            f->close() catch {}
+        }
+        status := child->wait()!
+        Output(status, bytes)
+    }
+}
+
+// What a program wrote to its standard output, and how it ended.
+pub struct Output(pub ExitStatus status, pub [u8] stdout)
+
+// A started program with the parent's ends of its pipes. Linear: it must be waited for with `c->wait()`.
+@linear
+pub struct Child(process::Child child, ?fs::File stdin, ?fs::File stdout, ?fs::File stderr)
+
+impl Child {
+    // The id of the process.
+    pub u32 .pid() { this.child.pid() }
+
+    // The pipe to the program's standard input (if the command connected it); taking it gives the responsibility
+    // to close it, which the program sees as the end of its input.
+    pub ?fs::File mut.take_stdin() { replace(&mut this.stdin, none) }
+
+    // The pipe from the program's standard output (if the command connected it).
+    pub ?fs::File mut.take_stdout() { replace(&mut this.stdout, none) }
+
+    // The pipe from the program's standard error (if the command connected it).
+    pub ?fs::File mut.take_stderr() { replace(&mut this.stderr, none) }
+
+    // Closes the pipes not taken (first the program's input, so that it sees its end) and waits for the program
+    // to end.
+    pub ExitStatus wait(Self c) !ProcessErr {
+        child, stdin, stdout, stderr := c
+        process::close(stdin)
+        process::close(stdout)
+        process::close(stderr)
+        child->wait()!
+    }
+
+    // Like `wait`, ignoring errors; used where a `Child` is given up.
+    u0 drop(Self self) {
+        discard Child::wait(self) catch { ExitStatus::Exited(0) }
+    }
+}

@@ -1,9 +1,97 @@
-// The running process.
+// Processes: the running process, and starting other programs and waiting for them.
 
+use .fs
 use .sys
+
+// Why starting or waiting for a program failed.
+pub errset ProcessErr ( NOT_FOUND, DENIED, INTERRUPTED, INVALID, TOO_MANY, OTHER )
+
+// The process error of the helper error code `code`.
+ProcessErr error(i64 code) {
+    if code == sys::NOT_FOUND { return ProcessErr::NOT_FOUND }
+    if code == sys::DENIED { return ProcessErr::DENIED }
+    if code == sys::INTERRUPTED { return ProcessErr::INTERRUPTED }
+    if code == sys::INVALID { return ProcessErr::INVALID }
+    if code == sys::TOO_MANY { return ProcessErr::TOO_MANY }
+    ProcessErr::OTHER
+}
 
 // The id of the process.
 pub u32 pid() { unsafe sys::getpid() as u32 }
 
 // Ends the process with the exit status `code`, like `sal.rt::exit`.
 pub never exit(u8 code) { unsafe sys::exit(code as i32) }
+
+// How a process ended: with an exit status, or killed by a signal.
+@copy
+@impl(Fmt, Eq)
+pub enum ExitStatus(Exited(u8 code), Signaled(u8 signal))
+
+impl ExitStatus {
+    // Whether the process exited with status 0.
+    pub u1 .success() { *this == ExitStatus::Exited(0) }
+}
+
+// A started process. Linear: it must be waited for with `c->wait()`.
+@linear
+pub struct Child(i32 pid)
+
+// A started process and the parent's ends of the pipes connected to its standard streams (`none` for an
+// inherited stream). Linear: take it apart with `child, stdin, stdout, stderr := s`.
+@linear
+pub struct Spawned(pub Child child, pub ?fs::File stdin, pub ?fs::File stdout, pub ?fs::File stderr)
+
+// Which standard streams of a new process are connected to pipes.
+@copy
+pub struct Pipes(pub u1 stdin, pub u1 stdout, pub u1 stderr)
+
+// Starts the program `argv[0]` (searched in `PATH` unless it contains a `/`) with the `argc` arguments in `argv`,
+// each followed by a zero byte (`"ls\0-l\0"`); `argv[0]` is also the program's name for itself.
+pub Spawned spawn([]char argv, usize argc, Pipes pipes) !ProcessErr {
+    mut u8 bits = 0
+    if pipes.stdin { bits += 1 }
+    if pipes.stdout { bits += 2 }
+    if pipes.stderr { bits += 4 }
+    mut [i32; 3] fds = [-1; 3]
+    id := unsafe sys::oofsal_spawn(argv as #char, argv.len, argc, bits, &mut fds as #mut i32)
+    if id < 0 { oof error(-id) }
+    Spawned(Child(id as i32), pipe_end(fds[0]), pipe_end(fds[1]), pipe_end(fds[2]))
+}
+
+impl Spawned {
+    // Closes the pipes and waits for the process (errors are ignored); used where a `Spawned` is given up.
+    u0 drop(Self self) {
+        child, stdin, stdout, stderr := self
+        close(stdin)
+        close(stdout)
+        close(stderr)
+        discard child->wait() catch { ExitStatus::Exited(0) }
+    }
+}
+
+// Closes `f` if there is one; errors are ignored (the descriptor is released anyway).
+pub u0 close(?fs::File f) {
+    if some(file) = f { file->close() catch {} }
+}
+
+// The file of a pipe end, `none` for -1.
+?fs::File pipe_end(i32 fd) {
+    if fd < 0 { return none }
+    unsafe fs::File::from_fd(fd)
+}
+
+impl Child {
+    // The id of the process.
+    pub u32 .pid() { this.pid as u32 }
+
+    // Waits for the process to end (also across interruptions by signals) and releases it.
+    pub ExitStatus wait(Self c) !ProcessErr {
+        mut u8 kind = 0
+        mut i32 code = 0
+        r := unsafe sys::oofsal_wait(c.pid, &mut kind as #mut u8, &mut code as #mut i32)
+        Child::drop(c)
+        if r < 0 { oof error(-r) }
+        if kind == 1 { return ExitStatus::Signaled(code as u8) }
+        ExitStatus::Exited(code as u8)
+    }
+}

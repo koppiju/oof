@@ -1,0 +1,50 @@
+//@ run
+// `std.process`: starting programs with arguments, exit statuses, capturing output, pipes to standard input and
+// output, and a program that does not exist.
+use std.io
+use std.process::{ Command, ExitStatus }
+use std.process
+
+u8 main() {
+    io::println("before the child")
+    mut echo := Command("echo")
+    echo.arg("hello from")
+    echo.arg("a child")
+    status := echo.status()!!
+    io::println(f"echo: {status}, success {status.success()}")
+    mut sh := Command("sh")
+    sh.arg("-c")
+    sh.arg("exit 3")
+    io::println(f"sh: {sh.status()!!}")
+    mut kill := Command("sh")
+    kill.arg("-c")
+    kill.arg("kill -9 $$")
+    io::println(f"killed: {kill.status()!!}")
+    mut captured := Command("echo")
+    captured.arg("captured")
+    out := captured.output()!!
+    io::println(f"output: {out.stdout.len} bytes, {out.status}")
+    missing := Command("no-such-program-for-oof").status() catch e {
+        io::println(f"missing: {e}")
+        ExitStatus::Exited(127)
+    }
+    io::println(f"missing status {missing}")
+    mut cat := Command("cat")
+    cat.pipe_stdin()
+    cat.pipe_stdout()
+    mut child := cat.spawn()!!
+    if some(input) = child.take_stdin() {
+        mut f := input
+        discard f.write("through two pipes\n") catch { 0 }
+        f->close() catch {}
+    }
+    if some(output) = child.take_stdout() {
+        mut f := output
+        mut [char; 64] buf = ['\0'; 64]
+        n := f.read(&mut buf) catch { 0 }
+        f->close() catch {}
+        if n <= buf.len { io::print(buf[..n]) }
+    }
+    io::println(f"cat: {child->wait()!!}, pid was positive: {process::pid() > 0}")
+    0
+}
