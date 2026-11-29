@@ -1,0 +1,23 @@
+//@ panic: runtime check L
+//@ hbc: full
+// The lifetime checks of a destruction also cover objects the destruction defers to bound its stack usage (book:
+// `hbc/destruction.md`, "Stack usage"): a link from outside into a node deep inside a list keeps the destruction of
+// the list from freeing it. (The optimized analysis rejects the program: `destroy_deep_linked_refuted.oof`.)
+use std.io
+
+struct Node(i64 value, ?*Node next)
+
+u8 main() {
+    mut ?&Node deep = none
+    {
+        mut ?*Node h = none
+        for i in 0..10000 {
+            node := new Node(i as i64, h)
+            if i == 10 { deep = some(&*node) }
+            h = some(node)
+        }
+        io::println("built the list")
+    }
+    if some(n) = deep { io::println(f"unreachable {n.value}") }
+    0
+}

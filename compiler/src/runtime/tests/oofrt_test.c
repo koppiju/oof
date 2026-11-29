@@ -126,6 +126,43 @@ static void concurrency_tests(void) {
     oofrt_free(n2, OOFRT_HEADER_WORDS);
 }
 
+/* the destruction work list: items run last in, first out, may push further items (beyond the inline capacity), and
+ * a nested drain stops at its own mark */
+static uintptr_t work_trace[256];
+static size_t work_traced;
+
+static void work_record(void *p, uintptr_t aux, const oofrt_site *s) {
+    (void)p;
+    (void)s;
+    work_trace[work_traced++] = aux;
+}
+
+static void work_fan_out(void *p, uintptr_t aux, const oofrt_site *s) {
+    work_record(p, aux, s);
+    if (aux == 0) {
+        for (uintptr_t i = 100; i > 0; i--) {
+            oofrt_work_push(work_record, NULL, i, s);
+        }
+        size_t mark = oofrt_work_mark();
+        oofrt_work_push(work_record, NULL, 1000, s);
+        oofrt_work_drain(mark);
+        assert(oofrt_work_mark() == mark);
+    }
+}
+
+static void work_list_tests(void) {
+    size_t mark = oofrt_work_mark();
+    oofrt_work_push(work_record, NULL, 200, &site);
+    oofrt_work_push(work_fan_out, NULL, 0, &site);
+    oofrt_work_drain(mark);
+    assert(oofrt_work_mark() == mark && work_traced == 103);
+    assert(work_trace[0] == 0 && work_trace[1] == 1000);
+    for (uintptr_t i = 1; i <= 100; i++) {
+        assert(work_trace[i + 1] == i);
+    }
+    assert(work_trace[102] == 200);
+}
+
 int main(void) {
     /* allocation gives a zeroed header and an aligned payload */
     long *p = oofrt_alloc(sizeof(long), _Alignof(long), OOFRT_HEADER_WORDS);
@@ -247,6 +284,7 @@ int main(void) {
     oofrt_free(p, OOFRT_HEADER_WORDS);
     exposure_tests();
     concurrency_tests();
+    work_list_tests();
     puts("ok");
     return 0;
 }

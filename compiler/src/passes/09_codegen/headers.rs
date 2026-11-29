@@ -53,6 +53,12 @@ impl Cx<'_> {
         format!("oofrt_buffer_free({buf}, {});", self.headers.buffer(elem).words())
     }
 
+    /// C statement freeing the element storage `data` (its payload address) of a growable array of `[elem]`, without
+    /// clearing a handle.
+    pub(crate) fn storage_free_call(&self, elem: TyId, data: &str) -> String {
+        format!("oofrt_free({data}, {});", self.headers.buffer(elem).words())
+    }
+
     /// C statement growing the growable array `buf` (an `oofrt_buffer` lvalue) of `[elem]` by one free slot;
     /// `elem_layout` are the size and alignment arguments, `holder` the header expression of the root holding the
     /// handle and `site` the site expression of the relocation check. Storage whose header has no ownership parent

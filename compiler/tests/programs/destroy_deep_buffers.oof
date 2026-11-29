@@ -1,0 +1,43 @@
+//@ run
+//@ hbc: optimized
+// Destroying deep structures held in growable arrays takes stack space independent of their depth (book:
+// `hbc/destruction.md`, "Stack usage"): a chain of owners in arrays, a chain of arrays holding their elements
+// inline, and a wide array of short lists.
+use std.io
+
+struct Dir(i64 id, [*Dir] subs)
+
+struct Inline(i64 id, [Inline] subs)
+
+struct Node(i64 value, ?*Node next)
+
+u8 main() {
+    n := 500000
+    {
+        mut root := new Dir(0, new [*Dir])
+        for i in 1..n {
+            mut d := new Dir(i as i64, new [*Dir])
+            d.subs.push(root)
+            root = d
+        }
+        io::println(f"built the chain of owners in arrays: {root.subs.len}")
+    }
+    {
+        mut root := Inline(0, new [Inline])
+        for i in 1..n {
+            mut d := Inline(i as i64, new [Inline])
+            d.subs.push(root)
+            root = d
+        }
+        io::println(f"built the chain of inline elements: {root.subs.len}")
+    }
+    {
+        mut lists := new [?*Node]
+        for i in 0..n {
+            lists.push(some(new Node(i as i64, some(new Node(-1, none)))))
+        }
+        io::println(f"built the wide array: {lists.len}")
+    }
+    io::println("destroyed all three")
+    0
+}

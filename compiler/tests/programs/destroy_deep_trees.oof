@@ -1,0 +1,59 @@
+//@ run
+//@ hbc: optimized
+// Destroying deep trees takes stack space independent of their depth (book: `hbc/destruction.md`, "Stack usage"):
+// degenerate binary trees that grow to the left, to the right, and in both directions (a comb), and a deep
+// expression tree of an enum with owner payloads.
+use std.io
+
+struct Tree(i64 value, ?*Tree left, ?*Tree right)
+
+enum Expr(
+    Lit(i64),
+    Neg(*Expr),
+    Add(*Expr, *Expr),
+)
+
+// iterative along the left operands (the deep side), recursive on the right ones (leaves here)
+i64 eval(&Expr e) {
+    mut i64 sign = 1
+    mut i64 sum = 0
+    mut &Expr cur = e
+    loop {
+        match cur {
+            Expr::Lit(v) => { return sum + sign * v }
+            Expr::Neg(inner) => { sign = -sign; cur = &*inner }
+            Expr::Add(a, b) => { sum += sign * eval(&*b); cur = &*a }
+        }
+    }
+}
+
+u8 main() {
+    n := 1000000
+    {
+        mut ?*Tree t = none
+        for i in 0..n { t = some(new Tree(i as i64, t, none)) }
+        io::println("built the left tree")
+    }
+    {
+        mut ?*Tree t = none
+        for i in 0..n { t = some(new Tree(i as i64, none, t)) }
+        io::println("built the right tree")
+    }
+    {
+        mut ?*Tree t = none
+        for i in 0..n { t = some(new Tree(i as i64, t, some(new Tree(-1, none, none)))) }
+        io::println("built the comb")
+    }
+    {
+        mut e := new Expr::Lit(1)
+        for i in 0..n {
+            e = match i % 2 {
+                0 => new Expr::Neg(e),
+                _ => new Expr::Add(e, new Expr::Lit(0)),
+            }
+        }
+        io::println(f"built the expression: {eval(&*e)}")
+    }
+    io::println("destroyed everything")
+    0
+}

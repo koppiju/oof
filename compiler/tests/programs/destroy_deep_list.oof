@@ -1,0 +1,45 @@
+//@ run
+//@ hbc: optimized
+// Destroying long lists takes stack space independent of their length (book: `hbc/destruction.md`, "Stack
+// usage"): a singly linked list of three million nodes, and a doubly linked one whose back links are released and
+// whose nodes are checked when it is destroyed as a group.
+use std.io
+
+struct Node(i64 value, ?*mut Node next)
+
+struct DNode(i64 value, ?*DNode next, ?&mut DNode prev)
+
+struct DList(?*DNode head, ?&mut DNode tail)
+
+impl DList {
+    u0 mut.push_back(i64 value) {
+        mut node := new DNode(value, none, this.tail)
+        &mut DNode new_tail = &mut *node
+        if some(t) = this.tail {
+            t.next = some(node)
+        } else {
+            this.head = some(node)
+        }
+        this.tail = some(new_tail)
+    }
+}
+
+u8 main() {
+    {
+        mut ?*mut Node h = none
+        for i in 0..3000000 {
+            mut node := new Node(i as i64, none)
+            if some(mut old) = h { node.next = some(old) }
+            h = some(node)
+        }
+        io::println("built the list")
+    }
+    io::println("destroyed the list")
+    {
+        mut l := DList(none, none)
+        for i in 0..1000000 { l.push_back(i as i64) }
+        io::println("built the doubly linked list")
+    }
+    io::println("destroyed the doubly linked list")
+    0
+}

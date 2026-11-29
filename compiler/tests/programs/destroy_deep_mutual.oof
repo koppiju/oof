@@ -1,0 +1,35 @@
+//@ run
+//@ hbc: optimized
+// Destroying a deep structure of mutually recursive types takes stack space independent of its depth (book:
+// `hbc/destruction.md`, "Stack usage"): a chain alternating between two struct types, owned through optionals, and
+// one alternating between a struct and an enum.
+use std.io
+
+struct Even(i64 n, ?*Odd next)
+struct Odd(i64 n, ?*Even next)
+
+struct Cell(i64 n, Link next)
+
+enum Link(
+    End,
+    Cons(*Cell),
+)
+
+u8 main() {
+    n := 1000000
+    {
+        mut ?*Even e = none
+        for i in 0..n {
+            o := new Odd(i as i64, e)
+            e = some(new Even(i as i64, some(o)))
+        }
+        io::println("built the chain of two structs")
+    }
+    {
+        mut Link l = Link::End
+        for i in 0..n { l = Link::Cons(new Cell(i as i64, l)) }
+        io::println("built the chain of a struct and an enum")
+    }
+    io::println("destroyed both")
+    0
+}

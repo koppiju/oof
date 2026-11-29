@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use super::Cx;
+use super::work_list::StepOf;
 use crate::datastructures::ir::mir::{self, Callee, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -134,7 +135,13 @@ impl<'a> Cx<'a> {
             return String::new();
         }
         let g = self.isolation_glue(ty);
-        format!("{g}({ptr}, {iso});")
+        if !self.defers(StepOf::Isolation, ty) {
+            return format!("{g}({ptr}, {iso});");
+        }
+        let step = format!("{g}_step");
+        let cty = self.cty_ref(ty);
+        let item = self.work_trampoline(&step, &format!("{step}(({cty} *)p, (oofrt_iso *)aux);"));
+        Self::push_work(&item, ptr, iso, "NULL")
     }
 
     fn isolation_glue(&mut self, ty: TyId) -> String {
@@ -144,15 +151,31 @@ impl<'a> Cx<'a> {
         let name = format!("oof_iso_{}", ty.0);
         let cty = self.cty_ref(ty);
         let _ = writeln!(self.glue_protos, "static void {name}({cty} *p, oofrt_iso *iso);");
+        if self.is_recursive(ty) {
+            let _ = writeln!(self.glue_protos, "static void {name}_step({cty} *p, oofrt_iso *iso);");
+        }
         self.iso_names.insert(ty, name.clone());
         self.iso_queue.push(ty);
         name
     }
 
-    /// Emits the body of the isolation glue of `ty`.
+    /// Emits the isolation glue of `ty`; for a recursive type, an entry and a step that defers the nested recursive
+    /// values to the work list (`work_list.rs`): the check collects roots and links, in any order.
     pub(crate) fn gen_isolation_glue(&mut self, ty: TyId) {
         let name = self.iso_names[&ty].clone();
         let cty = self.cty(ty);
+        let params = format!("{cty} *p, oofrt_iso *iso");
+        if self.is_recursive(ty) {
+            let body = self.generating_step(StepOf::Isolation, |cx| cx.isolation_body(ty));
+            self.emit_split_glue(&name, &format!("{name}_step"), &params, "p, iso", &format!("    (void)iso;\n{body}"));
+        } else {
+            let body = self.isolation_body(ty);
+            let _ = writeln!(self.glue_bodies, "static void {name}({params}) {{\n    (void)iso;\n{body}}}\n");
+        }
+    }
+
+    /// The statements of the isolation glue of `ty` (on the value `*p`).
+    fn isolation_body(&mut self, ty: TyId) -> String {
         let mut b = String::new();
         match self.kind(ty).clone() {
             TyKind::Link { .. } => b.push_str("    oofrt_iso_link(iso, p->root);\n"),
@@ -184,7 +207,7 @@ impl<'a> Cx<'a> {
                 }
             }),
         }
-        let _ = writeln!(self.glue_bodies, "static void {name}({cty} *p, oofrt_iso *iso) {{\n    (void)iso;\n{b}}}\n");
+        b
     }
 
     /// The statements of the isolation glue of an owner `*p` with target type `target`.

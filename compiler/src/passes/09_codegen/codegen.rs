@@ -46,6 +46,7 @@
 //!   `arith`, `runtime_ops`, `terminators` and `intrinsics`,
 //! - `types.rs`: C types and type definitions,
 //! - `destruction.rs`: destroy glue and the glue of the destruction-group phases,
+//! - `work_list.rs`: the phase glue of recursive types, which defers nested values to the runtime work list,
 //! - `headers.rs`: header expressions and allocation functions of heap roots, by root type,
 //! - `ownership.rs`: ownership glue (`o`, `O`) for the ownership parents and root labels,
 //! - `descent.rs`: the glue of the ownership checks lowered as a descent of the moved value,
@@ -70,6 +71,7 @@ mod link_repr;
 mod ownership;
 mod symbols;
 mod types;
+mod work_list;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -147,6 +149,11 @@ pub(crate) struct Cx<'a> {
     glue_queue: Vec<TyId>,
     phase_names: HashMap<(destruction::Phase, TyId), String>,
     phase_queue: Vec<(destruction::Phase, TyId)>,
+    /// whether a type is recursive, and the work items emitted so far (`work_list.rs`)
+    recursive: HashMap<TyId, bool>,
+    work_items: HashSet<String>,
+    /// the family whose recursive step is being generated (`work_list.rs`)
+    step_of: Option<work_list::StepOf>,
     /// ownership glue (`ownership.rs`)
     pub(crate) owner_walk_names: HashMap<(ownership::OwnerWalk, TyId), String>,
     pub(crate) owner_walk_queue: Vec<(ownership::OwnerWalk, TyId)>,
@@ -217,6 +224,9 @@ impl<'a> Cx<'a> {
             glue_queue: Vec::new(),
             phase_names: HashMap::new(),
             phase_queue: Vec::new(),
+            recursive: HashMap::new(),
+            work_items: HashSet::new(),
+            step_of: None,
             owner_walk_names: HashMap::new(),
             owner_walk_queue: Vec::new(),
             descent_scopes: Vec::new(),

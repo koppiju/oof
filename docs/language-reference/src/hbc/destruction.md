@@ -158,6 +158,23 @@ u0 escape(&mut Holder h) {
 }   // `x` is destroyed, then the storage of `s` is checked: `h.r` still links into it, check L fails
 ```
 
+## Stack usage
+
+Destroying a value takes stack space bounded by its type, never proportional to the data (*since 0.0.6*): a list of
+millions of nodes, a degenerate tree or a deep chain of growable arrays is destroyed without a stack overflow. For a
+recursive type (one that can contain a value of itself through owners or growable arrays), the destruction does not
+descend into the objects such a value owns with nested calls; it keeps them on a work list of the running thread
+and processes them one after the other. The protocol above is unchanged: destructors still run each object before
+the objects it owns, fields in declaration order and elements in index order, and every lifetime check is performed
+as before. The work list needs no memory of its own while at most a few dozen objects are pending (always for lists,
+and for trees with up to a few dozen pending subtrees); beyond that it grows on the heap, and the memory is released
+when the destruction ends. The runtime checks that visit everything a value owns (the ownership checks and their
+bookkeeping, the isolation check of a context, the test `owns`) work the same way.
+
+Only the destruction itself is bounded: a destructor that destroys values of its own (for example one that unpacks
+its receiver and destroys the parts it takes) runs a complete destruction nested inside the current one, like any
+other function call.
+
 ## Cost
 
 When the compiler can prove that no link from outside a group can exist at the time of destruction, steps 2 and 3

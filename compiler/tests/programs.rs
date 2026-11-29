@@ -28,6 +28,9 @@ struct Directives {
     report_all: Vec<String>,
     /// compile with full instrumentation (`--hbc=full`)
     hbc_full: bool,
+    /// compile with optimized instrumentation only (`//@ hbc: optimized`): no differential run with full
+    /// instrumentation
+    hbc_optimized: bool,
 }
 
 fn directives(src: &str) -> Directives {
@@ -46,7 +49,11 @@ fn directives(src: &str) -> Directives {
             "compile-fail" => d.compile_fail = Some(val),
             "report" => d.report.push(val),
             "report-all" => d.report_all.push(val),
-            "hbc" => d.hbc_full = val == "full",
+            "hbc" => match val.as_str() {
+                "full" => d.hbc_full = true,
+                "optimized" => d.hbc_optimized = true,
+                other => panic!("unknown `hbc` directive value `{other}`"),
+            },
             other => panic!("unknown directive `{other}`"),
         }
     }
@@ -96,7 +103,7 @@ fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     // differential: the fully instrumented program behaves identically
-    if !d.hbc_full {
+    if !d.hbc_full && !d.hbc_optimized {
         let full_exe = out_dir.join(format!("{name}.full"));
         let full = build_and_run(path, &full_exe, Options { hbc: HbcMode::Full, ownership_repr: repr, ..Options::default() })?;
         if full.stdout != output.stdout || full.status.code() != output.status.code() {
