@@ -205,8 +205,10 @@ pub(crate) enum Event {
         from: BTreeSet<Tgt>,
         into: BTreeSet<Tgt>,
     },
-    /// a value that owns heap storage leaves the regions of the function's locals (for the `departs` summary)
-    Departs,
+    /// a value that owns heap storage leaves the regions of the function's locals (for the `departs` summary):
+    /// `None` into storage the callers do not know either; `Some(params)` only into storage these parameters give
+    /// access to (the `departs_into` summary), which the callers know
+    Departs(Option<BTreeSet<u32>>),
     /// a holder receives a link into heap storage of these regions (or a callee given a link into them may create
     /// one)
     HeapLink(BTreeSet<Root>),
@@ -510,7 +512,14 @@ impl<'r> LinkFlow<'r> {
             tg.remove(&Tgt::Exposed);
         }
         match pos {
-            Pos::In { local, .. } if local == RETURN_PLACE => self.escape(s, &tg, Escape::Returned, ev),
+            Pos::In { local, .. } if local == RETURN_PLACE => {
+                // an owning value in the return place belongs to no carrier any more; for the callers it arrives
+                // in the call's destination, which their own analysis follows
+                if into.owning {
+                    Self::mark_departed(s);
+                }
+                self.escape(s, &tg, Escape::Returned, ev)
+            }
             Pos::In { local, .. } => self.store_in(s, local, tg, into.whole, ev),
             Pos::At(at) => {
                 // an object in heap storage lies in the region of some carrier, as long as none has left
@@ -519,7 +528,7 @@ impl<'r> LinkFlow<'r> {
                 let (inside, outside): (BTreeSet<Tgt>, BTreeSet<Tgt>) =
                     at.into_iter().partition(|t| matches!(t, Tgt::Local(x) if self.tracks(*x)) || heap(t));
                 if into.owning && !outside.is_empty() {
-                    Self::depart(s, ev);
+                    Self::depart_into(s, &outside, ev);
                 }
                 if tg.is_empty() {
                     return;
@@ -528,8 +537,13 @@ impl<'r> LinkFlow<'r> {
                     self.store_in(s, x, tg.clone(), false, ev);
                 }
                 if !outside.is_empty() {
-                    ev(Event::StoresInto(outside.clone()));
-                    if outside.iter().all(|t| t.param().is_some()) {
+                    // links derived from the parameters stored behind parameters are the `mixes` summary, which
+                    // tells the callers exactly what is stored where; anything else is a link they cannot follow
+                    let behind_params = outside.iter().all(|t| t.param().is_some());
+                    if !behind_params || tg.iter().any(|t| t.param().is_none()) {
+                        ev(Event::StoresInto(outside.clone()));
+                    }
+                    if behind_params {
                         ev(Event::Mixes { from: tg.clone(), into: outside });
                         self.escape(s, &tg, Escape::IntoParam, ev);
                     } else {
@@ -543,15 +557,29 @@ impl<'r> LinkFlow<'r> {
     /// Whether a value that owns heap storage may have left the regions of the function's locals (it was stored
     /// into storage that belongs to none of them, or given to a callee that may have done so). A link into heap
     /// storage may then point into an object that no local owns any more.
-    fn departed(s: &Pts) -> bool {
+    pub(super) fn departed(s: &Pts) -> bool {
         s.contains_key(&RETURN_PLACE)
     }
 
     /// Records that a value that owns heap storage leaves the regions of the function's locals (see
     /// [`departed`](Self::departed); the mark is kept under the return place, which holds no links otherwise).
     fn depart(s: &mut Pts, ev: &mut dyn FnMut(Event)) {
+        Self::mark_departed(s);
+        ev(Event::Departs(None));
+    }
+
+    /// Records that a value that owns heap storage may have left the regions of the function's locals, without an
+    /// event for the summaries (see [`departed`](Self::departed)).
+    fn mark_departed(s: &mut Pts) {
         s.entry(RETURN_PLACE).or_default().insert(Tgt::Exposed);
-        ev(Event::Departs);
+    }
+
+    /// Records that a value that owns heap storage leaves the regions of the function's locals for storage that
+    /// links with the `targets` reach: for the callers, it stays in their storage if all of them name parameters.
+    fn depart_into(s: &mut Pts, targets: &BTreeSet<Tgt>, ev: &mut dyn FnMut(Event)) {
+        let params: Option<BTreeSet<u32>> = targets.iter().map(|t| t.param()).collect();
+        Self::mark_departed(s);
+        ev(Event::Departs(params));
     }
 
     /// The value of `rv` is stored into `dest`.
@@ -642,11 +670,22 @@ impl<'r> LinkFlow<'r> {
         ev(Event::StoresInto(reached));
     }
 
-    /// A call of `f` (`None`: an unknown function), which may take owned storage out of the regions of the locals
-    /// it reaches.
-    fn called(&self, s: &mut Pts, f: Option<DefId>, ev: &mut dyn FnMut(Event)) {
-        if f.and_then(|f| self.summaries.departs(f)) != Some(false) {
-            Self::depart(s, ev);
+    /// A call of `f` (`None`: an unknown function), given `args`, which may take owned storage out of the regions
+    /// of the locals it reaches: anywhere, or into storage an argument gives access to (which may belong to no
+    /// local of this function).
+    fn called(&self, s: &mut Pts, f: Option<DefId>, args: &[Arg], ev: &mut dyn FnMut(Event)) {
+        let Some(f) = f.filter(|f| self.summaries.departs(*f) == Some(false)) else {
+            return Self::depart(s, ev);
+        };
+        let mut into: BTreeSet<Tgt> = BTreeSet::new();
+        for (_, a) in args.iter().enumerate().filter(|(i, _)| self.summaries.departs_into(f, *i)) {
+            // storage in the regions of tracked locals stays in them; the callers' storage this function reaches
+            // through its own parameters is theirs to follow
+            let local = |t: &Tgt| matches!(t, Tgt::Local(x) | Tgt::Owned(x) if self.tracks(*x));
+            into.extend(self.reachable(s, &a.targets).into_iter().filter(|t| !local(t)));
+        }
+        if !into.is_empty() {
+            Self::depart_into(s, &into, ev);
         }
     }
 
@@ -656,8 +695,12 @@ impl<'r> LinkFlow<'r> {
         let Some((places, _)) = destroyed_places(st) else { return };
         for p in places {
             match self.rel.place_ty(&self.body.locals, p) {
-                Some(ty) => self.rel.destructors(ty).into_iter().for_each(|d| self.called(s, Some(d), ev)),
-                None => self.called(s, None, ev),
+                Some(ty) => {
+                    let targets = self.operand_targets(s, &Operand::Copy(p.clone())).unwrap_or_default();
+                    let carried = [Arg { targets, link: false }];
+                    self.rel.destructors(ty).into_iter().for_each(|d| self.called(s, Some(d), &carried, ev))
+                }
+                None => self.called(s, None, &[], ev),
             }
             let Some(targets) = self.operand_targets(s, &Operand::Copy(p.clone())) else { continue };
             let carried = [Arg { targets, link: false }];
@@ -730,8 +773,9 @@ impl<'r> LinkFlow<'r> {
                 }
                 RtOpKind::Release { .. } => {}
                 // a lifetime check on the frame storage of a local (before a move out of it), like a checked
-                // destruction of the local
-                RtOpKind::CheckUnlinked { place } if self.local_root(place).is_some() => {
+                // destruction of the local; the test of `unlinked` on a part of the local does not inspect the frame
+                // storage (D159)
+                RtOpKind::CheckUnlinked { place } if self.local_root(place).is_some() && place.is_whole_root() => {
                     let root = place.local;
                     ev(Event::Inspect { check: op.id, root, holders: self.holders_of(s, root) });
                 }
@@ -826,26 +870,27 @@ impl<'r> LinkFlow<'r> {
         let joined = self.promise_steps(s, self.promises.terminator(t), ev);
         let given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
         // a function may return a link it is given, one it reads from what it is given, or one into storage owned
-        // by what it reaches
-        let mut result: BTreeSet<Tgt> = [Tgt::Other].into();
+        // by what it reaches; and, unless its summary says otherwise, any other link
+        let derived_only = matches!(callee, Callee::Fn(f) if self.summaries.returns_foreign(*f) == Some(false));
+        let mut result: BTreeSet<Tgt> = if derived_only { BTreeSet::new() } else { [Tgt::Other].into() };
         for a in &given {
             result.extend(self.reachable(s, &a.targets).into_iter().flat_map(|t| [t, t.owned()]));
         }
         match callee {
             Callee::Fn(f) => {
-                self.called(s, Some(*f), ev);
+                self.called(s, Some(*f), &given, ev);
                 for i in 0..given.len() {
                     self.callee_effects(s, Some(*f), i, &given, ev);
                 }
             }
             Callee::Indirect(_) => {
-                self.called(s, None, ev);
+                self.called(s, None, &given, ev);
                 for a in &given {
                     self.escape(s, &a.targets, Escape::Callee(None), ev);
                 }
             }
             Callee::Spawn(sp) => {
-                self.called(s, Some(sp.func), ev);
+                self.called(s, Some(sp.func), &given, ev);
                 let promise = destination.whole_local().filter(|p| self.promises.holder(*p) && !self.pin_in_place);
                 for (i, a) in given.iter().enumerate().filter(|(_, a)| !a.targets.is_empty()) {
                     // views and isolation checks of the context, and the context itself, may read the headers of

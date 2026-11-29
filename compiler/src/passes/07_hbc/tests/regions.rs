@@ -154,13 +154,27 @@ fn the_holder_of_the_passed_link_does_not_open_the_parameter() {
 }
 
 #[test]
-fn functions_called_through_pointers_have_open_parameters() {
+fn functions_called_through_reinterpreted_memory_have_open_parameters() {
+    // a function pointer read from memory that a cast reinterprets may be `reset`: its callers are not all known
+    let o = run(&format!(
+        "{BOX}extern \"C\" {{ #mut u8 malloc(usize n) }}\n@copy struct Cb(fn u0 (&mut Box) f)\n\
+         u0 reset(&mut Box b) {{ b.p = new N(9) }}\n\
+         u0 any(&mut Box b) {{ p := unsafe malloc(8) as #mut Cb\n g := unsafe (*p).f\n g(b) }}\n\
+         u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n f := reset\n mut x := Box(new N(1))\n \
+         f(&mut x)\n 0 }}"
+    ));
+    assert!(!o.all_proven("reset", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn functions_called_through_resolved_pointers_keep_their_parameter_facts() {
+    // the only call of `reset` is through `f`, whose target set is `reset` (D155): it is a known call site
     let o = run(&format!(
         "{BOX}u0 reset(&mut Box b) {{ b.p = new N(9) }}\n\
          u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n f := reset\n mut x := Box(new N(1))\n \
          f(&mut x)\n 0 }}"
     ));
-    assert!(!o.all_proven("reset", RtKind::LifetimeCheck));
+    assert!(o.all_proven("reset", RtKind::LifetimeCheck));
 }
 
 #[test]

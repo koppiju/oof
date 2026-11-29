@@ -82,7 +82,7 @@ fields, elements, dereferences), which they inspect without moving or linking th
 
 | predicate | holds iff | the check it asks |
 |---|---|---|
-| `unlinked(p)` | no counted link points into the storage that destroying the value at `p` would free or check: the heap objects and element storage the value owns (transitively), and the storage root containing `p` (for a variable: its frame storage) | the lifetime check `L` of destroying `p` (for a growable array it includes its element storage, so it also implies the relocation check `R` of `p`) |
+| `unlinked(p)` | no counted link points into the storage that destroying the value at `p` would free or check: the heap objects and element storage the value owns (transitively), and, if `p` is a whole variable or a whole object (`x`, `*o`, `*n`), the storage root containing it (for a variable: its frame storage) | the lifetime check `L` of destroying `p` (for a growable array it includes its element storage, so it also implies the relocation check `R` of `p`) |
 | `owns(p, q)` | an object (or element storage) the value at `p` owns, transitively, is the storage root containing `q`; `p` holds owners | the ownership check `O` of installing `p` into `q` would **fail** |
 | `unviewed(p)` | no held view (a `lock` block, a running context) conflicts with a write to the root containing `p` | the access check `A` of a write to `p` |
 | `unlocked` | the thread holds no lock on shared-mutable storage | the deadlock check `D` (written without parentheses; `unlocked()` is accepted too) |
@@ -97,9 +97,21 @@ assume unlocked             // this function may wait: no caller may hold a lock
 p->join()
 ```
 
-For a place reached through a link, `unlinked(*n)` (or `unlinked(n.field)`) does not count the link it is reached
-through: the link in `n` is the access path itself, so the predicate asks whether links *other* than `n` point into
-the storage (*since 0.0.6*). A link derived from `n` that is still alive counts like any other link. Whether `n`
+For a part of a value — a field, an element, a payload (`unlinked(prev.next)`) — the predicate asks only about what
+that part owns (*since 0.0.7*, D159): for an owner field, the object it owns and everything that object owns. Links
+into the object *containing* the field do not count: overwriting or destroying the field frees only what it owns,
+so `unlinked(p.f)` agrees with the lifetime check of the overwrite `p.f = ..`:
+
+```oof
+prev := tail.prev?!
+this.tail = prev               // `prev` is linked by `this.tail` ...
+assume unlinked(prev.next)     // ... but nothing links into the node `prev.next` owns
+prev.next = none               // proven by the assumption
+```
+
+For a whole object reached through a link, `unlinked(*n)` does not count the link it is reached through: the link
+in `n` is the access path itself, so the predicate asks whether links *other* than `n` point into the storage
+(*since 0.0.6*). A link derived from `n` that is still alive counts like any other link. Whether `n`
 points into a variable of a caller that other links point into is not known inside the function, so such a test
 stays a runtime test.
 
@@ -119,7 +131,8 @@ later in the code (*since 0.0.6*):
 - after `assume unlinked(x)`, the lifetime check of destroying, overwriting or moving `x` (and the relocation check
   of `x`) is proven until the next action that might create a link into it: a link creation, a call, an assignment
   through a link, another assignment to or move out of `x` (an overwrite `x = ..` destroys the old value, which the
-  fact still covers);
+  fact still covers); for a field, `assume unlinked(x.f)` proves the checks of overwriting `x.f` and of moving it
+  out and destroying the moved value, not the check of destroying `x` (which also inspects `x` itself);
 - after `assume unlocked`, the deadlock check of a wait (a `lock` on shared-mutable storage, `Promise::join`,
   `Promise::cancel`) is proven until the next `lock` block on shared-mutable storage is entered;
 - after `assume unviewed(p)`, the access checks on the root of `p` are proven until the next view is registered (a

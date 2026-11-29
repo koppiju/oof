@@ -460,7 +460,11 @@ fn fixes_of_diagnostics_are_quick_fixes() {
 #[test]
 fn strict_mode_errors_offer_to_insert_an_assume() {
     let main = uri(&workspace("strict_assume").join("main.oof"));
+    // `f` may be any function of its type (memory reinterpreted by `cast` may hold one), so the wait of `add_one`
+    // under the lock in `main` is not definite: a check that strict mode forbids
     let text = "smu i64 total = 0\n@strict\nu0 add_one() {\n    lock total as mut t { t += 1 }\n}\n\
+                extern \"C\" { #mut u8 malloc(usize n) }\n@copy struct Cb(fn u0 () f)\n\
+                u0 cast() { p := unsafe malloc(8) as #mut Cb\n g := unsafe (*p).f\n g() }\n\
                 u0 apply(fn u0 () f) { f() }\n\
                 u8 main() {\n    smu i64 other = 0\n    lock other as mut o { apply(add_one) }\n    0\n}\n";
     let mut client = Client::start();

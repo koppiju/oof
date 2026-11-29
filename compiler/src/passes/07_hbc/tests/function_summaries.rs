@@ -9,6 +9,7 @@ fn summaries_detect_retained_parameters() {
                i32 read(&P p) { p.x }\nu0 hold(&P p) { h := new H(some(p)) }\n\
                u0 forward(&P p, &mut H h) { keep(p, h) }\nu0 peek(&H h, &mut H g) { g.p = h.p }\n\
                @tls\nmut ?&P G = none\nu0 stash(&P p) { G = some(p) }\nu0 leak(&H h) { G = h.p }\n\
+               u0 fetch(&mut H h) { h.p = G }\n\
                struct B(?*mut B next)\nu0 give(&mut B b, *mut B n) { b.next = some(n) }\nu8 main() { 0 }";
     let mut diags = Diags::default();
     let program = load_source(src, &mut diags);
@@ -27,15 +28,19 @@ fn summaries_detect_retained_parameters() {
     assert_eq!(s.retains(by_name["read"], 0), Some(false));
     assert_eq!(s.retains(by_name["hold"], 0), Some(false));
     assert_eq!(s.retains(by_name["stash"], 0), Some(true), "a global is nobody's to follow");
-    assert_eq!(s.stores_into(by_name["keep"], 1), Some(true), "a link is stored into what `h` points at");
+    // what `keep` stores behind `h` is its other parameter: the `mixes` summary says so exactly
+    assert_eq!(s.stores_into(by_name["keep"], 1), Some(false), "only a parameter's link is stored behind `h`");
     assert_eq!(s.stores_into(by_name["keep"], 0), Some(false));
-    assert_eq!(s.stores_into(by_name["forward"], 1), Some(true));
+    assert_eq!(s.stores_into(by_name["forward"], 1), Some(false));
+    assert_eq!(s.stores_into(by_name["fetch"], 0), Some(true), "a link of unknown origin is stored behind `h`");
     assert_eq!(mixes("peek", 0), vec![Mix { found: true, behind: 1, reached: false }], "a link found behind `h`");
     assert_eq!(s.leaks(by_name["peek"], 0), Some(false));
     assert_eq!(s.leaks(by_name["leak"], 0), Some(true), "a link read from what `h` points at is kept");
     assert_eq!(s.retains(by_name["leak"], 0), Some(false), "but not the link to `h` itself");
     assert_eq!(s.departs(by_name["keep"]), Some(false));
-    assert_eq!(s.departs(by_name["give"]), Some(true), "the object leaves the locals of `give`");
+    assert_eq!(s.departs(by_name["give"]), Some(false), "the object stays in storage the callers know");
+    assert!(s.departs_into(by_name["give"], 0), "the object leaves the locals of `give` for what `b` points to");
+    assert!(!s.departs_into(by_name["give"], 1));
 }
 
 #[test]

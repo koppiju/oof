@@ -49,6 +49,19 @@ pub(crate) fn destruction_roots(
     out
 }
 
+/// Root types whose link counts the test of `unlinked(place)` reads (D159): those a checked destruction of the
+/// value at `place` reads, except that the root containing the place counts only if the place is a whole root
+/// ([`Place::is_whole_root`]). For a field (`prev.next`), the test asks only about what the field owns, like the
+/// check of an overwrite of the field, which moves the old value into a temporary and destroys that.
+pub(crate) fn unlinked_test_roots(
+    rel: &TypeRel,
+    body: &Body,
+    place: &Place,
+    counted_local: &dyn Fn(Local) -> bool,
+) -> TySet {
+    destruction_roots(rel, body, std::slice::from_ref(place), place.is_whole_root(), counted_local)
+}
+
 /// Root types whose link counts a destruction group's check reads.
 pub(crate) fn group_inspected(rel: &TypeRel, body: &Body, places: &[Place]) -> TySet {
     destruction_roots(rel, body, places, true, &|l| !body.uncounted_roots.contains(&l))

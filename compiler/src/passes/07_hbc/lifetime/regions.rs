@@ -82,7 +82,6 @@ use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::Summaries;
 use crate::passes::hbc::types::TypeRel;
-use crate::passes::hbc::uncounted::address_taken;
 
 /// The effect of a function on the regions of its *slots*: parameter `i` is slot `i` (the region of an owner or
 /// value parameter, or the region a link parameter points into), the result is the last slot.
@@ -486,7 +485,7 @@ impl FnRegions {
             | Event::Retain(..)
             | Event::StoresInto(_)
             | Event::Mixes { .. }
-            | Event::Departs => {}
+            | Event::Departs(_) => {}
         });
         let ins = states_at_entries(body, &steps);
         // derived links: which holders cannot point into the storage a check inspects or a callee is given
@@ -615,7 +614,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
 /// The functions whose callers are not all known calls: their address is taken, they run as a context, or they are
 /// destructors (run by destruction glue).
 fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
-    let mut out = address_taken(bodies);
+    let mut out = rel.called_indirectly(bodies);
     out.extend(rel.tcx.typed.destructors().map(|(_, d)| d.def));
     for body in bodies.values() {
         for bb in &body.blocks {

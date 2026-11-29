@@ -1,0 +1,54 @@
+//@ run
+// `pop` relinks the tail and assumes that nothing links into the old tail node before it drops it: `prev` itself
+// is linked (by `this.tail`), but `unlinked(prev.next)` asks only about the node the field owns, like the check of
+// the overwrite `prev.next = none` (D159). The assumption holds, and it proves that check.
+use std.io
+
+@impl(Fmt)
+struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
+
+@impl(Fmt)
+pub struct List(?*mut Node head, ?&mut Node tail, usize length)
+
+impl List {
+    pub List empty() { List(none, none, 0) }
+
+    pub u0 mut.push(u32 v) {
+        if some(tail) = this.tail {
+            if tail.next == none {
+                tail.next = new Node(v, none, tail)
+                this.tail = &mut *tail.next?!
+            } else { oof::TAIL_HAS_SUCCESSOR!! }
+        } else {
+            this.head = new Node(v, none, none)
+            this.tail = &mut *this.head?!
+        }
+        this.length += 1
+    }
+
+    pub ?u32 mut.pop() {
+        if some(tail) = this.tail {
+            value := tail.v
+            if some(prev) = tail.prev {
+                this.tail = some(prev)
+                assume unlinked(prev.next)
+                prev.next = none
+            } else {
+                this.tail = none
+                this.head = none
+            }
+            this.length -= 1
+            some(value)
+        } else {
+            none
+        }
+    }
+}
+
+u8 main() {
+    mut l := List::empty()
+    l.push(1)
+    l.push(2)
+    io::println(f"{l.pop()} {l.pop()} {l.pop()} {l.length}")
+    0
+}

@@ -6,9 +6,10 @@
 //! handle and the buffer's element storage share the id `[E]`; conflating them only makes the analyses more
 //! conservative.)
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::datastructures::ir::mir::{LocalDecl, Place, Projection};
+use crate::datastructures::ir::mir::{Body, LocalDecl, Place, Projection};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
 
@@ -90,6 +91,9 @@ pub(crate) struct TypeRel<'a> {
     /// growable-array types `[E]` that are also the target of an owner type `*([E])`: their root type id names
     /// heap objects holding a handle as well as element buffers
     owned_buffers: BTreeSet<TyId>,
+    /// the functions that calls through function pointers which stayed (or foreign code) may call, once the calls
+    /// through pointers have been devirtualized (`targets`); `None` before
+    escaping: std::cell::RefCell<Option<HashSet<DefId>>>,
 }
 
 impl<'a> TypeRel<'a> {
@@ -139,7 +143,22 @@ impl<'a> TypeRel<'a> {
             owns: Default::default(),
             carries: Default::default(),
             owned_buffers,
+            escaping: Default::default(),
         }
+    }
+
+    /// The functions that may be called other than by a direct call the analyses see: after devirtualization
+    /// (`targets::devirtualize`) those it lists as escaping, before every function whose address is taken.
+    pub fn called_indirectly(&self, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
+        match &*self.escaping.borrow() {
+            Some(set) => set.clone(),
+            None => super::targets::address_taken(bodies),
+        }
+    }
+
+    /// Records the functions calls through pointers that stayed may call ([`Self::called_indirectly`]).
+    pub fn set_escaping(&self, escaping: HashSet<DefId>) {
+        *self.escaping.borrow_mut() = Some(escaping);
     }
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {

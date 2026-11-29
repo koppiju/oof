@@ -20,6 +20,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--jobs J` | parallel jobs (default 4); each job runs one program at a time (4 compilations + 4 runs) |
 | `--statements N` | approximate maximum number of statements per program (default 36) |
 | `--context-weight W` | weight of context blocks among the statements (default 5; e.g. 20 for a campaign on contexts) |
+| `--graph-percent P` | percentage of programs with graph and callback scenarios (default 30; e.g. 100 for a campaign on them) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
 | `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |
@@ -108,6 +109,16 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   still held, or the context starts only when the enclosing code has reached the join — and then uses whatever the
   enclosing code wrongly relocated or destroyed. Data races are therefore not what this fuzzer looks for (the test
   suite runs the concurrent programs under ThreadSanitizer); the checks that prevent them are.
+- `graphs.rs`: graph and callback scenarios (D155), each a function `fg_runN()` called first by `main`: observers
+  `FgS` and subjects `FgT` owned by two different local growable arrays (declared in either order) link to each other
+  (`?&mut FgT back`, `[&mut FgS] items`, a union-find `?&mut FgS parent`) through helpers with two link parameters
+  (`fg_attach`, `fg_join`, `fg_find` returning a link derived from its parameter); single kills (overwrite, `pop`,
+  a subject replaced), sometimes after a sweep that removes every stored link into the victims; and callbacks
+  through function pointers in a struct field (`FgH.run`, only harmless ones), in locals reassigned on branches, in
+  optionals, fixed-size arrays and parameters (`fg_each`, `fg_walk`), lambdas — some of them relink the subject being
+  walked (`fg_cut`) or destroy an element of the array whose element the caller still links to (`fg_renew`,
+  `fg_shrink`, `fg_trenew`), next to harmless ones of the same signature. The arrays die at the end of the scope as
+  one group, or one of them explicitly first; the subject's destructor may read through its links to observers.
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i32 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves

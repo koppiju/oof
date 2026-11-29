@@ -26,7 +26,9 @@ impl Gen {
             let indent = if self.fns[f].receiver.is_some() { 1 } else { 0 };
             bodies.push(self.body(f, indent));
         }
-        let main = self.main_body();
+        let scenarios = if self.rng.chance(self.limits.graph_percent) { self.rng.range(1, 2) } else { 0 };
+        let graph_fns: Vec<Vec<String>> = (1..=scenarios).map(|n| self.graph_scenario(n)).collect();
+        let main = self.main_body(scenarios);
 
         let mut out = vec!["use std.io".to_string(), "errset Err ( BAD, WORSE )".to_string()];
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
@@ -34,6 +36,10 @@ impl Gen {
         out.extend(super::tuples::TUPLE_HELPERS.iter().map(|s| s.to_string()));
         out.extend(self.global_declarations());
         out.extend((0..self.structs.len()).map(super::exchange::relink_helper));
+        if scenarios > 0 {
+            out.extend(self.graph_items());
+            out.extend(graph_fns.into_iter().flatten());
+        }
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
             out.push(format!("struct {}({})", struct_name(i), fields.join(", ")));
@@ -264,11 +270,15 @@ impl Gen {
         }
     }
 
-    fn main_body(&mut self) -> Vec<String> {
+    /// The body of `main`; it first runs the graph scenarios `fg_run1..=fg_run<scenarios>`.
+    fn main_body(&mut self, scenarios: usize) -> Vec<String> {
         let callable = self.fns.len();
         self.begin_fn(FnCtx { callable, is_main: true, ..FnCtx::default() }, 0);
         self.line("mut i32 cs = 0");
         self.scope.declare("cs".to_string(), Ty::Int, true);
+        for n in 1..=scenarios {
+            self.line(format!("cs = (cs + fg_run{n}()) % 1000"));
+        }
         let n = self.limits.statements.saturating_sub(self.emitted).max(6);
         self.limits.statements = self.emitted + n;
         self.stmts(n);

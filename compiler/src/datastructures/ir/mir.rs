@@ -211,6 +211,12 @@ impl Place {
         (self.global.is_none() && self.local == l) || self.projection.contains(&Projection::Index(l))
     }
 
+    /// Whether the place is a whole storage root: a whole local or global, or the whole target of an owner, link or
+    /// raw pointer (its last projection is a dereference). A field, element or payload is only a part of its root.
+    pub fn is_whole_root(&self) -> bool {
+        matches!(self.projection.last(), None | Some(Projection::Deref))
+    }
+
     /// The local if the place is a whole local (no projection, not a global).
     pub fn whole_local(&self) -> Option<Local> {
         (self.global.is_none() && self.projection.is_empty()).then_some(self.local)

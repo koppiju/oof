@@ -79,7 +79,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::lifetime::{buffer_roots, destruction_roots};
+use super::lifetime::{buffer_roots, destruction_roots, unlinked_test_roots};
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
@@ -206,7 +206,10 @@ impl<'a> HeaderUses<'a> {
         match op {
             // counts are only read by the lifetime and relocation checks, which are collected themselves
             RtOpKind::Retain { .. } | RtOpKind::Release { .. } => {}
-            RtOpKind::CheckUnlinked { place } => self.add_lifetime_check(body, std::slice::from_ref(place)),
+            RtOpKind::CheckUnlinked { place } => {
+                let inspected = unlinked_test_roots(self.rel, body, place, &|_| false);
+                self.count.extend(&inspected.intersection(self.counted));
+            }
             RtOpKind::CheckBufferUnlinked { buffer } => self.add_relocation_check(body, Some(buffer)),
             RtOpKind::EnterView { place, .. }
             | RtOpKind::ExitView { place, .. }

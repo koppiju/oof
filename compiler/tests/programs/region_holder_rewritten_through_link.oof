@@ -1,8 +1,9 @@
-//@ panic: runtime check L0002 in main failed
-// A link variable whose address was given away (`stash` keeps a link to `h`) can be changed by code that the
-// analysis of `main` does not see: `poke` makes `h` point at the node owned by `st.spare`, after `main` assigned
-// a link into `b` to it. The overwrite through `h` then destroys the node `inner` links to; its check must stay,
-// whatever `main` last assigned to `h`. (The region analysis used to prove it: `b` is linked by nothing else.)
+//@ compile-fail: may still link into it and is used afterwards
+// A link variable whose address was given away (`stash` keeps a link to `h`) can be changed by a callee: `poke`
+// makes `h` point at the node owned by `st.spare`, after `main` assigned a link into `b` to it. The overwrite
+// through `h` then destroys the node `inner` links to. The summaries of `stash` and `poke` say where they store
+// which link, so `main` sees that `h` may point into `st` and rejects the use of `inner` after the overwrite (D124).
+// (The region analysis once proved the check: `b` is linked by nothing else; later the check stayed and failed.)
 use std.io
 struct Node(i32 v, ?*mut Node next)
 struct Stash(?&mut &mut Node slot, ?*mut Node spare)

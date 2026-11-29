@@ -38,6 +38,9 @@ struct Cli {
     /// weight of context blocks among the statements (higher: more programs with contexts)
     #[arg(long, default_value_t = Limits::default().context_weight)]
     context_weight: usize,
+    /// percentage of programs with graph and callback scenarios
+    #[arg(long, default_value_t = Limits::default().graph_percent)]
+    graph_percent: usize,
     /// reduce and save at most this many violations per signature (0: only report them)
     #[arg(long, default_value_t = 2)]
     max_per_signature: usize,
@@ -70,7 +73,12 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let limits = Limits { statements: cli.statements, context_weight: cli.context_weight, ..Limits::default() };
+    let limits = Limits {
+        statements: cli.statements,
+        context_weight: cli.context_weight,
+        graph_percent: cli.graph_percent,
+        ..Limits::default()
+    };
     let work_dir = cli.work_dir.clone().unwrap_or_else(campaign::default_work_dir);
     std::fs::create_dir_all(&work_dir).expect("create work directory");
     // absolute, so that messages can be anonymized reliably (see `Runner`)
