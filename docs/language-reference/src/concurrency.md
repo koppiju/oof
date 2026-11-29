@@ -307,9 +307,10 @@ for the lock, as it would without locks.
 ## Global variables
 
 A mutable global variable must be either thread-local (`@tls`, each thread has its own copy) or `smu`. No global
-variable may hold a promise (see [Deadlock freedom](#deadlock-freedom)). An `smu` global may be initialized at run
-time, before `main` (*since 0.0.6*), and is destroyed after `main` returns.
-See [Global variables](items/globals.md#run-time-initializers).
+variable may hold a promise (see [Deadlock freedom](#deadlock-freedom)). Globals may be initialized at run time
+(*since 0.0.6*): the shared ones before `main`, destroyed after `main` returns; the `@tls` ones on every thread —
+also the thread of each context — when it starts, destroyed when it ends. The initializer of a `@tls` global cannot
+start a context. See [Global variables](items/globals.md#run-time-initializers).
 
 ## Atomic bookkeeping
 
