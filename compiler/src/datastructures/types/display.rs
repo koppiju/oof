@@ -48,6 +48,7 @@ pub fn render_ty_aliased(
         TyKind::Errset(ErrsetTy::Union(sets)) => sets.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
         TyKind::Fallible { value, errset } => format!("{} !{}", r(value), r(errset)),
         TyKind::Array { elem, len } => format!("[{}; {}]", r(elem), len),
+        TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| r(*e)).collect::<Vec<_>>().join(", ")),
         TyKind::Optional(t) => format!("?{}", r(t)),
         TyKind::Owner { mutable, target } => format!("*{}{}", mutability(mutable), r(target)),
         TyKind::Buffer(t) => format!("[{}]", r(t)),

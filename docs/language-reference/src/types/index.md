@@ -14,6 +14,7 @@ type           = path [ type_args ]                 // named type (incl. primiti
                | "#" [ "mut" | "own" ] type          // raw pointer (`#own T`: owning, since 0.0.7)
                | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
                                                     // function pointer
+               | "(" type "," type { "," type } [ "," ] ")"   // tuple (since 0.0.9); `(T)` is `T`
                | "smu" type ;                       // shared-mutable storage, see Concurrency
 type_args      = "[" type { "," type } [ "," ] "]" ;
 primitive_type = "u0" | "u1" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
@@ -31,7 +32,7 @@ Types are grouped into the following kinds:
 | Kind | Types | Described in |
 |---|---|---|
 | primitive | `u0`, `u1`, `char`, integers, floats | [Primitive types](primitive.md) |
-| aggregate | structs, arrays `[T; N]` | [Structs](../items/structs.md), [Arrays and slices](arrays.md) |
+| aggregate | structs, arrays `[T; N]`, tuples `(A, B)` | [Structs](../items/structs.md), [Arrays and slices](arrays.md), [Tuples](tuples.md) |
 | enumeration | `enum` types | [Enums](../items/enums.md) |
 | optional | `?T` | [Optionals](optionals.md) |
 | indirection | owners `*T`, links `&T`, slices `[]T`, buffers `[T]`, raw pointers `#T` | [Owners, links and raw pointers](indirection.md) |

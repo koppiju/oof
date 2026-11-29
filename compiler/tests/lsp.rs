@@ -1169,3 +1169,27 @@ fn hover_and_signature_help_show_conditions() {
     assert_eq!(client.signature_at_end(&main, 2, &call), expected);
     client.shutdown();
 }
+
+#[test]
+fn tuple_elements_have_hover_completion_and_tokens() {
+    let main = uri(&workspace("tuples").join("main.oof"));
+    let text = "(u32, u1) divmod(u32 a, u32 b) { (a / b, a % b == 0) }\nu8 main() {\n    t := divmod(7, 2)\n    \
+                n := t.0\n    m := ((1u8, 'c'), 2)\n    k := m.0.1\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let first = client.hover(&main, text, "0\n    m", 0).unwrap();
+    assert!(first.contains("u32 0") && first.contains("*element* of `(u32, u1)`"), "{first}");
+    let nested = client.hover(&main, text, "1\n    0", 0).unwrap();
+    assert!(nested.contains("char 1") && nested.contains("`(u8, char)`"), "{nested}");
+    let t = client.hover(&main, text, "t :=", 0).unwrap();
+    assert!(t.contains("(u32, u1) t"), "{t}");
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let properties = tokens.iter().filter(|(t, ty, _)| ty == "property" && t.chars().all(|c| c.is_ascii_digit()));
+    assert_eq!(properties.count(), 3, "{tokens:?}");
+    let edited = text.replace("n := t.0", "n := t.");
+    client.change(&main, 2, &edited);
+    let items = client.completions_after(&main, &edited, "t.", 0);
+    assert!(items.contains(&"0: u32 0".to_string()) && items.contains(&"1: u1 1".to_string()), "{items:#?}");
+    client.shutdown();
+}

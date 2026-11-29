@@ -181,6 +181,7 @@ impl Types {
             TyKind::Ext { def, args } => TyKind::Ext { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Fallible { value, errset } => TyKind::Fallible { value: m(self, value), errset },
             TyKind::Array { elem, len } => TyKind::Array { elem: m(self, elem), len },
+            TyKind::Tuple(elems) => TyKind::Tuple(elems.iter().map(|e| m(self, *e)).collect()),
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
             TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: m(self, target) },
             TyKind::Buffer(t) => TyKind::Buffer(m(self, t)),
@@ -241,6 +242,7 @@ impl Types {
                 d1 == d2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(p, a)| m(p, a))
             }
             (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => lp == la && m(p, a),
+            (TyKind::Tuple(ps), TyKind::Tuple(az)) => ps.len() == az.len() && ps.iter().zip(az).all(|(p, a)| m(p, a)),
             (TyKind::Optional(p), TyKind::Optional(a))
             | (TyKind::Buffer(p), TyKind::Buffer(a))
             | (TyKind::Promise(p), TyKind::Promise(a))
@@ -267,9 +269,10 @@ impl Types {
         let kind = self.kind(ty);
         f(kind);
         match kind {
-            TyKind::Struct { args, .. } | TyKind::Enum { args, .. } | TyKind::Ext { args, .. } => {
-                args.iter().for_each(|a| self.visit_ty(*a, f))
-            }
+            TyKind::Struct { args, .. }
+            | TyKind::Enum { args, .. }
+            | TyKind::Ext { args, .. }
+            | TyKind::Tuple(args) => args.iter().for_each(|a| self.visit_ty(*a, f)),
             TyKind::Fallible { value: t, .. }
             | TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)

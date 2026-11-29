@@ -103,7 +103,10 @@ once, before the first iteration. The loop variable `x` is a new variable in the
 | `for &x` | links to the element (`&T`) | arrays, growable arrays, slices, links to them |
 | `for &mut x` | links mutably to the element (`&mut T`); the container must be a mutable place (a slice `[]mut T`, a link `&mut`) | arrays, growable arrays, slices, links to them |
 
-`for mut x` makes the variable mutable (changing it does not change the container). `&` is a binder only if the
+`for mut x` makes the variable mutable (changing it does not change the container). *Since 0.0.9*, the variable may
+be a list of unpacking targets in parentheses when the elements are [tuples](../types/tuples.md): `for (k, v) in e`
+unpacks each element (`k, v := element`), `for &(k, v) in e` and `for &mut (k, v) in e` bind links to the elements
+of each element; the targets carry their own `mut`. `&` is a binder only if the
 name and `in` follow it (`for &x in a`); otherwise it starts the type of the variable: an optional type annotation
 `for T x in e` must equal the type of the variable, and an annotation with a link to the element type links like the
 binder, `for &mut Node n in nodes` is `for &mut n in nodes`. A `for` loop whose body has type `u0` (or is diverging)

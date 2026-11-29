@@ -185,25 +185,7 @@ impl Parser {
     fn unpack(&mut self) -> PResult<StmtKind> {
         let mut targets = Vec::new();
         loop {
-            let target = match self.peek() {
-                TokenKind::Ident(name) if name == "_" => UnpackTarget::Ignore(self.bump()),
-                TokenKind::Punct(Punct::DotDot) => UnpackTarget::Rest(self.bump()),
-                _ => {
-                    let modifier = if self.at_kw(Keyword::Mut) {
-                        self.bump();
-                        DeclModifier::Mut
-                    } else if matches!(self.peek(), TokenKind::Ident(n) if n == "smu")
-                        && matches!(self.peek_at(1), TokenKind::Ident(_))
-                    {
-                        self.bump();
-                        DeclModifier::Smu
-                    } else {
-                        DeclModifier::None
-                    };
-                    UnpackTarget::Binding { modifier, name: self.expect_ident()? }
-                }
-            };
-            targets.push(target);
+            targets.push(self.unpack_target()?);
             if !self.eat(Punct::Comma) {
                 break;
             }
@@ -212,5 +194,27 @@ impl Parser {
         let value = self.expr()?;
         self.end_stmt()?;
         Ok(StmtKind::Unpack { targets, value })
+    }
+
+    /// One target of an unpacking: `[mut|smu] name`, `_` or `..`.
+    pub(super) fn unpack_target(&mut self) -> PResult<UnpackTarget> {
+        Ok(match self.peek() {
+            TokenKind::Ident(name) if name == "_" => UnpackTarget::Ignore(self.bump()),
+            TokenKind::Punct(Punct::DotDot) => UnpackTarget::Rest(self.bump()),
+            _ => {
+                let modifier = if self.at_kw(Keyword::Mut) {
+                    self.bump();
+                    DeclModifier::Mut
+                } else if matches!(self.peek(), TokenKind::Ident(n) if n == "smu")
+                    && matches!(self.peek_at(1), TokenKind::Ident(_))
+                {
+                    self.bump();
+                    DeclModifier::Smu
+                } else {
+                    DeclModifier::None
+                };
+                UnpackTarget::Binding { modifier, name: self.expect_ident()? }
+            }
+        })
     }
 }

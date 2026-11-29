@@ -75,6 +75,14 @@ impl<'p> Checker<'p> {
             {
                 self.eq_infer(*x, *y, commit)
             }
+            // so are the elements of tuples (a tuple value is converted element-wise where it is built, D153)
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) if xs.len() == ys.len() => {
+                let mut rank = RANK_EXACT;
+                for (x, y) in xs.iter().zip(ys) {
+                    rank = rank.max(self.eq_infer(*x, *y, commit)?);
+                }
+                Some(rank)
+            }
             // type arguments of generic types are invariant
             (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
             | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })

@@ -9,8 +9,9 @@
 @copy
 pub struct Formatter(#mut u8 sink, u1 alt)
 
-// A value that can be written into a hole of an f-string (`{x}`). The numbers, `u1`, `char` and error sets implement
-// it, and `@impl(Fmt)` lets the compiler implement it for a struct (`Point(x: 1, y: 2)`) or an enum (`Some(1)`).
+// A value that can be written into a hole of an f-string (`{x}`). The numbers, `u1`, `char`, error sets and the
+// optionals and owners of `Fmt` types implement it, and `@impl(Fmt)` lets the compiler implement it for a struct
+// (`Point(x: 1, y: 2)`) or an enum (`Some(1)`).
 pub trait Fmt {
     u0 .fmt(&mut Formatter out)
 

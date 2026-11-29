@@ -123,7 +123,7 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
 fn in_place_view_types(body: &hir::Body) -> Vec<TyId> {
     let contains = |p: &hir::Pat, inner: &dyn Fn(PatId) -> bool| match &p.kind {
         hir::PatKind::Some(sub) => inner(*sub),
-        hir::PatKind::Variant { fields, .. } => fields.iter().any(|f| inner(*f)),
+        hir::PatKind::Variant { fields, .. } | hir::PatKind::Tuple(fields) => fields.iter().any(|f| inner(*f)),
         hir::PatKind::Or(alts) => alts.iter().any(|a| inner(*a)),
         _ => false,
     };
@@ -132,7 +132,9 @@ fn in_place_view_types(body: &hir::Body) -> Vec<TyId> {
         match &pat.kind {
             hir::PatKind::Binding { mode: hir::BindingMode::Link { in_place: true, .. }, .. } => true,
             hir::PatKind::Some(sub) => has_in_place(body, *sub),
-            hir::PatKind::Variant { fields, .. } => fields.iter().any(|f| has_in_place(body, *f)),
+            hir::PatKind::Variant { fields, .. } | hir::PatKind::Tuple(fields) => {
+                fields.iter().any(|f| has_in_place(body, *f))
+            }
             _ => false,
         }
     }

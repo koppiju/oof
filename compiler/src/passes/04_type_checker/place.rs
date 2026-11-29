@@ -129,7 +129,7 @@ impl<'p> Checker<'p> {
                 let decl = self.b.local(l);
                 labels.push(self.here(decl.span, format!("`{}` is declared here", decl.name)));
             }
-            ExprKind::Field { field, .. } => {
+            ExprKind::Field { field: Some(field), .. } => {
                 let name = self.program.def(field).name.clone();
                 labels.push(self.def_label(field, format!("the field `{name}` is declared here")));
             }
@@ -272,7 +272,7 @@ impl<'p> Checker<'p> {
         while let ExprKind::Unwrap(inner) = self.ex(e).kind {
             e = inner;
         }
-        let ExprKind::Field { base, field, index } = self.ex(e).kind else { return None };
+        let ExprKind::Field { base, field: Some(field), index } = self.ex(e).kind else { return None };
         let TyKind::Struct { def, .. } = self.kind_of(self.ety(base)) else { return None };
         let declared = self.structs.get(&def)?.fields.get(index as usize)?.ty;
         let declared = match self.kind_of(declared) {

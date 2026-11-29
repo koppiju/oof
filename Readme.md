@@ -32,7 +32,7 @@ Highlights:
   (in design)
 - error sets (`!E`, `catch`, `!`, `!!`), traits, `extend`, C interop
 
-> **Preview branch.** This branch is a snapshot of unreleased work (towards 0.0.6–0.0.8: affine types by default, conditions on parameters and variables,
+> **Preview branch.** This branch is a snapshot of unreleased work (towards 0.0.6–0.0.8: affine types by default, conditions on parameters and variables, tuples,
 > language server features, f-strings, owning raw pointers, `poof`, the region and last-use analyses, …).
 > Install everything on macOS or Linux with `tools/install/install.sh` (see `tools/install/README.md`).
 

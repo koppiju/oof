@@ -85,6 +85,17 @@ impl<'p> Checker<'p> {
                 let inner = self.lower_ty(inner);
                 self.types.optional(inner)
             }
+            K::Tuple(elems) => {
+                let elems = elems
+                    .iter()
+                    .map(|e| {
+                        let ty = self.lower_ty(e);
+                        self.check_value_ty(ty, e.span, "a tuple element");
+                        ty
+                    })
+                    .collect();
+                self.types.intern(TyKind::Tuple(elems))
+            }
             K::Owner { mutable, target } => {
                 let target = self.lower_pointee(target);
                 if *mutable && matches!(self.types.kind(target), TyKind::Smu(_)) {
@@ -291,6 +302,7 @@ impl<'p> Checker<'p> {
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
             TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem, .. } => self.is_copy(elem),
+            TyKind::Tuple(elems) => elems.into_iter().all(|e| self.is_copy(e)),
             TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.is_copy(inner),
             // a copy type (its type arguments are bounded by `Copy`)
             TyKind::Struct { def, .. } => self.structs.get(&def).is_some_and(|s| s.is_copy),
@@ -316,6 +328,7 @@ impl<'p> Checker<'p> {
         let stored: Vec<TyId> = match self.types.kind(ty).clone() {
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Param { .. } => return true,
             TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => vec![t],
+            TyKind::Tuple(elems) => elems,
             TyKind::Ext { .. } => self.ext_repr(ty).into_iter().collect(),
             TyKind::Struct { def, args } => {
                 let sig = self.structs.get(&def);
@@ -342,6 +355,7 @@ impl<'p> Checker<'p> {
         match self.types.kind(ty) {
             TyKind::Unit => true,
             TyKind::Array { elem, len } => *len == 0 || self.is_zero_sized_value_ty(*elem),
+            TyKind::Tuple(elems) => elems.iter().all(|e| self.is_zero_sized_value_ty(*e)),
             _ => false,
         }
     }
@@ -441,6 +455,7 @@ impl<'p> Checker<'p> {
             | TyKind::Buffer(t)
             | TyKind::Promise(t) => self.contains_never(*t),
             TyKind::Array { elem, .. } | TyKind::Slice { elem, .. } => self.contains_never(*elem),
+            TyKind::Tuple(elems) => elems.iter().any(|e| self.contains_never(*e)),
             TyKind::Link { target, .. } | TyKind::Raw { target, .. } => self.contains_never(*target),
             _ => false,
         }

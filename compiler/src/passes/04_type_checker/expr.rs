@@ -21,6 +21,8 @@ mod operators;
 pub(super) mod overloads;
 mod patterns;
 mod predicates;
+mod tuples;
+mod unpacking;
 
 use super::infer::{InferTable, beyond_float_range};
 use super::types::{int_suffix_ty, primitive};
@@ -121,6 +123,7 @@ impl<'p> Checker<'p> {
             K::List(xs) => self.check_list(xs, ex, span, origin),
             K::Repeat { elem, count } => self.check_repeat(elem, count, ex, span, origin),
             K::Paren(inner) => self.check_expr_kind(inner, ex),
+            K::Tuple(elems) => self.check_tuple(elems, ex, span, origin),
             K::Block(b) => self.check_block(b, ex),
             K::Unsafe(inner) => {
                 self.b.unsafe_depth += 1;

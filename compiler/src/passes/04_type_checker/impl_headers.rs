@@ -94,7 +94,8 @@ fn header_names<'t>(ty: &'t ast::Type, nested: bool, out: &mut Vec<&'t ast::Iden
                 out.push(&path.segments[0]);
             }
         }
-        K::Path { args, .. } => args.iter().for_each(|a| header_names(a, true, out)),
+        // the elements of a tuple type are like type arguments: `impl Show for (A, B)`
+        K::Path { args, .. } | K::Tuple(args) => args.iter().for_each(|a| header_names(a, true, out)),
         K::Array { elem: t, .. }
         | K::Optional(t)
         | K::Owner { target: t, .. }

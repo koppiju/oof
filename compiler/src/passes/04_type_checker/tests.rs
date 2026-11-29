@@ -22,6 +22,7 @@ mod owners;
 mod programs;
 mod symbols;
 mod traits;
+mod tuples;
 
 use super::check_program;
 use crate::datastructures::ir::hir::{
@@ -148,6 +149,7 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *target)),
         TyKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *elem)),
         TyKind::Array { elem, len } => format!("[{}; {}]", ty_name(t, *elem), len),
+        TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| ty_name(t, *e)).collect::<Vec<_>>().join(", ")),
         TyKind::Promise(i) => format!("Promise[{}]", ty_name(t, *i)),
         TyKind::Smu(i) => format!("smu {}", ty_name(t, *i)),
         TyKind::Struct { .. } => "struct".into(),

@@ -1,6 +1,6 @@
 [package]
 name = "oof"
-version = "0.0.8-preview"
+version = "0.0.9-preview"
 edition = "2024"
 
 [[bin]]

@@ -281,11 +281,16 @@ pub enum ExprKind {
     CallIndirect { callee: ExprId, args: Vec<ExprId> },
     /// field-wise construction of a struct
     StructInit { def: DefId, fields: Vec<ExprId> },
+    /// `(a, b, ..)`: a tuple value (D153); monomorphization replaces it by the [`ExprKind::StructInit`] of the struct
+    /// it makes for the tuple type
+    Tuple(Vec<ExprId>),
     /// construction of an enum value holding the variant `variant` (a variant with a payload) from its payload fields
     VariantInit { variant: DefId, fields: Vec<ExprId> },
     /// an intrinsic (`io::println`, `replace`, `swap`, `len`, `push`, ...)
     Intrinsic { kind: Intrinsic, args: Vec<ExprId> },
-    Field { base: ExprId, field: DefId, index: u32 },
+    /// the field `index` of the struct `base`; `field` is its definition, `None` for an element of a tuple
+    /// (`t.0`, D153) until monomorphization replaces the tuple by a struct
+    Field { base: ExprId, field: Option<DefId>, index: u32 },
     Index { base: ExprId, index: ExprId },
     /// `place[lo..hi]`: the slice (the expression has type `[]T` / `[]mut T`).
     /// `base` is an array place, a growable array place or a slice link value.
@@ -383,6 +388,7 @@ impl ExprKind {
             | ExprKind::Throw(x)
             | ExprKind::PanicWithError(x) => e(x),
             ExprKind::List(xs)
+            | ExprKind::Tuple(xs)
             | ExprKind::Call { args: xs, .. }
             | ExprKind::StructInit { fields: xs, .. }
             | ExprKind::VariantInit { fields: xs, .. }
@@ -496,7 +502,7 @@ impl PatKind {
     pub fn visit_ids_mut(&mut self, p: &mut dyn FnMut(&mut PatId)) {
         match self {
             PatKind::Some(x) => p(x),
-            PatKind::Variant { fields: xs, .. } | PatKind::Or(xs) => xs.iter_mut().for_each(p),
+            PatKind::Variant { fields: xs, .. } | PatKind::Tuple(xs) | PatKind::Or(xs) => xs.iter_mut().for_each(p),
             _ => {}
         }
     }
@@ -726,5 +732,7 @@ pub enum PatKind {
     /// payload-free variant or error id
     Const(DefId),
     Variant { def: DefId, fields: Vec<PatId> },
+    /// `(p, q, ..)`: the elements of a tuple (D153), matched by field
+    Tuple(Vec<PatId>),
     Or(Vec<PatId>),
 }

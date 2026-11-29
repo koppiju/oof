@@ -133,7 +133,7 @@ impl<'p> Checker<'p> {
         let Some(alt) = self.structs.get(&formatter).and_then(|s| s.fields.get(1)).map(|f| (f.def, f.ty)) else {
             return self.error_expr(span, origin);
         };
-        self.add_expr(ExprKind::Field { base: out, field: alt.0, index: 1 }, alt.1, span, origin)
+        self.add_expr(ExprKind::Field { base: out, field: Some(alt.0), index: 1 }, alt.1, span, origin)
     }
 
     /// `f"..".to_str()`: the text of the f-string as a new `[char]`.
@@ -284,7 +284,7 @@ impl<'p> Checker<'p> {
         let Some(sink) = self.structs.get(&formatter).and_then(|s| s.fields.first()).map(|f| (f.def, f.ty)) else {
             return self.error_expr(span, origin);
         };
-        self.add_expr(ExprKind::Field { base: place, field: sink.0, index: 0 }, sink.1, span, origin)
+        self.add_expr(ExprKind::Field { base: place, field: Some(sink.0), index: 0 }, sink.1, span, origin)
     }
 
     /// A new formatter writing to the sink of `w` in the alternate form, for a hole `{v:#}` written by `Fmt::fmt`.
@@ -310,7 +310,12 @@ impl<'p> Checker<'p> {
                 Some(HoleKind::Text)
             }
             TyKind::Error | TyKind::Never => None,
-            TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Param { .. } | TyKind::Ext { .. }
+            TyKind::Struct { .. }
+            | TyKind::Enum { .. }
+            | TyKind::Tuple(_)
+            | TyKind::Param { .. }
+            | TyKind::Ext { .. }
+            | TyKind::Optional(_)
                 if self.lang.fmt.is_some_and(|f| self.implements(t, f)) =>
             {
                 Some(HoleKind::Fmt)
@@ -325,7 +330,11 @@ impl<'p> Checker<'p> {
                         d.hint(format!("add `@impl(Fmt)` to the declaration of `{ts}`, or implement `Fmt` for it"))
                     }
                     TyKind::Param { name, .. } => d.hint(format!("add the bound `{name}: Fmt` to the type parameter")),
-                    TyKind::Optional(_) => d.hint("format the payload: match the optional, or unwrap it with `?!`"),
+                    TyKind::Optional(t) => {
+                        let ps = self.ty_str(t);
+                        d.note(format!("an optional is formatted (`none`, `some(..)`) when its payload type implements `Fmt`, and `{ps}` does not"))
+                            .hint(format!("implement `Fmt` for `{ps}`, or match the optional and format its parts"))
+                    }
                     _ => d.hint(format!("implement `Fmt` for `{ts}`, or format its parts")),
                 };
                 self.emit(d);

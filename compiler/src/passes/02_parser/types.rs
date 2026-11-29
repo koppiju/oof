@@ -19,7 +19,13 @@ impl Parser {
             TokenKind::Keyword(Keyword::SelfType | Keyword::Fn) => true,
             TokenKind::Keyword(Keyword::Unsafe) => self.nth_is_kw(1, Keyword::Fn),
             TokenKind::Punct(
-                Punct::Question | Punct::Star | Punct::And | Punct::AndAnd | Punct::Hash | Punct::LBracket,
+                Punct::Question
+                | Punct::Star
+                | Punct::And
+                | Punct::AndAnd
+                | Punct::Hash
+                | Punct::LBracket
+                | Punct::LParen,
             ) => true,
             _ => false,
         }
@@ -84,6 +90,11 @@ impl Parser {
                 TypeKind::Raw { mutable, own, target: Box::new(self.ty()?) }
             }
             TokenKind::Punct(Punct::LBracket) => self.bracketed()?,
+            TokenKind::Punct(Punct::LParen) => match self.delimited(false, |p| p.parenthesized())? {
+                // `(T)` is `T` itself
+                Parenthesized::One(ty) => return Ok(ty),
+                Parenthesized::Tuple(elems) => TypeKind::Tuple(elems),
+            },
             TokenKind::Keyword(Keyword::Unsafe) => {
                 self.bump();
                 if !self.at_kw(Keyword::Fn) {
@@ -126,7 +137,7 @@ impl Parser {
             self.peek_at(offset),
             TokenKind::Ident(_)
                 | TokenKind::Keyword(Keyword::SelfType | Keyword::Fn | Keyword::Unsafe)
-                | TokenKind::Punct(P::Question | P::Star | P::And | P::AndAnd | P::Hash | P::LBracket)
+                | TokenKind::Punct(P::Question | P::Star | P::And | P::AndAnd | P::Hash | P::LBracket | P::LParen)
         )
     }
 
@@ -160,10 +171,35 @@ impl Parser {
         }
     }
 
-    /// `fn [R] ( [T {, T}] ) [!E {| E}]`; an omitted return type is `u0` (with an empty span after `fn`).
+    /// `( T )` or a tuple type `( T, T {, T} [,] )` (D153).
+    fn parenthesized(&mut self) -> PResult<Parenthesized> {
+        let open = self.expect(Punct::LParen)?;
+        if self.at(Punct::RParen) {
+            let span = Span::new(open.lo, self.bump().hi);
+            self.error_hint(
+                "`()` is not a type: the type without values is `u0`",
+                span,
+                "write `u0`; a tuple type has at least two elements, `(A, B)`",
+            );
+            return Ok(Parenthesized::One(u0_at(span)));
+        }
+        let mut elems = vec![self.ty()?];
+        while self.eat(Punct::Comma) && !self.at(Punct::RParen) {
+            elems.push(self.ty()?);
+        }
+        self.expect(Punct::RParen)?;
+        Ok(match elems.len() {
+            1 => Parenthesized::One(elems.pop().expect("one element")),
+            _ => Parenthesized::Tuple(elems),
+        })
+    }
+
+    /// `fn [R] ( [T {, T}] ) [!E {| E}]`; an omitted return type is `u0` (with an empty span after `fn`). A tuple
+    /// return type is written before the parameters: `fn (u32, u1) (u32)`.
     fn fn_type(&mut self, is_unsafe: bool) -> PResult<TypeKind> {
         let fn_span = self.expect_kw(Keyword::Fn)?;
-        let ret = if self.at(Punct::LParen) { implicit_u0(fn_span.hi) } else { self.ty()? };
+        let omitted = self.at(Punct::LParen) && !self.nth_is(self.closing_paren_offset() + 1, Punct::LParen);
+        let ret = if omitted { implicit_u0(fn_span.hi) } else { self.ty()? };
         let params = self.delimited(false, |p| p.fn_type_params())?;
         let errset = if self.eat(Punct::Bang) { self.errset_paths()? } else { vec![] };
         Ok(TypeKind::Fn { is_unsafe, ret: Box::new(ret), params, errset })
@@ -184,6 +220,25 @@ impl Parser {
         }
         self.expect(Punct::RParen)?;
         Ok(params)
+    }
+
+    /// The offset of the `)` that closes the `(` at the current position (the offset of `Eof` if there is none).
+    pub(super) fn closing_paren_offset(&self) -> usize {
+        let mut depth = 0usize;
+        for offset in 0.. {
+            match self.peek_at(offset) {
+                TokenKind::Punct(Punct::LParen) => depth += 1,
+                TokenKind::Punct(Punct::RParen) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return offset;
+                    }
+                }
+                TokenKind::Eof => return offset,
+                _ => {}
+            }
+        }
+        unreachable!("the token stream ends with `Eof`")
     }
 
     /// `open [T {, T} [,]] close`
@@ -267,7 +322,11 @@ impl Parser {
 
 /// The type `u0`, used where the return type is omitted.
 pub(super) fn implicit_u0(at: usize) -> Type {
-    let span = Span::new(at, at);
+    u0_at(Span::new(at, at))
+}
+
+/// The type `u0` at `span`.
+fn u0_at(span: Span) -> Type {
     let path = Path { segments: vec![Ident { name: "u0".to_string(), span }], span };
     Type { kind: TypeKind::Path { path, args: vec![] }, span }
 }
@@ -294,5 +353,13 @@ pub(super) fn looks_like_type(ty: &Type) -> bool {
         | TypeKind::Smu(t) => looks_like_type(t),
         TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => looks_like_type(target),
         TypeKind::Slice { elem, .. } => looks_like_type(elem),
+        TypeKind::Tuple(elems) => elems.iter().all(looks_like_type),
     }
 }
+
+/// A type in parentheses: one type, or the elements of a tuple type.
+enum Parenthesized {
+    One(Type),
+    Tuple(Vec<Type>),
+}
+

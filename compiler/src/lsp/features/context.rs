@@ -228,7 +228,9 @@ fn bindings(body: &hir::Body, pat: PatId) -> Vec<LocalId> {
     match &p.kind {
         hir::PatKind::Binding { local, .. } => vec![*local],
         hir::PatKind::Some(inner) => bindings(body, *inner),
-        hir::PatKind::Variant { fields, .. } => fields.iter().flat_map(|f| bindings(body, *f)).collect(),
+        hir::PatKind::Variant { fields, .. } | hir::PatKind::Tuple(fields) => {
+            fields.iter().flat_map(|f| bindings(body, *f)).collect()
+        }
         hir::PatKind::Or(alternatives) => alternatives.iter().flat_map(|a| bindings(body, *a)).collect(),
         _ => Vec::new(),
     }
@@ -321,6 +323,7 @@ impl<'a> FileView<'a> {
                 let fields = &typed.structs.get(def)?.fields;
                 fields.iter().find(|f| f.name == name).map(|f| f.ty)
             }
+            TyKind::Tuple(elems) => elems.get(name.parse::<usize>().ok()?).copied(),
             _ => None,
         }
     }

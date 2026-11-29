@@ -28,6 +28,22 @@ pub(super) struct PatCtx {
     pub frozen: bool,
     /// the scrutinee is frozen by a read-only owner: owners bound by value are frozen too (`*mut U` binds as `*U`)
     pub frozen_owners: bool,
+    /// the pattern matches a part of the payload of an enum variant or an optional
+    pub in_payload: bool,
+    /// the pattern matches an element of a tuple (D153)
+    pub in_tuple: bool,
+}
+
+impl PatCtx {
+    /// The context of the sub-patterns of a variant or `some` pattern.
+    fn payload(&self) -> PatCtx {
+        PatCtx { in_payload: true, ..self.clone() }
+    }
+
+    /// The context of the sub-patterns of a tuple pattern.
+    fn tuple_elements(&self) -> PatCtx {
+        PatCtx { in_tuple: true, ..self.clone() }
+    }
 }
 
 impl<'p> Checker<'p> {
@@ -48,7 +64,7 @@ impl<'p> Checker<'p> {
         {
             let d = self.deref_expr(s, target);
             let frozen = self.frozen(d).is_some();
-            let cx = PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false };
+            let cx = PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false, in_payload: false, in_tuple: false };
             return (d, cx, target);
         }
         let through_link = self.through_link(s);
@@ -60,7 +76,8 @@ impl<'p> Checker<'p> {
             _ => None,
         };
         let (frozen, frozen_owners) = (self.frozen(s).is_some(), self.frozen_by_owner(s));
-        (s, PatCtx { binds_links: through_link && !optional, mutable, immovable, frozen, frozen_owners }, t)
+        let binds_links = through_link && !optional;
+        (s, PatCtx { binds_links, mutable, immovable, frozen, frozen_owners, in_payload: false, in_tuple: false }, t)
     }
 
     /// Checks pattern `p` against a scrutinee of type `ty`; the names bound so far in the whole pattern are
@@ -161,7 +178,7 @@ impl<'p> Checker<'p> {
                 }
             },
             ast::PatKind::Some(inner) => match kind {
-                TyKind::Optional(t) => PatKind::Some(self.check_pat(inner, t, cx, bound)),
+                TyKind::Optional(t) => PatKind::Some(self.check_pat(inner, t, &cx.payload(), bound)),
                 _ => {
                     if !is_err {
                         self.report_optional_pat_mismatch(ty, span);
@@ -221,7 +238,7 @@ impl<'p> Checker<'p> {
                     let subs = fields
                         .iter()
                         .enumerate()
-                        .map(|(i, f)| self.check_pat(f, v.fields.get(i).copied().unwrap_or(error), cx, bound))
+                        .map(|(i, f)| self.check_pat(f, v.fields.get(i).copied().unwrap_or(error), &cx.payload(), bound))
                         .collect();
                     let arity_ok = v.fields.len() == fields.len();
                     if arity_ok { PatKind::Variant { def: d, fields: subs } } else { PatKind::Wild }
@@ -234,6 +251,7 @@ impl<'p> Checker<'p> {
                     PatKind::Wild
                 }
             },
+            ast::PatKind::Tuple(elems) => self.check_tuple_pat(elems, ty, cx, bound, span),
             ast::PatKind::Or(alts) => {
                 let mut ids = Vec::new();
                 for a in alts {
@@ -275,10 +293,12 @@ impl<'p> Checker<'p> {
     }
 
     /// A variant pattern matching an owner or a link to an enum (a nested pattern on a payload such as `*Expr`)
-    /// matches the enum it points to: its type and the context for its sub-patterns. Through a link, owners are
-    /// bound as links and other move types cannot be bound (D12).
+    /// matches the enum it points to: its type and the context for its sub-patterns; so does a tuple pattern
+    /// matching an owner or a link to a tuple (D153). Through a link, owners are bound as links and other move types
+    /// cannot be bound (D12).
     fn variant_pat_through_pointer(&mut self, p: &ast::Pat, ty: TyId, cx: &PatCtx) -> Option<(TyId, PatCtx)> {
-        if !matches!(p.kind, ast::PatKind::Variant { .. } | ast::PatKind::Path(_)) {
+        let tuple = matches!(p.kind, ast::PatKind::Tuple(_));
+        if !tuple && !matches!(p.kind, ast::PatKind::Variant { .. } | ast::PatKind::Path(_)) {
             return None;
         }
         let (target, cx) = match self.kind_of(ty) {
@@ -289,11 +309,60 @@ impl<'p> Checker<'p> {
             TyKind::Link { mutable, target } => {
                 let frozen = cx.frozen || !mutable;
                 let mutable = mutable && !cx.frozen;
-                (target, PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false })
+                (target, PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false, ..cx.clone() })
             }
             _ => return None,
         };
-        matches!(self.kind_of(target), TyKind::Enum { .. }).then_some((target, cx))
+        let matched = match self.kind_of(target) {
+            TyKind::Enum { .. } => !tuple,
+            TyKind::Tuple(_) => tuple,
+            _ => false,
+        };
+        matched.then_some((target, cx))
+    }
+
+    /// The tuple pattern `(p, q, ..)` (at `span`) matching a value of type `ty`: one sub-pattern per element.
+    fn check_tuple_pat(
+        &mut self,
+        elems: &[ast::Pat],
+        ty: TyId,
+        cx: &PatCtx,
+        bound: &mut Vec<(String, Span)>,
+        span: Span,
+    ) -> PatKind {
+        let elem_tys = match self.kind_of(ty) {
+            TyKind::Tuple(tys) if tys.len() == elems.len() => Some(tys),
+            TyKind::Tuple(tys) => {
+                let ts = self.ty_str(ty);
+                let msg = format!(
+                    "the tuple has {}, but the pattern has {}",
+                    plural(tys.len(), "element"),
+                    plural(elems.len(), "sub-pattern")
+                );
+                let d = self
+                    .err(span, msg)
+                    .note(format!("the matched value has type `{ts}`"))
+                    .hint("write one sub-pattern per element (`_` for the elements you do not need)");
+                self.emit(d);
+                None
+            }
+            TyKind::Error => None,
+            _ => {
+                let ts = self.ty_str(ty);
+                self.pattern_mismatch(span, &ts, "a tuple pattern");
+                None
+            }
+        };
+        let error = self.common.error;
+        let subs: Vec<PatId> = elems
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let t = elem_tys.as_ref().map_or(error, |tys| tys[i]);
+                self.check_pat(p, t, &cx.tuple_elements(), bound)
+            })
+            .collect();
+        if elem_tys.is_some() { PatKind::Tuple(subs) } else { PatKind::Wild }
     }
 
     /// The enum variant named by the path of a variant pattern matching a value of type `ty`, with its signature;
@@ -369,9 +438,12 @@ impl<'p> Checker<'p> {
                 let lt = self.types.link(mutable, target);
                 return (BindingMode::Link { mutable, in_place: false }, lt);
             }
-            // other move types are bound in place, like a `lock` binding (D121)
+            // other move types are bound in place, like a `lock` binding (D121), unless they are elements of tuples
+            // outside of any payload: no assignment changes the shape of a tuple, so the binding is an ordinary link
+            // to the element, like a link from unpacking (D145, D153)
             let mutable = cx.mutable && !cx.frozen;
-            return (BindingMode::Link { mutable, in_place: true }, self.types.link(mutable, ty));
+            let in_place = !cx.in_tuple || cx.in_payload;
+            return (BindingMode::Link { mutable, in_place }, self.types.link(mutable, ty));
         }
         if let Some(why) = &cx.immovable {
             let ts = self.ty_str(ty);

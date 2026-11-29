@@ -54,11 +54,11 @@ syn match oofAttribute display '@!\=\h\w*\%(([^)]*)\)\='
 " Function calls `f(..)`, `f[T](..)`, methods `x.f(..)` and move calls `p->join()`
 syn match oofFunction display '\<[[:lower:]_]\w*\ze\s*\%(\[[^]]*\]\)\=\s*('
 " Function definitions: `[attributes] [pub] [override] [unsafe] T name(`, methods `T .name(` and `T mut.name(`.
-" The type before the name is a named type (with type arguments), `[]T`, `[T]`, a function pointer, or any of them
+" The type before the name is a named type (with type arguments), `[]T`, `[T]`, a function pointer, a tuple, or any of them
 " behind the prefixes `?`, `*`, `&`, `#` (optionally `mut`/`smu`); statements starting with a keyword never match.
 let s:type = '\%([?*&#]\s*\%(\%(mut\|smu\)\>\s*\)\=\|\[\s*\]\s*\%(mut\>\s*\)\=\|smu\s\+\)*'
       \ . '\%(\[[^]]*\]\|\%(unsafe\s\+\)\=fn\>[^(]*([^)]*)\%(\s*!\s*\h\w*\%(\s*|\s*\h\w*\)*\)\='
-      \ . '\|\h\w*\%(::\h\w*\)*\%(\[[^]]*\]\)\=\)'
+      \ . '\|\h\w*\%(::\h\w*\)*\%(\[[^]]*\]\)\=\|(\%([^()]\|([^()]*)\)*,\%([^()]\|([^()]*)\)*)\)'
 let s:not_type = '\%(\<\%(return\|break\|continue\|discard\|assume\|oof\|new\|unsafe\|if\|else\|while\|for\|loop'
       \ . '\|match\|lock\|context\|use\|ext\|struct\|enum\|trait\|impl\|errset\|extern\|mut\|smu\|pub\|as\|in'
       \ . '\|catch\|some\|none\|true\|false\|this\|typeof\|sizeof\)\>\)\@!'
@@ -75,6 +75,8 @@ syn match oofNumber display '\<0b[01_]\+\%([iu]\%(8\|16\|32\|64\|size\)\)\=\>'
 syn match oofFloat  display '\<\d[0-9_]*\.\d[0-9_]*\%([eE][+-]\=\d[0-9_]*\)\=\%(f32\|f64\)\=\>'
 syn match oofFloat  display '\<\d[0-9_]*[eE][+-]\=\d[0-9_]*\%(f32\|f64\)\=\>'
 syn match oofFloat  display '\<\d[0-9_]*\%(f32\|f64\)\>'
+" The elements of tuples (0.0.9): `t.0.1` is two element indexes, not the float `0.1`; left unhighlighted like fields
+syn match oofTupleIndex display '\%(\h\w*\|[)\]]\)\@<=\%(\.\d\+\>\)\+'
 
 " Characters and strings with the escapes `\n \r \t \0 \\ \' \" \xHH`
 syn match  oofEscape    display contained '\\\%([nrt0\\'"]\|x\x\x\)'

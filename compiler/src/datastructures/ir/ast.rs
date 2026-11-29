@@ -309,6 +309,8 @@ pub enum TypeKind {
         params: Vec<FnTypeParam>,
         errset: Vec<Path>,
     },
+    /// `(A, B, ..)` with at least two elements (D153); `(T)` is `T` itself
+    Tuple(Vec<Type>),
 }
 
 /// A parameter of a function type: its type, optionally a name and, for a named parameter, a precondition (D86).
@@ -387,7 +389,7 @@ impl Expr {
     /// The type this expression spells if it is read as a type argument (`f[u32]`, `a[i]`: the brackets after a
     /// name are type arguments or an index, decided by what the name denotes). `None` if it cannot be a type.
     /// Paths are types, `*e` an owner, `&e` / `&mut e` a link, `[e]` a growable array, `[e; n]` an array, and
-    /// `P[e]` / `P[e, f]` a generic type.
+    /// `P[e]` / `P[e, f]` a generic type, `(e, f)` a tuple type.
     pub fn as_type(&self) -> Option<Type> {
         let kind = match &self.kind {
             ExprKind::Path { path, type_args } => TypeKind::Path { path: path.clone(), args: type_args.clone() },
@@ -407,6 +409,8 @@ impl Expr {
             ExprKind::Repeat { elem, count } => {
                 TypeKind::Array { elem: Box::new(elem.as_type()?), len: count.clone() }
             }
+            ExprKind::Tuple(elems) => TypeKind::Tuple(elems.iter().map(Expr::as_type).collect::<Option<_>>()?),
+            ExprKind::Paren(inner) => return inner.as_type(),
             _ => return None,
         };
         let kind = match kind {
@@ -507,6 +511,26 @@ pub enum ForBinder {
     Link { mutable: bool, span: Span },
 }
 
+/// What a `for` loop binds to each element.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ForTarget {
+    /// `x`: a variable holding (or linking to) the element
+    Name(Ident),
+    /// `(a, _, mut c)` (written at `span`): the element, a tuple, is unpacked into the targets as by
+    /// `a, _, mut c := elem` (D153); through a link binder (`for &(a, b)`) the targets link to its elements (D145)
+    Unpack { targets: Vec<UnpackTarget>, span: Span },
+}
+
+impl ForTarget {
+    /// Where the target is written.
+    pub fn span(&self) -> Span {
+        match self {
+            ForTarget::Name(name) => name.span,
+            ForTarget::Unpack { span, .. } => *span,
+        }
+    }
+}
+
 /// The operator of a method-call expression and where it is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallOp {
@@ -532,6 +556,8 @@ pub enum ExprKind {
     /// `[e; n]`
     Repeat { elem: Box<Expr>, count: Box<Expr> },
     Paren(Box<Expr>),
+    /// `(a, b, ..)`: a tuple value with at least two elements (D153)
+    Tuple(Vec<Expr>),
     Block(Block),
     /// `unsafe { .. }` or `unsafe e`
     Unsafe(Box<Expr>),
@@ -576,8 +602,8 @@ pub enum ExprKind {
     If { cond: Box<Cond>, then: Block, else_: Option<Box<Expr>> },
     While { cond: Box<Cond>, body: Block },
     Loop { body: Block },
-    /// `for [mut | & | &mut] [T] x in iter { body }`
-    For { binder: ForBinder, ty: Option<Type>, binding: Ident, iter: Box<Expr>, body: Block },
+    /// `for [mut | & | &mut] [T] x in iter { body }`, `for [& | &mut] (a, b) in iter { body }`
+    For { binder: ForBinder, ty: Option<Type>, binding: ForTarget, iter: Box<Expr>, body: Block },
     Match { scrutinee: Box<Expr>, arms: Vec<MatchArm> },
     /// `lock place as [mut] name {, place as [mut] name} { .. }`
     Lock { targets: Vec<LockTarget>, body: Block },
@@ -664,6 +690,8 @@ pub enum PatKind {
     Path(Path),
     /// `E::V(p, q)`
     Variant { path: Path, fields: Vec<Pat> },
+    /// `(p, q, ..)`: the elements of a tuple (D153)
+    Tuple(Vec<Pat>),
     /// `p | q`
     Or(Vec<Pat>),
 }

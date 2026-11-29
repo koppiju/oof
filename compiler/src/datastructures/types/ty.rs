@@ -92,6 +92,10 @@ pub enum TyKind {
     /// of calls and the return places of fallible functions (MIR) have this type; it is not a type of the language.
     Fallible { value: TyId, errset: TyId },
     Array { elem: TyId, len: u64 },
+    /// `(A, B, ..)` with at least two elements (D153): a structural product type, laid out like a struct of the
+    /// elements. Only the type checker sees it: monomorphization replaces it by a struct of its own
+    /// ([`super::sigs::StructSig::is_tuple`]).
+    Tuple(Vec<TyId>),
     Optional(TyId),
     /// `*T` (`mutable: false`, the target is read-only and everything reached through it is frozen) and `*mut T`
     /// (`mutable: true`). The mutability is a property of the type, not of the place holding the owner; it only

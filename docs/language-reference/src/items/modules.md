@@ -149,6 +149,7 @@ like the parameters of a generic struct, with optional bounds (`Name[T: Ord]`):
 use [T] as List[T]
 use List[List[f64]] as Grid
 use fn B (A) as Map[A, B]
+use (A, B) as Pair[A, B]           // a tuple type (since 0.0.9)
 
 List[u64] v = new [1, 2]           // [u64]
 ```

@@ -92,7 +92,7 @@ impl World {
             .iter()
             .map(|(n, t)| FieldSig { def: self.def(DefKind::Field, n, Some(def)), name: n.to_string(), ty: *t, is_pub: true })
             .collect();
-        self.typed.structs.insert(def, StructSig { fields, is_copy: false, destructor: None });
+        self.typed.structs.insert(def, StructSig { fields, is_copy: false, destructor: None, is_tuple: false });
         let ty = self.ty(TyKind::Struct { def, args: vec![] });
         (def, ty)
     }
@@ -477,6 +477,7 @@ fn owners_buffers_and_drop() {
             ],
             is_copy: false,
             destructor: None,
+            is_tuple: false,
         },
     );
     let own_i32 = w.typed.types.owner(true, c.i32);
@@ -900,6 +901,7 @@ fn destroy_group_with_mutual_links() {
                 ],
                 is_copy: false,
                 destructor: Some(Destructor { def: dtor, implicit: true, provided: false }),
+                is_tuple: false,
             },
         );
 
@@ -1092,6 +1094,7 @@ fn ownership_check_of_attached_owner() {
                     ],
                     is_copy: false,
                     destructor: None,
+                    is_tuple: false,
                 },
             );
 

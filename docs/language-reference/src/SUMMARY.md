@@ -31,6 +31,7 @@
     - [Primitive types](types/primitive.md)
     - [Arrays and slices](types/arrays.md)
     - [Optionals](types/optionals.md)
+    - [Tuples](types/tuples.md)
     - [Owners, links and raw pointers](types/indirection.md)
     - [Function types](types/functions.md)
     - [Generics](types/generics.md)

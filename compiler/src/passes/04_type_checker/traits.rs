@@ -359,10 +359,21 @@ impl<'p> Checker<'p> {
     }
 
     /// Impls of the intrinsic traits that the language already provides: `Clone` of copy types, `Eq` of types with a
-    /// built-in `==`, and `Clone` and `Eq` of the structs and enums declared `@impl(..)` with them.
+    /// built-in `==`, `Clone` and `Eq` of the structs and enums declared `@impl(..)` with them, and `Clone`, `Eq` and
+    /// `Fmt` of tuples (D153).
     fn check_intrinsic_conflict(&mut self, def: DefId, tr: DefId, self_ty: TyId) {
         let span = self.program.def(def).span;
         let ts = self.ty_str(self_ty);
+        let lang = self.lang;
+        if matches!(self.kind_of(self_ty), TyKind::Tuple(_)) && [lang.clone, lang.eq, lang.fmt].contains(&Some(tr)) {
+            let tn = self.program.def(tr).name.clone();
+            let d = self
+                .err(span, format!("tuples cannot implement `{tn}` explicitly"))
+                .note(format!("the language implements `{tn}` for every tuple whose elements implement it, element by element"))
+                .hint("remove the impl; to format or compare differently, wrap the tuple in a struct of your own");
+            self.emit(d);
+            return;
+        }
         if Some(tr) == self.lang.clone {
             if self.is_copy(self_ty) {
                 let d = self
@@ -436,6 +447,9 @@ impl<'p> Checker<'p> {
             | (TyKind::Buffer(x), TyKind::Buffer(y))
             | (TyKind::Promise(x), TyKind::Promise(y)) => self.may_overlap(*x, *y),
             (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) => lx == ly && self.may_overlap(*x, *y),
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) => {
+                xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.may_overlap(*x, *y))
+            }
             (TyKind::Owner { mutable: mx, target: x }, TyKind::Owner { mutable: my, target: y })
             | (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
             | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y }) => {

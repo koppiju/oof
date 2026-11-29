@@ -1,0 +1,6 @@
+(1, a, text)
+((1, 2), Green) ((1, 2), Color::Green)
+true true
+Name(text: hi) 3 4
+2
+(&i32, some(2), 3)

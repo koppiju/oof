@@ -1,0 +1,6 @@
+Node(v: 1, next: some(Node(v: 2, next: none, prev: some(&Node))), prev: none)
+1 Node(v: 1, next: some(Node(v: 2, next: none, prev: some(&Node))), prev: none)
+Tree(c: Red, key: 2, left: some(Tree(c: Black, key: 1, left: none, right: none, parent: none)), right: none, parent: none)
+Tree(c: Color::Red, key: 2, left: some(Tree(c: Color::Black, key: 1, left: none, right: none, parent: none)), right: none, parent: none)
+some(7) none some(Tree(c: Black, key: 1, left: none, right: none, parent: none))
+Neg(Num(3)) Expr::Neg(Expr::Num(3))

@@ -76,10 +76,17 @@ impl Parser {
                 Ok(mk(PatKind::Some(Box::new(inner)), self.span_from(lo)))
             }
             TokenKind::Punct(Punct::LParen) => {
-                self.bump();
-                let inner = self.pattern()?;
-                self.expect(Punct::RParen)?;
-                Ok(inner)
+                // `(p)` groups, `(p, q)` matches a tuple (D153)
+                let mut elems = self.variant_sub_patterns()?;
+                match elems.len() {
+                    1 => Ok(elems.pop().expect("one element")),
+                    0 => {
+                        let span = self.span_from(lo);
+                        self.error_hint("`()` is not a pattern", span, "write `_` to match any value");
+                        Ok(mk(PatKind::Wild, span))
+                    }
+                    _ => Ok(mk(PatKind::Tuple(elems), self.span_from(lo))),
+                }
             }
             _ => {
                 let lit = self.literal_pat()?;
@@ -96,8 +103,7 @@ impl Parser {
         }
     }
 
-    /// `[-] int | char | true | false`
-    /// The sub-patterns of a variant pattern: `( p, q, .. )`.
+    /// The sub-patterns of a variant or tuple pattern: `( p, q, .. )`.
     fn variant_sub_patterns(&mut self) -> PResult<Vec<Pat>> {
         self.expect(Punct::LParen)?;
         let mut fields = Vec::new();
@@ -111,6 +117,7 @@ impl Parser {
         Ok(fields)
     }
 
+    /// `[-] int | char | true | false`
     fn literal_pat(&mut self) -> PResult<Pat> {
         let lo = self.span().lo;
         let negative = self.eat(Punct::Minus);

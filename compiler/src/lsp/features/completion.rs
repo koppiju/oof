@@ -211,8 +211,8 @@ impl FileView<'_> {
         items
     }
 
-    /// The fields and methods of a receiver of type `ty`, after automatic dereferencing; private members only in
-    /// the module that declares them.
+    /// The fields and methods of a receiver of type `ty` (the elements of a tuple), after automatic dereferencing;
+    /// private members only in the module that declares them.
     fn member_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
         let (field, method) = (CompletionItemKind::FIELD, CompletionItemKind::METHOD);
@@ -226,6 +226,12 @@ impl FileView<'_> {
                 ("pop", method, "?T .pop()"),
             ]),
             TyKind::Array { .. } | TyKind::Slice { .. } => builtin(&[("len", field, "usize len")]),
+            // the elements of a tuple (D153): `0`, `1`, ..
+            TyKind::Tuple(elems) => elems
+                .iter()
+                .enumerate()
+                .map(|(i, e)| plain_item(&i.to_string(), field, &format!("{} {i}", self.ty_text(*e)), Rank::Member))
+                .collect(),
             _ => self.def_items(self.members_of(ty).into_iter(), Rank::Member),
         }
     }

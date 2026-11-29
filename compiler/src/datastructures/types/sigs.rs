@@ -39,9 +39,12 @@ pub struct Destructor {
 #[derive(Debug, Clone)]
 pub struct StructSig {
     pub fields: Vec<FieldSig>,
-    /// implements `Copy`: declared `@copy struct`
+    /// implements `Copy`: declared `@copy struct` (or a tuple of copy types)
     pub is_copy: bool,
     pub destructor: Option<Destructor>,
+    /// the struct monomorphization made for a tuple type (D153): its fields are named `0`, `1`, ..; its values are
+    /// shown and written like tuples, `(1, a)`
+    pub is_tuple: bool,
 }
 
 #[derive(Debug, Clone)]

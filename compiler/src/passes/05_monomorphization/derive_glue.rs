@@ -2,7 +2,8 @@
 //!
 //! - `Clone::clone` of an enum: `match *this { V(a, b) => V(clone(a), clone(b)), U => U }`,
 //! - `Fmt::fmt` of an enum: the variant's name, and its payload in parentheses (`Some(1)`, `Rect(w: 1, h: 2)`),
-//! - `Eq::eq` of a struct: every field compared with `Eq::eq`, in order; of an enum: the variants, then the payload
+//! - `Eq::eq` of a struct (also of the struct of a tuple type, D153): every field compared with `Eq::eq`, in order;
+//!   of an enum: the variants, then the payload
 //!   fields, `match *this { V(a, b) => match *other { V(c, d) => eq(a, c) && eq(b, d), _ => false }, .. }`.
 //!
 //! The payload fields are bound by link (`a: &T`), so nothing is moved out of the matched values.
@@ -39,11 +40,7 @@ impl<'m> Mono<'m> {
             } else {
                 let mut fields = Vec::new();
                 for (i, &field) in v.fields.iter().enumerate() {
-                    // a binding by link to an owner links to its target
-                    let linked = match *self.typed.types.kind(field) {
-                        TyKind::Owner { target, .. } => target,
-                        _ => field,
-                    };
+                    let linked = self.linked_by_binding(field);
                     let link_ty = self.typed.types.link(false, linked);
                     let local = b.local(&format!("f{i}"), link_ty, false, LocalKind::Binding);
                     let mode = BindingMode::Link { mutable: false, in_place: false };
@@ -56,6 +53,14 @@ impl<'m> Mono<'m> {
             arms.push(Arm { pat, guard: None, body });
         }
         b.expr(ExprKind::Match { scrutinee: place, arms }, ty)
+    }
+
+    /// The type a binding by link to a part of type `ty` links to: the target of an owner, else the part itself.
+    pub(super) fn linked_by_binding(&self, ty: TyId) -> TyId {
+        match *self.typed.types.kind(ty) {
+            TyKind::Owner { target, .. } => target,
+            _ => ty,
+        }
     }
 
     /// The clone of the enum value at `recv` of type `enum_ty`: the same variant with clones of its payload.
@@ -74,9 +79,10 @@ impl<'m> Mono<'m> {
         })
     }
 
-    /// Whether `ty` is (an instance of) a struct or enum declared `@impl(Eq)`.
+    /// Whether `ty` is (an instance of) a struct or enum declared `@impl(Eq)`, or the struct of a tuple type (D153).
     pub(super) fn is_derived_eq(&self, ty: TyId) -> bool {
         match self.typed.types.kind(ty) {
+            TyKind::Struct { def, .. } if self.tuple_origin.contains_key(def) => true,
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.generic.derived_eq.contains(&self.generic_def(*def)),
             _ => false,
         }
@@ -91,7 +97,7 @@ impl<'m> Mono<'m> {
                 let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
                 let mut pairs = Vec::new();
                 for (i, f) in fields.iter().enumerate() {
-                    let field = |b: &mut Builder, base| b.expr(ExprKind::Field { base, field: f.def, index: i as u32 }, f.ty);
+                    let field = |b: &mut Builder, base| b.expr(ExprKind::Field { base, field: Some(f.def), index: i as u32 }, f.ty);
                     let (l, r) = (field(b, this), field(b, other));
                     let (l, r) = (self.link(b, l, f.ty, false), self.link(b, r, f.ty, false));
                     pairs.push((l, r, f.ty));

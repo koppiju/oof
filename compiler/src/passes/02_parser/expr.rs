@@ -391,7 +391,7 @@ impl Parser {
                         self.push_error(ParseError { notes, ..ParseError::new(msg, dot) });
                         continue;
                     }
-                    let name = self.expect_ident()?;
+                    let name = self.member_name()?;
                     self.reject_turbofish();
                     // `x.m[T](..)` calls a method with type arguments, `x.f[i]` indexes a field
                     let brackets = if self.at(Punct::LBracket) && !self.at_line_break() {
@@ -399,7 +399,8 @@ impl Parser {
                     } else {
                         None
                     };
-                    if self.at(Punct::LParen) {
+                    // `(` on the next line starts a statement of its own (`(u8, u1) p = ..`, D153)
+                    if self.at(Punct::LParen) && !self.at_line_break() {
                         let type_args = match brackets {
                             Some(args) => self.type_args_of(args),
                             None => vec![],
@@ -537,7 +538,20 @@ impl Parser {
     /// Whether the name after a `.` is missing: the next token is not a name, or it is a name at the start of the
     /// next line that declares a variable (`x.` above `y := ..`).
     fn missing_member_name(&self) -> bool {
-        !self.at_ident() || self.at_line_break() && self.nth_is(1, Punct::ColonEq)
+        let at_index = matches!(self.peek(), TokenKind::Int { .. });
+        !self.at_ident() && !at_index || self.at_line_break() && self.nth_is(1, Punct::ColonEq)
+    }
+
+    /// The name after `.`: a field or method name, or the index of a tuple element (`t.0`, D153), which is kept as
+    /// a name made of its digits.
+    fn member_name(&mut self) -> PResult<Ident> {
+        match self.peek().clone() {
+            TokenKind::Int { value, .. } => {
+                let span = self.bump();
+                Ok(Ident { name: value.to_string(), span })
+            }
+            _ => self.expect_ident(),
+        }
     }
 
     /// `::[T]` is not the syntax of type arguments (D70): they follow the name directly, `max[u32](..)`. The `::`
@@ -687,8 +701,8 @@ impl Parser {
             }
             TokenKind::Punct(Punct::LParen) if self.at_lambda() => self.lambda(),
             TokenKind::Punct(Punct::LParen) => {
-                let inner = self.paren_expr()?;
-                Ok(mk(ExprKind::Paren(Box::new(inner)), self.span_from(lo)))
+                let kind = self.delimited(false, |p| p.paren_or_tuple())?;
+                Ok(mk(kind, self.span_from(lo)))
             }
             TokenKind::Punct(Punct::LBracket) => self.list(),
             TokenKind::Keyword(Keyword::Typeof) => {
@@ -759,6 +773,30 @@ impl Parser {
             p.expect(Punct::RParen)?;
             Ok(inner)
         })
+    }
+
+    /// `( e )` or a tuple `( e, e {, e} [,] )` (D153).
+    fn paren_or_tuple(&mut self) -> PResult<ExprKind> {
+        let open = self.expect(Punct::LParen)?;
+        let first = self.expr()?;
+        if !self.at(Punct::Comma) {
+            self.expect(Punct::RParen)?;
+            return Ok(ExprKind::Paren(Box::new(first)));
+        }
+        let mut elems = vec![first];
+        while self.eat(Punct::Comma) && !self.at(Punct::RParen) {
+            elems.push(self.expr()?);
+        }
+        let close = self.expect(Punct::RParen)?;
+        if elems.len() == 1 {
+            self.error_hint(
+                "a tuple has at least two elements",
+                Span::new(open.lo, close.hi),
+                "remove the `,`: `(e)` is the value `e` itself",
+            );
+            return Ok(ExprKind::Paren(Box::new(elems.pop().expect("one element"))));
+        }
+        Ok(ExprKind::Tuple(elems))
     }
 
     /// `[]`, `[a, b, c]`, `[e; n]`
@@ -976,8 +1014,15 @@ impl Parser {
         } else {
             ForBinder::Value { mutable: self.eat_kw(Keyword::Mut) }
         };
+        if self.at(Punct::LParen) && self.nth_is_kw(self.closing_paren_offset() + 1, Keyword::In) {
+            let binding = self.for_unpack_targets()?;
+            self.expect_kw(Keyword::In)?;
+            let iter = self.expr()?;
+            let body = self.block()?;
+            return Ok(ExprKind::For { binder, ty: None, binding, iter: Box::new(iter), body });
+        }
         let ty = if self.at_ident() && self.nth_is_kw(1, Keyword::In) { None } else { Some(self.ty()?) };
-        let binding = self.expect_ident()?;
+        let binding = ForTarget::Name(self.expect_ident()?);
         self.expect_kw(Keyword::In)?;
         let iter = self.expr()?;
         if let ExprKind::In { .. } = iter.kind {
@@ -987,10 +1032,28 @@ impl Parser {
         Ok(ExprKind::For { binder, ty, binding, iter: Box::new(iter), body })
     }
 
-    /// At `&` of `&x in` or `&mut x in`.
+    /// At `&` of `&x in`, `&mut x in` or `&(a, b) in`.
     fn at_link_binder(&self) -> bool {
         let name = if self.nth_is_kw(1, Keyword::Mut) { 2 } else { 1 };
-        matches!(self.token(name).kind, TokenKind::Ident(_)) && self.nth_is_kw(name + 1, Keyword::In)
+        match self.token(name).kind {
+            TokenKind::Ident(_) => self.nth_is_kw(name + 1, Keyword::In),
+            TokenKind::Punct(Punct::LParen) => true,
+            _ => false,
+        }
+    }
+
+    /// `( target {, target} )` of `for (a, _, mut c) in ..` (D153), each target as in an unpacking.
+    fn for_unpack_targets(&mut self) -> PResult<ForTarget> {
+        let lo = self.expect(Punct::LParen)?.lo;
+        let mut targets = Vec::new();
+        while !self.at(Punct::RParen) {
+            targets.push(self.unpack_target()?);
+            if !self.eat(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect(Punct::RParen)?;
+        Ok(ForTarget::Unpack { targets, span: self.span_from(lo) })
     }
 
     /// `match e { arms }`

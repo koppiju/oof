@@ -1,6 +1,7 @@
 //! Rewriting a HIR body for an instance: the type arguments are substituted in every type, generic struct and enum
-//! types are replaced by their instances (and their fields and variants by the instance's), and every call of a
-//! generic function or trait member by a call of the concrete function.
+//! types are replaced by their instances (and their fields and variants by the instance's), tuple values by values
+//! of the structs that represent their types, and every call of a generic function or trait member by a call of the
+//! concrete function.
 
 use super::Mono;
 use crate::datastructures::ir::hir::{Body, ExprKind, PatKind};
@@ -33,6 +34,12 @@ impl Mono<'_> {
                     *callee = self.resolve_callee(*callee, &concrete);
                     ty_args.clear();
                 }
+                ExprKind::Tuple(elems) => {
+                    let TyKind::Struct { def, .. } = *self.typed.types.kind(ty) else {
+                        unreachable!("the type of a tuple value is the struct of its tuple type")
+                    };
+                    kind = ExprKind::StructInit { def, fields: std::mem::take(elems) };
+                }
                 ExprKind::StructInit { def, .. } => {
                     if let TyKind::Struct { def: inst, .. } = self.typed.types.kind(ty) {
                         *def = *inst;
@@ -44,7 +51,7 @@ impl Mono<'_> {
                     if let TyKind::Struct { def, .. } = self.typed.types.kind(base_ty)
                         && let Some(f) = self.typed.structs.get(def).and_then(|s| s.fields.get(*index as usize))
                     {
-                        *field = f.def;
+                        *field = Some(f.def);
                     }
                 }
                 ExprKind::SizeOf(t) => *t = self.concrete(*t, args),

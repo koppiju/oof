@@ -5,7 +5,8 @@
 //! statements and expressions of the required types, consulting [`scope::Scope`] for the places in scope and their
 //! static move state, so that the compiler's static rules (use after move, moves through immutable links, ...) are
 //! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors,
-//! [`exchange`] `replace` and `swap`, and [`concurrency`] context blocks and shared-mutable storage.
+//! [`exchange`] `replace` and `swap`, [`concurrency`] context blocks and shared-mutable storage, and [`tuples`]
+//! tuples (D153).
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -20,6 +21,7 @@ mod indexing;
 mod items;
 mod scope;
 mod stmt;
+mod tuples;
 pub mod types;
 
 pub use concurrency::SYNC_HELPERS;
@@ -199,6 +201,8 @@ mod tests {
             ":= [&",
             "fz_quot(",
             "fz_pick(",
+            "fz_pair(&mut ",
+            "for &mut (",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }

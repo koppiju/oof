@@ -164,6 +164,29 @@ fn derived_clone_rejects_link_fields() {
     ok("@impl(Clone)\nstruct L(i32 v, ?*L next)\nu8 main() { 0 }");
 }
 
+/// Derived `Fmt` (D156) writes optionals and owners of formattable types and links (shallowly, `&Node`), also a
+/// doubly linked node; a field whose type has no `Fmt` stays an error, also inside an optional or owner. Optionals
+/// implement `Fmt` when their payload does, so they can be written into a hole; `Clone` and `Eq` keep their rules.
+#[test]
+fn derived_fmt_through_optionals_owners_and_links() {
+    let io = "use std.io\n";
+    let node = "@impl(Fmt)\nstruct Node(u32 v, ?*mut Node next, ?&mut Node prev)\n";
+    ok(&format!("{io}{node}u8 main() {{ n := Node(1, none, none); io::println(f\"{{n}} {{n:#}}\"); 0 }}"));
+    ok(&format!("{io}struct P(i32 x)\n@impl(Fmt)\nstruct L(&P p, ?&mut P q, *u32 o)\nu8 main() {{ 0 }}"));
+    ok(&format!("{io}u8 main() {{ ?u32 a = some(1); ?*i32 b = none; io::println(f\"{{a}} {{b:#}}\"); 0 }}"));
+    err(
+        "struct P(i32 x)\n@impl(Fmt)\nstruct C(?*P p)\nu8 main() { 0 }",
+        "`@impl(Fmt)` is not possible for `C`: field `p` of type `?*P` does not implement `Fmt`",
+    );
+    err(&format!("{io}struct P(i32 x)\nu8 main() {{ ?P a = none; io::println(f\"{{a}}\"); 0 }}"), "cannot be formatted");
+    err(
+        "@impl(Fmt, Clone)\nstruct Node(u32 v, ?*mut Node next, ?&mut Node prev)\nu8 main() { 0 }",
+        "`Clone` cannot be implemented for `Node`: it has fields that hold links",
+    );
+    // `Eq` keeps its rules: owners are not compared
+    err("@impl(Fmt, Eq)\nstruct T(u32 v, ?*T left)\nu8 main() { 0 }", "field `left` of type `?*T` does not implement `Eq`");
+}
+
 #[test]
 fn replace_and_swap() {
     let t = ok("u8 main() { mut a := 1; mut b := 2; old := replace(&mut a, 5); swap(&mut a, &mut b); 0 }");

@@ -1,0 +1,18 @@
+//@ run
+// A tuple pattern matched through a link binds links to the move elements (D153): no assignment can change the
+// shape of a tuple, so these are ordinary links without a held view, and the element can be changed through them.
+use std.io
+
+u8 main() {
+    mut t := (new [1, 2], 3)
+    r := &mut t
+    match r {
+        (v, n) => v.push(n),
+    }
+    for &mut (list, k) in [(new [7], 1)] {
+        list.push(*k)
+        io::println(f"{list.len}")
+    }
+    io::println(f"{t.0.len} {t.0[2]}")
+    0
+}

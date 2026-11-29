@@ -182,6 +182,7 @@ prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) 
                 | postfix ;
 postfix         = primary_expr { call_args
                                | "[" bracket_arg { "," bracket_arg } [ "," ] "]"   // index or type arguments
+                               | "." int_literal                       // tuple element (since 0.0.9)
                                | "." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]
                                | "->" identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] call_args  // move call (since 0.0.6)
                                | "!"                                  // forward error
@@ -196,6 +197,7 @@ primary_expr    = literal
                 | path_expr
                 | "this"
                 | "(" expression ")"                  // a lambda if the matching ")" is followed by "=>"
+                | "(" expression "," expression { "," expression } [ "," ] ")"   // tuple (since 0.0.9)
                 | list_literal
                 | "typeof" "(" expression ")" | "sizeof" "(" type ")"
                 | lambda
@@ -227,7 +229,9 @@ condition       = expression
                 | pattern "=" expression ;
 loop_expr       = "loop" block ;
 while_expr      = "while" condition block ;
-for_expr        = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression block ;  // "&" binders since 0.0.6
+for_expr        = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression block   // "&" binders since 0.0.6
+                | "for" [ "&" [ "mut" ] ] "(" unpack_target { "," unpack_target } ")" "in" expression block ;
+                                                                     // unpacking tuples, since 0.0.9
 match_expr      = "match" expression "{" { match_arm } "}" ;
 match_arm       = pattern [ "if" expression ] "=>" ( expression "," | block_like [ "," ] ) ;  // last "," optional
 lock_block      = "lock" lock_target { "," lock_target } block ;
@@ -252,6 +256,7 @@ alternative     = "_"
                 | "none"
                 | "some" "(" pattern ")"
                 | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // variant (a single name: of the matched enum)
+                | "(" pattern "," pattern { "," pattern } [ "," ] ")"  // tuple (since 0.0.9)
                 | "(" pattern ")" ;
 literal_pat     = [ "-" ] int_literal | char_literal | "true" | "false" ;
 ```
@@ -272,6 +277,7 @@ type            = path [ type_args ]                       // named type, incl. 
                 | "#" [ "mut" | "own" ] type               // raw pointer, owning raw pointer (since 0.0.7)
                 | [ "unsafe" ] "fn" [ type ] "(" [ fn_type_param { "," fn_type_param } [ "," ] ] ")" [ error_clause ]
                                                            // function pointer
+                | "(" type "," type { "," type } [ "," ] ")"   // tuple (since 0.0.9); "(" type ")" is the type
                 | "smu" type ;                             // shared-mutable storage (Concurrency)
 fn_type_param   = type [ identifier [ condition ] ] ;           // named, with a precondition (since 0.0.8)
 type_args       = "[" type { "," type } [ "," ] "]" ;

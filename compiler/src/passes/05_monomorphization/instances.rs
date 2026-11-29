@@ -2,7 +2,8 @@
 //! which the type arguments are substituted, and names that show the type arguments.
 
 use super::{Job, MAX_TYPE_DEPTH, Mono};
-use crate::datastructures::types::def::{Def, DefId, DefKind};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, StructSig, VariantSig};
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
@@ -32,7 +33,8 @@ impl Mono<'_> {
         Some(self.instantiate_types(repr))
     }
 
-    /// Replaces the generic struct and enum types in `ty` (whose type arguments are concrete) by their instances.
+    /// Replaces the generic struct and enum types in `ty` (whose type arguments are concrete) by their instances, and
+    /// the tuple types by their structs ([`Self::tuple_struct`]).
     fn instantiate_types(&mut self, ty: TyId) -> TyId {
         let kind = self.typed.types.kind(ty).clone();
         let new = match kind {
@@ -49,6 +51,10 @@ impl Mono<'_> {
             }
             TyKind::Fallible { value, errset } => TyKind::Fallible { value: self.instantiate_types(value), errset },
             TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
+            TyKind::Tuple(elems) => {
+                let elems: Vec<TyId> = elems.iter().map(|e| self.instantiate_types(*e)).collect();
+                TyKind::Struct { def: self.tuple_struct(elems), args: vec![] }
+            }
             TyKind::Optional(t) => TyKind::Optional(self.instantiate_types(t)),
             TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: self.instantiate_types(target) },
             TyKind::Buffer(t) => TyKind::Buffer(self.instantiate_types(t)),
@@ -64,6 +70,40 @@ impl Mono<'_> {
             _ => return ty,
         };
         self.typed.types.intern(new)
+    }
+
+    /// The struct that represents the tuple type with the concrete element types `elems` (D153), created on first
+    /// use: it is named like the tuple type (`(u32, u1)`), its fields `0`, `1`, .. are the elements, and it is a
+    /// copy type if every element is. It has no destructor: destroying it destroys the elements, and the rules for
+    /// linear elements apply to them as to the fields of any struct.
+    pub(super) fn tuple_struct(&mut self, elems: Vec<TyId>) -> DefId {
+        if let Some(d) = self.tuple_structs.get(&elems) {
+            return *d;
+        }
+        let shown: Vec<String> = elems.iter().map(|e| self.ty_display(*e)).collect();
+        // tuple types belong to no module: the struct is attributed to the root module
+        let def = Def {
+            kind: DefKind::Struct,
+            name: format!("({})", shown.join(", ")),
+            module: ModuleId(0),
+            parent: None,
+            is_pub: true,
+            span: Span::new(0, 0),
+        };
+        let inst = self.program.defs.add(def);
+        self.tuple_structs.insert(elems.clone(), inst);
+        self.tuple_origin.insert(inst, elems.clone());
+        let mut fields = Vec::new();
+        for (i, &ty) in elems.iter().enumerate() {
+            let name = i.to_string();
+            let field = Def { kind: DefKind::Field, name: name.clone(), parent: Some(inst), ..self.program.def(inst).clone() };
+            let def = self.program.defs.add(field);
+            fields.push(FieldSig { def, name, ty, is_pub: true });
+        }
+        self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
+        let is_copy = elems.iter().all(|e| self.is_copy(*e));
+        self.typed.structs.insert(inst, StructSig { fields, is_copy, destructor: None, is_tuple: true });
+        inst
     }
 
     /// The signature `sig` of a generic function for the type arguments `args`.
@@ -84,12 +124,13 @@ impl Mono<'_> {
         render_ty(ty, &mut |t| types.kind(t).clone(), &|d| self.program.def(d).name.clone())
     }
 
-    /// The nesting depth of a concrete type, counting the type arguments of instances.
+    /// The nesting depth of a concrete type, counting the type arguments of instances and the elements of tuples.
     fn type_depth(&self, ty: TyId) -> usize {
         let inner = |t: &TyId| self.type_depth(*t);
         1 + match self.typed.types.kind(ty) {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
-                self.adt_origin.get(def).map(|(_, args)| args.iter().map(inner).max().unwrap_or(0)).unwrap_or(0)
+                let args = self.adt_origin.get(def).map(|(_, args)| args).or_else(|| self.tuple_origin.get(def));
+                args.map(|args| args.iter().map(inner).max().unwrap_or(0)).unwrap_or(0)
             }
             TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)
@@ -158,7 +199,7 @@ impl Mono<'_> {
 
     fn struct_instance(&mut self, inst: DefId, sig: &StructSig, args: &[TyId]) {
         // registered before the fields are instantiated: a field may refer to the struct itself (behind an owner)
-        self.typed.structs.insert(inst, StructSig { fields: vec![], is_copy: false, destructor: None });
+        self.typed.structs.insert(inst, StructSig { fields: vec![], is_copy: false, destructor: None, is_tuple: false });
         let mut fields = Vec::new();
         for f in &sig.fields {
             let def = self.new_def_like(f.def, DefKind::Field, f.name.clone(), Some(inst));
@@ -167,7 +208,7 @@ impl Mono<'_> {
         }
         self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
         let destructor = sig.destructor.map(|d| self.destructor_instance(d, args));
-        self.typed.structs.insert(inst, StructSig { fields, is_copy: sig.is_copy, destructor });
+        self.typed.structs.insert(inst, StructSig { fields, is_copy: sig.is_copy, destructor, is_tuple: false });
     }
 
     fn enum_instance(&mut self, inst: DefId, sig: &EnumSig, args: &[TyId]) {
@@ -279,6 +320,7 @@ impl Mono<'_> {
             | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
             TyKind::Ext { .. } => unreachable!("`ext` types are erased before their values are used"),
+            TyKind::Tuple(_) => unreachable!("tuple types are replaced by structs before their values are used"),
         }
     }
 }

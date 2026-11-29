@@ -367,6 +367,14 @@ impl Checker<'_> {
                         path.push(TermStep::Field { index: index as u32, name: name.name.clone() });
                         Ok((b, path, fty))
                     }
+                    TyKind::Tuple(elems) => {
+                        let Some((index, &ety)) = name.name.parse::<usize>().ok().and_then(|i| elems.get(i).map(|e| (i, e)))
+                        else {
+                            return self.no_field(name, ty);
+                        };
+                        path.push(TermStep::Field { index: index as u32, name: name.name.clone() });
+                        Ok((b, path, ety))
+                    }
                     _ => self.no_field(name, ty),
                 }
             }
@@ -440,7 +448,8 @@ impl Checker<'_> {
         let ts = self.ty_str(ty);
         let d = self
             .err(name.span, format!("`{ts}` has no field `{}` a condition can read", name.name))
-            .note("a condition reads the fields of structs and `.len` of arrays, slices and growable arrays")
+            .note("a condition reads the fields of structs, the elements of tuples and `.len` of arrays, slices and \
+                   growable arrays")
             .hint("name a field of the type");
         self.emit(d);
         Err(Reported)

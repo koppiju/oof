@@ -312,7 +312,8 @@ struct Document([char] title, [[char]] paragraphs)
 3. On a copy struct, `@impl(Clone)` and `@impl(Copy)` are redundant (it is `Copy` and therefore `Clone`); the
    compiler warns. `@impl(Copy)` on a struct without `@copy` is a compile error.
 4. `@impl(Fmt)` (*since 0.0.7*) synthesizes a `fmt` that writes `Name(field: value, ..)`, each field by its own
-   formatting; every field type must implement [`Fmt`](../expr/format.md). It is allowed on copy structs too.
+   formatting; every field type must implement [`Fmt`](../expr/format.md), or be a link (written `&Node`) or an
+   optional or owner of such a type (D156). It is allowed on copy structs too.
 5. `@impl(Eq)` (*since 0.0.7*) synthesizes `eq`, so that `==` and `!=` compare the values: a struct field by
    field, an enum by its variant and then the payload fields. Every field type must implement `Eq`.
 6. On an enum, `Clone` clones the payload of the value's variant (through owners: a new owner of a clone of the

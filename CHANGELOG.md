@@ -5,8 +5,8 @@ the version is 0.x, the language may change incompatibly between versions.
 
 ## Preview (unreleased, branch `preview`)
 
-A snapshot of the work towards 0.0.6–0.0.8 for trying it out; see the language reference for the details marked
-"since 0.0.6" to "since 0.0.8". Install with `tools/install/install.sh`.
+A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
+"since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
 ## 0.0.4 — 2026-11-26
 

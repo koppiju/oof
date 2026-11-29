@@ -119,13 +119,14 @@ impl<'p> Checker<'p> {
         self.emit(d);
     }
 
-    /// Whether `ty` is a promise or an optional, array or growable array of them: a global cannot hold one at all,
+    /// Whether `ty` is a promise or an optional, array, growable array or tuple of them: a global cannot hold one at all,
     /// which the rules of contexts report with the reason (`mir_build::contexts::structured`).
     fn wraps_promise(&mut self, ty: TyId) -> bool {
         let ty = self.resolve(ty);
         match self.kind_of(ty) {
             TyKind::Promise(_) => true,
             TyKind::Optional(t) | TyKind::Array { elem: t, .. } | TyKind::Buffer(t) => self.wraps_promise(t),
+            TyKind::Tuple(elems) => elems.into_iter().any(|e| self.wraps_promise(e)),
             _ => false,
         }
     }

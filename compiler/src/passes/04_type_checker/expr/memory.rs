@@ -383,7 +383,7 @@ impl<'p> Checker<'p> {
     // fields and indexing
     // --------------------------------------------------------------------------------------------
 
-    /// `e.f` (through owners and links), and `e.len` of arrays, growable arrays and slices.
+    /// `e.f` (through owners and links), `t.0` of tuples, and `e.len` of arrays, growable arrays and slices.
     pub(super) fn check_field(
         &mut self,
         base: &ast::Expr,
@@ -415,12 +415,13 @@ impl<'p> Checker<'p> {
                 let fty = self.types.subst(fty, &args);
                 let fty = self.part_ty(b, fty);
                 self.check_field_visible(def, &name.name, is_pub, name.span);
-                self.add_expr(ExprKind::Field { base: b, field: fd, index: idx as u32 }, fty, span, origin)
+                self.add_expr(ExprKind::Field { base: b, field: Some(fd), index: idx as u32 }, fty, span, origin)
             }
             TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_) if name.name == "len" => {
                 let usize = self.common.usize;
                 self.add_expr(ExprKind::Intrinsic { kind: Intrinsic::Len, args: vec![b] }, usize, span, origin)
             }
+            TyKind::Tuple(elems) => self.tuple_element(b, &elems, name, span, origin),
             TyKind::Error => self.error_expr(span, origin),
             TyKind::Raw { .. } => {
                 let ts = self.ty_str(bt);
@@ -436,7 +437,8 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(name.span, format!("no field `{}` on type `{}`", name.name, ts))
                     .local_label(base.span, format!("this has type `{ts}`"))
-                    .note("only structs have fields (and arrays, growable arrays and slices have `len`)")
+                    .note("only structs have fields, tuples have elements (`t.0`), and arrays, growable arrays and \
+                           slices have `len`")
                     .hint("access a field of a struct value");
                 self.reject(d, origin)
             }
