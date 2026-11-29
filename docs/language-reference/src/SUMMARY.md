@@ -49,6 +49,7 @@
     - [Address stability](hbc/address-stability.md)
     - [Runtime checks](hbc/runtime-checks.md)
     - [The instrumentation report](hbc/report.md)
+    - [Assumptions: `assume`](hbc/assume.md)
     - [Static mode](hbc/static-mode.md)
 - [Unsafe code and FFI](unsafe.md)
 - [Concurrency (preview)](concurrency.md)

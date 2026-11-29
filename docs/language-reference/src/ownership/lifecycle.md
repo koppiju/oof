@@ -140,8 +140,8 @@ while some(q) = qs.pop() { total += q->join() }       // `qs` is empty where `po
 ```
 
 The array is proven empty at its destruction if on every path to it, it was created empty (`new [T]`), consumed
-by a `for` loop, emptied by a `pop` that returned `none` or tested to have length 0 (`a.len == 0` in an `if`
-or `while`, or the false branch of `a.len > 0`, `0 < a.len`, `a.len != 0`), and it has not been changed
+by a `for` loop, emptied by a `pop` that returned `none` or tested to have length 0 (`a.len == 0` in an `if`,
+`while` or `assume`, or the false branch of `a.len > 0`, `0 < a.len`, `a.len != 0`), and it has not been changed
 since (no `push`, no call that is given the array; it is not shared-mutable and not reached through a dereference).
 A link to the variable holding the array is allowed (*since 0.0.6*): the array may then change through the link, so
 what a test showed holds only until the next call or write through a link. Otherwise the program is rejected:
@@ -150,13 +150,19 @@ what a test showed holds only until the next call or write through a link. Other
 error: `ps` holds linear elements and may not be empty when it is destroyed
 note: the compiler cannot prove it empty here: it is not known to have been emptied (by a consuming `for` loop, or
       by `pop` returning `none`) on every path
-hint: consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`
+hint: consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`, or check it at run time
+      with `assume a.len == 0` before the destruction
 ```
 
 The error labels the declaration of the array, the `push`es that may have added the remaining elements and the
 point of destruction; it says "is destroyed while it still holds an element" where an element was pushed and none
-popped since. A planned `assume a.len == 0` (D86) will let a program state the emptiness and check it at run time
-instead.
+popped since. Where the compiler cannot see the emptiness (an array emptied by a function it was given to),
+`assume a.len == 0` states it and checks it at run time (*since 0.0.6*, see [Assumptions](../hbc/assume.md)):
+
+```oof
+drain(&mut ps)          // pops every element
+assume ps.len == 0      // checked at run time; a fact until the next call
+```
 
 Only a growable array destroyed on its own has an emptiness obligation. A struct with a field `[Promise[T]]` cannot
 be destroyed field-wise implicitly: an `@affine` struct declares such a field optional and takes it out in its

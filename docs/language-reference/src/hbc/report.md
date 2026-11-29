@@ -17,8 +17,8 @@ Each entry consists of
 | Field | Content |
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
-| kind | *check*, *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
-| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock or blocking |
+| kind | *check*, *check (assumed)* (the check of an [`assume`](assume.md), `S`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
+| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, blocking, or condition (an assumed condition) |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying owner 'head'" |
 | reasons | the sources of uncertainty that prevented a proof |
@@ -74,6 +74,7 @@ A reason names a fact the analysis could not establish and why:
 | *heap target* | links may point into a heap object; links into heap objects are counted at run time (the reference analysis tracks links into local variables only) |
 | *threads* | the storage may be used by several threads: a context holds a view on it, or it is shared-mutable storage that another thread may lock |
 | *metadata use* | another runtime operation (an access or ownership check or its bookkeeping) reads the metadata of the local variable, so it keeps its header and the links into it stay counted |
+| *assumed* | the program assumes the condition of an [`assume`](assume.md) statement, which the analysis does not prove |
 
 ## Refuted checks
 
@@ -95,14 +96,14 @@ program never executes it, as with any other compile error.
 ```text
 $ oofc build list.oof --report
 list::remove (list.oof:40)
-  L0001  check        lifetime   list.oof:52:5
+  L0001  check           lifetime        list.oof:52:5
          destroying owner 'node'
          reason:  stored link — 'Node.prev' links may point to this node (created at list.oof:14:20)
          hint:    clear the successor's 'prev' link before destroying the node
-  l0002  bookkeeping  lifetime   list.oof:47:9
+  l0002  bookkeeping     lifetime        list.oof:47:9
          stored link 'next.prev' is counted
 
-2 entries (1 check, 1 bookkeeping) in 1 function
+2 entries (1 check, 1 bookkeeping, 0 unsafe) in 1 function
 ```
 
 `oofc check file.oof --report` prints the report without producing an executable. `--hbc=full` keeps the full

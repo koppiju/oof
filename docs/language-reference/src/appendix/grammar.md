@@ -13,7 +13,7 @@ identifier     = ( letter | "_" ) { letter | digit | "_" } ;       // not a keyw
 letter         = "a" .. "z" | "A" .. "Z" ;
 digit          = "0" .. "9" ;
 
-keyword        = "as" | "break" | "catch" | "class" | "context" | "continue" | "discard" | "else" | "enum"
+keyword        = "as" | "assume" | "break" | "catch" | "class" | "context" | "continue" | "discard" | "else" | "enum"
                | "errset" | "extend" | "extern" | "false" | "fn" | "for" | "if" | "impl"
                | "in" | "lock" | "loop" | "match" | "mut" | "new" | "none" | "oof"
                | "override" | "pub" | "return" | "Self" | "sizeof" | "some" | "static" | "struct"
@@ -201,7 +201,8 @@ lambda          = "(" [ lambda_param { "," lambda_param } [ "," ] ] ")" "=>" exp
 lambda_param    = [ "mut" ] [ type ] identifier ;
 oof_expr        = "oof" "::" path [ "!!" ]
                 | "oof" expression [ "!!" ] ;
-jump_expr       = "return" [ expression ]
+jump_expr       = "assume" expression                // since 0.0.6
+                | "return" [ expression ]
                 | "break" [ expression ]
                 | "continue" ;
 

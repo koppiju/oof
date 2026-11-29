@@ -13,6 +13,7 @@ which may fail and then panic, or **bookkeeping**, which cannot fail but maintai
 | `O` | ownership | moving an owner into a place inside a heap object | the destination is owned by the moved object |
 | `B` | bounds | indexing with a non-constant index | the index is out of range |
 | `T` | isolation | the start of a [context](../concurrency.md#isolation) that is given a value by move or by link | a link connects the value with storage the context cannot use |
+| `S` | assumption | an [`assume`](assume.md) statement whose condition the compiler cannot prove (*since 0.0.6*) | the condition is false |
 | `D` | deadlock | a wait (a `lock` on shared-mutable storage, `Promise::join`, `Promise::cancel`) that may happen while the thread holds a lock ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage |
 
 Besides checks and bookkeeping, the report lists every *blocking* operation, which may wait for another thread:
