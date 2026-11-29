@@ -683,6 +683,10 @@ pub enum RtOpKind {
     Retain { link: Place },
     /// `l`: the link stored in `link` no longer contributes
     Release { link: Place },
+    /// `l`: the link stored in `link` has just been converted to the raw pointer `pointer`; its target is recorded
+    /// with the root containing it (book: `unsafe.md`, "Links created from raw pointers"), so that a link created
+    /// again from a raw pointer into it counts against that root
+    Expose { link: Place, pointer: Place },
     /// `L`: the root containing `place` must have a zero link count
     CheckUnlinked { place: Place },
     /// `R`: the buffer must have a zero link count

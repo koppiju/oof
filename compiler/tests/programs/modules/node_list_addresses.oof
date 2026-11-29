@@ -1,5 +1,5 @@
 // A list for `list_compares_addresses.oof`: `pop` tells a one-element list by comparing the addresses
-// of its head and its tail (D161); overwriting `this.head` and `prev.next` keeps its runtime lifetime checks.
+// of its head and its tail (D163); overwriting `this.head` and `prev.next` keeps its runtime lifetime checks.
 use std.io
 
 @impl(Fmt)

@@ -509,6 +509,92 @@ void oofrt_check_interleaved(oofrt_header *owned, void *object, size_t size, oof
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* exposed objects                                                                               */
+/* --------------------------------------------------------------------------------------------- */
+
+/* The registry: the address ranges [lo, hi) of the exposed roots, sorted by `lo`. Ranges of different roots are
+ * disjoint (they lie in the storage of different live roots), so the range containing an address is found by
+ * binary search, and so is the range of a root from the start of its storage (no other root lies between it and
+ * the range). */
+typedef struct oofrt_exposure {
+    uintptr_t lo, hi;
+    oofrt_header *root;
+} oofrt_exposure;
+
+size_t oofrt_exposed_roots;
+static oofrt_exposure *exposures;
+static size_t cap_exposures;
+static pthread_mutex_t exposures_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* the number of ranges with `lo <= addr` */
+static size_t oofrt_exposures_upto(uintptr_t addr) {
+    size_t a = 0, b = oofrt_exposed_roots;
+    while (a < b) {
+        size_t m = a + (b - a) / 2;
+        if (exposures[m].lo <= addr) {
+            a = m + 1;
+        } else {
+            b = m;
+        }
+    }
+    return a;
+}
+
+static void oofrt_exposures_remove(size_t i) {
+    memmove(&exposures[i], &exposures[i + 1], (oofrt_exposed_roots - i - 1) * sizeof *exposures);
+    __atomic_store_n(&oofrt_exposed_roots, oofrt_exposed_roots - 1, __ATOMIC_RELAXED);
+}
+
+void oofrt_expose(const void *addr, size_t size, oofrt_header *root) {
+    if (!root) {
+        return;
+    }
+    uintptr_t lo = (uintptr_t)addr, hi = lo + (size ? size : 1);
+    pthread_mutex_lock(&exposures_lock);
+    size_t i = oofrt_exposures_upto(lo);
+    if (i > 0 && exposures[i - 1].root == root) {
+        /* grow the root's range; it may now reach the root's next range, which it absorbs */
+        oofrt_exposure *e = &exposures[i - 1];
+        e->hi = hi > e->hi ? hi : e->hi;
+        if (i < oofrt_exposed_roots && exposures[i].root == root) {
+            e->hi = exposures[i].hi > e->hi ? exposures[i].hi : e->hi;
+            oofrt_exposures_remove(i);
+        }
+    } else if (i < oofrt_exposed_roots && exposures[i].root == root) {
+        exposures[i].lo = lo;
+        exposures[i].hi = hi > exposures[i].hi ? hi : exposures[i].hi;
+    } else {
+        if (oofrt_exposed_roots == cap_exposures) {
+            cap_exposures = cap_exposures ? 2 * cap_exposures : 16;
+            exposures = oofrt_check_oom(realloc(exposures, cap_exposures * sizeof *exposures));
+        }
+        memmove(&exposures[i + 1], &exposures[i], (oofrt_exposed_roots - i) * sizeof *exposures);
+        exposures[i] = (oofrt_exposure){lo, hi, root};
+        __atomic_store_n(&oofrt_exposed_roots, oofrt_exposed_roots + 1, __ATOMIC_RELAXED);
+    }
+    pthread_mutex_unlock(&exposures_lock);
+}
+
+oofrt_header *oofrt_exposed_root_slow(const void *addr) {
+    uintptr_t a = (uintptr_t)addr;
+    pthread_mutex_lock(&exposures_lock);
+    size_t i = oofrt_exposures_upto(a);
+    oofrt_header *root = i > 0 && a < exposures[i - 1].hi ? exposures[i - 1].root : NULL;
+    pthread_mutex_unlock(&exposures_lock);
+    return root;
+}
+
+void oofrt_forget_slow(const void *payload, oofrt_header *root) {
+    pthread_mutex_lock(&exposures_lock);
+    /* the root's range is the first one at or after the start of its storage */
+    size_t i = oofrt_exposures_upto((uintptr_t)payload - 1);
+    if (i < oofrt_exposed_roots && exposures[i].root == root) {
+        oofrt_exposures_remove(i);
+    }
+    pthread_mutex_unlock(&exposures_lock);
+}
+
 void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
                               oofrt_header *storage_owner, const oofrt_site *site) {
     if (buf->len < buf->cap) {
@@ -518,6 +604,9 @@ void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_a
     char *old = buf->data ? (char *)buf->data - header : NULL;
     if (old && site) { /* no site: the relocation check was proven statically */
         oofrt_check_unlinked_atomic((oofrt_header *)old, site);
+    }
+    if (old && header_words) {
+        oofrt_forget(buf->data, (oofrt_header *)old);
     }
     /* no link reaches the storage, so it may move, with its header: realloc grows in place or remaps large blocks
        instead of copying. Elements beyond the length stay uninitialized: after a push they are written before being

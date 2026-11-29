@@ -204,8 +204,9 @@ impl<'a> HeaderUses<'a> {
 
     fn add_rt_op(&mut self, body: &Body, op: &RtOpKind) {
         match op {
-            // counts are only read by the lifetime and relocation checks, which are collected themselves
-            RtOpKind::Retain { .. } | RtOpKind::Release { .. } => {}
+            // counts are only read by the lifetime and relocation checks, which are collected themselves; an
+            // exposure records the root word of a link and reads no field
+            RtOpKind::Retain { .. } | RtOpKind::Release { .. } | RtOpKind::Expose { .. } => {}
             RtOpKind::CheckUnlinked { place } => {
                 let inspected = unlinked_test_roots(self.rel, body, place, &|_| false);
                 self.count.extend(&inspected.intersection(self.counted));

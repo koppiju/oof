@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::header_free::LocalLinks;
-use super::link_flow::Tgt;
+use super::link_flow::{Tgt, compared_pointers};
 use super::linkable::link_target;
 use crate::datastructures::ir::mir::{Body, InstrId, Local, Place, RtOpKind, StatementKind};
 use crate::datastructures::types::def::DefId;
@@ -97,9 +97,10 @@ pub(crate) fn retain_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Op
 /// `Body::uncounted_links`).
 #[derive(Debug, Default)]
 pub(crate) struct Retains {
-    /// retains of uncounted holders: they are erased, and their holders release nothing
+    /// retains of uncounted holders (their holders release nothing) and exposures to raw pointers that are only
+    /// compared: they are erased
     pub uncounted: Vec<InstrId>,
-    /// the other retains, with the possible root types of the retained link ([`retain_roots`])
+    /// the other retains and exposures, with the possible root types of the link ([`retain_roots`])
     pub counted: Vec<(InstrId, TySet)>,
     /// the heap root types some counted retain may target ([`retain_heap_roots`])
     pub counted_heap: TySet,
@@ -111,15 +112,30 @@ impl Retains {
         let mut out = Retains::default();
         for d in sorted_defs(bodies) {
             let body = &bodies[&d];
+            let mut compared = None;
             for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
                 let StatementKind::Rt(op) = &st.kind else { continue };
-                let RtOpKind::Retain { link } = &op.kind else { continue };
-                if link.whole_local().is_some_and(|l| body.uncounted_links.contains(&l)) {
-                    out.uncounted.push(op.id);
-                } else {
-                    let targets = links[&d].retains.get(&op.id).cloned().flatten();
-                    out.counted_heap.extend(&retain_heap_roots(rel, body, link, targets.as_ref()));
-                    out.counted.push((op.id, retain_roots(rel, body, link, targets.as_ref())));
+                match &op.kind {
+                    RtOpKind::Retain { link } => {
+                        if link.whole_local().is_some_and(|l| body.uncounted_links.contains(&l)) {
+                            out.uncounted.push(op.id);
+                        } else {
+                            let targets = links[&d].retains.get(&op.id).cloned().flatten();
+                            out.counted_heap.extend(&retain_heap_roots(rel, body, link, targets.as_ref()));
+                            out.counted.push((op.id, retain_roots(rel, body, link, targets.as_ref())));
+                        }
+                    }
+                    // an exposure counts like a retain of the converted link: the links created again from the
+                    // pointer count against the roots it may point into, unless the pointer is only compared
+                    RtOpKind::Expose { link, pointer } => {
+                        let compared = compared.get_or_insert_with(|| compared_pointers(rel, body));
+                        if pointer.whole_local().is_some_and(|l| compared.contains(&l)) {
+                            out.uncounted.push(op.id);
+                        } else {
+                            out.counted.push((op.id, retain_roots(rel, body, link, None)));
+                        }
+                    }
+                    _ => {}
                 }
             }
         }

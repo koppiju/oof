@@ -340,7 +340,7 @@ fn stored_link_inside_the_destroyed_group_is_not_refuted() {
     assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
 }
 
-/// A link converted to a raw pointer that is only compared does not escape (D161): `keep` gives the callers no
+/// A link converted to a raw pointer that is only compared does not escape (D163): `keep` gives the callers no
 /// link to store, so overwriting and destroying `n` needs no check.
 #[test]
 fn compared_addresses_do_not_escape() {
@@ -350,7 +350,7 @@ fn compared_addresses_do_not_escape() {
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
 
-/// The other side of D161: a compared raw pointer that is also dereferenced can recreate the link, which `keep`
+/// The other side of D163: a compared raw pointer that is also dereferenced can recreate the link, which `keep`
 /// stores in `h`, so the checks on `n` stay.
 #[test]
 fn compared_addresses_that_are_dereferenced_escape() {

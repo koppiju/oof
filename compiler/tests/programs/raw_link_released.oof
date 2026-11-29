@@ -1,0 +1,18 @@
+//@ run
+// The other side: a link created from a raw pointer releases its count like any other link, so after `h.link` is
+// cleared, overwriting `n` passes its lifetime check.
+use std.io
+struct Node(i32 v)
+struct Holder(?&Node link)
+u8 main() {
+    mut n := new Node(7)
+    mut h := new Holder(none)
+    #Node p = &*n as #Node
+    unsafe { h.link = some(&*p) }
+    &Node l = h.link?!
+    io::println(f"{l.v}")
+    h.link = none
+    n = new Node(8)
+    io::println(f"{n.v}")
+    0
+}

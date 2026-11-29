@@ -21,8 +21,14 @@ impl Cx<'_> {
                 expr: format!("oof_g_{}.v", g.0),
                 ty: PlaceTy::Ty(self.global(g)),
                 root: format!("(oof_g_{}.h.words)", g.0),
+                in_raw: false,
             },
-            Some(g) => PlaceC { expr: format!("oof_g_{}", g.0), ty: PlaceTy::Ty(self.global(g)), root: "NULL".into() },
+            Some(g) => PlaceC {
+                expr: format!("oof_g_{}", g.0),
+                ty: PlaceTy::Ty(self.global(g)),
+                root: "NULL".into(),
+                in_raw: false,
+            },
             None => {
                 let local = place.local;
                 let root = match root_override {
@@ -30,7 +36,7 @@ impl Cx<'_> {
                     None if f.headered.contains(&local) => format!("(_{}_r.h.words)", local.0),
                     None => "NULL".to_string(),
                 };
-                PlaceC { expr: local_expr(f, local), ty: PlaceTy::Ty(f.body.local(local).ty), root }
+                PlaceC { expr: local_expr(f, local), ty: PlaceTy::Ty(f.body.local(local).ty), root, in_raw: false }
             }
         };
         place.projection.iter().fold(base, |pc, proj| self.project(f, pc, proj))
@@ -53,7 +59,7 @@ impl Cx<'_> {
             (Projection::Field(i), PlaceTy::Ty(ty)) => match self.kind(*ty) {
                 TyKind::Struct { def, .. } => {
                     let fty = self.typed.structs.get(def).map(|s| s.fields[*i as usize].ty).unwrap_or(*ty);
-                    PlaceC { expr: format!("{}.f{i}", pc.expr), ty: PlaceTy::Ty(fty), root: pc.root }
+                    PlaceC { expr: format!("{}.f{i}", pc.expr), ty: PlaceTy::Ty(fty), ..pc }
                 }
                 TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => {
                     self.project_through_deref(f, pc, proj)
@@ -62,16 +68,16 @@ impl Cx<'_> {
             },
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
                 TyKind::Array { elem, .. } => {
-                    PlaceC { expr: format!("{}.a[{}]", pc.expr, index(proj)), ty: PlaceTy::Ty(elem), root: pc.root }
+                    PlaceC { expr: format!("{}.a[{}]", pc.expr, index(proj)), ty: PlaceTy::Ty(elem), ..pc }
                 }
                 TyKind::Slice { elem, .. } => {
                     let fat = pc.expr.clone();
-                    let pc = PlaceC { expr: String::new(), ty: PlaceTy::SliceTarget { elem, fat }, root: pc.root };
+                    let pc = PlaceC { expr: String::new(), ty: PlaceTy::SliceTarget { elem, fat }, ..pc };
                     self.project(f, pc, proj)
                 }
                 TyKind::Buffer(elem) => {
                     let buf = pc.expr.clone();
-                    let pc = PlaceC { expr: String::new(), ty: PlaceTy::BufferTarget { elem, buf }, root: pc.root };
+                    let pc = PlaceC { expr: String::new(), ty: PlaceTy::BufferTarget { elem, buf }, ..pc };
                     self.project(f, pc, proj)
                 }
                 TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => {
@@ -83,6 +89,7 @@ impl Cx<'_> {
                 expr: format!("({fat}).ptr[{}]", index(proj)),
                 ty: PlaceTy::Ty(*elem),
                 root: format!("({fat}).root"),
+                in_raw: false,
             },
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::BufferTarget { elem, buf }) => {
                 let ecty = self.cty_ref(*elem);
@@ -90,19 +97,19 @@ impl Cx<'_> {
                     expr: format!("(({ecty} *)({buf}).data)[{}]", index(proj)),
                     ty: PlaceTy::Ty(*elem),
                     root: self.storage_root(*elem, &format!("({buf}).data")),
+                    in_raw: false,
                 }
             }
             (Projection::Deref, PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
                 TyKind::Owner { target: t, .. } => {
                     let e = pc.expr;
                     let root = self.object_root(t, &e);
-                    PlaceC { expr: format!("(*{e})"), ty: PlaceTy::Ty(t), root }
+                    PlaceC { expr: format!("(*{e})"), ty: PlaceTy::Ty(t), root, in_raw: false }
                 }
-                TyKind::Raw { target, .. } => {
-                    PlaceC { expr: format!("(*{})", pc.expr), ty: PlaceTy::Ty(target), root: "NULL".into() }
-                }
+                // the root of a raw pointer's target is unknown; a thin link's is null
+                TyKind::Raw { target, .. } => PlaceC::unrooted(format!("(*{})", pc.expr), target, true),
                 TyKind::Link { target, .. } if self.link_repr.is_thin(target) => {
-                    PlaceC { expr: format!("(*{})", pc.expr), ty: PlaceTy::Ty(target), root: "NULL".into() }
+                    PlaceC::unrooted(format!("(*{})", pc.expr), target, false)
                 }
                 TyKind::Link { target, .. } => {
                     let tcty = self.cty_ref(target);
@@ -110,13 +117,14 @@ impl Cx<'_> {
                         expr: format!("(*({tcty} *)({}).ptr)", pc.expr),
                         ty: PlaceTy::Ty(target),
                         root: format!("({}).root", pc.expr),
+                        in_raw: false,
                     }
                 }
                 TyKind::Slice { elem, .. } => {
-                    PlaceC { expr: String::new(), ty: PlaceTy::SliceTarget { elem, fat: pc.expr }, root: pc.root }
+                    PlaceC { expr: String::new(), ty: PlaceTy::SliceTarget { elem, fat: pc.expr }, ..pc }
                 }
                 TyKind::Buffer(elem) => {
-                    PlaceC { expr: String::new(), ty: PlaceTy::BufferTarget { elem, buf: pc.expr }, root: pc.root }
+                    PlaceC { expr: String::new(), ty: PlaceTy::BufferTarget { elem, buf: pc.expr }, ..pc }
                 }
                 TyKind::Optional(_) => {
                     // deref of an optional owner/link known to be some
@@ -127,13 +135,13 @@ impl Cx<'_> {
             },
             (Projection::Payload, PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
                 TyKind::Optional(inner) => match self.opt_repr(inner) {
-                    OptRepr::Ptr | OptRepr::Fat => PlaceC { expr: pc.expr, ty: PlaceTy::Ty(inner), root: pc.root },
+                    OptRepr::Ptr | OptRepr::Fat => PlaceC { expr: pc.expr, ty: PlaceTy::Ty(inner), ..pc },
                     OptRepr::Tagged => {
-                        PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(inner), root: pc.root }
+                        PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(inner), ..pc }
                     }
                 },
                 TyKind::Fallible { value, .. } => {
-                    PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(value), root: pc.root }
+                    PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(value), ..pc }
                 }
                 _ => unsupported(pc, "payload of a non-optional type"),
             },
@@ -141,7 +149,7 @@ impl Cx<'_> {
                 TyKind::Enum { def, .. } => {
                     let def = *def;
                     self.adt_cty(def);
-                    PlaceC { expr: pc.expr, ty: PlaceTy::Variant { def, vi: *vi }, root: pc.root }
+                    PlaceC { expr: pc.expr, ty: PlaceTy::Variant { def, vi: *vi }, ..pc }
                 }
                 TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => {
                     self.project_through_deref(f, pc, proj)
@@ -151,12 +159,33 @@ impl Cx<'_> {
             (Projection::Field(i), PlaceTy::Variant { def, vi }) => {
                 let fty = self.typed.enums.get(def).and_then(|e| e.variants.get(*vi as usize)).map(|v| v.fields[*i as usize]);
                 match fty {
-                    Some(fty) => PlaceC { expr: format!("{}.u.v{vi}.f{i}", pc.expr), ty: PlaceTy::Ty(fty), root: pc.root },
+                    Some(fty) => PlaceC { expr: format!("{}.u.v{vi}.f{i}", pc.expr), ty: PlaceTy::Ty(fty), ..pc },
                     None => unsupported(pc, "unknown variant"),
                 }
             }
             _ => unsupported(pc, "projection of an unsized place"),
         }
+    }
+
+    /// The C place of `place` as the target of a new link ([`Cx::with_exposed_root`]).
+    pub(super) fn linked_place(&mut self, f: &FnCx, place: &Place) -> PlaceC {
+        let pc = self.place(f, place);
+        self.with_exposed_root(pc)
+    }
+
+    /// `pc` with the root a link created to it counts against: a place in the target of a raw pointer lies in the
+    /// exposed object containing its address, if any (book: `unsafe.md`, "Links created from raw pointers"). If the
+    /// program exposes nothing, no object is ever exposed and the root stays `NULL`.
+    pub(super) fn with_exposed_root(&self, pc: PlaceC) -> PlaceC {
+        if !pc.in_raw || !self.exposes {
+            return pc;
+        }
+        let addr = match &pc.ty {
+            PlaceTy::Ty(_) | PlaceTy::Variant { .. } => format!("&{}", pc.expr),
+            PlaceTy::BufferTarget { buf, .. } => format!("&{buf}"),
+            PlaceTy::SliceTarget { .. } => return pc,
+        };
+        PlaceC { root: format!("oofrt_exposed_root({addr})"), in_raw: false, ..pc }
     }
 
     /// The C expression of the header of the storage root containing a place.
@@ -232,5 +261,5 @@ impl Cx<'_> {
 
 /// A place the code generator does not support: a C expression that fails to compile, naming the reason.
 fn unsupported(pc: PlaceC, what: &str) -> PlaceC {
-    PlaceC { expr: format!("oof_unsupported /* {what}: {} */", pc.expr), ty: pc.ty, root: "NULL".into() }
+    PlaceC { expr: format!("oof_unsupported /* {what}: {} */", pc.expr), ty: pc.ty, root: "NULL".into(), in_raw: false }
 }

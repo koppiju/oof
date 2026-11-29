@@ -218,7 +218,7 @@ impl Gen {
         true
     }
 
-    /// `if &p as #S == &q as #S { .. }`: links converted to raw pointers that are only compared (D161).
+    /// `if &p as #S == &q as #S { .. }`: links converted to raw pointers that are only compared (D163).
     fn compare_addresses(&mut self) -> bool {
         let Some(p) = self.pick_place(|s, p| matches!(p.ty, Ty::Struct(_)) && s.readable(p)) else { return false };
         let q = self.pick_place(|s, q| q.ty == p.ty && s.readable(q)).unwrap_or_else(|| p.clone());

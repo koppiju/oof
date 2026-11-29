@@ -149,7 +149,14 @@ impl Builder<'_, '_> {
             (Rvalue::New(_), TyKind::Owner { target: t, .. }) => Some(*t),
             _ => None,
         };
+        let exposed = self.exposed_link(&rv, dty);
         self.push(StatementKind::Assign(dest.clone(), rv));
+        if let Some(link) = exposed {
+            let template = "link count: counts every link created from the raw pointer {}";
+            let id = self.site_on(RtKind::LinkCount, template, &dest);
+            let op = RtOpKind::Expose { link, pointer: dest.clone() };
+            self.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
+        }
         for p in retains {
             let id = self.site(RtKind::LinkCount, format!("link count: {}", self.counted_link(&p)));
             self.push(StatementKind::Rt(RtOp { id, kind: RtOpKind::Retain { link: p.clone() }, test: None }));
@@ -168,6 +175,16 @@ impl Builder<'_, '_> {
             self.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
         }
         self.stored(&dest, dty, moved_from_heap);
+    }
+
+    /// The link (or slice) that `rv` converts to a raw pointer of type `dty`, if it does. Unsafe code may create a
+    /// link from the pointer again, which must count like any other link: the conversion records the target of
+    /// the link with its root (`RtOpKind::Expose`).
+    fn exposed_link(&self, rv: &Rvalue, dty: TyId) -> Option<Place> {
+        let Rvalue::Cast(Operand::Copy(p) | Operand::Move(p), _) = rv else { return None };
+        let from = self.tcx.place_ty_id(&self.body.locals, p)?;
+        let to_raw = matches!(self.kind(dty), TyKind::Raw { own: false, .. });
+        (to_raw && matches!(self.kind(from), TyKind::Link { .. } | TyKind::Slice { .. })).then(|| p.clone())
     }
 
     /// Ownership bookkeeping (`o`) after a value of type `ty` has been stored into `dest`, see [`Self::parent_update`].

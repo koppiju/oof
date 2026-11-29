@@ -1,0 +1,17 @@
+//@ panic: links to it still exist
+// The address of an exposed object may be computed: a pointer that went through `usize` still finds the node, and the
+// link created from it counts.
+use std.io
+struct Node(i32 v)
+struct Holder(?&Node link)
+u8 main() {
+    mut n := new Node(7)
+    mut h := new Holder(none)
+    usize a = &*n as #Node as usize
+    #Node p = (a + 0usize) as #Node
+    unsafe { h.link = some(&*p) }
+    n = new Node(8)
+    &Node l = h.link?!
+    io::println(f"{l.v}")
+    0
+}

@@ -53,7 +53,7 @@ use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     BasicBlock, Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind,
-    Rvalue, StatementKind, TerminatorKind,
+    Rvalue, Statement, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
@@ -306,6 +306,9 @@ pub(crate) struct LinkFlow<'r> {
 pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
     match op {
         RtOpKind::Retain { link } | RtOpKind::Release { link } => vec![link],
+        // records where the link points, reads no metadata: the links created again from the pointer are retained
+        // themselves, with the targets the pointer carries
+        RtOpKind::Expose { .. } => vec![],
         RtOpKind::CheckUnlinked { place }
         | RtOpKind::EnterView { place, .. }
         | RtOpKind::ExitView { place, .. }
@@ -1069,7 +1072,7 @@ pub(super) fn addressed_locals(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
     linked.filter(in_frame).map(|p| p.local).collect()
 }
 
-/// The raw pointers of a body that are only compared (D161): non-owning raw pointer temporaries and variables
+/// The raw pointers of a body that are only compared (D163): non-owning raw pointer temporaries and variables
 /// (not parameters) that no statement or terminator uses other than as a whole operand of a comparison, so that
 /// their values never reach a link, a dereference, an integer or other storage. A link converted to such a pointer
 /// (`&*head as #Node == tail as #Node`) or an address taken for it does not escape: nothing can recreate a link or
@@ -1082,7 +1085,10 @@ pub(super) fn compared_pointers(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
     let mut out: BTreeSet<Local> = (1..body.locals.len() as u32).map(Local).filter(|l| !params.contains(l)).collect();
     out.retain(raw);
     for bb in &body.blocks {
-        for st in &bb.statements {
+        // the exposure of a converted link names the pointer, but only records the link's target
+        let exposure =
+            |st: &&Statement| matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::Expose { .. }));
+        for st in bb.statements.iter().filter(|st| !exposure(st)) {
             let (mut used, _) = effect_of(&st.kind);
             if let StatementKind::Assign(_, Rvalue::Binary(op, a, b)) = &st.kind
                 && matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
