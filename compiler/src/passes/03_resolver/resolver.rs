@@ -105,7 +105,14 @@ fn std_module_source(name: &str) -> Option<&'static str> {
 fn std_module_intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
     match name {
         "std.io" => &[("println", Intrinsic::Println), ("print", Intrinsic::Print)],
-        PRELUDE => &[("replace", Intrinsic::Replace), ("swap", Intrinsic::Swap)],
+        PRELUDE => &[
+            ("replace", Intrinsic::Replace),
+            ("swap", Intrinsic::Swap),
+            ("unlinked", Intrinsic::Unlinked),
+            ("owns", Intrinsic::Owns),
+            ("unviewed", Intrinsic::Unviewed),
+            ("unlocked", Intrinsic::Unlocked),
+        ],
         _ => &[],
     }
 }

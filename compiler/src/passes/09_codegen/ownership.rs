@@ -8,7 +8,10 @@
 //! - `oof_noancestor_N`: `O` — the value is about to be stored into the root `h`; no object it owns may be `h` or an
 //!   ownership ancestor of `h`;
 //! - `oof_relabel_N` (label representation only): every object owned by the value, *transitively* (through owners),
-//!   gets the ownership root `h`.
+//!   gets the ownership root `h`;
+//! - `oof_owns_N`: the test of `owns` (D104), in both representations — no object or element storage owned by the
+//!   value, transitively, may be `h` (a descent through the owned objects: O(size of the value), and it changes
+//!   nothing, unlike the `O` check of the label representation).
 //!
 //! What each walk does per owned object depends on the runtime representation of the ownership forest
 //! ([`OwnershipRepr`], book: `hbc/ownership-forest.md`, "Representations"):
@@ -43,6 +46,8 @@ pub(crate) enum OwnerWalk {
     NoAncestor,
     /// label representation: every transitively owned object gets the root `h`
     Relabel,
+    /// the test of `owns`: no transitively owned object or element storage may be `h`
+    Owns,
 }
 
 impl OwnerWalk {
@@ -51,6 +56,7 @@ impl OwnerWalk {
             OwnerWalk::Reparent => "reparent",
             OwnerWalk::NoAncestor => "noancestor",
             OwnerWalk::Relabel => "relabel",
+            OwnerWalk::Owns => "owns",
         }
     }
 }
@@ -108,6 +114,10 @@ impl<'a> Cx<'a> {
                 let relabel = relabel_below(self, h);
                 format!("oofrt_set_owner({obj}, {h}); OOFRT_OWNERSHIP_STEP(); {relabel}")
             }
+            (_, OwnerWalk::Owns) => {
+                let below = self.owner_walk_at(OwnerWalk::Owns, target, o, h, site, depth + 1);
+                format!("oofrt_check_not_same({obj}, {h}, {site}); {below}")
+            }
         }
     }
 
@@ -126,6 +136,7 @@ impl<'a> Cx<'a> {
                 "oofrt_set_storage_root({storage}, NULL); oofrt_check_not_root({storage}, {h}, {site});"
             ),
             (_, OwnerWalk::Relabel) => format!("oofrt_set_owner({storage}, oofrt_tag_storage({h}));"),
+            (_, OwnerWalk::Owns) => format!("oofrt_check_not_same({storage}, {h}, {site});"),
         }
     }
 

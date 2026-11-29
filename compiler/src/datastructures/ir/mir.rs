@@ -567,6 +567,10 @@ impl std::fmt::Display for InstrId {
 pub struct RtOp {
     pub id: InstrId,
     pub kind: RtOpKind,
+    /// `Some(place)`: the operation is the *test* of a memory predicate (`unlinked(p)`, D104): a check (`L`, `A`, `O`
+    /// or `D`) that does not fail, but stores whether it would succeed into the `bool` place. The analyses treat it
+    /// like the check (it reads the same metadata); a test proven to succeed is replaced by storing `true`.
+    pub test: Option<Place>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

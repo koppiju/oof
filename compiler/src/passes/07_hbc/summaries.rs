@@ -33,7 +33,7 @@ use super::lifetime::{Escape, Event, LinkFlow, Tgt, buffer_roots, destruction_ro
 use super::sorted_defs;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 
 #[derive(Debug, Default, Clone)]
@@ -108,7 +108,7 @@ pub(crate) fn callees(rel: &TypeRel, body: &Body) -> Vec<Option<DefId>> {
     out
 }
 
-/// Root types a body itself (without its callees) may destroy or relocate.
+/// Root types a body itself (without its callees) may destroy or relocate, or inspect like a destruction.
 fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
     let mut out = TySet::default();
     for bb in &body.blocks {
@@ -117,6 +117,12 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
             // crossings count
             if let Some((places, checked)) = destroyed_places(&st.kind) {
                 out.extend(&destruction_roots(rel, body, places, checked, &|_| false));
+            }
+            // the test of `unlinked` inspects what a checked destruction of its place would
+            if let StatementKind::Rt(op) = &st.kind
+                && let RtOpKind::CheckUnlinked { place } = &op.kind
+            {
+                out.extend(&destruction_roots(rel, body, std::slice::from_ref(place), true, &|_| false));
             }
         }
         if let TerminatorKind::Call {

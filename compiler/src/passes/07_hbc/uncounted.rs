@@ -139,7 +139,8 @@ type Holding = BTreeSet<Local>;
 
 /// For every holder, the root types that may be destroyed or relocated while it holds a value (its *live range*):
 /// destruction groups and drops (the roots their checks inspect, [`destruction_roots`], including the counted
-/// locals of this body, and the destructors they run), calls (by the callee's `destroys` summary) and `push`
+/// locals of this body, and the destructors they run), the tests of `unlinked` (which inspect the same roots as a
+/// checked destruction of their place), calls (by the callee's `destroys` summary) and `push`
 /// (relocation of the buffer). A holder stops holding a value when it is moved out (in particular into a call
 /// argument: during the call, the value lives in the callee's parameter, which the callee accounts for), destroyed
 /// or dead.
@@ -194,6 +195,10 @@ fn exposure(rel: &TypeRel, flow: &LinkFlow, summaries: &Summaries, links: &Local
                 // while the thread holds no lock, other threads may change shared-mutable storage: links held across
                 // acquiring or releasing a lock must stay counted
                 StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => event(s, TySet::all()),
+                // the test of `unlinked` inspects the roots a destruction of the place would check
+                StatementKind::Rt(op) if let RtOpKind::CheckUnlinked { place } = &op.kind => {
+                    event(s, destruction_roots(rel, body, std::slice::from_ref(place), true, &counted_local))
+                }
                 StatementKind::ReleaseLocks { .. } => event(s, TySet::all()),
                 _ => {}
             }

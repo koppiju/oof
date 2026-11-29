@@ -24,7 +24,11 @@ _Noreturn void oofrt_panic_error(const char *error, const char *callee, const ch
     oofrt_panic(msg, file, line, column);
 }
 
-_Noreturn void oofrt_fail(const oofrt_site *site, const char *msg) {
+void oofrt_fail(const oofrt_site *site, const char *msg) {
+    if (site->result) {
+        *site->result = false;
+        return;
+    }
     fflush(stdout);
     fprintf(stderr, "panic: runtime check %s in %s failed: %s\n  at %s:%u:%u\n", site->id, site->item, msg,
             site->file, site->line, site->column);

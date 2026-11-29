@@ -2,17 +2,29 @@
 
 use std::collections::HashSet;
 
-use crate::datastructures::ir::mir::{Body, InstrId, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Const, InstrId, Operand, Rvalue, StatementKind, TerminatorKind};
 
-/// Removes the runtime operations with the given ids: `Rt` statements are deleted, lifetime checks of destruction
-/// groups and the sites of calls (relocation checks of `push`, operations of context starts) are detached (the group
-/// / the call itself stays).
+/// Removes the runtime operations with the given ids: `Rt` statements are deleted (a test of a memory predicate is
+/// replaced by storing `true`, its result), lifetime checks of destruction groups and the sites of calls (relocation
+/// checks of `push`, operations of context starts) are detached (the group / the call itself stays).
 pub(crate) fn remove(body: &mut Body, ids: &HashSet<InstrId>) {
     if ids.is_empty() {
         return;
     }
     for bb in &mut body.blocks {
-        bb.statements.retain(|st| !matches!(&st.kind, StatementKind::Rt(op) if ids.contains(&op.id)));
+        bb.statements.retain_mut(|st| {
+            let StatementKind::Rt(op) = &st.kind else { return true };
+            if !ids.contains(&op.id) {
+                return true;
+            }
+            match &op.test {
+                Some(result) => {
+                    st.kind = StatementKind::Assign(result.clone(), Rvalue::Use(Operand::Const(Const::Bool(true))));
+                    true
+                }
+                None => false,
+            }
+        });
         for st in &mut bb.statements {
             if let StatementKind::DestroyGroup { check, .. } = &mut st.kind
                 && check.is_some_and(|id| ids.contains(&id))
@@ -52,10 +64,12 @@ mod tests {
                     st(StatementKind::Rt(RtOp {
                         id: id(RtKind::LinkCount, 0),
                         kind: RtOpKind::Retain { link: Place::local(Local(0)) },
+                        test: None,
                     })),
                     st(StatementKind::Rt(RtOp {
                         id: id(RtKind::LinkCount, 1),
                         kind: RtOpKind::Retain { link: Place::local(Local(0)) },
+                        test: None,
                     })),
                     st(StatementKind::DestroyGroup {
                         places: vec![Place::local(Local(0))],
@@ -75,5 +89,35 @@ mod tests {
         assert_eq!(stmts.len(), 2);
         assert!(matches!(&stmts[0].kind, StatementKind::Rt(op) if op.id.ordinal == 1));
         assert!(matches!(&stmts[1].kind, StatementKind::DestroyGroup { check: None, .. }));
+    }
+
+    #[test]
+    fn replaces_proven_tests_by_true() {
+        let origin = Origin { span: Span::default(), node: crate::datastructures::ir::ast::NodeId(0) };
+        let id = InstrId { item: DefId(0), kind: RtKind::LifetimeCheck, ordinal: 0 };
+        let test = RtOp {
+            id,
+            kind: RtOpKind::CheckUnlinked { place: Place::local(Local(1)) },
+            test: Some(Place::local(Local(0))),
+        };
+        let decl = LocalDecl { ty: TyId(0), mutable: true, smu: false, name: None, span: Span::default() };
+        let mut body = Body {
+            owner: DefId(0),
+            locals: vec![decl.clone(), decl],
+            arg_count: 0,
+            blocks: vec![BasicBlock {
+                statements: vec![Statement { kind: StatementKind::Rt(test), origin }],
+                terminator: Terminator { kind: TerminatorKind::Return, origin },
+            }],
+            span: Span::default(),
+            uncounted_roots: Default::default(),
+            uncounted_links: Default::default(),
+        };
+        remove(&mut body, &HashSet::from([id]));
+        let [st] = body.blocks[0].statements.as_slice() else { panic!("the test is replaced") };
+        assert!(matches!(
+            &st.kind,
+            StatementKind::Assign(p, Rvalue::Use(Operand::Const(Const::Bool(true)))) if *p == Place::local(Local(0))
+        ));
     }
 }

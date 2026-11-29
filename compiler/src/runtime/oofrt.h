@@ -8,7 +8,9 @@
  * is then NULL everywhere.
  *
  * Runtime checks call oofrt_fail with the stable instrumentation id of the check (e.g. "L0003"
- * in function "list::remove"), which also appears in the instrumentation report.
+ * in function "list::remove"), which also appears in the instrumentation report. A check can also
+ * run as the *test* of a memory predicate (`unlinked(x)`): its site then has a `result`, and
+ * oofrt_fail clears the result and returns instead of panicking.
  */
 #ifndef OOFRT_H
 #define OOFRT_H
@@ -118,6 +120,8 @@ typedef struct oofrt_site {
     const char *file;
     uint32_t line;
     uint32_t column;
+    /* NULL for a check; for the test of a memory predicate the result, cleared if the check fails */
+    bool *result;
 } oofrt_site;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -129,7 +133,8 @@ _Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uin
  * for a failed call handled by `!!` (callee not NULL) */
 _Noreturn void oofrt_panic_error(const char *error, const char *callee, const char *file, uint32_t line,
                                  uint32_t column);
-_Noreturn void oofrt_fail(const oofrt_site *site, const char *msg);
+/* panics naming the failed check, or, for the site of a test, clears its result and returns */
+void oofrt_fail(const oofrt_site *site, const char *msg);
 
 /* --------------------------------------------------------------------------------------------- */
 /* allocation                                                                                    */
@@ -374,6 +379,13 @@ static inline oofrt_header *oofrt_set_root(oofrt_header *child, oofrt_header *co
 static inline void oofrt_check_not_root(oofrt_header *owned, oofrt_header *destination, const oofrt_site *site) {
     if (destination && (destination == owned || oofrt_container_root(destination) == owned)) {
         oofrt_fail(site, "moving the owner here would make the object own itself");
+    }
+}
+
+/* the test of `owns` (O as a test): fails if `owned`, an object or element storage owned by the value, is `h` */
+static inline void oofrt_check_not_same(oofrt_header *owned, oofrt_header *h, const oofrt_site *site) {
+    if (owned == h) {
+        oofrt_fail(site, "the value owns the destination");
     }
 }
 

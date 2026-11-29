@@ -1,0 +1,11 @@
+//@ panic: the assumed condition `unlinked(n)` does not hold
+// `assume unlinked(n)` checks at run time that no link points into the storage destroying `n` would free.
+@affine struct Node(i32 v, ?*Node next)
+
+u8 main() {
+    n := new Node(1, some(new Node(2, none)))
+    r := &n.next?!.v
+    assume unlinked(n)
+    i32 k = *r
+    0
+}

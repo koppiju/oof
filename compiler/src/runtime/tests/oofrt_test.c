@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static const oofrt_site site = {"L0001", "test", "test.oof", 1, 1};
+static const oofrt_site site = {"L0001", "test", "test.oof", 1, 1, NULL};
 
 /* a context incrementing a shared-mutable counter under its lock */
 typedef struct counter_env {
@@ -111,6 +111,18 @@ int main(void) {
     oofrt_release(l);
     oofrt_release(l);
     oofrt_check_unlinked(h, &site);
+
+    /* a check run as a test clears the result of its site instead of failing */
+    bool ok = true;
+    oofrt_site test_site = site;
+    test_site.result = &ok;
+    oofrt_retain(l);
+    oofrt_check_unlinked(h, &test_site);
+    assert(!ok);
+    oofrt_release(l);
+    ok = true;
+    oofrt_check_unlinked(h, &test_site);
+    assert(ok);
 
     /* links into roots without header are not counted */
     oofrt_link stack_link = {p, NULL};

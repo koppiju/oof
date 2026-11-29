@@ -12,7 +12,7 @@ pub mod text;
 use std::collections::BTreeMap;
 
 use crate::datastructures::instrumentation::{
-    Classified, EntryKind, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry, ReportSummary, Verdict,
+    Classified, EntryKind, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry, ReportSummary, SiteRole, Verdict,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::RtKind;
@@ -30,6 +30,10 @@ pub enum Format {
     Text,
     Json,
 }
+
+/// The hint of the test of a memory predicate.
+const TEST_HINT: &str = "the test reads the metadata of hybrid borrow checking at run time (and keeps it maintained); it \
+                         disappears where the compiler proves the predicate";
 
 /// Order of the entries of an item: source position, category code, ordinal.
 type SortKey = (usize, u8, u32);
@@ -62,11 +66,18 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
             summary.eliminated += 1;
             continue;
         }
+        // the tests of an `assume` are part of its check, which has an entry of its own
+        if e.info.role == SiteRole::AssumedTest {
+            continue;
+        }
         let kind = e.info.id.kind;
         let module = def_module(program, e.info.id.item);
         let (file, line, col) = short_location(program, module, e.info.origin.span.lo);
         let reasons = residual_reasons(&e.verdict);
-        let entry_kind = entry_kind(kind);
+        let entry_kind = match e.info.role {
+            SiteRole::Test => EntryKind::Test,
+            _ => entry_kind(kind),
+        };
         match entry_kind {
             EntryKind::Check => summary.checks += 1,
             EntryKind::AssumedCheck => {
@@ -74,6 +85,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
                 summary.assumed += 1;
             }
             EntryKind::Blocking => summary.blocking += 1,
+            EntryKind::Test => summary.tests += 1,
             _ => summary.bookkeeping += 1,
         }
         let entry = ReportEntry {
@@ -83,7 +95,10 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable) -> Report {
             location: format!("{file}:{line}:{col}"),
             operation: operation_text(&e.info.description),
             reasons: reasons.iter().map(reason_text).collect(),
-            hints: hints(kind, &reasons),
+            hints: match entry_kind {
+                EntryKind::Test => vec![TEST_HINT.to_string()],
+                _ => hints(kind, &reasons),
+            },
             site: (module, e.info.origin.span),
         };
         let key = (e.info.origin.span.lo, kind.code() as u8, e.info.id.ordinal);
@@ -314,12 +329,16 @@ pub fn summary_line(report: &Report) -> String {
         0 => String::new(),
         a => format!(" ({a} assumed)"),
     };
+    let tests = match s.tests {
+        0 => String::new(),
+        n => format!(", {}", plural(n, "test", "tests")),
+    };
     let blocking = match s.blocking {
         0 => String::new(),
         n => format!(", {}", plural(n, "blocking operation", "blocking operations")),
     };
     format!(
-        "hbc: {}{assumed}, {}, {}{blocking} in {}; {} of {} runtime operations eliminated statically{mode}{}",
+        "hbc: {}{assumed}, {}, {}{blocking}{tests} in {}; {} of {} runtime operations eliminated statically{mode}{}",
         plural(s.checks, "check", "checks"),
         plural(s.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
         plural(s.unsafe_contexts, "unsafe context", "unsafe contexts"),

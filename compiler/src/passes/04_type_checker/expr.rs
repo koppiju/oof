@@ -17,6 +17,7 @@ mod move_calls;
 mod operators;
 pub(super) mod overloads;
 mod patterns;
+mod predicates;
 
 use super::infer::InferTable;
 use super::types::{int_suffix_ty, primitive};
@@ -432,6 +433,11 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        if let Some(kind) = fs.first().and_then(|f| self.program.intrinsics.get(f)).copied()
+            && kind.is_memory_predicate()
+        {
+            return self.predicate_value(kind, span, origin);
+        }
         if fs.iter().any(|f| self.program.intrinsics.contains_key(f)) {
             let d = self
                 .err(span, format!("the built-in function `{}` cannot be used as a value", name))

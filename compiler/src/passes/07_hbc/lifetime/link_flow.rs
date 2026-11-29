@@ -301,7 +301,7 @@ impl<'r> LinkFlow<'r> {
                 Callee::Spawn(_) => Some(Escape::Stored("a context".into())),
                 Callee::Intrinsic { kind, .. } => match kind {
                     Intrinsic::Println | Intrinsic::Print | Intrinsic::Len | Intrinsic::Pop => None,
-                    _ => Some(Escape::Stored(format!("the argument of `{}`", intrinsic_name(*kind)))),
+                    _ => Some(Escape::Stored(format!("the argument of `{}`", kind.name()))),
                 },
             };
             if let Some(e) = escape {
@@ -401,20 +401,4 @@ impl<'r> LinkFlow<'r> {
 /// leaves `none`, or of a fallible call's result, which is not used afterwards).
 fn moved_holder(p: &Place) -> Option<Local> {
     (p.global.is_none() && p.projection.iter().all(|x| matches!(x, Projection::Payload))).then_some(p.local)
-}
-
-/// The source name of an intrinsic (for reasons).
-fn intrinsic_name(k: Intrinsic) -> &'static str {
-    match k {
-        Intrinsic::Println => "println",
-        Intrinsic::Print => "print",
-        Intrinsic::Len => "len",
-        Intrinsic::Push => "push",
-        Intrinsic::Pop => "pop",
-        Intrinsic::Replace => "replace",
-        Intrinsic::Swap => "swap",
-        Intrinsic::Join => "join",
-        Intrinsic::Cancel => "cancel",
-        Intrinsic::Cancelled => "cancelled",
-    }
 }

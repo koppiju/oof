@@ -91,6 +91,10 @@ impl Cx<'_> {
             }
             Intrinsic::Join | Intrinsic::Cancel => self.join(f, i, args, d),
             Intrinsic::Cancelled => format!("{} = oofrt_cancelled();", d.expr),
+            // MIR construction lowers them to tests of checks (runtime operations)
+            Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked => {
+                "/* memory predicates are tests */".to_string()
+            }
             Intrinsic::Swap => {
                 let (Some(a), Some(b)) = (args.first(), args.get(1)) else { return "/* malformed swap */".into() };
                 let aty = self.operand_ty(f, a);

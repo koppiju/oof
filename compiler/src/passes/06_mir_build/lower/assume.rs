@@ -3,7 +3,9 @@
 //! The condition is evaluated into a `bool` temporary and branched on: the `true` edge continues, the `false` edge
 //! leads to a block of its own that fails the assumption (`S`, [`RtOpKind::FailAssumption`]) and panics. The
 //! analyses of hybrid borrow checking that follow tests (`if`) along the edges of a branch therefore learn the
-//! condition as a fact without knowing `assume`: emptiness of arrays, bounds, integer ranges.
+//! condition as a fact without knowing `assume`: emptiness of arrays, bounds, integer ranges. The memory predicates
+//! in the condition are tests ([`super::predicates`]) that belong to the assumption; its report category is that of
+//! the first one.
 
 use super::Builder;
 use crate::datastructures::ir::hir::ExprId;
@@ -13,13 +15,19 @@ impl Builder<'_, '_> {
     /// `assume cond` (see the module documentation).
     pub(super) fn assume(&mut self, cond: ExprId) {
         let text = self.source_text(cond);
-        let Operand::Copy(c) = self.cond_value(cond) else { unreachable!("a condition value is a copied temporary") };
+        let saved = self.assumed_categories.replace(Vec::new());
+        let value = self.cond_value(cond);
+        let categories = std::mem::replace(&mut self.assumed_categories, saved).unwrap_or_default();
+        let Operand::Copy(c) = value else { unreachable!("a condition value is a copied temporary") };
         let (ok, fail) = (self.new_block(), self.new_block());
         self.branch(Operand::Copy(c.clone()), ok, fail);
         self.cur = fail;
         let id = self.site(RtKind::Assumption, format!("assumption: `{text}`"));
+        if let Some(c) = categories.first() {
+            self.sites.set_category(id, c);
+        }
         let msg = format!("the assumed condition `{text}` does not hold");
-        self.push(StatementKind::Rt(RtOp { id, kind: RtOpKind::FailAssumption { cond: c.local, text } }));
+        self.push(StatementKind::Rt(RtOp { id, kind: RtOpKind::FailAssumption { cond: c.local, text }, test: None }));
         self.terminate(TerminatorKind::Panic(msg));
         self.cur = ok;
     }

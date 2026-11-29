@@ -1,0 +1,42 @@
+//@ run
+//@ report: test            lifetime
+//@ report: test            ownership
+// The memory predicates ask whether a check of hybrid borrow checking would succeed now (D104): `unlinked(p)` the
+// lifetime check of destroying `p`, `owns(p, q)` (negated) the ownership check of installing `p` into `q`,
+// `unviewed(p)` the access check of a write to `p`, `unlocked` the deadlock check. They are ordinary `bool`
+// expressions, so a failing check can be handled instead of panicking.
+use std.io
+
+@affine struct Node(i32 v, ?*Node next)
+
+u0 report(&Node n) {
+    io::println("unlinked(*n): %", unlinked(*n))
+}
+
+u8 main() {
+    mut n := new Node(1, some(new Node(2, none)))
+    io::println("unlinked: %", unlinked(n))
+    {
+        r := &n.next?!.v
+        io::println("while linked: % (%)", unlinked(n), *r)
+        io::println("owns: % %", owns(n, n.next?!.v), owns(n.next?!, n.v))
+    }
+    report(&*n)
+    io::println("unviewed: %", unviewed(n.v))
+    lock n.v as mut x {
+        x += 1
+        io::println("unviewed in lock: %", unviewed(n.v))
+    }
+    smu i32 c = 0
+    io::println("unlocked: % %", unlocked, unlocked())
+    lock c as mut v {
+        v += 1
+        io::println("unlocked in lock: %", unlocked)
+    }
+    if unlinked(n) {
+        io::println("destroying %", n.v)
+    } else {
+        io::println("still linked")
+    }
+    0
+}

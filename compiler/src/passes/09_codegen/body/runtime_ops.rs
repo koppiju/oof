@@ -88,6 +88,9 @@ impl Cx<'_> {
     /// The C statement of a runtime operation.
     pub(super) fn rt_op(&mut self, f: &mut FnCx, op: &RtOp, origin: Origin) -> String {
         let site = self.site(op.id, f.module, origin.span.lo);
+        if let Some(result) = &op.test {
+            return self.test_op(f, &op.kind, &site, result);
+        }
         match &op.kind {
             RtOpKind::Retain { link } => {
                 let pc = self.place(f, link);
@@ -102,11 +105,7 @@ impl Cx<'_> {
                 let sfx = self.atomic_suffix(self.link_target(ty));
                 format!("oofrt_release{sfx}({l}); /* {site} */")
             }
-            RtOpKind::CheckUnlinked { place } => {
-                let (root, atomic) = self.root_and_atomic(f, place);
-                let sfx = if atomic { "_atomic" } else { "" };
-                format!("oofrt_check_unlinked{sfx}({root}, &{site});")
-            }
+            RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &format!("&{site}")),
             RtOpKind::CheckBufferUnlinked { buffer } => {
                 f.last_r_site = Some(site.clone());
                 let pc = self.place(f, buffer);
@@ -165,6 +164,49 @@ impl Cx<'_> {
                 format!("oofrt_check_bounds((uint64_t)({i}), (uint64_t)({l}), &{site});")
             }
         }
+    }
+
+    /// The C statement of the test of a memory predicate (D104): the check `op` with a copy of its site whose result
+    /// it clears instead of failing, then the result stored into `result`.
+    fn test_op(&mut self, f: &mut FnCx, op: &RtOpKind, site: &str, result: &Place) -> String {
+        let q = "&oof_q";
+        let check = match op {
+            RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, q),
+            RtOpKind::CheckAccess { place, write } => {
+                let (root, atomic) = self.root_and_atomic(f, place);
+                format!("oofrt_check_access({root}, {write}, {atomic}, {q});")
+            }
+            RtOpKind::CheckNoLocksHeld { .. } => format!("oofrt_check_no_locks({q});"),
+            RtOpKind::CheckNotAncestor { owner, destination } => {
+                let o = self.place(f, owner);
+                let dest = self.root_of(f, destination);
+                let Some(ty) = self.place_ty(&o) else { return String::new() };
+                self.owner_walk(OwnerWalk::Owns, ty, &format!("&{}", o.expr), &dest, q)
+            }
+            _ => "/* not a test */".to_string(),
+        };
+        let r = self.place(f, result);
+        format!(
+            "{{ bool oof_ok = true; oofrt_site oof_q = {site}; oof_q.result = &oof_ok; {check} {} = oof_ok; }}",
+            r.expr
+        )
+    }
+
+    /// The lifetime check of destroying the value at `place`, without destroying it (the test of `unlinked`): the
+    /// check phase of the destruction-group protocol on the group of `place` alone — the heap roots its value owns
+    /// and the root containing it (see [`Self::destroy_group`]).
+    fn check_unlinked(&mut self, f: &FnCx, place: &Place, site: &str) -> String {
+        let pc = self.place(f, place);
+        let Some(ty) = self.place_ty(&pc) else { return String::new() };
+        let mut out = String::new();
+        if let Some(g) = self.phase_glue(Phase::Check, ty) {
+            let _ = write!(out, "{g}(&{}, {}, {site}); ", pc.expr, pc.root);
+        }
+        if pc.root != "NULL" {
+            let sfx = self.atomic_suffix(ty);
+            let _ = write!(out, "oofrt_check_unlinked{sfx}({}, {site});", pc.root);
+        }
+        out
     }
 
     /// The header of the root containing `place` and whether its bookkeeping is atomic (the place's type is shared,

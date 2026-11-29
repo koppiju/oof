@@ -12,7 +12,7 @@
 //! Checks in a callee are attributed to the callee, not to a static caller: making a function static constrains
 //! the code written in it, and the report entries of its callees are listed under their own names.
 
-use crate::datastructures::instrumentation::{Classified, InstrTable, StaticMode, Verdict};
+use crate::datastructures::instrumentation::{Classified, InstrTable, SiteRole, StaticMode, Verdict};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
@@ -28,7 +28,8 @@ pub fn violations(program: &Program, typed: &Typed, table: &InstrTable, program_
     table
         .entries
         .iter()
-        .filter(|e| !e.erased())
+        // tests cannot fail; the tests of an `assume` are part of its check
+        .filter(|e| !e.erased() && e.info.role == SiteRole::Operation)
         .filter_map(|e| {
             let declared = typed.fns.get(&e.info.id.item).map(|s| s.static_mode).unwrap_or_default();
             let forbids = |mode: StaticMode| mode.forbids(e.info.id.kind);

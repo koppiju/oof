@@ -347,6 +347,7 @@ impl<'p> Checker<'p> {
         if let Some(kind) = fs.first().and_then(|f| self.program.intrinsics.get(f)).copied() {
             return match kind {
                 Intrinsic::Replace | Intrinsic::Swap => self.call_replace_swap(name, kind, args, span, origin),
+                _ if kind.is_memory_predicate() => self.call_predicate(kind, args, span, origin),
                 _ => self.call_print(name, kind, args, span, origin),
             };
         }

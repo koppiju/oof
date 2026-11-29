@@ -57,8 +57,8 @@ struct Held {
 
 /// What happens at a point of a body while locks may be held.
 enum LockEvent {
-    /// a deadlock check
-    Check { id: InstrId, wait: Wait },
+    /// a deadlock check (`test`: the test of `unlocked`, which is never an error)
+    Check { id: InstrId, wait: Wait, test: bool },
     /// a call (or a destructor run by a destruction; `None`: an unknown callee)
     Call { callee: Option<DefId>, origin_span: Span },
 }
@@ -173,7 +173,7 @@ fn lock_events(rel: &TypeRel, body: &Body) -> Vec<(Held, Location, LockEvent)> {
             if let StatementKind::Rt(op) = &st.kind
                 && let RtOpKind::CheckNoLocksHeld { wait } = op.kind
             {
-                out.push((s, (b, k), LockEvent::Check { id: op.id, wait }));
+                out.push((s, (b, k), LockEvent::Check { id: op.id, wait, test: op.test.is_some() }));
             }
             if let Some((places, _)) = destroyed_places(&st.kind) {
                 for p in places {
@@ -320,7 +320,21 @@ fn deadlocks(
         };
         for (s, at, e) in &events[&d] {
             match e {
-                LockEvent::Check { id, wait } => {
+                LockEvent::Check { id, test: true, .. } => {
+                    let v = match s.max > 0 {
+                        true => Verdict::Residual(vec![Reason::new(
+                            ReasonKind::PathJoin,
+                            "a lock on shared-mutable storage may be held here",
+                        )]),
+                        false if under_lock.contains(&d) => Verdict::Residual(vec![Reason::new(
+                            ReasonKind::Parameter,
+                            format!("`{}` may be called while a lock is held", item_path(program, d)),
+                        )]),
+                        false => Verdict::Proven,
+                    };
+                    verdicts.insert(*id, v);
+                }
+                LockEvent::Check { id, wait, test: false } => {
                     let what = match wait {
                         Wait::Lock => "acquiring a lock",
                         Wait::Join => "waiting for a context",
@@ -432,7 +446,8 @@ fn view_conflicts(
         for st in &body.blocks[b].statements {
             let StatementKind::Rt(op) = &st.kind else { continue };
             let RtOpKind::CheckAccess { place, write } = &op.kind else { continue };
-            if place.global.is_some() || place.has_deref() || infeasible.contains(&op.id) {
+            // a test (`unviewed`) is false there, not an error
+            if place.global.is_some() || place.has_deref() || infeasible.contains(&op.id) || op.test.is_some() {
                 continue;
             }
             let Some(exclusive) = s.get(&place.local) else { continue };

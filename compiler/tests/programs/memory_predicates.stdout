@@ -1,0 +1,9 @@
+unlinked: true
+while linked: false (2)
+owns: true false
+unlinked(*n): false
+unviewed: true
+unviewed in lock: false
+unlocked: true true
+unlocked in lock: false
+destroying 2

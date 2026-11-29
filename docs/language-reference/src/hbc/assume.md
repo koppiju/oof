@@ -31,7 +31,8 @@ where it holds, and handles the other case; `assume c` establishes it for the re
 ### The condition
 
 The condition may read variables, fields, elements (`a[i]`) and lengths (`a.len`), compare and combine values with
-the operators (`&&`, `||`, `!`, comparisons, arithmetic). It must not
+the operators (`&&`, `||`, `!`, comparisons, arithmetic) and use the [memory predicates](#memory-predicates). It
+must not
 
 - call a function (the compiler cannot know that it has no side effects; call it before the `assume` and assume a
   condition on its result),
@@ -45,6 +46,37 @@ note: `assume` checks its condition at run time and the compiler relies on it af
       change the program
 hint: call the function before the `assume`, store its result in a variable and assume a condition on the variable
 ```
+
+## Memory predicates
+
+Four built-in predicates ask whether a check of hybrid borrow checking would succeed *now*. They are ordinary `bool`
+expressions: they can be used in `assume`, in `if` and `while`, anywhere. Their arguments are **places** (variables,
+fields, elements, dereferences), which they inspect without moving or linking them.
+
+| predicate | holds iff | the check it asks |
+|---|---|---|
+| `unlinked(p)` | no counted link points into the storage that destroying the value at `p` would free or check: the heap objects and element storage the value owns (transitively), and the storage root containing `p` (for a variable: its frame storage) | the lifetime check `L` of destroying `p` (for a growable array it includes its element storage, so it also implies the relocation check `R` of `p`) |
+| `owns(p, q)` | an object (or element storage) the value at `p` owns, transitively, is the storage root containing `q`; `p` holds owners | the ownership check `O` of installing `p` into `q` would **fail** |
+| `unviewed(p)` | no held view (a `lock` block, a running context) conflicts with a write to the root containing `p` | the access check `A` of a write to `p` |
+| `unlocked` | the thread holds no lock on shared-mutable storage | the deadlock check `D` (written without parentheses; `unlocked()` is accepted too) |
+
+```oof
+if unlinked(old) {
+    cache.evict(old)        // nothing links to `old` (or anything it owns)
+} else {
+    defer(old)              // handle the failing check instead of panicking
+}
+assume unlocked             // this function may wait: no caller may hold a lock here
+p->join()
+```
+
+A predicate is evaluated by running its check in *test* form: the same metadata is read (link counts, view states,
+the ownership forest, the thread's lock count), and the result is `false` where the check would fail. Because they
+read that metadata, the compiler keeps maintaining it where a predicate may observe it. Where the analysis proves
+the check, the predicate is the constant `true` (for `owns`: `false`) and costs nothing.
+
+`owns` is answered by walking the objects the value at `p` owns, in both representations of the ownership forest
+(O(size of the value)); it changes nothing.
 
 ## In the report
 
@@ -74,3 +106,9 @@ hint: remove the `assume`
 
 The compiler proves an assumption if its condition is a constant `true` after its analyses (for the memory
 predicates: if the analysis proves the check the predicate stands for).
+
+The category of an assumption is that of the first memory predicate in its condition (`lifetime` for `unlinked`,
+`ownership` for `owns`, `access` for `unviewed`, `deadlock` for `unlocked`), `condition` otherwise. The predicates in
+an `assume` have no entries of their own. A predicate used elsewhere (`if unlinked(x)`) that the compiler cannot
+prove is an entry of kind **test** with the code of its check (`L0002  test  lifetime`): it cannot fail, but it is
+runtime work and keeps the metadata it reads maintained.

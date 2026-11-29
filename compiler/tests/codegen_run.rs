@@ -178,7 +178,7 @@ impl B {
     }
 
     fn rt(&mut self, item: DefId, kind: RtKind, ordinal: u32, op: RtOpKind) {
-        self.stmt(StatementKind::Rt(RtOp { id: InstrId { item, kind, ordinal }, kind: op }));
+        self.stmt(StatementKind::Rt(RtOp { id: InstrId { item, kind, ordinal }, kind: op, test: None }));
     }
 }
 

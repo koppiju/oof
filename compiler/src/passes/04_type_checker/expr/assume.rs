@@ -3,7 +3,8 @@
 //! afterwards, so evaluating it must not change the program: it may read variables, fields, elements and lengths,
 //! compare and combine values with operators, and ask the memory predicates, but not call functions, assign, create
 //! links, allocate or contain control flow other than `&&` and `||`. It must not move values either: a variable of a
-//! move type can only be used as a place (`x.len`, `x.f`, `unlinked(x)`).
+//! move type can only be used as a place (`x.len`, `x.f`, `unlinked(x)`). The memory predicates are tests without
+//! side effects (`predicates`).
 
 use super::Checker;
 use crate::datastructures::ir::ast;
@@ -62,8 +63,10 @@ impl Checker<'_> {
             ExprKind::Coerce { kind: Coercion::ImplicitCtor(_), .. } => impure("calls an implicit constructor", HINT_CALL),
             ExprKind::Coerce { expr, .. } => self.impurity(*expr, place),
             ExprKind::Binary { lhs, rhs, .. } => self.impurity(*lhs, false).or_else(|| self.impurity(*rhs, false)),
-            ExprKind::Intrinsic { kind: Intrinsic::Len, args } => args.iter().find_map(|a| self.impurity(*a, true)),
-            ExprKind::Intrinsic { kind, .. } => impure(&format!("calls `{}`", intrinsic_name(*kind)), HINT_CALL),
+            ExprKind::Intrinsic { kind, args } if *kind == Intrinsic::Len || kind.is_memory_predicate() => {
+                args.iter().find_map(|a| self.impurity(*a, true))
+            }
+            ExprKind::Intrinsic { kind, .. } => impure(&format!("calls `{}`", kind.name()), HINT_CALL),
             ExprKind::Call { .. } | ExprKind::CallIndirect { .. } | ExprKind::Handle { .. } => {
                 impure("calls a function, which may have side effects", HINT_CALL)
             }
@@ -92,21 +95,5 @@ impl Checker<'_> {
         }
         let ts = self.ty_str(ex.ty);
         Some(Impure { span: ex.span, what: format!("moves a value of the move type `{ts}`"), hint: HINT_MOVE })
-    }
-}
-
-/// The source name of an intrinsic function.
-fn intrinsic_name(kind: Intrinsic) -> &'static str {
-    match kind {
-        Intrinsic::Println => "io::println",
-        Intrinsic::Print => "io::print",
-        Intrinsic::Replace => "replace",
-        Intrinsic::Swap => "swap",
-        Intrinsic::Len => "len",
-        Intrinsic::Push => "push",
-        Intrinsic::Pop => "pop",
-        Intrinsic::Join => "Promise::join",
-        Intrinsic::Cancel => "Promise::cancel",
-        Intrinsic::Cancelled => "context::cancelled",
     }
 }

@@ -520,6 +520,43 @@ pub enum Intrinsic {
     Cancel,
     /// `context::cancelled()`: whether the running context has been cancelled
     Cancelled,
+    /// `unlinked(p)` (D104): no link points into the storage that destroying the value at the place `p` would check
+    /// (the lifetime check `L` of destroying it would succeed); `args[0]` is the place
+    Unlinked,
+    /// `owns(p, q)`: the value at the place `p` owns (transitively) the storage root containing the place `q`, or is
+    /// stored in it (the ownership check `O` of installing `p` into `q` would fail)
+    Owns,
+    /// `unviewed(p)`: no held view conflicts with a write to the place `p` (the access check `A` would succeed)
+    Unviewed,
+    /// `unlocked`: the thread holds no lock on shared-mutable storage (the deadlock check `D` would succeed)
+    Unlocked,
+}
+
+impl Intrinsic {
+    /// The name of the intrinsic in the source.
+    pub fn name(self) -> &'static str {
+        match self {
+            Intrinsic::Println => "io::println",
+            Intrinsic::Print => "io::print",
+            Intrinsic::Replace => "replace",
+            Intrinsic::Swap => "swap",
+            Intrinsic::Len => "len",
+            Intrinsic::Push => "push",
+            Intrinsic::Pop => "pop",
+            Intrinsic::Join => "Promise::join",
+            Intrinsic::Cancel => "Promise::cancel",
+            Intrinsic::Cancelled => "context::cancelled",
+            Intrinsic::Unlinked => "unlinked",
+            Intrinsic::Owns => "owns",
+            Intrinsic::Unviewed => "unviewed",
+            Intrinsic::Unlocked => "unlocked",
+        }
+    }
+
+    /// Whether the intrinsic is a memory predicate (a test of the metadata of hybrid borrow checking).
+    pub fn is_memory_predicate(self) -> bool {
+        matches!(self, Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked)
+    }
 }
 
 /// A local of the enclosing body used by a `context` block (`docs/language-reference/src/concurrency.md#what-a-context-may-use`).

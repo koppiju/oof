@@ -137,7 +137,7 @@ impl Cx<'_> {
         let (file, line, col) = self.location(module, span_lo);
         let _ = writeln!(
             self.statics,
-            "static const oofrt_site {name} = {{{}, {}, {}, {line}, {col}}};",
+            "static const oofrt_site {name} = {{{}, {}, {}, {line}, {col}, NULL}};",
             c_str(id.to_string().as_bytes()),
             c_str(item.as_bytes()),
             c_str(file.as_bytes())

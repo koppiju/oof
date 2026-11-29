@@ -24,6 +24,20 @@ pub struct InstrInfo {
     /// the category of the report entry: [`category`] of the kind, except for assumptions (`S`), whose category
     /// is that of the memory predicate they assume (or `condition`)
     pub category: &'static str,
+    pub role: SiteRole,
+}
+
+/// What an instrumentation site is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SiteRole {
+    /// a runtime operation the compiler inserted (or the check of an `assume`)
+    #[default]
+    Operation,
+    /// the test of a memory predicate in an expression (`if unlinked(x) { .. }`): it cannot fail
+    Test,
+    /// the test of a memory predicate in the condition of an `assume`: part of the assumption's check, which the
+    /// report lists instead
+    AssumedTest,
 }
 
 /// How much of the instrumentation is removed statically.
@@ -234,6 +248,8 @@ pub enum EntryKind {
     Unsafe,
     /// an operation that may wait for another thread (`K`)
     Blocking,
+    /// the test of a memory predicate (`if unlinked(x)`): it reads the metadata of a check, but cannot fail
+    Test,
 }
 
 impl EntryKind {
@@ -244,6 +260,7 @@ impl EntryKind {
             EntryKind::Bookkeeping => "bookkeeping",
             EntryKind::Unsafe => "unsafe",
             EntryKind::Blocking => "blocking",
+            EntryKind::Test => "test",
         }
     }
 }
@@ -303,6 +320,8 @@ pub struct ReportSummary {
     pub unsafe_contexts: usize,
     /// operations that may wait for another thread
     pub blocking: usize,
+    /// tests of memory predicates (outside of `assume` statements)
+    pub tests: usize,
     pub functions: usize,
     /// runtime operations of the full instrumentation
     pub instrumented: usize,

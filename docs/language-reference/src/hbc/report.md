@@ -17,7 +17,7 @@ Each entry consists of
 | Field | Content |
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
-| kind | *check*, *check (assumed)* (the check of an [`assume`](assume.md), `S`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
+| kind | *check*, *check (assumed)* (the check of an [`assume`](assume.md), `S`), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
 | category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, blocking, or condition (an assumed condition) |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying owner 'head'" |

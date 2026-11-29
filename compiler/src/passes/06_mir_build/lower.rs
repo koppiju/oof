@@ -31,6 +31,7 @@
 //! - `concurrency.rs`: `lock` blocks, context starts, joins and cancellation,
 //! - `errors.rs`: handled calls of fallible functions, throwing errors and panicking with them,
 //! - `assume.rs`: `assume` statements (the branch to a failed assumption `S`),
+//! - `predicates.rs`: the memory predicates (`unlinked(p)`, ...) as tests of checks,
 //! - `access.rs`: access checks (`A`) for held views (a pass over the lowered body),
 //! - `receiver_moves.rs`: the rule that fields a user destructor reads are never moved out (the destructor also runs
 //!   on partially moved objects).
@@ -51,6 +52,7 @@ mod moves;
 mod operands;
 mod patterns;
 mod places;
+mod predicates;
 mod receiver_moves;
 mod rvalues;
 mod scopes;
@@ -136,6 +138,8 @@ pub(crate) struct Builder<'a, 'b> {
     /// the results (of type `Fallible`) of the calls whose handler is being lowered, innermost last: the place of
     /// `CallValue` is the payload of the last one
     call_results: Vec<Local>,
+    /// while the condition of an `assume` is lowered: the report categories of the memory predicates it tests
+    assumed_categories: Option<Vec<&'static str>>,
     /// errors: moves the language forbids (`moves.rs`) and constructs that cannot be lowered (yet)
     errors: Vec<Diag>,
 }
@@ -191,6 +195,7 @@ pub(crate) fn lower_body(
         unit_sink: RETURN_PLACE,
         ret_value: Place::local(RETURN_PLACE),
         call_results: Vec::new(),
+        assumed_categories: None,
         errors: Vec::new(),
     };
     b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);
@@ -315,7 +320,7 @@ impl<'a> Builder<'a, '_> {
     /// Emits a runtime operation at a new site.
     fn rt(&mut self, kind: RtKind, op: RtOpKind, desc: String) {
         let id = self.site(kind, desc);
-        self.push(StatementKind::Rt(RtOp { id, kind: op }));
+        self.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
     }
 
     /// Makes `e` the origin of the emitted code; returns the previous origin (to be restored by the caller).

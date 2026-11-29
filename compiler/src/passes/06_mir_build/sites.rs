@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use crate::datastructures::instrumentation::{InstrInfo, category};
+use crate::datastructures::instrumentation::{InstrInfo, SiteRole, category};
 use crate::datastructures::ir::mir::{self, InstrId, Origin, RtKind};
 use crate::datastructures::types::def::DefId;
 
@@ -18,6 +18,7 @@ pub(crate) struct SiteRec {
     pub origin: Origin,
     pub description: String,
     pub category: &'static str,
+    pub role: SiteRole,
 }
 
 /// The sites registered for one body.
@@ -30,8 +31,18 @@ impl Sites {
     /// Registers a site; its id carries a provisional ordinal until [`renumber`].
     pub fn add(&mut self, item: DefId, kind: RtKind, origin: Origin, description: String) -> InstrId {
         let ordinal = self.recs.len() as u32;
-        self.recs.push(SiteRec { kind, origin, description, category: category(kind) });
+        self.recs.push(SiteRec { kind, origin, description, category: category(kind), role: SiteRole::Operation });
         InstrId { item, kind, ordinal }
+    }
+
+    /// The site `id` (registered with [`Sites::add`]) has the role `role`.
+    pub fn set_role(&mut self, id: InstrId, role: SiteRole) {
+        self.recs[id.ordinal as usize].role = role;
+    }
+
+    /// The report category of the site `id` (registered with [`Sites::add`]) is `category`.
+    pub fn set_category(&mut self, id: InstrId, category: &'static str) {
+        self.recs[id.ordinal as usize].category = category;
     }
 }
 
@@ -65,6 +76,7 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
                 origin: r.origin,
                 description: r.description.clone(),
                 category: r.category,
+                role: r.role,
             }
         })
         .collect();

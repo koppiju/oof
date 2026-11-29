@@ -126,7 +126,7 @@ impl Builder<'_, '_> {
         let what = if write { "write to" } else { "read of" };
         let desc = format!("access check: {what} `{}` while a view may be held", self.desc(&p));
         let id = self.site(RtKind::AccessCheck, desc);
-        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write } }), origin })
+        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write }, test: None }), origin })
     }
 
     /// The checks of an access to `p`: of its root and of its owning root (see the module documentation).
