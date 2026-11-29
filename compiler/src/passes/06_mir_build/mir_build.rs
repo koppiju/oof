@@ -15,10 +15,9 @@
 //! 1. lowering of all bodies ([`lower`]): HIR → control-flow graph. Scope exits are emitted as unelaborated
 //!    `DestroyGroup { check: None }` statements listing every local of the exited scopes (reverse declaration
 //!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
-//!    operations (`l`, `O`, `o`, `B`, `R`, `a`, `A`) are inserted with provisional ids. Lowering runs over all
-//!    bodies first because the fields moved out anywhere in the program decide where destructors check them.
-//! 2. per body, in user destructors the availability checks (`I`) of the receiver's fields that are moved out of
-//!    values of the struct anywhere in the program ([`lower::receiver_availability`]);
+//!    operations (`l`, `O`, `o`, `B`, `R`, `a`, `A`) are inserted with provisional ids.
+//! 2. over all bodies: the moves out of fields that a user destructor reads are errors
+//!    ([`lower::moved_fields_read_by_destructors`]);
 //! 3. per body, drop elaboration ([`elaborate`]): definite-initialization analysis (maybe-init / maybe-uninit /
 //!    maybe-moved per move path), diagnostics for uses of uninitialized or moved places, and the elaboration of
 //!    drops: drops of definitely uninitialized places are removed, drops of maybe-initialized places get drop
@@ -40,7 +39,7 @@
 //!   descriptions), shared with `hbc` and code generation,
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
 //!   `instrumentation`, `expr`, `statements`, `control_flow`, `loops`, `patterns`, `calls`, `errors` (handled
-//!   calls of fallible functions, `oof`), `access` and `receiver_availability`,
+//!   calls of fallible functions, `oof`), `access` and `receiver_moves`,
 //! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`,
 //!   `diagnostics`, `plan` and `rewrite`,
 //! - `sites.rs`: instrumentation sites and their final numbering,
@@ -143,10 +142,10 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
         out.diags.extend(errors);
         lowered.push((module, body, sites));
     }
-    let partially_moved = lower::partially_moved_fields(&tcx, lowered.iter().map(|(_, body, _)| body));
-    // phases 2-4 per body
+    // phase 2: over all bodies
+    out.diags.extend(lower::moved_fields_read_by_destructors(&tcx, lowered.iter().map(|(m, body, _)| (*m, body))));
+    // phases 3-4 per body
     for (module, mut body, mut sites) in lowered {
-        lower::receiver_availability(&tcx, &mut body, &mut sites, &partially_moved);
         out.diags.extend(elaborate::elaborate(&tcx, &mut body, &mut sites, module));
         cfg::remove_unreachable(&mut body);
         sites::renumber(&mut body, &sites, &mut out.instrs);

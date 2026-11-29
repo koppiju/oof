@@ -18,7 +18,7 @@ Each entry consists of
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
 | kind | *check*, *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
-| category | lifetime, relocation, access, ownership, initialization, bounds, isolation, deadlock or blocking |
+| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock or blocking |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying owner 'head'" |
 | reasons | the sources of uncertainty that prevented a proof |
@@ -72,9 +72,8 @@ A reason names a fact the analysis could not establish and why:
 | *dynamic index* | the accessed element depends on a value computed at run time |
 | *parameter* | the fact depends on the arguments passed by the callers |
 | *heap target* | links may point into a heap object; links into heap objects are counted at run time (the reference analysis tracks links into local variables only) |
-| *partially moved* | a destructor accesses a field of `self` that is moved out of values of the type somewhere in the program; the destructor runs on partially moved values too |
 | *threads* | the storage may be used by several threads: a context holds a view on it, or it is shared-mutable storage that another thread may lock |
-| *metadata use* | another runtime operation (an access, ownership or initialization check or its bookkeeping) reads the metadata of the local variable, so it keeps its header and the links into it stay counted |
+| *metadata use* | another runtime operation (an access or ownership check or its bookkeeping) reads the metadata of the local variable, so it keeps its header and the links into it stay counted |
 
 ## Refuted checks
 

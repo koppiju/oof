@@ -499,8 +499,6 @@ pub enum RtKind {
     AccessCheck,
     /// check `O`: destination is not owned by the moved object
     OwnershipCheck,
-    /// check `I`: field is available
-    InitCheck,
     /// check `B`: index in bounds
     BoundsCheck,
     /// bookkeeping `l`: increment / decrement a link count
@@ -524,7 +522,6 @@ impl RtKind {
             RtKind::RelocationCheck => 'R',
             RtKind::AccessCheck => 'A',
             RtKind::OwnershipCheck => 'O',
-            RtKind::InitCheck => 'I',
             RtKind::BoundsCheck => 'B',
             RtKind::LinkCount => 'l',
             RtKind::ViewRegistration => 'a',
@@ -591,9 +588,6 @@ pub enum RtOpKind {
     SetParent { owner: Place, parent_place: Option<Place> },
     /// `O`: installing `owner` into `destination` must not create a cycle
     CheckNotAncestor { owner: Place, destination: Place },
-    /// `I`: in a user destructor, the field `place` of the receiver (`self.f`) must be available: the destroyed
-    /// object may have been partially moved out, the destructor is told which fields are available
-    CheckReceiverAvailable { place: Place },
     /// `B`: `index < len`
     CheckBounds { index: Operand, len: Operand },
     /// `K`: acquire the reader-writer locks of the shared-mutable roots of the places (exclusively where marked),

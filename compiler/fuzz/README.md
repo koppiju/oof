@@ -60,7 +60,7 @@ A program violates the guarantee if
 The optimized analysis may legitimately reject what the full instrumentation only detects at run time; that is not
 a violation.
 
-Violations are deduplicated by a *signature*: the kind, refined by the failing check (`L`, `R`, `O`, `I`, `A`, ...),
+Violations are deduplicated by a *signature*: the kind, refined by the failing check (`L`, `R`, `O`, `A`, ...),
 the crashing compiler location, the C error, or the configuration of a sanitizer report.
 
 ## Generator
@@ -85,8 +85,7 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
   in loops, merges after branches), and the places reachable from them, so that moved values are not used again.
 
-Dynamic violations — dangling links, relocation of linked buffers, ownership cycles, conflicts with held views,
-fields moved out through links — are *not* avoided: the runtime checks have to catch them, identically in all
+Dynamic violations — dangling links, relocation of linked buffers, ownership cycles, conflicts with held views — are *not* avoided: the runtime checks have to catch them, identically in all
 configurations. Programs are deterministic and print their values (and a checksum `cs`).
 
 ## Reducer

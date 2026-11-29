@@ -10,8 +10,9 @@ use crate::datastructures::types::ty::TyId;
 use crate::utils::items;
 
 /// The hidden parameter of an implicit destructor: one bit per field of the receiver (1 = available; fields from
-/// index 63 on share bit 63). The destruction running the destructor passes it; field accesses in the destructor
-/// body that may hit a moved-out field check it (`I`, book: `hbc/destruction.md`, "Partially moved objects").
+/// index 63 on share bit 63). The destruction running the destructor passes it; the ownership bookkeeping of the
+/// destructor on its receiver's fields (`o`) applies only to available fields (book: `hbc/destruction.md`, "Partially
+/// moved objects").
 pub(crate) const AVAIL_PARAM: &str = "oof_avail";
 const AVAIL_PARAM_DECL: &str = "uint64_t oof_avail";
 

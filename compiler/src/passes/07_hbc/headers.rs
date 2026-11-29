@@ -209,10 +209,8 @@ impl<'a> HeaderUses<'a> {
             }
             RtOpKind::SetParent { owner, parent_place } => self.add_ownership(body, owner, parent_place.as_ref()),
             RtOpKind::CheckNotAncestor { owner, destination } => self.add_ownership(body, owner, Some(destination)),
-            // these read no header: the availability mask of a destructor, lengths, the thread's lock count
-            RtOpKind::CheckReceiverAvailable { .. }
-            | RtOpKind::CheckBounds { .. }
-            | RtOpKind::CheckNoLocksHeld { .. } => {}
+            // these read no header: lengths, the thread's lock count
+            RtOpKind::CheckBounds { .. } | RtOpKind::CheckNoLocksHeld { .. } => {}
         }
     }
 

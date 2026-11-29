@@ -114,8 +114,8 @@ is released, in this order:
 3. owned fields in declaration order, elements in increasing index order.
 
 A written destructor also runs when some fields of the object have been moved out (and not reassigned); the moved-out
-fields are then skipped when the remaining fields are destroyed, and accessing them in the destructor is an
-initialization error, checked at run time where the compiler cannot tell (see
+fields are then skipped when the remaining fields are destroyed. A field the destructor reads can therefore never be
+moved out of a value of the type: such a move is a compile error (see
 [Partially moved objects](../hbc/destruction.md#partially-moved-objects)).
 
 During this phase, the ownership structure of the objects being destroyed is frozen: destructors cannot move owners

@@ -63,25 +63,36 @@ impl Pair {
 ```
 
 This applies to every way a value can be destroyed: at the end of a scope (also when a function fails), when it is
-overwritten, and as the target of an owner (the owner is then a shell, see below). A value that was moved out as a whole is not destroyed at all, and a
-partially moved value of a [linear type](../ownership/lifecycle.md#destructors) with a written destructor must still
+overwritten, and as the target of an owner (the owner is then a shell, see below). A value that was moved out as a
+whole is not destroyed at all, and a partially moved value of a [linear type](../ownership/lifecycle.md#destructors) with a written destructor must still
 be consumed explicitly: destroying what remains of it would run its destructor (the provided field-wise destructor of
 a linear type does not run: its remaining fields are destroyed one by one).
 
-A destructor is compiled once, but it runs on complete objects as well as on partially moved ones. The destroying
-code therefore tells the destructor which fields of its receiver are available: a hidden argument with one bit per
-field, computed from what the destroying code knows — statically, from the flags the compiler keeps for fields
-moved out on some paths only (see [Initialization states](../ownership/init-states.md)). In the destructor, every access to a field of `self` that is moved out of values of the type
-*somewhere in the program* first checks its bit. This is an initialization check `I` and appears in the
-[instrumentation report](report.md) with the reason *partially moved*; accesses to fields that are never moved out
-are not checked. Accessing the receiver as a whole (for example linking to `self`, as a method call does) checks all
-such fields. The bookkeeping the destructor itself performs on its receiver uses the bits too: on entry, the owners
-in the receiver become [ownership roots](ownership-forest.md) (`o`), but only those in available fields — a moved-out
-field still holds the owner of an object that lives on elsewhere, or has been destroyed already. Passing the
-availability as an argument, rather than storing it with the object, keeps objects free of
-an extra header word and makes the check independent of where the object lives (on the stack, inline in another
-object or on the heap), and it costs nothing for values that are destroyed completely. To make the check
-disappear, do not access the field in the destructor, or make it optional: moving out of an optional field leaves `none`, an available value.
+A destructor is compiled once, but it runs on complete objects as well as on partially moved ones. A field the
+destructor reads must therefore be there whenever it runs: **moving a field out of a value whose type's destructor
+reads that field is a compile error** (*since 0.0.6*; until 0.0.5 the destructor checked such reads at run time, the
+initialization check `I`). Using the receiver as a whole (for example linking to `self`, as a method call does)
+counts as reading every field. Optional fields are exempt: taking one leaves `none`, an available value.
+
+```oof
+@affine struct Guarded(i32 id, Leaf a)
+
+impl Guarded {
+    @implicit pub u0 drop(Self self) { io::println("% %", self.id, self.a.id) }
+}
+
+g := Guarded(1, Leaf(10))
+x := g.a        // error: cannot move the field `a` out of a `Guarded`: the destructor of `Guarded` reads it
+```
+
+The destroying code still tells the destructor which fields of its receiver are available: a hidden argument with one
+bit per field, computed from what the destroying code knows — statically, from the flags the compiler keeps for
+fields moved out on some paths only (see [Initialization states](../ownership/init-states.md)). The bookkeeping the
+destructor itself performs on its receiver uses the bits: on entry, the owners in the receiver become
+[ownership roots](ownership-forest.md) (`o`), but only those in available fields — a moved-out field still holds the
+owner of an object that lives on elsewhere, or has been destroyed already. Passing the availability as an argument,
+rather than storing it with the object, keeps objects free of an extra header word, and it costs nothing for values
+that are destroyed completely.
 
 The receiver of an `@implicit` destructor is a copy of the destroyed value, whose fields are destroyed after the
 destructor returns. The destructor may therefore take only optional fields out of `self` (*since 0.0.5*): a second

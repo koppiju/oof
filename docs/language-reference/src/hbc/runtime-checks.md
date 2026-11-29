@@ -11,7 +11,6 @@ which may fail and then panic, or **bookkeeping**, which cannot fail but maintai
 | `R` | relocation | an operation that may reallocate a growable array buffer | links into the buffer exist |
 | `A` | access | an access to a storage root while a [held view](links-views.md#held-views) of it may be active, a context may hold a view on it, or it is shared-mutable storage | the access conflicts with an active held view or a context's view, or accesses shared-mutable storage without holding its lock |
 | `O` | ownership | moving an owner into a place inside a heap object | the destination is owned by the moved object |
-| `I` | initialization | in a destructor, an access to a field of `self` that may have been moved out of the destroyed object ([partially moved objects](destruction.md#partially-moved-objects)) | the field is moved-out |
 | `B` | bounds | indexing with a non-constant index | the index is out of range |
 | `T` | isolation | the start of a [context](../concurrency.md#isolation) that is given a value by move or by link | a link connects the value with storage the context cannot use |
 | `D` | deadlock | a wait (a `lock` on shared-mutable storage, `Promise::join`, `Promise::cancel`) that may happen while the thread holds a lock ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage |
@@ -22,7 +21,18 @@ Besides checks and bookkeeping, the report lists every *blocking* operation, whi
 |---|---|
 | `K` | acquiring the locks of a `lock` block on [shared-mutable storage](../concurrency.md#lock-blocks) |
 
-### Emptiness
+### Removed checks
+
+#### Initialization
+
+Until 0.0.5, an access to a field that may have been moved out through a link, or in a destructor to a field of
+`self` that may have been moved out of the destroyed object, was preceded by the initialization check `I`, and moves
+through links were recorded by the bookkeeping `i`. Since 0.0.6 both situations are compile errors (Q35): only an
+optional field can be moved out through a link (see
+[Moves out of linked places](../ownership/copy-move.md#moves-out-of-linked-places)), and a field a destructor reads
+is never moved out (see [Partially moved objects](destruction.md#partially-moved-objects)).
+
+#### Emptiness
 
 Until 0.0.5, the destruction of a growable array of linear elements was preceded by the check `E` that it is empty.
 Since 0.0.6 its emptiness is a static obligation (D100): an array not proven empty is a compile error (see

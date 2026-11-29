@@ -236,15 +236,6 @@ impl Hbc<'_, '_> {
                 self.verdicts.insert(*id, Verdict::Proven);
             }
         }
-        // the availability checks of user destructors (the only ones there are) stay
-        for i in mir.instrs.iter().filter(|i| i.id.kind == RtKind::InitCheck) {
-            let r = Reason::new(
-                ReasonKind::PartiallyMoved,
-                "the field is moved out of values of this type elsewhere, and the destructor runs on partially \
-                 moved values too",
-            );
-            self.verdicts.insert(i.id, Verdict::Residual(vec![r]));
-        }
         self.erase(mir);
 
         // 2. bookkeeping observed only by those checks

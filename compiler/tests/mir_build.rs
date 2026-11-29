@@ -913,7 +913,7 @@ fn drop_flags_of_parameters_start_initialized() {
 }
 
 const PAIR_WITH_DESTRUCTOR: &str =
-    "@affine struct P(*i32 a, *i32 b)\nimpl P {\n    @implicit pub u0 drop(Self self) { x := *self.a + *self.b }\n}\n";
+    "@affine struct P(*i32 a, *i32 b)\nimpl P {\n    @implicit pub u0 drop(Self self) { x := *self.b }\n}\n";
 
 /// A partially moved struct with a destructor still runs it, told which fields are available; its remaining fields
 /// are destroyed after it (book: `hbc/destruction.md`, "Partially moved objects").
@@ -977,16 +977,18 @@ fn partially_moved_local_with_header_checks_its_storage() {
     assert!(group.contains("check L"), "the storage of `s` is checked:\n{f}");
 }
 
-/// The destructor checks its accesses to the receiver's fields that are moved out of values of the struct somewhere
-/// in the program (`I`), and only those.
+/// A field that a destructor reads cannot be moved out of a value of the struct (the destructor also runs on partially
+/// moved values); fields it does not read can.
 #[test]
-fn destructor_checks_fields_moved_out_elsewhere() {
-    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}*i32 f(P p) {{ p.a }}\nu8 main() {{ 0 }}"));
-    let d = b.pretty("drop");
-    assert!(d.contains("check_receiver_available(_1.0)"), "`self.a` is checked:\n{d}");
-    assert!(!d.contains("check_receiver_available(_1.1)"), "`self.b` is never moved out:\n{d}");
-    let without_moves = build(&format!("{PAIR_WITH_DESTRUCTOR}u8 main() {{ 0 }}"));
-    assert!(!without_moves.pretty("drop").contains("check_receiver_available"));
+fn moving_a_field_the_destructor_reads_is_an_error() {
+    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}*i32 f(P p) {{ p.b }}\nu8 main() {{ 0 }}"));
+    let [d] = b.mir.diags.as_slice() else { panic!("expected one error, got {:#?}", b.mir.diags) };
+    assert_eq!(d.msg, "cannot move the field `b` out of a `P`: the destructor of `P` reads it");
+    assert!(d.labels.iter().any(|l| l.msg == "the destructor reads `self.b` here"), "{:?}", d.labels);
+    assert!(d.labels.iter().any(|l| l.msg == "`P.b` is declared here"), "{:?}", d.labels);
+    assert!(d.notes.iter().any(|n| n.starts_with("hint: do not read `b` in the destructor")), "{:?}", d.notes);
+    let ok = build(&format!("{PAIR_WITH_DESTRUCTOR}*i32 f(P p) {{ p.a }}\nu8 main() {{ 0 }}"));
+    assert!(ok.mir.diags.is_empty(), "{:?}", ok.mir.diags);
 }
 
 /// Context lifting: how a context uses each local of the enclosing body (`docs/language-reference/src/concurrency.md`, "What a

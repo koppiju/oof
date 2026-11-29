@@ -1,7 +1,8 @@
 //@ run
 // A struct whose field was moved out (and not reassigned) still runs its destructor when it is destroyed; the
 // moved-out field is skipped by the destruction of the remaining fields (book: hbc/destruction.md, "Partially moved
-// objects"). The destructors here access only fields that are available.
+// objects"). The destructors here read only fields that are never moved out (moving a field a destructor
+// reads is a compile error).
 use std.io
 
 errset E { BAD }
@@ -16,13 +17,6 @@ impl Leaf {
 
 impl Pair {
     @implicit pub u0 drop(Self self) { io::println("drop pair % (b = %)", self.id, self.b.id) }
-}
-
-// reads its field `a` in the destructor: fine as long as `a` is still there when it is destroyed
-@affine struct Guarded(i32 id, Leaf a)
-
-impl Guarded {
-    @implicit pub u0 drop(Self self) { io::println("drop guarded % (a = %)", self.id, self.a.id) }
 }
 
 Leaf first(Pair p) {
@@ -44,14 +38,6 @@ u0 fail_after_move(bool fail) !E {
     io::println("took %", x.id)
     if fail { oof::BAD }
     io::println("no failure")
-}
-
-u0 guarded(bool take) {
-    g := Guarded(7, Leaf(70))
-    if take {
-        x := g.a
-        io::println("took %", x.id)
-    }
 }
 
 u8 main() {
@@ -83,8 +69,6 @@ u8 main() {
         r = Pair(8, Leaf(80), new Leaf(81))
         io::println("kept %", z.id)
     }
-    io::println("-- destructor reading a field that stays")
-    guarded(false)
     io::println("end of main")
     0
 }

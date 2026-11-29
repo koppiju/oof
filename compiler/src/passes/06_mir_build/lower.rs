@@ -31,8 +31,8 @@
 //! - `concurrency.rs`: `lock` blocks, context starts, joins and cancellation,
 //! - `errors.rs`: handled calls of fallible functions, throwing errors and panicking with them,
 //! - `access.rs`: access checks (`A`) for held views (a pass over the lowered body),
-//! - `receiver_availability.rs`: availability checks (`I`) of the receiver's fields in user destructors (the
-//!   destroyed object may have been partially moved out).
+//! - `receiver_moves.rs`: the rule that fields a user destructor reads are never moved out (the destructor also runs
+//!   on partially moved objects).
 
 mod access;
 mod buffers;
@@ -49,7 +49,7 @@ mod moves;
 mod operands;
 mod patterns;
 mod places;
-mod receiver_availability;
+mod receiver_moves;
 mod rvalues;
 mod scopes;
 mod statements;
@@ -67,7 +67,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
-pub(crate) use self::receiver_availability::{partially_moved_fields, receiver_availability};
+pub(crate) use self::receiver_moves::moved_fields_read_by_destructors;
 
 /// Types of places on which views may be held or that are shared-mutable storage ("held-type sets").
 #[derive(Debug, Default)]

@@ -384,14 +384,6 @@ static inline void oofrt_check_not_root(oofrt_header *owned, oofrt_header *desti
 #define OOFRT_OWNERSHIP_STEP() ((void)0)
 #endif
 
-/* I in a user destructor: the receiver may have been partially moved out; `avail` holds one bit per field
- * (1 = available), passed by the destruction that runs the destructor */
-static inline void oofrt_check_field_available(uint64_t avail, unsigned bit, const oofrt_site *site) {
-    if (!(avail & ((uint64_t)1 << bit))) {
-        oofrt_fail(site, "the field has been moved out");
-    }
-}
-
 /* B */
 static inline void oofrt_check_bounds(uint64_t index, uint64_t len, const oofrt_site *site) {
     if (index >= len) {

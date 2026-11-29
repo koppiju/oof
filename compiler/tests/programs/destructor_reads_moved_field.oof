@@ -1,7 +1,6 @@
-//@ panic: the field has been moved out
-//@ report: `self.a` may have been moved out of the destroyed object
-// The destructor of a partially moved object runs, and its access to the moved-out field is checked at run time
-// (`I`): the destructor is compiled once for all destructions, and values of `Guarded` are partially moved here.
+//@ compile-fail: cannot move the field `a` out of a `Guarded`: the destructor of `Guarded` reads it
+// The destructor of a partially moved object runs, so a field it reads must never be moved out of a value of its
+// type (since 0.0.6; until 0.0.5 the destructor checked the field at run time, `I`).
 use std.io
 
 @affine struct Leaf(i32 id)

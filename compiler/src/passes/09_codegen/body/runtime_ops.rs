@@ -155,9 +155,6 @@ impl Cx<'_> {
                 let Some(ty) = self.place_ty(&o) else { return String::new() };
                 self.owner_walk(OwnerWalk::NoAncestor, ty, &format!("&{}", o.expr), &dest, &format!("&{site}"))
             }
-            RtOpKind::CheckReceiverAvailable { place } => {
-                format!("oofrt_check_field_available({AVAIL_PARAM}, {}, &{site});", field_bit(place))
-            }
             RtOpKind::CheckBounds { index, len } => {
                 let i = self.operand(f, index, None);
                 let l = self.operand(f, len, None);
@@ -243,12 +240,4 @@ fn moved_conditions(f: &FnCx, fields: &[FieldAvailability]) -> Vec<Option<String
             }
         })
         .collect()
-}
-
-/// The availability bit of the field a place names.
-fn field_bit(place: &Place) -> u32 {
-    match place.projection.last() {
-        Some(Projection::Field(i)) => avail_bit(*i),
-        _ => 0,
-    }
 }

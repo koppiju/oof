@@ -239,11 +239,6 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
                 out.push("install a freshly allocated object (`new`) or an owner held in a local variable".into());
             }
         }
-        RtKind::InitCheck => out.push(
-            "do not access the field in the destructor, or do not move it out of values of this type (make it \
-             optional and take its value, which leaves `none`)"
-                .into(),
-        ),
         RtKind::BoundsCheck => {
             out.push("iterate with `for x in a` or `for i in 0..a.len`, or index with constants".into())
         }
