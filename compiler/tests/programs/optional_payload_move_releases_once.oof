@@ -1,0 +1,43 @@
+//@ panic: runtime check R
+// The payload of an optional temporary is moved into the binding of `if some(h) = this.pick()`: the link it holds
+// is moved with it and released once, at the end of `h`. (The temporary used to end between the move and the
+// `none` that completes it, which released the moved link a second time; the count of the buffer then reached zero
+// while `st.keep` still linked into it, and the `push` relocated the buffer unchecked.)
+use std.io
+
+struct Item(i64 v)
+
+struct Ref(i64 tag, &Item item)
+
+struct Store([Item] items, ?Ref keep)
+
+impl Store {
+    ?Ref mut.pick() {
+        mut ?Ref best = none
+        for s in &this.items {
+            if s.v > 0 { best = some(Ref(s.v, s)) }
+        }
+        best
+    }
+
+    i64 mut.first() {
+        if some(h) = this.pick() {
+            return h.item.v
+        }
+        0
+    }
+
+    u0 mut.add(i64 v) {
+        this.items.push(Item(v))
+    }
+}
+
+u8 main() {
+    mut st := Store(new [Item], none)
+    st.add(1)
+    st.keep = st.pick()
+    io::println(f"{st.first()}")
+    for i in 0..100 { st.add(i) }   // `st.keep` still links into the buffer
+    if some(k) = &st.keep { io::println(f"{k.item.v}") }
+    0
+}

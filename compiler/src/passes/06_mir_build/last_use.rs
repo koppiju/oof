@@ -160,7 +160,7 @@ fn with_drops_after_last_uses(
 /// The local a statement assigns a new value to as a whole (not one it destroys).
 fn assigned(kind: &StatementKind) -> Option<Local> {
     match kind {
-        StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => dest.whole_local(),
+        StatementKind::Assign(dest, _) => dest.whole_local(),
         _ => None,
     }
 }
@@ -199,7 +199,10 @@ pub(crate) fn effect_of(kind: &StatementKind) -> (Vec<Local>, Vec<Local>) {
             rvalue_locals(rv, &mut used);
             def_or_use(dest, &mut used);
         }
-        StatementKind::SetNone(p) | StatementKind::Drop(p) => def_or_use(p, &mut used),
+        // `SetNone` completes the move out of an optional's payload: the optional is still in use until then (its
+        // payload is gone but it is not `none` yet), so it must not end between the move and the `SetNone`
+        StatementKind::SetNone(p) => place_locals(p, &mut used),
+        StatementKind::Drop(p) => def_or_use(p, &mut used),
         StatementKind::StorageLive(_) => {}
         StatementKind::StorageDead(l) => defined.push(*l),
         StatementKind::DestroyGroup { places, .. } => {
