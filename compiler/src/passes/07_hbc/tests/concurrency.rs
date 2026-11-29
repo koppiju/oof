@@ -50,15 +50,38 @@ fn calls_under_locks_make_callee_waits_residual_or_errors() {
     let o = run(src);
     assert!(o.reasons("add", RtKind::DeadlockCheck).contains(&ReasonKind::Parameter));
     assert!(errors(&o).is_empty(), "{:?}", errors(&o));
-    // a direct call of a function that always waits is an error
+    // a direct call of a function that waits is an error
     let o = run("smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
                  u8 main() { smu i64 o = 0\n lock o as mut v { add() }\n 0 }");
-    assert!(errors(&o).iter().any(|e| e.contains("`add` waits (locks or joins) on every path")));
-    // a function that waits on some paths only: its check stays
-    let o = run("smu i64 t = 0\nu0 maybe(bool b) { if b { lock t as mut v { v += 1 } } }\n\
-                 u8 main() { smu i64 o = 0\n lock o as mut v { maybe(false) }\n 0 }");
+    assert!(errors(&o).iter().any(|e| e.contains("deadlock: `add` may wait (lock or join)")));
+}
+
+/// Q43 of D104: a function that may wait on some path, or through a call, must not be called inside a `lock` block;
+/// the error shows the chain of calls to the wait. `assume unlocked` before the wait is the escape.
+#[test]
+fn calls_of_functions_that_may_wait_inside_locks_are_errors() {
+    let src = |assume: &str| {
+        format!(
+            "smu i64 t = 0\nu0 maybe(bool b) {{ if b {{ {assume}\n lock t as mut v {{ v += 1 }} }} }}\n\
+             u0 outer(bool b) {{ maybe(b) }}\n\
+             u8 main() {{ smu i64 o = 0\n lock o as mut v {{ outer(false) }}\n 0 }}"
+        )
+    };
+    let text = src("");
+    let o = run(&text);
+    let [d] = o.hbc.diags.as_slice() else { panic!("one error expected: {:?}", errors(&o)) };
+    assert!(d.msg.starts_with("deadlock: `outer` may wait (lock or join)"), "{}", d.msg);
+    let labels = d.labels_by_line(&text);
+    assert_eq!(labels, vec![
+        "6: this `lock` block holds a lock on shared-mutable storage until its end",
+        "4: `outer` calls `maybe` here, which may wait",
+        "3: `maybe` waits here (it locks shared-mutable storage or joins)",
+    ]);
+    assert!(d.hints().iter().any(|h| h.contains("`assume unlocked`")), "{:?}", d.hints());
+    let o = run(&src("assume unlocked"));
     assert!(errors(&o).is_empty(), "{:?}", errors(&o));
-    assert!(!o.reasons("maybe", RtKind::DeadlockCheck).is_empty());
+    // the test of the assumption stays, the check of the wait is proven
+    assert!(matches!(o.verdicts("maybe", RtKind::DeadlockCheck)[..], [Verdict::Residual(_), Verdict::Proven]));
 }
 
 #[test]

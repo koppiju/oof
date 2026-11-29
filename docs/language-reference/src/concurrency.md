@@ -285,8 +285,23 @@ The compiler checks the rule statically. Every wait gets a deadlock check `D`, w
   other functions, or — for functions whose address is taken — through a function pointer);
 - kept otherwise: it panics if the thread is about to wait while holding a lock.
 
-A call made inside a `lock` block on `smu` storage to a function that waits on every path is a compile error as
-well. Like every other runtime check, `D` turns a potential deadlock into a reported, reproducible failure at the
+A call made inside a `lock` block on `smu` storage to a function that **may wait** is a compile error as well
+(*since 0.0.6*, Q43; until 0.0.5 only a function that waits on every path was an error, others kept a check). A
+function may wait if it contains a wait on *some* path, or calls a function that may wait — directly or through a
+destructor that a destruction in it runs. The error shows the chain of calls down to the wait:
+
+```text
+error: deadlock: `outer` may wait (lock or join), but it is called while a lock on shared-mutable storage is held
+note: this `lock` block holds a lock on shared-mutable storage until its end
+note: `outer` calls `maybe` here, which may wait
+note: `maybe` waits here (it locks shared-mutable storage or joins)
+hint: move the call after the `lock` block; or, if the wait can never happen while a lock is held, state it before
+      the wait with `assume unlocked` (checked at run time)
+```
+
+A wait directly preceded by `assume unlocked` (see [Assumptions](hbc/assume.md)) does not count: the program states
+there that no caller holds a lock, and the assumption is checked at run time. Calls through function pointers are not
+followed; the waits of the functions whose address is taken keep their runtime check `D`. Like every other runtime check, `D` turns a potential deadlock into a reported, reproducible failure at the
 point of the mistake, instead of a hang. Acquiring a lock that the same thread already holds is covered by the same
 check.
 
@@ -296,7 +311,7 @@ u0 add_one() { lock total as mut t { t += 1 } }
 u0 apply(fn u0 () f) { f() }
 
 lock other as mut o {
-    add_one()              // error: `add_one` waits (locks or joins) on every path
+    add_one()              // error: `add_one` may wait (lock or join)
     apply(add_one)         // the wait in `add_one` keeps its check `D`, which panics here
 }
 ```

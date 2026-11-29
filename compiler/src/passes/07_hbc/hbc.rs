@@ -245,7 +245,8 @@ impl Hbc<'_, '_> {
             self.verdicts.extend(bounds::Bounds::new(rel, body).run());
         }
         self.verdicts.extend(access::classify(rel, &mir.bodies));
-        let (verdicts, diags) = concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible);
+        let (verdicts, diags) =
+            concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible, &by_facts);
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);
         self.prove_by_facts(&by_facts, &[RtKind::AccessCheck, RtKind::DeadlockCheck]);

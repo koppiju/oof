@@ -17,8 +17,9 @@
 //!   - **proven** if no lock can be held at it and its function is not called under a lock;
 //!   - **residual** otherwise.
 //!
-//!   A call made while a lock is definitely held to a function that waits on every path to its return (it *must
-//!   wait*) is a compile error as well.
+//!   A call made while a lock is definitely held to a function that *may wait* (Q43: it waits on some path, or
+//!   calls a function that may wait; [`waits`]) is a compile error as well, naming the chain of calls to the wait.
+//!   A wait right after `assume unlocked` (its deadlock check proven by a fact) does not count.
 //! - **Definite conflicts with context views**: an access check on a local while a context started in the same
 //!   body definitely holds a conflicting view on it (between the start and any join; a must analysis) is refuted.
 //!
@@ -27,6 +28,7 @@
 //! The errors name the `lock` blocks held at a wait and the context start an access conflicts with (`sites.rs`).
 
 mod sites;
+mod waits;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -70,6 +72,7 @@ pub(crate) fn classify(
     bodies: &HashMap<DefId, Body>,
     instrs: &[InstrInfo],
     infeasible: &HashSet<InstrId>,
+    by_facts: &HashSet<InstrId>,
 ) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
     let mut verdicts = HashMap::new();
     let mut diags = Vec::new();
@@ -98,7 +101,7 @@ pub(crate) fn classify(
             }
         }
     }
-    deadlocks(rel, program, bodies, infeasible, &mut verdicts, &mut diags);
+    deadlocks(rel, program, bodies, (infeasible, by_facts), &mut verdicts, &mut diags);
     for d in sorted_defs(bodies) {
         view_conflicts(program, &bodies[&d], instrs, infeasible, &mut verdicts, &mut diags);
     }
@@ -242,70 +245,20 @@ fn called_under_lock(
     out
 }
 
-/// Whether a block waits: it acquires a lock, or ends with a join, a cancellation or a call of a function that
-/// must wait (`must`).
-fn block_waits(body: &Body, b: usize, must: &HashSet<DefId>) -> bool {
-    let bb = &body.blocks[b];
-    let locks = bb.statements.iter().any(|st| {
-        matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }))
-    });
-    locks
-        || match &bb.terminator.kind {
-            TerminatorKind::Call { callee: Callee::Fn(f), .. } => must.contains(f),
-            TerminatorKind::Call { callee: Callee::Intrinsic { kind, .. }, .. } => {
-                matches!(kind, Intrinsic::Join | Intrinsic::Cancel)
-            }
-            _ => false,
-        }
-}
-
-/// Whether `body` waits on every path from its entry to a return (and returns at all), given the functions known
-/// to wait.
-fn always_waits(body: &Body, must: &HashSet<DefId>) -> bool {
-    let join = |acc: &mut bool, new: &bool| {
-        let next = *acc && *new;
-        let changed = next != *acc;
-        *acc = next;
-        changed
-    };
-    let transfer = |b: usize, s: &bool| same_on_all_edges(body, b, Some(*s || block_waits(body, b, must)));
-    let ins = forward(body, false, &join, &transfer);
-    let returns: Vec<(usize, bool)> = ins
-        .iter()
-        .enumerate()
-        .filter(|(b, _)| matches!(body.blocks[*b].terminator.kind, TerminatorKind::Return))
-        .filter_map(|(b, s)| s.map(|s| (b, s)))
-        .collect();
-    !returns.is_empty() && returns.iter().all(|(b, s)| *s || block_waits(body, *b, must))
-}
-
-/// The functions that wait (lock shared-mutable storage, join or cancel a promise) on every path to their return
-/// (least fixpoint over the call graph).
-fn must_wait(bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
-    let mut out: HashSet<DefId> = HashSet::new();
-    loop {
-        let found: Vec<DefId> =
-            sorted_defs(bodies).into_iter().filter(|d| !out.contains(d) && always_waits(&bodies[d], &out)).collect();
-        if found.is_empty() {
-            return out;
-        }
-        out.extend(found);
-    }
-}
-
-/// Verdicts of the deadlock checks, and the errors for definite waits while a lock is held.
+/// Verdicts of the deadlock checks, and the errors for definite waits while a lock is held (`infeasible`: the sites
+/// that no execution reaches, `by_facts`: the checks proven by facts).
 fn deadlocks(
     rel: &TypeRel,
     program: &Program,
     bodies: &HashMap<DefId, Body>,
-    infeasible: &HashSet<InstrId>,
+    (infeasible, by_facts): (&HashSet<InstrId>, &HashSet<InstrId>),
     verdicts: &mut HashMap<InstrId, Verdict>,
     diags: &mut Vec<Diag>,
 ) {
     let events: HashMap<DefId, Vec<(Held, Location, LockEvent)>> =
         sorted_defs(bodies).into_iter().map(|d| (d, lock_events(rel, &bodies[&d]))).collect();
     let under_lock = called_under_lock(rel, bodies, &events);
-    let waits = must_wait(bodies);
+    let may_wait = waits::may_wait(rel, bodies, by_facts);
     for d in sorted_defs(bodies) {
         let (module, body) = (def_module(program, d), &bodies[&d]);
         let deadlock = |span: Span, msg: String, at: Location| {
@@ -360,19 +313,17 @@ fn deadlocks(
                     };
                     verdicts.insert(*id, v);
                 }
-                LockEvent::Call { callee: Some(g), origin_span } if s.min > 0 && waits.contains(g) => {
+                LockEvent::Call { callee: Some(g), origin_span } if s.min > 0 && may_wait.contains_key(g) => {
                     let name = item_path(program, *g);
                     let msg = format!(
-                        "deadlock: `{name}` waits (locks or joins) on every path, but it is called while a lock on \
-                         shared-mutable storage is held"
+                        "deadlock: `{name}` may wait (lock or join), but it is called while a lock on shared-mutable \
+                         storage is held"
                     );
-                    let callee = program.def(*g);
-                    let d = deadlock(*origin_span, msg, *at).label(
-                        callee.module,
-                        callee.span,
-                        format!("`{name}` is declared here; it waits on every path"),
-                    );
-                    diags.push(d);
+                    let d = waits::explain(program, &may_wait, *g, deadlock(*origin_span, msg, *at));
+                    diags.push(d.hint(
+                        "move the call after the `lock` block; or, if the wait can never happen while a lock is held, \
+                         state it before the wait with `assume unlocked` (checked at run time)",
+                    ));
                 }
                 LockEvent::Call { .. } => {}
             }
