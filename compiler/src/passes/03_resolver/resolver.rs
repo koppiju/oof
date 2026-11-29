@@ -25,7 +25,7 @@ mod library;
 mod sources;
 
 pub use destructors::DROP;
-pub use library::{DEFAULT_PORT, Layer, Library, is_runtime_function};
+pub use library::{DEFAULT_PORT, Layer, Library, is_runtime_function, is_stderr_print};
 use library::{DEPENDENCY_ROOT, ExternRule};
 
 pub use sources::{DiskSources, Overlay, SourceProvider};

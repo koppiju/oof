@@ -1,0 +1,24 @@
+//@ run
+//@ report: 0 checks (with 0 bookkeeping operations)
+// D167: `==` and the ordering operators compare arrays, growable arrays, slices and string literals element by
+// element; links are compared by identity.
+use std.io
+
+@copy
+@impl(Eq)
+struct P(i32 x)
+
+u8 main() {
+    a := [1, 2, 3]
+    b := [1, 2, 3]
+    mut v := new [1, 2]
+    v.push(3)
+    []i32 s = &a
+    io::println(f"{a == b} {a != b} {v == a} {s == v} {s[..2] == [1, 2]} {a == [1, 2]}")
+    io::println(f"{[1, 2, 3] < [1, 3]} {[1, 2] < [1, 2, 0]} {[2] > [1, 9]} {a <= b} {a >= [1, 2, 4]}")
+    []char word = "abc"
+    io::println(f"{word == "abc"} {word < "abd"} {"b" > word} {"abc" == word}")
+    io::println(f"{[P(1), P(2)] == [P(1), P(2)]} {[P(1)] != [P(2)]}")
+    io::println(f"{&a == &a} {&a == &b} {&a != &b}")
+    0
+}

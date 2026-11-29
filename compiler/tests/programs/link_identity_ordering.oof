@@ -1,0 +1,6 @@
+//@ compile-fail: links cannot be ordered with `<`
+u8 main() {
+    x := 1
+    u1 b = &x < &x
+    0
+}

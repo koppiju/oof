@@ -102,7 +102,10 @@ fn operator_errors() {
     err_main("u32 x = 1\ny := -x", "cannot negate a value of the unsigned type `u32`");
     err_main("x := !1", "cannot apply `!`");
     err_main("i32 a = 1\n&i32 r = &a\nx := r + 1", "links are not dereferenced");
-    err_main("i32 a = 1\n&i32 r = &a\nx := r == r", "links and owners cannot be compared");
+    err_main("i32 a = 1\n&i32 r = &a\nx := r < r", "links cannot be ordered with `<`");
+    err_main("?*i32 a = none\nb := new 1\nx := b == b", "owners cannot be compared with `==`");
+    err_main("a := [1u8, 2]\nb := ['a', 'b']\nx := a == b", "mismatched element types for `==`: `u8` and `char`");
+    err_main("?i32 n = none\na := [n]\nx := a < a", "sequences of `?i32` cannot be compared with `<`");
     err_main("x := 1 && true", "mismatched types: expected `u1`");
 }
 

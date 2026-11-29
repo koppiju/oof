@@ -163,7 +163,14 @@ fn module_name(path: &str, port: &str) -> Option<String> {
 /// The functions of the library module `name` that the compiler implements directly.
 pub fn intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
     match name {
-        "std.io" => &[("println", Intrinsic::Println), ("print", Intrinsic::Print)],
+        // `eprint` and `eprintln` are `print` and `println` whose formatter writes to standard error
+        // ([`is_stderr_print`])
+        "std.io" => &[
+            ("println", Intrinsic::Println),
+            ("print", Intrinsic::Print),
+            ("eprintln", Intrinsic::Println),
+            ("eprint", Intrinsic::Print),
+        ],
         PRELUDE => &[
             ("replace", Intrinsic::Replace),
             ("swap", Intrinsic::Swap),
@@ -175,6 +182,11 @@ pub fn intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
         ],
         _ => &[],
     }
+}
+
+/// Whether the printing intrinsic named `name` writes to standard error (`io::eprint`, `io::eprintln`).
+pub fn is_stderr_print(name: &str) -> bool {
+    matches!(name, "eprint" | "eprintln")
 }
 
 #[cfg(test)]

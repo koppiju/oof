@@ -230,3 +230,24 @@ fn duplicate_pattern_bindings_name_the_first_one() {
     let d = error_with(src, "`x` is bound more than once");
     assert_eq!(d.labels_by_line(src), vec!["6: `x` is first bound here"]);
 }
+
+/// D173: a binding that holds a value moved out of a place is changed: the error and the warning suggest matching a
+/// mutable link to the place, never `mut e`.
+#[test]
+fn changes_of_values_moved_out_of_places() {
+    let table = "struct Slot(u32 count)\nstruct Table(?Slot slot)\nimpl Table {\n";
+    let src = |body: &str| format!("{table}    u0 mut.bump() {{ {body} }}\n}}\nu8 main() {{ 0 }}");
+    err_labeled(
+        &src("if some(e) = this.slot { e.count += 1 }"),
+        "hint: match a mutable link to change the value in place: `&mut this.slot`",
+        &["`e` holds the value moved out of `this.slot`", "the pattern moves the matched value out of this place"],
+    );
+    warn(&src("if some(mut e) = this.slot { e.count += 1 }"), "the changes to `e` are lost");
+    let (_, diags) = check(&src("if some(e) = &mut this.slot { e.count += 1 }"));
+    assert!(diags.list.is_empty(), "{:?}", diags.list);
+    // the changed value is used, or the matched value was a temporary: nothing is lost
+    let (_, diags) = check(&src("if some(mut e) = this.slot { e.count += 1\n this.slot = some(e) }"));
+    assert!(diags.list.is_empty(), "{:?}", diags.list);
+    let (_, diags) = check(&src("if some(mut e) = some(Slot(1)) { e.count += 1 }"));
+    assert!(diags.list.is_empty(), "{:?}", diags.list);
+}

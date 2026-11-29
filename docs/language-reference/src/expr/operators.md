@@ -183,10 +183,11 @@ If `n` is negative or not smaller than the bit width of `a`, the program panics.
 
 ## Comparison operators
 
-`<`, `<=`, `>`, `>=` are defined for integer types, floating point types, `char`, raw pointers (address order) and
-for types implementing the `Ord` trait. `==` and `!=` are defined for all primitive types except `u0`, enums without
-payloads, raw pointers and function pointers (address equality), optionals whose payload type supports `==`
-(`none == none`), and types implementing the `Eq` trait. The result is `u1`. Any optional, whatever its payload
+`<`, `<=`, `>`, `>=` are defined for integer types, floating point types, `char`, raw pointers (address order),
+sequences whose elements support them (below) and for types implementing the `Ord` trait. `==` and `!=` are defined
+for all primitive types except `u0`, enums without payloads, raw pointers, function pointers and links (address
+equality), sequences whose elements support `==`, optionals whose payload type supports `==` (`none == none`), and
+types implementing the `Eq` trait. The result is `u1`. Any optional, whatever its payload
 type, can be compared with `none`: `e == none` (`e != none`) tests whether `e` is empty; it inspects `e` in place
 and does not move it.
 Floating point comparisons follow IEEE 754 (`NaN != NaN`).
@@ -196,8 +197,24 @@ For a struct or enum type or a type parameter, the operators call the functions 
 `Eq::ne(&a, &b)`, `a < b` is `Ord::lt(&a, &b)`, and likewise `<=` (`le`), `>` (`gt`) and `>=` (`ge`). The operands
 are linked, not moved; an operand that is not a place is stored in a temporary.
 
-Links and owners are not compared with `==`. Compare their targets with `*a == *b`, or their identity with
-`a as #T == b as #T`.
+**Sequences** (*since 0.0.8*, D167): arrays `[T; N]`, growable arrays `[T]`, slices `[]T` and string literals are
+compared element by element. `a == b` holds if both have the same length and equal elements; `a < b` compares
+lexicographically (the first differing element decides, and a prefix comes before the longer sequence). The
+elements must have one type and support the operator (built in, or through `Eq`/`Ord`). The operands are linked,
+not moved or copied, and may be different kinds of sequences:
+
+```oof
+[]char cmd = "list"
+u1 a = cmd == "list"               // true: the same bytes
+u1 b = [1, 2, 3] < [1, 3]          // true: 2 < 3 decides
+mut [char] name = str::copy("ab")
+u1 c = name == "ab" && name[..1] < name[1..]    // true
+```
+
+**Links** `&T`, `&mut T` (*since 0.0.8*, D167) are compared by identity with `==` and `!=`: `&a == &b` holds if both
+point to the same place, whatever the targets hold; links have no order. Compare their targets with `*a == *b`. A
+string literal is a link to an array, but it is compared as text: `s == "abc"` compares the bytes. Owners are not
+compared with `==`; compare their targets with `*a == *b`, or their identities with `&*a == &*b`.
 
 ## Membership
 

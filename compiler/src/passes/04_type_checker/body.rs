@@ -80,6 +80,20 @@ pub(super) struct BodyCx {
     pub lambda: Option<LambdaCx>,
     /// the sources of the expected types of the expressions at these spans (see `sources.rs`)
     pub expected_because: Vec<(Span, Label)>,
+    /// the string patterns of the pattern being checked, which its arm tests in its guard (D167, `string_patterns.rs`)
+    pub string_patterns: Vec<StringPattern>,
+    /// the bindings that hold a value a pattern moved out of a place (the span of the matched place, D173)
+    pub moved_out_bindings: Vec<(LocalId, Span)>,
+}
+
+/// A string literal pattern (or `|` of them): the hidden binding of the matched `[]char` part and the texts it may
+/// equal.
+#[derive(Debug, Clone)]
+pub(super) struct StringPattern {
+    pub local: LocalId,
+    pub texts: Vec<Vec<u8>>,
+    pub span: Span,
+    pub origin: NodeId,
 }
 
 impl BodyCx {
@@ -358,6 +372,7 @@ impl<'p> Checker<'p> {
             let ty = self.resolve_default(self.b.pats[i].ty);
             self.b.pats[i].ty = ty;
         }
+        self.warn_lost_changes();
         let b = std::mem::take(&mut self.b);
         hir::Body {
             owner: b.owner.expect("body without owner"),

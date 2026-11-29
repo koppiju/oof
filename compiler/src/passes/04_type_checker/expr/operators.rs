@@ -163,6 +163,9 @@ impl<'p> Checker<'p> {
         let l = self.check_expr(lhs, hint);
         let lt = self.resolve(self.ety(l));
         let r = self.check_expr(rhs, Expect::Hint(lt));
+        if is_cmp && let Some(cmp) = self.sequence_comparison(op, (lhs, l), (rhs, r), span, origin) {
+            return cmp;
+        }
 
         if matches!(op, BinOp::Add | BinOp::Sub) && matches!(self.kind_of(lt), TyKind::Raw { .. }) {
             return self.check_pointer_arith(op, l, r, span, origin);
@@ -176,6 +179,9 @@ impl<'p> Checker<'p> {
             let res = if is_cmp { bool_ty } else { self.common.error };
             return self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, res, span, origin);
         };
+        if is_cmp && matches!(self.kind_of(t), TyKind::Link { .. }) {
+            return self.link_identity(op, l, r, t, span, origin);
+        }
         let ok = match op {
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => self.supports_ord(t),
             BinOp::Eq | BinOp::Ne => self.supports_eq(t),
@@ -262,14 +268,11 @@ impl<'p> Checker<'p> {
     pub(super) fn report_undefined_operator(&mut self, op: BinOp, t: TyId, span: Span) {
         let ts = self.ty_str(t);
         match (op, self.kind_of(t)) {
-            (
-                BinOp::Eq | BinOp::Ne,
-                TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Slice { .. } | TyKind::Buffer(_),
-            ) => {
+            (BinOp::Eq | BinOp::Ne, TyKind::Owner { .. }) => {
                 let d = self
-                    .err(span, format!("links and owners cannot be compared with `{}` (type `{}`)", op.symbol(), ts))
+                    .err(span, format!("owners cannot be compared with `{}` (type `{}`)", op.symbol(), ts))
                     .note("it is not clear whether the targets or the identities are meant")
-                    .hint("compare the targets with `*a == *b`, or the identities with `a as #T == b as #T`");
+                    .hint("compare the targets with `*a == *b`, or the identities with `&*a == &*b`");
                 self.emit(d);
             }
             (_, TyKind::Param { name, .. }) if is_comparison(op) => {

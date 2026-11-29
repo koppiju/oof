@@ -115,6 +115,8 @@ impl<'p> Checker<'p> {
             cmp_fn: member(ord, "cmp"),
             ordering: find("std.cmp", "Ordering"),
             slice_contains: find("std.cmp", "slice_contains"),
+            slice_eq: find("std.cmp", "slice_eq"),
+            slice_order: find("std.cmp", "slice_order"),
             fmt,
             fmt_fn: member(fmt, "fmt"),
             formatter: find("std.fmt", "Formatter"),

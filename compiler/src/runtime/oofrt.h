@@ -570,6 +570,9 @@ typedef struct oofrt_spec {
 enum { OOFRT_ALIGN_AUTO, OOFRT_ALIGN_LEFT, OOFRT_ALIGN_RIGHT, OOFRT_ALIGN_CENTER };
 enum { OOFRT_RADIX_DECIMAL, OOFRT_RADIX_HEX, OOFRT_RADIX_HEX_UPPER, OOFRT_RADIX_OCTAL, OOFRT_RADIX_BINARY };
 
+/* The sink of formatted output: NULL writes to standard output, OOFRT_STDERR_SINK to standard error (`io::eprint`),
+ * anything else is a text buffer (`oofrt_text_new`). */
+#define OOFRT_STDERR_SINK ((void *)1)
 void oofrt_out(void *sink, const char *bytes, size_t len);
 void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec);
 void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec);

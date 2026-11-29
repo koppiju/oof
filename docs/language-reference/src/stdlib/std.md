@@ -29,7 +29,7 @@ u8 main() {
 | Item | |
 |---|---|
 | `print(x)`, `println(x)` | write a value or f-string to standard output (output errors are ignored) |
-| `eprint([]char)`, `eprintln([]char)` | write text to standard error (errors ignored); format first with `f"..".to_str()` |
+| `eprint(x)`, `eprintln(x)` | the same for standard error (*since 0.0.8*): standard output is flushed first, so the order of both is kept |
 | `Writer stdout()`, `Writer stderr()` | `w.write([]char)`, `w.write([]u8)`, `w.write_line([]char)`, `w.flush()`, all `!ConsoleErr` |
 | `Reader stdin()` | `r.read([]mut u8)`, `r.read([]mut char)`: bytes read, 0 at the end, `!ConsoleErr` |
 | `?[char] read_line() !ConsoleErr` | the next line without `\n` / `\r\n`, `none` at the end of the input |
@@ -62,7 +62,7 @@ use std.io
 
 u8 main() {
     text := fs::read_text("notes.txt") catch e {
-        io::eprintln(f"cannot read notes.txt: {e}".to_str())    // e.g. NOT_FOUND
+        io::eprintln(f"cannot read notes.txt: {e}")    // e.g. NOT_FOUND
         return 1
     }
     io::println(f"{text.len} bytes")
