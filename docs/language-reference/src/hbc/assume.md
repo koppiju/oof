@@ -130,6 +130,8 @@ note: the compiler proves the condition, so the `assume` generates no check
 hint: remove the `assume`
 ```
 
+Editors offer the removal as a quick fix (for a proven conjunct of `a && b`, the hint asks to remove the conjunct).
+
 The compiler proves an assumption if its condition is a constant `true` after its analyses (for the memory
 predicates: if the analysis proves the check the predicate stands for, or the predicate is already a fact).
 

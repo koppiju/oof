@@ -111,7 +111,11 @@ instrumentation (nothing is eliminated; every operation is reported). Identifier
 instrumentation, so they do not change when the analysis proves more.
 
 `--report=json` produces the same information in a machine-readable format, suitable for comparing the reports of
-two versions of a program.
+two versions of a program. Each entry has the fields `id`, `kind` (`"check"`, `"check (assumed)"`, `"test"`,
+`"bookkeeping"`, `"unsafe"` or `"blocking"`), `category`, `location`, `operation`, `reasons` and `hints`; the
+`summary` counts `checks` (the assumed ones included), `assumed`, `bookkeeping`, `unsafe`, `blocking` and `tests`,
+besides the numbers of functions and of instrumented, eliminated and disabled operations. *Since 0.0.6* the field
+`unsafe` replaces `assumptions`.
 
 The compiler also prints a one-line summary of the report after every build. The full report is not shown by
 default, so that prototypes with many checks remain usable.

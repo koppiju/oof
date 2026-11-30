@@ -3,8 +3,8 @@
 //! An `assume` branches on its condition; its check is the operation on the `false` edge ([`FailAssumption`]). The
 //! check is **proven** if the compiler knows the condition to be true: the condition temporary is assigned the
 //! constant `true` (a literal, or a test of a memory predicate the analyses proved and replaced by its result).
-//! A proven `assume` generates no code; it is reported with a warning that asks to remove it, so that a program does
-//! not collect assumptions that the compiler can prove by now. Every other assumption is **residual**, with the
+//! A proven `assume` generates no code; it is reported with a warning that asks to remove it (with the fix that does,
+//! offered by editors), so that a program does not collect assumptions that the compiler can prove by now. Every other assumption is **residual**, with the
 //! reason *assumed*: it is the user's explicit request for a runtime check.
 //!
 //! [`FailAssumption`]: crate::datastructures::ir::mir::RtOpKind::FailAssumption
@@ -15,7 +15,8 @@ use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::{Body, Const, InstrId, Local, Operand, Place, RtOpKind, Rvalue, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Program;
-use crate::utils::diag::{Diag, Severity};
+use crate::datastructures::span::Span;
+use crate::utils::diag::{Diag, Edit, Fix, Severity};
 use crate::utils::items::def_module;
 
 /// The verdicts of the assumptions of all bodies, and a warning for every proven one.
@@ -53,9 +54,25 @@ fn assigned_true(body: &Body, cond: Local) -> bool {
     }) && any
 }
 
-/// The warning for an `assume` whose condition the compiler proves.
-fn proven_warning(program: &Program, item: DefId, span: crate::datastructures::span::Span, text: &str) -> Diag {
-    Diag::new(Severity::Warning, def_module(program, item), span, format!("this `assume` always holds: `{text}`"))
-        .note("the compiler proves the condition, so the `assume` generates no check")
-        .hint("remove the `assume`")
+/// The warning for an `assume` whose condition (at `span`) the compiler proves, with the fix that removes the
+/// statement (unless the condition is a conjunct of a larger one).
+fn proven_warning(program: &Program, item: DefId, span: Span, text: &str) -> Diag {
+    let module = def_module(program, item);
+    let d = Diag::new(Severity::Warning, module, span, format!("this `assume` always holds: `{text}`"))
+        .note("the compiler proves the condition, so the `assume` generates no check");
+    let source = &program.module(module).source;
+    match statement_span(source, span) {
+        Some(statement) => d.fix(Fix { title: "remove the `assume`".into(), edits: vec![Edit::removal(source, statement)] }),
+        None => d.hint("remove the condition from the `assume`"),
+    }
+}
+
+/// The span of the statement `assume <condition>` whose condition is at `cond`, if the condition is all of it.
+fn statement_span(source: &str, cond: Span) -> Option<Span> {
+    let before = source.get(..cond.lo)?.trim_end();
+    let keyword = before.strip_suffix("assume")?;
+    let separated = keyword.chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
+    let after = source.get(cond.hi..)?.trim_start_matches([' ', '\t']);
+    let ends = after.is_empty() || after.starts_with(['\n', ';', '}']) || after.starts_with("//");
+    (separated && ends).then(|| Span::new(keyword.len(), cond.hi))
 }

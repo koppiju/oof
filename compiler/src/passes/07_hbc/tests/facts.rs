@@ -62,3 +62,13 @@ fn assumed_unlocked_proves_the_deadlock_check_of_a_wait() {
     let v = with.verdicts("add_one", RtKind::DeadlockCheck);
     assert!(matches!(v[..], [Verdict::Residual(_), Verdict::Proven]), "the test stays, the wait is proven: {v:?}");
 }
+
+#[test]
+fn a_proven_assumption_offers_its_removal() {
+    let src = "u8 main() {\n    assume true\n    mut a := 1\n    assume a > 0 && true\n    0\n}\n";
+    let o = run(src);
+    let [whole, conjunct] = o.hbc.diags.as_slice() else { panic!("two warnings expected: {:?}", o.hbc.diags) };
+    assert_eq!(whole.fixed(src), "u8 main() {\n    mut a := 1\n    assume a > 0 && true\n    0\n}\n");
+    assert!(conjunct.fixes.is_empty(), "a conjunct is not removed with its statement");
+    assert_eq!(conjunct.hints(), vec!["remove the condition from the `assume`"]);
+}

@@ -27,6 +27,7 @@ errors. It does not generate code.
 *(since 0.0.6)* An error of strict mode for a check that a memory predicate states (`L`, `R`, `A`, `D`) offers a quick
 fix that inserts the `assume` before the operation, where the operation starts a line (`assume unlocked` before a
 `lock` block, `assume unlinked(buffer)` before a `push`); at the end of a scope the hint names the `assume` instead.
+The warning for an `assume` the compiler proves offers to remove the statement.
 
 *(since 0.0.6)* The pipeline runs in two steps. After an edit, the front end (parsing, name resolution, type
 checking and the definition/reference table) runs first, and all requests below are answered from it; the passes
