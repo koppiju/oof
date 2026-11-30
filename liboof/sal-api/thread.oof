@@ -1,0 +1,5 @@
+// The SAL interface of `sal.thread` (liboof §5.2): what every port provides, as declarations; a port module must
+// declare exactly these public items with these signatures.
+
+// Gives the processor to another thread that is ready to run, if there is one.
+pub u0 yield_now()

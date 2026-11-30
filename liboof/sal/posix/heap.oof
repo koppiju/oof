@@ -1,5 +1,6 @@
-// The heap of the C library. All functions are `unsafe`: the caller is responsible for every block it gets (see
-// "Unsafe code and FFI" in the reference); programs normally use `new` and growable arrays instead.
+// The heap of the port (the C library's on POSIX), the one the runtime allocates from. All functions are
+// `unsafe`: the caller is responsible for every block it gets (see "Unsafe code and FFI" in the reference);
+// programs normally use `new` and growable arrays instead.
 
 use .sys
 
@@ -10,7 +11,7 @@ pub usize MAX_ALIGN = 16
 // left or the alignment is too large.
 pub unsafe ?#mut u8 alloc(usize size, usize align) {
     if align > MAX_ALIGN { return none }
-    p := unsafe sys::malloc(size)
+    p := unsafe sys::oofport_alloc(size)
     if p == 0usize as #mut u8 { return none }
     p
 }
@@ -18,10 +19,10 @@ pub unsafe ?#mut u8 alloc(usize size, usize align) {
 // The block `p` resized to `size` bytes, keeping its contents up to the smaller size; `none` if no memory is left
 // (then `p` is unchanged).
 pub unsafe ?#mut u8 realloc(#mut u8 p, usize size) {
-    q := unsafe sys::realloc(p, size)
+    q := unsafe sys::oofport_realloc(p, size)
     if q == 0usize as #mut u8 { return none }
     q
 }
 
 // Releases the block `p` (from `alloc` or `realloc`).
-pub unsafe u0 free(#mut u8 p) { unsafe sys::free(p) }
+pub unsafe u0 free(#mut u8 p) { unsafe sys::oofport_free(p) }

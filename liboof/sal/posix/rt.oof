@@ -3,18 +3,11 @@
 use .sys
 
 // Ends the program at once, without running destructors or flushing buffered output (`SIGABRT` on POSIX).
-pub never abort() { unsafe sys::abort() }
+pub never abort() { unsafe sys::oofport_abort() }
 
 // Ends the program with the exit status `code`. Runs no destructors; output buffered by the C library (standard
 // output) is flushed.
 pub never exit(u8 code) { unsafe sys::exit(code as i32) }
 
 // Writes the text `bytes` to the panic output (standard error) as far as possible; failures are ignored.
-pub u0 panic_write([]char bytes) {
-    mut usize done = 0
-    while done < bytes.len {
-        n := unsafe sys::oofrt_console_write(2, (bytes[done..] as #char) as #u8, bytes.len - done)
-        if n <= 0 { return }
-        done += n as usize
-    }
-}
+pub u0 panic_write([]char bytes) { unsafe sys::oofport_panic_write((bytes as #char) as #u8, bytes.len) }

@@ -1,0 +1,104 @@
+// The SAL interface of `sal.fs` (liboof §5.2): what every port provides, as declarations; a port module must
+// declare exactly these public items with these signatures.
+
+// Why a file system operation failed.
+pub errset FsErr (
+    NOT_FOUND, DENIED, EXISTS, IS_DIR, NOT_DIR, NOT_EMPTY, NO_SPACE, BUSY, TOO_MANY, INTERRUPTED, INVALID,
+    UNSUPPORTED, OTHER,
+)
+
+// How `open` opens a file. `read` and `write` select the access; `create` creates a missing file, `create_new`
+// requires that it does not exist yet, `truncate` empties it, `append` makes every write go to its end.
+@copy
+pub struct OpenFlags(pub u1 read, pub u1 write, pub u1 create, pub u1 create_new, pub u1 truncate, pub u1 append)
+
+// A position for `File::seek`: an offset from the start, from the current position or from the end.
+@copy
+pub enum Seek(Start(u64 offset), Current(i64 offset), End(i64 offset))
+
+// What a path names.
+@copy
+@impl(Fmt, Eq)
+pub enum FileKind(File, Dir, Symlink, Other)
+
+// The metadata of a file: its size in bytes, its kind and the time of its last modification (seconds and
+// nanoseconds since 1970-01-01 UTC).
+@copy
+@impl(Fmt)
+pub struct Metadata(pub u64 size, pub FileKind kind, pub i64 modified_s, pub u32 modified_ns)
+
+// An open file. Linear: it must be closed with `f->close()`.
+@linear
+pub struct File
+
+// Opens the file `path`.
+pub File open([]char path, OpenFlags flags) !FsErr
+
+impl File {
+    // The file with the open file descriptor `fd`, which it owns from now on (it closes it): nothing else may use
+    // or close the descriptor.
+    pub unsafe File from_fd(i32 fd)
+
+    // Reads into `buf`; returns the number of bytes read, 0 at the end of the file.
+    pub usize mut.read([]mut u8 buf) !FsErr
+
+    pub usize mut.read([]mut char buf) !FsErr
+
+    // Writes `bytes`; returns the number of bytes written, which may be smaller than `bytes.len`.
+    pub usize mut.write([]u8 bytes) !FsErr
+
+    pub usize mut.write([]char text) !FsErr
+
+    // Moves the position for the next read or write; returns the new position from the start.
+    pub u64 mut.seek(Seek to) !FsErr
+
+    // Writes the file's data through to the storage device.
+    pub u0 mut.sync() !FsErr
+
+    // Closes the file. The handle is released also when closing fails (an error then means that written data may
+    // be lost).
+    pub u0 close(Self f) !FsErr
+}
+
+// Waits until `a` or `b` can be read without blocking (data is there, or the end of the file, or an error to
+// report): bit 0 of the result for `a`, bit 1 for `b`. For reading two pipes without one of them filling up while
+// the reader waits on the other.
+pub u8 wait_readable(&File a, &File b) !FsErr
+
+// The metadata of `path`, following symbolic links.
+pub Metadata metadata([]char path) !FsErr
+
+// The metadata of `path` itself, also if it is a symbolic link.
+pub Metadata symlink_metadata([]char path) !FsErr
+
+// Removes the file `path` (not a directory).
+pub u0 remove_file([]char path) !FsErr
+
+// Removes the empty directory `path`.
+pub u0 remove_dir([]char path) !FsErr
+
+// Renames `from` to `to`, replacing a file `to` if it exists.
+pub u0 rename([]char from, []char to) !FsErr
+
+// Creates the directory `path` (its parent must exist).
+pub u0 create_dir([]char path) !FsErr
+
+// An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`.
+@linear
+pub struct Dir
+
+// An entry of a directory: the length of its name (written into the caller's buffer) and its kind.
+@copy
+pub struct DirEntry(pub usize name_len, pub FileKind kind)
+
+// Opens the directory `path` for reading its entries.
+pub Dir open_dir([]char path) !FsErr
+
+impl Dir {
+    // The next entry other than `.` and `..`: its name is written to the start of `name` (`INVALID` if it does not
+    // fit; 256 bytes always suffice); `none` after the last entry.
+    pub ?DirEntry mut.next([]mut char name) !FsErr
+
+    // Closes the directory; the handle is released also when closing fails.
+    pub u0 close(Self d) !FsErr
+}

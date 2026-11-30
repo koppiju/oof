@@ -106,11 +106,16 @@ pub fn is_runtime_function(name: &str) -> bool {
     name.starts_with("oofrt_")
 }
 
-/// The modules of liboof that a program can use: their dotted names and sources.
+/// The modules of liboof that a program can use: their dotted names and sources, and the SAL interface: the
+/// reference modules (`liboof/sal-api/x.oof` for `sal.x`) that every port's module must conform to.
 #[derive(Debug, Clone)]
 pub struct Library {
     modules: BTreeMap<String, Cow<'static, str>>,
+    references: BTreeMap<String, Cow<'static, str>>,
 }
+
+/// The directory of the SAL reference modules, relative to `liboof/`.
+const REFERENCE_DIR: &str = "sal-api";
 
 impl Library {
     /// The library embedded in the compiler, with the SAL port [`DEFAULT_PORT`].
@@ -125,7 +130,14 @@ impl Library {
             .iter()
             .filter_map(|(path, source)| Some((module_name(path, port)?, Cow::Borrowed(*source))))
             .collect();
-        Library { modules }
+        let references = files
+            .iter()
+            .filter_map(|(path, source)| {
+                let name = path.strip_prefix(REFERENCE_DIR)?.strip_prefix('/')?.strip_suffix(".oof")?;
+                Some((format!("sal.{}", name.replace('/', ".")), Cow::Borrowed(*source)))
+            })
+            .collect();
+        Library { modules, references }
     }
 
     /// The library with the module `name` added or replaced (for tests of the layer rules).
@@ -133,6 +145,18 @@ impl Library {
         let mut out = self.clone();
         out.modules.insert(name.to_string(), Cow::Owned(source.to_string()));
         out
+    }
+
+    /// The library with the SAL reference module of `name` added or replaced (for tests of the conformance check).
+    pub fn with_reference(&self, name: &str, source: &str) -> Library {
+        let mut out = self.clone();
+        out.references.insert(name.to_string(), Cow::Owned(source.to_string()));
+        out
+    }
+
+    /// The SAL reference module of the SAL module `name` (`sal.fs`), if the interface declares one.
+    pub fn reference(&self, name: &str) -> Option<&str> {
+        self.references.get(name).map(|s| s.as_ref())
     }
 
     /// The source of the module `name` (`std.io`, `sal.fs`).

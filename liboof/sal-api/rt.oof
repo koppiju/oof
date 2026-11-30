@@ -1,0 +1,12 @@
+// The SAL interface of `sal.rt` (liboof §5.2): what every port provides, as declarations; a port module must
+// declare exactly these public items with these signatures.
+
+// Ends the program at once, without running destructors or flushing buffered output (`SIGABRT` on POSIX).
+pub never abort()
+
+// Ends the program with the exit status `code`. Runs no destructors; output buffered by the C library (standard
+// output) is flushed.
+pub never exit(u8 code)
+
+// Writes the text `bytes` to the panic output (standard error) as far as possible; failures are ignored.
+pub u0 panic_write([]char bytes)

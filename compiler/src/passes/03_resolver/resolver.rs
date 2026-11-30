@@ -20,6 +20,7 @@ use crate::datastructures::ir::ast::{self, ItemKind, NodeId, UseTree};
 use crate::passes::parser::parse_module;
 use crate::datastructures::span::Span;
 
+mod conformance;
 mod destructors;
 mod library;
 mod sources;
@@ -384,6 +385,12 @@ impl Loader<'_> {
         debug_assert_eq!(next, self.program.modules.len());
         for m in self.import_order() {
             self.resolve_imports(m);
+        }
+        // the SAL modules of the port against the SAL interface
+        for m in self.program.modules.iter().filter(|m| Layer::of_module(&m.name) == Some(Layer::Sal)) {
+            for d in conformance::check(m, self.library) {
+                self.diags.push(d);
+            }
         }
         self.program
     }
@@ -964,6 +971,32 @@ mod tests {
         let (_, d) = load("use std.cpm\n");
         let e = d.errors().next().expect("an error");
         assert_eq!(e.hints(), vec!["a similar module exists: 'std.cmp'"]);
+    }
+
+    /// The errors of a program using the SAL module `sal.probe` whose port source is `port` and whose interface is
+    /// `interface`.
+    fn conformance_errors(port: &str, interface: &str) -> Vec<String> {
+        let library = Library::embedded().with_module("sal.probe", port).with_reference("sal.probe", interface);
+        let mut diags = Diags::default();
+        load_source_with("use sal.probe\nu8 main() { 0 }\n", &library, &mut diags);
+        diags.errors().map(|e| e.msg.clone()).collect()
+    }
+
+    #[test]
+    fn sal_modules_must_conform_to_the_interface() {
+        let interface = "@linear\npub struct Handle\npub errset E ( A, B )\npub Handle open([]char path) !E\n\
+                         impl Handle {\n    pub u0 close(Self h)\n}\n";
+        let port = "@linear\npub struct Handle(i32 fd)\npub errset E (\n    A, // first\n    B,\n)\n\
+                    pub Handle open([]char  path) !E { Handle(1) }\nimpl Handle {\n    pub u0 close(Self h) { Handle::drop(h) }\n}\n\
+                    u0 helper() {}\n";
+        assert_eq!(conformance_errors(port, interface), Vec::<String>::new());
+        let errors = conformance_errors(&port.replace("[]char  path", "[]u8 path").replace("@linear", "@copy"), interface);
+        assert!(errors.contains(&"`open` differs from the SAL interface of `sal.probe`".to_string()), "{errors:?}");
+        assert!(errors.contains(&"`Handle` differs from the SAL interface of `sal.probe`".to_string()), "{errors:?}");
+        let errors = conformance_errors(&port.replace("u0 helper", "pub u0 helper"), interface);
+        assert_eq!(errors, ["`helper` is public but not part of the SAL interface of `sal.probe`"]);
+        let errors = conformance_errors(&port.replace("pub u0 close", "u0 close"), interface);
+        assert_eq!(errors, ["the port's `sal.probe` lacks `Handle::close` of the SAL interface"]);
     }
 
     #[test]

@@ -1,0 +1,7 @@
+// Threads. Starting and joining them is the runtime's job (`context` blocks); the port offers what other code
+// needs besides.
+
+use .sys
+
+// Gives the processor to another thread that is ready to run, if there is one.
+pub u0 yield_now() { unsafe sys::oofport_thread_yield() }

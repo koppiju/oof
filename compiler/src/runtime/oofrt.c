@@ -1,18 +1,63 @@
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#else
+#define _DEFAULT_SOURCE 1
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "oofrt.h"
 
 #include <errno.h>
-#include <pthread.h>
-#include <sched.h>
+#include <stdarg.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-_Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column) {
+/* the environment: heap, panic output, threads and waiting (the SAL port) */
+#include "oofrt_port_posix.c"
+
+/* Writes the panic message formatted from `fmt` through the port and aborts; what was printed to standard output
+ * comes first. */
+_Noreturn static void oofrt_panic_out(const char *fmt, ...) {
     fflush(stdout);
-    fprintf(stderr, "panic: %s\n  at %s:%u:%u\n", msg, file, line, column);
-    abort();
+    char text[1024];
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(text, sizeof text, fmt, args);
+    va_end(args);
+    if (n > 0) {
+        oofport_panic_write(text, (size_t)n < sizeof text ? (size_t)n : sizeof text - 1);
+    }
+    oofport_abort();
+}
+
+/* A mutex on the port's address waits (Drepper, "Futexes Are Tricky", mutex 2): `state` 0 free, 1 locked,
+ * 2 locked with possible waiters. Zero-initialized storage is a free mutex. */
+typedef struct {
+    uint32_t state;
+} oofrt_mutex;
+
+static void oofrt_mutex_lock(oofrt_mutex *m) {
+    uint32_t c = 0;
+    if (__atomic_compare_exchange_n(&m->state, &c, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        return;
+    }
+    if (c != 2) {
+        c = __atomic_exchange_n(&m->state, 2, __ATOMIC_ACQUIRE);
+    }
+    while (c != 0) {
+        oofport_wait(&m->state, 2, 0);
+        c = __atomic_exchange_n(&m->state, 2, __ATOMIC_ACQUIRE);
+    }
+}
+
+static void oofrt_mutex_unlock(oofrt_mutex *m) {
+    if (__atomic_exchange_n(&m->state, 0, __ATOMIC_RELEASE) == 2) {
+        oofport_wake(&m->state, false);
+    }
+}
+
+_Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column) {
+    oofrt_panic_out("panic: %s\n  at %s:%u:%u\n", msg, file, line, column);
 }
 
 _Noreturn void oofrt_panic_error(const char *error, const char *callee, const char *file, uint32_t line,
@@ -31,10 +76,8 @@ void oofrt_fail(const oofrt_site *site, const char *msg) {
         *site->result = false;
         return;
     }
-    fflush(stdout);
-    fprintf(stderr, "panic: runtime check %s in %s failed: %s\n  at %s:%u:%u\n", site->id, site->item, msg,
-            site->file, site->line, site->column);
-    abort();
+    oofrt_panic_out("panic: runtime check %s in %s failed: %s\n  at %s:%u:%u\n", site->id, site->item, msg,
+                    site->file, site->line, site->column);
 }
 
 void *oofrt_check_oom(void *block) {
@@ -335,6 +378,32 @@ static size_t oofrt_lock_order(oofrt_header **roots, const bool *exclusive, size
 
 #define OOFRT_MAX_LOCKS 64
 
+/* Waiting for a lock: a thread that fails to take a lock a few times waits on the global sequence number of
+ * lock releases. It registers as a waiter, reads the sequence number and tries once more before it waits, and every
+ * release that finds a waiter increments the number and wakes the waiters, so a release after the last try is
+ * never missed. A wait is also bounded (1 ms), because other changes of a root's views (the end of a held view of
+ * a match arm) can make a lock available without a release. */
+static uint32_t oofrt_lock_seq;
+static uint32_t oofrt_lock_waiters;
+
+static void oofrt_acquire(oofrt_header *root, bool exclusive) {
+    for (unsigned tries = 0; !oofrt_try_lock(root, exclusive); tries++) {
+        if (tries < 64) {
+            continue;
+        }
+        __atomic_add_fetch(&oofrt_lock_waiters, 1, __ATOMIC_SEQ_CST);
+        uint32_t seq = __atomic_load_n(&oofrt_lock_seq, __ATOMIC_SEQ_CST);
+        bool taken = oofrt_try_lock(root, exclusive);
+        if (!taken) {
+            oofport_wait(&oofrt_lock_seq, seq, 1000000);
+        }
+        __atomic_sub_fetch(&oofrt_lock_waiters, 1, __ATOMIC_SEQ_CST);
+        if (taken) {
+            return;
+        }
+    }
+}
+
 void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const oofrt_site *site) {
     oofrt_header *order[OOFRT_MAX_LOCKS];
     bool modes[OOFRT_MAX_LOCKS];
@@ -343,11 +412,7 @@ void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const oof
     }
     size_t m = oofrt_lock_order(roots, exclusive, n, order, modes);
     for (size_t i = 0; i < m; i++) {
-        for (unsigned spins = 0; !oofrt_try_lock(order[i], modes[i]); spins++) {
-            if (spins >= 64) {
-                sched_yield();
-            }
-        }
+        oofrt_acquire(order[i], modes[i]);
     }
     oofrt_held_locks += 1;
 }
@@ -360,6 +425,12 @@ void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n) {
         oofrt_release_lock(order[i], modes[i]);
     }
     oofrt_held_locks -= 1;
+    /* a full fence orders the releases before the read of the waiters (see `oofrt_acquire`) */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&oofrt_lock_waiters, __ATOMIC_RELAXED)) {
+        __atomic_add_fetch(&oofrt_lock_seq, 1, __ATOMIC_RELAXED);
+        oofport_wake(&oofrt_lock_seq, true);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -367,7 +438,7 @@ void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n) {
 /* --------------------------------------------------------------------------------------------- */
 
 struct oofrt_task {
-    pthread_t thread;
+    uintptr_t thread;
     uint32_t id;
     /* set by `oofrt_task_cancel`, read by `context::cancelled()` in the task */
     bool cancelled;
@@ -379,7 +450,7 @@ struct oofrt_task {
 };
 
 static void *oofrt_xrealloc(void *p, size_t size) {
-    return oofrt_check_oom(realloc(p, size ? size : 1));
+    return oofrt_check_oom(oofport_realloc(p, size));
 }
 
 void *oofrt_env_alloc(size_t size) {
@@ -432,13 +503,13 @@ static void *oofrt_task_main(void *arg) {
 }
 
 void oofrt_task_start(oofrt_task *task) {
-    if (pthread_create(&task->thread, NULL, oofrt_task_main, task) != 0) {
+    if (oofport_thread_start(&task->thread, oofrt_task_main, task) != 0) {
         oofrt_panic("cannot start a thread for a context", "<runtime>", 0, 0);
     }
 }
 
 void oofrt_task_join(oofrt_task *task) {
-    if (pthread_join(task->thread, NULL) != 0) {
+    if (oofport_thread_join(task->thread) != 0) {
         oofrt_panic("cannot join the thread of a context", "<runtime>", 0, 0);
     }
     for (size_t i = 0; i < task->nviews; i++) {
@@ -457,9 +528,9 @@ void *oofrt_task_result(oofrt_task *task) {
 }
 
 void oofrt_task_free(oofrt_task *task) {
-    free(task->views);
-    free(task->env);
-    free(task);
+    oofport_free(task->views);
+    oofport_free(task->env);
+    oofport_free(task);
 }
 
 bool oofrt_cancelled(void) {
@@ -519,9 +590,9 @@ void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
             why = "the value is not isolated: a link from outside points into it";
         }
     }
-    free(internal);
-    free(iso->roots);
-    free(iso->links);
+    oofport_free(internal);
+    oofport_free(iso->roots);
+    oofport_free(iso->links);
     if (why) {
         oofrt_fail(site, why);
     }
@@ -590,7 +661,7 @@ typedef struct oofrt_exposure {
 size_t oofrt_exposed_roots;
 static oofrt_exposure *exposures;
 static size_t cap_exposures;
-static pthread_mutex_t exposures_lock = PTHREAD_MUTEX_INITIALIZER;
+static oofrt_mutex exposures_lock;
 
 /* the number of ranges with `lo <= addr` */
 static size_t oofrt_exposures_upto(uintptr_t addr) {
@@ -616,7 +687,7 @@ void oofrt_expose(const void *addr, size_t size, oofrt_header *root) {
         return;
     }
     uintptr_t lo = (uintptr_t)addr, hi = lo + (size ? size : 1);
-    pthread_mutex_lock(&exposures_lock);
+    oofrt_mutex_lock(&exposures_lock);
     size_t i = oofrt_exposures_upto(lo);
     if (i > 0 && exposures[i - 1].root == root) {
         /* grow the root's range; it may now reach the root's next range, which it absorbs */
@@ -632,32 +703,32 @@ void oofrt_expose(const void *addr, size_t size, oofrt_header *root) {
     } else {
         if (oofrt_exposed_roots == cap_exposures) {
             cap_exposures = cap_exposures ? 2 * cap_exposures : 16;
-            exposures = oofrt_check_oom(realloc(exposures, cap_exposures * sizeof *exposures));
+            exposures = oofrt_check_oom(oofport_realloc(exposures, cap_exposures * sizeof *exposures));
         }
         memmove(&exposures[i + 1], &exposures[i], (oofrt_exposed_roots - i) * sizeof *exposures);
         exposures[i] = (oofrt_exposure){lo, hi, root};
         __atomic_store_n(&oofrt_exposed_roots, oofrt_exposed_roots + 1, __ATOMIC_RELAXED);
     }
-    pthread_mutex_unlock(&exposures_lock);
+    oofrt_mutex_unlock(&exposures_lock);
 }
 
 oofrt_header *oofrt_exposed_root_slow(const void *addr) {
     uintptr_t a = (uintptr_t)addr;
-    pthread_mutex_lock(&exposures_lock);
+    oofrt_mutex_lock(&exposures_lock);
     size_t i = oofrt_exposures_upto(a);
     oofrt_header *root = i > 0 && a < exposures[i - 1].hi ? exposures[i - 1].root : NULL;
-    pthread_mutex_unlock(&exposures_lock);
+    oofrt_mutex_unlock(&exposures_lock);
     return root;
 }
 
 void oofrt_forget_slow(const void *payload, oofrt_header *root) {
-    pthread_mutex_lock(&exposures_lock);
+    oofrt_mutex_lock(&exposures_lock);
     /* the root's range is the first one at or after the start of its storage */
     size_t i = oofrt_exposures_upto((uintptr_t)payload - 1);
     if (i < oofrt_exposed_roots && exposures[i].root == root) {
         oofrt_exposures_remove(i);
     }
-    pthread_mutex_unlock(&exposures_lock);
+    oofrt_mutex_unlock(&exposures_lock);
 }
 
 void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
@@ -677,7 +748,7 @@ void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_a
        instead of copying. Elements beyond the length stay uninitialized: after a push they are written before being
        read. */
     uint64_t cap = buf->cap ? buf->cap * 2 : 4;
-    char *block = oofrt_check_oom(realloc(old, header + cap * elem_size));
+    char *block = oofrt_check_oom(oofport_realloc(old, header + cap * elem_size));
     if (!old) {
         memset(block, 0, header);
     }
@@ -703,13 +774,13 @@ typedef struct oofrt_text {
     size_t cap;
 } oofrt_text;
 
-void *oofrt_text_new(void) { return oofrt_check_oom(calloc(1, sizeof(oofrt_text))); }
+void *oofrt_text_new(void) { return oofrt_check_oom(oofport_zalloc(sizeof(oofrt_text))); }
 size_t oofrt_text_len(void *text) { return ((oofrt_text *)text)->len; }
 const char *oofrt_text_data(void *text) { return ((oofrt_text *)text)->data; }
 
 void oofrt_text_free(void *text) {
-    free(((oofrt_text *)text)->data);
-    free(text);
+    oofport_free(((oofrt_text *)text)->data);
+    oofport_free(text);
 }
 
 void oofrt_out(void *sink, const char *bytes, size_t len) {
@@ -725,7 +796,7 @@ void oofrt_out(void *sink, const char *bytes, size_t len) {
     oofrt_text *t = sink;
     if (t->len + len > t->cap) {
         t->cap = (t->len + len) * 2 + 16;
-        t->data = oofrt_check_oom(realloc(t->data, t->cap));
+        t->data = oofrt_check_oom(oofport_realloc(t->data, t->cap));
     }
     memcpy(t->data + t->len, bytes, len);
     t->len += len;

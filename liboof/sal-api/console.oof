@@ -1,0 +1,24 @@
+// The SAL interface of `sal.console` (liboof §5.2): what every port provides, as declarations; a port module must
+// declare exactly these public items with these signatures.
+
+// Why console input or output failed.
+pub errset ConsoleErr ( BROKEN_PIPE, INTERRUPTED, NO_SPACE, INVALID, OTHER )
+
+// Writes `bytes` to standard output; returns the number of bytes written, which may be smaller than `bytes.len`.
+pub usize write_out([]u8 bytes) !ConsoleErr
+
+pub usize write_out([]char text) !ConsoleErr
+
+// Writes `bytes` to standard error; returns the number of bytes written, which may be smaller than `bytes.len`.
+pub usize write_err([]u8 bytes) !ConsoleErr
+
+pub usize write_err([]char text) !ConsoleErr
+
+// Writes the buffered standard output.
+pub u0 flush() !ConsoleErr
+
+// Reads from standard input into `buf` (after flushing standard output); returns the number of bytes read, 0 at
+// the end of the input.
+pub usize read([]mut u8 buf) !ConsoleErr
+
+pub usize read([]mut char buf) !ConsoleErr

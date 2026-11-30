@@ -1,0 +1,33 @@
+//@ run
+// Many contexts take the same lock over and over: a thread that fails to take a lock a few times waits on the
+// runtime's lock-release sequence (futex on Linux, `__ulock_wait` / `os_sync_wait_on_address` on macOS) instead
+// of spinning, and is woken by the releases. Every increment is counted.
+use std.io
+
+smu i64 total = 0
+
+i64 bump(i64 n) {
+    for _ in 0..n {
+        lock total as mut t {
+            t += 1
+            // hold the lock a little, so that the others have to wait
+            mut i64 k = 0
+            for j in 0..200 { k += j as i64 }
+            if k < 0 { t -= 1 }
+        }
+    }
+    n
+}
+
+u8 main() {
+    mut ps := new [Promise[i64]]
+    for _ in 0..8 {
+        ps.push(context { bump(2000) })
+    }
+    mut i64 started = 0
+    while some(p) = ps.pop() {
+        started += Promise::join(p)
+    }
+    lock total as t { io::println(f"{started} increments, total {t}") }
+    0
+}

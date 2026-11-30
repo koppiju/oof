@@ -125,6 +125,9 @@ pub struct StructItem {
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<FieldDef>,
+    /// declared without a field list (`struct File`): an opaque type of a SAL reference module, whose port supplies
+    /// the fields (design of liboof §5.2); an error everywhere else
+    pub opaque: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -8,7 +8,6 @@
 // non-negative result on success. Paths are passed as pointer and length.
 
 extern "C" {
-    pub never abort()
     pub never exit(i32 status)
     pub i32 getpid()
 
@@ -46,7 +45,13 @@ extern "C" {
     @noescape pub i64 oofsal_spawn(#char argv, usize len, usize argc, u8 pipes, #mut i32 fds)
     @noescape pub i64 oofsal_wait(i32 pid, #mut u8 kind, #mut i32 code)
 
-    pub #mut u8 malloc(usize size)
-    pub #mut u8 realloc(#mut u8 p, usize size)
-    pub u0 free(#mut u8 p)
+    // the part of the port the runtime stands on (`compiler/src/runtime/oofrt_port_posix.c`)
+    pub #mut u8 oofport_alloc(usize size)
+    pub #mut u8 oofport_realloc(#mut u8 p, usize size)
+    pub u0 oofport_free(#mut u8 p)
+    @noescape pub u0 oofport_panic_write(#u8 bytes, usize len)
+    pub never oofport_abort()
+    pub u0 oofport_thread_yield()
+    @noescape pub u0 oofport_wait(#mut u32 addr, u32 expected, u64 timeout_ns)
+    @noescape pub u0 oofport_wake(#mut u32 addr, u1 all)
 }

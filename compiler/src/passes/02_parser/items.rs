@@ -392,13 +392,15 @@ impl Parser {
     }
 
     /// `struct S [generics] ( [field {, field} [,]] )` (D68: the field list is written like the
-    /// parameter list of the field-wise constructor `S(..)`); the modifier has been parsed already
+    /// parameter list of the field-wise constructor `S(..)`), or `struct S` without a field list (opaque, for SAL
+    /// reference modules); the modifier has been parsed already
     fn struct_item(&mut self, modifiers: TypeModifiers) -> PResult<StructItem> {
         self.bump();
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
-        let fields = self.field_defs()?;
-        Ok(StructItem { copy: modifiers.copy, linear: modifiers.linear, name, generics, fields })
+        let opaque = !self.at(Punct::LParen);
+        let fields = if opaque { Vec::new() } else { self.field_defs()? };
+        Ok(StructItem { copy: modifiers.copy, linear: modifiers.linear, name, generics, fields, opaque })
     }
 
     /// `( [ [pub] T name {, ...} [,] ] )`
