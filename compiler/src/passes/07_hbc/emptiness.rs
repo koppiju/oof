@@ -27,8 +27,11 @@
 //! change the array: an assignment to, a move out of or the destruction of any place of `P`'s local, and every
 //! call taking such a place (`pop` keeps `Empty(P)`: popping an empty array leaves it empty). If a link or raw address
 //! to (a part of) the local is created in the body (it is *addressed*), the array may also change through that link:
-//! then its facts are killed by every call (except printing and lengths) and every statement that writes through a
-//! dereference or may run a destructor, which are all the ways the body or a callee can use the link. Other threads
+//! then its facts are killed by every call (except printing and lengths; `push` and `pop` kill them unless their array
+//! is a tracked place itself, since the array they change may be reached through a link), every statement that
+//! writes through a dereference and every destruction (which may run a destructor). These are all the ways the body
+//! or a callee can change an array through a link: a link is used by dereferencing it in the body, by giving it (or
+//! what it reaches) to a call, or by a destructor. Other threads
 //! cannot change it while a fact holds: a context that uses the local by link holds a view of it, which conflicts
 //! with the read of the length that established the fact. Untracked arrays (shared-mutable, or behind a dereference)
 //! may change through other threads or links at any time and never get facts. The join is set intersection, so a
@@ -267,6 +270,12 @@ impl<'r> Emptiness<'r> {
     fn terminator(&self, s: &mut State, t: &TerminatorKind) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
         let buffer = args.first().and_then(Operand::place);
+        // `push` and `pop` on an array reached through a link may change any addressed array
+        if matches!(callee, Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. })
+            && buffer.is_none_or(|b| !self.tracked(b))
+        {
+            self.through_links(s);
+        }
         match (callee, buffer) {
             (Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }, _) => {}
             (Callee::Intrinsic { kind: Intrinsic::Push, .. }, Some(b)) => {

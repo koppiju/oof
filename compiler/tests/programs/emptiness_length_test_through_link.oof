@@ -1,0 +1,18 @@
+//@ compile-fail: `qs` holds linear elements and may not be empty when it is destroyed
+// The length read before a `push` through a link is stale afterwards: testing it proves nothing about the array.
+use std.io
+
+struct Tok(i32 id)
+
+u8 main() {
+    mut qs := new [Tok]
+    n := qs.len
+    q := &mut qs
+    q.push(Tok(3))
+    if n == 0 {
+        io::println("qs.len = %", qs.len)
+    } else {
+        while some(t) = qs.pop() { Tok::drop(t) }
+    }
+    0
+}
