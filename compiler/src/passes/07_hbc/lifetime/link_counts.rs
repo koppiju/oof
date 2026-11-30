@@ -6,7 +6,8 @@ use std::collections::{BTreeSet, HashMap};
 use super::header_free::LocalLinks;
 use super::link_flow::{Tgt, contained_pointers};
 use super::linkable::link_target;
-use crate::datastructures::ir::mir::{Body, InstrId, Local, Place, RtOpKind, StatementKind};
+use crate::datastructures::ir::hir::CaptureMode;
+use crate::datastructures::ir::mir::{Body, InstrId, Local, Operand, Place, RtOpKind, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::sorted_defs;
@@ -65,6 +66,26 @@ pub(crate) fn unlinked_test_roots(
 /// Root types whose link counts a destruction group's check reads.
 pub(crate) fn group_inspected(rel: &TypeRel, body: &Body, places: &[Place]) -> TySet {
     destruction_roots(rel, body, places, true, &|l| !body.uncounted_roots.contains(&l))
+}
+
+/// The type of the value the isolation check (`T`) of a context argument walks: the argument's type, or the target
+/// of the link for a value used by link (`Read`, `Write`). `None` if the type is not known.
+pub(crate) fn isolated_ty(rel: &TypeRel, body: &Body, mode: CaptureMode, arg: &Operand) -> Option<TyId> {
+    let ty = rel.place_ty(&body.locals, arg.place()?)?;
+    Some(match (mode, rel.kind(ty)) {
+        (CaptureMode::Read | CaptureMode::Write, TyKind::Link { target, .. }) => *target,
+        _ => ty,
+    })
+}
+
+/// Root types whose link counts the isolation check of a context argument reads: the heap roots the value owns,
+/// except shared-mutable objects, which the check does not enter (all types if the value's type is unknown). It
+/// compares the count of each of them with the links found inside the value.
+pub(crate) fn isolation_roots(rel: &TypeRel, body: &Body, mode: CaptureMode, arg: &Operand) -> TySet {
+    let Some(ty) = isolated_ty(rel, body, mode, arg) else { return TySet::all() };
+    let mut heap = rel.heap_roots_of_value(ty);
+    heap.set.retain(|t| !matches!(rel.kind(*t), TyKind::Smu(_)));
+    heap
 }
 
 /// Possible root types of the targets of a link (or slice, or optional of those) of type `ty`.

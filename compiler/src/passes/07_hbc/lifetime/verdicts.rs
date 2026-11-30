@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use super::explain::{self, moved_from_variable};
 use super::header_free::LocalLinks;
 use super::link_counts::{
-    Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected, unlinked_test_roots,
+    Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, unlinked_test_roots,
 };
 use super::linkable::{heap_reasons, owned_link_fields};
 use super::refutation::{Holder, Refutation};
@@ -490,7 +490,10 @@ impl Hbc<'_, '_> {
         }
     }
 
-    /// `l`: retains of uncounted holders are erased; the others by Observation 2 (see [`erase_link_counts`]).
+    /// `l`: retains of uncounted holders are erased; the others by Observation 2 (see [`erase_link_counts`]). The
+    /// checks that read link counts are the remaining lifetime, relocation and isolation checks (`T`, decided in
+    /// the first phase: a remaining one compares the counts of the objects its value owns with the links inside it,
+    /// so an erased retain into them would make it fail although the value is isolated).
     pub(in crate::passes::hbc) fn link_counts(&mut self, mir: &MirOutput, retains: &Retains) {
         let rel = self.rel;
         let mut inspected: Vec<(InstrId, TySet)> = Vec::new();
@@ -506,6 +509,7 @@ impl Hbc<'_, '_> {
                 };
                 inspected.push((id, roots));
             }
+            inspected.extend(isolation_checks(rel, body));
         }
         for id in &retains.uncounted {
             self.verdicts.insert(*id, Verdict::Proven);
@@ -532,6 +536,20 @@ impl Hbc<'_, '_> {
             }
         }
     }
+}
+
+/// The remaining isolation checks of a body with the root types whose link counts they read.
+fn isolation_checks(rel: &TypeRel, body: &Body) -> Vec<(InstrId, TySet)> {
+    let mut out = Vec::new();
+    for bb in &body.blocks {
+        let TerminatorKind::Call { callee: Callee::Spawn(spawn), args, .. } = &bb.terminator.kind else { continue };
+        for (a, arg) in spawn.args.iter().zip(args) {
+            if let Some(id) = a.isolation {
+                out.push((id, isolation_roots(rel, body, a.mode, arg)));
+            }
+        }
+    }
+    out
 }
 
 /// Whether `body` creates a mutable link into the value of the local `x`.

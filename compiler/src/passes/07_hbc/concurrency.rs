@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use self::sites::{Location, context_start_sites, held_lock_sites};
 use super::dataflow::{forward, in_cycle, same_on_all_edges};
 use super::lifetime::regions::{Regions, Tracking};
-use super::lifetime::{INTO_CHECKED_STORAGE, Linking, held_links};
+use super::lifetime::{INTO_CHECKED_STORAGE, Linking, held_links, isolated_ty, isolation_roots};
 use super::summaries::{callees, destroyed_places};
 use super::types::{TySet, TypeRel};
 use super::{lifetime, sorted_defs};
@@ -124,13 +124,8 @@ fn isolation(
     tracking: &Tracking,
     held: &dyn Fn(&[Local]) -> Vec<Reason>,
 ) -> Verdict {
-    let Some(ty) = op.place().and_then(|p| rel.place_ty(&body.locals, p)) else {
+    let Some(ty) = isolated_ty(rel, body, mode, op) else {
         return Verdict::Residual(vec![]);
-    };
-    // a value used by link: its target
-    let ty = match (mode, rel.kind(ty)) {
-        (CaptureMode::Read | CaptureMode::Write, TyKind::Link { target, .. }) => *target,
-        _ => ty,
     };
     let mut reasons = Vec::new();
     if rel.tcx.stores_plain_links(ty) {
@@ -138,9 +133,7 @@ fn isolation(
         reasons.push(Reason::new(ReasonKind::StoredLink, what));
     }
     // shared-mutable objects are not part of the value's subtree (other threads may link to them)
-    let mut heap = rel.heap_roots_of_value(ty);
-    heap.set.retain(|t| !matches!(rel.kind(*t), TyKind::Smu(_)));
-    if heap.intersects(linkable) {
+    if isolation_roots(rel, body, mode, op).intersects(linkable) {
         match tracking {
             // every link into the objects the value owns is held by one of these holders
             Tracking::Tracked(holders) => reasons.extend(held(holders)),

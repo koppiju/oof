@@ -64,6 +64,17 @@ pub(crate) enum Num {
     Float,
 }
 
+impl Num {
+    /// The kind of a value that is both `self` and `other`: the intersection of integer ranges, a float if either is
+    /// one (no bounds, not reflexive). Commutative, so independent of the order in which a class is visited.
+    fn meet(self, other: Num) -> Num {
+        match (self, other) {
+            (Num::Int(a, b), Num::Int(c, d)) => Num::Int(a.max(c), b.min(d)),
+            _ => Num::Float,
+        }
+    }
+}
+
 /// What is known about the values at a program point, prepared for queries.
 pub(crate) struct Known {
     /// the class representative of every value that is the same as another one
@@ -106,11 +117,11 @@ impl Known {
                 _ => {}
             }
         }
-        // constants need no bounds (and are never NaN)
+        // constants need no bounds (and are never NaN); values that are the same lie in the ranges of all their types
         for (v, num) in nums {
             let r = rep(&v);
             if !r.is_const() {
-                known.nums.insert(r, num);
+                known.nums.entry(r).and_modify(|n| *n = n.meet(num)).or_insert(num);
             }
         }
         known.contradictory |= known.differ.iter().any(|(a, b)| a == b && known.nums.get(a) != Some(&Num::Float));

@@ -129,3 +129,17 @@ fn conditions_of_variables_are_facts_where_they_are_read() {
     // facts about values captured by a context carry over into it
     proven(&format!("{per}u8 main() {{ u32 b = 4\n p := context {{ per(8, b) }}\n discard p->join()\n 0 }}"));
 }
+
+#[test]
+fn verdicts_do_not_depend_on_the_order_of_facts() {
+    // `q` is 0 and `assume q > 0` holds after the assumption: the rest of `main` is unreachable, so the condition of
+    // `c` holds there. The facts reach the write of `c` only if every path represents them the same way (the call
+    // renames the facts about `cs` to its copies `q` and `x.f`; the loop and the `if` join paths). Each run uses
+    // differently seeded hash sets, so an order-dependent choice shows up as runs that disagree.
+    let src = "struct S(i32 v, i32 f)\ni32 id(i32 x) { x }\nu8 main() {\n mut i32 cs = 0\n x := new S(32, cs)\n \
+               q := cs\n assume q > 0\n mut [i32] xs = new [i32]\n for y in xs {\n }\n cs = id(cs)\n \
+               mut i32 c: c > 0 = 2\n w := x.v\n if w > 0 {\n c = w\n }\n c = c - 1\n 0\n}";
+    for _ in 0..24 {
+        assert_eq!(variable_errors(src), Vec::<String>::new());
+    }
+}

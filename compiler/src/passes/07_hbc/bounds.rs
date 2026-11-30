@@ -36,7 +36,7 @@
 //! `False(c)` fact is kept only if every path has it, so the exception adds facts at most once per join point and
 //! boolean, and the iteration still terminates.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 mod order;
 
@@ -54,13 +54,13 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Val {
     L(Local),
     C(u128),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Fact {
     Eq(Local, Local),
     Const(Local, u128),
@@ -76,7 +76,9 @@ enum Fact {
     Unless(Local, Box<Fact>),
 }
 
-type State = HashSet<Fact>;
+/// The facts at a point, ordered: where they contradict each other (two constants for one value, in code that is
+/// not reached) the outcome of a query must not depend on the order in which they are visited.
+type State = BTreeSet<Fact>;
 
 fn mentions_local(f: &Fact, l: Local) -> bool {
     let v = |x: &Val| matches!(x, Val::L(y) if *y == l);
