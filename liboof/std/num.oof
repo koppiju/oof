@@ -140,7 +140,7 @@ pub T isqrt[T: unsigned](T x) {
     // digit by digit, two bits at a time: `bit` runs over the powers of four from the largest below `x`
     mut T rest = x
     mut T root = 0
-    mut T bit = arith::shl_wrap[T](1, arith::sub_wrap(bits[T](), 2))
+    mut T bit = arith::shl_wrap(1, arith::sub_wrap(bits[T](), 2))
     while bit > rest { bit = arith::shr_wrap(bit, 2) }
     while bit != 0 {
         // `root + bit` never overflows: `root < bit * 2^k` while `bit` is above the result's lowest bit

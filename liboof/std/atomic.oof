@@ -1,7 +1,8 @@
 // Typed atomic integers (`docs/language-reference/src/stdlib/atomic.md`), for hand-written lock-free code and
 // interrupt flags. The value is only ever accessed with the atomic instructions of `cix.atomic`, so the operations
-// are safe, also through a read-only link: no ordinary load of the value can see a write half done. Every operation is sequentially consistent, except the `_relaxed`, `_acquire` and `_release` variants:
-// an ordering must be a constant where the instruction is chosen, so it is part of the operation's name.
+// are safe, also through a read-only link: no ordinary load of the value can see a write half done. Every operation
+// is sequentially consistent, except the `_relaxed`, `_acquire` and `_release` variants: an ordering must be a
+// constant where the instruction is chosen, so it is part of the operation's name.
 
 pub use cix.num::{int}
 use cix.atomic
@@ -33,7 +34,8 @@ impl Atomic[T: int] {
 
     // Replaces the value with `desired` if it is `expected`; returns the previous value and whether it was replaced.
     pub Exchange[T] .compare_exchange(T expected, T desired) {
-        unsafe atomic::compare_exchange(&this.value as #T as #mut T, expected, desired, Ordering::SeqCst, Ordering::SeqCst)
+        p := &this.value as #T as #mut T
+        unsafe atomic::compare_exchange(p, expected, desired, Ordering::SeqCst, Ordering::SeqCst)
     }
 
     // Adds `v` (wrapping) and returns the previous value.

@@ -23,7 +23,9 @@ A raw pointer can be indexed too, but `p[i]` is an address, not a place: see
 
 If `i` is a constant the compiler checks it against the length. Otherwise the index is checked at run time and
 an out-of-range index panics; the check is listed in the [instrumentation report](../hbc/report.md) unless the compiler
-can prove the index in range (e.g. a loop `for i in 0..a.len` over the same array).
+can prove the index in range: a loop `for i in 0..a.len` over the same array, or an index the program compared
+with the length, also as one side of `&&` (`if i < a.len && i < b.len { a[i] = b[i] }`, `if i > 0 && i <= a.len
+{ a[i - 1] }`).
 
 ## Slices
 
@@ -47,8 +49,9 @@ tail := mid[1..]              // []u32: elements 2, 3
 front[0] = 7
 ```
 
-The bounds are of type `usize`; a range out of bounds, or with `lo > hi`, panics (the check is reported and
-eliminated like an index check). A range index yields a mutable slice `[]mut T` exactly where one is expected (a
+The bounds are of type `usize`; a range out of bounds, or with `lo > hi`, panics. The compiler removes the check
+where it can prove `lo <= hi <= len` from comparisons in the program (*since 0.0.8*): `s[..k]` after
+`if k > s.len { return }`, `s[s.len - k..]`, `s[i..]` in a loop `for i in 0..s.len`. A range index yields a mutable slice `[]mut T` exactly where one is expected (a
 declaration, an argument, a field or a return value of type `[]mut T`) and the indexed place is mutable; otherwise
 it yields `[]T`. A mutable slice converts to an immutable one. Arrays, growable arrays and links to them also
 convert to a slice of all their elements (`[]u32 all = &a`, see [Conversions](conversions.md)).

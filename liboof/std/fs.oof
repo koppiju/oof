@@ -33,7 +33,7 @@ pub u0 read_to_end(&mut File f, &mut [u8] out) !FsErr {
     loop {
         n := f.read(&mut buf)!
         if n == 0 || n > buf.len { return }
-        mem::append(out, buf[..n])
+        if n <= buf.len { mem::append(out, buf[..n]) }
     }
 }
 
@@ -43,7 +43,7 @@ pub u0 read_to_end(&mut File f, &mut [char] out) !FsErr {
     loop {
         n := f.read(&mut buf)!
         if n == 0 || n > buf.len { return }
-        mem::append(out, buf[..n])
+        if n <= buf.len { mem::append(out, buf[..n]) }
     }
 }
 
@@ -75,7 +75,8 @@ pub [char] read_text([]char path) !FsErr {
 pub u0 write_all(&mut File f, []u8 bytes) !FsErr {
     mut usize done = 0
     while done < bytes.len {
-        done += f.write(bytes[done..])!
+        // a write returns at most the bytes it was given, so `done` stays within the slice
+        done +|= f.write(bytes[done..])!
     }
 }
 
@@ -83,7 +84,7 @@ pub u0 write_all(&mut File f, []u8 bytes) !FsErr {
 pub u0 write_all(&mut File f, []char text) !FsErr {
     mut usize done = 0
     while done < text.len {
-        done += f.write(text[done..])!
+        done +|= f.write(text[done..])!
     }
 }
 
@@ -145,6 +146,7 @@ u0 read_names(&mut fs::Dir d, &mut [[char]] names) !FsErr {
     mut [char; 256] buf = ['\0'; 256]
     loop {
         e := d.next(&mut buf)! ?? return
-        if e.name_len <= buf.len { names.push(mem::to_array(buf[..e.name_len])) }
+        n := e.name_len
+        if n <= buf.len { names.push(mem::to_array(buf[..n])) }
     }
 }

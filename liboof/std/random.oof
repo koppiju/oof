@@ -2,6 +2,7 @@
 // suitable for cryptography). Built on `sal.random`.
 
 use sal.random
+use cix.arith
 
 // `RandomErr`: why no random bytes could be obtained.
 pub use sal.random::{ RandomErr }
@@ -14,7 +15,7 @@ pub u64 u64_value() !RandomErr {
     mut [u8; 8] b = [0; 8]
     random::fill(&mut b)!
     mut u64 v = 0
-    for x in b { v = (v << 8) | x as u64 }
+    for x in b { v = arith::shl_wrap(v, 8) | x as u64 }
     v
 }
 
@@ -35,9 +36,9 @@ impl Rng {
     // The next number, uniformly distributed over all `u64` values.
     pub u64 mut.next() {
         mut x := this.state
-        x = x ^ low_bits(x, 51) << 13
-        x = x ^ x >> 7
-        x = x ^ low_bits(x, 47) << 17
+        x = x ^ arith::shl_wrap(x, 13)
+        x = x ^ arith::shr_wrap(x, 7)
+        x = x ^ arith::shl_wrap(x, 17)
         this.state = x
         x
     }
@@ -48,6 +49,3 @@ impl Rng {
         this.next() % n
     }
 }
-
-// The lowest `bits` bits of `x` (`bits` < 64): a shift by `64 - bits` then keeps every bit.
-u64 low_bits(u64 x, u64 bits) { x & ((1u64 << bits) - 1) }

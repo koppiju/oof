@@ -855,12 +855,12 @@ fn slices_of_arrays_with_bounds() {
         let s = b.local(slice);
         let lo = src.find("a[").unwrap();
         b.span = Span::new(lo, lo + 8);
-        b.set(s, Rvalue::SliceOf { mutable: false, place: Place::local(a), lo: int(1, c.usize), hi: Some(int(hi, c.usize)) });
+        b.set(s, Rvalue::SliceOf { mutable: false, place: Place::local(a), lo: int(1, c.usize), hi: Some(int(hi, c.usize)), checked: true });
         b.span = Span::default();
         let len = b.local(c.usize);
         b.set(len, Rvalue::Len(Place::local(s)));
         let tail = b.local(slice);
-        b.set(tail, Rvalue::SliceOf { mutable: false, place: Place::local(s).project(Projection::Deref), lo: int(2, c.usize), hi: None });
+        b.set(tail, Rvalue::SliceOf { mutable: false, place: Place::local(s).project(Projection::Deref), lo: int(2, c.usize), hi: None, checked: true });
         let first = |sl: Local| Operand::Copy(Place::local(sl).project(Projection::Deref).project(Projection::ConstIndex(0)));
         println(&mut w, &mut b, "% % %", vec![first(s), copy(len), first(tail)]);
         b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));

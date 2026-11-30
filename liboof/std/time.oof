@@ -1,6 +1,7 @@
 // Durations, the monotonic clock (`Instant`), the wall clock and sleeping. Built on `sal.time`.
 
 use sal.time
+use std.num
 
 // A span of time in nanoseconds (up to about 584 years).
 @copy
@@ -8,10 +9,11 @@ use sal.time
 pub struct Duration(pub u64 ns)
 
 impl Duration {
+    // A duration of whole nanoseconds, microseconds, milliseconds or seconds (saturating at the largest duration).
     pub Duration from_nanos(u64 ns) { Duration(ns) }
-    pub Duration from_micros(u64 us) { Duration(us * 1_000) }
-    pub Duration from_millis(u64 ms) { Duration(ms * 1_000_000) }
-    pub Duration from_secs(u64 s) { Duration(s * 1_000_000_000) }
+    pub Duration from_micros(u64 us) { Duration(num::saturating_mul(us, 1_000)) }
+    pub Duration from_millis(u64 ms) { Duration(num::saturating_mul(ms, 1_000_000)) }
+    pub Duration from_secs(u64 s) { Duration(num::saturating_mul(s, 1_000_000_000)) }
 
     // The duration in whole nanoseconds, microseconds, milliseconds or seconds (rounded down).
     pub u64 .as_nanos() { this.ns }
@@ -22,8 +24,8 @@ impl Duration {
     // The duration in seconds, with fractions.
     pub f64 .as_secs_f64() { this.ns as f64 / 1e9 }
 
-    // The sum of both durations.
-    pub Duration .plus(Duration other) { Duration(this.ns + other.ns) }
+    // The sum of both durations (saturating at the largest duration).
+    pub Duration .plus(Duration other) { Duration(this.ns +| other.ns) }
 
     // The difference of both durations, 0 if `other` is longer.
     pub Duration .minus(Duration other) {
@@ -47,7 +49,8 @@ impl Instant {
     // The time from `earlier` to `this`, 0 if `earlier` is later.
     pub Duration .since(Instant earlier) {
         if earlier.ns >= this.ns { return Duration(0) }
-        Duration((this.ns - earlier.ns) as u64)
+        // the difference of two `i64` may exceed `i64`, but always fits `u64`: wrapping keeps its bits
+        Duration((this.ns -% earlier.ns) as u64)
     }
 }
 

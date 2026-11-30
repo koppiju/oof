@@ -436,8 +436,9 @@ pub enum Rvalue {
     /// a failed result (of type `Fallible`) with the error id of the operand (`oof`, forwarding with `!`)
     Failure(Operand),
     /// `place[lo..hi]` / `place[lo..hi]` — a slice of part of an array, slice or buffer
-    /// (`hi == None`: up to the end; bounds are checked: lo <= hi <= len, panics otherwise)
-    SliceOf { mutable: bool, place: Place, lo: Operand, hi: Option<Operand> },
+    /// (`hi == None`: up to the end). With `checked`, the bounds are checked (lo <= hi <= len, panics otherwise);
+    /// the bounds analysis clears it where it proves them (`passes::hbc::bounds::elide_slice_checks`)
+    SliceOf { mutable: bool, place: Place, lo: Operand, hi: Option<Operand>, checked: bool },
 }
 
 impl Rvalue {

@@ -80,7 +80,7 @@ u8 main() {
 
 | Item | |
 |---|---|
-| `Duration` | nanoseconds (`ns`): `from_nanos`, `from_micros`, `from_millis`, `from_secs`; `as_nanos`, `as_micros`, `as_millis`, `as_secs`, `as_secs_f64`; `plus`, `minus` (saturating at 0) |
+| `Duration` | nanoseconds (`ns`): `from_nanos`, `from_micros`, `from_millis`, `from_secs` (saturating at the largest duration); `as_nanos`, `as_micros`, `as_millis`, `as_secs`, `as_secs_f64`; `plus` (saturating), `minus` (saturating at 0) |
 | `Instant` | the monotonic clock: `Instant::now()`, `i.elapsed()`, `later.since(earlier)` |
 | `i64 unix_nanos()`, `i64 unix_secs()` | the wall clock since 1970-01-01 UTC |
 | `u0 sleep(Duration)` | sleeps at least that long, also across interruptions by signals |
@@ -124,12 +124,6 @@ u8 main() {
 `ProcessErr` is `( NOT_FOUND, DENIED, INTERRUPTED, INVALID, TOO_MANY, OTHER )`. A
 `Child` must be waited for, so no process is left behind unnoticed. Standard output is flushed before a program
 starts, so that its output follows what was printed before.
-
-## `std.mem`
-
-`append[T: Copy](&mut [T] out, []T items)`, `[T] to_array[T: Copy]([]T items)` and
-`usize copy[T: Copy]([]mut T dst, []T src)` (as many elements as both have): element copies between slices and
-growable arrays, proven statically.
 
 ## `std.hash`
 

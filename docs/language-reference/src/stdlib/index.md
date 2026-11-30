@@ -32,14 +32,13 @@ error: dependencies are not supported yet
 | [`std.time`](std.md#stdtime) | `Duration`, `Instant`, wall clock, `sleep` | preview, since 0.0.8 |
 | [`std.random`](std.md#stdrandom) | system randomness, a seeded generator | preview, since 0.0.8 |
 | [`std.process`](std.md#stdprocess) | `pid`, `exit`, `Command`, linear `Child`, exit statuses, pipes | preview, since 0.0.8 |
-| [`std.mem`](std.md#stdmem) | copying elements between slices and growable arrays | preview, since 0.0.8 |
 | [`std.hash`](std.md#stdhash), [`std.collections`](std.md#stdcollections) | `Hash`, `Hasher`; `Map`, `Set`, `Deque`, `Heap` | preview, since 0.0.8 |
 | [`std.string`](std.md#stdstring) | `join`, `replace`, `repeat` | preview, since 0.0.8 |
 | [`std.str`](std.md#stdstr), [`std.path`](std.md#stdpath) | byte-string and path helpers | preview, since 0.0.8 |
 | [`sal.*`](sal.md) | `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync` | preview, since 0.0.8 |
 | [`cix.*`](cix.md) | compiler intrinsics: bit operations, overflow-aware arithmetic, math, atomics, volatile accesses, hints | preview, since 0.0.8 |
 | [`std.num`](num.md), [`std.bits`](bits.md), [`std.math`](math.md) | the numeric core: [numeric bounds](numeric-bounds.md), checked/wrapping/saturating arithmetic, parsing, bit operations, float functions | preview, since 0.0.8 |
-| [`std.mem`](mem.md), [`std.slice`](slice.md), [`std.atomic`](atomic.md) | copying, filling, comparing, searching and sorting slices; atomic integers | preview, since 0.0.8 |
+| [`std.mem`](mem.md), [`std.slice`](slice.md), [`std.atomic`](atomic.md) | copying, appending, filling, searching and sorting slices; atomic integers | preview, since 0.0.8 |
 
 ## Static by construction
 
@@ -49,7 +48,10 @@ check to the [instrumentation report](../hbc/report.md) of a program. Inside, th
 the buffer, a value is returned by copy). A library function may still count a link it creates, but only when a
 check *in the program's own code* needs that count, for example when the program keeps a slice returned by
 `str::trim` into one of its heap objects; a program whose own code is static has no runtime operation in the
-library at all. The test suite checks both properties for programs that use every module.
+library at all. Neither does library code panic: it contains no integer arithmetic that could overflow and no
+index or slice the compiler cannot prove in range (it uses the [wrapping and saturating
+operators](../expr/operators.md#wrapping-and-saturating-arithmetic), `cix.arith` and guards instead). The test suite
+checks these properties for programs that use every module.
 
 Programs normally import only `std`. `sal` and `cix` are open to user code too, since drivers, allocators and
 other low-level code need them.

@@ -13,8 +13,7 @@ pub u1 is_absolute([]char p) {
 
 // Whether `p` ends with a separator.
 u1 ends_with_separator([]char p) {
-    if p.len == 0 { return false }
-    last := p.len - 1
+    last := p.len -% 1
     last < p.len && p[last] == SEPARATOR
 }
 
@@ -34,8 +33,12 @@ pub [char] join([]char base, []char rest) {
 // `p` without trailing separators (except for the root `/` itself).
 []char without_trailing([]char p) {
     mut usize hi = p.len
-    while hi > 1 && ends_with_separator(p[..hi]) { hi -= 1 }
-    p[..hi]
+    while 1 < hi && hi <= p.len {
+        last := hi - 1
+        if p[last] != SEPARATOR { return p[..hi] }
+        hi = last
+    }
+    if hi <= p.len { p[..hi] } else { p }
 }
 
 // The index of the last separator in `p`, or `none`.
@@ -55,10 +58,8 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 pub ?[]char file_name([]char p) {
     q := without_trailing(p)
     if empty_or_root(q) { return none }
-    match last_separator(q) {
-        some(i) => q[i + 1..],
-        none => q,
-    }
+    i := last_separator(q) ?? return q
+    if i < q.len { q[i + 1..] } else { q }
 }
 
 // `p` without its last component (`"a/b/c"` → `"a/b"`, `"/a"` → `"/"`, `"a"` → `""`), or `none` for `""` and
@@ -66,11 +67,10 @@ pub ?[]char file_name([]char p) {
 pub ?[]char parent([]char p) {
     q := without_trailing(p)
     if empty_or_root(q) { return none }
-    match last_separator(q) {
-        some(0) => q[..1],
-        some(i) => q[..i],
-        none => q[..0],
-    }
+    i := last_separator(q) ?? return q[..0]
+    // the separator is kept only where it is the root (`"/a"` → `"/"`)
+    if i == 0 && 1 <= q.len { return q[..1] }
+    if i <= q.len { q[..i] } else { q[..0] }
 }
 
 // The extension of the last component without the dot (`"a/b.tar.gz"` → `"gz"`), or `none` if it has none (a
