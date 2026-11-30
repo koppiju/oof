@@ -308,10 +308,13 @@ impl<'p> Checker<'p> {
             // a copy type (its type arguments are bounded by `Copy`)
             TyKind::Struct { def, .. } => self.structs.get(&def).is_some_and(|s| s.is_copy),
             TyKind::Ext { .. } => self.ext_repr(ty).is_some_and(|r| self.is_copy(r)),
-            // a type parameter bounded by `Copy`
-            TyKind::Param { index, .. } => self.lang.copy.is_some_and(|c| {
-                self.generics.params.get(index as usize).is_some_and(|p| p.bounds.contains(&c))
-            }),
+            // a type parameter bounded by `Copy` or by a numeric marker
+            TyKind::Param { index, .. } => {
+                self.param_num_class(ty).is_some()
+                    || self.lang.copy.is_some_and(|c| {
+                        self.generics.params.get(index as usize).is_some_and(|p| p.bounds.contains(&c))
+                    })
+            }
             TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
         }
@@ -327,7 +330,8 @@ impl<'p> Checker<'p> {
     fn may_store_links(&mut self, ty: TyId) -> bool {
         let ty = self.resolve(ty);
         let stored: Vec<TyId> = match self.types.kind(ty).clone() {
-            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Param { .. } => return true,
+            TyKind::Param { .. } => return self.param_num_class(ty).is_none(),
+            TyKind::Link { .. } | TyKind::Slice { .. } => return true,
             TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Fallible { value: t, .. } => vec![t],
             TyKind::Tuple(elems) => elems,
             TyKind::Ext { .. } => self.ext_repr(ty).into_iter().collect(),
@@ -391,13 +395,21 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the type is an integer type (or an `ext` type of one, whose values the operators accept, D150).
+    /// A type parameter bounded by `int`, `signed` or `unsigned` counts as one.
     pub(super) fn is_int(&mut self, ty: TyId) -> bool {
+        if let Some(class) = self.param_num_class(ty) {
+            return class.is_int();
+        }
         let ty = self.primitive_repr(ty).unwrap_or(ty);
         matches!(self.kind_of(ty), TyKind::Int(_) | TyKind::IntVar(_))
     }
 
     /// Whether the type is a number type (or an `ext` type of one).
+    /// A type parameter with a numeric marker bound counts as one.
     pub(super) fn is_numeric(&mut self, ty: TyId) -> bool {
+        if self.param_num_class(ty).is_some() {
+            return true;
+        }
         let ty = self.primitive_repr(ty).unwrap_or(ty);
         matches!(self.kind_of(ty), TyKind::Int(_) | TyKind::IntVar(_) | TyKind::Float(_) | TyKind::FloatVar(_))
     }
@@ -413,6 +425,9 @@ impl<'p> Checker<'p> {
 
     /// Whether `==` is defined for the type.
     pub(super) fn supports_eq(&mut self, ty: TyId) -> bool {
+        if self.param_num_class(ty).is_some() {
+            return true;
+        }
         if let Some(r) = self.primitive_repr(ty) {
             return self.supports_eq(r);
         }
@@ -431,6 +446,9 @@ impl<'p> Checker<'p> {
 
     /// Whether `<`, `<=`, `>`, `>=` are defined for the type.
     pub(super) fn supports_ord(&mut self, ty: TyId) -> bool {
+        if self.param_num_class(ty).is_some() {
+            return true;
+        }
         if let Some(r) = self.primitive_repr(ty) {
             return self.supports_ord(r);
         }

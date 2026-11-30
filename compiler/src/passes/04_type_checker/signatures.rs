@@ -233,7 +233,7 @@ impl<'p> Checker<'p> {
                     .hint("remove the body, or move the function out of the `extern` block");
                 self.emit(d);
             }
-        } else if f.body.is_none() && !in_trait {
+        } else if !self.check_intrinsic_decl(def, item, f) && f.body.is_none() && !in_trait {
             let d = self
                 .err(sig.span, format!("function `{}` has no body", sig.name.name))
                 .note("only trait functions and functions in `extern` blocks are declared without a body")

@@ -1,0 +1,244 @@
+// Numbers (`docs/language-reference/src/stdlib/num.md`): the numeric bounds, the limits of each type, arithmetic that
+// reports overflow instead of panicking (checked: `none`; wrapping; saturating; overflowing: the wrapped value and a
+// flag), integer powers and roots, and conversion between numbers and their decimal digits.
+//
+// Nothing in this module panics or needs a runtime check: overflow is part of every result.
+
+pub use cix.num::{num, int, signed, unsigned, float, bits, min_value, max_value, is_signed}
+pub use cix.arith::{Overflowing}
+
+// Why `parse` rejected its text: no digit, a character that is not a digit of the base (or a sign the type cannot
+// have), a number out of range, or a base outside 2 to 36.
+pub errset ParseErr ( EMPTY, INVALID_DIGIT, OVERFLOW, INVALID_RADIX )
+use cix.arith
+use cix.math
+
+// -------------------------------------------------------------------------------------------------
+// checked: `none` on overflow
+// -------------------------------------------------------------------------------------------------
+
+// `a + b`, or `none` if the sum is out of range.
+pub ?T checked_add[T: int](T a, T b) { some_unless(arith::add_overflow(a, b)) }
+// `a - b`, or `none` if the difference is out of range.
+pub ?T checked_sub[T: int](T a, T b) { some_unless(arith::sub_overflow(a, b)) }
+// `a * b`, or `none` if the product is out of range.
+pub ?T checked_mul[T: int](T a, T b) { some_unless(arith::mul_overflow(a, b)) }
+// `-a`, or `none` if it is out of range (the minimum of a signed type, every nonzero unsigned value).
+pub ?T checked_neg[T: int](T a) { some_unless(arith::sub_overflow(0, a)) }
+
+// `a / b` rounded toward zero, or `none` if `b` is zero or the quotient is out of range (`min_value() / -1`).
+pub ?T checked_div[T: int](T a, T b) {
+    if divides(a, b) { unsafe arith::div_unchecked(a, b) } else { none }
+}
+
+// The remainder of `a / b` (with the sign of `a`), or `none` where `checked_div` is `none`.
+pub ?T checked_rem[T: int](T a, T b) {
+    if divides(a, b) { unsafe arith::rem_unchecked(a, b) } else { none }
+}
+
+// `a << n`, or `none` if `n` is at least the width of `T`. Bits shifted out are lost.
+pub ?T checked_shl[T: int](T a, u32 n) {
+    if n < bits[T]() { arith::shl_wrap(a, n) } else { none }
+}
+
+// `a >> n`, or `none` if `n` is at least the width of `T`.
+pub ?T checked_shr[T: int](T a, u32 n) {
+    if n < bits[T]() { arith::shr_wrap(a, n) } else { none }
+}
+
+// The absolute value of `a`, or `none` for the minimum of a signed type.
+pub ?T checked_abs[T: int](T a) {
+    if is_signed[T]() && a == min_value[T]() { none } else { math::abs(a) }
+}
+
+// `base` to the power `exp`, or `none` if the result is out of range.
+pub ?T checked_pow[T: int](T base, u32 exp) {
+    o := overflowing_pow(base, exp)
+    some_unless(o)
+}
+
+// -------------------------------------------------------------------------------------------------
+// wrapping: modulo 2^width
+// -------------------------------------------------------------------------------------------------
+
+// `a + b` modulo 2^width.
+pub T wrapping_add[T: int](T a, T b) { arith::add_wrap(a, b) }
+// `a - b` modulo 2^width.
+pub T wrapping_sub[T: int](T a, T b) { arith::sub_wrap(a, b) }
+// `a * b` modulo 2^width.
+pub T wrapping_mul[T: int](T a, T b) { arith::mul_wrap(a, b) }
+// `-a` modulo 2^width.
+pub T wrapping_neg[T: int](T a) { arith::sub_wrap(0, a) }
+// `a << (n mod width)`.
+pub T wrapping_shl[T: int](T a, u32 n) { arith::shl_wrap(a, n) }
+// `a >> (n mod width)`.
+pub T wrapping_shr[T: int](T a, u32 n) { arith::shr_wrap(a, n) }
+// `base` to the power `exp` modulo 2^width.
+pub T wrapping_pow[T: int](T base, u32 exp) { overflowing_pow(base, exp).value }
+
+// -------------------------------------------------------------------------------------------------
+// saturating: clamped to the range of the type
+// -------------------------------------------------------------------------------------------------
+
+// `a + b`, clamped to the range of `T`.
+pub T saturating_add[T: int](T a, T b) { arith::add_sat(a, b) }
+// `a - b`, clamped to the range of `T`.
+pub T saturating_sub[T: int](T a, T b) { arith::sub_sat(a, b) }
+
+// `a * b`, clamped to the range of `T`.
+pub T saturating_mul[T: int](T a, T b) {
+    o := arith::mul_overflow(a, b)
+    if !o.overflowed { o.value } else if negative(a) != negative(b) { min_value[T]() } else { max_value[T]() }
+}
+
+// `base` to the power `exp`, clamped to the range of `T`.
+pub T saturating_pow[T: int](T base, u32 exp) {
+    o := overflowing_pow(base, exp)
+    // the exact power is negative iff the base is negative and the exponent odd
+    if !o.overflowed { o.value } else if negative(base) && exp & 1 == 1 { min_value[T]() } else { max_value[T]() }
+}
+
+// -------------------------------------------------------------------------------------------------
+// overflowing: the wrapped value and whether the exact result was out of range
+// -------------------------------------------------------------------------------------------------
+
+// `a + b` modulo 2^width, and whether the exact sum is out of range.
+pub Overflowing[T] overflowing_add[T: int](T a, T b) { arith::add_overflow(a, b) }
+// `a - b` modulo 2^width, and whether the exact difference is out of range.
+pub Overflowing[T] overflowing_sub[T: int](T a, T b) { arith::sub_overflow(a, b) }
+// `a * b` modulo 2^width, and whether the exact product is out of range.
+pub Overflowing[T] overflowing_mul[T: int](T a, T b) { arith::mul_overflow(a, b) }
+
+// `base` to the power `exp` modulo 2^width (by squaring), and whether the exact power is out of range.
+pub Overflowing[T] overflowing_pow[T: int](T base, u32 exp) {
+    mut T result = 1
+    mut T square = base
+    mut u32 e = exp
+    mut u1 overflowed = false
+    while e != 0 {
+        if e & 1 == 1 {
+            r := arith::mul_overflow(result, square)
+            result = r.value
+            overflowed = overflowed || r.overflowed
+        }
+        e = arith::shr_wrap(e, 1)
+        if e != 0 {
+            s := arith::mul_overflow(square, square)
+            square = s.value
+            overflowed = overflowed || s.overflowed
+        }
+    }
+    Overflowing(result, overflowed)
+}
+
+// -------------------------------------------------------------------------------------------------
+// roots and signs
+// -------------------------------------------------------------------------------------------------
+
+// The integer square root: the largest `r` with `r * r <= x`.
+pub T isqrt[T: unsigned](T x) {
+    // digit by digit, two bits at a time: `bit` runs over the powers of four from the largest below `x`
+    mut T rest = x
+    mut T root = 0
+    mut T bit = arith::shl_wrap[T](1, arith::sub_wrap(bits[T](), 2))
+    while bit > rest { bit = arith::shr_wrap(bit, 2) }
+    while bit != 0 {
+        // `root + bit` never overflows: `root < bit * 2^k` while `bit` is above the result's lowest bit
+        trial := arith::add_wrap(root, bit)
+        if rest >= trial {
+            rest = arith::sub_wrap(rest, trial)
+            root = arith::add_wrap(arith::shr_wrap(root, 1), bit)
+        } else {
+            root = arith::shr_wrap(root, 1)
+        }
+        bit = arith::shr_wrap(bit, 2)
+    }
+    root
+}
+
+// -1, 0 or 1 as `a` is negative, zero or positive.
+pub i8 signum[T: int](T a) { if negative(a) { -1 } else if a == 0 { 0 } else { 1 } }
+
+// -------------------------------------------------------------------------------------------------
+// digits
+// -------------------------------------------------------------------------------------------------
+
+// The number of digits of `a` in base `radix` (2 to 36), without a sign; 1 for zero. `none` for another radix.
+pub ?u32 count_digits[T: int](T a, u32 radix) {
+    if radix < 2 || radix > 36 { return none }
+    r := radix as T
+    mut T rest = a
+    mut u32 n = 1
+    // the quotient keeps the sign of `a`, so negative values are counted without negating them
+    while !(rest == 0) {
+        rest = unsafe arith::div_unchecked(rest, r)
+        if rest != 0 { n = arith::add_wrap(n, 1) }
+    }
+    n
+}
+
+// The value of the digit `c` in base `radix` (`'7'` is 7, `'f'` and `'F'` are 15), or `none` if `c` is not a digit
+// of the base.
+pub ?u32 digit_value(char c, u32 radix) {
+    code := c as u8 as u32
+    value := if c >= '0' && c <= '9' {
+        arith::sub_wrap(code, 48)
+    } else if c >= 'a' && c <= 'z' {
+        arith::sub_wrap(code, 87)
+    } else if c >= 'A' && c <= 'Z' {
+        arith::sub_wrap(code, 55)
+    } else {
+        return none
+    }
+    if value < radix { value } else { none }
+}
+
+// The number written in `text` in base `radix` (2 to 36): an optional sign (`-` only for signed types) and at least
+// one digit, nothing else.
+pub T parse_radix[T: int]([]char text, u32 radix) !ParseErr {
+    if radix < 2 || radix > 36 { oof::INVALID_RADIX }
+    r := radix as T
+    mut T value = 0
+    mut u1 first = true
+    mut u1 minus = false
+    mut u1 any_digit = false
+    for c in text {
+        if first {
+            first = false
+            if c == '-' && is_signed[T]() {
+                minus = true
+                continue
+            }
+            if c == '+' { continue }
+        }
+        digit := match digit_value(c, radix) {
+            some(d) => d,
+            none => oof::INVALID_DIGIT,
+        }
+        // negative numbers are accumulated downwards, so that the minimum of a signed type is reached
+        m := arith::mul_overflow(value, r)
+        d := digit as T
+        s := if minus { arith::sub_overflow(m.value, d) } else { arith::add_overflow(m.value, d) }
+        if m.overflowed || s.overflowed { oof::OVERFLOW }
+        value = s.value
+        any_digit = true
+    }
+    if !any_digit { oof::EMPTY }
+    value
+}
+
+// The decimal number written in `text`, see `parse_radix`.
+pub T parse[T: int]([]char text) !ParseErr { parse_radix[T](text, 10)! }
+
+// -------------------------------------------------------------------------------------------------
+
+// The value of `o`, or `none` if it overflowed.
+?T some_unless[T: int](Overflowing[T] o) { if o.overflowed { none } else { o.value } }
+
+// Whether `a / b` is defined: `b` is not zero, and not `-1` with the minimum as dividend.
+u1 divides[T: int](T a, T b) {
+    !(b == 0 || is_signed[T]() && a == min_value[T]() && b == arith::sub_wrap[T](0, 1))
+}
+
+// Whether `a` is below zero.
+u1 negative[T: int](T a) { a < 0 }

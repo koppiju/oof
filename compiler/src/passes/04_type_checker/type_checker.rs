@@ -53,6 +53,7 @@ mod entry_hooks;
 mod moved_out;
 mod coerce;
 mod conditions;
+mod numeric;
 mod numeric_notes;
 mod sources;
 mod consts;
@@ -65,6 +66,7 @@ mod impl_headers;
 mod impl_instances;
 mod infer;
 mod init_order;
+mod intrinsics;
 mod items;
 mod named_types;
 mod place;
@@ -85,6 +87,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use self::body::BodyCx;
 use self::generics::Obligation;
 use self::infer::InferTable;
+use crate::datastructures::cix::CixOp;
 use crate::datastructures::instrumentation::{StaticDecl, StaticMode};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir;
@@ -210,6 +213,8 @@ pub(super) struct Checker<'p> {
     derived_eq: HashSet<DefId>,
     /// the structs and enums declared `@impl(Hash)`
     derived_hash: HashSet<DefId>,
+    /// the functions declared `@intrinsic("..")` in `cix` modules, with their operation
+    cix: HashMap<DefId, CixOp>,
     lang: LangItems,
     /// the type parameters of every generic item
     item_generics: HashMap<DefId, Generics>,
@@ -277,6 +282,7 @@ impl<'p> Checker<'p> {
             derived_fmt: HashSet::new(),
             derived_eq: HashSet::new(),
             derived_hash: HashSet::new(),
+            cix: HashMap::new(),
             lang: LangItems::default(),
             item_generics: HashMap::new(),
             obligations: Vec::new(),
@@ -351,6 +357,7 @@ impl<'p> Checker<'p> {
             init_order: self.init_order,
             runtime_inits: self.runtime_inits,
             generic_of: HashMap::new(),
+            cix: self.cix,
             bodies: self.bodies,
             main,
             generic,

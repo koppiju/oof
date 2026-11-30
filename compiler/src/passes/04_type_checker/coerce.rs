@@ -9,6 +9,7 @@ use super::numeric_notes::{inexact_int_literal_notes, numeric_mismatch_notes};
 use crate::datastructures::span::Span;
 use crate::utils::diag::{Diag, Fix};
 use crate::datastructures::types::ty::{ErrsetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
+use crate::datastructures::types::numeric::NumClass;
 
 /// identical types (including an untyped literal taking its default type)
 pub(super) const RANK_EXACT: u8 = 0;
@@ -114,6 +115,9 @@ impl<'p> Checker<'p> {
     /// Binds the literal variable `v` to `ty`; a literal takes an `ext` type of a number type as that number type
     /// would (D150).
     fn bind_var(&mut self, v: u32, ty: TyId, commit: bool) -> Option<u8> {
+        if let Some(class) = self.param_num_class(ty) {
+            return self.bind_var_to_param(v, ty, class, commit);
+        }
         let number = self.primitive_repr(ty).unwrap_or(ty);
         match self.infer.can_bind(&self.types, v, number) {
             BindCheck::Ok => {
@@ -172,6 +176,28 @@ impl<'p> Checker<'p> {
                     "use a signed type (e.g. `i64`), or a value of 0 or more",
                 );
                 self.infer.bind(v, ty);
+                Some(RANK_EXACT)
+            }
+        }
+    }
+
+    /// Binds the literal variable `v` to the type parameter `param` with a marker bound of class `class`: the
+    /// literal must fit every member of the class (`docs/language-reference/src/stdlib/numeric-bounds.md#literals`).
+    fn bind_var_to_param(&mut self, v: u32, param: TyId, class: NumClass, commit: bool) -> Option<u8> {
+        let (check, misfits) = self.literal_fits_class(v, class);
+        match check {
+            BindCheck::Ok => {
+                if commit {
+                    self.infer.bind(v, param);
+                }
+                Some(RANK_WIDEN)
+            }
+            // a float literal for an integer class: an ordinary mismatch
+            BindCheck::Incompatible if misfits.len() == class.members().len() => None,
+            _ if !commit => None,
+            _ => {
+                self.report_literal_misfit(param, class, &check, &misfits);
+                self.infer.bind(v, param);
                 Some(RANK_EXACT)
             }
         }

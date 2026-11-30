@@ -316,7 +316,9 @@ impl LinkFlow<'_> {
             | Intrinsic::Unlinked
             | Intrinsic::Owns
             | Intrinsic::Unviewed
-            | Intrinsic::Unlocked => {}
+            | Intrinsic::Unlocked
+            // the `cix` intrinsics take and return numbers and raw pointers, never links or owners
+            | Intrinsic::Cix(_) => {}
         }
     }
 }

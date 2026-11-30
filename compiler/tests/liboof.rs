@@ -1,7 +1,8 @@
 //! Tests of liboof, the library shipped with the compiler (`liboof/`):
 //!
 //! - every library module is proven entirely static: programs that use all of them get no instrumentation report
-//!   entry located in a library file (owner requirement; `--report=all`, so `lock` blocks and `assume` count too);
+//!   entry located in a library file (owner requirement; `--report=all`, so `lock` blocks and `assume` count too),
+//!   and no library function keeps an operation that may panic (checked arithmetic, an unwrap);
 //! - the parts that need the process environment (command-line arguments, environment variables, standard input)
 //!   behave as documented; `tests/programs/liboof_*.oof` cover the rest.
 
@@ -11,8 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use oof::datastructures::instrumentation::{EntryKind, Report};
-use oof::driver::{Options, compile};
-use oof::passes::resolver::{Layer, Library};
+use oof::datastructures::ir::ast::BinOp;
+use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, TerminatorKind};
+use oof::datastructures::span::Span;
+use oof::datastructures::types::ty::TyKind;
+use oof::driver::{Checked, Options, check, compile};
+use oof::passes::resolver::{DiskSources, Layer, Library};
 use oof::utils::core_dumps::disable_core_dumps;
 
 /// The programs that exercise the library: the module tests and the examples.
@@ -82,6 +87,76 @@ fn the_library_needs_no_runtime_checks() {
         .filter(|m| Layer::of_module(m) != Some(Layer::Cix))
         .collect();
     assert!(missing.is_empty(), "library modules no test program uses: {missing:?}");
+}
+
+/// No library function reached by the test programs keeps an operation that may panic: integer arithmetic whose
+/// overflow, division or shift check hybrid borrow checking could not remove, a slice with checked bounds, or a
+/// panic (a failed unwrap). Such operations are runtime checks too, even though the report does not list them.
+#[test]
+fn library_functions_cannot_panic() {
+    let mut findings = Vec::new();
+    for file in library_programs() {
+        let options = Options { report_explicit: true, ..Options::default() };
+        let checked = check(&file, &DiskSources, options)
+            .unwrap_or_else(|r| panic!("{}: {:#?}", file.display(), r.diags.iter().map(|d| &d.msg).collect::<Vec<_>>()));
+        findings.extend(panicking_operations(&checked));
+    }
+    findings.sort();
+    findings.dedup();
+    assert!(findings.is_empty(), "operations that may panic in library code:\n{}", findings.join("\n"));
+}
+
+/// The library modules whose functions still contain checked arithmetic or checked slicing; they are being
+/// converted to the `cix` operations, and the list must only shrink.
+const NOT_YET_PANIC_FREE: [&str; 10] =
+    ["std.fmt", "std.fs", "std.io", "std.path", "std.process", "std.random", "std.str", "std.time", "sal.env", "sal.rt"];
+
+/// The operations of library functions that may panic, with their function and line.
+fn panicking_operations(c: &Checked) -> Vec<String> {
+    let mut out = Vec::new();
+    for (def, body) in &c.mir.bodies {
+        let d = c.program.def(*def);
+        let module = c.program.module(d.module);
+        if !module.is_library() || NOT_YET_PANIC_FREE.contains(&module.name.as_str()) {
+            continue;
+        }
+        let at = |span: Span| {
+            let line = module.source[..span.lo.min(module.source.len())].matches('\n').count() + 1;
+            format!("`{}` ({}:{line})", d.name, module.name)
+        };
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                let StatementKind::Assign(_, rv) = &st.kind else { continue };
+                match rv {
+                    Rvalue::Binary(op, a, b) if may_panic(*op) && (is_int(c, body, a) || is_int(c, body, b)) => {
+                        out.push(format!("checked `{}` in {}", op.symbol(), at(st.origin.span)));
+                    }
+                    Rvalue::SliceOf { .. } => out.push(format!("bounds-checked slice in {}", at(st.origin.span))),
+                    _ => {}
+                }
+            }
+            if let TerminatorKind::Panic(why) = &bb.terminator.kind {
+                out.push(format!("panic ({why}) in {}", at(bb.terminator.origin.span)));
+            }
+        }
+    }
+    out
+}
+
+/// The integer operators that panic on overflow, division by zero or an out-of-range shift amount.
+fn may_panic(op: BinOp) -> bool {
+    matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr)
+}
+
+/// Whether the operand is an integer.
+fn is_int(c: &Checked, body: &Body, op: &Operand) -> bool {
+    match op {
+        Operand::Copy(p) | Operand::Move(p) if p.global.is_none() && p.projection.is_empty() => {
+            matches!(c.typed.types.kind(body.local(p.local).ty), TyKind::Int(_))
+        }
+        Operand::Const(Const::Int { .. }) => true,
+        _ => false,
+    }
 }
 
 /// A program whose own code keeps a link into its heap object: the check is the program's, and the library only

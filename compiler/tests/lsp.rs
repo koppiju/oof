@@ -752,8 +752,8 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
     let text = "use std.\nu8 main() { 0 }\n";
     let std = [
-        "cmp", "collections", "env", "fmt", "fs", "hash", "io", "mem", "path", "prelude", "process", "random", "str", "string",
-        "time",
+        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "num", "path",
+        "prelude", "process", "random", "slice", "str", "string", "time",
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);
     let text = "use \nu8 main() { 0 }\n";

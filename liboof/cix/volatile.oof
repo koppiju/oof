@@ -1,0 +1,9 @@
+// Volatile accesses (`docs/language-reference/src/stdlib/cix.md#cixvolatile`), for memory-mapped device registers: the compiler
+// never removes, merges or reorders them with each other. The pointer must be valid and aligned.
+
+use cix.num::{int}
+
+// Reads `*p`.
+@intrinsic("volatile.read") pub unsafe T read[T: int](#T p)
+// Writes `v` to `*p`.
+@intrinsic("volatile.write") pub unsafe u0 write[T: int](#mut T p, T v)

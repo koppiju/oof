@@ -4,6 +4,7 @@ use super::{Expect, unparen};
 use crate::datastructures::ir::ast::{self, BinOp, UnOp};
 use crate::datastructures::ir::hir::{Arm, ExprId, ExprKind, Lit, PatKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::numeric::NumClass;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::infer::InferTable;
@@ -36,6 +37,8 @@ impl<'p> Checker<'p> {
     /// (`docs/language-reference/src/expr/operators.md#arithmetic-operators`, `#bitwise-operators`).
     fn arith_op_defined(&mut self, op: BinOp, t: TyId) -> bool {
         match op {
+            // `%` of a type parameter needs an integer bound (`docs/language-reference/src/cix/num.md`)
+            BinOp::Rem if self.param_num_class(t).is_some() => self.is_int(t),
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => self.is_numeric(t),
             BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => self.is_int(t) || matches!(self.kind_of(t), TyKind::Bool),
             _ => false,
@@ -75,6 +78,12 @@ impl<'p> Checker<'p> {
                 }
                 let v = self.check_expr(operand, ex.hint());
                 let t = self.resolve(self.ety(v));
+                if let Some(class) = self.param_num_class(t) {
+                    if !class.is_negatable() {
+                        self.report_unsigned_param_negation(t, class, span);
+                    }
+                    return self.add_expr(ExprKind::Unary { op, operand: v }, t, span, origin);
+                }
                 let number = self.primitive_repr(t).unwrap_or(t);
                 match self.types.kind(number).clone() {
                     TyKind::Int(it) if !it.is_signed() => {
@@ -296,6 +305,14 @@ impl<'p> Checker<'p> {
                     .err(span, format!("owners cannot be compared with `{}` (type `{}`)", op.symbol(), ts))
                     .note("it is not clear whether the targets or the identities are meant")
                     .hint("compare the targets with `*a == *b`, or the identities with `&*a == &*b`");
+                self.emit(d);
+            }
+            (_, TyKind::Param { name, .. }) if self.param_num_class(t).is_some() => {
+                let class = self.param_num_class(t).map_or("num", |c| c.name());
+                let d = self
+                    .err(span, format!("operator `{}` cannot be applied to values of type `{}`", op.symbol(), ts))
+                    .note(format!("`{}` is defined for integers only, and `{name}: {class}` may be a float type", op.symbol()))
+                    .hint(format!("bound the parameter by `int` (`{name}: int`)"));
                 self.emit(d);
             }
             (_, TyKind::Param { name, .. }) if is_comparison(op) => {
@@ -530,6 +547,7 @@ impl<'p> Checker<'p> {
         if InferTable::var_of(&self.types, from).is_some() {
             let bind_to = match self.kind_of(target) {
                 TyKind::Int(_) | TyKind::Float(_) => Some(target),
+                TyKind::Param { .. } if self.param_num_class(target).is_some() => Some(target),
                 TyKind::Char => Some(self.common.u8),
                 _ => None,
             };
@@ -559,7 +577,7 @@ impl<'p> Checker<'p> {
             return c;
         }
         let (fk, tk) = (self.kind_of(from), self.kind_of(target));
-        if !self.cast_allowed(&fk, &tk) {
+        if !self.cast_allowed(&fk, &tk) && !self.param_cast_allowed(from, target) {
             let (fs, ts) = (self.ty_str(from), self.ty_str(target));
             let msg = format!("cannot convert a value of type `{}` to `{}` with `as`", fs, ts);
             let d = match self.ext_cast_error(self.err(span, msg), from, target) {
@@ -622,6 +640,30 @@ impl<'p> Checker<'p> {
             (TyKind::Raw { .. }, TyKind::Int(IntTy::Usize)) | (TyKind::Int(IntTy::Usize), TyKind::Raw { .. }) => true,
             _ => false,
         }
+    }
+
+    /// Whether `as` converts from `from` to `to` where one of them is a type parameter with a numeric marker bound:
+    /// between numbers (concrete ones or marker-bounded parameters), and from `u1` to an integer parameter.
+    fn param_cast_allowed(&mut self, from: TyId, to: TyId) -> bool {
+        let (fc, tc) = (self.param_num_class(from), self.param_num_class(to));
+        if fc.is_none() && tc.is_none() {
+            return false;
+        }
+        let number = |this: &mut Self, t: TyId| {
+            this.param_num_class(t).is_some() || matches!(this.kind_of(t), TyKind::Int(_) | TyKind::Float(_))
+        };
+        let from_bool = matches!(self.kind_of(from), TyKind::Bool) && tc.is_some_and(|c| c.is_int());
+        (number(self, from) || from_bool) && number(self, to)
+    }
+
+    /// `-x` of a type parameter whose bound `class` admits unsigned types.
+    fn report_unsigned_param_negation(&mut self, t: TyId, class: NumClass, span: Span) {
+        let ts = self.ty_str(t);
+        let d = self
+            .err(span, format!("cannot negate a value of type `{ts}`: `{ts}: {}` may be an unsigned type", class.name()))
+            .note("unary `-` needs a type parameter bounded by `signed` or `float`, whose types all have negative values")
+            .hint(format!("bound the parameter by `signed` (`{ts}: signed`)"));
+        self.emit(d);
     }
 
     /// Whether `ty` is an array type with elements of type `elem`.

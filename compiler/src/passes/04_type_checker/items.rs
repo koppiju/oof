@@ -178,6 +178,19 @@ impl<'p> Checker<'p> {
                     );
                     continue;
                 }
+                Some(tr) if self.lang.num.class_of(tr).is_some() => {
+                    let name = self.program.def(tr).name.clone();
+                    let note = self.marker_note(tr).unwrap_or_default();
+                    let label = self.def_label(tr, format!("`{name}` is a numeric marker trait of `cix.num`"));
+                    let d = self
+                        .err(item.span, format!("`{name}` cannot be implemented explicitly"))
+                        .with_label(label)
+                        .note(note)
+                        .note("the numeric marker traits promise machine numbers: one register, built-in operators")
+                        .hint("declare a trait of your own for the operations the type needs");
+                    self.emit(d);
+                    continue;
+                }
                 Some(tr) if Some(tr) == self.lang.affine => {
                     self.error_notes(
                         item.span,
@@ -348,6 +361,7 @@ impl<'p> Checker<'p> {
             self.b.pop_scope();
             let body = self.finish_body(value);
             self.check_condition_writes(&body);
+            self.check_intrinsic_uses(&body);
             self.bodies.insert(def, body);
         }
     }

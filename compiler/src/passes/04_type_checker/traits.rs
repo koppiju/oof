@@ -14,6 +14,8 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::generics::{GenericParam, Generics, LangItems, TraitImpl, TraitSig};
+use crate::datastructures::types::numeric::NumMarkers;
+use crate::passes::resolver::NUM_MODULE;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::utils::diag::Diag;
@@ -129,6 +131,13 @@ impl<'p> Checker<'p> {
             formatter: find("std.fmt", "Formatter"),
             text_formatter: find("std.fmt", "text_formatter"),
             text_finish: find("std.fmt", "text_finish"),
+            num: NumMarkers {
+                num: find(NUM_MODULE, "num"),
+                int: find(NUM_MODULE, "int"),
+                signed: find(NUM_MODULE, "signed"),
+                unsigned: find(NUM_MODULE, "unsigned"),
+                float: find(NUM_MODULE, "float"),
+            },
         };
     }
 
@@ -505,6 +514,10 @@ impl<'p> Checker<'p> {
                     && bounds.contains(&copy)
                 {
                     bounds.push(clone);
+                }
+                // a numeric marker bound implies `Clone`, `Eq`, `Ord` and `Fmt`
+                if self.lang.num.strongest(&bounds).is_some() {
+                    bounds.extend([self.lang.clone, self.lang.eq, self.lang.ord, self.lang.fmt].into_iter().flatten());
                 }
                 bounds
             }

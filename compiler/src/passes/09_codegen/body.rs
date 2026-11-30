@@ -11,6 +11,7 @@
 //! (printing, growable arrays, ...), `concurrency` (context starts, joins, locks).
 
 mod arith;
+mod cix;
 mod concurrency;
 mod intrinsics;
 mod operands;

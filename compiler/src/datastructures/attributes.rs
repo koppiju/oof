@@ -136,6 +136,14 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         doc: "the global variable has one instance per thread",
     },
     AttrSpec {
+        name: "intrinsic",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "in a module of `cix`: the body-less function is implemented by the compiler as the intrinsic named by the \
+              string argument (`@intrinsic(\"llvm.ctpop\")`)",
+    },
+    AttrSpec {
         name: "static",
         targets: &[AttrTarget::Fn, AttrTarget::Impl, AttrTarget::Module],
         args: &["bounds"],
@@ -158,9 +166,12 @@ pub fn attribute(name: &str) -> Option<&'static AttrSpec> {
     ATTRIBUTES.iter().find(|a| a.name == name)
 }
 
-/// The attributes that may be written on `target`.
+/// The attributes that only modules of liboof may write (`@intrinsic` in `cix`): programs are not offered them.
+const LIBRARY_ONLY: [&str; 1] = ["intrinsic"];
+
+/// The attributes that a program may write on `target` (without the ones reserved for liboof).
 pub fn attributes_for(target: AttrTarget) -> impl Iterator<Item = &'static AttrSpec> {
-    ATTRIBUTES.iter().filter(move |a| a.applies_to(target))
+    ATTRIBUTES.iter().filter(move |a| a.applies_to(target) && !LIBRARY_ONLY.contains(&a.name))
 }
 
 #[cfg(test)]

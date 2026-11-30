@@ -880,7 +880,9 @@ impl<'r> LinkFlow<'r> {
             | Intrinsic::Unlinked
             | Intrinsic::Owns
             | Intrinsic::Unviewed
-            | Intrinsic::Unlocked => BTreeSet::new(),
+            | Intrinsic::Unlocked
+            // the `cix` intrinsics take and return numbers and raw pointers, never links or owners
+            | Intrinsic::Cix(_) => BTreeSet::new(),
         }
     }
 
@@ -1082,7 +1084,9 @@ pub(super) fn addressed_locals(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
 ///
 /// - a whole operand of a comparison (D163), which yields only a truth value,
 /// - an argument of a call of a foreign function declared `@noescape`, which uses the pointer only during the
-///   call and neither keeps nor returns it (the obligation its declaration takes on), or
+///   call and neither keeps nor returns it (the obligation its declaration takes on),
+/// - a pointer operand of an integer-only `cix` intrinsic (atomic and volatile accesses, `prefetch`), which reads
+///   and writes the integer at the address and never makes a link from it, or
 /// - the operand of a conversion into another contained raw pointer (`(s as #char) as #u8`).
 ///
 /// A link converted to such a pointer (`&*head as #Node == tail as #Node`, `buf as #mut u8` passed to `read`) or an
@@ -1145,11 +1149,16 @@ fn escaping_uses(st: &StatementKind, contained: &BTreeSet<Local>) -> Vec<Local> 
 }
 
 /// The locals that the terminator `t` uses other than as a whole argument of a call of a `@noescape` foreign
-/// function.
+/// function or of an integer-only `cix` intrinsic.
 fn escaping_terminator_uses(rel: &TypeRel, t: &Terminator) -> Vec<Local> {
     let mut used = mentions_of_terminator(t);
-    if let TerminatorKind::Call { callee: Callee::Fn(f), args, .. } = &t.kind
-        && rel.tcx.typed.fns.get(f).is_some_and(|sig| sig.noescape)
+    let contains = |callee: &Callee| match callee {
+        Callee::Fn(f) => rel.tcx.typed.fns.get(f).is_some_and(|sig| sig.noescape),
+        Callee::Intrinsic { kind: Intrinsic::Cix(call), .. } => call.op.accesses_integers_only(),
+        _ => false,
+    };
+    if let TerminatorKind::Call { callee, args, .. } = &t.kind
+        && contains(callee)
     {
         for whole in args.iter().filter_map(|a| a.place()?.whole_local()) {
             if let Some(i) = used.iter().position(|l| *l == whole) {

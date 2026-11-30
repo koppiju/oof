@@ -1313,3 +1313,33 @@ fn lock_binding_lives_until_the_end_of_the_block() {
     let binding_ends = f.find("DestroyGroup([_3])").expect("the binding ends");
     assert!(view_ends < binding_ends && f.find("_4 = const 2_i32").unwrap() < binding_ends, "{f}");
 }
+
+/// Like [`build`], with monomorphization: the bodies of generic instances.
+fn build_monomorphized(src: &str) -> Built {
+    let mut diags = Diags::default();
+    let mut program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert!(errors.is_empty(), "front end errors: {errors:#?}");
+    let (mut typed, mono_errors) = oof::passes::monomorphization::run(&mut program, typed);
+    assert!(mono_errors.is_empty(), "monomorphization errors: {mono_errors:#?}");
+    let lift_errors = mir_build::lift(&mut program, &mut typed);
+    assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
+    let mir = mir_build::build(&program, &typed);
+    Built { program, typed, mir }
+}
+
+/// A numeric marker bound costs nothing: the instance of a generic body is the MIR of the same body written for the
+/// concrete type, with the same (checked) arithmetic, comparisons and conversions.
+#[test]
+fn marker_bounded_instances_are_the_concrete_code() {
+    let b = build_monomorphized(
+        "use cix.num::{int}\n\
+         T f[T: int](T a, T b) { if a < b { (a + b * 3) % b } else { (a - 1) & b as T } }\n\
+         u8 g(u8 a, u8 b) { if a < b { (a + b * 3) % b } else { (a - 1) & b as u8 } }\n\
+         u8 main() { f(1u8, 2u8) + g(1, 2) }",
+    );
+    // the bodies without the header line, which names the function
+    let body = |name: &str| b.pretty(name).split_once('\n').map(|(_, rest)| rest.to_string()).unwrap_or_default();
+    assert_eq!(body("f[u8]"), body("g"));
+}

@@ -18,6 +18,7 @@ impl Cx<'_> {
         let dest_zst = dty.map(|t| self.is_zst(t)).unwrap_or(true);
         match i {
             Intrinsic::Print | Intrinsic::Println => self.print(f, args, i == Intrinsic::Println),
+            Intrinsic::Cix(call) => self.cix(f, call, args, d),
             Intrinsic::Len => {
                 let Some(p) = args.first().and_then(Operand::place) else { return String::new() };
                 let pc = self.place(f, p);

@@ -184,8 +184,9 @@ checks (see the open problems in the release notes for the shapes the analysis c
 Byte-string helpers on `[]char` (characters are bytes; Unicode is planned for `std.utf`): `equal`, `starts_with`,
 `ends_with`, `find` and `find_char`/`rfind_char` (→ `?usize`), `contains`, `trim`, `trim_start`, `trim_end`
 (→ subslices of the argument), `is_space`, `is_digit`, and the allocating `copy`, `concat`, `split(s, char)`,
-`lines`, `to_upper`, `to_lower`. `u64 parse_u64([]char)` and `i64 parse_i64([]char)` fail with
-`errset ParseErr ( EMPTY, INVALID_DIGIT, OVERFLOW )`.
+`lines`, `to_upper`, `to_lower`. `u64 parse_u64([]char)` and `i64 parse_i64([]char)` are
+`std.num::parse` for these types and fail with its `ParseErr` (`EMPTY`, `INVALID_DIGIT`, `OVERFLOW`,
+`INVALID_RADIX`); [`std.num`](num.md) parses every integer type in any base.
 
 ## `std.path`
 

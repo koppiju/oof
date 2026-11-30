@@ -1,0 +1,141 @@
+// Algorithms on slices (`docs/language-reference/src/stdlib/slice.md`): searching, reversing, rotating and sorting in
+// place. Nothing allocates and nothing fails.
+
+use cix.arith
+
+// The index of the first element equal to `x`, or `none`.
+pub ?usize index_of[T: Eq]([]T s, &T x) {
+    for i in 0..s.len {
+        if s[i] == *x { return i }
+    }
+    none
+}
+
+// The index of the last element equal to `x`, or `none`.
+pub ?usize last_index_of[T: Eq]([]T s, &T x) {
+    mut ?usize found = none
+    for i in 0..s.len {
+        if s[i] == *x { found = i }
+    }
+    found
+}
+
+// Whether an element equals `x`.
+pub u1 contains[T: Eq]([]T s, &T x) { *x in s }
+
+// Whether `s` begins with the elements of `prefix`.
+pub u1 starts_with[T: Eq]([]T s, []T prefix) {
+    for i in 0..prefix.len {
+        if i < s.len {
+            if s[i] != prefix[i] { return false }
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+// The number of elements equal to `x`.
+pub usize count[T: Eq]([]T s, &T x) {
+    mut usize n = 0
+    for i in 0..s.len {
+        // at most `s.len` elements are counted, so this never wraps
+        if s[i] == *x { n = arith::add_wrap(n, 1) }
+    }
+    n
+}
+
+// Reverses the order of the elements.
+pub u0 reverse[T: Copy]([]mut T s) {
+    for lo in 0..s.len / 2 {
+        swap_at(s, lo, arith::sub_wrap(arith::sub_wrap(s.len, lo), 1))
+    }
+}
+
+// Whether the elements are in ascending order.
+pub u1 is_sorted[T: Ord]([]T s) {
+    for i in 1..s.len {
+        k := arith::sub_wrap(i, 1)
+        if less_at(s, i, k) { return false }
+    }
+    true
+}
+
+// Sorts the elements in ascending order, in place (insertion sort: stable; fast for short or nearly sorted slices).
+pub u0 sort[T: Ord + Copy]([]mut T s) {
+    for i in 1..s.len {
+        // moves `s[i]` down while it is smaller than its left neighbour
+        mut usize j = i
+        while j > 0 {
+            k := arith::sub_wrap(j, 1)
+            if !less_at(s, j, k) { break }
+            swap_at(s, j, k)
+            j = k
+        }
+    }
+}
+
+// The index of an element equal to `x` in the sorted slice `s`, or `none`.
+pub ?usize binary_search[T: Ord]([]T s, &T x) {
+    mut usize lo = 0
+    mut usize hi = s.len
+    while lo < hi {
+        // `lo < hi <= s.len`, so neither operation wraps and `mid < hi`
+        mid := arith::add_wrap(lo, arith::shr_wrap(arith::sub_wrap(hi, lo), 1))
+        if mid < s.len {
+            if s[mid] < *x {
+                lo = arith::add_wrap(mid, 1)
+            } else if s[mid] > *x {
+                hi = mid
+            } else {
+                return mid
+            }
+        } else {
+            return none
+        }
+    }
+    none
+}
+
+// The minimum element, or `none` for an empty slice.
+pub ?T min[T: Ord + Copy]([]T s) {
+    mut ?T m = none
+    for x in s {
+        m = match m {
+            some(v) if !(x < v) => v,
+            _ => x,
+        }
+    }
+    m
+}
+
+// The maximum element, or `none` for an empty slice.
+pub ?T max[T: Ord + Copy]([]T s) {
+    mut ?T m = none
+    for x in s {
+        m = match m {
+            some(v) if !(x > v) => v,
+            _ => x,
+        }
+    }
+    m
+}
+
+// Exchanges `s[a]` and `s[b]` (nothing if either is out of range).
+u0 swap_at[T: Copy]([]mut T s, usize a, usize b) {
+    if a < s.len {
+        if b < s.len {
+            t := s[a]
+            s[a] = s[b]
+            s[b] = t
+        }
+    }
+}
+
+// Whether `s[a] < s[b]` (`false` if either is out of range).
+u1 less_at[T: Ord]([]T s, usize a, usize b) {
+    if a < s.len {
+        if b < s.len { return s[a] < s[b] }
+    }
+    false
+}

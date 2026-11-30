@@ -4,9 +4,10 @@
 //! concrete function.
 
 use super::Mono;
-use crate::datastructures::ir::hir::{Body, ExprKind, PatKind};
+use crate::datastructures::cix::{AtomicOrdering, CixCall, CixOp, constant_ordering};
+use crate::datastructures::ir::hir::{Body, ExprId, ExprKind, Intrinsic, Lit, PatKind};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 
 impl Mono<'_> {
     /// Rewrites `body` for the type arguments `args` of its instance (empty for a concrete function).
@@ -29,6 +30,11 @@ impl Mono<'_> {
             let ty = body.exprs[i].ty;
             let mut kind = std::mem::replace(&mut body.exprs[i].kind, ExprKind::Error);
             match &mut kind {
+                ExprKind::Call { callee, ty_args, args: call_args } if self.typed.cix.contains_key(callee) => {
+                    let op = self.typed.cix[callee];
+                    let ty_args: Vec<TyId> = ty_args.iter().map(|t| self.concrete(*t, args)).collect();
+                    kind = self.cix_call(body, op, &ty_args, std::mem::take(call_args));
+                }
                 ExprKind::Call { callee, ty_args, .. } | ExprKind::FnRef { def: callee, ty_args } => {
                     let concrete: Vec<TyId> = ty_args.iter().map(|t| self.concrete_keeping_exts(*t, args)).collect();
                     *callee = self.resolve_callee(*callee, &concrete);
@@ -61,6 +67,24 @@ impl Mono<'_> {
         }
     }
 
+    /// A call of the intrinsic `op` with the concrete type arguments `ty_args` and the arguments `args`: a constant
+    /// for a type query of `cix.num`, else the intrinsic with its constant orderings (removed from the arguments;
+    /// the type checker made sure they are constants).
+    fn cix_call(&self, body: &Body, op: CixOp, ty_args: &[TyId], args: Vec<ExprId>) -> ExprKind {
+        if op.is_type_query() {
+            let ty = ty_args.first().map(|t| self.typed.types.kind(*t).clone());
+            return ExprKind::Lit(type_query(op, ty.as_ref()));
+        }
+        let ordering_params = op.spec().orderings;
+        let mut orderings = [AtomicOrdering::SeqCst; 2];
+        for (slot, &param) in orderings.iter_mut().zip(ordering_params) {
+            let arg = args.get(param).map(|a| &body.expr(*a).kind);
+            *slot = arg.and_then(|a| constant_ordering(&self.program.defs, a)).unwrap_or(AtomicOrdering::SeqCst);
+        }
+        let values = args.into_iter().enumerate().filter(|(i, _)| !ordering_params.contains(i)).map(|(_, a)| a).collect();
+        ExprKind::Intrinsic { kind: Intrinsic::Cix(CixCall { op, orderings }), args: values }
+    }
+
     /// The variant of the enum instance `ty` (an enum type, or a link or owner to one) that corresponds to the
     /// variant `variant` of its generic enum; `variant` itself if its enum is not generic.
     fn instance_variant(&self, variant: DefId, ty: TyId) -> DefId {
@@ -77,5 +101,22 @@ impl Mono<'_> {
                 _ => return variant,
             }
         }
+    }
+}
+
+/// The value of the type query `op` of `cix.num` for the type `ty`.
+fn type_query(op: CixOp, ty: Option<&TyKind>) -> Lit {
+    let (bits, range, signed) = match ty {
+        Some(TyKind::Int(i)) => (i.bits(), i.range(), i.is_signed()),
+        Some(TyKind::Float(FloatTy::F32)) => (32, (0, 0), true),
+        Some(TyKind::Float(FloatTy::F64)) => (64, (0, 0), true),
+        _ => (0, (0, 0), false),
+    };
+    match op {
+        CixOp::Bits => Lit::Int(bits as u128),
+        // literals of negative values are stored in two's complement (as the type checker stores them)
+        CixOp::MinValue => Lit::Int(range.0 as u128),
+        CixOp::MaxValue => Lit::Int(range.1 as u128),
+        _ => Lit::Bool(signed),
     }
 }

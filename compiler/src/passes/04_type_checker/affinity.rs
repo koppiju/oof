@@ -72,15 +72,16 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Where values of the type may be destroyed implicitly. A type parameter is affine if it is bounded by `Copy`
-    /// or `Affine`; a struct or enum is affine as its destructor says (its fields are the destructor's business).
+    /// Where values of the type may be destroyed implicitly. A type parameter is affine if it is bounded by `Copy`,
+    /// `Affine` or a numeric marker; a struct or enum is affine as its destructor says (its fields are the destructor's business).
     pub(super) fn affinity(&mut self, ty: TyId) -> Affinity {
         let ty = self.resolve(ty);
         match self.kind_of(ty) {
             TyKind::Promise(_) | TyKind::Raw { own: true, .. } => Affinity::Nowhere,
             TyKind::Param { index, .. } => {
                 let bounds = self.generics.params.get(index as usize).map(|p| p.bounds.clone()).unwrap_or_default();
-                let affine = [self.lang.copy, self.lang.affine].into_iter().flatten().any(|b| bounds.contains(&b));
+                let affine = [self.lang.copy, self.lang.affine].into_iter().flatten().any(|b| bounds.contains(&b))
+                    || self.lang.num.strongest(&bounds).is_some();
                 if affine { Affinity::Everywhere } else { Affinity::Nowhere }
             }
             TyKind::Ext { .. } => match self.ext_repr(ty) {

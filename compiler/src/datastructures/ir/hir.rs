@@ -11,6 +11,7 @@
 //! Every expression keeps the `NodeId` of the AST node it was created from (`origin`), which
 //! identifies the source construct for diagnostics and stable instrumentation ids.
 
+use crate::datastructures::cix::CixCall;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
@@ -567,6 +568,9 @@ pub enum Intrinsic {
     Unviewed,
     /// `unlocked`: the thread holds no lock on shared-mutable storage (the deadlock check `D` would succeed)
     Unlocked,
+    /// a call of a function declared `@intrinsic` in `cix` (made by monomorphization); `args` are the value
+    /// arguments, without the constant orderings, which are part of the call
+    Cix(CixCall),
 }
 
 impl Intrinsic {
@@ -588,6 +592,7 @@ impl Intrinsic {
             Intrinsic::Owns => "owns",
             Intrinsic::Unviewed => "unviewed",
             Intrinsic::Unlocked => "unlocked",
+            Intrinsic::Cix(call) => call.op.spec().name,
         }
     }
 

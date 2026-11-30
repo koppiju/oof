@@ -1,0 +1,16 @@
+// Three-way comparison and rounding (`docs/language-reference/src/stdlib/cix.md#cixcmp`).
+
+use cix.num::{int, float}
+
+// -1, 0 or 1 as `a` is less than, equal to or greater than `b`.
+@intrinsic("cmp") pub i8 compare[T: int](T a, T b)
+// The largest integral value not above `x`.
+@intrinsic("llvm.floor") pub T floor[T: float](T x)
+// The smallest integral value not below `x`.
+@intrinsic("llvm.ceil") pub T ceil[T: float](T x)
+// `x` rounded toward zero.
+@intrinsic("llvm.trunc") pub T trunc[T: float](T x)
+// `x` rounded to the nearest integral value, halfway cases away from zero.
+@intrinsic("llvm.round") pub T round[T: float](T x)
+// `x` rounded to the nearest integral value, halfway cases to the even one.
+@intrinsic("llvm.roundeven") pub T round_even[T: float](T x)

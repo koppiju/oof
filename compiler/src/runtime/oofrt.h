@@ -15,6 +15,7 @@
 #ifndef OOFRT_H
 #define OOFRT_H
 
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -29,6 +30,42 @@
  * `__GNUC__` too but has no such pass). */
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize("no-ipa-modref")
+#endif
+
+/* Helpers of the C lowering of the `cix` intrinsics (`passes/09_codegen/body/cix.rs`). */
+
+/* `llvm.bitreverse` of 64 bits (narrower types shift the result right); GCC has no `__builtin_bitreverse64`. */
+static inline uint64_t oofrt_bitreverse64(uint64_t x) {
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_bitreverse64)
+    return __builtin_bitreverse64(x);
+#endif
+#endif
+    x = ((x >> 1) & 0x5555555555555555ULL) | ((x & 0x5555555555555555ULL) << 1);
+    x = ((x >> 2) & 0x3333333333333333ULL) | ((x & 0x3333333333333333ULL) << 2);
+    x = ((x >> 4) & 0x0F0F0F0F0F0F0F0FULL) | ((x & 0x0F0F0F0F0F0F0F0FULL) << 4);
+    return __builtin_bswap64(x);
+}
+
+/* `cix.hint::spin_loop`: the processor's busy-wait hint. */
+#if defined(__x86_64__) || defined(__i386__)
+#define OOFRT_SPIN_LOOP() __builtin_ia32_pause()
+#elif defined(__aarch64__) || defined(__arm__)
+#define OOFRT_SPIN_LOOP() __asm__ volatile("yield")
+#else
+#define OOFRT_SPIN_LOOP() ((void)0)
+#endif
+
+/* `cix.hint::debug_trap`: stops in an attached debugger; without `__builtin_debugtrap` (GCC) a breakpoint
+ * instruction. */
+#if defined(__has_builtin) && __has_builtin(__builtin_debugtrap)
+#define OOFRT_DEBUG_TRAP() __builtin_debugtrap()
+#elif defined(__x86_64__) || defined(__i386__)
+#define OOFRT_DEBUG_TRAP() __asm__ volatile("int3")
+#elif defined(__aarch64__)
+#define OOFRT_DEBUG_TRAP() __asm__ volatile("brk #0xf000")
+#else
+#define OOFRT_DEBUG_TRAP() __builtin_trap()
 #endif
 
 /* The assembler name of the C symbol `name` (a string literal). Functions declared in an `extern "C"` block are
