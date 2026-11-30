@@ -82,7 +82,8 @@ array lengths. A constant expression is one of:
 - an enum variant without payload, or an error id,
 - a unary or binary operator applied to constant operands (except assignment operators), or a conversion
   `c as T` between primitive types or from an enum to an integer,
-- `sizeof(T)`,
+- `sizeof(T)` (in an array length or enum discriminant only of a type with a fixed size, see
+  [`sizeof`](../expr/operators.md#typeof-and-sizeof)),
 - an array literal `[c1, ..., cn]` or repetition `[c; N]` of constant elements,
 - `some(c)`,
 - a call of a struct's field-wise constructor or a payload-carrying enum variant with constant arguments, if the

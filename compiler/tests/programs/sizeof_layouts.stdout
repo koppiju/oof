@@ -1,0 +1,11 @@
+scalars 1 2 4 8 8 1 1 4 8
+pointer 8 array 6
+structs 24 32
+mixed 1 2 3
+nested 5 9 true
+shape 6
+optional 11
+link none
+slice none
+generic true 2 global true
+links true true true

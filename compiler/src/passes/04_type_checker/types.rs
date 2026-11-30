@@ -374,20 +374,6 @@ impl<'p> Checker<'p> {
         )
     }
 
-    /// Size in bytes of primitive types (for `sizeof` in constant expressions).
-    pub(super) fn primitive_size(&self, ty: TyId) -> Option<u64> {
-        Some(match self.types.kind(ty) {
-            TyKind::Unit => 0,
-            TyKind::Bool | TyKind::Char => 1,
-            TyKind::Int(it) => (it.bits() / 8) as u64,
-            TyKind::Float(FloatTy::F32) => 4,
-            TyKind::Float(FloatTy::F64) => 8,
-            TyKind::Raw { .. } => 8,
-            TyKind::Array { elem, len } => self.primitive_size(*elem)? * len,
-            _ => return None,
-        })
-    }
-
     /// The kind of the (resolved) type.
     pub(super) fn kind_of(&mut self, ty: TyId) -> TyKind {
         let ty = self.resolve(ty);

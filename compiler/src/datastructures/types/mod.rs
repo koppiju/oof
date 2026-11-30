@@ -5,6 +5,7 @@ pub mod conditions;
 pub mod def;
 pub mod display;
 pub mod generics;
+pub mod layout;
 pub mod numeric;
 pub mod sigs;
 pub mod ty;

@@ -87,9 +87,16 @@ impl<'p> Checker<'p> {
             }
             K::Sizeof(ty) => {
                 let t = self.lower_ty_in(module, ty);
-                match self.primitive_size(t) {
+                match self.types.fixed_size(t) {
                     Some(s) => s as i128,
-                    None => return Err("`sizeof` of this type is not supported in constant expressions yet".into()),
+                    None => {
+                        let t = self.ty_str(t);
+                        return Err(format!(
+                            "`sizeof({t})` is not a compile-time constant: the size of `{t}` depends on the layout \
+                             the code generator chooses (only scalars, raw and function pointers and non-empty \
+                             arrays of them have a fixed size)"
+                        ));
+                    }
                 }
             }
             K::Path { path, .. } => match self.program.resolve_path(module, path) {

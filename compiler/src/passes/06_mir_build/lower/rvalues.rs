@@ -4,7 +4,7 @@ use super::Builder;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
 use crate::datastructures::ir::mir::{AggregateKind, Const, Operand, Place, Projection, Rvalue, StatementKind};
-use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
+use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl Builder<'_, '_> {
     /// The rvalue of an expression; expressions with control flow are evaluated into a temporary first.
@@ -79,7 +79,10 @@ impl Builder<'_, '_> {
                     });
                     Rvalue::SliceOf { mutable, place: p, lo, hi, checked: true }
                 }
-                ExprKind::SizeOf(t) => Rvalue::Use(this.usize_const(this.size_of(*t) as u128)),
+                ExprKind::SizeOf(t) => match this.tcx.typed.types.fixed_size(*t) {
+                    Some(size) => Rvalue::Use(this.usize_const(u128::from(size))),
+                    None => Rvalue::SizeOf(*t),
+                },
                 _ => Rvalue::Use(Operand::Move(this.eval_to_temp(e))),
             }
         })
@@ -126,23 +129,6 @@ impl Builder<'_, '_> {
                 matches!(self.kind(*i), TyKind::Link { mutable: true, .. } | TyKind::Slice { mutable: true, .. })
             }
             _ => false,
-        }
-    }
-
-    /// `sizeof(T)` in bytes.
-    fn size_of(&self, ty: TyId) -> u64 {
-        match self.kind(ty) {
-            TyKind::Int(i) => i.bits() as u64 / 8,
-            TyKind::Bool | TyKind::Char => 1,
-            TyKind::Float(FloatTy::F32) => 4,
-            TyKind::Float(FloatTy::F64) => 8,
-            TyKind::Owner { .. } | TyKind::Raw { .. } | TyKind::Fn(_) => 8,
-            TyKind::Link { .. } => 16,
-            TyKind::Slice { .. } | TyKind::Buffer(_) => 24,
-            TyKind::Errset(_) => 4,
-            TyKind::Array { elem, len } => self.size_of(*elem) * len,
-            // TODO: struct layout (C ABI) for sizeof of aggregates
-            _ => 0,
         }
     }
 }

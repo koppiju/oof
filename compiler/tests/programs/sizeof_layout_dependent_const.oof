@@ -1,0 +1,11 @@
+//@ compile-fail: `sizeof(Pair)` is not a compile-time constant
+// An array length may only take `sizeof` of a type whose size does not depend on the layout the code generator
+// chooses (scalars, raw and function pointers, non-empty arrays of them): `sizeof(u32)` is fine, `sizeof(Pair)` is
+// not (a global initializer may use it: it is computed when the program starts, see `sizeof_layouts.oof`).
+struct Pair(u32 a, u8 b)
+
+u8 main() {
+    [u8; sizeof(u32) * 2] words = [0; 8]
+    [u8; sizeof(Pair)] bytes = [0; 8]
+    0
+}

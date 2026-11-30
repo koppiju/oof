@@ -196,30 +196,36 @@ fn programs_interleaved_repr() {
     run_all(OwnershipRepr::Interleaved);
 }
 
-/// The concurrent programs (`concurrency_*` with `//@ run`) are free of data races: built with ThreadSanitizer
-/// (`OOFC_CFLAGS=-fsanitize=thread`) in both modes of hybrid borrow checking, they run without reports. Skipped if
-/// the C compiler cannot build with ThreadSanitizer.
-#[test]
-fn concurrent_programs_are_race_free() {
-    disable_core_dumps();
+/// The programs to run (`//@ run`) whose source satisfies `select`, sorted.
+fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
-    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("programs-tsan");
-    std::fs::create_dir_all(&out_dir).unwrap();
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("concurrency_")))
         .filter(|p| p.extension().is_some_and(|e| e == "oof"))
-        .filter(|p| directives(&std::fs::read_to_string(p).unwrap()).run)
+        .filter(|p| {
+            let src = std::fs::read_to_string(p).unwrap();
+            directives(&src).run && select(p, &src)
+        })
         .collect();
     files.sort();
+    files
+}
+
+/// Builds every program of `files` with the sanitizer flags `cflags` (through `OOFC_CFLAGS`) in both modes of hybrid
+/// borrow checking and runs it. Returns the runs that fail or whose stderr mentions `sanitizer`, or `None` if the C
+/// compiler cannot build with the sanitizer.
+fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(&str, &str)]) -> Option<Vec<String>> {
+    disable_core_dumps();
+    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("programs-{}", sanitizer.to_lowercase()));
+    std::fs::create_dir_all(&out_dir).unwrap();
     let mut failures = Vec::new();
-    for f in &files {
+    for f in files {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         for mode in ["optimized", "full"] {
             let exe = out_dir.join(format!("{name}.{mode}"));
             let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
-                .env("OOFC_CFLAGS", "-fsanitize=thread -g")
+                .env("OOFC_CFLAGS", cflags)
                 .arg("build")
                 .arg(f)
                 .arg("-o")
@@ -228,15 +234,41 @@ fn concurrent_programs_are_race_free() {
                 .output()
                 .expect("run the compiler");
             if !built.status.success() {
-                eprintln!("skipping: cannot build with ThreadSanitizer ({name})");
-                return;
+                eprintln!("skipping: cannot build with {sanitizer} ({name})");
+                return None;
             }
-            let run = Command::new(&exe).output().expect("run the program");
+            let run = Command::new(&exe).envs(env.iter().copied()).output().expect("run the program");
             let stderr = String::from_utf8_lossy(&run.stderr);
-            if !run.status.success() || stderr.contains("ThreadSanitizer") {
+            if !run.status.success() || stderr.contains(sanitizer) {
                 failures.push(format!("{name} ({mode}):\n{stderr}"));
             }
         }
     }
-    assert!(failures.is_empty(), "data races or failures:\n{}", failures.join("\n"));
+    Some(failures)
+}
+
+/// The concurrent programs (`concurrency_*` with `//@ run`) are free of data races: built with ThreadSanitizer
+/// (`OOFC_CFLAGS=-fsanitize=thread`) in both modes of hybrid borrow checking, they run without reports. Skipped if
+/// the C compiler cannot build with ThreadSanitizer.
+#[test]
+fn concurrent_programs_are_race_free() {
+    let concurrent = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("concurrency_"));
+    let files = run_programs_where(|p, _| concurrent(p));
+    if let Some(failures) = sanitized_failures(&files, "-fsanitize=thread -g", "ThreadSanitizer", &[]) {
+        assert!(failures.is_empty(), "data races or failures:\n{}", failures.join("\n"));
+    }
+}
+
+/// The programs that manage raw memory themselves (`//@ run` programs calling `malloc`) stay inside their
+/// allocations: built with AddressSanitizer (`OOFC_CFLAGS=-fsanitize=address`) in both modes, they run without
+/// reports. This checks that `sizeof` covers the C type the backend emits (`sizeof_layouts.oof`). Skipped if the C
+/// compiler cannot build with AddressSanitizer.
+#[test]
+fn raw_memory_programs_are_asan_clean() {
+    let files = run_programs_where(|_, src| src.contains("malloc("));
+    // leak detection is off: programs may keep raw blocks on purpose (macOS has no LeakSanitizer anyway)
+    let env = [("ASAN_OPTIONS", "detect_leaks=0")];
+    if let Some(failures) = sanitized_failures(&files, "-fsanitize=address -g", "AddressSanitizer", &env) {
+        assert!(failures.is_empty(), "memory errors or failures:\n{}", failures.join("\n"));
+    }
 }

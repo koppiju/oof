@@ -344,12 +344,25 @@ v[i] = make(&mut v)           // make runs before v[i] is located; it may resize
 
 ## `typeof` and `sizeof`
 
-- `sizeof(T)` is a constant expression of type `usize`: the size of a value of type `T` in bytes, including padding.
-  `sizeof(u0)` is `0`.
+- `sizeof(T)` has type `usize`: the size of a value of type `T` in bytes, including padding. It is exactly the size
+  of the C type the compiler emits for `T` (C's `sizeof`), so a block of `sizeof(T)` bytes, e.g. from `malloc`, holds
+  a value of type `T` (see [Unsafe code](../unsafe.md)). The size of a type parameter is the size of its type
+  argument.
+  - Fixed sizes, the same for every representation the compiler may choose: `sizeof(u0)` is `0`; `u1` (boolean) and
+    `char` are `1`; the integer types `u8` ... `u64`, `i8` ... `i64` are their width in bytes, `usize`/`isize` `8`;
+    `f32` is `4`, `f64` `8`; an error set is `4`; raw pointers (`#T`, `#mut T`, `#own T`) and function types are `8`
+    (all supported targets are 64-bit); an array `[T; N]` with `N > 0` of such a `T` with a nonzero size is
+    `N * sizeof(T)`. Only these sizes are constant expressions usable in array lengths and enum discriminants.
+  - Layout-dependent sizes: structs, enums, tuples, optionals, links, slices, owners, growable arrays, promises and
+    arrays of them have the size of their C layout (C alignment and padding rules), which depends on representation
+    choices of the compiler: a link, for instance, is one pointer wide where the compiler proves its root is not needed
+    and two words otherwise. Their `sizeof` is computed by the C compiler: it may be used in function bodies and in
+    global initializers, but an array length `[u8; sizeof(Point)]` is a compile error.
 - `typeof(e)` yields the name of the static type of `e` as a string literal (type `&[char; N]`), for example `"u32"`,
   `"[]mut u8"` or `"std.io::File"`. `e` is not evaluated.
 
 ```oof
 usize n = sizeof(u64)             // 8
+usize p = sizeof(Point)           // 8 for `struct Point(u32 x, u32 y)`: the size of its C struct
 []char t = typeof(1u8 + 2)       // "u8"
 ```
