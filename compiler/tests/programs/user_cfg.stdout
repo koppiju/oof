@@ -1,0 +1,6 @@
+removed 3 of 7
+passes 3
+block 0: in 1 out 7 preds 0 succs 1
+block 1: in 7 out 7 preds 2 succs 2
+block 2: in 7 out 7 preds 1 succs 1
+block 3: in 4 out 0 preds 1 succs 0

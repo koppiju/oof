@@ -1,0 +1,142 @@
+//@ run
+// Word frequencies with a hand-written chained hash table (the "k-nucleotide" / "word count" kernel of the
+// benchmarks game and of K&R section 6.6 "Table lookup"): buckets own chains of entries, the table grows by
+// rehashing, entries can be deleted, and the result is sorted through an array of links to the entries.
+// Written from scratch.
+use std.io
+
+struct Entry(
+    []char key,
+    u32 count,
+    ?*mut Entry next,
+)
+
+struct Table(
+    [?*mut Entry] buckets,
+    usize len,
+)
+
+u1 same([]char a, []char b) {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+u64 hash([]char s) {
+    mut u64 h = 5381
+    for c in s { h = (h * 33 + c as u8 as u64) % 4294967291 }
+    h
+}
+
+impl Table {
+    Self with(usize n) {
+        mut buckets := new [?*mut Entry]
+        for i in 0..n { buckets.push(none) }
+        Table(buckets, 0)
+    }
+
+    ?&mut Entry mut.lookup([]char key) {
+        mut ?&mut Entry cur = this.buckets[hash(key) as usize % this.buckets.len]
+        while some(e) = cur {
+            if same(e.key, key) { return some(e) }
+            cur = e.next
+        }
+        none
+    }
+
+    // the entry of `key`, created with count 0 if it is new
+    &mut Entry mut.entry([]char key) {
+        if some(e) = this.lookup(key) { return e }
+        if this.len >= this.buckets.len * 2 { this.grow() }
+        slot := hash(key) as usize % this.buckets.len
+        mut e := new Entry(key, 0, this.buckets[slot])
+        r := &mut *e
+        this.buckets[slot] = some(e)
+        this.len += 1
+        r
+    }
+
+    u0 mut.grow() {
+        n := this.buckets.len * 2
+        mut bigger := new [?*mut Entry]
+        for i in 0..n { bigger.push(none) }
+        for i in 0..this.buckets.len {
+            mut ?*mut Entry chain = this.buckets[i]
+            while some(mut e) = chain {
+                chain = e.next
+                slot := hash(e.key) as usize % n
+                e.next = bigger[slot]
+                bigger[slot] = some(e)
+            }
+        }
+        this.buckets = bigger
+    }
+
+    u1 mut.remove([]char key) {
+        slot := hash(key) as usize % this.buckets.len
+        mut &mut ?*mut Entry link = &mut this.buckets[slot]
+        loop {
+            if some(e) = &mut *link {
+                if same(e.key, key) { break }
+                link = &mut e.next
+            } else {
+                return false
+            }
+        }
+        mut ?*mut Entry victim = *link
+        if some(mut v) = victim { *link = v.next }
+        this.len -= 1
+        true
+    }
+}
+
+u1 letter(char c) { c >= 'a' && c <= 'z' }
+
+u0 count_words(&mut Table t, []char text) {
+    mut usize i = 0
+    while i < text.len {
+        while i < text.len && !letter(text[i]) { i += 1 }
+        start := i
+        while i < text.len && letter(text[i]) { i += 1 }
+        if i > start {
+            e := t.entry(text[start..i])
+            e.count += 1
+        }
+    }
+}
+
+u1 before(&Entry a, &Entry b) {
+    if a.count != b.count { return a.count > b.count }
+    n := if a.key.len < b.key.len { a.key.len } else { b.key.len }
+    for i in 0..n {
+        if a.key[i] != b.key[i] { return a.key[i] < b.key[i] }
+    }
+    a.key.len < b.key.len
+}
+
+u8 main() {
+    text := "the quick brown fox jumps over the lazy dog. the dog barks; the fox runs away, and the quick dog runs after the fox. a fox is a fox and a dog is a dog, but the lazy dog is the laziest of all the dogs over the hill"
+    mut t := Table::with(4)
+    count_words(&mut t, text)
+    io::println(f"{t.len} words in {t.buckets.len} buckets")
+    io::println(f"removed {t.remove("a")} {t.remove("cat")} {t.remove("hill")}")
+    if some(e) = t.lookup("fox") { e.count += 100 }
+
+    mut order := new [&Entry]
+    for i in 0..t.buckets.len {
+        mut ?&Entry cur = t.buckets[i]
+        while some(e) = cur { order.push(e); cur = e.next }
+    }
+    for i in 1..order.len {
+        mut j := i
+        while j > 0 && before(order[j], order[j - 1]) {
+            swap(&mut order[j - 1], &mut order[j])
+            j -= 1
+        }
+    }
+    for i in 0..5 { io::println(f"{order[i].key} {order[i].count}") }
+    io::println(f"{t.len} words")
+    0
+}

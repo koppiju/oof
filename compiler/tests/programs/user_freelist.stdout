@@ -1,0 +1,8 @@
+[0+100] [100+200] [300+50] [350+300] [650+350 free] (5 blocks)
+too big: true
+[0+100] [100+200 free] [300+50] [350+650 free] (4 blocks)
+[0+100] [100+900 free] (2 blocks)
+e at 100, double free false
+[0+1000 free] (1 blocks)
+largest 1000
+live 76 blocks 99 largest 12

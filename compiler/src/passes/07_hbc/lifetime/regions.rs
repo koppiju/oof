@@ -32,6 +32,14 @@
 //!   - a user destructor that may do one of these things runs on a value of it, or the value produced by another
 //!     thread (`join`) is stored into it.
 //!
+//!   A *lodged* link (`link_flow`: a link into heap storage of a region of the body, stored behind a parameter or
+//!   returned by a function that moves owned storage only into its parameters' storage and its result) opens its
+//!   region for the rest of the body only. The body proves nothing from the region afterwards, so every
+//!   destruction of its storage inside the body keeps its check, which fails while the link exists. What is left
+//!   at the exit has moved into a parameter's storage or into the result — regions of the caller, which labels
+//!   the lodged links with them. The caller's invariant holds again with these labels (mechanized:
+//!   `LodgedLinks.lean`), which is all it relies on.
+//!
 //!   The regions of shared-mutable locals are open from the start.
 //! - **Parameters.** What a parameter gives access to was built by the callers: the region of an owner parameter and
 //!   the region a link parameter points into are closed on entry only if *every* call site passes a closed region
@@ -130,8 +138,8 @@ impl RegionSummary {
     pub(crate) fn untouched(&self, i: usize) -> bool {
         let alone = self.class.iter().filter(|c| Some(*c) == self.class.get(i)).count() == 1;
         let strays = self.strays.iter().any(|(slot, behind)| *slot == i || *behind == i);
-        let strays = strays || self.stray_opens.contains(&i);
-        alone && !strays && self.open.get(i) == Some(&false) && self.links.get(i) == Some(&false)
+        let unchanged = self.open.get(i) == Some(&false) && self.links.get(i) == Some(&false);
+        alone && unchanged && !strays && !self.stray_opens.contains(&i)
     }
 }
 
@@ -511,8 +519,14 @@ impl FnRegions {
                 let frames = escaped_frames(&targets, &kind).map(Opened::Frame);
                 let regions = escaped_regions(&targets, &kind).into_iter().map(Opened::Region);
                 // a link stored behind a parameter is the callers' to follow (the `mixes` summary): the region of
-                // a parameter it points into is open for the rest of this body only
-                let here = |o: &Opened| kind == Escape::IntoParam && matches!(o, Opened::Region(Root::Param(_)));
+                // a parameter it points into is open for the rest of this body only; so is a region of the body
+                // that a lodged link points into
+                let lodged = lodged_regions(flow, &targets, &kind);
+                let here = |o: &Opened| match o {
+                    Opened::Region(Root::Param(_)) => kind == Escape::IntoParam,
+                    Opened::Region(r) => lodged.contains(r),
+                    Opened::Frame(_) => false,
+                };
                 let step = |o: Opened| if here(&o) { Step::OpenHere(o) } else { Step::Open(o) };
                 steps.extend(frames.chain(regions).map(|o| (at, step(o))));
             }
@@ -529,7 +543,7 @@ impl FnRegions {
             | Event::Retain(..)
             | Event::StoresInto(_)
             | Event::Mixes { .. }
-            | Event::Departs(_) => {}
+            | Event::Departs { .. } => {}
         });
         let ins = states_at_entries(body, &steps);
         // derived links: which holders cannot point into the storage a check inspects or a callee is given
@@ -618,6 +632,16 @@ fn escaped_regions(targets: &BTreeSet<Tgt>, kind: &Escape) -> BTreeSet<Root> {
         _ => true,
     };
     targets.iter().filter(|t| opens(t)).filter_map(|t| t.root()).collect()
+}
+
+/// The regions of the body that the links leaving it with the given targets are lodged in
+/// (`link_flow`, "Lodged links"): the links point into their heap storage, not into the frame of their local.
+fn lodged_regions(flow: &LinkFlow, targets: &BTreeSet<Tgt>, kind: &Escape) -> BTreeSet<Root> {
+    if !matches!(kind, Escape::IntoParam | Escape::Returned) {
+        return BTreeSet::new();
+    }
+    let framed = |r: &Root| matches!(r, Root::Local(x) if targets.contains(&Tgt::Local(*x)));
+    targets.iter().filter(|t| flow.lodges(**t)).filter_map(|t| t.root()).filter(|r| !framed(r)).collect()
 }
 
 /// The frames a link to which escapes with the escape of a link with the given targets (a quiet context holds a

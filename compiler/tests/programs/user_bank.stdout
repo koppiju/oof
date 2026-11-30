@@ -1,0 +1,10 @@
+1 ada: 74 (29 transfers, flow -26)
+2 bob: 25 (29 transfers, flow -25)
+3 cy: 51 (28 transfers, flow 51)
+4 dee: 0 (0 transfers, flow 0)
+43 transfers, volume 215, rejected 3
+close 3: false, close 4: true
+1 ada: 74 (29 transfers, flow -26)
+2 bob: 25 (29 transfers, flow -25)
+3 cy: 51 (28 transfers, flow 51)
+43 transfers, volume 215, rejected 3

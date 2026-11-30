@@ -1,0 +1,122 @@
+//@ run
+// A game loop: units on a line pick a target, walk towards it and fight; dead units are removed at the end of each
+// tick. Kernel after the usual entity loops of small games (cf. Bob Nystrom, "Game Programming Patterns", ch.
+// "Update Method"; the classic dangling-target bug of C/C++ games): the world owns the units, every unit links to
+// its current target, and no unit may keep a target that is removed.
+// Written from scratch.
+use std.io
+
+struct Unit(
+    u32 id,
+    u32 team,
+    i32 x,
+    i32 hp,
+    i32 power,
+    ?&mut Unit target,
+    u32 kills,
+)
+
+struct World(
+    [*mut Unit] units,
+    u32 tick,
+    u32 next_id,
+)
+
+i32 dist(i32 a, i32 b) {
+    if a > b { a - b } else { b - a }
+}
+
+impl World {
+    u0 mut.spawn(u32 team, i32 x, i32 hp, i32 power) {
+        this.units.push(new Unit(this.next_id, team, x, hp, power, none, 0))
+        this.next_id += 1
+    }
+
+    // every unit without a living target picks the nearest living enemy
+    u0 mut.acquire() {
+        for i in 0..this.units.len {
+            me := &mut *this.units[i]
+            if some(t) = me.target {
+                if t.hp > 0 { continue }
+            }
+            mut ?&mut Unit best = none
+            for j in 0..this.units.len {
+                other := &mut *this.units[j]
+                if other.team == me.team || other.hp <= 0 { continue }
+                if some(b) = best {
+                    if dist(b.x, me.x) <= dist(other.x, me.x) { continue }
+                }
+                best = some(other)
+            }
+            me.target = best
+        }
+    }
+
+    u0 mut.act() {
+        for u in &mut this.units {
+            if u.hp <= 0 { continue }
+            if some(t) = u.target {
+                if dist(t.x, u.x) <= 1 {
+                    t.hp -= u.power
+                    if t.hp <= 0 { u.kills += 1 }
+                } else if t.x > u.x {
+                    u.x += 1
+                } else {
+                    u.x -= 1
+                }
+            }
+        }
+    }
+
+    // removes the dead units; returns how many
+    usize mut.bury() {
+        // nobody may keep a dead unit as its target
+        for u in &mut this.units {
+            if some(t) = u.target {
+                if t.hp <= 0 { u.target = none }
+            }
+        }
+        mut usize buried = 0
+        mut usize i = 0
+        while i < this.units.len {
+            if this.units[i].hp > 0 {
+                i += 1
+            } else {
+                this.units[i].target = none
+                last := this.units.len - 1
+                swap(&mut this.units[i], &mut this.units[last])
+                discard this.units.pop()
+                buried += 1
+            }
+        }
+        buried
+    }
+
+    u1 .decided() {
+        mut u32 a = 0
+        mut u32 b = 0
+        for u in &this.units {
+            if u.team == 0 { a += 1 } else { b += 1 }
+        }
+        a == 0 || b == 0
+    }
+}
+
+u8 main() {
+    mut w := World(new [*mut Unit], 0, 1)
+    for i in 0..6 { w.spawn(0, i * 3, 20 + i * 2, 3) }
+    for i in 0..5 { w.spawn(1, 40 + i * 4, 26, 4) }
+    while !w.decided() && w.tick < 500 {
+        w.acquire()
+        w.act()
+        buried := w.bury()
+        if buried > 0 { io::println(f"tick {w.tick}: {buried} buried, {w.units.len} left") }
+        w.tick += 1
+        if w.tick == 30 { w.spawn(1, 0, 15, 2) }      // reinforcements arrive behind the lines
+    }
+    for u in &w.units {
+        io::println(f"unit {u.id} team {u.team} at {u.x} hp {u.hp} kills {u.kills}")
+    }
+    io::println(f"ticks {w.tick}")
+    0
+}

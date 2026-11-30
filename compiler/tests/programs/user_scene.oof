@@ -1,0 +1,135 @@
+//@ run
+// A scene graph / DOM: a tree whose nodes know their parent. Kernel after the node trees of UI toolkits and game
+// engines (e.g. the DOM `appendChild` / `removeChild` / `parentNode` interface, Godot's `Node`): children are owned
+// by their parent, every child links back to it; positions are relative to the parent.
+// Written from scratch.
+use std.io
+
+struct Node(
+    []char name,
+    i32 x,
+    i32 y,
+    ?&mut Node parent,
+    [*mut Node] kids,
+)
+
+*mut Node node([]char name, i32 x, i32 y) {
+    new Node(name, x, y, none, new [*mut Node])
+}
+
+u1 same([]char a, []char b) {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+impl Node {
+    // appends `child` and returns a link to it
+    &mut Node mut.add(*mut Node child) {
+        mut c := child
+        c.parent = some(this)
+        this.kids.push(c)
+        &mut *this.kids[this.kids.len - 1]
+    }
+
+    // the position in the coordinates of the root
+    (i32, i32) .world() {
+        mut x := this.x
+        mut y := this.y
+        mut ?&Node p = this.parent
+        while some(n) = p {
+            x += n.x
+            y += n.y
+            p = n.parent
+        }
+        (x, y)
+    }
+
+    u32 .depth() {
+        mut u32 d = 0
+        mut ?&Node p = this.parent
+        while some(n) = p { d += 1; p = n.parent }
+        d
+    }
+
+    ?&mut Node mut.find([]char name) {
+        if same(this.name, name) { return some(this) }
+        for k in &mut this.kids {
+            if some(n) = k.find(name) { return some(n) }
+        }
+        none
+    }
+
+    ?usize .index_of([]char name) {
+        for i in 0..this.kids.len {
+            if same(this.kids[i].name, name) { return some(i) }
+        }
+        none
+    }
+
+    // removes the child `name` from this node and returns it
+    ?*mut Node mut.detach([]char name) {
+        if some(i) = this.index_of(name) {
+            last := this.kids.len - 1
+            swap(&mut this.kids[i], &mut this.kids[last])
+            mut child := this.kids.pop()?!
+            child.parent = none
+            return some(child)
+        }
+        none
+    }
+
+    u32 .count() {
+        mut u32 n = 1
+        for k in &this.kids { n += k.count() }
+        n
+    }
+
+    u0 .dump(u32 indent) {
+        for i in 0..indent { io::print("  ") }
+        x, y := this.world()
+        io::println(f"{this.name} at {x},{y} depth {this.depth()}")
+        for k in &this.kids { k.dump(indent + 1) }
+    }
+}
+
+// moves the node `name` (anywhere below `root`) under the node `to`
+u1 reparent(&mut Node root, []char name, []char to) {
+    if some(n) = root.find(name) {
+        if some(old) = n.parent {
+            if some(child) = old.detach(name) {
+                if some(target) = root.find(to) {
+                    discard target.add(child)
+                    return true
+                }
+                discard old.add(child)
+            }
+        }
+    }
+    false
+}
+
+u8 main() {
+    mut root := node("root", 0, 0)
+    body := root.add(node("body", 10, 10))
+    panel := body.add(node("panel", 5, 5))
+    discard panel.add(node("ok", 1, 1))
+    discard panel.add(node("cancel", 20, 1))
+    side := body.add(node("side", 100, 0))
+    discard side.add(node("list", 2, 2))
+    discard root.add(node("footer", 0, 200))
+    root.dump(0)
+
+    io::println(f"moved {reparent(&mut *root, "panel", "side")} {reparent(&mut *root, "nothing", "side")}")
+    if some(f) = root.find("footer") { f.y = 300 }
+    if some(b) = root.find("body") {
+        if some(gone) = b.detach("side") {
+            io::println(f"removed side with {gone.count()} nodes")
+        }
+    }
+    root.dump(0)
+    io::println(f"{root.count()} nodes")
+    0
+}

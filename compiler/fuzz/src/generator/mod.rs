@@ -5,8 +5,9 @@
 //! statements and expressions of the required types, consulting [`scope::Scope`] for the places in scope and their
 //! static move state, so that the compiler's static rules (use after move, moves through immutable links, ...) are
 //! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors,
-//! [`exchange`] `replace` and `swap`, [`concurrency`] context blocks and shared-mutable storage, and [`tuples`]
-//! tuples (D153).
+//! [`exchange`] `replace` and `swap`, [`concurrency`] context blocks and shared-mutable storage, [`tuples`]
+//! tuples (D153), [`graphs`] graph and callback scenarios, and [`inserts`] linked structures built by insert
+//! functions and constructors.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -19,6 +20,7 @@ mod exchange;
 mod expr;
 mod graphs;
 mod indexing;
+mod inserts;
 mod items;
 mod scope;
 mod stmt;
@@ -42,11 +44,13 @@ pub struct Limits {
     pub context_weight: usize,
     /// the percentage of programs with graph and callback scenarios ([`graphs`])
     pub graph_percent: usize,
+    /// the percentage of programs with scenarios of insert functions and constructors ([`inserts`])
+    pub insert_percent: usize,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { statements: 36, block_depth: 3, context_weight: 5, graph_percent: 30 }
+        Limits { statements: 36, block_depth: 3, context_weight: 5, graph_percent: 30, insert_percent: 30 }
     }
 }
 
@@ -80,6 +84,8 @@ struct FnCtx {
 }
 
 struct Gen {
+    /// the seed of the program (scenarios with a random stream of their own derive it from the seed)
+    seed: u64,
     rng: Rng,
     limits: Limits,
     structs: Vec<StructDef>,
@@ -102,6 +108,7 @@ struct Gen {
 impl Gen {
     fn new(seed: u64, limits: Limits) -> Gen {
         Gen {
+            seed,
             rng: Rng::new(seed),
             limits,
             structs: Vec::new(),
@@ -211,6 +218,11 @@ mod tests {
             "(&mut xs, ",
             "fg_each(&mut xs, ",
             "(unsafe &*(&",
+            "fl_link_first(&mut ",
+            "fl_move_first(&mut ",
+            ":= fl_make(",
+            "= fl_pick(&mut ",
+            "fl_found(&mut ",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }

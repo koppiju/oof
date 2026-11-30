@@ -1,0 +1,110 @@
+//@ run
+// Business objects that refer to each other: customers, accounts and transfers. Kernel after the usual "bank"
+// teaching example (e.g. the account/transaction model of Fowler's "Analysis Patterns", ch. 6): the bank owns the
+// accounts and the ledger; a transfer links to both accounts; an account keeps links to its transfers; closing an
+// account must not leave a transfer pointing to it.
+// Written from scratch.
+use std.io
+
+struct Account(
+    u32 id,
+    []char owner,
+    i64 balance,
+    [&Transfer] history,
+    u1 open,
+)
+
+struct Transfer(
+    u32 seq,
+    &mut Account from,
+    &mut Account to,
+    i64 amount,
+)
+
+struct Bank(
+    [*mut Account] accounts,
+    [*Transfer] ledger,
+    u32 rejected,
+)
+
+impl Bank {
+    u0 mut.open(u32 id, []char owner, i64 deposit) {
+        this.accounts.push(new Account(id, owner, deposit, new [&Transfer], true))
+    }
+
+    ?&mut Account mut.account(u32 id) {
+        for a in &mut this.accounts {
+            if a.id == id { return some(&mut **a) }
+        }
+        none
+    }
+
+    u1 mut.transfer(u32 from, u32 to, i64 amount) {
+        if some(a) = this.account(from) {
+            if some(b) = this.account(to) {
+                if a.open && b.open && a.balance >= amount && from != to {
+                    a.balance -= amount
+                    b.balance += amount
+                    t := new Transfer(this.ledger.len as u32, a, b, amount)
+                    a.history.push(&*t)
+                    b.history.push(&*t)
+                    this.ledger.push(t)
+                    return true
+                }
+            }
+        }
+        this.rejected += 1
+        false
+    }
+
+    // the sum of all transfers into the account minus the transfers out of it
+    i64 .flow(&Account a) {
+        mut i64 f = 0
+        for t in &a.history {
+            if t.to.id == a.id { f += t.amount } else { f -= t.amount }
+        }
+        f
+    }
+
+    // closes an account: allowed only if no transfer refers to it; the account is removed
+    u1 mut.close(u32 id) {
+        for i in 0..this.accounts.len {
+            if this.accounts[i].id == id {
+                if this.accounts[i].history.len > 0 || this.accounts[i].balance != 0 { return false }
+                last := this.accounts.len - 1
+                swap(&mut this.accounts[i], &mut this.accounts[last])
+                discard this.accounts.pop()
+                return true
+            }
+        }
+        false
+    }
+
+    u0 .statement() {
+        for a in &this.accounts {
+            io::println(f"{a.id} {a.owner}: {a.balance} ({a.history.len} transfers, flow {this.flow(&**a)})")
+        }
+        mut i64 volume = 0
+        for t in &this.ledger { volume += t.amount }
+        io::println(f"{this.ledger.len} transfers, volume {volume}, rejected {this.rejected}")
+    }
+}
+
+u8 main() {
+    mut bank := Bank(new [*mut Account], new [*Transfer], 0)
+    bank.open(1, "ada", 100)
+    bank.open(2, "bob", 50)
+    bank.open(3, "cy", 0)
+    bank.open(4, "dee", 0)
+    discard bank.transfer(1, 2, 30)
+    discard bank.transfer(2, 3, 60)
+    discard bank.transfer(3, 1, 10)
+    discard bank.transfer(3, 3, 5)
+    discard bank.transfer(2, 1, 500)
+    discard bank.transfer(1, 9, 1)
+    for i in 0..40 { discard bank.transfer(1 + i % 3, 1 + (i + 1) % 3, (i % 7) as i64) }
+    bank.statement()
+    io::println(f"close 3: {bank.close(3)}, close 4: {bank.close(4)}")
+    bank.statement()
+    0
+}

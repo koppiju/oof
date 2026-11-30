@@ -1,0 +1,120 @@
+//@ run
+// An event loop with timers and callbacks. Kernel after the C event libraries (libuv's `uv_timer_start(handle, cb,
+// ..)`, GLib signals `g_signal_connect(obj, "clicked", cb, user_data)`): a callback is a function pointer plus the
+// object it works on; handlers may subscribe, unsubscribe and schedule timers while events are dispatched.
+// Written from scratch.
+use std.io
+
+struct Counter([]char name, i64 total, u32 fired)
+
+@copy
+struct Handler(fn u0 (&mut Loop, &mut Counter, i64) call, &mut Counter target, u32 id)
+
+@copy
+struct Timer(u64 due, u32 signal, i64 payload)
+
+struct Loop(
+    u64 now,
+    [Timer] timers,
+    [Handler] handlers,          // every handler listens to every signal with its id
+    u32 dispatched,
+)
+
+u0 add(&mut Loop l, &mut Counter c, i64 v) {
+    c.total += v
+    c.fired += 1
+}
+
+// counts, and re-arms itself as a timer two ticks later while the payload is positive
+u0 repeat(&mut Loop l, &mut Counter c, i64 v) {
+    c.total += v
+    c.fired += 1
+    if v > 1 { l.after(2, 2, v - 1) }
+}
+
+// fires once: unsubscribes every handler of signal 3
+u0 once(&mut Loop l, &mut Counter c, i64 v) {
+    c.total += v
+    c.fired += 1
+    l.unsubscribe(3)
+}
+
+impl Loop {
+    u0 mut.subscribe(u32 signal, fn u0 (&mut Loop, &mut Counter, i64) call, &mut Counter target) {
+        this.handlers.push(Handler(call, target, signal))
+    }
+
+    u0 mut.unsubscribe(u32 signal) {
+        mut usize i = 0
+        while i < this.handlers.len {
+            if this.handlers[i].id == signal {
+                last := this.handlers.len - 1
+                this.handlers[i] = this.handlers[last]
+                discard this.handlers.pop()
+            } else {
+                i += 1
+            }
+        }
+    }
+
+    u0 mut.after(u64 delay, u32 signal, i64 payload) {
+        this.timers.push(Timer(this.now + delay, signal, payload))
+    }
+
+    // the timer that is due first, removed from the queue
+    ?Timer mut.next() {
+        if this.timers.len == 0 { return none }
+        mut usize best = 0
+        for i in 1..this.timers.len {
+            if this.timers[i].due < this.timers[best].due { best = i }
+        }
+        t := this.timers[best]
+        last := this.timers.len - 1
+        this.timers[best] = this.timers[last]
+        discard this.timers.pop()
+        some(t)
+    }
+
+    u0 mut.emit(u32 signal, i64 payload) {
+        // handlers may change the handler list while it is walked: walk by index and re-read the length
+        mut usize i = 0
+        while i < this.handlers.len {
+            h := this.handlers[i]
+            if h.id == signal {
+                this.dispatched += 1
+                (h.call)(this, h.target, payload)
+            }
+            i += 1
+        }
+    }
+
+    u0 mut.run() {
+        while some(t) = this.next() {
+            this.now = t.due
+            this.emit(t.signal, t.payload)
+        }
+    }
+}
+
+u8 main() {
+    mut clicks := Counter("clicks", 0, 0)
+    mut ticks := Counter("ticks", 0, 0)
+    mut once_c := new Counter("once", 0, 0)
+    mut l := Loop(0, new [Timer], new [Handler], 0)
+    l.subscribe(1, add, &mut clicks)
+    l.subscribe(1, add, &mut ticks)
+    l.subscribe(2, repeat, &mut ticks)
+    l.subscribe(3, once, &mut *once_c)
+    l.subscribe(3, add, &mut clicks)
+    l.after(5, 1, 10)
+    l.after(1, 2, 4)
+    l.after(3, 3, 100)
+    l.after(4, 3, 100)
+    l.after(9, 1, 1)
+    l.run()
+    io::println(f"now {l.now} dispatched {l.dispatched} handlers {l.handlers.len}")
+    io::println(f"{clicks.name} {clicks.total} {clicks.fired}")
+    io::println(f"{ticks.name} {ticks.total} {ticks.fired}")
+    io::println(f"{once_c.name} {once_c.total} {once_c.fired}")
+    0
+}

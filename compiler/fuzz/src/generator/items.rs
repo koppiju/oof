@@ -28,7 +28,8 @@ impl Gen {
         }
         let scenarios = if self.rng.chance(self.limits.graph_percent) { self.rng.range(1, 2) } else { 0 };
         let graph_fns: Vec<Vec<String>> = (1..=scenarios).map(|n| self.graph_scenario(n)).collect();
-        let main = self.main_body(scenarios);
+        let inserts = super::inserts::scenarios(self.seed, self.limits.insert_percent);
+        let main = self.main_body(scenarios, inserts.len());
 
         let mut out = vec!["use std.io".to_string(), "errset Err ( BAD, WORSE )".to_string()];
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
@@ -39,6 +40,10 @@ impl Gen {
         if scenarios > 0 {
             out.extend(self.graph_items());
             out.extend(graph_fns.into_iter().flatten());
+        }
+        if !inserts.is_empty() {
+            out.extend(super::inserts::INSERT_HELPERS.iter().map(|s| s.to_string()));
+            out.extend(inserts.into_iter().flatten());
         }
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
@@ -270,14 +275,18 @@ impl Gen {
         }
     }
 
-    /// The body of `main`; it first runs the graph scenarios `fg_run1..=fg_run<scenarios>`.
-    fn main_body(&mut self, scenarios: usize) -> Vec<String> {
+    /// The body of `main`; it first runs the graph scenarios `fg_run1..=fg_run<scenarios>` and the insert scenarios
+    /// `fl_run1..=fl_run<inserts>`.
+    fn main_body(&mut self, scenarios: usize, inserts: usize) -> Vec<String> {
         let callable = self.fns.len();
         self.begin_fn(FnCtx { callable, is_main: true, ..FnCtx::default() }, 0);
         self.line("mut i32 cs = 0");
         self.scope.declare("cs".to_string(), Ty::Int, true);
         for n in 1..=scenarios {
             self.line(format!("cs = (cs + fg_run{n}()) % 1000"));
+        }
+        for n in 1..=inserts {
+            self.line(format!("cs = (cs + fl_run{n}()) % 1000"));
         }
         let n = self.limits.statements.saturating_sub(self.emitted).max(6);
         self.limits.statements = self.emitted + n;

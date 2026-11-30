@@ -1,4 +1,4 @@
-//! Function summaries (`retains`, `leaks`, `mixes`, `stores_into`, `departs`, `destroys`, `uses_metadata`).
+//! Function summaries (`retains`, `leaks`, `mixes`, `lodges`, `stores_into`, `departs`, `destroys`, `uses_metadata`).
 
 use super::*;
 
@@ -89,4 +89,41 @@ fn summaries_detect_metadata_uses_of_link_parameters() {
         assert_eq!(s.uses_metadata(def("forward"), 0), Some(true), "uses of callees are included");
         assert_eq!(s.uses_metadata(def("read"), 0), Some(false));
     });
+}
+
+#[test]
+fn summaries_lodge_links_to_objects_handed_to_the_callers() {
+    // `join` and `adopt` link an object of their own and move it into the ring; `make` returns a ring whose links
+    // point into its own storage; `stray` and `shelve` also move an owner where no slot receives it
+    let src = "struct N(i32 v)\nstruct R([*mut N] nodes, ?&mut N last)\nstruct Shelf(?&mut R to)\n\
+               @tls\nmut ?*mut N G = none\n\
+               u0 join(&mut R r, i32 v) { mut p := new N(v)\n r.last = some(&mut *p)\n r.nodes.push(p) }\n\
+               u0 adopt(&mut R r, *mut N p) { r.last = some(&mut *p)\n r.nodes.push(p) }\n\
+               R make() { mut r := R(new [*mut N], none)\n join(&mut r, 1)\n r }\n\
+               u0 stray(&mut R r, i32 v) { mut p := new N(v)\n r.last = some(&mut *p)\n G = some(p) }\n\
+               u0 shelve(&mut R r, &mut Shelf s, i32 v) { mut p := new N(v)\n r.last = some(&mut *p)\n\
+               if some(o) = s.to { o.nodes.push(p) } }\nu8 main() { 0 }";
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let mir = mir_build::build(&program, &typed);
+    let tcx = TyCx { program: &program, typed: &typed };
+    let rel = TypeRel::new(&tcx);
+    let s = summaries::compute(&rel, &mir.bodies);
+    let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name && d.kind == DefKind::Fn).unwrap().0;
+    use summaries::Lodge;
+    let lodges = |f: &str| s.lodges(def(f)).into_iter().collect::<Vec<_>>();
+    let behind_ring = vec![Lodge { behind: Some(0), reached: false }];
+    assert_eq!(lodges("join"), behind_ring, "the link to the new node is stored in the ring it moves into");
+    assert_eq!(s.stores_into(def("join"), 0), Some(false), "a lodged link is one the callers can follow");
+    assert!(s.departs_into(def("join"), 0), "which is where the node arrives");
+    assert_eq!(lodges("adopt"), behind_ring, "an object given by value is the function's own, too");
+    assert_eq!(lodges("make"), vec![Lodge { behind: None, reached: false }], "the result links into itself");
+    assert_eq!(s.returns_foreign(def("make")), Some(false));
+    assert!(s.settles(def("make")), "passing a link to `join` moves no owner out of sight");
+    assert!(!s.settles(def("stray")), "the node may end in a global");
+    assert!(lodges("stray").is_empty());
+    assert_eq!(s.stores_into(def("stray"), 0), Some(true), "so the link is one the callers cannot follow");
+    assert!(!s.settles(def("shelve")), "the node may end in storage found through a stored link");
+    assert!(lodges("shelve").is_empty());
 }

@@ -1,0 +1,25 @@
+//@ compile-fail: overwriting `b` destroys its old value, but `a` may still link into it
+// `lend` stores the link to the new person in one ring and moves the person into the other one. For the caller the
+// link in `a.last` points into `b`: replacing `b` while `a` is used afterwards is an error.
+use std.io
+
+struct Person(u32 id)
+struct Ring([*mut Person] people, ?&mut Person last)
+
+u0 lend(&mut Ring r, &mut Ring o, u32 id) {
+    mut p := new Person(id)
+    r.last = some(&mut *p)
+    o.people.push(p)
+}
+
+u32 count(&Ring r) { r.people.len as u32 }
+
+u8 main() {
+    mut a := Ring(new [*mut Person], none)
+    mut b := Ring(new [*mut Person], none)
+    lend(&mut a, &mut b, 1)
+    io::println(f"{count(&b)}")
+    b = Ring(new [*mut Person], none)
+    io::println(f"{count(&a)} {count(&b)}")
+    0
+}

@@ -1,0 +1,131 @@
+//@ run
+// A rope: the text buffer of an editor as a binary tree of string pieces. Kernel after Boehm, Atkinson and Plass,
+// "Ropes: an Alternative to Strings" (1995), in the form editors use (split + concatenate for insert and delete).
+// Leaves own their characters; inner nodes own two subtrees and cache the length of the left one.
+// Written from scratch.
+use std.io
+
+struct Rope(
+    usize weight,           // leaf: number of characters; inner node: length of the left subtree
+    ?*mut Rope left,
+    ?*mut Rope right,
+    [char] text,
+)
+
+*mut Rope leaf([]char s) {
+    mut text := new [char]
+    for c in s { text.push(c) }
+    new Rope(s.len, none, none, text)
+}
+
+usize length(&Rope r) {
+    if some(right) = &r.right { r.weight + length(right) } else { r.weight }
+}
+
+*mut Rope concat(*mut Rope a, *mut Rope b) {
+    w := length(&*a)
+    new Rope(w, some(a), some(b), new [char])
+}
+
+char at(&Rope r, usize i) {
+    if some(l) = &r.left {
+        if i < r.weight { return at(l, i) }
+        return at(&*r.right?!, i - r.weight)
+    }
+    r.text[i]
+}
+
+// splits `r` into the first `i` characters and the rest
+(*mut Rope, *mut Rope) split(*mut Rope r, usize i) {
+    mut node := r
+    if some(l) = node.left {
+        rt := node.right?!
+        if i < node.weight {
+            a, b := split(l, i)
+            return (a, concat(b, rt))
+        }
+        if i == node.weight { return (l, rt) }
+        a, b := split(rt, i - node.weight)
+        return (concat(l, a), b)
+    }
+    mut tail := new [char]
+    for k in i..node.text.len { tail.push(node.text[k]) }
+    while node.text.len > i { discard node.text.pop() }
+    node.weight = i
+    n := tail.len
+    (node, new Rope(n, none, none, tail))
+}
+
+*mut Rope insert(*mut Rope r, usize i, []char s) {
+    a, b := split(r, i)
+    concat(concat(a, leaf(s)), b)
+}
+
+*mut Rope delete(*mut Rope r, usize from, usize to) {
+    a, rest := split(r, from)
+    _, b := split(rest, to - from)
+    concat(a, b)
+}
+
+u0 show(&Rope r) {
+    if some(l) = &r.left {
+        show(l)
+        if some(rt) = &r.right { show(rt) }
+    } else {
+        for c in &r.text { io::print(f"{*c}") }
+    }
+}
+
+u32 depth(&Rope r) {
+    if some(l) = &r.left {
+        dl := depth(l)
+        dr := depth(&*r.right?!)
+        return 1 + if dl > dr { dl } else { dr }
+    }
+    0
+}
+
+// collects the leaves from left to right (consumes the rope)
+u0 leaves(*mut Rope r, &mut [*mut Rope] out) {
+    mut node := r
+    if some(l) = node.left {
+        leaves(l, out)
+        leaves(node.right?!, out)
+    } else if node.weight > 0 {
+        out.push(node)
+    }
+}
+
+// rebuilds a balanced rope from leaves[lo..hi]
+*mut Rope build(&mut [?*mut Rope] slots, usize lo, usize hi) {
+    if hi - lo == 1 { return slots[lo]?! }
+    mid := (lo + hi) / 2
+    concat(build(slots, lo, mid), build(slots, mid, hi))
+}
+
+*mut Rope rebalance(*mut Rope r) {
+    mut ls := new [*mut Rope]
+    leaves(r, &mut ls)
+    mut slots := new [?*mut Rope]
+    for l in ls { slots.push(some(l)) }
+    n := slots.len
+    build(&mut slots, 0, n)
+}
+
+u8 main() {
+    mut r := leaf("hello world")
+    r = insert(r, 5, ",")
+    r = insert(r, 12, "!")
+    r = insert(r, 0, ">> ")
+    for i in 0..20 { r = insert(r, 3 + i, "ab") }
+    r = delete(r, 3, 33)
+    show(&*r)
+    io::println("")
+    io::println(f"len {length(&*r)} depth {depth(&*r)} char {at(&*r, 7)}")
+    r = rebalance(r)
+    r = delete(r, 3, 13)
+    show(&*r)
+    io::println("")
+    io::println(f"len {length(&*r)} depth {depth(&*r)} char {at(&*r, 7)}")
+    0
+}

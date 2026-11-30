@@ -39,6 +39,16 @@
 //! is stored in (D149): the holder contains them like a link variable while the promise moves between holders,
 //! and they end where the promise is joined ([`Promises`]). If the promise goes out of sight, they escape there.
 //!
+//! *Lodged links.* A function may create a link into heap storage of one of its own regions (`Owned(x)`: an object
+//! it allocated, or one it was given by value), store the link behind a parameter or return it, and hand the
+//! storage to its callers as well: `link := &mut *p; this.last = some(link); this.people.push(p)`, or a constructor
+//! returning a value whose links point into its own heap storage. If the function moves owned storage only into the
+//! storage its link parameters point into and into its result (`Summaries::settles`), such a link is *lodged*
+//! instead of escaping for good: the storage it points into is at the function's exit destroyed (under a check that
+//! stays, see `regions`), or it lies in a region the callers know, and they label the link accordingly
+//! ([`LinkFlow::lodged_by`], the `lodges` summary). Inside the function the lodged links are kept in the state
+//! (under the return place): reading the storage behind a parameter yields them next to `Carried(i)`.
+//!
 //! *Calls.* Inside a callee a link read from the storage of a parameter is `Carried(i)`: it points into storage
 //! of the callers that the callee never treats as tracked, and its escape is an escape of parameter `i` (the
 //! `retains` summary). A callee that stores links into what a parameter gives access to has the `stores_into`
@@ -230,9 +240,14 @@ pub(crate) enum Event {
         into: BTreeSet<Tgt>,
     },
     /// a value that owns heap storage leaves the regions of the function's locals (for the `departs` summary):
-    /// `None` into storage the callers do not know either; `Some(params)` only into storage these parameters give
-    /// access to (the `departs_into` summary), which the callers know
-    Departs(Option<BTreeSet<u32>>),
+    /// `into: None` into storage the callers do not know either; `Some(params)` only into storage these
+    /// parameters give access to (the `departs_into` summary), which the callers know. `found`: some of that
+    /// storage is reached through links the callers stored (`departs_found`), the rest is the storage link
+    /// parameters point into, or owned by it
+    Departs {
+        into: Option<BTreeSet<u32>>,
+        found: bool,
+    },
     /// a holder receives a link into heap storage of these regions (or a callee given a link into them may create
     /// one)
     HeapLink(BTreeSet<Root>),
@@ -330,6 +345,10 @@ pub(crate) struct LinkFlow<'r> {
     promises: Promises<'r>,
     /// the raw pointers of the body whose values give no access to their targets ([`contained_pointers`])
     contained: BTreeSet<Local>,
+    /// links into heap storage of the function's own regions that leave through a parameter or the result are
+    /// *lodged* (see the module documentation): the function moves owned storage only into the storage its link
+    /// parameters point into and into its result (`Summaries::settles`)
+    lodging: bool,
 }
 
 /// Places named by a runtime operation (whose roots' metadata it may read or write).
@@ -361,7 +380,8 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
 impl<'r> LinkFlow<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> LinkFlow<'r> {
         let (promises, contained) = (Promises::new(rel, body), contained_pointers(rel, body));
-        LinkFlow { rel, body, summaries, pin_in_place: false, promises, contained }
+        let lodging = summaries.settles(body.owner);
+        LinkFlow { rel, body, summaries, pin_in_place: false, promises, contained, lodging }
     }
 
     /// The analysis in [`Self::pin_in_place`] mode.
@@ -391,6 +411,18 @@ impl<'r> LinkFlow<'r> {
     /// Whether the local is a contained raw pointer ([`contained_pointers`]).
     pub fn contained(&self, l: Local) -> bool {
         self.contained.contains(&l)
+    }
+
+    /// Whether a link with target `t` that is stored behind a parameter or returned is lodged: it points into heap
+    /// storage of a region of this function, which only leaves the function through its parameters and its result.
+    pub(crate) fn lodges(&self, t: Tgt) -> bool {
+        self.lodging && matches!(t, Tgt::Owned(_))
+    }
+
+    /// The targets of the links lodged behind the parameters so far ([`Self::lodges`]; kept under the return place
+    /// like the departure mark).
+    pub(super) fn lodged(s: &Pts) -> impl Iterator<Item = Tgt> + '_ {
+        s.get(&RETURN_PLACE).into_iter().flatten().copied().filter(|t| matches!(t, Tgt::Owned(_)))
     }
 
     /// Whether the local is a holder.
@@ -462,7 +494,17 @@ impl<'r> LinkFlow<'r> {
             return;
         }
         let reached = self.reachable(s, targets);
-        if kind != Escape::Returned {
+        if kind == Escape::IntoParam {
+            // lodged links stay in sight: whoever reads the storage behind a parameter finds them there, so the
+            // carriers they lead to are written only by code the analysis sees
+            let (lodged, rest): (BTreeSet<Tgt>, BTreeSet<Tgt>) = reached.iter().partition(|t| self.lodges(**t));
+            for x in self.writable(s, &rest) {
+                s.entry(x).or_default().insert(Tgt::Exposed);
+            }
+            if !lodged.is_empty() {
+                s.entry(RETURN_PLACE).or_default().extend(lodged);
+            }
+        } else if kind != Escape::Returned {
             for x in self.writable(s, &reached) {
                 s.entry(x).or_default().insert(Tgt::Exposed);
             }
@@ -557,12 +599,12 @@ impl<'r> LinkFlow<'r> {
         }
         match pos {
             Pos::In { local, .. } if local == RETURN_PLACE => {
+                self.escape(s, &tg, Escape::Returned, ev);
                 // an owning value in the return place belongs to no carrier any more; for the callers it arrives
                 // in the call's destination, which their own analysis follows
                 if into.owning {
                     Self::mark_departed(s);
                 }
-                self.escape(s, &tg, Escape::Returned, ev)
             }
             Pos::In { local, .. } => self.store_in(s, local, tg, into.whole, ev),
             Pos::At(at) => {
@@ -581,10 +623,11 @@ impl<'r> LinkFlow<'r> {
                     self.store_in(s, x, tg.clone(), false, ev);
                 }
                 if !outside.is_empty() {
-                    // links derived from the parameters stored behind parameters are the `mixes` summary, which
-                    // tells the callers exactly what is stored where; anything else is a link they cannot follow
+                    // links derived from the parameters stored behind parameters are the `mixes` summary, and
+                    // lodged links the `lodges` summary: they tell the callers exactly what is stored where;
+                    // anything else is a link they cannot follow
                     let behind_params = outside.iter().all(|t| t.param().is_some());
-                    if !behind_params || tg.iter().any(|t| t.param().is_none()) {
+                    if !behind_params || tg.iter().any(|t| t.param().is_none() && !self.lodges(*t)) {
                         ev(Event::StoresInto(outside.clone()));
                     }
                     if behind_params {
@@ -602,14 +645,14 @@ impl<'r> LinkFlow<'r> {
     /// into storage that belongs to none of them, or given to a callee that may have done so). A link into heap
     /// storage may then point into an object that no local owns any more.
     pub(super) fn departed(s: &Pts) -> bool {
-        s.contains_key(&RETURN_PLACE)
+        s.get(&RETURN_PLACE).is_some_and(|marks| marks.contains(&Tgt::Exposed))
     }
 
     /// Records that a value that owns heap storage leaves the regions of the function's locals (see
     /// [`departed`](Self::departed); the mark is kept under the return place, which holds no links otherwise).
     fn depart(s: &mut Pts, ev: &mut dyn FnMut(Event)) {
         Self::mark_departed(s);
-        ev(Event::Departs(None));
+        ev(Event::Departs { into: None, found: false });
     }
 
     /// Records that a value that owns heap storage may have left the regions of the function's locals, without an
@@ -621,9 +664,9 @@ impl<'r> LinkFlow<'r> {
     /// Records that a value that owns heap storage leaves the regions of the function's locals for storage that
     /// links with the `targets` reach: for the callers, it stays in their storage if all of them name parameters.
     fn depart_into(s: &mut Pts, targets: &BTreeSet<Tgt>, ev: &mut dyn FnMut(Event)) {
-        let params: Option<BTreeSet<u32>> = targets.iter().map(|t| t.param()).collect();
+        let into: Option<BTreeSet<u32>> = targets.iter().map(|t| t.param()).collect();
         Self::mark_departed(s);
-        ev(Event::Departs(params));
+        ev(Event::Departs { into, found: targets.iter().any(|t| matches!(t, Tgt::Carried(_))) });
     }
 
     /// The value of `rv` is stored into `dest`.
@@ -704,6 +747,47 @@ impl<'r> LinkFlow<'r> {
         let mut dest = self.reachable(s, &found);
         dest.retain(|t| self.may_store_links(*t));
         dest
+    }
+
+    /// The links the callee `f` lodges ([`Summaries::lodges`]): links into heap storage that was the callee's own
+    /// and that it moved into the storage its link parameters point into (`departs_into`) or returned. For the
+    /// caller they are links into heap storage of the regions those arguments point into and of the region the
+    /// result arrives in; it finds them behind the arguments the summary names, and in the result (returned).
+    fn lodged_by(
+        &self,
+        s: &mut Pts,
+        f: DefId,
+        given: &[Arg],
+        dest: &Place,
+        ev: &mut dyn FnMut(Event),
+    ) -> BTreeSet<Tgt> {
+        let lodges = self.summaries.lodges(f);
+        if lodges.is_empty() {
+            return BTreeSet::new();
+        }
+        let receives = |(i, a): &(usize, &Arg)| a.link && self.summaries.departs_into(f, *i);
+        let mut labels: BTreeSet<Tgt> =
+            given.iter().enumerate().filter(receives).flat_map(|(_, a)| a.targets.iter().map(|t| t.owned())).collect();
+        if self.owns(dest) {
+            match self.locate(s, dest) {
+                Pos::In { local, .. } => {
+                    labels.insert(Tgt::Owned(local));
+                }
+                Pos::At(targets) => labels.extend(targets.into_iter().map(Tgt::owned)),
+            }
+        }
+        let mut returned = BTreeSet::new();
+        for lodge in lodges {
+            match lodge.behind.map(|j| given.get(j)) {
+                None => returned.extend(labels.iter().copied()),
+                Some(Some(arg)) => {
+                    let into = Stored { whole: false, owning: false, outside: Escape::Callee(Some(f)) };
+                    self.store(s, Pos::At(self.behind(s, arg, lodge.reached)), labels.clone(), &into, ev);
+                }
+                Some(None) => {}
+            }
+        }
+        returned
     }
 
     /// The links an operand gives a callee.
@@ -933,6 +1017,11 @@ impl<'r> LinkFlow<'r> {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
         let joined = self.promise_steps(s, self.promises.terminator(t), ev);
         let given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
+        // first of all: what the callee finds, returns or keeps afterwards may be a link it lodged
+        let lodged = match callee {
+            Callee::Fn(f) => self.lodged_by(s, *f, &given, destination, ev),
+            _ => BTreeSet::new(),
+        };
         // a function may return a link it is given, one it reads from what it is given, or one into storage owned
         // by what it reaches; and, unless its summary says otherwise, any other link
         let derived_only = matches!(callee, Callee::Fn(f) if self.summaries.returns_foreign(*f) == Some(false));
@@ -981,6 +1070,7 @@ impl<'r> LinkFlow<'r> {
             }
             Callee::Intrinsic { kind, .. } => result = self.intrinsic(s, *kind, args, ev),
         }
+        result.extend(lodged);
         // the value of a joined context may contain links derived from those it was given
         result.extend(joined.into_iter().flat_map(|t| [t, t.owned()]));
         for a in args {
@@ -990,8 +1080,15 @@ impl<'r> LinkFlow<'r> {
                 Self::clear(s, h);
             }
         }
+        // an owning value moved into a callee that keeps owned storage in what its parameters give access to (see
+        // `called`) is destroyed there or arrives in that storage or in the result; any other callee may keep it
+        let keeps = match callee {
+            Callee::Fn(f) => self.summaries.departs(*f) != Some(false),
+            Callee::Intrinsic { .. } => false,
+            Callee::Indirect(_) | Callee::Spawn(_) => true,
+        };
         let leaves = |a: &Operand| matches!(a, Operand::Move(p) if self.owns(p));
-        if !matches!(callee, Callee::Intrinsic { .. }) && args.iter().any(leaves) {
+        if keeps && args.iter().any(leaves) {
             Self::depart(s, ev);
         }
         let carries = self.rel.place_ty(&self.body.locals, destination).is_some_and(|t| self.rel.carries_links(t));

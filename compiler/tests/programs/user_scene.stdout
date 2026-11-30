@@ -1,0 +1,14 @@
+root at 0,0 depth 0
+  body at 10,10 depth 1
+    panel at 15,15 depth 2
+      ok at 16,16 depth 3
+      cancel at 35,16 depth 3
+    side at 110,10 depth 2
+      list at 112,12 depth 3
+  footer at 0,200 depth 1
+moved true false
+removed side with 5 nodes
+root at 0,0 depth 0
+  body at 10,10 depth 1
+  footer at 0,300 depth 1
+3 nodes

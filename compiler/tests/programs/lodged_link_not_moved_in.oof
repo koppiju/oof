@@ -1,0 +1,25 @@
+//@ panic: runtime check L
+// `join` links the new person from the ring but moves it in only for even ids: for an odd id the person dies at
+// the end of `join` while `this.last` still links to it. The link is lodged, which keeps the checks of the
+// function's own destructions; this one fails.
+use std.io
+
+struct Person(u32 id)
+struct Ring([*mut Person] people, ?&mut Person last)
+
+impl Ring {
+    u0 mut.join(u32 id) {
+        mut p := new Person(id)
+        this.last = some(&mut *p)
+        if id % 2 == 0 { this.people.push(p) }
+    }
+}
+
+u8 main() {
+    mut r := Ring(new [*mut Person], none)
+    r.join(2)
+    io::println("joined 2")
+    r.join(3)
+    io::println("joined 3")
+    0
+}

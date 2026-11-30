@@ -176,10 +176,37 @@ stay (with the reason of the report), from the point on where
 
 - a link into it is stored in a global variable or in storage the function reaches only through a link whose
   origin it does not know, kept by a called function, given to a context that keeps links or creates links into
-  what the storage owns, or returned;
+  what the storage owns, or returned (unless the link is *lodged*, see below);
 - an owning value that comes from storage the compiler does not track (a global variable, a place behind a stored
   link, the value of a context) is stored into it;
 - a function whose effects are not known (a function pointer, an `extern` function) is given access to it.
+
+A function may link an object of its own and hand both the link and the object to its caller — an insert
+function that links the new object before it moves it into the structure, or a constructor that returns a value
+whose links point into its own storage:
+
+```oof
+u0 mut.join(u32 id) {
+    mut p := new Person(id, none)
+    link := &mut *p
+    this.last = some(link)              // a link to an object that is still a local of `join`
+    this.people.push(p)                 // the object moves into the structure the link is stored in
+}
+```
+
+Such a link is *lodged*: for the caller it is a link into the storage the object arrived in (here: stored in the
+ring, into the ring), exactly as if the function had moved the object in first and linked it afterwards. The
+caller's regions stay tracked. Inside the function the region of the object counts as open from the store on, so
+if the object is destroyed there instead (it is moved in only on some paths), that destruction keeps its check,
+which fails while the link exists. Links are lodged only in functions that move owned values nowhere but into
+the storage their link parameters point into and into their result; a function that also moves one into a
+global variable, into storage it reaches only through a stored link, into a context or into a function whose
+effects are not known opens the region as described above.
+
+A function that moves an owned value into or out of storage it reaches through a link stored in what a parameter
+gives access to (`child := node.parent?!.detach(name)`) does not know which variable of its caller owns that
+storage. The caller does: it treats the regions it finds behind the argument and the region of the other
+argument (or of the result) as one from the call on.
 
 What a parameter gives access to was built by the callers. The region of an owner parameter, and the region a link
 parameter points into, are tracked only if every call passes a tracked region into which no link variable of the

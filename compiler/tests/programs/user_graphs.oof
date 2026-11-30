@@ -1,0 +1,247 @@
+//@ run
+// A small graph-algorithm suite, in the two styles programs use:
+//  (1) index based, as in CLRS / Sedgewick's "Algorithms" (Dijkstra with a binary heap, Kruskal with union-find);
+//  (2) object based: vertices are heap objects that link to their neighbours (BFS, DFS topological order, removal).
+// Written from scratch.
+use std.io
+
+@copy
+struct Edge(usize from, usize to, i64 w)
+
+// ---- (1) index based ----------------------------------------------------------------------------------------
+
+struct Graph(usize n, [[Edge]] adj)
+
+@copy
+struct HeapItem(i64 dist, usize v)
+
+struct MinHeap([HeapItem] items)
+
+impl MinHeap {
+    u0 mut.push(HeapItem x) {
+        this.items.push(x)
+        mut i := this.items.len - 1
+        while i > 0 {
+            p := (i - 1) / 2
+            if this.items[p].dist <= this.items[i].dist { break }
+            swap(&mut this.items[p], &mut this.items[i])
+            i = p
+        }
+    }
+
+    ?HeapItem mut.pop() {
+        if this.items.len == 0 { return none }
+        last := this.items.len - 1
+        swap(&mut this.items[0], &mut this.items[last])
+        top := this.items.pop()
+        mut usize i = 0
+        loop {
+            l := 2 * i + 1
+            r := l + 1
+            mut m := i
+            if l < this.items.len && this.items[l].dist < this.items[m].dist { m = l }
+            if r < this.items.len && this.items[r].dist < this.items[m].dist { m = r }
+            if m == i { break }
+            swap(&mut this.items[m], &mut this.items[i])
+            i = m
+        }
+        top
+    }
+}
+
+impl Graph {
+    Self with(usize n) {
+        mut adj := new [[Edge]]
+        for i in 0..n { adj.push(new [Edge]) }
+        Graph(n, adj)
+    }
+
+    u0 mut.edge(usize a, usize b, i64 w) {
+        this.adj[a].push(Edge(a, b, w))
+        this.adj[b].push(Edge(b, a, w))
+    }
+
+    [i64] .dijkstra(usize src) {
+        mut dist := new [i64]
+        for i in 0..this.n { dist.push(-1) }
+        mut heap := MinHeap(new [HeapItem])
+        dist[src] = 0
+        heap.push(HeapItem(0, src))
+        while some(top) = heap.pop() {
+            if top.dist > dist[top.v] { continue }
+            for e in &this.adj[top.v] {
+                nd := top.dist + e.w
+                if dist[e.to] < 0 || nd < dist[e.to] {
+                    dist[e.to] = nd
+                    heap.push(HeapItem(nd, e.to))
+                }
+            }
+        }
+        dist
+    }
+}
+
+struct Sets([usize] parent, [u32] rank)
+
+impl Sets {
+    Self with(usize n) {
+        mut parent := new [usize]
+        mut rank := new [u32]
+        for i in 0..n { parent.push(i); rank.push(0) }
+        Sets(parent, rank)
+    }
+
+    usize mut.find(usize x) {
+        mut r := x
+        while this.parent[r] != r { r = this.parent[r] }
+        mut c := x
+        while this.parent[c] != r {
+            next := this.parent[c]
+            this.parent[c] = r
+            c = next
+        }
+        r
+    }
+
+    u1 mut.union(usize a, usize b) {
+        ra := this.find(a)
+        rb := this.find(b)
+        if ra == rb { return false }
+        if this.rank[ra] < this.rank[rb] {
+            this.parent[ra] = rb
+        } else {
+            this.parent[rb] = ra
+            if this.rank[ra] == this.rank[rb] { this.rank[ra] += 1 }
+        }
+        true
+    }
+}
+
+u0 sort_edges(&mut [Edge] es) {
+    for i in 1..es.len {
+        mut j := i
+        while j > 0 && es[j - 1].w > es[j].w {
+            swap(&mut es[j - 1], &mut es[j])
+            j -= 1
+        }
+    }
+}
+
+i64 kruskal(&Graph g) {
+    mut es := new [Edge]
+    for list in &g.adj {
+        for e in list {
+            if e.from < e.to { es.push(e) }
+        }
+    }
+    sort_edges(&mut es)
+    mut sets := Sets::with(g.n)
+    mut i64 total = 0
+    for e in &es {
+        if sets.union(e.from, e.to) { total += e.w }
+    }
+    total
+}
+
+// ---- (2) object based ---------------------------------------------------------------------------------------
+
+struct Vertex(
+    u32 id,
+    [&mut Vertex] out,
+    u1 seen,
+    u32 depth,
+)
+
+struct Net([*mut Vertex] vertices)
+
+impl Net {
+    u0 mut.add(u32 id) {
+        this.vertices.push(new Vertex(id, new [&mut Vertex], false, 0))
+    }
+
+    u0 mut.arc(usize a, usize b) {
+        to := &mut *this.vertices[b]
+        this.vertices[a].out.push(to)
+    }
+
+    u0 mut.reset() {
+        for v in &mut this.vertices { v.seen = false; v.depth = 0 }
+    }
+
+    // breadth-first distances from vertex `s`; returns the sum of the depths of all reached vertices
+    u32 mut.bfs(usize s) {
+        this.reset()
+        mut queue := new [&mut Vertex]
+        start := &mut *this.vertices[s]
+        start.seen = true
+        queue.push(start)
+        mut usize head = 0
+        mut u32 total = 0
+        while head < queue.len {
+            v := queue[head]
+            head += 1
+            total += v.depth
+            for i in 0..v.out.len {
+                w := v.out[i]
+                if !w.seen {
+                    w.seen = true
+                    w.depth = v.depth + 1
+                    queue.push(w)
+                }
+            }
+        }
+        total
+    }
+
+    // removes vertex `i` together with the arcs that lead to it
+    u0 mut.remove(usize i) {
+        id := this.vertices[i].id
+        for v in &mut this.vertices {
+            mut usize k = 0
+            while k < v.out.len {
+                if v.out[k].id == id {
+                    last := v.out.len - 1
+                    swap(&mut v.out[k], &mut v.out[last])
+                    discard v.out.pop()
+                } else {
+                    k += 1
+                }
+            }
+        }
+        last := this.vertices.len - 1
+        swap(&mut this.vertices[i], &mut this.vertices[last])
+        discard this.vertices.pop()
+    }
+}
+
+// depth-first post order (a topological order of a DAG, reversed)
+u0 visit(&mut Vertex v, &mut [u32] order) {
+    if v.seen { return }
+    v.seen = true
+    for i in 0..v.out.len { visit(v.out[i], order) }
+    order.push(v.id)
+}
+
+u8 main() {
+    mut g := Graph::with(7)
+    g.edge(0, 1, 7); g.edge(0, 3, 5); g.edge(1, 2, 8); g.edge(1, 3, 9); g.edge(1, 4, 7); g.edge(2, 4, 5)
+    g.edge(3, 4, 15); g.edge(3, 5, 6); g.edge(4, 5, 8); g.edge(4, 6, 9); g.edge(5, 6, 11)
+    dist := g.dijkstra(0)
+    for d in &dist { io::print(f"{*d} ") }
+    io::println("")
+    io::println(f"mst {kruskal(&g)}")
+
+    mut net := Net(new [*mut Vertex])
+    for i in 0..8 { net.add(i as u32) }
+    net.arc(0, 1); net.arc(0, 2); net.arc(1, 3); net.arc(2, 3); net.arc(3, 4); net.arc(4, 5); net.arc(2, 6)
+    net.arc(6, 5); net.arc(5, 7); net.arc(7, 7)
+    io::println(f"bfs {net.bfs(0)}")
+    net.reset()
+    mut order := new [u32]
+    visit(&mut *net.vertices[0], &mut order)
+    for x in &order { io::print(f"{*x} ") }
+    io::println("")
+    net.remove(3)
+    io::println(f"bfs after removal {net.bfs(0)} of {net.vertices.len}")
+    0
+}
