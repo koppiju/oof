@@ -2,10 +2,10 @@
 
 use std::fmt::Write as _;
 
-use super::{FnCx, PlaceC, PlaceTy, local_expr, uncounted_holder};
+use super::{FnCx, PlaceC, PlaceTy, lent_expr, local_expr, uncounted_holder};
 use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{
-    FieldAvailability, InstrId, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
+    FieldAvailability, InstrId, Lent, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::Cx;
@@ -155,9 +155,13 @@ impl Cx<'_> {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_exit_view({root}, {mutable}, {atomic}); /* {site} */")
             }
-            RtOpKind::CheckAccess { place, write } => {
+            RtOpKind::CheckAccess { place, write, lent: Lent::No } => {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_check_access({root}, {write}, {atomic}, &{site});")
+            }
+            RtOpKind::CheckAccess { place, write, lent } => {
+                let (root, atomic) = self.root_and_atomic(f, place);
+                format!("oofrt_check_access_lent({root}, {write}, {}, {atomic}, &{site});", lent_expr(lent))
             }
             RtOpKind::AcquireLocks { targets } => {
                 let args = self.lock_args(f, targets);
@@ -222,7 +226,7 @@ impl Cx<'_> {
                 let path = u64::from(self.through_counted_link(f, place));
                 self.check_unlinked(f, place, q, path)
             }
-            RtOpKind::CheckAccess { place, write } => {
+            RtOpKind::CheckAccess { place, write, .. } => {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_check_access({root}, {write}, {atomic}, {q});")
             }

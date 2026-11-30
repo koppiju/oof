@@ -66,7 +66,7 @@ use super::summaries::runs_destructors;
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RtOp, RtOpKind, Rvalue, StatementKind,
+    Body, Callee, Const, InstrId, Lent, Local, Operand, Place, Projection, RtOp, RtOpKind, Rvalue, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
@@ -120,7 +120,7 @@ fn fact_of(op: &RtOpKind) -> Option<Fact> {
     match op {
         RtOpKind::CheckUnlinked { place } if place.global.is_none() => Some(Fact::Unlinked(place.clone())),
         RtOpKind::CheckNoLocksHeld { .. } => Some(Fact::Unlocked),
-        RtOpKind::CheckAccess { place, write: true } if place.global.is_none() => Some(Fact::Unviewed(place.clone())),
+        RtOpKind::CheckAccess { place, write: true, lent: Lent::No } if place.global.is_none() => Some(Fact::Unviewed(place.clone())),
         _ => None,
     }
 }

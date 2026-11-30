@@ -1,6 +1,7 @@
 //! Access checks (`A`) and held-view registration (`a`).
 
 use super::*;
+use crate::datastructures::ir::mir::{Callee, Lent, RtOp, RtOpKind, StatementKind, TerminatorKind};
 
 #[test]
 fn access_checks_and_views_without_conflicts_are_erased() {
@@ -76,4 +77,98 @@ fn writes_around_a_value_matched_in_place_are_checked() {
         let stays = !o.reasons("f", RtKind::AccessCheck).is_empty() || !o.hbc.diags.is_empty();
         assert!(stays, "`{write}` under the arm of `{scrutinee}` is neither checked nor rejected");
     }
+}
+
+/// Whether each access check left in the body of `f` is made through a lent link (D193).
+fn lent_flags(o: &Out, f: &str) -> Vec<Lent> {
+    let body = &o.mir.bodies[&o.def(f)];
+    let stmts = body.blocks.iter().flat_map(|b| b.statements.iter());
+    stmts
+        .filter_map(|st| match &st.kind {
+            StatementKind::Rt(RtOp { kind: RtOpKind::CheckAccess { lent, .. }, .. }) => Some(*lent),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A tree whose children store the matched type: accesses to them are checked against the views of arms (D121).
+const TREE: &str = "enum Tree(Branch([Tree]), Leaf(i64))\n\
+     i64 count(&[Tree] kids) { kids.len as i64 }\n\
+     u0 grow(&mut [Tree] kids) { kids.push(Tree::Leaf(1)) }\n";
+
+/// D193: a callee given a link derived from an arm's in-place binding accesses the payload on the arm's behalf.
+#[test]
+fn a_binding_lent_to_a_callee_is_proven() {
+    let src = format!(
+        "{TREE}u8 main() {{ mut t := Tree::Branch(new [Tree::Leaf(1)])\n \
+         if Branch(kids) = &mut t {{ grow(&mut kids)\n return count(&kids) as u8 }}\n 0 }}"
+    );
+    let o = run(&src);
+    assert!(o.all_proven("count", RtKind::AccessCheck));
+    assert!(o.all_proven("grow", RtKind::AccessCheck));
+    // full instrumentation keeps the checks, as lent checks: they see the views of contexts only
+    let o = run_in_mode(&src, HbcMode::Full);
+    let flags = lent_flags(&o, "grow");
+    assert!(!flags.is_empty() && flags.iter().all(|l| *l == Lent::Yes), "{flags:?}");
+}
+
+/// D193: copies of lent links, links to fields of the payload and parameters passed on (recursively) stay lent.
+#[test]
+fn a_binding_lent_through_a_derived_link_is_proven() {
+    let o = run("struct Pair(?*Node next, i64 b)\nenum Node(Link(Pair), Nil)\n\
+         i64 depth(&Pair p, i64 n) { if n == 0 { return p.b }\n depth(p, n - 1) }\n\
+         u0 bump(&mut i64 b) { *b += 1 }\n\
+         u8 main() { mut n := Node::Link(Pair(none, 1))\n \
+         if Link(p) = &mut n { l := &p\n bump(&mut p.b)\n return depth(l, 2) as u8 }\n 0 }");
+    assert!(o.all_proven("depth", RtKind::AccessCheck));
+    assert!(o.verdicts("bump", RtKind::AccessCheck).iter().all(|v| *v == Verdict::Proven));
+}
+
+/// D193: a parameter is always lent only if every call passes a lent link. If only some calls do (here the other
+/// passes a link to a value of the same type while the arm runs), the callee keeps its checks, but takes a lending
+/// flag: the checks skip the views of `lock` blocks and match arms when the caller lent the link.
+#[test]
+fn a_parameter_lent_at_some_calls_takes_a_lending_flag() {
+    let o = run(&format!(
+        "{TREE}struct Shelf([Tree] kids)\n\
+         u8 main() {{ mut t := Tree::Branch(new [Tree::Leaf(1)])\n mut s := Shelf(new [Tree::Leaf(2)])\n \
+         if Branch(kids) = &mut t {{ grow(&mut kids)\n grow(&mut s.kids) }}\n 0 }}"
+    ));
+    assert!(!o.reasons("grow", RtKind::AccessCheck).is_empty());
+    let body = &o.mir.bodies[&o.def("grow")];
+    let [flag] = body.lending_flags.as_slice() else { panic!("one lending flag: {:?}", body.lending_flags) };
+    let flags = lent_flags(&o, "grow");
+    assert!(!flags.is_empty() && flags.iter().all(|l| *l == Lent::IfLent(*flag)), "{flags:?}");
+    // the calls pass the flag: set for the lent link, cleared for the other
+    let main = &o.mir.bodies[&o.def("main")];
+    let calls: Vec<&Vec<Lent>> = main
+        .blocks
+        .iter()
+        .filter_map(|bb| match &bb.terminator.kind {
+            TerminatorKind::Call { callee: Callee::Fn(f), lent, .. } if *f == o.def("grow") => Some(lent),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, [&vec![Lent::Yes], &vec![Lent::No]]);
+}
+
+/// D193: a callee given a lent link may reach the matched value through another path; accesses through that path
+/// stay checked against the arm's view.
+#[test]
+fn another_path_to_a_lent_root_stays_checked() {
+    let o = run("enum Bag(Items([Bag]), Empty)\nstruct Shelf(Bag bag)\n\
+         usize f(&[Bag] items, &mut Shelf s) { n := items.len\n s.bag = Bag::Empty\n n }\n\
+         u8 main() { mut s := Shelf(Bag::Items(new [Bag]))\n h := &mut s\n \
+         if Items(items) = &h.bag { return f(&items, h) as u8 }\n 0 }");
+    let verdicts = o.verdicts("f", RtKind::AccessCheck);
+    assert!(verdicts.iter().any(|v| *v != Verdict::Proven), "the write to `s.bag`: {verdicts:?}");
+    assert!(verdicts.contains(&Verdict::Proven), "the read through the lent link: {verdicts:?}");
+}
+
+/// D193: the binding of a `lock` block is lent to the callees it is passed to.
+#[test]
+fn a_lock_binding_lent_to_a_callee_is_proven() {
+    let o = run("@copy struct A(i32 t)\nu0 add(&mut A a) { a.t += 1 }\n\
+         u8 main() { mut a := new A(0)\n lock *a as mut v { add(&mut v)\n l := &mut v\n add(l) }\n 0 }");
+    assert!(o.all_proven("add", RtKind::AccessCheck));
 }

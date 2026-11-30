@@ -1,0 +1,28 @@
+//@ run
+// D193: a helper called both with links lent by an arm and with other links keeps its checks, but takes a lending
+// flag: the calls from the arm set it, and the helper's accesses through the link then skip the arm's view. The flag
+// is passed on to helpers the parameter is passed to. (`Pair` stores the matched type, so accesses to it are checked
+// against views of arms.)
+use std.io
+struct Pair(?*Node next, i64 b)
+enum Node(Link(Pair), Nil)
+
+u0 touch(&mut Pair q) { q.b += 1 }
+u0 touch_twice(&mut Pair q) {
+    touch(q)
+    touch(q)
+}
+
+u8 main() {
+    mut n := Node::Link(Pair(none, 1))
+    mut spare := Pair(none, 10)
+    touch(&mut spare)
+    if Link(p) = &mut n {
+        touch(&mut p)
+        touch_twice(&mut p)
+        io::println(f"{p.b}")
+    }
+    touch_twice(&mut spare)
+    io::println(f"{spare.b}")
+    0
+}

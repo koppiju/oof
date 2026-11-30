@@ -410,7 +410,7 @@ fn view_conflicts(
         let Some(s) = s else { continue };
         for st in &body.blocks[b].statements {
             let StatementKind::Rt(op) = &st.kind else { continue };
-            let RtOpKind::CheckAccess { place, write } = &op.kind else { continue };
+            let RtOpKind::CheckAccess { place, write, .. } = &op.kind else { continue };
             // a test (`unviewed`) is false there, not an error
             if place.global.is_some() || place.has_deref() || infeasible.contains(&op.id) || op.test.is_some() {
                 continue;

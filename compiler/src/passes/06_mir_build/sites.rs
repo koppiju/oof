@@ -90,6 +90,10 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
     }
     let item = body.owner;
     visit_ids(body, &mut |id| id.ordinal = map[&id.ordinal]);
+    // the registrations of the lenders' views (none is removed: each is the registration of the binding's arm or block)
+    for id in body.lenders.values_mut() {
+        id.ordinal = map[&id.ordinal];
+    }
     let mut entries: Vec<InstrInfo> = map
         .iter()
         .map(|(prov, new)| {

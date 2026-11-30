@@ -1,0 +1,28 @@
+//@ run
+// D193: a link derived from the in-place binding of an arm is lent by the arm. The callees read and grow the
+// payload through it on the arm's behalf: their accesses to it do not conflict with the arm's view. (The children
+// store the matched type, so accesses to them are checked against views of arms.)
+use std.io
+enum Tree(Branch([Tree]), Leaf(i64))
+
+i64 sum(&[Tree] kids) {
+    mut i64 t = 0
+    for i in 0..kids.len {
+        match &kids[i] {
+            Leaf(v) => { t += v },
+            Branch(more) => { t += sum(&more) },
+        }
+    }
+    t
+}
+
+u0 grow(&mut [Tree] kids, i64 w) { kids.push(Tree::Leaf(w)) }
+
+u8 main() {
+    mut t := Tree::Branch(new [Tree::Leaf(2), Tree::Branch(new [Tree::Leaf(3)])])
+    if Branch(kids) = &mut t {
+        grow(&mut kids, 5)
+        io::println(f"sum {sum(&kids)} of {kids.len}")
+    }
+    0
+}

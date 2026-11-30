@@ -1,0 +1,23 @@
+//@ panic: access conflicts with a held view
+// D193: a callee given a link lent by the arm may still reach the matched value through another path. A write
+// through that path conflicts with the arm's view (it would destroy the payload the binding points into), however
+// the callee also holds the lent link.
+use std.io
+struct Item(*mut i64 weight)
+enum Bag(Items([Item]), Empty)
+struct Shelf(Bag bag)
+
+i64 swap_out(&[Item] items, &mut Shelf s) {
+    n := items.len
+    s.bag = Bag::Empty
+    n as i64 + *items[0].weight
+}
+
+u8 main() {
+    mut s := Shelf(Bag::Items(new [Item(new 2)]))
+    h := &mut s
+    if Items(items) = &h.bag {
+        io::println(f"{swap_out(&items, h)}")
+    }
+    0
+}

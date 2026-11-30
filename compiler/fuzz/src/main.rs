@@ -44,6 +44,9 @@ struct Cli {
     /// percentage of programs with scenarios of insert functions and constructors
     #[arg(long, default_value_t = Limits::default().insert_percent)]
     insert_percent: usize,
+    /// percentage of programs with lending scenarios (links lent by match arms and `lock` blocks)
+    #[arg(long, default_value_t = Limits::default().lend_percent)]
+    lend_percent: usize,
     /// reduce and save at most this many violations per signature (0: only report them)
     #[arg(long, default_value_t = 2)]
     max_per_signature: usize,
@@ -81,6 +84,7 @@ fn main() -> ExitCode {
         context_weight: cli.context_weight,
         graph_percent: cli.graph_percent,
         insert_percent: cli.insert_percent,
+        lend_percent: cli.lend_percent,
         ..Limits::default()
     };
     let work_dir = cli.work_dir.clone().unwrap_or_else(campaign::default_work_dir);

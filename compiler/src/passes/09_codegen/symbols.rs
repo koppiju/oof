@@ -29,6 +29,12 @@ const ORIGINAL_PARAM_DECL: &str = "void *oof_orig";
 pub(crate) const UNPACKED_PARAM: &str = "oof_unpacked";
 const UNPACKED_PARAM_DECL: &str = "bool *oof_unpacked";
 
+/// The hidden lending flag of the link parameter `p` (D193, `mir::Body::lending_flags`): set if the caller passed a
+/// link lent by the holder of a held view.
+pub(crate) fn lending_flag(p: mir::Local) -> String {
+    format!("oof_lent_{}", p.0)
+}
+
 impl Cx<'_> {
     /// Whether the body of `def` is a C function (functions and global initializers).
     pub(crate) fn is_fn_def(&self, def: DefId) -> bool {
@@ -53,7 +59,7 @@ impl Cx<'_> {
         name: &str,
         ret: TyId,
         params: impl IntoIterator<Item = (TyId, Option<String>)>,
-        hidden: &[&str],
+        hidden: &[String],
     ) -> String {
         let ret = if self.is_zst(ret) { "void".to_string() } else { self.cty(ret) };
         let mut ps = Vec::new();
@@ -105,11 +111,12 @@ impl Cx<'_> {
         let name = self.fn_name(body.owner);
         let params: Vec<(TyId, Option<String>)> =
             body.args().map(|arg| (body.local(arg).ty, Some(format!("p{}", arg.0)))).collect();
-        let hidden: &[&str] = match self.typed.implicit_destructor_owner(body.owner) {
-            Some(_) => &[AVAIL_PARAM_DECL, ORIGINAL_PARAM_DECL, UNPACKED_PARAM_DECL],
-            None => &[],
+        let mut hidden: Vec<String> = match self.typed.implicit_destructor_owner(body.owner) {
+            Some(_) => [AVAIL_PARAM_DECL, ORIGINAL_PARAM_DECL, UNPACKED_PARAM_DECL].map(String::from).to_vec(),
+            None => Vec::new(),
         };
-        self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params, hidden)
+        hidden.extend(body.lending_flags.iter().map(|p| format!("bool {}", lending_flag(*p))));
+        self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params, &hidden)
     }
 
     /// Name of a static string literal holding `bytes`.

@@ -148,6 +148,8 @@ impl B {
             uncounted_links: Default::default(),
             unpacked: Default::default(),
             in_place: Default::default(),
+            lenders: Default::default(),
+            lending_flags: Default::default(),
         };
         B { body, cur: BlockId(0), span: Span::default() }
     }
@@ -193,7 +195,7 @@ impl B {
 
     fn call(&mut self, callee: Callee, args: Vec<Operand>, dest: Place) {
         let next = self.block();
-        self.term(TerminatorKind::Call { callee, args, destination: dest, target: next });
+        self.term(TerminatorKind::Call { callee, args, destination: dest, target: next, lent: Vec::new() });
         self.at(next);
     }
 

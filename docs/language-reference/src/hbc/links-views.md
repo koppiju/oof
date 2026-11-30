@@ -78,7 +78,7 @@ acquires a reader-writer lock.
 While a **held view** is active:
 
 - an exclusive held view (`&mut`) conflicts with every access to the same storage root that is not made through the
-  view itself;
+  view itself (its binding, or a link it lends, see [Lending the binding](#lending-the-binding));
 - a shared held view (`&`) conflicts with every write to the same storage root not made through the view.
 
 A conflicting access is a compile error if the compiler can show it definitely happens while the view is held, and
@@ -115,6 +115,43 @@ The view of a context is registered at run time only if an access that may confl
 held (*since 0.0.7*): between the start and the join in the starting function, or anywhere through a link that may
 reach the viewed storage. Accesses after the join do not need it; an access that conflicts on every run is a compile
 error, one that may conflict keeps its check `A` and the view.
+
+### Lending the binding
+
+*Since 0.0.9 (D193).* A link derived from the binding of a held view that stays in the viewed storage root — `&v`,
+`&v.field`, `&mut v`, a copy of such a link — is *lent* by the view's holder while the view is held, and so is a link
+parameter that every call of the function passes a lent link (or its own lent parameter). Accesses through a lent
+link are made on the holder's behalf, like accesses through the binding: they do not conflict with the views of
+`lock` blocks and match arms, and need no check for them. Helper functions can therefore work on what an arm or a
+block holds:
+
+```oof
+?usize find(&[Member] members, []char key) { .. }   // reads `members` through a lent link: no check
+
+if Obj(top) = &mut doc {
+    if some(i) = find(&top, "version") { .. }        // `&top` is lent by the arm
+}
+```
+
+Accesses through any *other* path to the viewed storage stay checked against the view, also in a function that is
+given a lent link as well. A link into another root reached from the binding (an element of a growable array, the
+target of an owner) is not lent: views on that root are other views.
+
+Why this is safe: a lent access concerns the root the lender's view is held on, while the view is held. Any other
+`lock` or arm view held on that root at the same time is compatible with the lender's: one that conflicts fails when
+it is registered (`a`). An exclusive lender therefore holds the root alone, and the links a shared lender lends are
+`&` links, which only read. What a lent access can still conflict with are the views of contexts and the locks of
+shared-mutable storage; where those cannot be ruled out, the access keeps a check `A` that looks at them only.
+
+A function that is called with lent links by some calls and with other links by others keeps the checks of its
+accesses through the parameter, but they skip the views of `lock` blocks and match arms when the link is lent: the
+compiler passes the function a hidden *lending flag* for the parameter — set by the calls that lend the link,
+cleared by the others, and passed on with the parameter to further functions. The check reads the same word of the
+root's header as any access check; the flag is an ordinary argument, so no header grows. (Functions called through
+function pointers, run as contexts or as destructors take no flags: their parameters are never lent.)
+
+Limits: a view registered through the binding on the same root (an arm matching `&mut v.field` inside the arm that
+binds `v`) still conflicts with the outer view when it is registered.
 
 Held views exist for code that relies on exclusive access across calls, typically container implementations that keep
 raw pointers into their storage, and for performance-critical loops. Ordinary code rarely needs them: link

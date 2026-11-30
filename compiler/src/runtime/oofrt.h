@@ -391,6 +391,25 @@ static inline void oofrt_check_access(oofrt_header *root, bool write, bool atomi
     }
 }
 
+/* A through a link that may be lent by the holder of a held view (D193, book: `hbc/links-views.md`, "Lending the
+ * binding"): if `lent`, every lock view that can be held on the root along with the holder's is the holder's own or
+ * does not conflict with the access (a conflicting one fails when it is registered), so only the thread views are
+ * checked: the views of contexts and the locks of shared-mutable storage. `lent` is a constant, or the lending flag
+ * a caller passed with the parameter the link comes from. */
+static inline void oofrt_check_access_lent(oofrt_header *root, bool write, bool lent, bool atomic,
+                                           const oofrt_site *site) {
+    if (root) {
+        int64_t views = oofrt_load_views(root, atomic);
+        if (lent) {
+            views = oofrt_views(0, oofrt_thread_views(views));
+        }
+        const char *why = views ? oofrt_access_conflict(views, write) : NULL;
+        if (why) {
+            oofrt_fail(site, why);
+        }
+    }
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* concurrency (book: `concurrency.md`)                                                          */
 /* --------------------------------------------------------------------------------------------- */

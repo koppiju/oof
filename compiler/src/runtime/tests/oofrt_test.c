@@ -203,8 +203,19 @@ int main(void) {
     oofrt_exit_view(h, false, false);
     oofrt_exit_view(h, false, false);
     oofrt_enter_view(h, true, false, &site);
+    /* an access through a link lent by the holder of the view does not conflict with it (D193) */
+    oofrt_check_access_lent(h, true, true, false, &site);
+    ok = true;
+    oofrt_check_access_lent(h, false, false, false, &test_site);
+    assert(!ok);
     oofrt_exit_view(h, true, false);
     oofrt_check_access(h, true, false, &site);
+    /* but it does with the view of a context running on another thread */
+    *oofrt_views_of(h) = oofrt_views(0, -(int32_t)(oofrt_thread_id() + 1));
+    ok = true;
+    oofrt_check_access_lent(h, false, true, false, &test_site);
+    assert(!ok);
+    *oofrt_views_of(h) = 0;
 
     /* ownership chain: a owns b owns c */
     long *a = oofrt_alloc(8, 8, OOFRT_HEADER_WORDS), *b = oofrt_alloc(8, 8, OOFRT_HEADER_WORDS);

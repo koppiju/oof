@@ -478,7 +478,7 @@ pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) -> 
 /// `targets`, each followed by a direct call of that target; a pointer equal to none of them panics.
 fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
     let term = body.blocks[b].terminator.clone();
-    let TerminatorKind::Call { callee: Callee::Indirect(op), args, destination, target } = term.kind else {
+    let TerminatorKind::Call { callee: Callee::Indirect(op), args, destination, target, .. } = term.kind else {
         return;
     };
     // the pointer is a copy value: reading it again for every comparison leaves it in place
@@ -512,6 +512,7 @@ fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
             args: args.clone(),
             destination: destination.clone(),
             target,
+            lent: Vec::new(),
         };
         new_blocks.push(block(Vec::new(), call));
         // the test of the next target, or the panic after the last one

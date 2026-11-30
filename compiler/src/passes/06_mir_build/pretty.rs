@@ -196,7 +196,7 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         RtOpKind::CheckBufferUnlinked { buffer } => format!("check_buffer_unlinked({})", place(buffer)),
         RtOpKind::EnterView { place: p, mutable, .. } => format!("enter_view({}, mut={mutable})", place(p)),
         RtOpKind::ExitView { place: p, mutable } => format!("exit_view({}, mut={mutable})", place(p)),
-        RtOpKind::CheckAccess { place: p, write } => format!("check_access({}, write={write})", place(p)),
+        RtOpKind::CheckAccess { place: p, write, lent } => format!("check_access({}, write={write}{})", place(p), lent_suffix(lent)),
         RtOpKind::SetParent { owner, parent_place } => format!(
             "set_parent({}, {})",
             place(owner),
@@ -269,7 +269,7 @@ fn terminator(t: &TerminatorKind, ty: &dyn Fn(TyId) -> String) -> String {
             let ts: Vec<String> = targets.iter().map(|(v, b)| format!("{v}: bb{}", b.0)).collect();
             format!("switch {} -> [{}, otherwise: bb{}]", operand(value, ty), ts.join(", "), otherwise.0)
         }
-        TerminatorKind::Call { callee, args, destination, target } => {
+        TerminatorKind::Call { callee, args, destination, target, lent } => {
             let c = match callee {
                 Callee::Fn(d) => format!("fn#{}", d.0),
                 Callee::Indirect(o) => format!("({})", operand(o, ty)),
@@ -290,7 +290,8 @@ fn terminator(t: &TerminatorKind, ty: &dyn Fn(TyId) -> String) -> String {
                 }
             };
             let a: Vec<String> = args.iter().map(|o| operand(o, ty)).collect();
-            format!("{} = {c}({}) -> bb{}", place(destination), a.join(", "), target.0)
+            let flags: String = lent.iter().map(lent_suffix).collect();
+            format!("{} = {c}({}{flags}) -> bb{}", place(destination), a.join(", "), target.0)
         }
         TerminatorKind::Return => "return".into(),
         TerminatorKind::Panic(m) => format!("panic({m:?})"),
@@ -299,5 +300,14 @@ fn terminator(t: &TerminatorKind, ty: &dyn Fn(TyId) -> String) -> String {
             None => format!("panic_error({})", operand(error, ty)),
         },
         TerminatorKind::Unreachable => "unreachable".into(),
+    }
+}
+
+/// `, lent` / `, lent if _3` for a lent access or lending flag (D193), nothing for one that is not lent.
+fn lent_suffix(lent: &Lent) -> String {
+    match lent {
+        Lent::No => String::new(),
+        Lent::Yes => ", lent".to_string(),
+        Lent::IfLent(p) => format!(", lent if _{}", p.0),
     }
 }

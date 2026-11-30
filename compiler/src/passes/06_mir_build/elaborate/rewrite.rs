@@ -289,7 +289,7 @@ impl Rewriter<'_, '_, '_> {
             stmts.extend(self.flag_updates(b, k, &st.kind, origin));
         }
         // calls: moved arguments before, the destination (and the paths it completes) at the start of the target
-        if let TerminatorKind::Call { args, destination, target, callee } = &bb.terminator.kind {
+        if let TerminatorKind::Call { args, destination, target, callee, .. } = &bb.terminator.kind {
             let checks = self.move_checks(args, bb.terminator.origin);
             stmts.extend(checks);
             let effects = self.cx.call_effects(&self.locals, callee, args);
