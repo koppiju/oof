@@ -135,7 +135,7 @@ impl<'p> Checker<'p> {
                 self.add_expr(ExprKind::Unsafe(v), ty, span, origin)
             }
             K::Unary { op, operand } => self.check_unary(*op, operand, ex, span, origin),
-            K::Link { mutable, operand } => self.check_link(*mutable, operand, span, origin),
+            K::Link { mutable, operand } => self.check_link(*mutable, operand, ex, span, origin),
             K::New(inner) => self.check_new(inner, ex, span, origin),
             K::NewBuffer(t) => self.check_new_buffer(t, span, origin),
             K::Discard(inner) => {

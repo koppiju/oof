@@ -1,6 +1,6 @@
 //@ run
-// `std.hash`, `std.collections` and `std.string`: maps with text and derived keys, sets, double-ended queues,
-// heaps, and building text. All of it is proven statically.
+// `std.hash`, `std.collections` and `std.string`: maps with text and derived keys (also visited by position),
+// sets, double-ended queues, heaps, and building text. All of it is proven statically.
 use std.collections::{ Deque, Heap, Map, Set }
 use std.hash::{ Hash }
 use std.hash
@@ -23,6 +23,12 @@ u0 maps() {
     old := m.insert(str::copy("one"), str::copy("uno")) ?? str::copy("-")
     k := str::copy("one")
     if some(v) = m.get(&k) { io::println(f"one = {v}, was {old}, {m.len()} entries") }
+    for i in 0..m.len() {
+        if some(key) = m.key_at(i) {
+            if some(value) = m.value_at(i) { io::print(f"{key}={value} ") }
+        }
+    }
+    io::println("")
     gone := m.remove(&k) ?? str::copy("-")
     io::println(f"removed {gone}: {m.contains(&k)}, {m.len()} left")
     mut n := Map[u32, u64]()
@@ -56,6 +62,7 @@ u0 sets_and_queues() {
     io::println(f"{q.len()} {q.front_copy() ?? 99} {q.back_copy() ?? 99} {q.get_copy(39) ?? 99} {q.get_copy(40) ?? 99}")
     mut h := Heap[i32]()
     for x in [5, 1, 9, 3, 7, 9] { h.push(x) }
+    if some(top) = h.peek() { io::print(f"top {*top}, ") }
     io::print(f"heap {h.peek_copy() ?? -1}:")
     while some(x) = h.pop() { io::print(f" {x}") }
     io::println("")

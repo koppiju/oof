@@ -1,0 +1,19 @@
+//@ run
+//@ report: 0 checks (with 0 bookkeeping operations)
+// `==` and `!=` on optionals of a copy type whose payload implements `Eq` only through `@impl(Eq)`.
+use std.io
+
+@copy
+@impl(Eq)
+enum Shape(Dot, Circle(u32 r))
+
+@copy
+@impl(Eq)
+struct Point(i32 x, i32 y)
+
+u8 main() {
+    ?Shape a = some(Shape::Circle(2))
+    ?Point p = none
+    io::println(f"{a == some(Shape::Circle(2))} {a != some(Shape::Dot)} {a == none} {p == none} {p == some(Point(0, 0))}")
+    0
+}

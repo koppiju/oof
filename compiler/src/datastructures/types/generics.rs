@@ -102,6 +102,8 @@ pub struct LangItems {
     pub hasher_write_u64: Option<DefId>,
     /// `std.prelude::buffer_swap_remove`, the method `swap_remove` of growable arrays
     pub buffer_swap_remove: Option<DefId>,
+    /// `std.cmp::optional_eq`, `==` of optionals whose payload implements `Eq` through the trait
+    pub optional_eq: Option<DefId>,
     /// `std.cmp::slice_eq` and `std.cmp::slice_order`, the comparisons of arrays and slices (D167)
     pub slice_eq: Option<DefId>,
     pub slice_order: Option<DefId>,

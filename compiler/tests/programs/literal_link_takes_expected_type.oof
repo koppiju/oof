@@ -1,0 +1,11 @@
+//@ run
+// An untyped literal under `&` takes its type from the expected link type: `&7` where a `&u32` is expected.
+use std.io
+
+u64 twice(&u64 x) { *x * 2 }
+f32 half(&f32 x) { *x / 2.0 }
+
+u8 main() {
+    io::println(f"{twice(&21)} {half(&3)}")
+    0
+}

@@ -10,6 +10,7 @@ project needs no build script and no long command lines.
 poof new hello      # creates hello/poof.toml, hello/main.oof and hello/.gitignore
 cd hello
 poof run            # Hello, world!
+poof run -- Ada     # Hello, Ada! (the arguments after `--` reach the program, see `std.env`)
 poof report         # the instrumentation report
 poof build --release
 ```

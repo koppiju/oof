@@ -121,6 +121,7 @@ impl<'p> Checker<'p> {
             hash_fn: member(hash, "hash"),
             hasher_write_u64: hasher.and_then(|h| program.assoc_fns(h, "write_u64").first().copied()),
             buffer_swap_remove: find("std.prelude", "buffer_swap_remove"),
+            optional_eq: find("std.cmp", "optional_eq"),
             slice_eq: find("std.cmp", "slice_eq"),
             slice_order: find("std.cmp", "slice_order"),
             fmt,

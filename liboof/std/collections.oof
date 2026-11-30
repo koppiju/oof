@@ -162,6 +162,21 @@ impl Map[K: Hash + Eq, V] {
         none
     }
 
+    // The key of the entry at position `i` (`0..len`, in the order of the entries), `none` past the end: with
+    // `value_at`, a way to visit every entry, `for i in 0..m.len() { .. }`.
+    pub ?&K .key_at(usize i) {
+        []Entry[K, V] entries = this.entries[..]
+        if i < entries.len { return &entries[i].key }
+        none
+    }
+
+    // The value of the entry at position `i`, `none` past the end.
+    pub ?&V .value_at(usize i) {
+        []Entry[K, V] entries = this.entries[..]
+        if i < entries.len { return &entries[i].value }
+        none
+    }
+
     // Removes every entry.
     pub u0 mut.clear() {
         this.entries = new [Entry[K, V]]
@@ -430,6 +445,16 @@ impl Heap[T: Ord] {
             i = largest
         }
         top
+    }
+}
+
+impl Heap[T: Ord] {
+    // A link to the largest element, `none` if the heap is empty.
+    pub ?&T .peek() {
+        []T items = this.items[..]
+        first := 0usize
+        if first < items.len { return &items[first] }
+        none
     }
 }
 

@@ -129,8 +129,16 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `&e`, `&mut e`.
-    pub(super) fn check_link(&mut self, mutable: bool, operand: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
+    /// `&e`, `&mut e`. A literal operand takes its type from the expected link type: `&7` where a `&u32` is
+    /// expected links to a `u32`.
+    pub(super) fn check_link(
+        &mut self,
+        mutable: bool,
+        operand: &ast::Expr,
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
         if let ast::ExprKind::Index { index, .. } = &unparen(operand).kind
             && let ast::ExprKind::Range { .. } = &unparen(index).kind
         {
@@ -144,8 +152,19 @@ impl<'p> Checker<'p> {
         let saved = self.b.allow_smu;
         self.b.allow_smu =
             matches!(unparen(operand).kind, ast::ExprKind::Path { .. } | ast::ExprKind::Unary { op: ast::UnOp::Deref, .. });
-        let v = self.check_expr(operand, Expect::None);
+        let target = ex.ty().and_then(|t| match self.kind_of(t) {
+            TyKind::Link { target, .. } => Some(target),
+            _ => None,
+        });
+        let mut v = self.check_expr(operand, target.map_or(Expect::None, Expect::Hint));
         self.b.allow_smu = saved;
+        // an untyped literal becomes a value of the expected target type
+        if let Some(target) = target {
+            let vt = self.ety(v);
+            if matches!(self.kind_of(vt), TyKind::IntVar(_) | TyKind::FloatVar(_)) && self.is_numeric(target) {
+                v = self.coerce(v, target);
+            }
+        }
         let t = self.ety_default(v);
         if self.is_smu_place(v) {
             if mutable {

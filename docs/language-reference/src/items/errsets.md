@@ -74,6 +74,12 @@ Two error sets are predeclared in every module:
 `!all` is intended for functions that forward errors from callees they do not know statically, for example
 through function pointers. A caller of an `!all` function must be prepared for any error.
 
+## Aliases
+
+*Since 0.0.8.* A [type alias](modules.md) of an error set stands for the set everywhere an error set is named: in
+error set clauses (`!Failure`), unions, `oof::Failure::ID` and paths to its ids. `pub use Inner as Failure`
+re-exports a set under another name; the ids stay those of `Inner`.
+
 ## Error sets as types
 
 The name of an error set can be used as a type. A value of type `E` is one error id of `E`. Values of error set
