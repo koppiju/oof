@@ -46,7 +46,7 @@ use super::lifetime::Location;
 use super::lifetime::regions::{Regions, ViewRoot};
 use super::{concurrency, sorted_defs};
 use super::types::{Crossing, TySet, TypeRel};
-use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
+use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict, ViewHolder};
 use crate::datastructures::ir::mir::{Body, InstrId, Place, RtOpKind, StatementKind};
 use crate::datastructures::types::def::DefId;
 
@@ -96,9 +96,10 @@ pub(crate) fn enter_views(op: &RtOpKind) -> Option<&Place> {
     }
 }
 
-fn exclusive_enter_views(op: &RtOpKind) -> Option<&Place> {
+/// The place of a registration of a view held by `holder`, excluding reads if `exclusive`.
+fn enter_views_of(op: &RtOpKind, holder: ViewHolder, exclusive: bool) -> Option<&Place> {
     match op {
-        RtOpKind::EnterView { place, mutable: true } => Some(place),
+        RtOpKind::EnterView { place, mutable, holder: h } if *h == holder && *mutable == exclusive => Some(place),
         _ => None,
     }
 }
@@ -122,15 +123,17 @@ pub(crate) fn access_checks(op: &RtOpKind) -> Option<&Place> {
 /// shared-mutable storage.
 fn all_views(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> (Under, TySet) {
     let mut all = Under::default();
-    for s in sites(rel, bodies, &enter_views) {
-        all.held.extend(&s.roots);
+    for holder in [ViewHolder::Lock, ViewHolder::Arm] {
+        for exclusive in [false, true] {
+            for s in sites(rel, bodies, &|op| enter_views_of(op, holder, exclusive)) {
+                all.add_types(holder, &s.roots, exclusive);
+            }
+        }
     }
-    for s in sites(rel, bodies, &exclusive_enter_views) {
-        all.exclusive.extend(&s.roots);
+    for exclusive in [false, true] {
+        all.add_types(ViewHolder::Context, &concurrency::context_view_roots(rel, bodies, exclusive), exclusive);
     }
     let locked = concurrency::locked_roots(rel, bodies);
-    all.held.extend(&concurrency::context_view_roots(rel, bodies, false));
-    all.exclusive.extend(&concurrency::context_view_roots(rel, bodies, true));
     (all, locked)
 }
 
@@ -181,35 +184,96 @@ impl Access<'_> {
         let types = place_roots(rel, body, self.place);
         let roots = regions.view_roots(self.id, self.at);
         let shared = roots.contains(&ViewRoot::Shared);
-        let mut conflicts = TySet::default();
+        let mut reasons = Vec::new();
         // the views of this function on the same root
         for view in held.iter().filter(|v| self.write || v.exclusive) {
             let view_roots: BTreeSet<ViewRoot> =
-                view.ops.iter().flat_map(|op| regions.view_roots(*op, self.at)).collect();
+                view.ops.iter().flat_map(|(op, _)| regions.view_roots(*op, self.at)).collect();
             let same_private = roots.iter().any(|r| *r != ViewRoot::Shared && view_roots.contains(r));
-            if same_private {
-                conflicts.extend(&types);
-            } else if shared && view_roots.contains(&ViewRoot::Shared) {
-                conflicts.extend(&view.types.intersection(&types));
+            // a root without metadata (a global) carries no views
+            if (same_private && !types.is_empty()) || (shared && view_roots.contains(&ViewRoot::Shared) && view.types.intersects(&types)) {
+                reasons.extend(self.own_view_reasons(rel, body, view, same_private));
             }
         }
         // the views of the callers, and the locks of shared-mutable storage
-        if shared {
-            let callers = if self.write { &under.held } else { &under.exclusive };
-            conflicts.extend(&callers.intersection(&types));
-        }
-        if roots.iter().any(|r| !matches!(r, ViewRoot::Frame(_))) {
+        let (mut conflicts, mut holders) =
+            if shared { under.conflicts(&types, self.write) } else { (TySet::default(), BTreeSet::new()) };
+        if roots.iter().any(|r| !matches!(r, ViewRoot::Frame(_))) && locked.intersects(&types) {
             conflicts.extend(&locked.intersection(&types));
+            holders.insert(ViewHolder::SmuLock);
         }
-        if conflicts.is_empty() {
-            return Verdict::Proven;
+        if !conflicts.is_empty() {
+            let param = self.place.global.is_none() && (1..=body.arg_count as u32).contains(&self.place.local.0);
+            let kind = if param { ReasonKind::Parameter } else { ReasonKind::PathJoin };
+            let (on, how) = (type_names(rel, &conflicts), held_by(&holders));
+            let detail = format!("a caller may hold a view of {on} during the access ({how})");
+            reasons.push(Reason::new(kind, detail).views(holders.into_iter().map(|h| (h, None)).collect()));
         }
-        let param = self.place.global.is_none() && (1..=body.arg_count as u32).contains(&self.place.local.0);
-        let kind = if param { ReasonKind::Parameter } else { ReasonKind::PathJoin };
-        let names: Vec<String> = conflicts.set.iter().take(3).map(|t| format!("`{}`", rel.name(*t))).collect();
-        let on = if names.is_empty() { "the accessed storage".to_string() } else { format!("a {}", names.join(" or a ")) };
-        let detail = format!("a held view (of a `lock` block or a match arm) on {on} may be active during the access");
-        Verdict::Residual(vec![Reason::new(kind, detail)])
+        if reasons.is_empty() { Verdict::Proven } else { Verdict::Residual(reasons) }
+    }
+
+    /// The reasons why the view `view` of the function may conflict with the access, one per kind of holder:
+    /// `same`: it is held on the same storage (else on storage of a matching type, which may be the same).
+    fn own_view_reasons(&self, rel: &TypeRel, body: &Body, view: &View, same: bool) -> Vec<Reason> {
+        let desc = |p: &Place| format!("`{}`", rel.tcx.place_desc(&body.locals, p));
+        let named = |p: &&Place| p.global.is_some() || body.local(p.local).name.is_some();
+        let on = view.place.as_ref().filter(named).map_or_else(|| "its target".to_string(), desc);
+        let accessed = desc(self.place);
+        let (points, uses, reaches) =
+            if same { ("points", "uses", "reaches") } else { ("may point", "may use", "may reach") };
+        let holders: BTreeSet<ViewHolder> = view.ops.iter().map(|(_, h)| *h).collect();
+        let detail = |h: ViewHolder| match (h, self.write) {
+            (ViewHolder::Arm, true) => format!(
+                "a match arm that binds in place is still running, and its binding {points} into the storage \
+                 accessed here: writing {accessed} would overwrite or destroy the payload the binding still points into"
+            ),
+            (ViewHolder::Arm, false) => format!(
+                "a match arm that binds in place for writing (`&mut`) is still running, and its binding {points} \
+                 into the storage accessed here: reading {accessed} would bypass the binding while it may change the \
+                 payload"
+            ),
+            (ViewHolder::Context, _) => format!(
+                "a context started here may still be running and {uses} the storage accessed here by link: its \
+                 promise is not joined before the access to {accessed}"
+            ),
+            // the locks of shared-mutable storage are no views of the function: they are judged by root type
+            (ViewHolder::Lock | ViewHolder::SmuLock, _) => format!(
+                "a `lock` block holds a view of {on} during the access, and {accessed} {reaches} the same storage \
+                 through another path than the block's binding"
+            ),
+        };
+        let sites = |h: ViewHolder| view.ops.iter().filter(|(_, o)| *o == h).map(|(op, _)| (h, Some(*op))).collect();
+        holders.into_iter().map(|h| Reason::new(ReasonKind::HeldView, detail(h)).views(sites(h))).collect()
+    }
+}
+
+/// "in a `lock` block or in a match arm that binds in place": how the callers may hold their views.
+fn held_by(holders: &BTreeSet<ViewHolder>) -> String {
+    let ways: Vec<&str> = holders
+        .iter()
+        .map(|h| match h {
+            ViewHolder::Lock => "in a `lock` block",
+            ViewHolder::Arm => "in a match arm that binds it in place",
+            ViewHolder::Context => "by a context it started",
+            ViewHolder::SmuLock => "in a `lock` block on shared-mutable storage",
+        })
+        .collect();
+    match ways.as_slice() {
+        [] => "by a view".to_string(),
+        [one] => one.to_string(),
+        [init @ .., last] => format!("{} or {last}", init.join(", ")),
+    }
+}
+
+/// "a value of type `Entry` or `[?Entry]`": the root types `types` by their source names (up to three); types with
+/// type parameters (of generic code that may hold a value of the types) are left out.
+fn type_names(rel: &TypeRel, types: &TySet) -> String {
+    let named = types.set.iter().filter(|t| !rel.tcx.typed.types.has_params(**t));
+    let names: Vec<String> = named.take(3).map(|t| format!("`{}`", rel.name(*t))).collect();
+    match names.as_slice() {
+        [] => "the accessed storage".to_string(),
+        [one] => format!("a value of type {one}"),
+        [init @ .., last] => format!("a value of type {} or {last}", init.join(", ")),
     }
 }
 
@@ -313,7 +377,7 @@ fn readers(
                 let StatementKind::Rt(op) = &st.kind else { continue };
                 let (place, writes) = match &op.kind {
                     RtOpKind::CheckAccess { place, write } => (place, *write),
-                    RtOpKind::EnterView { place, mutable } => (place, *mutable),
+                    RtOpKind::EnterView { place, mutable, .. } => (place, *mutable),
                     _ => continue,
                 };
                 if !erased.contains(&op.id) {
@@ -322,7 +386,7 @@ fn readers(
             }
         }
         for (_, at, view) in views[&d].context_views() {
-            out.push(Reader { id: view.ops[0], at, types: view.types.clone(), writes: view.exclusive });
+            out.push(Reader { id: view.ops[0].0, at, types: view.types.clone(), writes: view.exclusive });
         }
     }
     out
@@ -360,7 +424,7 @@ pub(crate) fn erasable_context_views(
             }
         });
         for (i, _, view) in views.context_views() {
-            let site = view.ops[0];
+            let site = view.ops[0].0;
             let observes = |r: &Reader| {
                 if !(r.writes || view.exclusive) {
                     return false;

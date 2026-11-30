@@ -39,7 +39,7 @@ impl Builder<'_, '_> {
         let fail = self.new_block();
         let binds = self.test_pat(pat, p, fail);
         // the bindings take their values out of the scrutinee: their moves are located there
-        self.with_origin(expr, |this| this.bind(binds));
+        self.with_origin(expr, |this| this.bind(binds, expr));
         (depth, fail)
     }
 
@@ -133,10 +133,10 @@ impl Builder<'_, '_> {
             let binds = self.test_pat(arm.pat, p.clone(), next);
             let depth = self.push_scope(ScopeKind::Block);
             let binds = match arm.guard {
-                Some(g) => self.guard(binds, g, depth, next),
+                Some(g) => self.guard(binds, g, scrutinee, depth, next),
                 None => binds,
             };
-            self.bind(binds);
+            self.bind(binds, scrutinee);
             self.unpack_empty_variant(arm.pat, &p);
             self.expr_into(dest, arm.body);
             self.cleanup(depth);

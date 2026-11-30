@@ -5,25 +5,115 @@
 //! terms of the analysis (no "stored link", no "observed by"): they are read by programmers who want to drive their
 //! program to zero runtime checks.
 
-use crate::datastructures::instrumentation::{EntryKind, Reason, ReasonKind, ReportEntry};
+use std::collections::BTreeSet;
+
+use crate::datastructures::instrumentation::{EntryKind, Reason, ReasonKind, ReportEntry, ViewHolder};
 use crate::datastructures::ir::mir::RtKind;
 
-/// What a check (or the test of a memory predicate) of kind `kind` verifies at run time; `None` for bookkeeping and
-/// blocking operations.
-pub fn checks(kind: RtKind) -> Option<&'static str> {
+/// What a check (or the test of a memory predicate) of kind `kind` with these reasons verifies at run time; `None`
+/// for bookkeeping and blocking operations.
+pub fn checks(kind: RtKind, reasons: &[Reason]) -> Option<String> {
     Some(match kind {
         RtKind::LifetimeCheck => "that no link still points into the value when it is destroyed",
         RtKind::RelocationCheck => {
             "that no link or slice points into the elements of the growable array when they may move"
         }
-        RtKind::AccessCheck => "that no `lock` block or running context holds a conflicting view of the value",
+        RtKind::AccessCheck => return Some(access_goal(reasons)),
         RtKind::OwnershipCheck => "that the object does not end up owning itself (an ownership cycle)",
         RtKind::BoundsCheck => "that the index is smaller than the length",
         RtKind::IsolationCheck => "that nothing outside the context links into the value the context uses",
         RtKind::DeadlockCheck => "that the thread holds no lock when it is about to wait",
         RtKind::Assumption => "the condition of the `assume` statement",
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
-    })
+    }
+    .to_string())
+}
+
+/// What may hold the views an access check with these reasons guards against: those its reasons name, else (full
+/// instrumentation, which names none) every kind of view an access can conflict with.
+fn view_holders(reasons: &[Reason]) -> BTreeSet<ViewHolder> {
+    let named: BTreeSet<ViewHolder> = reasons.iter().flat_map(|r| r.views.iter().map(|(h, _)| *h)).collect();
+    if named.is_empty() { BTreeSet::from([ViewHolder::Lock, ViewHolder::Arm, ViewHolder::Context]) } else { named }
+}
+
+/// "a, b or c"
+fn or_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [init @ .., last] => format!("{} or {last}", init.join(", ")),
+    }
+}
+
+/// What an access check verifies, after the views it guards against: "that no match arm binding in place holds a
+/// conflicting view of the value".
+fn access_goal(reasons: &[Reason]) -> String {
+    let holders = view_holders(reasons);
+    let names: Vec<&str> = holders
+        .iter()
+        .filter_map(|h| match h {
+            ViewHolder::Lock => Some("`lock` block"),
+            ViewHolder::Arm => Some("match arm binding in place"),
+            ViewHolder::Context => Some("running context"),
+            ViewHolder::SmuLock => None,
+        })
+        .collect();
+    let mut goals = Vec::new();
+    if !names.is_empty() {
+        goals.push(format!("that no {} holds a conflicting view of the value", or_list(&names)));
+    }
+    if holders.contains(&ViewHolder::SmuLock) {
+        goals.push("that the access holds the lock of the shared-mutable storage it reaches".to_string());
+    }
+    goals.join(" and ")
+}
+
+/// The sentence of "What is checked:" for an access check with these reasons.
+fn access_checked(reasons: &[Reason]) -> String {
+    let holders = view_holders(reasons);
+    let instead = match holders.iter().collect::<Vec<_>>().as_slice() {
+        [ViewHolder::Arm] => "letting a binding point into a payload that was overwritten or destroyed",
+        [ViewHolder::SmuLock] => "letting the access race with the thread that holds the lock",
+        _ => "letting the access conflict with the view",
+    };
+    let fails = if holders.contains(&ViewHolder::SmuLock) { "if the check fails" } else { "if one does" };
+    format!(
+        "before the access, the program checks at run time {}; {fails}, it stops with a panic instead of {instead}.",
+        access_goal(reasons)
+    )
+}
+
+/// How to avoid the views of an access check with these reasons; `bindings`: the in-place bindings of the match
+/// arms whose views it conflicts with.
+fn access_hints(reasons: &[Reason], bindings: &[String]) -> Vec<String> {
+    let names: Vec<String> = bindings.iter().map(|b| format!("`{b}`")).collect();
+    view_holders(reasons)
+        .into_iter()
+        .map(|h| match h {
+            ViewHolder::Arm if names.is_empty() => "copy what you need out of the in-place bindings of the arm before \
+                                                    this access, or make the access after the arm ends: the arm keeps \
+                                                    its view of the matched value while they point into it."
+                .to_string(),
+            ViewHolder::Arm => {
+                let names = names.join(", ");
+                format!(
+                    "copy what you need out of {names} before this access, or make the access after the arm ends: the \
+                     arm keeps its view of the matched value while {names} may point into it."
+                )
+            }
+            ViewHolder::Lock => {
+                "access the value through the binding of the `lock` block while the block runs, not through other \
+                 paths."
+                    .to_string()
+            }
+            ViewHolder::Context => "join the context's promise before this access, or give the context a copy of the \
+                                    value or move the value into it instead of a link."
+                .to_string(),
+            ViewHolder::SmuLock => "access shared-mutable storage only inside a `lock` block on it, and do not keep \
+                                    links taken in the block after it ends."
+                .to_string(),
+        })
+        .collect()
 }
 
 /// The reasons as sentence fragments, for the `reasons` of an entry (the missing facts are listed by [`unproven`]).
@@ -34,7 +124,7 @@ pub fn reasons(reasons: &[Reason]) -> Vec<String> {
 /// What the compiler does not know, so that it could not prove a check of kind `kind` with these reasons (one text
 /// per kind of reason).
 pub fn unproven(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
-    if checks(kind).is_none() {
+    if checks(kind, reasons).is_none() {
         return Vec::new();
     }
     let facts = reasons.iter().filter(|r| r.kind == ReasonKind::MaybeSome).map(|r| r.detail.clone());
@@ -70,16 +160,17 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
             "other runtime checks read what is recorded about this variable at run time, so links into it are counted"
         }
         // the reason says it all
-        ReasonKind::DynamicIndex | ReasonKind::MaybeSome => return None,
+        ReasonKind::DynamicIndex | ReasonKind::MaybeSome | ReasonKind::HeldView => return None,
     })
 }
 
-/// The property a check of kind `kind` needs, as the end of the headline "..., and the compiler cannot prove ...".
-fn goal(kind: RtKind) -> Option<&'static str> {
+/// The property a check of kind `kind` with these reasons needs, as the end of the headline "..., and the compiler
+/// cannot prove ...".
+fn goal(kind: RtKind, reasons: &[Reason]) -> Option<String> {
     Some(match kind {
         RtKind::LifetimeCheck => "that no link still points into it",
         RtKind::RelocationCheck => "that no link or slice points into its elements",
-        RtKind::AccessCheck => "that no `lock` block or running context holds a conflicting view of the value",
+        RtKind::AccessCheck => return Some(access_goal(reasons)),
         RtKind::OwnershipCheck => "that the object does not end up owning itself",
         RtKind::BoundsCheck => "that the index is smaller than the length",
         RtKind::IsolationCheck => "that nothing outside the context links into it",
@@ -89,11 +180,13 @@ fn goal(kind: RtKind) -> Option<&'static str> {
         | RtKind::ViewRegistration
         | RtKind::ParentUpdate
         | RtKind::LockAcquire => return None,
-    })
+    }
+    .to_string())
 }
 
-/// What a check of kind `kind` does at run time and what happens if it fails, as the sentence of "What is checked:".
-fn checked(kind: RtKind) -> Option<&'static str> {
+/// What a check of kind `kind` with these reasons does at run time and what happens if it fails, as the sentence of
+/// "What is checked:".
+fn checked(kind: RtKind, reasons: &[Reason]) -> Option<String> {
     Some(match kind {
         RtKind::LifetimeCheck => {
             "before the value is destroyed, the program checks at run time that no link still points into it; if one \
@@ -103,11 +196,7 @@ fn checked(kind: RtKind) -> Option<&'static str> {
             "before the elements of the growable array may move, the program checks at run time that no link or \
              slice points into them; if one does, it stops with a panic instead of leaving a dangling link."
         }
-        RtKind::AccessCheck => {
-            "before the access, the program checks at run time that no `lock` block or running context holds a \
-             conflicting view of the value; if one does, it stops with a panic instead of letting the access \
-             conflict with the view."
-        }
+        RtKind::AccessCheck => return Some(access_checked(reasons)),
         RtKind::OwnershipCheck => {
             "before the owner is moved in, the program checks at run time that the object would not end up owning \
              itself; if it would, it stops with a panic instead of creating an ownership cycle that is never freed."
@@ -130,15 +219,17 @@ fn checked(kind: RtKind) -> Option<&'static str> {
              program stops with a panic."
         }
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
-    })
+    }
+    .to_string())
 }
 
 /// The headline of an entry of kind `entry` (a runtime operation of kind `kind`, `None` for an unsafe context) that
 /// performs `operation`, with the `reasons` of the report entry: what happens and why it needs a runtime operation,
 /// e.g. "overwriting `prev.next` destroys the `Node` it holds, and the compiler cannot prove that no link still
 /// points into it".
-pub fn message(entry: EntryKind, kind: Option<RtKind>, operation: &str, reasons: &[String]) -> String {
-    let because = || match reasons.first() {
+pub fn message(entry: EntryKind, kind: Option<RtKind>, operation: &str, reasons: &[Reason]) -> String {
+    let listed = self::reasons(reasons);
+    let because = || match listed.first() {
         Some(r) => format!("{operation}, because {r}"),
         None => operation.to_string(),
     };
@@ -156,7 +247,7 @@ pub fn message(entry: EntryKind, kind: Option<RtKind>, operation: &str, reasons:
         (EntryKind::Check, Some(RtKind::LifetimeCheck)) if operation.contains("`, `") => {
             format!("{operation}, and the compiler cannot prove that no link still points into them")
         }
-        (EntryKind::Check, Some(k)) => match goal(k) {
+        (EntryKind::Check, Some(k)) => match goal(k, reasons) {
             Some(goal) => format!("{operation}, and the compiler cannot prove {goal}"),
             None => operation.to_string(),
         },
@@ -175,7 +266,7 @@ pub fn explanation(entry: EntryKind, kind: RtKind, reasons: &[Reason]) -> Vec<St
              it keeps."
                 .to_string(),
         ),
-        _ => out.extend(checked(kind).map(|c| format!("What is checked: {c}"))),
+        _ => out.extend(checked(kind, reasons).map(|c| format!("What is checked: {c}"))),
     }
     let why = match entry {
         EntryKind::Bookkeeping => "Why it is needed",
@@ -244,7 +335,8 @@ pub fn how_to_remove(h: &str) -> String {
 }
 
 /// Suggested changes after which an entry may disappear, as sentences that continue "How to remove it: ".
-pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
+/// `bindings`: for an access check, the in-place bindings of the match arms whose views it conflicts with.
+pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<String> {
     let has = |k: ReasonKind| reasons.iter().any(|r| r.kind == k);
     let mut out: Vec<&str> = Vec::new();
     match kind {
@@ -274,9 +366,7 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
         RtKind::RelocationCheck => {
             out.push("do not keep links into a growable array while it may grow; use indices instead.")
         }
-        RtKind::AccessCheck => {
-            out.push("do not access the locked object through other paths while the lock is held.")
-        }
+        RtKind::AccessCheck => return access_hints(reasons, bindings),
         RtKind::OwnershipCheck => {
             if has(ReasonKind::StoredLink) || has(ReasonKind::Parameter) {
                 out.push(

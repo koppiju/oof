@@ -8,6 +8,7 @@
 //! - makes destruction explicit (`Drop`, refined into groups by drop elaboration),
 //! - contains runtime operations (`Rt`) inserted by instrumentation lowering, each with a stable id.
 
+use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::types::conditions::{CondExpr, Condition, Term, TermStep};
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -696,8 +697,8 @@ pub enum RtOpKind {
     CheckUnlinked { place: Place },
     /// `R`: the buffer must have a zero link count
     CheckBufferUnlinked { buffer: Place },
-    /// `a`: register a held view on the root of `place`
-    EnterView { place: Place, mutable: bool },
+    /// `a`: register a held view on the root of `place`, held by `holder` (a `lock` block or a match arm)
+    EnterView { place: Place, mutable: bool, holder: ViewHolder },
     /// `a`: unregister the held view
     ExitView { place: Place, mutable: bool },
     /// `A`: the access must not conflict with a held view

@@ -23,6 +23,8 @@ pub(crate) struct SiteRec {
     pub role: SiteRole,
     /// see [`InstrInfo::related`]
     pub related: Vec<(Span, String)>,
+    /// see [`InstrInfo::subjects`]
+    pub subjects: Vec<String>,
 }
 
 /// The sites registered for one body.
@@ -36,13 +38,19 @@ impl Sites {
     pub fn add(&mut self, item: DefId, kind: RtKind, origin: Origin, description: String) -> InstrId {
         let ordinal = self.recs.len() as u32;
         let role = SiteRole::Operation;
-        self.recs.push(SiteRec { kind, origin, description, category: category(kind), role, related: Vec::new() });
+        let (related, subjects) = (Vec::new(), Vec::new());
+        self.recs.push(SiteRec { kind, origin, description, category: category(kind), role, related, subjects });
         InstrId { item, kind, ordinal }
     }
 
     /// Adds a location related to the site `id` (in the module of its item).
     pub fn add_related(&mut self, id: InstrId, span: Span, msg: String) {
         self.recs[id.ordinal as usize].related.push((span, msg));
+    }
+
+    /// Adds a variable the site `id` is about (see [`InstrInfo::subjects`]).
+    pub fn add_subject(&mut self, id: InstrId, name: String) {
+        self.recs[id.ordinal as usize].subjects.push(name);
     }
 
     /// Replaces the description of the site `id`.
@@ -99,6 +107,7 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
                     role => role,
                 },
                 related: r.related.clone(),
+                subjects: r.subjects.clone(),
             }
         })
         .collect();

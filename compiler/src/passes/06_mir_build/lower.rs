@@ -442,12 +442,14 @@ impl<'a> Builder<'a, '_> {
 
     /// Emits a runtime operation the program writes explicitly (D141: the locks and views of a `lock` block or a
     /// match arm), located at `span` (the block's header, the arm's binding) instead of the whole construct.
-    fn explicit_rt(&mut self, kind: RtKind, op: RtOpKind, desc: String, span: Span) {
+    /// Returns its site.
+    fn explicit_rt(&mut self, kind: RtKind, op: RtOpKind, desc: String, span: Span) -> InstrId {
         self.at_span(span, |b| {
             let id = b.site(kind, desc);
             b.sites.set_role(id, SiteRole::Explicit);
             b.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
-        });
+            id
+        })
     }
 
     /// Runs `f` with the origin of the emitted code located at `span` (same node).
