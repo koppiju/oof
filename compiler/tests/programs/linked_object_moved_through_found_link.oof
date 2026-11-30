@@ -1,0 +1,35 @@
+//@ panic: runtime check L
+// `lend` creates a node, stores a link to it in the ring `r`, and moves the node into the ring it finds through the
+// shelf. In `main` that ring is `a`: the node belongs to `a`, the link in `b.last` points to it. Replacing `a`
+// destroys the node under the link, so the check of the assignment must stay. (The region the node arrived in
+// used to stay closed in the caller, and the check was taken as proven.)
+use std.io
+
+struct Node(i32 v)
+struct Ring([*mut Node] nodes, ?&mut Node last)
+struct Shelf(?&mut Ring to)
+
+u0 lend(&mut Ring r, &mut Shelf sh, i32 v) {
+    mut p := new Node(v)
+    r.last = some(&mut *p)
+    if some(o) = sh.to { o.nodes.push(p) }
+}
+
+i32 sum(&Ring r) {
+    mut i32 s = 0
+    for i in 0..r.nodes.len { s += r.nodes[i].v }
+    s
+}
+
+u8 main() {
+    mut a := Ring(new [*mut Node], none)
+    mut b := Ring(new [*mut Node], none)
+    {
+        mut sh := Shelf(some(&mut a))
+        lend(&mut b, &mut sh, 6)
+    }
+    io::println(f"{sum(&a)}")
+    a = Ring(new [*mut Node], none)
+    io::println(f"{sum(&b)}")
+    0
+}

@@ -1,0 +1,21 @@
+//@ compile-fail: destroying `v` at the end of the scope, but `s` may still link into it
+// `put` stores its link parameter into the object that the link carried by the value `h` points to. For the caller
+// that object is `s`: afterwards `s` holds a link to `v`, which must not die before the last use of `s`. (The
+// caller used to add the link only to what the links *stored in* `s` reach, not to `s` itself.)
+use std.io
+
+struct S(?&i32 f)
+struct H(&mut S s)
+
+u0 put(H h, &i32 x) { h.s.f = some(x) }
+
+u8 main() {
+    mut s := S(none)
+    {
+        mut i32 v = 5
+        put(H(&mut s), &v)
+        v = 6
+    }
+    if some(r) = s.f { io::println(f"{*r}") }
+    0
+}

@@ -1,0 +1,32 @@
+//@ compile-fail: overwriting `y` destroys its old value, but `k` may still link into it
+// `stash` moves the owner of the box out of `from` into a slot that it only reaches through the link stored in the
+// shelf. In `main` that slot is `y`: the box now belongs to `y`, and the link in `k`, created while `a` owned it,
+// points into it: overwriting `y` while `k` is used afterwards is an error. (The move used to connect no regions
+// in the caller, so the destruction was taken as safe and the box was freed under the link.)
+use std.io
+
+struct Bx(i32 v)
+struct Slot(?*mut Bx b)
+struct Shelf(?&mut Slot to)
+struct Keep(?&Bx r)
+
+u0 stash(&mut Shelf sh, &mut Slot from) {
+    if some(dst) = sh.to {
+        dst.b = from.b
+    }
+}
+
+u8 main() {
+    mut k := Keep(none)
+    mut a := Slot(some(new Bx(7)))
+    mut y := Slot(none)
+    if some(b) = &a.b { k.r = some(&*b) }
+    {
+        mut sh := Shelf(some(&mut y))
+        stash(&mut sh, &mut a)
+    }
+    io::println("stashed")
+    y = Slot(none)
+    if some(r) = k.r { io::println(f"{r.v}") }
+    0
+}

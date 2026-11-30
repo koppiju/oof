@@ -139,22 +139,43 @@ pub(crate) struct Reach {
     /// the place may also lie in storage that belongs to no region of this function (a global, a heap object reached
     /// through a stored link, a raw pointer, the result of a call)
     pub foreign: bool,
+    /// the parameters through whose found links it may be reached (`Tgt::Carried`): foreign storage that may be a
+    /// region of a caller
+    pub found: BTreeSet<u32>,
+    /// it may lie in foreign storage that no caller follows either (anything but `found`)
+    pub unknown: bool,
 }
 
 impl Reach {
     pub(crate) fn foreign() -> Reach {
-        Reach { roots: BTreeSet::new(), foreign: true }
+        Reach { foreign: true, unknown: true, ..Reach::default() }
     }
 
     /// The regions of the targets of a link.
     pub(crate) fn of_targets(targets: &BTreeSet<Tgt>) -> Reach {
-        let roots = targets.iter().filter_map(|t| t.root()).collect();
-        Reach { roots, foreign: targets.iter().any(|t| t.root().is_none()) }
+        let mut reach = Reach::default();
+        for t in targets {
+            match t {
+                Tgt::Carried(i) => {
+                    reach.found.insert(*i);
+                }
+                _ => match t.root() {
+                    Some(root) => {
+                        reach.roots.insert(root);
+                    }
+                    None => reach.unknown = true,
+                },
+            }
+        }
+        reach.foreign = reach.unknown || !reach.found.is_empty();
+        reach
     }
 
     pub(crate) fn extend(&mut self, o: &Reach) {
         self.roots.extend(o.roots.iter().copied());
+        self.found.extend(o.found.iter().copied());
         self.foreign |= o.foreign;
+        self.unknown |= o.unknown;
     }
 }
 
@@ -225,6 +246,15 @@ pub(crate) enum Event {
         into: BTreeSet<Root>,
         from: Reach,
         labelled: Option<BTreeSet<Root>>,
+    },
+    /// a value that owns heap storage moves between the regions `from` and storage reached through the links the
+    /// callers stored in what the parameters `behind` give access to (in either direction): storage of the callers
+    /// that is no region of this function, but may be one of theirs. `opened`: a callee moved storage there that
+    /// links it does not account for may point into
+    Strays {
+        from: BTreeSet<Root>,
+        opened: bool,
+        behind: BTreeSet<u32>,
     },
     /// storage of these regions may become linked or changed in ways the analysis does not see (an unknown callee
     /// or a user destructor is given access to it, a value produced by another thread is stored into it)
@@ -648,20 +678,27 @@ impl<'r> LinkFlow<'r> {
             // the argument gives access to, or a link into what such a link's target owns
             let links = if mix.found { self.reachable(s, &found) } else { own.clone() };
             let stored = links.into_iter().flat_map(|t| [t, t.owned()]).collect();
-            // where: in what the other argument points to (or owns), or in what the links found there reach
-            let mut dest = other.targets.clone();
-            if mix.reached {
-                dest = self.reachable(s, &self.contents(s, &Pos::At(dest)));
-                dest.retain(|t| self.may_store_links(*t));
-            }
             let into = Stored { whole: false, owning: false, outside: kept.clone() };
-            self.store(s, Pos::At(dest), stored, &into, ev);
+            self.store(s, Pos::At(self.behind(s, other, mix.reached)), stored, &into, ev);
         }
         if arg.link && sums.retains(f, i) == Some(true) {
             self.escape(s, t, kept, ev);
         } else if sums.leaks(f, i) != Some(false) {
             self.escape(s, &found, kept, ev);
         }
+    }
+
+    /// Where a callee stores what its summary says it stores behind the argument `arg`: in what the argument
+    /// points to (or owns), or (`reached`) in what the links found there reach — for a value that carries links,
+    /// those are the links it carries.
+    fn behind(&self, s: &Pts, arg: &Arg, reached: bool) -> BTreeSet<Tgt> {
+        if !reached {
+            return arg.targets.clone();
+        }
+        let found = if arg.link { self.contents(s, &Pos::At(arg.targets.clone())) } else { arg.targets.clone() };
+        let mut dest = self.reachable(s, &found);
+        dest.retain(|t| self.may_store_links(*t));
+        dest
     }
 
     /// The links an operand gives a callee.
