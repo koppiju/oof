@@ -125,10 +125,20 @@ impl Keyword {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Punct {
     // three characters
+    PlusPercentEq,  // +%=
+    MinusPercentEq, // -%=
+    StarPercentEq,  // *%=
+    PlusPipeEq,     // +|=
+    MinusPipeEq,    // -|=
     ShlEq,      // <<=
     ShrEq,      // >>=
     DotDotEq,   // ..=
     // two characters
+    PlusPercent,  // +% (wrapping, D168)
+    MinusPercent, // -%
+    StarPercent,  // *%
+    PlusPipe,     // +| (saturating, D168)
+    MinusPipe,    // -|
     EqEq,       // ==
     NotEq,      // !=
     LtEq,       // <=
@@ -184,9 +194,19 @@ pub enum Punct {
 
 /// Punctuation sorted by decreasing length, so that the first match is the longest one.
 const PUNCTUATION: &[(&str, Punct)] = &[
+    ("+%=", Punct::PlusPercentEq),
+    ("-%=", Punct::MinusPercentEq),
+    ("*%=", Punct::StarPercentEq),
+    ("+|=", Punct::PlusPipeEq),
+    ("-|=", Punct::MinusPipeEq),
     ("<<=", Punct::ShlEq),
     (">>=", Punct::ShrEq),
     ("..=", Punct::DotDotEq),
+    ("+%", Punct::PlusPercent),
+    ("-%", Punct::MinusPercent),
+    ("*%", Punct::StarPercent),
+    ("+|", Punct::PlusPipe),
+    ("-|", Punct::MinusPipe),
     ("==", Punct::EqEq),
     ("!=", Punct::NotEq),
     ("<=", Punct::LtEq),

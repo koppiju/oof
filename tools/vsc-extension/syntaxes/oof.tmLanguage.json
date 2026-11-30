@@ -783,6 +783,18 @@
         },
         {
           "name": "keyword.operator.assignment.compound.oof",
+          "match": "[-+*]%=|[-+]\\|="
+        },
+        {
+          "name": "keyword.operator.arithmetic.wrapping.oof",
+          "match": "[-+*]%"
+        },
+        {
+          "name": "keyword.operator.arithmetic.saturating.oof",
+          "match": "[-+]\\|(?!\\|)"
+        },
+        {
+          "name": "keyword.operator.assignment.compound.oof",
           "match": "<<=|>>=|[-+*/%&|^]="
         },
         {

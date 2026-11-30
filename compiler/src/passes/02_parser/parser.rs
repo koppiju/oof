@@ -562,6 +562,16 @@ impl Parser {
 pub(super) fn punct_str(p: Punct) -> &'static str {
     use Punct::*;
     match p {
+        PlusPercentEq => "+%=",
+        MinusPercentEq => "-%=",
+        StarPercentEq => "*%=",
+        PlusPipeEq => "+|=",
+        MinusPipeEq => "-|=",
+        PlusPercent => "+%",
+        MinusPercent => "-%",
+        StarPercent => "*%",
+        PlusPipe => "+|",
+        MinusPipe => "-|",
         ShlEq => "<<=",
         ShrEq => ">>=",
         DotDotEq => "..=",

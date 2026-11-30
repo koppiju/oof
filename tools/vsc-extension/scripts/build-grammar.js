@@ -428,6 +428,10 @@ const repository = {
         patterns: [
             { name: 'keyword.operator.move.oof', match: '->' },
             { name: 'keyword.operator.arrow.oof', match: '=>' },
+            // wrapping and saturating arithmetic (D168): `+% -% *% +| -|` and their compound assignments
+            { name: 'keyword.operator.assignment.compound.oof', match: '[-+*]%=|[-+]\\|=' },
+            { name: 'keyword.operator.arithmetic.wrapping.oof', match: '[-+*]%' },
+            { name: 'keyword.operator.arithmetic.saturating.oof', match: '[-+]\\|(?!\\|)' },
             { name: 'keyword.operator.assignment.compound.oof', match: '<<=|>>=|[-+*/%&|^]=' },
             { name: 'keyword.operator.range.oof', match: '\\.\\.=?' },
             { name: 'punctuation.separator.namespace.oof', match: '::' },

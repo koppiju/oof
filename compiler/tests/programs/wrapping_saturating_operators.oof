@@ -1,0 +1,46 @@
+//@ run
+// The wrapping (`+% -% *%`) and saturating (`+| -|`) operators (D168), also as compound assignments, agree with
+// the `cix.arith` intrinsics for edge-case operands of every integer type; they never panic.
+use std.io
+use cix.num::{int}
+use cix.arith
+
+[u64; 12] PATTERNS = [0, 1, 2, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0x7fffffff, 0x80000000, 0x7fffffffffffffff,
+    0xffffffffffffffff]
+
+// The number of operand pairs for which an operator differs from its intrinsic.
+u32 mismatches[T: int]() {
+    mut u32 bad = 0
+    for pa in PATTERNS {
+        for pb in PATTERNS {
+            a := pa as T
+            b := pb as T
+            if a +% b != arith::add_wrap(a, b) { bad += 1 }
+            if a -% b != arith::sub_wrap(a, b) { bad += 1 }
+            if a *% b != arith::mul_wrap(a, b) { bad += 1 }
+            if a +| b != arith::add_sat(a, b) { bad += 1 }
+            if a -| b != arith::sub_sat(a, b) { bad += 1 }
+            mut T c = a
+            c +%= b
+            c -|= a
+            c *%= b
+            c +|= a
+            c -%= b
+            if c != arith::sub_wrap(arith::add_sat(arith::mul_wrap(arith::sub_sat(arith::add_wrap(a, b), a), b), a), b) {
+                bad += 1
+            }
+        }
+    }
+    bad
+}
+
+u8 main() {
+    io::println(f"{255u8 +% 1} {0u8 -% 1} {16u8 *% 16} {255u8 +| 1} {0u8 -| 1}")
+    io::println(f"{127i8 +% 1} {-128i8 -% 1} {-128i8 *% -1} {127i8 +| 1} {-128i8 -| 1} {-100i8 +| -100}")
+    io::println(f"{9223372036854775807i64 +% 1} {-9223372036854775807i64 -| 2} {18446744073709551615u64 +| 1}")
+    // precedence: `*%` binds like `*`, `+%` and `+|` like `+`, left to right
+    io::println(f"{3u8 +% 200 *% 2 -| 100}")
+    io::println(f"u8 {mismatches[u8]()} u16 {mismatches[u16]()} u32 {mismatches[u32]()} u64 {mismatches[u64]()} usize {mismatches[usize]()}")
+    io::println(f"i8 {mismatches[i8]()} i16 {mismatches[i16]()} i32 {mismatches[i32]()} i64 {mismatches[i64]()} isize {mismatches[isize]()}")
+    0
+}

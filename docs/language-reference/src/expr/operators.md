@@ -10,8 +10,8 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
 | 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `discard` | prefix | right to left |
 | 4 | `as` | conversion | left to right |
-| 5 | `*`  `/`  `%` | multiplicative | left to right |
-| 6 | `+`  `-` | additive | left to right |
+| 5 | `*`  `/`  `%`  `*%` | multiplicative | left to right |
+| 6 | `+`  `-`  `+%`  `-%`  `+\|`  `-\|` | additive | left to right |
 | 7 | `<<`  `>>` | shift | left to right |
 | 8 | `&` | bitwise and | left to right |
 | 9 | `^` | bitwise xor | left to right |
@@ -22,7 +22,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | 14 | `\|\|` | logical or | left to right |
 | 15 | `??` | optional default | right to left |
 | 16 | `..`  `..=` | range | non-associative |
-| 17 | `=`  `+=`  `-=`  `*=`  `/=`  `%=`  `&=`  `\|=`  `^=`  `<<=`  `>>=` | assignment | non-associative |
+| 17 | `=`  `+=`  `-=`  `*=`  `/=`  `%=`  `&=`  `\|=`  `^=`  `<<=`  `>>=`  `+%=`  `-%=`  `*%=`  `+\|=`  `-\|=` | assignment | non-associative |
 
 Jump expressions (`return`, `break`, `continue`) take an operand that extends as far to the right as possible, and
 so does the prefix form `unsafe e` (*since 0.0.7*): `unsafe *p = v` is `unsafe { *p = v }`.
@@ -43,8 +43,8 @@ bitor        = bitxor { "|" bitxor } ;
 bitxor       = bitand { "^" bitand } ;
 bitand       = shift { "&" shift } ;
 shift        = additive { ( "<<" | ">>" ) additive } ;
-additive     = mult { ( "+" | "-" ) mult } ;
-mult         = cast { ( "*" | "/" | "%" ) cast } ;
+additive     = mult { ( "+" | "-" | "+%" | "-%" | "+|" | "-|" ) mult } ;
+mult         = cast { ( "*" | "/" | "%" | "*%" ) cast } ;
 cast         = prefix { "as" type } ;
 prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) prefix
              | "unsafe" expression                        // covers the whole following expression
@@ -54,7 +54,8 @@ postfix      = primary_expr { call_args | "[" expression "]" | "." identifier [ 
                             | "!" | "!!" | "?!" | "catch" [ identifier ] block } ;
 call_args    = "(" [ argument { "," argument } [ "," ] ] ")" ;
 argument     = [ identifier ":" ] expression ;
-assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+               | "+%=" | "-%=" | "*%=" | "+|=" | "-|=" ;
 ```
 
 The operand of `unsafe` is never a block: `unsafe {` starts an [unsafe block](../unsafe.md#unsafe-contexts).
@@ -170,6 +171,27 @@ and `new Point(1, 2).x` is `new (Point(1, 2).x)`.
 - Indexing a raw pointer, `p[i]`, is the same as `p + i` (*since 0.0.7*): a raw pointer of the same type, not the
   element. It reads nothing, so it is safe and has no bounds check (a raw pointer has no length); the element is
   accessed by dereferencing: `unsafe { *p[i] = v }`, `x := unsafe *p[i]`.
+
+### Wrapping and saturating arithmetic
+
+*Since 0.0.8 (D168).* Five operators do integer arithmetic that never panics:
+
+| Operator | Result | Same as |
+|---|---|---|
+| `a +% b`, `a -% b`, `a *% b` | the result modulo 2^width (wrapping) | `cix.arith::add_wrap`, `sub_wrap`, `mul_wrap` |
+| `a +\| b`, `a -\| b` | the result clamped to the range of the type (saturating) | `cix.arith::add_sat`, `sub_sat` |
+
+```oof
+255u8 +% 1        // 0
+0u8 -% 1          // 255
+127i8 +| 1        // 127
+-100i8 +| -100    // -128
+hash = (hash ^ b as u64) *% 0x100000001b3     // FNV-1a: wrapping is the intended arithmetic
+```
+
+The operands are integers of one type, converted like those of `+`; the result has that type. Each operator has a
+compound assignment form (`h *%= 31`). They need no runtime check and add nothing to the instrumentation report,
+so they suit code that must be static, such as hashes, checksums and random number generators.
 
 ## Shift operators
 

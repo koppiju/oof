@@ -470,6 +470,13 @@ pub enum BinOp {
     Or,
     /// `a ?? b`
     Coalesce,
+    /// `a +% b`, `a -% b`, `a *% b`: integer arithmetic modulo 2^width (D168)
+    AddWrap,
+    SubWrap,
+    MulWrap,
+    /// `a +| b`, `a -| b`: integer arithmetic clamped to the range of the type (D168)
+    AddSat,
+    SubSat,
 }
 
 impl BinOp {
@@ -495,7 +502,17 @@ impl BinOp {
             BinOp::And => "&&",
             BinOp::Or => "||",
             BinOp::Coalesce => "??",
+            BinOp::AddWrap => "+%",
+            BinOp::SubWrap => "-%",
+            BinOp::MulWrap => "*%",
+            BinOp::AddSat => "+|",
+            BinOp::SubSat => "-|",
         }
+    }
+
+    /// Whether the operator is a wrapping or saturating one (`+%`, `+|`, ..., D168): it never panics.
+    pub fn is_wrapping_or_saturating(self) -> bool {
+        matches!(self, BinOp::AddWrap | BinOp::SubWrap | BinOp::MulWrap | BinOp::AddSat | BinOp::SubSat)
     }
 }
 

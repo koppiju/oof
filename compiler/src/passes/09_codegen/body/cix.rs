@@ -9,6 +9,7 @@
 
 use super::{FnCx, PlaceC};
 use crate::datastructures::cix::{AtomicOrdering, CixCall, CixOp};
+use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::Operand;
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 use crate::passes::codegen::Cx;
@@ -107,9 +108,12 @@ impl Cx<'_> {
         let dcty = dty.map(|t| self.cty(t)).unwrap_or_default();
         use CixOp::*;
         match (call.op, &int, float) {
-            (Popcount, Some(i), _) => format!("{dst} = ({})__builtin_popcountll((unsigned long long)({})({}));", i.cty, i.ucty, x(0)),
+            (Popcount, Some(i), _) => {
+                format!("{dst} = ({})__builtin_popcountll((unsigned long long)({})({}));", i.cty, i.ucty, x(0))
+            }
             (LeadingZeros, Some(i), _) => format!(
-                "{{ {u} v = ({u})({}); {dst} = ({c})(v == 0 ? {w} : __builtin_clzll((unsigned long long)v) - {pad}); }}",
+                "{{ {u} v = ({u})({}); \
+                 {dst} = ({c})(v == 0 ? {w} : __builtin_clzll((unsigned long long)v) - {pad}); }}",
                 x(0),
                 u = i.ucty,
                 c = i.cty,
@@ -138,21 +142,26 @@ impl Cx<'_> {
                 };
                 format!("{{ {c} t; bool o = {builtin}({}, {}, &t); {dst} = ({dcty}){{t, o}}; }}", x(0), x(1), c = i.cty)
             }
-            (AddSat | SubSat, Some(i), _) => saturating(call.op == AddSat, i, dst, &x(0), &x(1)),
-            (ShlSat, Some(i), _) => shl_saturating(i, dst, &x(0), &x(1)),
-            (AddWrap | SubWrap | MulWrap, Some(i), _) => {
+            (AddSat | SubSat | AddWrap | SubWrap | MulWrap, Some(i), _) => {
                 let op = match call.op {
-                    AddWrap => "+",
-                    SubWrap => "-",
-                    _ => "*",
+                    AddSat => BinOp::AddSat,
+                    SubSat => BinOp::SubSat,
+                    AddWrap => BinOp::AddWrap,
+                    SubWrap => BinOp::SubWrap,
+                    _ => BinOp::MulWrap,
                 };
-                format!("{dst} = ({})({})({} {op} {});", i.cty, i.ucty, i.widen(&x(0)), i.widen(&x(1)))
+                wrapping_or_saturating(op, i.int, dst, &x(0), &x(1))
             }
+            (ShlSat, Some(i), _) => shl_saturating(i, dst, &x(0), &x(1)),
             (ShlWrap, Some(i), _) => {
                 format!("{dst} = ({})({})({} << ((uint32_t)({}) % {}u));", i.cty, i.ucty, i.widen(&x(0)), x(1), i.bits)
             }
-            (ShrWrap, Some(i), _) if i.signed() => format!("{dst} = ({})(({})({}) >> ((uint32_t)({}) % {}u));", i.cty, i.cty, x(0), x(1), i.bits),
-            (ShrWrap, Some(i), _) => format!("{dst} = ({})(({})({}) >> ((uint32_t)({}) % {}u));", i.cty, i.ucty, x(0), x(1), i.bits),
+            (ShrWrap, Some(i), _) if i.signed() => {
+                format!("{dst} = ({})(({})({}) >> ((uint32_t)({}) % {}u));", i.cty, i.cty, x(0), x(1), i.bits)
+            }
+            (ShrWrap, Some(i), _) => {
+                format!("{dst} = ({})(({})({}) >> ((uint32_t)({}) % {}u));", i.cty, i.ucty, x(0), x(1), i.bits)
+            }
             (DivUnchecked, Some(i), _) => format!("{dst} = ({})({} / {});", i.cty, x(0), x(1)),
             (RemUnchecked, Some(i), _) => format!("{dst} = ({})({} % {});", i.cty, x(0), x(1)),
             (Abs, Some(i), _) if i.signed() => format!(
@@ -167,14 +176,18 @@ impl Cx<'_> {
                 let cmp = if call.op == Min { "<" } else { ">" };
                 format!("{{ {dcty} a = {}, b = {}; {dst} = a {cmp} b ? a : b; }}", x(0), x(1))
             }
-            (Min | Max, _, Some(fl)) => format!("{dst} = {}({}, {});", libm(if call.op == Min { "fmin" } else { "fmax" }, fl), x(0), x(1)),
+            (Min | Max, _, Some(fl)) => {
+                format!("{dst} = {}({}, {});", libm(if call.op == Min { "fmin" } else { "fmax" }, fl), x(0), x(1))
+            }
             (Minimum, _, Some(_)) => format!(
-                "{{ {dcty} a = {}, b = {}; {dst} = (a != a || b != b) ? a + b : a < b ? a : b < a ? b : (signbit(a) ? a : b); }}",
+                "{{ {dcty} a = {}, b = {}; \
+                 {dst} = (a != a || b != b) ? a + b : a < b ? a : b < a ? b : (signbit(a) ? a : b); }}",
                 x(0),
                 x(1)
             ),
             (Maximum, _, Some(_)) => format!(
-                "{{ {dcty} a = {}, b = {}; {dst} = (a != a || b != b) ? a + b : a > b ? a : b > a ? b : (signbit(a) ? b : a); }}",
+                "{{ {dcty} a = {}, b = {}; \
+                 {dst} = (a != a || b != b) ? a + b : a > b ? a : b > a ? b : (signbit(a) ? b : a); }}",
                 x(0),
                 x(1)
             ),
@@ -183,18 +196,31 @@ impl Cx<'_> {
                 let b = if fl == FloatTy::F32 { "__builtin_powif" } else { "__builtin_powi" };
                 format!("{dst} = {b}({}, (int)({}));", x(0), x(1))
             }
-            (Sqrt | Sin | Cos | Tan | Exp | Exp2 | Log | Log2 | Log10 | Floor | Ceil | Trunc | Round | RoundEven, _, Some(fl)) => {
+            (
+                Sqrt | Sin | Cos | Tan | Exp | Exp2 | Log | Log2 | Log10 | Floor | Ceil | Trunc | Round | RoundEven,
+                _,
+                Some(fl),
+            ) => {
                 format!("{dst} = {}({});", libm(unary_libm(call.op), fl), x(0))
             }
-            (Compare, Some(_), _) => format!("{{ {c} a = {}, b = {}; {dst} = (int8_t)((a > b) - (a < b)); }}", x(0), x(1), c = int.as_ref().map_or("", |i| i.cty)),
+            (Compare, Some(_), _) => format!(
+                "{{ {c} a = {}, b = {}; {dst} = (int8_t)((a > b) - (a < b)); }}",
+                x(0),
+                x(1),
+                c = int.as_ref().map_or("", |i| i.cty)
+            ),
             (Fma, _, Some(fl)) => format!("{dst} = {}({}, {}, {});", libm("fma", fl), x(0), x(1), x(2)),
             (MulAdd, _, Some(_)) => format!("{dst} = {} * {} + {};", x(0), x(1), x(2)),
             (CopySign, _, Some(fl)) => format!("{dst} = {}({}, {});", libm("copysign", fl), x(0), x(1)),
             (IsNan, _, Some(_)) => format!("{dst} = isnan({}) != 0;", x(0)),
             (IsInfinite, _, Some(_)) => format!("{dst} = isinf({}) != 0;", x(0)),
             (IsFinite, _, Some(_)) => format!("{dst} = isfinite({}) != 0;", x(0)),
-            (MemCopy, ..) => format!("__builtin_memcpy((void *)({}), (const void *)({}), (size_t)({}));", x(0), x(1), x(2)),
-            (MemMove, ..) => format!("__builtin_memmove((void *)({}), (const void *)({}), (size_t)({}));", x(0), x(1), x(2)),
+            (MemCopy, ..) => {
+                format!("__builtin_memcpy((void *)({}), (const void *)({}), (size_t)({}));", x(0), x(1), x(2))
+            }
+            (MemMove, ..) => {
+                format!("__builtin_memmove((void *)({}), (const void *)({}), (size_t)({}));", x(0), x(1), x(2))
+            }
             (MemSet, ..) => format!("__builtin_memset((void *)({}), (int)({}), (size_t)({}));", x(0), x(1), x(2)),
             (AtomicFence, ..) => format!("__atomic_thread_fence({});", c_order(call.orderings[0])),
             (VolatileRead, ..) => format!("{dst} = *(volatile {dcty} *)({});", x(0)),
@@ -202,12 +228,15 @@ impl Cx<'_> {
                 let vcty = tys.get(1).copied().flatten().map(|t| self.cty(t)).unwrap_or_default();
                 format!("*(volatile {vcty} *)({}) = {};", x(0), x(1))
             }
-            (op @ (AtomicLoad | AtomicStore | AtomicSwap | AtomicCmpXchg | AtomicFetchAdd | AtomicFetchSub
-            | AtomicFetchAnd | AtomicFetchOr | AtomicFetchXor | AtomicFetchMin | AtomicFetchMax), ..) => {
-                self.atomic_op(op, call.orderings, &tys, &vals, d, &dcty)
-            }
+            (
+                op @ (AtomicLoad | AtomicStore | AtomicSwap | AtomicCmpXchg | AtomicFetchAdd | AtomicFetchSub
+                | AtomicFetchAnd | AtomicFetchOr | AtomicFetchXor | AtomicFetchMin | AtomicFetchMax),
+                ..,
+            ) => self.atomic_op(op, call.orderings, &tys, &vals, d, &dcty),
             (Expect, ..) => format!("{dst} = __builtin_expect(!!({}), {});", x(0), x(1)),
-            (BlackBox, ..) => format!("{{ {dcty} v = {}; __asm__ volatile(\"\" : \"+m\"(v) : : \"memory\"); {dst} = v; }}", x(0)),
+            (BlackBox, ..) => {
+                format!("{{ {dcty} v = {}; __asm__ volatile(\"\" : \"+m\"(v) : : \"memory\"); {dst} = v; }}", x(0))
+            }
             (SpinLoop, ..) => "OOFRT_SPIN_LOOP();".to_string(),
             (Prefetch, ..) => format!("__builtin_prefetch((const void *)({}));", x(0)),
             (Trap, ..) => "__builtin_trap();".to_string(),
@@ -231,7 +260,15 @@ impl Cx<'_> {
     }
 
     /// The atomic operations on `*p` (`args[0]`).
-    fn atomic_op(&mut self, op: CixOp, orderings: [AtomicOrdering; 2], tys: &[Option<TyId>], vals: &[String], d: &PlaceC, dcty: &str) -> String {
+    fn atomic_op(
+        &mut self,
+        op: CixOp,
+        orderings: [AtomicOrdering; 2],
+        tys: &[Option<TyId>],
+        vals: &[String],
+        d: &PlaceC,
+        dcty: &str,
+    ) -> String {
         let (p, ord) = (vals.first().cloned().unwrap_or_default(), c_order(orderings[0]));
         let v = |i: usize| vals.get(i).cloned().unwrap_or_default();
         let dst = &d.expr;
@@ -249,7 +286,8 @@ impl Cx<'_> {
                 let tcty = tys.get(1).copied().flatten().map(|t| self.cty(t)).unwrap_or_default();
                 let fail = c_order(orderings[1]);
                 format!(
-                    "{{ {tcty} e = {}; bool w = __atomic_compare_exchange_n({p}, &e, {}, false, {ord}, {fail}); {dst} = ({dcty}){{e, w}}; }}",
+                    "{{ {tcty} e = {}; bool w = __atomic_compare_exchange_n({p}, &e, {}, false, {ord}, {fail}); \
+                     {dst} = ({dcty}){{e, w}}; }}",
                     v(1),
                     v(2)
                 )
@@ -259,11 +297,27 @@ impl Cx<'_> {
                 let pick = if op == CixOp::AtomicFetchMin { "<" } else { ">" };
                 format!(
                     "{{ {dcty} n = {}, o = __atomic_load_n({p}, __ATOMIC_RELAXED); \
-                     while (!__atomic_compare_exchange_n({p}, &o, o {pick} n ? o : n, true, {ord}, __ATOMIC_RELAXED)) {{}} {dst} = o; }}",
+                     while (!__atomic_compare_exchange_n({p}, &o, o {pick} n ? o : n, true, {ord}, \
+                     __ATOMIC_RELAXED)) {{}} \
+                     {dst} = o; }}",
                     v(1)
                 )
             }
         }
+    }
+}
+
+/// `dst = a op b` for the wrapping and saturating operators (`+%`, `-%`, `*%`, `+|`, `-|`, D168): the same C as
+/// the `cix.arith` intrinsics they stand for.
+pub(super) fn wrapping_or_saturating(op: BinOp, int: IntTy, dst: &str, a: &str, b: &str) -> String {
+    let i = IntC::new(int);
+    let wrap = |c_op: &str| format!("{dst} = ({})({})({} {c_op} {});", i.cty, i.ucty, i.widen(a), i.widen(b));
+    match op {
+        BinOp::AddWrap => wrap("+"),
+        BinOp::SubWrap => wrap("-"),
+        BinOp::MulWrap => wrap("*"),
+        BinOp::AddSat => saturating(true, &i, dst, a, b),
+        _ => saturating(false, &i, dst, a, b),
     }
 }
 
@@ -289,7 +343,8 @@ fn shl_saturating(i: &IntC, dst: &str, a: &str, n: &str) -> String {
     let r = format!("({c})({u})((uint64_t)({u})v << s)");
     format!(
         "{{ {c} v = {a}; uint64_t s = (uint64_t)({u})({n}); \
-         if (v == 0) {dst} = 0; else if (s >= {w}) {dst} = {sat}; else {{ {c} r = {r}; {dst} = {back} ? r : {sat}; }} }}"
+         if (v == 0) {dst} = 0; else if (s >= {w}) {dst} = {sat}; \
+         else {{ {c} r = {r}; {dst} = {back} ? r : {sat}; }} }}"
     )
 }
 

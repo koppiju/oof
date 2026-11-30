@@ -1,0 +1,7 @@
+//@ compile-fail: operator `+%` cannot be applied to values of type `f64`
+// The wrapping and saturating operators (D168) are integer arithmetic.
+u8 main() {
+    f64 a = 1.5
+    x := a +% a
+    0
+}
