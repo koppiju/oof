@@ -24,7 +24,7 @@
 //! |---|---|
 //! | `Unlinked(P)` | a link creation or `l` retain (anywhere), a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local, a write through a dereference, a lock acquisition or release |
 //! | `Unlocked` | a lock acquisition on shared-mutable storage |
-//! | `Unviewed(P)` | a view registration, a lock acquisition, a call other than printing or a length, a destruction that may run a destructor |
+//! | `Unviewed(P)` | a view registration, a lock acquisition or release, a call other than printing or a length, a destruction that may run a destructor |
 //!
 //! *Soundness.* Counts only grow by `l` retains, which follow every counted link creation in the body; a callee or
 //! destructor could create links through links it is given or holds, so calls and destructors kill the fact; other
@@ -164,7 +164,8 @@ impl Facts<'_> {
             StatementKind::Drop(p) => self.destruction(s, std::slice::from_ref(p), st),
             StatementKind::DestroyGroup { places, .. } => self.destruction(s, places, st),
             StatementKind::Rt(op) => rt_op(s, op),
-            StatementKind::ReleaseLocks { .. } => kill(s, is_unlinked),
+            // without the lock, another thread may link to or view the storage, and an access to it fails
+            StatementKind::ReleaseLocks { .. } => kill(s, not_unlocked),
             StatementKind::EmptyObligation(_) | StatementKind::Nop => {}
         }
     }
