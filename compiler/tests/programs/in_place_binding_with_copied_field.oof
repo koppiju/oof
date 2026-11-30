@@ -1,0 +1,19 @@
+//@ run
+//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe in 0 functions
+// A pattern that binds one payload field in place and copies another: the copy is made before the arm holds its
+// exclusive view of the matched value, so it is no access that conflicts with the view.
+use std.io
+
+enum Queue(Items([i64] items, i64 next), Closed)
+
+u0 enqueue(&mut Queue q) {
+    if Items(items, next) = q { items.push(next) }
+}
+
+u8 main() {
+    mut q := Queue::Items(new [i64], 5)
+    enqueue(&mut q)
+    enqueue(&mut q)
+    if Items(items, next) = &q { io::println(f"{items.len} items, next {next}") }
+    0
+}

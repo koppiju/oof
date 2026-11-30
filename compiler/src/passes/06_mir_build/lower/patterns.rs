@@ -153,27 +153,28 @@ impl Builder<'_, '_> {
             .filter(|b| b.mode == BindingMode::Value && !self.tcx.is_copy(self.place_ty_id(&b.place)))
             .map(|b| b.place.clone())
             .collect();
-        self.hold_in_place_views(&binds, matched);
-        for b in binds {
+        // parts bound by value are copied or moved before the arm's views are held: the copies read the matched
+        // value, which an exclusive view of the arm would forbid
+        let (values, links): (Vec<Bind>, Vec<Bind>) = binds.into_iter().partition(|b| b.mode == BindingMode::Value);
+        for b in values {
             let l = self.declare(b.local);
             let ty = self.body.locals[l.0 as usize].ty;
-            match b.mode {
-                BindingMode::Value => {
-                    let op = self.move_or_copy(b.place, ty);
-                    self.assign(Place::local(l), Rvalue::Use(op));
-                }
-                BindingMode::Link { mutable, in_place } => {
-                    let mut p = b.place;
-                    if in_place {
-                        // accesses through the binding are made through the arm's view
-                        self.lock_bindings.insert(l);
-                        self.body.in_place.insert(l);
-                    } else if matches!(self.place_kind(&p), Some(TyKind::Owner { .. })) {
-                        p = p.project(Projection::Deref);
-                    }
-                    self.assign(Place::local(l), Rvalue::Link { mutable, place: p });
-                }
+            let op = self.move_or_copy(b.place, ty);
+            self.assign(Place::local(l), Rvalue::Use(op));
+        }
+        self.hold_in_place_views(&links, matched);
+        for b in links {
+            let BindingMode::Link { mutable, in_place } = b.mode else { continue };
+            let l = self.declare(b.local);
+            let mut p = b.place;
+            if in_place {
+                // accesses through the binding are made through the arm's view
+                self.lock_bindings.insert(l);
+                self.body.in_place.insert(l);
+            } else if matches!(self.place_kind(&p), Some(TyKind::Owner { .. })) {
+                p = p.project(Projection::Deref);
             }
+            self.assign(Place::local(l), Rvalue::Link { mutable, place: p });
         }
         for (variant, t) in consumed {
             self.destroy_rest(&variant, &taken);
