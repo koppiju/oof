@@ -100,6 +100,8 @@ impl Runner {
             Some(EXIT_CC_FAILED) => return Outcome::CcFailed(stderr),
             _ => return Outcome::CompilerCrash(panic_message(&stderr)),
         }
+        // the program may panic (abort): no core dump for it
+        oof::utils::core_dumps::disable_core_dumps();
         let mut cmd = Command::new(&exe);
         cmd.env("ASAN_OPTIONS", ASAN_OPTIONS).env("UBSAN_OPTIONS", "print_stacktrace=1");
         let out = self.work_dir.join(format!("{tag}-{hbc}-{repr}.run"));

@@ -208,6 +208,8 @@ pub(super) struct Checker<'p> {
     derived_fmt: HashSet<DefId>,
     /// the structs and enums declared `@impl(Eq)` (D143)
     derived_eq: HashSet<DefId>,
+    /// the structs and enums declared `@impl(Hash)`
+    derived_hash: HashSet<DefId>,
     lang: LangItems,
     /// the type parameters of every generic item
     item_generics: HashMap<DefId, Generics>,
@@ -274,6 +276,7 @@ impl<'p> Checker<'p> {
             clone_requests: HashMap::new(),
             derived_fmt: HashSet::new(),
             derived_eq: HashSet::new(),
+            derived_hash: HashSet::new(),
             lang: LangItems::default(),
             item_generics: HashMap::new(),
             obligations: Vec::new(),
@@ -299,6 +302,7 @@ impl<'p> Checker<'p> {
             derived_clone: self.derived_clone,
             derived_fmt: self.derived_fmt,
             derived_eq: self.derived_eq,
+            derived_hash: self.derived_hash,
             lang: self.lang,
             ..Default::default()
         };

@@ -316,7 +316,11 @@ struct Document([char] title, [[char]] paragraphs)
    optional or owner of such a type (D156). It is allowed on copy structs too.
 5. `@impl(Eq)` (*since 0.0.7*) synthesizes `eq`, so that `==` and `!=` compare the values: a struct field by
    field, an enum by its variant and then the payload fields. Every field type must implement `Eq`.
-6. On an enum, `Clone` clones the payload of the value's variant (through owners: a new owner of a clone of the
+6. `@impl(Hash)` (*since 0.0.8*) synthesizes `hash` of [`std.hash`](../stdlib/std.md#stdhash): a struct feeds
+   its fields to the hasher in order, an enum the position of its variant and then the payload fields. Every field
+   type must implement `Hash`; the module that declares the type must `use std.hash` (to name the trait). Together
+   with `@impl(Eq)` it makes a type a key of `std.collections::Map` and `Set`.
+7. On an enum, `Clone` clones the payload of the value's variant (through owners: a new owner of a clone of the
    target), and `Fmt` writes the variant's name with its payload in parentheses, `Some(1)`, `Rect(w: 2, h: 3.5)` for
    a record variant, `Point` for a variant without payload:
 
@@ -328,8 +332,8 @@ struct Document([char] title, [[char]] paragraphs)
    io::println(f"{a} {a == a.clone()}")    // Some(value: 5) true
    ```
 
-7. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
-   it can implement `Clone`, `Fmt` and `Eq`; other traits (`Ord`, ...) in `@impl` are compile errors and are
+8. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
+   it can implement `Clone`, `Fmt`, `Eq` and `Hash`; other traits (`Ord`, ...) in `@impl` are compile errors and are
    implemented with an `impl` block.
 
 ## Comparison traits
@@ -367,6 +371,9 @@ own its components:
    `[ ; ]`, or `fn`), only the module declaring `Tr` may implement it. This also covers the intrinsic traits:
    since `Clone` is declared by the language, it can be implemented only for structs and enums without `@copy`, in the
    module declaring the type (`Copy` and `Affine` cannot be implemented at all).
+   *Since 0.0.8*, the modules of the library shipped with the compiler ([liboof](../stdlib/index.md)) may also
+   implement its traits for such types (`std.collections` implements `Eq` for text, so that only the programs using
+   collections compile that impl).
 3. An inherent impl is allowed only in the module declaring the type ([above](#rules-for-inherent-impls)).
 4. There is at most one impl of a trait for a type in the whole program. Two modules that both satisfy rule 1
    cannot both implement it.

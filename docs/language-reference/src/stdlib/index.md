@@ -33,6 +33,8 @@ error: dependencies are not supported yet
 | [`std.random`](std.md#stdrandom) | system randomness, a seeded generator | preview, since 0.0.8 |
 | [`std.process`](std.md#stdprocess) | `pid`, `exit`, `Command`, linear `Child`, exit statuses, pipes | preview, since 0.0.8 |
 | [`std.mem`](std.md#stdmem) | copying elements between slices and growable arrays | preview, since 0.0.8 |
+| [`std.hash`](std.md#stdhash), [`std.collections`](std.md#stdcollections) | `Hash`, `Hasher`; `Map`, `Set`, `Deque`, `Heap` | preview, since 0.0.8 |
+| [`std.string`](std.md#stdstring) | `join`, `replace`, `repeat` | preview, since 0.0.8 |
 | [`std.str`](std.md#stdstr), [`std.path`](std.md#stdpath) | byte-string and path helpers | preview, since 0.0.8 |
 | [`sal.*`](sal.md) | `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync` | preview, since 0.0.8 |
 | `cix.*`, `std.num`, `std.bits`, `std.math` | compiler intrinsics and the numeric core | planned |

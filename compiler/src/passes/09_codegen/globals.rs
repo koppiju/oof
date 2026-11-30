@@ -3,7 +3,7 @@
 //!
 //! Folded constants are C constants. The other globals are zero-initialized storage that their initializer bodies
 //! fill in the initialization order (`Typed::init_order`): the globals shared by all threads in
-//! `oof_init_globals`, before `main`; the `@tls` globals (C `_Thread_local` storage) in `oof_init_tls`, which every
+//! `oof_init_globals`, before `main`; the `@tls` globals (thread-local storage of the port, `OOFPORT_TLS`) in `oof_init_tls`, which every
 //! thread runs when it starts — the main thread after `oof_init_globals`, the thread of a context through the hooks
 //! of the runtime (`oofrt_thread_hooks`). They are destroyed in the reverse order: `oof_drop_tls` when a thread
 //! ends (the main thread's after `main` returns), then `oof_drop_globals`.
@@ -143,7 +143,7 @@ impl<'a> Cx<'a> {
                 def.0
             );
         } else {
-            let storage = if self.typed.tls_statics.contains(&def) { "static _Thread_local" } else { "static" };
+            let storage = if self.typed.tls_statics.contains(&def) { "static OOFPORT_TLS" } else { "static" };
             let _ = writeln!(self.globals, "{storage} {cty} oof_g_{};", def.0);
         }
     }

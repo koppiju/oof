@@ -1,0 +1,444 @@
+// Collections: `Map[K, V]` (a hash table), `Set[T]`, `Deque[T]` (a double-ended queue in a ring buffer) and
+// `Heap[T]` (a priority queue, the largest element first). Elements are moved in and out; the functions that
+// return elements without removing them return copies (`get_copy`, `front_copy`, `peek_copy`) and need copy types.
+// Like all of liboof, every function is proven statically.
+
+use .hash::{ Hash }
+
+// Text and bytes implement `Eq` (element by element, like `==` on them), so that they can be keys; here, so that
+// only programs that use collections compile these functions.
+impl Eq for [char] { u1 .eq(&Self other) { *this == *other } }
+impl Eq for []char { u1 .eq(&Self other) { *this == *other } }
+impl Eq for [u8] { u1 .eq(&Self other) { *this == *other } }
+impl Eq for []u8 { u1 .eq(&Self other) { *this == *other } }
+
+// --------------------------------------------------------------------------------------------
+// Map
+// --------------------------------------------------------------------------------------------
+
+// A key with its value.
+struct Entry[K, V](K key, V value)
+
+// A map from keys to values. The entries are kept densely in `entries` (in the order of insertion, until a
+// removal moves the last entry into the gap), and `index` is a hash table with linear probing over their
+// positions: 0 is a free slot, `k + 1` names `entries[k]`. The table is at most half full, so every search ends at
+// a free slot. Keys are compared with `==` and hashed with `Hash`.
+pub struct Map[K, V]([Entry[K, V]] entries, [u32] index)
+
+impl Map[K: Hash + Eq, V] {
+    // An empty map: `Map[K, V]()`.
+    pub Self init() { Self(new [Entry[K, V]], new [u32]) }
+
+    // The number of entries.
+    pub usize .len() { this.entries.len }
+
+    // Whether the map has no entries.
+    pub u1 .is_empty() { this.entries.len == 0 }
+
+    // The index slot of the entry of `key` and the entry's position, if there is one.
+    ?(usize, usize) .lookup(&K key) {
+        []u32 index = this.index[..]
+        []Entry[K, V] entries = this.entries[..]
+        mut usize i = home(key, index.len)
+        for _ in 0..index.len {
+            if i < index.len {
+                slot := index[i]
+                if slot == 0 { return none }
+                k := (slot - 1) as usize
+                if k < entries.len {
+                    if entries[k].key == *key { return (i, k) }
+                }
+            }
+            i = next(i, index.len)
+        }
+        none
+    }
+
+    // The position of the entry of `key`, if any.
+    ?usize .position(&K key) {
+        if some((_, k)) = this.lookup(key) { return k }
+        none
+    }
+
+    // Whether the map has an entry for `key`.
+    pub u1 .contains(&K key) { this.position(key) != none }
+
+    // Sets the value of `key` to `value`; returns the value it had, if any.
+    pub ?V mut.insert(K key, V value) {
+        if some(k) = this.position(&key) {
+            []mut Entry[K, V] entries = this.entries[..]
+            if k < entries.len { return replace(&mut entries[k].value, value) }
+        }
+        if 2 * (this.entries.len + 1) > this.index.len { this.grow() }
+        this.entries.push(Entry(key, value))
+        this.place_entry(this.entries.len - 1)
+        none
+    }
+
+    // Puts the position `k` of an entry into the first free slot of the search for its key.
+    u0 mut.place_entry(usize k) {
+        []mut u32 index = this.index[..]
+        []Entry[K, V] entries = this.entries[..]
+        mut usize i = 0
+        if k < entries.len { i = home(&entries[k].key, index.len) } else { return }
+        for _ in 0..index.len {
+            if i < index.len {
+                if index[i] == 0 {
+                    index[i] = (k + 1) as u32
+                    return
+                }
+            }
+            i = next(i, index.len)
+        }
+    }
+
+    // Doubles the index table (at least 8 slots) and places every entry again.
+    u0 mut.grow() {
+        mut usize slots = this.index.len * 2
+        if slots < 8 { slots = 8 }
+        this.index = new [u32]
+        for _ in 0..slots { this.index.push(0) }
+        for k in 0..this.entries.len { this.place_entry(k) }
+    }
+
+    // Frees the index slot `i` and places the entries of the rest of its cluster again, so that no search stops
+    // early at the gap.
+    u0 mut.free_slot(usize i) {
+        mut [usize] cluster = new [usize]
+        {
+            []mut u32 index = this.index[..]
+            if i < index.len { index[i] = 0 } else { return }
+            mut usize j = next(i, index.len)
+            for _ in 0..index.len {
+                if j < index.len {
+                    value := index[j]
+                    if value == 0 { break }
+                    index[j] = 0
+                    cluster.push((value - 1) as usize)
+                }
+                j = next(j, index.len)
+            }
+        }
+        for k in cluster[..] { this.place_entry(k) }
+    }
+
+    // Removes the entry of `key`; returns its value, if there was one. The last entry moves into the gap.
+    pub ?V mut.remove(&K key) {
+        found := this.lookup(key) ?? return none
+        i, k := found
+        this.free_slot(i)
+        last := this.entries.pop() ?? return none
+        if k >= this.entries.len {
+            // the removed entry was the last one
+            _, value := last
+            return some(value)
+        }
+        // the last entry takes the removed one's position: its index slot names the new position
+        old := this.entries.len + 1
+        {
+            []mut u32 index = this.index[..]
+            for s in 0..index.len {
+                if s < index.len {
+                    if index[s] == old as u32 { index[s] = (k + 1) as u32 }
+                }
+            }
+        }
+        mut ?Entry[K, V] removed = none
+        {
+            []mut Entry[K, V] entries = this.entries[..]
+            if k < entries.len { removed = some(replace(&mut entries[k], last)) }
+        }
+        // the removed key is destroyed only here, after the last link into the entries
+        e := removed ?? return none
+        _, value := e
+        some(value)
+    }
+
+    // A link to the value of `key`, if any.
+    pub ?&V .get(&K key) {
+        k := this.position(key) ?? return none
+        []Entry[K, V] entries = this.entries[..]
+        if k < entries.len { return &entries[k].value }
+        none
+    }
+
+    // Removes every entry.
+    pub u0 mut.clear() {
+        this.entries = new [Entry[K, V]]
+        this.index = new [u32]
+    }
+}
+
+impl Map[K: Hash + Eq, V: Copy] {
+    // A copy of the value of `key`, if any.
+    pub ?V .get_copy(&K key) {
+        k := this.position(key) ?? return none
+        []Entry[K, V] entries = this.entries[..]
+        if k < entries.len { return entries[k].value }
+        none
+    }
+
+    // Copies of the values, in the order of the entries.
+    pub [V] .values() {
+        mut [V] out = new [V]
+        for &e in this.entries[..] { out.push(e.value) }
+        out
+    }
+}
+
+impl Map[K: Hash + Eq + Copy, V] {
+    // Copies of the keys, in the order of the entries.
+    pub [K] .keys() {
+        mut [K] out = new [K]
+        for &e in this.entries[..] { out.push(e.key) }
+        out
+    }
+}
+
+// The index slot where the search for `key` starts in a table of `n` slots.
+usize home[K: Hash](&K key, usize n) {
+    if n == 0 { return 0 }
+    (hash::hash_of(key) % n as u64) as usize
+}
+
+// The slot after `i` in a probe sequence over `n` slots.
+usize next(usize i, usize n) { if i + 1 >= n { 0 } else { i + 1 } }
+
+// --------------------------------------------------------------------------------------------
+// Set
+// --------------------------------------------------------------------------------------------
+
+// A set of values, compared with `==` and hashed with `Hash`: a `Map` without values.
+pub struct Set[T](Map[T, u1] map)
+
+impl Set[T: Hash + Eq] {
+    // An empty set: `Set[T]()`.
+    pub Self init() { Self(Map[T, u1]()) }
+
+    // The number of elements.
+    pub usize .len() { this.map.len() }
+
+    // Whether the set has no elements.
+    pub u1 .is_empty() { this.map.is_empty() }
+
+    // Whether `x` is an element.
+    pub u1 .contains(&T x) { this.map.contains(x) }
+
+    // Adds `x`; whether it was new (otherwise the set keeps its element and `x` is destroyed).
+    pub u1 mut.insert(T x) {
+        if this.map.contains(&x) { return false }
+        discard this.map.insert(x, true)
+        true
+    }
+
+    // Removes `x`; whether it was an element.
+    pub u1 mut.remove(&T x) { this.map.remove(x) != none }
+
+    // Removes every element.
+    pub u0 mut.clear() { this.map.clear() }
+}
+
+impl Set[T: Hash + Eq + Copy] {
+    // Copies of the elements, in the order of insertion (until a removal moves the last one into the gap).
+    pub [T] .elements() { this.map.keys() }
+}
+
+// --------------------------------------------------------------------------------------------
+// Deque
+// --------------------------------------------------------------------------------------------
+
+// A double-ended queue in a ring buffer: `len` elements from `slots[head]` on, wrapping around.
+pub struct Deque[T]([?T] slots, usize head, usize len)
+
+impl Deque[T] {
+    // An empty queue: `Deque[T]()`.
+    pub Self init() { Self(new [?T], 0, 0) }
+
+    // The number of elements.
+    pub usize .len() { this.len }
+
+    // Whether the queue has no elements.
+    pub u1 .is_empty() { this.len == 0 }
+
+    // The slot of the element at position `i` (< `len`) from the front.
+    usize .slot(usize i) {
+        n := this.slots.len
+        if n == 0 { return 0 }
+        (this.head + i) % n
+    }
+
+    // Doubles the number of slots (at least 8), moving the elements to the start in order.
+    u0 mut.grow() {
+        mut usize n = this.slots.len * 2
+        if n < 8 { n = 8 }
+        mut [?T] slots = new [?T]
+        for i in 0..this.len {
+            j := this.slot(i)
+            slots.push(take(&mut this.slots, j))
+        }
+        while slots.len < n { slots.push(none) }
+        this.slots = slots
+        this.head = 0
+    }
+
+    // Adds `x` at the back.
+    pub u0 mut.push_back(T x) {
+        if this.len == this.slots.len { this.grow() }
+        j := this.slot(this.len)
+        []mut ?T slots = this.slots[..]
+        if j < slots.len { slots[j] = some(x) }
+        this.len += 1
+    }
+
+    // Adds `x` at the front.
+    pub u0 mut.push_front(T x) {
+        if this.len == this.slots.len { this.grow() }
+        n := this.slots.len
+        h := if this.head == 0 { n - 1 } else { this.head - 1 }
+        this.head = h
+        []mut ?T slots = this.slots[..]
+        if h < slots.len { slots[h] = some(x) }
+        this.len += 1
+    }
+
+    // Removes the front element; `none` if the queue is empty.
+    pub ?T mut.pop_front() {
+        if this.len == 0 { return none }
+        j := this.head
+        this.head = this.slot(1)
+        this.len -= 1
+        []mut ?T slots = this.slots[..]
+        if j < slots.len { return replace(&mut slots[j], none) }
+        none
+    }
+
+    // Removes the back element; `none` if the queue is empty.
+    pub ?T mut.pop_back() {
+        if this.len == 0 { return none }
+        this.len -= 1
+        j := this.slot(this.len)
+        []mut ?T slots = this.slots[..]
+        if j < slots.len { return replace(&mut slots[j], none) }
+        none
+    }
+
+    // Removes every element.
+    pub u0 mut.clear() {
+        this.slots = new [?T]
+        this.head = 0
+        this.len = 0
+    }
+}
+
+// The element in slot `j` of `slots`, taken out (`none` past the end). A function of its own, so that no slice of
+// `slots` is alive while the caller grows another array.
+?T take[T](&mut [?T] slots, usize j) {
+    []mut ?T s = slots[..]
+    if j < s.len { return replace(&mut s[j], none) }
+    none
+}
+
+impl Deque[T: Copy] {
+    // A copy of the element at position `i` from the front, `none` if `i` is not below `len`.
+    pub ?T .get_copy(usize i) {
+        if i >= this.len { return none }
+        j := this.slot(i)
+        []?T slots = this.slots[..]
+        if j < slots.len { return slots[j] }
+        none
+    }
+
+    // A copy of the front element, `none` if the queue is empty.
+    pub ?T .front_copy() { this.get_copy(0) }
+
+    // A copy of the back element, `none` if the queue is empty.
+    pub ?T .back_copy() {
+        if this.len == 0 { return none }
+        this.get_copy(this.len - 1)
+    }
+}
+
+// --------------------------------------------------------------------------------------------
+// Heap
+// --------------------------------------------------------------------------------------------
+
+// A priority queue: `pop` removes the largest element (by `Ord`). A binary heap in a growable array.
+pub struct Heap[T]([T] items)
+
+impl Heap[T: Ord] {
+    // An empty heap: `Heap[T]()`.
+    pub Self init() { Self(new [T]) }
+
+    // The number of elements.
+    pub usize .len() { this.items.len }
+
+    // Whether the heap has no elements.
+    pub u1 .is_empty() { this.items.len == 0 }
+
+    // Adds `x`.
+    pub u0 mut.push(T x) {
+        this.items.push(x)
+        []mut T items = this.items[..]
+        mut usize i = items.len - 1
+        while i > 0 {
+            parent := (i - 1) / 2
+            mut u1 smaller = false
+            if i < items.len {
+                if parent < items.len { smaller = items[parent] < items[i] }
+            }
+            if !smaller { return }
+            if i < items.len {
+                if parent < items.len { swap(&mut items[parent], &mut items[i]) }
+            }
+            i = parent
+        }
+    }
+
+    // Removes the largest element; `none` if the heap is empty.
+    pub ?T mut.pop() {
+        n := this.items.len
+        if n == 0 { return none }
+        {
+            []mut T items = this.items[..]
+            first := 0usize
+            last := n - 1
+            if first < items.len {
+                if last < items.len { swap(&mut items[first], &mut items[last]) }
+            }
+        }
+        top := this.items.pop()
+        []mut T items = this.items[..]
+        mut usize i = 0
+        loop {
+            l := 2 * i + 1
+            r := l + 1
+            mut usize largest = i
+            if l < items.len {
+                if largest < items.len {
+                    if items[largest] < items[l] { largest = l }
+                }
+            }
+            if r < items.len {
+                if largest < items.len {
+                    if items[largest] < items[r] { largest = r }
+                }
+            }
+            if largest == i { break }
+            if i < items.len {
+                if largest < items.len { swap(&mut items[i], &mut items[largest]) }
+            }
+            i = largest
+        }
+        top
+    }
+}
+
+impl Heap[T: Ord + Copy] {
+    // A copy of the largest element, `none` if the heap is empty.
+    pub ?T .peek_copy() {
+        []T items = this.items[..]
+        first := 0usize
+        if first < items.len { return items[first] }
+        none
+    }
+}

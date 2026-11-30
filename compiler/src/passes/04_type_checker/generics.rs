@@ -380,6 +380,9 @@ impl<'p> Checker<'p> {
         if Some(tr) == lang.fmt && self.is_intrinsic_fmt(ty) {
             return true;
         }
+        if Some(tr) == lang.hash && self.is_derived_hash(ty) {
+            return true;
+        }
         self.find_impl(ty, tr).is_some()
     }
 
@@ -454,6 +457,19 @@ impl<'p> Checker<'p> {
                 fields.into_iter().all(|f| self.implements(f, eq))
             }
             TyKind::Tuple(elems) => elems.into_iter().all(|e| self.implements(e, eq)),
+            _ => false,
+        }
+    }
+
+    /// Whether the language implements `Hash` for `ty`: the structs and enums declared `@impl(Hash)` whose fields
+    /// (payload fields) implement it.
+    pub(super) fn is_derived_hash(&mut self, ty: TyId) -> bool {
+        let Some(hash) = self.lang.hash else { return false };
+        match self.kind_of(ty) {
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_hash.contains(&def) => {
+                let fields = self.member_tys(def, &args);
+                fields.into_iter().all(|f| self.implements(f, hash))
+            }
             _ => false,
         }
     }

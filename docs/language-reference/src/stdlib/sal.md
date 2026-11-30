@@ -146,8 +146,11 @@ A struct without a field list is an error everywhere else.
 
 The language runtime stands on the port too (design of liboof §7, step 1): it allocates from the port's heap,
 writes panic messages through its panic output, starts threads and waits for locks through it. These functions
-(`oofport_…`, in `oofrt_port_posix.c`) are part of every program and need no initialization; the modules
-`sal.heap`, `sal.rt`, `sal.thread` and `sal.sync` call the same functions. A thread that fails to take a `lock`
+(`oofport_…`, declared in `oofrt_port_posix.h` and implemented in `oofrt_port_posix.c`) are part of every
+program and need no initialization; the header also gives the storage class of thread-local variables
+(`OOFPORT_TLS`), used for the runtime's per-thread state and for `@tls` globals. No other part of the runtime or
+of the generated code names pthreads or `_Thread_local`, so a port for a board supplies its own pair of files.
+The modules `sal.heap`, `sal.rt`, `sal.thread` and `sal.sync` call the same functions. A thread that fails to take a `lock`
 a few times waits on the runtime's sequence of lock releases instead of spinning.
 
 The port is written in oof (`liboof/sal/posix/`) on top of the C library. Where Linux and macOS differ — the

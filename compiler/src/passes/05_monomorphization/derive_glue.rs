@@ -4,16 +4,19 @@
 //! - `Fmt::fmt` of an enum: the variant's name, and its payload in parentheses (`Some(1)`, `Rect(w: 1, h: 2)`),
 //! - `Eq::eq` of a struct (also of the struct of a tuple type, D153): every field compared with `Eq::eq`, in order;
 //!   of an enum: the variants, then the payload
-//!   fields, `match *this { V(a, b) => match *other { V(c, d) => eq(a, c) && eq(b, d), _ => false }, .. }`.
+//!   fields, `match *this { V(a, b) => match *other { V(c, d) => eq(a, c) && eq(b, d), _ => false }, .. }`,
+//! - `Hash::hash` (`std.hash`) of a struct: every field fed to the hasher with `Hash::hash`, in order; of an enum:
+//!   the position of the variant (`Hasher::write_u64`), then its payload fields.
 //!
 //! The payload fields are bound by link (`a: &T`), so nothing is moved out of the matched values.
 
 use super::Mono;
 use super::glue::Builder;
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{Arm, BindingMode, ExprId, ExprKind, Lit, LocalKind, PatKind};
+use crate::datastructures::ir::hir::{Arm, BindingMode, ExprId, ExprKind, Lit, LocalId, LocalKind, PatKind, Stmt};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::VariantSig;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 
 /// The body of the arm of a variant, given links to its payload fields with their types.
 type VariantArm<'f, 'm> = dyn FnMut(&mut Mono<'m>, &mut Builder, &VariantSig, Vec<(ExprId, TyId)>) -> ExprId + 'f;
@@ -141,5 +144,66 @@ impl<'m> Mono<'m> {
         };
         let callee = self.resolve_member(eq, eq_fn, ty);
         b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![l, r] }, bool_ty)
+    }
+
+    /// `Hash::hash(&*this, h)` field by field for a struct or enum declared `@impl(Hash)`: a block of calls.
+    pub(super) fn hash_derived(&mut self, b: &mut Builder, self_ty: TyId) -> ExprId {
+        let unit = self.typed.common.unit;
+        let (this, h) = (b.body.params[0], b.body.params[1]);
+        let this_ty = b.body.locals[this.0 as usize].ty;
+        let recv = b.expr(ExprKind::Local(this), this_ty);
+        let recv = b.expr(ExprKind::Deref(recv), self_ty);
+        match self.typed.types.kind(self_ty).clone() {
+            TyKind::Struct { def, .. } => {
+                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
+                let mut calls = Vec::new();
+                for (i, f) in fields.iter().enumerate() {
+                    let field = b.expr(ExprKind::Field { base: recv, field: Some(f.def), index: i as u32 }, f.ty);
+                    let link = self.link(b, field, f.ty, false);
+                    calls.push(self.hash_call(b, f.ty, link, h));
+                }
+                b.block(calls.into_iter().map(Stmt::Expr).collect(), None, unit)
+            }
+            TyKind::Enum { .. } => {
+                let positions: Vec<DefId> = match self.typed.types.kind(self_ty) {
+                    TyKind::Enum { def, .. } => self.typed.enums.get(def).map(|e| e.variants.iter().map(|v| v.def).collect()).unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                self.match_variants(b, recv, self_ty, unit, &mut |m, b, v, links| {
+                    let position = positions.iter().position(|d| *d == v.def).unwrap_or_default();
+                    let mut calls = vec![m.hash_position(b, h, position as u64)];
+                    for (link, ty) in links {
+                        calls.push(m.hash_call(b, ty, link, h));
+                    }
+                    b.block(calls.into_iter().map(Stmt::Expr).collect(), None, unit)
+                })
+            }
+            // the type checker admits no other types
+            _ => b.block(vec![], None, unit),
+        }
+    }
+
+    /// `Hash::hash(link, h)` for a link to a value of type `ty` and the hasher parameter `h`.
+    fn hash_call(&mut self, b: &mut Builder, ty: TyId, link: ExprId, h: LocalId) -> ExprId {
+        let unit = self.typed.common.unit;
+        let (Some(hash), Some(hash_fn)) = (self.generic.lang.hash, self.generic.lang.hash_fn) else {
+            return b.block(vec![], None, unit);
+        };
+        let callee = self.resolve_member(hash, hash_fn, ty);
+        let hl = b.body.locals[h.0 as usize].ty;
+        let hasher = b.expr(ExprKind::Local(h), hl);
+        b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![link, hasher] }, unit)
+    }
+
+    /// `h.write_u64(position)`: the variant of an enum value, fed before its payload.
+    fn hash_position(&mut self, b: &mut Builder, h: LocalId, position: u64) -> ExprId {
+        let unit = self.typed.common.unit;
+        let Some(write) = self.generic.lang.hasher_write_u64 else { return b.block(vec![], None, unit) };
+        let write = self.fn_instance(write, &[]);
+        let hl = b.body.locals[h.0 as usize].ty;
+        let hasher = b.expr(ExprKind::Local(h), hl);
+        let u64_ty = self.typed.types.intern(TyKind::Int(IntTy::U64));
+        let value = b.expr(ExprKind::Lit(Lit::Int(position as u128)), u64_ty);
+        b.expr(ExprKind::Call { callee: write, ty_args: vec![], args: vec![hasher, value] }, unit)
     }
 }

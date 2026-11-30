@@ -287,12 +287,12 @@ static const char *oofrt_remove_thread_view(int64_t old, int64_t *next, const vo
 /* --------------------------------------------------------------------------------------------- */
 
 /* thread ids: 1 for the main thread, fresh ids for the threads of contexts (0: not assigned yet) */
-static _Thread_local uint32_t oofrt_tid;
+static OOFPORT_TLS uint32_t oofrt_tid;
 static uint32_t oofrt_next_tid = 2;
 /* the context running on this thread (NULL on the main thread) */
-static _Thread_local oofrt_task *oofrt_current_task;
+static OOFPORT_TLS oofrt_task *oofrt_current_task;
 /* number of shared-mutable locks the running thread holds (D45: it must not wait while holding one) */
-static _Thread_local uint32_t oofrt_held_locks;
+static OOFPORT_TLS uint32_t oofrt_held_locks;
 
 uint32_t oofrt_thread_id(void) {
     if (!oofrt_tid) {

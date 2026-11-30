@@ -154,26 +154,8 @@ _Noreturn void oofrt_panic_error(const char *error, const char *callee, const ch
 /* panics naming the failed check, or, for the site of a test, clears its result and returns */
 void oofrt_fail(const oofrt_site *site, const char *msg);
 
-/* --------------------------------------------------------------------------------------------- */
-/* the SAL port (oofrt_port_<port>.c): what the runtime needs of the environment                  */
-/* --------------------------------------------------------------------------------------------- */
-
-/* heap blocks aligned for every type the compiler generates (16 bytes); NULL when no memory is left */
-void *oofport_alloc(size_t size);
-void *oofport_zalloc(size_t size);
-void *oofport_realloc(void *p, size_t size);
-void oofport_free(void *p);
-/* best-effort output of panic messages (standard error) */
-void oofport_panic_write(const char *bytes, size_t len);
-_Noreturn void oofport_abort(void);
-/* threads: a handle fits into a uintptr_t; 0 on success */
-int oofport_thread_start(uintptr_t *thread, void *(*run)(void *), void *arg);
-int oofport_thread_join(uintptr_t thread);
-void oofport_thread_yield(void);
-/* blocks while `*addr == expected` until a wake on `addr`, at most `timeout_ns` (0: no limit), or spuriously;
- * wakes one or all waiters */
-void oofport_wait(uint32_t *addr, uint32_t expected, uint64_t timeout_ns);
-void oofport_wake(uint32_t *addr, bool all);
+/* the SAL port: what the runtime needs of the environment (oofrt_port_<port>.h / .c) */
+#include "oofrt_port_posix.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* allocation                                                                                    */

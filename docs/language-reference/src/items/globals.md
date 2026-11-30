@@ -222,7 +222,8 @@ hint: consume its contents before the end of `main`: `if some(x) = replace(&mut 
 A linear global of any other type (`smu Conn conn = ..`) is still an error: a value is never moved out of a global,
 so it could never be consumed; declare it `?Conn`.
 
-*Implementation note.* A `@tls` global is C `_Thread_local` storage. The generated `main` registers the functions
+*Implementation note.* A `@tls` global is thread-local storage of the SAL port (`_Thread_local` on POSIX; a port
+for a target without threads may make it plain storage). The generated `main` registers the functions
 initializing and destroying the `@tls` globals with the runtime, which runs them at the start and end of the thread
 of every context; the main thread runs them around `main`. A context's thread is started for the context and ends
 with it, so the `@tls` globals have exactly the lifetime of the context's code.

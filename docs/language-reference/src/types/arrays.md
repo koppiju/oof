@@ -80,3 +80,14 @@ nodes := new [new Node(1), new Node(2)]   // [*Node]: the owners move into the a
 
 Growing the buffer may move its elements to a new allocation. While a link into the buffer exists, an operation that
 would relocate it is rejected statically or panics at run time (see [Address stability](../hbc/address-stability.md)).
+
+The methods of a growable array `v` (a mutable place) are `v.push(x)`, which appends `x`; `v.pop()`, which
+removes the last element and returns it (`?T`, `none` for an empty array); and *since 0.0.8* `v.swap_remove(i)`,
+which removes the element at index `i` and returns it (`none` if `i` is not below `v.len`), moving the last element
+into its place: it takes constant time, and the order of the remaining elements changes.
+
+```oof
+mut v := new [10, 20, 30, 40]
+x := v.swap_remove(1)             // some(20); v is [10, 40, 30]
+y := v.swap_remove(7)             // none; v is unchanged
+```

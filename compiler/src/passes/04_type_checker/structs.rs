@@ -252,9 +252,11 @@ impl<'p> Checker<'p> {
             self.derived_fmt.insert(def);
         } else if Some(tr) == self.lang.eq {
             self.derived_eq.insert(def);
+        } else if Some(tr) == self.lang.hash {
+            self.derived_hash.insert(def);
         } else {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
-            let why = "only `Clone`, `Fmt` and `Eq` can be requested with `@impl`";
+            let why = "only `Clone`, `Fmt`, `Eq` and `Hash` can be requested with `@impl`";
             self.error_because(arg.span, msg, why, format!("write `impl {} for {} {{ .. }}`", tn, name));
         }
     }
@@ -445,6 +447,9 @@ impl<'p> Checker<'p> {
         }
         if let Some(eq) = self.lang.eq.filter(|_| self.derived_eq.contains(&def)) {
             self.check_derived_fields(&name.name, members, eq, "the implicit `eq` compares every field");
+        }
+        if let Some(hash) = self.lang.hash.filter(|_| self.derived_hash.contains(&def)) {
+            self.check_derived_fields(&name.name, members, hash, "the implicit `hash` hashes every field");
         }
     }
 

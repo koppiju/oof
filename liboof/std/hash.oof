@@ -1,0 +1,77 @@
+// Hashing: the `Hash` trait and a fast non-cryptographic hasher (FNV-1a over 32 bits) for hash tables. Not suitable
+// against attackers who choose the keys.
+//
+// A type implements `Hash` by feeding its parts to the hasher, in an order that equal values (`==`) share; the
+// numbers, `char`, `u1` and text (`[]char`, `[]u8`) implement it, and `@impl(Hash)` lets the compiler implement it
+// for a struct or an enum (its fields in order; for an enum the variant first).
+
+// The FNV-1a offset basis and prime (32 bits).
+u64 OFFSET = 2166136261
+u64 PRIME = 16777619
+
+// The state of a hash computation.
+@copy
+pub struct Hasher(u64 state)
+
+impl Hasher {
+    // A hasher in its initial state: `Hasher()`.
+    pub Self init() { Self(OFFSET) }
+
+    // Feeds the byte `b`. The state stays below 2^32, so the product cannot overflow.
+    pub u0 mut.write_u8(u8 b) {
+        this.state = ((this.state ^ b as u64) * PRIME) & 0xffff_ffff
+    }
+
+    // Feeds the 8 bytes of `v`, lowest first.
+    pub u0 mut.write_u64(u64 v) {
+        mut x := v
+        for _ in 0..8 {
+            this.write_u8((x & 0xff) as u8)
+            x = x >> 8
+        }
+    }
+
+    // Feeds the bytes of `bytes` and their number (so that `"ab", "c"` and `"a", "bc"` differ in a sequence).
+    pub u0 mut.write_bytes([]u8 bytes) {
+        for b in bytes { this.write_u8(b) }
+        this.write_u64(bytes.len as u64)
+    }
+
+    // Feeds the bytes of `text` and their number.
+    pub u0 mut.write_text([]char text) {
+        for c in text { this.write_u8(c as u8) }
+        this.write_u64(text.len as u64)
+    }
+
+    // The hash of what was fed so far.
+    pub u64 .finish() { this.state }
+}
+
+// A value that can be fed to a `Hasher`. Equal values must feed the same bytes.
+pub trait Hash {
+    u0 .hash(&mut Hasher h)
+}
+
+// The hash of `x`, from a hasher in its initial state.
+pub u64 hash_of[T: Hash](&T x) {
+    mut h := Hasher()
+    x.hash(&mut h)
+    h.finish()
+}
+
+impl Hash for u8 { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
+impl Hash for u16 { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
+impl Hash for u32 { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
+impl Hash for u64 { u0 .hash(&mut Hasher h) { h.write_u64(*this) } }
+impl Hash for usize { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
+impl Hash for i8 { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
+impl Hash for i16 { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
+impl Hash for i32 { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
+impl Hash for i64 { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
+impl Hash for isize { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
+impl Hash for char { u0 .hash(&mut Hasher h) { h.write_u8(*this as u8) } }
+impl Hash for u1 { u0 .hash(&mut Hasher h) { h.write_u8(*this as u8) } }
+impl Hash for []char { u0 .hash(&mut Hasher h) { h.write_text(*this) } }
+impl Hash for []u8 { u0 .hash(&mut Hasher h) { h.write_bytes(*this) } }
+impl Hash for [char] { u0 .hash(&mut Hasher h) { h.write_text(this[..]) } }
+impl Hash for [u8] { u0 .hash(&mut Hasher h) { h.write_bytes(this[..]) } }

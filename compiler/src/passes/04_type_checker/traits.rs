@@ -104,6 +104,8 @@ impl<'p> Checker<'p> {
         let (copy, clone, eq, ord) =
             (find("std.prelude", "Copy"), find("std.prelude", "Clone"), find("std.cmp", "Eq"), find("std.cmp", "Ord"));
         let fmt = find("std.fmt", "Fmt");
+        let hash = find("std.hash", "Hash");
+        let hasher = find("std.hash", "Hasher");
         self.lang = LangItems {
             copy,
             affine: find("std.prelude", "Affine"),
@@ -115,6 +117,10 @@ impl<'p> Checker<'p> {
             cmp_fn: member(ord, "cmp"),
             ordering: find("std.cmp", "Ordering"),
             slice_contains: find("std.cmp", "slice_contains"),
+            hash,
+            hash_fn: member(hash, "hash"),
+            hasher_write_u64: hasher.and_then(|h| program.assoc_fns(h, "write_u64").first().copied()),
+            buffer_swap_remove: find("std.prelude", "buffer_swap_remove"),
             slice_eq: find("std.cmp", "slice_eq"),
             slice_order: find("std.cmp", "slice_order"),
             fmt,
@@ -158,7 +164,9 @@ impl<'p> Checker<'p> {
 
     /// Records `impl tr for self_ty` (the impl `def` in `module`), checking the orphan rule
     /// (`docs/language-reference/src/items/traits.md#the-orphan-rule`): the impl must be in the module that declares the trait or
-    /// in the module that declares the (nominal) type.
+    /// in the module that declares the (nominal) type. liboof may implement its traits for built-in types in any of
+    /// its modules (`std.collections` implements `Eq` for text), so that only the programs using such a module
+    /// compile the impl.
     pub(super) fn add_trait_impl(&mut self, module: ModuleId, def: DefId, tr: DefId, self_ty: TyId) {
         let trait_module = self.program.def(tr).module;
         let type_module = match self.kind_of(self_ty) {
@@ -167,7 +175,9 @@ impl<'p> Checker<'p> {
             }
             _ => None,
         };
-        if module != trait_module && type_module != Some(module) {
+        let library = |m: ModuleId| self.program.module(m).is_library();
+        let library_builtin = type_module.is_none() && library(module) && library(trait_module);
+        if module != trait_module && type_module != Some(module) && !library_builtin {
             let (tn, ts) = (self.program.def(tr).name.clone(), self.ty_str(self_ty));
             let span = self.program.def(def).span;
             let note = if type_module.is_some() {
@@ -389,6 +399,9 @@ impl<'p> Checker<'p> {
         }
         if Some(tr) == self.lang.eq {
             self.report_derived_and_explicit(def, tr, self_ty, &self.derived_eq.clone());
+        }
+        if Some(tr) == self.lang.hash {
+            self.report_derived_and_explicit(def, tr, self_ty, &self.derived_hash.clone());
         }
         if Some(tr) == self.lang.eq && self.supports_eq(self_ty) && !self.is_error_or_never(self_ty) {
             let d = self
