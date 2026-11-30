@@ -170,6 +170,11 @@ impl Place {
         self.projection.iter().any(|p| matches!(p, Projection::Deref))
     }
 
+    /// Whether the place depends on the value of the local `l`: it lies in `l`, or indexes with `l`.
+    pub fn uses_local(&self, l: Local) -> bool {
+        (self.global.is_none() && self.local == l) || self.projection.contains(&Projection::Index(l))
+    }
+
     /// The local if the place is a whole local (no projection, not a global).
     pub fn whole_local(&self) -> Option<Local> {
         (self.global.is_none() && self.projection.is_empty()).then_some(self.local)

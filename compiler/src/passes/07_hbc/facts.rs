@@ -54,11 +54,11 @@ enum Fact {
 }
 
 impl Fact {
-    /// The local the fact is about.
-    fn local(&self) -> Option<Local> {
+    /// Whether the fact depends on the value of the local `l` (its place lies in `l` or indexes with it).
+    fn uses_local(&self, l: Local) -> bool {
         match self {
-            Fact::Unlinked(p) | Fact::Unviewed(p) => Some(p.local),
-            Fact::Unlocked => None,
+            Fact::Unlinked(p) | Fact::Unviewed(p) => p.uses_local(l),
+            Fact::Unlocked => false,
         }
     }
 }
@@ -92,9 +92,9 @@ fn kill(s: &mut State, kill: impl Fn(&Fact) -> bool) {
     s.retain(|(_, f)| !kill(f));
 }
 
-/// Removes the facts about the local `l` and the facts conditional on it (`l` changes).
+/// Removes the facts about places that depend on the local `l` and the facts conditional on it (`l` changes).
 fn written(s: &mut State, l: Local) {
-    s.retain(|(c, f)| *c != Some(l) && f.local() != Some(l));
+    s.retain(|(c, f)| *c != Some(l) && !f.uses_local(l));
 }
 
 fn is_unlinked(f: &Fact) -> bool {

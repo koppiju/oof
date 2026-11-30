@@ -125,13 +125,13 @@ enum Fact {
 
 type State = HashSet<Fact>;
 
-/// Whether the fact depends on the value of local `l` (as a holder of a result or as the root of an array).
+/// Whether the fact depends on the value of local `l` (as a holder of a result, the root of an array or an index).
 fn mentions(f: &Fact, l: Local) -> bool {
     match f {
-        Fact::Empty(p) | Fact::NonEmpty(p) => p.local == l,
-        Fact::PopOf(o, p) => *o == l || p.local == l,
+        Fact::Empty(p) | Fact::NonEmpty(p) => p.uses_local(l),
+        Fact::PopOf(o, p) => *o == l || p.uses_local(l),
         Fact::IsSomeOf(c, o) => *c == l || *o == l,
-        Fact::LenOf(n, p) | Fact::LengthTest(n, p, _) => *n == l || p.local == l,
+        Fact::LenOf(n, p) | Fact::LengthTest(n, p, _) => *n == l || p.uses_local(l),
     }
 }
 

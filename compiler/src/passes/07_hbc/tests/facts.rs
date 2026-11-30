@@ -72,3 +72,11 @@ fn a_proven_assumption_offers_its_removal() {
     assert!(conjunct.fixes.is_empty(), "a conjunct is not removed with its statement");
     assert_eq!(conjunct.hints(), vec!["remove the condition from the `assume`"]);
 }
+
+#[test]
+fn facts_depend_on_the_index_locals_of_their_places() {
+    use crate::datastructures::ir::mir::{Local, Place, Projection};
+    let element = Place::local(Local(1)).project(Projection::Index(Local(2)));
+    assert!(element.uses_local(Local(1)) && element.uses_local(Local(2)), "writing the index changes the element");
+    assert!(!element.uses_local(Local(3)));
+}

@@ -1,0 +1,16 @@
+//@ run
+// A memory predicate on an element asks about the element the index selects when it is evaluated: a test of
+// `a[i]` says nothing about `a[i]` after `i` changed.
+use std.io
+
+@affine struct Node(i32 v)
+
+u8 main() {
+    a := [new Node(1), new Node(2)]
+    l := &a[1].v
+    mut i := 0usize
+    io::println("a[%]: %", i, unlinked(a[i]))
+    i = 1
+    io::println("a[%]: % (l = %)", i, unlinked(a[i]), *l)
+    0
+}
