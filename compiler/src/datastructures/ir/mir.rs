@@ -62,13 +62,14 @@ impl Body {
     }
 
     /// The locals whose address is taken (by a link or a raw address of the local or of a part of it): they may
-    /// change through the link, without an assignment naming them.
+    /// change through the link, without an assignment naming them. A link to a place reached through a
+    /// dereference (`&(*l).f`) is not one to a part of `l`: it does not make `l` addressed.
     pub fn addressed_locals(&self) -> std::collections::HashSet<Local> {
         let statements = self.blocks.iter().flat_map(|bb| &bb.statements);
         statements
             .filter_map(|st| match &st.kind {
                 StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. })
-                    if place.global.is_none() =>
+                    if place.global.is_none() && !place.has_deref() =>
                 {
                     Some(place.local)
                 }

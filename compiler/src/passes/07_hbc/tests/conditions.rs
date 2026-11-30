@@ -45,6 +45,18 @@ fn facts_end_at_writes() {
     rejected(&src, "the precondition `g != 0` of `div` is not known to hold here");
 }
 
+/// A link to a place reached through another link keeps pointing to the old place when that link is assigned:
+/// what is read through it is no longer the value at the place as it is written.
+#[test]
+fn link_targets_end_when_the_link_they_are_reached_through_changes() {
+    let get = "struct S(usize n)\ni32 get([]i32 xs, usize i: i < xs.len) { xs[i] }\n";
+    let stale = "i32 g(&S a, &S b, []i32 xs) { mut &S p = a\n q := &p.n\n p = b\n \
+                 if *q < xs.len { return get(xs, p.n) }\n 0 }";
+    rejected(&format!("{get}{stale}\nu8 main() {{ 0 }}"), "is not known to hold");
+    let same = "i32 g(&S a, []i32 xs) { p := a\n q := &p.n\n if *q < xs.len { return get(xs, p.n) }\n 0 }";
+    proven(&format!("{get}{same}\nu8 main() {{ 0 }}"));
+}
+
 #[test]
 fn callers_use_their_own_preconditions_and_arithmetic() {
     proven(&format!("{DIV}i32 f(i32 x: x > 2) {{ div(1, x) + div(1, x - 2) }}\nu8 main() {{ 0 }}"));
@@ -128,6 +140,16 @@ fn conditions_of_variables_are_facts_where_they_are_read() {
     proven(&format!("{per}u32 f() {{ mut u32 x: x != 0 = 1\n x = 5\n per(1, x) }}\nu8 main() {{ 0 }}"));
     // facts about values captured by a context carry over into it
     proven(&format!("{per}u8 main() {{ u32 b = 4\n p := context {{ per(8, b) }}\n discard p->join()\n 0 }}"));
+}
+
+/// A link to a place reached through another link (`c = &*count` for a captured `count`) does not take the address
+/// of that link: the link keeps its target while values are written through it, so the write establishes the
+/// condition of the target.
+#[test]
+fn writes_through_a_link_to_a_captured_variable_keep_its_target() {
+    let src = "u8 main() {\n smu u32 count: count > 0 = 1\n p := context {\n lock count as mut c { c += 1 }\n }\n \
+               p->join()\n lock count as c { if c == 0 { return 1 } }\n 0\n}";
+    assert_eq!(variable_errors(src), Vec::<String>::new());
 }
 
 #[test]
