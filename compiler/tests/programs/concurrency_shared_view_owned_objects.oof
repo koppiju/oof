@@ -1,0 +1,18 @@
+//@ run
+//@ report: 0 checks
+// A context that only reads a value holds a shared view on it, and the enclosing code may read the value while the
+// context runs (both only read), also when the value owns objects; the objects here store no mutable links.
+// Twins: `concurrency_shared_view_owned_mut_link.oof` (an owned object stores a mutable link) and
+// `concurrency_shared_view_write_refuted.oof` (a write while the context reads).
+use std.io
+
+struct Leaf(i32 v)
+struct Tree(i32 v, [*mut Leaf] leaves)
+
+u8 main() {
+    Tree t = Tree(1, new [*mut Leaf])
+    p := context { t.v + 1 }
+    i32 outside = t.v * 10
+    io::println(f"{outside} {Promise::join(p)}")
+    0
+}
