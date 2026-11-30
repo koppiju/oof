@@ -17,9 +17,6 @@ pub use sal.process::{ ExitStatus, ProcessErr }
 // `FsErr`: why reading or writing a pipe failed.
 pub use sal.fs::{ FsErr }
 
-// Why running a program and collecting its output failed.
-pub errset RunErr = ProcessErr | FsErr
-
 // The id of the process.
 pub u32 pid() { process::pid() }
 
@@ -68,31 +65,78 @@ impl Command {
     // Starts the program and waits for it to end.
     pub ExitStatus .status() !ProcessErr { this.spawn()!->wait()! }
 
-    // Starts the program with its standard output connected to a pipe, collects the output and waits for the
-    // program to end.
-    pub Output .output() !RunErr {
+    // Starts the program with its standard output and standard error connected to pipes, collects both and
+    // waits for the program to end. Both pipes are read as data arrives, so a program that fills one of them while
+    // the other is read never blocks.
+    pub Output .output() !ProcessErr {
         mut cmd := Command(this.program[..])
         for &a in this.args[..] { cmd.arg(a[..]) }
         cmd.pipe_stdout()
-        cmd.pipe_stderr = this.pipe_stderr
+        cmd.pipe_stderr()
         mut child := cmd.spawn()!
-        mut [u8] bytes = new [u8]
-        if some(out) = child.take_stdout() {
-            mut f := out
-            stdfs::read_to_end(&mut f, &mut bytes) catch e {
-                f->close() catch {}
-                discard child->wait() catch { ExitStatus::Exited(0) }
-                oof e
-            }
-            f->close() catch {}
-        }
+        mut [u8] out = new [u8]
+        mut [u8] err = new [u8]
+        out_pipe := child.take_stdout()
+        err_pipe := child.take_stderr()
+        collect(out_pipe, err_pipe, &mut out, &mut err)
         status := child->wait()!
-        Output(status, bytes)
+        Output(status, out, err)
     }
 }
 
-// What a program wrote to its standard output, and how it ended.
-pub struct Output(pub ExitStatus status, pub [u8] stdout)
+// Reads the pipes `a` and `b` (`none`: not connected) to their ends into `out` and `err` and closes them. Errors
+// end the reading of a pipe like its end.
+u0 collect(?fs::File a, ?fs::File b, &mut [u8] out, &mut [u8] err) {
+    match a {
+        some(fa) => match b {
+            some(fb) => collect_both(fa, fb, out, err),
+            none => drain(fa, out),
+        },
+        none => {
+            if some(fb) = b { drain(fb, err) }
+        }
+    }
+}
+
+// Reads the pipes `a` and `b` whichever has data first, so that the program never blocks on a full pipe while
+// the other is read; once one of them ends, the other is read to its end.
+u0 collect_both(fs::File a, fs::File b, &mut [u8] out, &mut [u8] err) {
+    mut fa := a
+    mut fb := b
+    loop {
+        // if waiting fails (a signal), both are read, which blocks at most until the program writes or ends
+        ready := fs::wait_readable(&fa, &fb) catch { 3 }
+        if ready & 1 != 0 && !read_some(&mut fa, out) {
+            fa->close() catch {}
+            drain(fb, err)
+            return
+        }
+        if ready & 2 != 0 && !read_some(&mut fb, err) {
+            fb->close() catch {}
+            drain(fa, out)
+            return
+        }
+    }
+}
+
+// Reads what is available from `f` into `out`; whether it may have more (false at its end or after an error).
+u1 read_some(&mut fs::File f, &mut [u8] out) {
+    mut [u8; 4096] buf = [0; 4096]
+    n := f.read(&mut buf) catch { return false }
+    if n == 0 || n > buf.len { return false }
+    mem::append(out, buf[..n])
+    true
+}
+
+// Reads `f` to its end into `out` (an error ends it early) and closes it.
+u0 drain(fs::File f, &mut [u8] out) {
+    mut g := f
+    stdfs::read_to_end(&mut g, out) catch {}
+    g->close() catch {}
+}
+
+// What a program wrote to its standard output and standard error, and how it ended.
+pub struct Output(pub ExitStatus status, pub [u8] stdout, pub [u8] stderr)
 
 // A started program with the parent's ends of its pipes. Linear: it must be waited for with `c->wait()`.
 @linear

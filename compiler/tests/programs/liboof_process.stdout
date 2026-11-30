@@ -3,7 +3,8 @@ hello from a child
 echo: Exited(code: 0), success true
 sh: Exited(code: 3)
 killed: Signaled(signal: 9)
-output: 9 bytes, Exited(code: 0)
+output: 9 bytes, 0 on stderr, Exited(code: 0)
+both: 80000 and 80000 bytes, Exited(code: 4)
 missing: NOT_FOUND
 missing status Exited(code: 127)
 through two pipes

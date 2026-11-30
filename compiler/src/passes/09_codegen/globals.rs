@@ -14,9 +14,6 @@ use super::Cx;
 use crate::datastructures::ir::mir;
 use crate::datastructures::types::def::DefId;
 
-/// The SAL module that provides the command-line arguments.
-const ARGS_MODULE: &str = "sal.env";
-
 impl<'a> Cx<'a> {
     /// Emits the definitions of all globals and returns the C functions initializing and destroying them.
     pub(super) fn globals_and_lifecycle(&mut self) -> String {
@@ -33,31 +30,45 @@ impl<'a> Cx<'a> {
         out
     }
 
-    /// The C `main`: initializes the globals, runs the program's `main` (`name`; `returns_value` if its result is
-    /// the exit status) and destroys the globals. Only a program that uses the command-line arguments
-    /// ([`Cx::uses_args`]) receives them: its `main` stores them in the SAL port first.
-    pub(super) fn c_main(&self, name: &str, returns_value: bool) -> String {
+    /// The C `main`: runs the entry `hooks` (with `argc`/`argv` for those that take them; only then does the C
+    /// `main` declare them), initializes the globals, runs the program's `main` (`name`; `returns_value` if its
+    /// result is the exit status) and destroys the globals.
+    pub(super) fn c_main(&mut self, name: &str, returns_value: bool, hooks: &[DefId]) -> String {
         let (call, status) = match returns_value {
             true => (format!("int status = (int){name}();"), "status"),
             false => (format!("{name}();"), "0"),
         };
-        let (prototype, params, store_args) = match self.uses_args() {
-            true => ("void oofsal_set_args(int argc, char **argv);\n", "int argc, char **argv", "\n    oofsal_set_args(argc, argv);"),
-            false => ("", "void", ""),
-        };
+        let mut params = "void";
+        let mut setup = String::new();
+        for h in hooks {
+            let hook = self.fn_name(*h);
+            match self.typed.fns[h].params.is_empty() {
+                true => { let _ = write!(setup, "\n    {hook}();"); }
+                false => {
+                    params = "int argc, char **argv";
+                    let _ = write!(setup, "\n    {hook}(argc, (void *)argv);");
+                }
+            }
+        }
         format!(
-            "{prototype}int main({params}) {{{store_args}\n    oof_init_globals();\n    \
+            "int main({params}) {{{setup}\n    oof_init_globals();\n    \
              oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_tls();\n    {call}\n    oof_drop_tls();\n    \
              oof_drop_globals();\n    return {status};\n}}\n"
         )
     }
 
-    /// Whether the program reads its command-line arguments: whether code of the SAL module [`ARGS_MODULE`] is
-    /// emitted (design of liboof: no setup around `main` for features a program does not use).
-    fn uses_args(&self) -> bool {
-        let Some(module) = self.program.module_named(ARGS_MODULE) else { return false };
-        let known = |d: &&DefId| (d.0 as usize) < self.program.defs.len();
-        self.emitted.iter().filter(known).any(|d| self.program.def(*d).module == module)
+    /// The entry hooks to run before `main` (`@entry_hook`, design of liboof §5.5): those of the modules of which
+    /// the program uses other code, in the order of the modules. A program that uses no such module starts
+    /// without any setup.
+    pub(super) fn entry_hooks_in_use(&self) -> Vec<DefId> {
+        let known = |d: &DefId| (d.0 as usize) < self.program.defs.len();
+        let mut hooks: Vec<DefId> = self.typed.fns.iter().filter(|(_, s)| s.entry_hook).map(|(d, _)| *d).collect();
+        hooks.retain(|h| {
+            let module = self.program.def(*h).module;
+            self.emitted.iter().filter(|d| known(d)).any(|d| d != h && self.program.def(*d).module == module)
+        });
+        hooks.sort_by_key(|h| (self.program.def(*h).module, *h));
+        hooks
     }
 
     /// The globals of one group in the initialization order: the `@tls` ones (`tls`) or those shared by all threads.

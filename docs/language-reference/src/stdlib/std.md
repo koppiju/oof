@@ -117,11 +117,11 @@ u8 main() {
 | `c.pipe_stdin()`, `c.pipe_stdout()`, `c.pipe_stderr()` | connect the stream to a pipe instead of inheriting it |
 | `Child c.spawn() !ProcessErr` | starts the program |
 | `ExitStatus c.status() !ProcessErr` | starts it and waits |
-| `Output c.output() !RunErr` | starts it with standard output piped, collects it (`out.stdout`, `out.status`) and waits |
+| `Output c.output() !ProcessErr` | starts it with standard output and error piped, collects both (`out.stdout`, `out.stderr`, `out.status`) as data arrives, so a program that fills one pipe never blocks, and waits |
 | `Child` | linear: `ch.pid()`, `ch.take_stdin()`, `ch.take_stdout()`, `ch.take_stderr()` (`?fs::File`), and `ch->wait()`, which closes the pipes not taken and must be called |
 | `ExitStatus` | `Exited(code)` or `Signaled(signal)`; `s.success()` |
 
-`ProcessErr` is `( NOT_FOUND, DENIED, INTERRUPTED, INVALID, TOO_MANY, OTHER )`, `RunErr` is `ProcessErr | FsErr`. A
+`ProcessErr` is `( NOT_FOUND, DENIED, INTERRUPTED, INVALID, TOO_MANY, OTHER )`. A
 `Child` must be waited for, so no process is left behind unnoticed. Standard output is flushed before a program
 starts, so that its output follows what was printed before.
 

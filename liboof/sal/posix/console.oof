@@ -4,6 +4,7 @@
 // buffer is flushed when the program exits normally (also through `sal.rt::exit`), by `flush`, and before every
 // `read`. Standard error is unbuffered. A panic aborts without flushing.
 
+use .codes
 use .sys
 
 // Why console input or output failed.
@@ -11,10 +12,10 @@ pub errset ConsoleErr ( BROKEN_PIPE, INTERRUPTED, NO_SPACE, INVALID, OTHER )
 
 // The console error of the helper error code `code`.
 ConsoleErr error(i64 code) {
-    if code == sys::BROKEN_PIPE { return ConsoleErr::BROKEN_PIPE }
-    if code == sys::INTERRUPTED { return ConsoleErr::INTERRUPTED }
-    if code == sys::NO_SPACE { return ConsoleErr::NO_SPACE }
-    if code == sys::INVALID { return ConsoleErr::INVALID }
+    if code == codes::BROKEN_PIPE { return ConsoleErr::BROKEN_PIPE }
+    if code == codes::INTERRUPTED { return ConsoleErr::INTERRUPTED }
+    if code == codes::NO_SPACE { return ConsoleErr::NO_SPACE }
+    if code == codes::INVALID { return ConsoleErr::INVALID }
     ConsoleErr::OTHER
 }
 

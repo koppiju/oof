@@ -4,24 +4,8 @@
 // buffer) and the `oofsal_*` helpers of `compiler/src/runtime/sal_posix.c`, which is compiled only into programs
 // that call one. Internal to the port: programs use the SAL modules built on it.
 //
-// The helpers return a negative error code on failure (`-code`, one of the constants below) and a non-negative
-// result on success. Paths are passed as pointer and length.
-
-// The error codes of the helpers. Each SAL module maps them to the ids of its error sets.
-pub i64 OTHER = 1
-pub i64 NOT_FOUND = 2
-pub i64 DENIED = 3
-pub i64 EXISTS = 4
-pub i64 IS_DIR = 5
-pub i64 NOT_DIR = 6
-pub i64 NO_SPACE = 7
-pub i64 INTERRUPTED = 8
-pub i64 INVALID = 9
-pub i64 UNSUPPORTED = 10
-pub i64 NOT_EMPTY = 11
-pub i64 BROKEN_PIPE = 12
-pub i64 BUSY = 13
-pub i64 TOO_MANY = 14
+// The helpers return a negative error code on failure (`-code`, one of the constants of `sal.codes`) and a
+// non-negative result on success. Paths are passed as pointer and length.
 
 extern "C" {
     pub never abort()
@@ -34,6 +18,7 @@ extern "C" {
     @noescape pub i64 oofsal_seek(i32 fd, i64 offset, i32 whence)
     @noescape pub i64 oofsal_sync(i32 fd)
     @noescape pub i64 oofsal_close(i32 fd)
+    @noescape pub i64 oofsal_wait_readable(i32 a, i32 b)
     @noescape pub i64 oofsal_stat(#char path, usize len, u8 nofollow, #mut u64 size, #mut u8 kind, #mut i64 mtime_s, #mut u32 mtime_ns)
     @noescape pub i64 oofsal_remove_file(#char path, usize len)
     @noescape pub i64 oofsal_remove_dir(#char path, usize len)
@@ -47,6 +32,7 @@ extern "C" {
     @noescape pub i64 oofrt_console_flush()
     @noescape pub i64 oofrt_console_read(#mut u8 buf, usize len)
 
+    pub u0 oofsal_set_args(i32 argc, #mut #mut char argv)
     pub usize oofsal_arg_count()
     @noescape pub #char oofsal_arg(usize i, #mut usize len)
     @noescape pub #char oofsal_var(#char name, usize name_len, #mut usize len)

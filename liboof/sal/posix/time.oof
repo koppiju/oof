@@ -1,5 +1,6 @@
 // Clocks and sleeping.
 
+use .codes
 use .sys
 
 // Why sleeping ended early.
@@ -15,6 +16,6 @@ pub i64 wall_ns() { unsafe sys::oofsal_clock(0) }
 // Sleeps for `ns` nanoseconds; `INTERRUPTED` if a signal ended the sleep early.
 pub u0 sleep_ns(u64 ns) !TimeErr {
     r := unsafe sys::oofsal_sleep(ns)
-    if r == -sys::INTERRUPTED { oof::INTERRUPTED }
+    if r == -codes::INTERRUPTED { oof::INTERRUPTED }
     if r < 0 { oof::OTHER }
 }

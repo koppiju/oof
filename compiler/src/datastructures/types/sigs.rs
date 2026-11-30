@@ -123,6 +123,9 @@ pub struct FnSig {
     /// a foreign function declared `@noescape`: it uses its raw pointer arguments only during the call and does not
     /// call back into oof code
     pub noescape: bool,
+    /// declared `@entry_hook` in a SAL module: called before `main` in programs that use the module
+    /// (`passes::type_checker::entry_hooks`)
+    pub entry_hook: bool,
     /// the static mode declared by `@static` on the function, its impl or its module (book: `hbc/static-mode.md`);
     /// the `--static` flag of the driver raises it for the whole program
     pub static_mode: StaticDecl,

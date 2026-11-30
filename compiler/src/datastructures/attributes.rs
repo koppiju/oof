@@ -111,6 +111,14 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         doc: "the conversion of the `ext` entry needs `as`",
     },
     AttrSpec {
+        name: "entry_hook",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "on a function of a SAL port module: it runs before `main` (with `argc` and `argv` if it takes them) in \
+              every program that uses the module, and not at all in the others",
+    },
+    AttrSpec {
         name: "noescape",
         targets: &[AttrTarget::Fn],
         args: &[],

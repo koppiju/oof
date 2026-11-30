@@ -7,6 +7,7 @@ use lsp_types::{CompletionItem, CompletionItemKind, Documentation, InsertTextFor
 
 use crate::datastructures::attributes::{ATTRIBUTES, AttrSpec, AttrTarget, attribute, attributes_for};
 use crate::datastructures::ir::ast::{self, ItemKind};
+use crate::passes::resolver::Layer;
 
 use super::super::FileView;
 use super::super::context::is_name_char;
@@ -56,6 +57,11 @@ impl FileView<'_> {
                     // only foreign functions promise what they do with their pointers
                     if t == AttrTarget::Fn && !self.in_extern_block(start) {
                         written.push("noescape");
+                    }
+                    // entry hooks belong to SAL ports
+                    let module = &self.analysis.program.module(self.module).name;
+                    if t == AttrTarget::Fn && Layer::of_module(module) != Some(Layer::Sal) {
+                        written.push("entry_hook");
                     }
                     // a type is either `@copy` or `@linear` (D146)
                     let excluded = |a: &&AttrSpec| {

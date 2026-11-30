@@ -285,7 +285,16 @@ impl<'a> Cx<'a> {
                     None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
                 };
                 let name = self.fn_name(m);
-                self.c_main(&name, returns_value)
+                let hooks = self.entry_hooks_in_use();
+                let main = self.c_main(&name, returns_value, &hooks);
+                // the hooks and what they call
+                loop {
+                    self.drain();
+                    if !self.emit_referenced(&mut functions) {
+                        break;
+                    }
+                }
+                main
             }
             None => String::new(),
         };

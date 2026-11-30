@@ -220,6 +220,12 @@ mod tests {
     }
 
     #[test]
+    fn the_error_codes_are_generated_from_the_runtime_header() {
+        let codes = Library::embedded().source("sal.codes").expect("sal.codes is generated");
+        assert!(codes.contains("pub i64 NOT_FOUND = 2\n") && codes.contains("pub i64 TOO_MANY = 14\n"), "{codes}");
+    }
+
+    #[test]
     fn layers_depend_only_downwards() {
         use Layer::*;
         assert!(Std.may_use(Some(Sal)) && Std.may_use(Some(Cix)) && Std.may_use(Some(Std)));
