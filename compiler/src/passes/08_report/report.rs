@@ -106,10 +106,15 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
         };
         let entry_kind = match e.info.role {
             SiteRole::Test => EntryKind::Test,
+            _ if reasons.iter().any(|r| r.kind == ReasonKind::Removal) => EntryKind::InvariantCheck,
             _ => entry_kind(kind),
         };
         match entry_kind {
             EntryKind::Check => summary.checks += 1,
+            EntryKind::InvariantCheck => {
+                summary.checks += 1;
+                summary.invariant += 1;
+            }
             EntryKind::AssumedCheck => {
                 summary.checks += 1;
                 summary.assumed += 1;
@@ -283,7 +288,7 @@ pub(super) fn group_note(g: &groups::Group) -> Diag {
 /// the `Node` it holds, and the compiler cannot prove that no link still points into it".
 pub(super) fn headline(e: &ReportEntry, item: &str) -> String {
     let what = match e.kind {
-        EntryKind::Check | EntryKind::AssumedCheck => "runtime check",
+        EntryKind::Check | EntryKind::AssumedCheck | EntryKind::InvariantCheck => "runtime check",
         EntryKind::Test => "runtime test",
         EntryKind::Bookkeeping => "bookkeeping",
         EntryKind::Blocking => "blocking operation",
@@ -431,10 +436,7 @@ pub fn summary_line(report: &Report) -> String {
     let s = &report.summary;
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mode = if s.mode == "full" { " [full instrumentation]" } else { "" };
-    let assumed = match s.assumed {
-        0 => String::new(),
-        a => format!("{a} assumed, "),
-    };
+    let assumed = text::kinds_of_checks(s);
     let tests = match s.tests {
         0 => String::new(),
         n => format!(", {}", plural(n, "test", "tests")),

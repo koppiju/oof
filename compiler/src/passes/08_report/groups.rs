@@ -19,7 +19,7 @@ pub struct Group<'r> {
 
 /// Whether the entry `e` heads a group: a check or the test of a memory predicate.
 fn is_head(e: &ReportEntry) -> bool {
-    matches!(e.kind, EntryKind::Check | EntryKind::AssumedCheck | EntryKind::Test)
+    matches!(e.kind, EntryKind::Check | EntryKind::AssumedCheck | EntryKind::InvariantCheck | EntryKind::Test)
 }
 
 /// The groups of `report`, in report order (items, then entries by position).

@@ -236,6 +236,36 @@ impl Checks<'_, '_> {
         Some(Reason::new(ReasonKind::MaybeSome, what))
     }
 
+    /// The reason that marks the lifetime check of `places` as an invariant of the data structure (D187), if it
+    /// stays only because of links stored in objects (`reasons`) and every destroyed value was removed from a
+    /// structure behind a link or an owner that stays alive ([`explain::removed_from`]): whether links into the
+    /// removed value are left in
+    /// the structure depends on what the structure contains, which the code around the removal does not show.
+    /// The criterion is deliberately narrow: a check with another reason (a path join, a parameter, an optional
+    /// that may not be `none`) or on a value of another origin is not marked, even if it is an invariant as well.
+    fn removal(&self, places: &[Place], reasons: &[Reason]) -> Option<Reason> {
+        let stored = |r: &Reason| matches!(r.kind, ReasonKind::StoredLink | ReasonKind::HeapTarget);
+        if reasons.is_empty() || !reasons.iter().all(stored) {
+            return None;
+        }
+        let sources: Vec<Place> =
+            places.iter().map(|p| explain::removed_from(self.body, p.whole_local()?)).collect::<Option<_>>()?;
+        // the structure lies behind a link or an owner: a part of a local's own frame storage is no structure that
+        // other objects are built around (a local holder linking into it is a case of its own, not of the data)
+        if !sources.iter().all(|s| s.projection.contains(&Projection::Deref)) {
+            return None;
+        }
+        let mut names: Vec<String> =
+            sources.iter().map(|s| format!("`{}`", self.rel.tcx.place_desc(&self.body.locals, s))).collect();
+        names.dedup();
+        let what = format!(
+            "the value is taken out of {} while the structure around it stays alive: whether links to it are left \
+             behind depends on the contents of the data structure, not on the code around the removal",
+            names.join(", ")
+        );
+        Some(Reason::new(ReasonKind::Removal, what))
+    }
+
     /// The reason of the test of `unlinked(p)` for a place `p` reached through a link (D130): the test asks whether
     /// links other than that access path point into the root containing `p`, which may be a variable of another
     /// function (a caller's, through a link parameter) that the analyses of this body do not see.
@@ -292,6 +322,9 @@ impl Hbc<'_, '_> {
                     }
                     if !test && !found.reasons.is_empty() {
                         found.reasons.extend(places.iter().filter_map(|p| cx.maybe_some(p)));
+                    }
+                    if !test && !predicate {
+                        found.reasons.extend(cx.removal(places, &found.reasons));
                     }
                     if !test && !found.live.is_empty() {
                         obligations.push(LiveLinks { check: id, holders: found.live.clone(), target: found.target });

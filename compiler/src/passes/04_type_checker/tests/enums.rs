@@ -91,6 +91,23 @@ fn variant_patterns_bind_payloads() {
     assert!(t.bodies.values().flat_map(|b| &b.pats).any(|p| matches!(p.kind, PatKind::Binding { mode, .. } if mode == in_place)));
 }
 
+/// D187: a `mut` binding of a copy payload matched through a mutable link is bound in place, so that assigning to
+/// it changes the matched value; without `mut`, through a shared link, or matching by value it stays a copy.
+#[test]
+fn mut_copy_payloads_through_mutable_links_bind_in_place() {
+    let in_place = BindingMode::Link { mutable: true, in_place: true };
+    let modes = |src: &str| -> Vec<BindingMode> {
+        let t = ok(&format!("{SHAPE}{src}\nu8 main() {{ 0 }}"));
+        let pats = t.bodies.values().flat_map(|b| b.pats.clone()).collect::<Vec<_>>();
+        pats.into_iter().filter_map(|p| if let PatKind::Binding { mode, .. } = p.kind { Some(mode) } else { None }).collect()
+    };
+    assert_eq!(modes("u0 f(&mut Shape s) { if Shape::Rect(mut w, _) = s { w = 1.0 } }"), [in_place]);
+    assert_eq!(modes("u0 f(&mut ?i32 o) { if some(mut x) = o { x += 1 } }"), [in_place]);
+    assert_eq!(modes("f64 f(&mut Shape s) { if Shape::Rect(w, _) = s { return w }\n 0.0 }"), [BindingMode::Value]);
+    assert_eq!(modes("u0 f(&Shape s) { if Shape::Rect(mut w, _) = s { w = 1.0 } }"), [BindingMode::Value]);
+    assert_eq!(modes("u0 f(Shape s) { if Shape::Rect(mut w, _) = s { w = 1.0 } }"), [BindingMode::Value]);
+}
+
 #[test]
 fn variant_pattern_errors() {
     let f = |arms: &str| format!("{SHAPE}u8 f(Shape s) {{ match s {{ {arms} }} }}\nu8 main() {{ 0 }}");

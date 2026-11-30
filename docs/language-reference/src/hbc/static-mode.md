@@ -20,7 +20,7 @@ and the one given on the command line.
 [Stack checks](stack.md#requiring-a-proven-stack) are not forbidden by these modes; `--static-stack` forbids them
 (*since 0.0.12, preview*).
 
-Within code in static mode, every entry of the [instrumentation report](report.md) of kind *check* is a compile error
+Within code in static mode, every entry of the [instrumentation report](report.md) of kind *check* (also *check (invariant)*) is a compile error
 with the entry's text, reasons and hints, the location of the `@static` attribute (or a note naming `--static`) and
 the declarations the reasons are about:
 
