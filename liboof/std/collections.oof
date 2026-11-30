@@ -305,7 +305,8 @@ impl Deque[T] {
         j := this.slot(this.len)
         []mut ?T slots = this.slots[..]
         if j < slots.len { slots[j] = some(x) }
-        this.len += 1
+        // `len` stays at most the number of slots, the length of an array in memory: `len + 1` does not wrap
+        this.len = this.len +% 1
     }
 
     // Adds `x` at the front.
@@ -317,15 +318,17 @@ impl Deque[T] {
         this.head = h
         []mut ?T slots = this.slots[..]
         if h < slots.len { slots[h] = some(x) }
-        this.len += 1
+        // `len` stays at most the number of slots, the length of an array in memory: `len + 1` does not wrap
+        this.len = this.len +% 1
     }
 
     // Removes the front element; `none` if the queue is empty.
     pub ?T mut.pop_front() {
-        if this.len == 0 { return none }
+        n := this.len
+        if n == 0 { return none }
         j := this.head
         this.head = this.slot(1)
-        this.len -= 1
+        this.len = n - 1
         []mut ?T slots = this.slots[..]
         if j < slots.len { return replace(&mut slots[j], none) }
         none
@@ -333,9 +336,11 @@ impl Deque[T] {
 
     // Removes the back element; `none` if the queue is empty.
     pub ?T mut.pop_back() {
-        if this.len == 0 { return none }
-        this.len -= 1
-        j := this.slot(this.len)
+        n := this.len
+        if n == 0 { return none }
+        last := n - 1
+        this.len = last
+        j := this.slot(last)
         []mut ?T slots = this.slots[..]
         if j < slots.len { return replace(&mut slots[j], none) }
         none
@@ -372,8 +377,9 @@ impl Deque[T: Copy] {
 
     // A copy of the back element, `none` if the queue is empty.
     pub ?T .back_copy() {
-        if this.len == 0 { return none }
-        this.get_copy(this.len - 1)
+        n := this.len
+        if n == 0 { return none }
+        this.get_copy(n - 1)
     }
 }
 

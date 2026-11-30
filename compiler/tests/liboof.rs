@@ -17,6 +17,7 @@ use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, 
 use oof::datastructures::span::Span;
 use oof::datastructures::types::ty::TyKind;
 use oof::driver::{Checked, Options, check, compile};
+use oof::passes::mir_build;
 use oof::passes::resolver::{DiskSources, Layer, Library};
 use oof::utils::core_dumps::disable_core_dumps;
 
@@ -146,12 +147,11 @@ fn may_panic(op: BinOp) -> bool {
     matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr)
 }
 
-/// Whether the operand is an integer.
+/// Whether the operand is an integer: a constant, or a local, a global, a field or an element of integer type.
 fn is_int(c: &Checked, body: &Body, op: &Operand) -> bool {
     match op {
-        Operand::Copy(p) | Operand::Move(p) if p.global.is_none() && p.projection.is_empty() => {
-            matches!(c.typed.types.kind(body.local(p.local).ty), TyKind::Int(_))
-        }
+        Operand::Copy(p) | Operand::Move(p) => mir_build::place_ty(&c.program, &c.typed, body, p)
+            .is_some_and(|t| matches!(c.typed.types.kind(t), TyKind::Int(_))),
         Operand::Const(Const::Int { .. }) => true,
         _ => false,
     }

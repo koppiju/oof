@@ -1,0 +1,13 @@
+//@ panic: access conflicts with a held view
+// The arm holds a view on the storage that holds the matched element, also when the payload owns nothing: after
+// `m.slots[0] = none` the binding `e` would read a field of a value that no longer exists.
+use std.io
+struct E(u64 key)
+struct M([?E] slots)
+u64 f(&mut M m) { if m.slots.len == 0 { return 0 }
+ if some(e) = &m.slots[0] { m.slots[0] = none
+ return e.key }
+ 0 }
+u8 main() { mut m := M(new [some(E(4))])
+ io::println(f"{f(&mut m)}")
+ 0 }

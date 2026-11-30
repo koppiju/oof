@@ -90,6 +90,10 @@ pub(crate) struct HeldTypes {
     /// the types of the locals contexts use by link for reading or writing: links to (and owners in) roots of these
     /// types are checked when they are created or followed, since a context's view protects the whole subtree
     pub contexts: HashSet<TyId>,
+    /// the types of the values matched by arms with in-place bindings (D121). Such a value is reached through a
+    /// link to it, and also through the storage that holds it (the struct with the field, the array with the
+    /// element): accesses to places of types that store one of these types get access checks
+    pub matched: HashSet<TyId>,
 }
 
 /// The held-type sets of the program.
@@ -113,7 +117,9 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
                 held.contexts.insert(ty);
             }
         }
-        held.all.extend(in_place_view_types(body));
+        let matched = in_place_view_types(body);
+        held.all.extend(matched.iter().copied());
+        held.matched.extend(matched);
     }
     held
 }

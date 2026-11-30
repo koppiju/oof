@@ -59,3 +59,21 @@ fn a_local_lent_to_a_running_context_stays_checked() {
                  i64 a = Promise::join(q)\n m += 1\n i64 b = Promise::join(p)\n 0 }");
     assert!(o.verdicts("main", RtKind::AccessCheck).iter().all(|v| *v == Verdict::Proven), "`m` after the join");
 }
+
+/// The value an arm matched in place is also reached through the storage that holds it: a write to the field or
+/// to the element of the array is checked against the view of the arm, and so is a write to the whole struct.
+#[test]
+fn writes_around_a_value_matched_in_place_are_checked() {
+    let items = "struct E(*mut i32 p)\nstruct M(?E slot, [?E] slots, i32 n)\n";
+    for write in ["m.slot = none", "m.slots[0] = none", "*m = M(none, new [?E], 0)", "discard m.slots.pop()"] {
+        let field = write.contains("slot ") || write.contains("*m");
+        let scrutinee = if field { "&m.slot" } else { "&m.slots[0]" };
+        let src = format!(
+            "{items}i32 f(&mut M m) {{ if m.slots.len == 0 {{ return 0 }}\n if some(e) = {scrutinee} {{ {write}\n \
+             return *e.p }}\n 0 }}\nu8 main() {{ mut m := M(some(E(new 1)), new [some(E(new 2))], 0)\n f(&mut m) as u8 }}"
+        );
+        let o = run(&src);
+        let stays = !o.reasons("f", RtKind::AccessCheck).is_empty() || !o.hbc.diags.is_empty();
+        assert!(stays, "`{write}` under the arm of `{scrutinee}` is neither checked nor rejected");
+    }
+}

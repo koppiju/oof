@@ -135,6 +135,12 @@ fn add_lifted_fn(
     lifted
 }
 
+/// The type of a sized place of `body` (implicit dereferences of fields and indices included), for tools and tests
+/// that inspect the MIR.
+pub fn place_ty(program: &Program, typed: &Typed, body: &mir::Body, place: &mir::Place) -> Option<TyId> {
+    TyCx { program, typed }.place_ty_id(&body.locals, place)
+}
+
 /// Lowers every function body and every global initializer of the program to MIR.
 pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     let tcx = TyCx { program, typed };
