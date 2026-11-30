@@ -6,6 +6,7 @@
  *
  * Nothing here needs initialization: a program that uses none of it starts without any setup. */
 
+#include <limits.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -64,9 +65,29 @@ _Noreturn void oofport_abort(void) { abort(); }
 
 _Static_assert(sizeof(pthread_t) <= sizeof(uintptr_t), "a thread handle fits into uintptr_t");
 
-int oofport_thread_start(uintptr_t *thread, void *(*run)(void *), void *arg) {
+/* what a thread needs on its stack besides the frames of the program: thread-local storage, the thread descriptor
+ * and the frames of the C library below the thread's start function */
+#define OOFPORT_THREAD_OVERHEAD ((size_t)16 * 1024)
+/* the smallest thread stack, where the system's headers do not say (POSIX makes the constant optional) */
+#ifndef PTHREAD_STACK_MIN
+#define PTHREAD_STACK_MIN ((size_t)16 * 1024)
+#endif
+
+int oofport_thread_start(uintptr_t *thread, void *(*run)(void *), void *arg, size_t stack) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    if (stack) {
+        long pagesize = sysconf(_SC_PAGESIZE);
+        size_t page = pagesize > 0 ? (size_t)pagesize : 4096;
+        size_t size = stack + OOFPORT_THREAD_OVERHEAD;
+        size = size < (size_t)PTHREAD_STACK_MIN ? (size_t)PTHREAD_STACK_MIN : size;
+        /* a size the system refuses leaves the default */
+        pthread_attr_setstacksize(&attr, (size + page - 1) / page * page);
+    }
     pthread_t t;
-    if (pthread_create(&t, NULL, run, arg) != 0) {
+    int failed = pthread_create(&t, &attr, run, arg);
+    pthread_attr_destroy(&attr);
+    if (failed) {
         return -1;
     }
     memcpy(thread, &t, sizeof t);
@@ -80,6 +101,41 @@ int oofport_thread_join(uintptr_t thread) {
 }
 
 void oofport_thread_yield(void) { sched_yield(); }
+
+/* ---- the extent of a thread's stack ----------------------------------------------------------------------- */
+
+/* The functions that tell are extensions of the C libraries (Linux: `pthread_getattr_np`, macOS:
+ * `pthread_get_stackaddr_np`, which returns the high end); they are declared here because the headers declare them
+ * only on request (feature macros that would have to precede every include, also forced ones). */
+#if defined(__linux__)
+extern int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr);
+extern int pthread_attr_getstack(const pthread_attr_t *attr, void **addr, size_t *size);
+#elif defined(__APPLE__)
+extern void *pthread_get_stackaddr_np(pthread_t thread);
+extern size_t pthread_get_stacksize_np(pthread_t thread);
+#endif
+
+bool oofport_stack_extent(uintptr_t *low, size_t *size) {
+#if defined(__linux__)
+    pthread_attr_t attr;
+    void *addr;
+    if (pthread_getattr_np(pthread_self(), &attr) != 0) {
+        return false;
+    }
+    bool ok = pthread_attr_getstack(&attr, &addr, size) == 0;
+    pthread_attr_destroy(&attr);
+    *low = (uintptr_t)addr;
+    return ok;
+#elif defined(__APPLE__)
+    *size = pthread_get_stacksize_np(pthread_self());
+    *low = (uintptr_t)pthread_get_stackaddr_np(pthread_self()) - *size;
+    return *size != 0;
+#else
+    (void)low;
+    (void)size;
+    return false;
+#endif
+}
 
 /* ---- waiting on an address --------------------------------------------------------------------------------- */
 

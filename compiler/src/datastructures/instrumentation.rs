@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::datastructures::ir::mir::{InstrId, Origin, RtKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::stack::StackUse;
 use crate::datastructures::types::def::{DefId, ModuleId};
 
 /// One entry of the instrumentation table: a runtime operation (or the lifetime check of a destruction group,
@@ -409,6 +410,8 @@ pub struct ReportSummary {
     pub eliminated: usize,
     /// ownership cycle checks removed by `--no-cycle-checks` (not proven: cycles they would catch leak)
     pub disabled_cycle_checks: usize,
+    /// stack checks (`P`), counted among the checks
+    pub stack_checks: usize,
 }
 
 /// The instrumentation report of a program (book: `hbc/report.md`).
@@ -416,4 +419,7 @@ pub struct ReportSummary {
 pub struct Report {
     pub items: Vec<ItemReport>,
     pub summary: ReportSummary,
+    /// the stack bounds, once the program is built with a C compiler that reports frame sizes
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<StackUse>,
 }

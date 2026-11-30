@@ -268,3 +268,90 @@ fn the_descent_removes_the_ownership_bookkeeping_from_the_report() {
     assert_eq!(count(&descent, "o"), 0, "{descent}");
     assert_eq!(report("interleaved"), parent);
 }
+
+/// Builds the test program `name` with `flags`; returns the exit code, stdout and stderr of the compiler.
+fn build_program(name: &str, flags: &[&str]) -> (Option<i32>, String, String) {
+    let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-stack");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .args(["build", &format!("tests/programs/{name}.oof"), "-o"])
+        .arg(out_dir.join(format!("{name}{}", flags.concat())))
+        .args(flags)
+        .output()
+        .expect("failed to run the compiler");
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// Whether the C compiler reports frame sizes and calls, so that builds compute stack bounds.
+fn stack_bounds_available() -> bool {
+    build_program("arithmetic", &[]).2.contains("\nstack: ")
+}
+
+/// A build prints the stack bounds of the entry points; `--report=json` lists them
+/// (docs/language-reference/src/hbc/stack.md).
+#[test]
+fn build_prints_the_stack_bounds() {
+    if !stack_bounds_available() {
+        return;
+    }
+    let (code, stdout, stderr) = build_program("stack_bounded_recursion", &["--report=json"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stderr.contains("stack: proven, main needs at most "), "{stderr}");
+    assert!(stderr.contains(", a context at most "), "{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).expect("the report is JSON");
+    let entries = report["stack"]["entries"].as_array().expect("the bounds of the entry points");
+    assert_eq!(entries.len(), 3, "main and two contexts: {entries:?}");
+    assert!(entries.iter().all(|e| e["bytes"].as_u64().is_some() && e["checked"] == false), "{entries:?}");
+    assert_eq!(report["summary"]["stack_checks"], 0);
+
+    let (_, _, stderr) = build_program("stack_mutual_recursion", &[]);
+    assert!(stderr.contains("stack: not bounded statically, the stack checks keep "), "{stderr}");
+}
+
+/// `--static-stack` makes a stack check a compile error and accepts a program whose stack is proven.
+#[test]
+fn static_stack_forbids_stack_checks() {
+    let (code, _, stderr) = build_program("stack_mutual_recursion", &["--static-stack", "--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("error: a proven stack bound forbids the runtime stack check P0001 in `even`"), "{stderr}");
+    assert!(stderr.contains("note: `even` would check the stack here, when it is entered"), "{stderr}");
+    assert!(stderr.contains("hint: bound the depth with a parameter"), "{stderr}");
+    let (code, _, stderr) = build_program("stack_bounded_recursion", &["--static-stack"]);
+    if stack_bounds_available() {
+        assert_eq!(code, Some(0), "{stderr}");
+    } else {
+        assert!(stderr.contains("hint: build with GCC"), "{stderr}");
+    }
+}
+
+/// The recursion of a destructor that destroys a value of its own type is planned like a call: under
+/// `--static-stack` it is an error that labels the destruction. (That the generated code has no bound for a cycle the
+/// plan misses is tested on the bound computation, `stack_usage` and `report::stack`: no program of the suite has such
+/// a cycle any more.)
+#[test]
+fn static_stack_covers_the_recursion_of_destructors() {
+    let (code, _, stderr) = build_program("destroy_order_recursive", &["--static-stack", "--diagnostics=plain"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("the runtime stack check P0001 in `Node::drop`: `Node::drop` destroys a value whose destruction runs `Node::drop` again"), "{stderr}");
+    assert!(stderr.contains("note: destroys a value here whose destruction runs `Node::drop` again"), "{stderr}");
+    if !stack_bounds_available() {
+        return;
+    }
+    // destruction of recursive structures runs in bounded stack (a list of any length)
+    let (code, _, stderr) = build_program("dlist", &["--static-stack"]);
+    assert_eq!(code, Some(0), "{stderr}");
+}
+
+/// A stack check sets the limit of its thread when it first runs: a program with stack checks starts like one without
+/// (nothing runs before `main`).
+#[test]
+fn stack_checks_need_no_setup_before_main() {
+    let (code, _, stderr) = build_program("stack_mutual_recursion", &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let exe = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-stack/stack_mutual_recursion");
+    let c = std::fs::read_to_string(exe.with_extension("c.d").join("stack_mutual_recursion.c")).unwrap();
+    assert!(c.contains("OOFRT_STACK_CHECK("), "the program has a stack check");
+    assert!(c.contains("int main(void) {\n    oof_init_globals();"), "no setup before `main`");
+    let run = Command::new(&exe).output().expect("the program runs");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "true true false\n");
+}

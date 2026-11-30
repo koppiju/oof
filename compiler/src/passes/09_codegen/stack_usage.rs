@@ -1,0 +1,555 @@
+//! Stack bounds of the generated code (book: `hbc/stack.md`, "Bounds").
+//!
+//! The C compiler reports the frame size of every function it compiled and the calls between them
+//! ([`Frames::read`]). On this call graph — the one that runs: after inlining, with the runtime and the
+//! compiler-generated glue — the *need* of a function is its frame plus the largest need of a function it calls
+//! ([`Frames::need`]):
+//!
+//! - a call of a function that checks the stack ([`Symbols::checked`]) needs only the frame of that function: the
+//!   check passes only if the *reserve* remains below that frame, and the reserve is the largest need of a checking
+//!   function ([`analyze`]);
+//! - a function whose recursion depth is proven ([`Symbols::depths`]) needs its frame once per activation;
+//! - a function the C compiler did not compile (the C library, `extern` functions) needs the allowance
+//!   [`EXTERNAL_FRAMES`];
+//! - every other cycle, a frame of unbounded size and a call through a pointer with unknown targets have no bound
+//!   ([`Unbounded`]): the entry points that reach them are reported as not bounded.
+//!
+//! So the bound of an entry point holds for the generated code whatever the MIR-level analysis (`hbc::stack`) saw:
+//! a cycle it missed (in glue, in the runtime) makes the bound fail here instead of being wrong.
+//!
+//! *Calls through pointers.* The call graph of the C compiler does not name their targets. The targets are known
+//! per caller ([`Frames::pointer_callees`]): a function of the program calls one of [`Symbols::pointer_targets`];
+//! the runtime calls the callbacks named in [`RUNTIME_CALLBACKS`] (among them the work items of destruction and of
+//! the walks over owned values, `work_list.rs`).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+use super::work_list;
+use crate::datastructures::stack::{EntryStack, StackPlan, StackUse};
+use crate::datastructures::types::def::DefId;
+
+/// The stack allowed for a call of a function the C compiler did not compile, in bytes. Formatted output of the C
+/// library is the deepest such call of the runtime.
+pub const EXTERNAL_FRAMES: u64 = 16 * 1024;
+
+/// The node of the C compiler's call graph that stands for the unknown target of a call through a pointer.
+const POINTER_CALL: &str = "__indirect_call";
+
+/// The function of the runtime every context thread starts in: it calls the thread hooks and the context's entry.
+const THREAD_MAIN: &str = "oofrt_task_main";
+
+/// The hooks every thread runs when it starts and before it ends (`codegen::globals`).
+const THREAD_HOOKS: [&str; 2] = ["oof_init_tls", "oof_drop_tls"];
+
+/// Whether the function with the given C name may be the target of a call through a pointer.
+type Callable = fn(&str) -> bool;
+
+/// The functions of the runtime that call through a pointer, with which functions they may call.
+const RUNTIME_CALLBACKS: [(&str, Callable); 3] = [
+    ("oofrt_update_views", |f| f.starts_with("oofrt_add_") || f.starts_with("oofrt_remove_")),
+    ("oofrt_check_interleaved", |f| f.starts_with("oof_within_")),
+    ("oofrt_work_drain", work_list::is_work_item),
+];
+
+/// The C name of the function with the MIR body of `def`.
+pub(crate) fn body_symbol(def: DefId) -> String {
+    format!("oof_f_{}", def.0)
+}
+
+/// The C name of the entry function of the context lifted into `func`.
+pub(crate) fn context_entry(func: DefId) -> String {
+    format!("oof_ctx_run_{}", func.0)
+}
+
+/// The C name of the constant that holds the stack bound of the context lifted into `func`.
+pub(crate) fn context_symbol(func: DefId) -> String {
+    format!("oof_stack_ctx_{}", func.0)
+}
+
+/// What the bound computation knows about the functions of the program, by their C names.
+#[derive(Debug, Clone, Default)]
+pub struct Symbols {
+    /// the functions that check the stack when they are entered
+    pub checked: BTreeSet<String>,
+    /// the largest number of nested activations of the functions whose recursion is proven bounded
+    pub depths: BTreeMap<String, u64>,
+    /// the functions a call through a pointer in the program may reach
+    pub pointer_targets: BTreeSet<String>,
+    /// the contexts: entry function, bound constant and the name shown in reports
+    pub contexts: Vec<Context>,
+}
+
+/// A context of the program.
+#[derive(Debug, Clone)]
+pub struct Context {
+    pub entry: String,
+    pub bound_symbol: String,
+    pub shown: String,
+}
+
+impl Symbols {
+    /// The symbols of the plan `plan`; `shown` names a context in reports.
+    pub fn of(plan: &StackPlan, shown: &dyn Fn(DefId) -> String) -> Symbols {
+        Symbols {
+            checked: plan.checks.iter().map(|c| body_symbol(c.func)).collect(),
+            depths: plan.bounded.iter().map(|b| (body_symbol(b.func), b.depth)).collect(),
+            pointer_targets: plan.pointer_targets.iter().map(|f| body_symbol(*f)).collect(),
+            contexts: plan
+                .contexts
+                .iter()
+                .map(|f| Context { entry: context_entry(*f), bound_symbol: context_symbol(*f), shown: shown(*f) })
+                .collect(),
+        }
+    }
+}
+
+/// Why a function has no stack bound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unbounded {
+    /// the functions call each other in a cycle without a stack check
+    Cycle(Vec<String>),
+    /// the frame of the function has no constant bound
+    DynamicFrame(String),
+    /// the function calls through a pointer whose targets are not known
+    UnknownCall(String),
+    /// the function is not part of the generated code the C compiler reported
+    Missing(String),
+}
+
+impl std::fmt::Display for Unbounded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unbounded::Cycle(path) => write!(f, "recursion without a stack check: {}", path.join(" -> ")),
+            Unbounded::DynamicFrame(name) => write!(f, "the frame of {name} has no constant size"),
+            Unbounded::UnknownCall(name) => write!(f, "{name} calls through a pointer with unknown targets"),
+            Unbounded::Missing(name) => write!(f, "the C compiler reported no frame for {name}"),
+        }
+    }
+}
+
+/// A function of the generated code.
+#[derive(Debug, Clone, Default)]
+struct Frame {
+    /// the size of its frame (`None`: the C compiler did not compile the function)
+    bytes: Option<u64>,
+    /// the size is not a bound
+    dynamic: bool,
+    callees: BTreeSet<String>,
+}
+
+/// The frames and calls of the generated code, by the node names of the C compiler's call graph: the name of a
+/// function, preceded by `file:` if it is local to its file.
+#[derive(Debug, Clone, Default)]
+pub struct Frames {
+    frames: BTreeMap<String, Frame>,
+}
+
+/// The value of the attribute `key` (`key: "value"`) in a line of a call graph file.
+fn attribute<'t>(line: &'t str, key: &str) -> Option<&'t str> {
+    let start = line.find(&format!("{key}: \""))? + key.len() + 3;
+    let len = line[start..].find('"')?;
+    Some(&line[start..start + len])
+}
+
+/// The name of the function of a node: without the file of a local function and without the suffix of a copy the
+/// C compiler specialized (`.constprop.0`).
+fn function_name(node: &str) -> &str {
+    let name = node.rsplit(':').next().unwrap_or(node);
+    name.split('.').next().unwrap_or(name)
+}
+
+impl Frames {
+    /// Adds the nodes and edges of a call graph file of GCC (`-fcallgraph-info=su`, VCG format): a node with a
+    /// frame size is labelled `name\nfile:line:col\n<n> bytes (<kind>)`, where the kind `dynamic` (without
+    /// `bounded`) means that the size is not a bound.
+    pub fn read(&mut self, call_graph: &str) {
+        for line in call_graph.lines() {
+            if line.starts_with("node:") {
+                let (Some(title), Some(label)) = (attribute(line, "title"), attribute(line, "label")) else { continue };
+                let frame = self.frames.entry(title.to_string()).or_default();
+                let Some(size) = label.rsplit("\\n").next().filter(|s| s.contains(" bytes (")) else { continue };
+                frame.bytes = size.split(' ').next().and_then(|n| n.parse().ok());
+                frame.dynamic = size.contains("dynamic") && !size.contains("bounded");
+            } else if line.starts_with("edge:") {
+                let (Some(from), Some(to)) = (attribute(line, "sourcename"), attribute(line, "targetname")) else {
+                    continue;
+                };
+                self.frames.entry(from.to_string()).or_default().callees.insert(to.to_string());
+            }
+        }
+    }
+
+    /// Whether no function was read.
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    /// The nodes of the functions named `name`.
+    fn named(&self, name: &str) -> Vec<&String> {
+        self.frames.keys().filter(|node| function_name(node) == name).collect()
+    }
+
+    /// The functions the call through a pointer in `caller` may reach, if they are known.
+    fn pointer_callees(&self, caller: &str, symbols: &Symbols) -> Option<Vec<String>> {
+        let name = function_name(caller);
+        if name.starts_with("oof_f_") {
+            return Some(symbols.pointer_targets.iter().flat_map(|t| self.named(t)).cloned().collect());
+        }
+        let (_, callable) = RUNTIME_CALLBACKS.iter().find(|(f, _)| *f == name)?;
+        Some(self.frames.keys().filter(|node| callable(function_name(node))).cloned().collect())
+    }
+}
+
+/// The computation of the needs over [`Frames`].
+struct Needs<'f> {
+    frames: &'f Frames,
+    symbols: &'f Symbols,
+    /// the functions whose need is being computed, in call order
+    path: Vec<String>,
+    done: HashMap<String, Result<u64, Unbounded>>,
+}
+
+impl Needs<'_> {
+    fn checked(&self, node: &str) -> bool {
+        self.symbols.checked.contains(function_name(node))
+    }
+
+    /// The stack the call of `node` needs until it returns or its stack check runs: only its frame if it checks
+    /// the stack (the reserve covers what follows), else its [`Needs::need`].
+    fn call(&mut self, node: &str) -> Result<u64, Unbounded> {
+        match self.frames.frames.get(node).and_then(|f| f.bytes) {
+            Some(bytes) if self.checked(node) => Ok(bytes),
+            _ => self.need(node),
+        }
+    }
+
+    /// The stack `node` needs from its call to its return, its frame included, where the calls of checking
+    /// functions count as [`Needs::call`] says.
+    fn need(&mut self, node: &str) -> Result<u64, Unbounded> {
+        if let Some(known) = self.done.get(node) {
+            return known.clone();
+        }
+        if let Some(from) = self.path.iter().position(|f| f == node) {
+            let mut cycle: Vec<String> = self.path[from..].iter().map(|f| function_name(f).to_string()).collect();
+            cycle.push(function_name(node).to_string());
+            return Err(Unbounded::Cycle(cycle));
+        }
+        self.path.push(node.to_string());
+        let need = self.need_on_path(node);
+        self.path.pop();
+        self.done.insert(node.to_string(), need.clone());
+        need
+    }
+
+    fn need_on_path(&mut self, node: &str) -> Result<u64, Unbounded> {
+        let frames = self.frames;
+        let Some(frame) = frames.frames.get(node).filter(|f| f.bytes.is_some()) else {
+            return Ok(EXTERNAL_FRAMES);
+        };
+        if frame.dynamic {
+            return Err(Unbounded::DynamicFrame(function_name(node).to_string()));
+        }
+        // the copies of a function with a proven depth: together they hold one activation
+        let depth = self.symbols.depths.get(function_name(node)).copied();
+        let group: Vec<&String> = match depth {
+            Some(_) => frames.named(function_name(node)),
+            None => vec![],
+        };
+        let mut own = frame.bytes.unwrap_or(0);
+        let mut callees: BTreeSet<&String> = frame.callees.iter().collect();
+        if let Some(depth) = depth {
+            let activation: u64 = group.iter().filter_map(|g| frames.frames[*g].bytes).sum();
+            own = activation.saturating_mul(depth);
+            callees = group.iter().flat_map(|g| &frames.frames[*g].callees).filter(|c| !group.contains(c)).collect();
+            if let Some(dynamic) = group.iter().find(|g| frames.frames[**g].dynamic) {
+                return Err(Unbounded::DynamicFrame(function_name(dynamic).to_string()));
+            }
+        }
+        let mut below = 0;
+        for callee in callees {
+            if callee == POINTER_CALL {
+                let unknown = || Unbounded::UnknownCall(function_name(node).to_string());
+                for target in frames.pointer_callees(node, self.symbols).ok_or_else(unknown)? {
+                    below = below.max(self.call(&target)?);
+                }
+            } else {
+                below = below.max(self.call(callee)?);
+            }
+        }
+        Ok(own.saturating_add(below))
+    }
+
+    /// Whether `node` reaches a function that checks the stack.
+    fn reaches_check(&self, node: &str) -> bool {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut todo = vec![node];
+        while let Some(n) = todo.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            if self.checked(n) {
+                return true;
+            }
+            let Some(frame) = self.frames.frames.get(n) else { continue };
+            todo.extend(frame.callees.iter().map(String::as_str));
+            if frame.callees.contains(POINTER_CALL) {
+                todo.extend(self.symbols.pointer_targets.iter().flat_map(|t| self.frames.named(t)).map(String::as_str));
+            }
+        }
+        false
+    }
+
+    /// The bound of the entry point shown as `entry`, which runs the functions `nodes` one after the other on top
+    /// of `base` bytes. An entry point without a function in the call graph has no bound.
+    fn entry(&mut self, entry: &str, base: u64, nodes: &[&String]) -> EntryStack {
+        let mut bytes: Result<u64, Unbounded> = match nodes {
+            [] => Err(Unbounded::Missing(entry.to_string())),
+            _ => Ok(0),
+        };
+        for node in nodes {
+            bytes = bytes.and_then(|b| Ok(b.max(self.need(node)?)));
+        }
+        EntryStack {
+            entry: entry.to_string(),
+            bytes: bytes.as_ref().ok().map(|b| b.saturating_add(base)),
+            checked: nodes.iter().any(|n| self.reaches_check(n)),
+            unbounded: bytes.err().map(|why| why.to_string()),
+        }
+    }
+}
+
+/// The stack needs of the functions of a program: the building block of the bounds of entry points. An entry
+/// point that runs on a stack of its own needs [`StackNeeds::of`] its function; entry points that interrupt each
+/// other on one stack need the sum that [`nested`] computes from the needs of their functions.
+pub struct StackNeeds<'f> {
+    needs: Needs<'f>,
+}
+
+impl<'f> StackNeeds<'f> {
+    pub fn new(frames: &'f Frames, symbols: &'f Symbols) -> StackNeeds<'f> {
+        StackNeeds { needs: Needs { frames, symbols, path: Vec::new(), done: HashMap::new() } }
+    }
+
+    /// The stack the function with the C name `function` needs from its call to its return (up to the stack
+    /// checks it reaches): the largest need of its copies. `Err` says why there is no bound.
+    pub fn of(&mut self, function: &str) -> Result<u64, Unbounded> {
+        let nodes = self.needs.frames.named(function);
+        if nodes.is_empty() {
+            return Err(Unbounded::Missing(function.to_string()));
+        }
+        nodes.into_iter().try_fold(0, |most, node| Ok(most.max(self.needs.need(node)?)))
+    }
+
+    /// Whether `function` reaches a stack check: its need then holds only up to that check.
+    pub fn reaches_check(&self, function: &str) -> bool {
+        self.needs.frames.named(function).iter().any(|n| self.needs.reaches_check(n))
+    }
+}
+
+/// The stack that entry points need which interrupt each other on one stack: `base` is the need of the code at
+/// the bottom, `levels[p]` the largest need of an entry point of priority `p`. An entry point only interrupts code
+/// of a lower priority, so at most one per priority is active at a time and the needs add up (Lean:
+/// `StackBounds.shared_stack`).
+pub fn nested(base: u64, levels: &[u64]) -> u64 {
+    levels.iter().fold(base, |sum, level| sum.saturating_add(*level))
+}
+
+/// The stack bounds of the program with the frames `frames`: of `main`, of every context of `symbols` and the
+/// reserve of the stack checks. A context runs below the thread function of the runtime, which also runs what it
+/// calls itself and the thread hooks.
+pub fn analyze(frames: &Frames, symbols: &Symbols) -> StackUse {
+    let mut needs = Needs { frames, symbols, path: Vec::new(), done: HashMap::new() };
+    let mut entries = vec![needs.entry("main", 0, &frames.named("main"))];
+    let thread_main = frames.named(THREAD_MAIN);
+    let thread: u64 = thread_main.iter().filter_map(|n| frames.frames[*n].bytes).max().unwrap_or(0);
+    let mut around: Vec<&String> = THREAD_HOOKS.iter().flat_map(|hook| frames.named(hook)).collect();
+    around.extend(thread_main.iter().flat_map(|n| &frames.frames[*n].callees).filter(|c| *c != POINTER_CALL));
+    for context in &symbols.contexts {
+        let mut run = frames.named(&context.entry);
+        if !run.is_empty() {
+            run.extend(&around);
+        }
+        entries.push(needs.entry(&context.shown, thread, &run));
+    }
+    let checking: Vec<&String> = frames.frames.keys().filter(|n| needs.checked(n)).collect();
+    let reserve = checking.iter().try_fold(0u64, |most, node| Ok::<_, Unbounded>(most.max(needs.need(node)?)));
+    StackUse { entries, reserve: reserve.ok().filter(|_| !checking.is_empty()), external: EXTERNAL_FRAMES }
+}
+
+/// The C definitions of the constants of the runtime and of the generated code that hold the bounds of `stack`
+/// (`oofrt.h`, "stack"): linked into the program, they replace the weak definitions that say "unknown". The
+/// stack of a context that reaches a stack check stays at the default size: how deep it recurses is not known.
+pub fn definitions(stack: &StackUse, symbols: &Symbols) -> String {
+    let mut out = String::from("/* generated by oofc: stack bounds */\n#include <stddef.h>\n");
+    if let Some(reserve) = stack.reserve {
+        let _ = writeln!(out, "const size_t oofrt_stack_reserve = {reserve};");
+    }
+    // the first entry is `main`, whose stack the system sizes
+    for (context, entry) in symbols.contexts.iter().zip(stack.entries.iter().skip(1)) {
+        if let Some(bytes) = entry.bytes.filter(|_| !entry.checked) {
+            let _ = writeln!(out, "const size_t {} = {bytes};", context.bound_symbol);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A call graph file with the functions `nodes` (name, frame size; 0: not compiled) and the calls `edges`.
+    fn call_graph(nodes: &[(&str, u64)], edges: &[(&str, &str)]) -> Frames {
+        let mut text = String::new();
+        for (name, bytes) in nodes {
+            let size = if *bytes == 0 { String::new() } else { format!("\\n{bytes} bytes (static)") };
+            let _ = writeln!(text, "node: {{ title: \"{name}\" label: \"{name}\\nfile.c:1:1{size}\" }}");
+        }
+        for (from, to) in edges {
+            let _ = writeln!(text, "edge: {{ sourcename: \"{from}\" targetname: \"{to}\" label: \"file.c:2:3\" }}");
+        }
+        let mut frames = Frames::default();
+        frames.read(&text);
+        frames
+    }
+
+    fn symbols(checked: &[&str], depths: &[(&str, u64)]) -> Symbols {
+        Symbols {
+            checked: checked.iter().map(|s| s.to_string()).collect(),
+            depths: depths.iter().map(|(s, d)| (s.to_string(), *d)).collect(),
+            ..Symbols::default()
+        }
+    }
+
+    #[test]
+    fn reads_frame_sizes_and_their_kinds() {
+        let mut frames = Frames::default();
+        frames.read(
+            "node: { title: \"./a.c:f\" label: \"f\\n./a.c:3:1\\n48 bytes (dynamic,bounded)\" }\n\
+             node: { title: \"g\" label: \"g\\n./a.c:9:1\\n32 bytes (dynamic)\" }\n\
+             node: { title: \"free\" label: \"free\\n/usr/include/stdlib.h:687:13\" shape : ellipse }\n\
+             edge: { sourcename: \"./a.c:f\" targetname: \"free\" label: \"./a.c:4:5\" }\n",
+        );
+        let f = &frames.frames["./a.c:f"];
+        assert_eq!((f.bytes, f.dynamic, f.callees.len()), (Some(48), false, 1));
+        assert!(frames.frames["g"].dynamic);
+        assert_eq!(frames.frames["free"].bytes, None);
+    }
+
+    #[test]
+    fn the_bound_of_a_call_tree_is_its_deepest_path() {
+        let frames = call_graph(&[("main", 16), ("a", 100), ("b", 40), ("c", 80)], &[("main", "a"), ("main", "b"), ("b", "c")]);
+        let stack = analyze(&frames, &Symbols::default());
+        assert_eq!(stack.entries[0].bytes, Some(16 + 40 + 80));
+        assert!(stack.proven());
+        assert_eq!(stack.reserve, None);
+    }
+
+    #[test]
+    fn functions_the_c_compiler_did_not_compile_get_the_allowance() {
+        let frames = call_graph(&[("main", 16), ("printf", 0)], &[("main", "printf")]);
+        assert_eq!(analyze(&frames, &Symbols::default()).entries[0].bytes, Some(16 + EXTERNAL_FRAMES));
+    }
+
+    #[test]
+    fn recursion_without_a_check_has_no_bound() {
+        let frames = call_graph(&[("main", 16), ("oof_free_1", 32), ("oof_free_2", 32)], &[
+            ("main", "oof_free_1"),
+            ("oof_free_1", "oof_free_2"),
+            ("oof_free_2", "oof_free_1"),
+        ]);
+        let stack = analyze(&frames, &Symbols::default());
+        assert_eq!(stack.entries[0].bytes, None);
+        let why = stack.entries[0].unbounded.clone().unwrap();
+        assert_eq!(why, "recursion without a stack check: oof_free_1 -> oof_free_2 -> oof_free_1");
+        assert!(!stack.proven());
+    }
+
+    #[test]
+    fn a_stack_check_bounds_the_code_between_two_checks() {
+        // main -> f (checks) -> g -> f, g -> leaf
+        let frames = call_graph(&[("main", 16), ("oof_f_1", 48), ("oof_f_2", 64), ("leaf", 200)], &[
+            ("main", "oof_f_1"),
+            ("oof_f_1", "oof_f_2"),
+            ("oof_f_2", "oof_f_1"),
+            ("oof_f_2", "leaf"),
+        ]);
+        let stack = analyze(&frames, &symbols(&["oof_f_1"], &[]));
+        // up to the check: the frames of main and of the checking function
+        assert_eq!(stack.entries[0].bytes, Some(16 + 48));
+        assert!(stack.entries[0].checked && !stack.proven());
+        // after a passing check: f, g, and the larger of the leaf and the next frame of f
+        assert_eq!(stack.reserve, Some(48 + 64 + 200));
+    }
+
+    #[test]
+    fn a_proven_depth_multiplies_the_frames_of_all_copies() {
+        let frames = call_graph(&[("main", 16), ("oof_f_1", 48), ("oof_f_1.part.0", 32), ("leaf", 100)], &[
+            ("main", "oof_f_1"),
+            ("oof_f_1", "oof_f_1.part.0"),
+            ("oof_f_1.part.0", "oof_f_1"),
+            ("oof_f_1.part.0", "leaf"),
+        ]);
+        let stack = analyze(&frames, &symbols(&[], &[("oof_f_1", 10)]));
+        assert_eq!(stack.entries[0].bytes, Some(16 + 10 * (48 + 32) + 100));
+        assert!(stack.proven());
+    }
+
+    #[test]
+    fn calls_through_pointers_reach_the_known_targets_only() {
+        let nodes = [("main", 16), ("oof_f_1", 48), ("oof_f_2", 400), ("oofrt_x", 8)];
+        let frames = call_graph(&nodes, &[("main", "oof_f_1"), ("oof_f_1", POINTER_CALL), ("main", "oofrt_x"), ("oofrt_x", POINTER_CALL)]);
+        let mut known = Symbols::default();
+        known.pointer_targets.insert("oof_f_2".to_string());
+        let mut needs = StackNeeds::new(&frames, &known);
+        assert_eq!(needs.of("oof_f_1"), Ok(48 + 400));
+        assert_eq!(needs.of("oofrt_x"), Err(Unbounded::UnknownCall("oofrt_x".to_string())));
+        assert_eq!(needs.of("absent"), Err(Unbounded::Missing("absent".to_string())));
+    }
+
+    #[test]
+    fn the_work_list_reaches_the_work_items() {
+        let nodes = [("main", 16), ("p.c:oof_free_3", 32), ("rt.c:oofrt_work_drain", 48), ("p.c:oof_free_3_item", 64), ("p.c:oof_free_3_step", 80)];
+        let calls = [
+            ("main", "p.c:oof_free_3"),
+            ("p.c:oof_free_3", "p.c:oof_free_3_step"),
+            ("p.c:oof_free_3", "rt.c:oofrt_work_drain"),
+            ("rt.c:oofrt_work_drain", POINTER_CALL),
+            ("p.c:oof_free_3_item", "p.c:oof_free_3_step"),
+        ];
+        let stack = analyze(&call_graph(&nodes, &calls), &Symbols::default());
+        assert_eq!(stack.entries[0].bytes, Some(16 + 32 + 48 + 64 + 80));
+        assert!(stack.proven());
+    }
+
+    #[test]
+    fn a_context_runs_below_the_thread_function() {
+        let nodes = [("main", 16), ("rt.c:oofrt_task_main", 24), ("p.c:oof_ctx_run_7", 32), ("oof_f_7", 100), ("p.c:oof_init_tls", 8), ("rt.c:setup", 40)];
+        let calls = [("p.c:oof_ctx_run_7", "oof_f_7"), ("rt.c:oofrt_task_main", POINTER_CALL), ("rt.c:oofrt_task_main", "rt.c:setup")];
+        let frames = call_graph(&nodes, &calls);
+        let mut known = Symbols::default();
+        let context = Context { entry: context_entry(DefId(7)), bound_symbol: context_symbol(DefId(7)), shown: "worker".into() };
+        known.contexts.push(context);
+        let stack = analyze(&frames, &known);
+        assert_eq!(stack.entries[1], EntryStack { entry: "worker".into(), bytes: Some(24 + 32 + 100), checked: false, unbounded: None });
+        let c = definitions(&stack, &known);
+        assert!(c.contains("const size_t oof_stack_ctx_7 = 156;") && !c.contains("main"), "{c}");
+        assert!(!c.contains("oofrt_stack_reserve"));
+    }
+
+    #[test]
+    fn a_context_whose_entry_the_c_compiler_did_not_report_has_no_bound() {
+        let frames = call_graph(&[("main", 16), ("rt.c:oofrt_task_main", 24)], &[]);
+        let mut known = Symbols::default();
+        known.contexts.push(Context { entry: context_entry(DefId(7)), bound_symbol: context_symbol(DefId(7)), shown: "worker".into() });
+        let stack = analyze(&frames, &known);
+        assert_eq!(stack.entries[1].bytes, None);
+        assert!(!definitions(&stack, &known).contains("oof_stack_ctx_7"));
+    }
+
+    #[test]
+    fn interrupting_entry_points_add_up_once_per_priority() {
+        assert_eq!(nested(1000, &[200, 0, 350]), 1550);
+        assert_eq!(nested(1000, &[]), 1000);
+    }
+}

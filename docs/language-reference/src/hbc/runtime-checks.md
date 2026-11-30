@@ -15,6 +15,7 @@ which may fail and then panic, or **bookkeeping**, which cannot fail but maintai
 | `T` | isolation | the start of a [context](../concurrency.md#isolation) that is given a value by move or by link | a link connects the value with storage the context cannot use |
 | `S` | assumption | an [`assume`](assume.md) statement whose condition the compiler cannot prove (*since 0.0.6*) | the condition is false |
 | `D` | deadlock | a wait (a `lock` on shared-mutable storage, `Promise::join`, `Promise::cancel`) that may happen while the thread holds a lock ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage |
+| `P` | stack | entering a function through which a recursion without a proven depth is entered ([the stack](stack.md); *since 0.0.12, preview*) | less stack remains than the code up to the next stack check can need |
 
 Besides checks and bookkeeping, the report lists every *blocking* operation, which may wait for another thread:
 

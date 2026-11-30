@@ -21,10 +21,14 @@ void oofport_free(void *p);
 /* best-effort output of panic messages (standard error) */
 void oofport_panic_write(const char *bytes, size_t len);
 _Noreturn void oofport_abort(void);
-/* threads: a handle fits into a uintptr_t; 0 on success */
-int oofport_thread_start(uintptr_t *thread, void *(*run)(void *), void *arg);
+/* threads: a handle fits into a uintptr_t; 0 on success. `stack` is the stack the frames of the program need on
+ * the thread (0: unknown, the system's default size); the port adds what the thread needs besides them */
+int oofport_thread_start(uintptr_t *thread, void *(*run)(void *), void *arg, size_t stack);
 int oofport_thread_join(uintptr_t thread);
 void oofport_thread_yield(void);
+/* the low end and the size of the running thread's stack; false if the system does not tell (the stack checks
+ * then pass, and only a guard page protects the stack) */
+bool oofport_stack_extent(uintptr_t *low, size_t *size);
 /* blocks while `*addr == expected` until a wake on `addr`, at most `timeout_ns` (0: no limit), or spuriously;
  * wakes one or all waiters */
 void oofport_wait(uint32_t *addr, uint32_t expected, uint64_t timeout_ns);

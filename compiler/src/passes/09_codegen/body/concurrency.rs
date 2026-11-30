@@ -7,7 +7,7 @@ use super::{FnCx, PlaceC};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{Operand, Origin, Place, Spawn};
 use crate::datastructures::types::ty::TyKind;
-use crate::passes::codegen::Cx;
+use crate::passes::codegen::{Cx, stack_usage};
 
 impl Cx<'_> {
     /// `d = spawn F(args)`: allocates the context's environment, stores the arguments into it, checks the isolation of
@@ -29,6 +29,7 @@ impl Cx<'_> {
             "&e->result".to_string()
         };
         let _ = write!(out, " oofrt_task *t = oofrt_task_new({run}, e, {result});");
+        let _ = write!(out, " oofrt_task_stack(t, {});", stack_usage::context_symbol(s.func));
         for ((i, ty), a) in params.iter().zip(&s.args) {
             if let Some(id) = a.isolation {
                 let site = self.site(id, f.module, origin.span.lo);

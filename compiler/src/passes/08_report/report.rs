@@ -1,12 +1,14 @@
 //! The instrumentation report (book: `hbc/report.md`).
 //!
 //! Built from the classified instrumentation table of hybrid borrow checking (every operation that is not
-//! erased becomes an entry) and from the `unsafe` contexts of the program (entries of kind *unsafe*, `U`). Rendered as
+//! erased becomes an entry), from the stack checks it left (`P`, [`stack`]) and from the `unsafe` contexts of the
+//! program (entries of kind *unsafe*, `U`). Rendered as
 //! source excerpts ([`pretty`]), text ([`text`]) or JSON ([`json`]); [`summary_line`] is printed after every build.
 
 pub mod groups;
 pub mod json;
 pub mod pretty;
+pub mod stack;
 pub mod static_mode;
 pub mod text;
 pub mod wording;
@@ -20,6 +22,7 @@ use crate::datastructures::instrumentation::{
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{InstrId, RtKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::pretty::instr_id;
@@ -48,8 +51,9 @@ struct SourceEntry {
     operation: String,
 }
 
-/// Builds the report of a program; the operations the program writes explicitly (D141, D157) only with `explicit`.
-pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: bool) -> Report {
+/// Builds the report of a program from the classified operations `table` and the stack checks of `stack_plan`; the
+/// operations the program writes explicitly (D141, D157) only with `explicit`.
+pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &StackPlan, explicit: bool) -> Report {
     // (item) -> entries with their sort key
     let mut items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>> = BTreeMap::new();
     let mut summary = ReportSummary {
@@ -145,6 +149,11 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
               FFI').",
     };
     summary.unsafe_contexts = add_source_entries(program, &mut items, unsafe_contexts(program, typed), &unsafe_entry);
+    for (item, position, entry) in stack::entries(program, stack_plan) {
+        summary.checks += 1;
+        summary.stack_checks += 1;
+        items.entry(item).or_default().push(((position, stack::CODE as u8, 0), entry));
+    }
     let mut out: Vec<(DefId, ItemReport)> = items
         .into_iter()
         .map(|(item, mut entries)| {
@@ -167,7 +176,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, explicit: boo
     });
     summary.functions = out.len();
     let items: Vec<ItemReport> = out.into_iter().map(|(_, r)| r).collect();
-    Report { items, summary }
+    Report { items, summary, stack: None }
 }
 
 /// Whether the program writes the operation `e` itself, so that the report lists it only on request: the locks and

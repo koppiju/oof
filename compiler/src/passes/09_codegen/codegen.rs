@@ -56,7 +56,8 @@
 //! - `globals.rs`: global variables, their initialization and destruction, the C `main`,
 //! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
 //! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
-//! - `c_compiler.rs`: compiling the C code and the runtime into an executable.
+//! - `stack_usage.rs`: the stack bounds of the generated code (frame sizes and calls reported by the C compiler),
+//! - `c_compiler.rs`: compiling the C code and the runtime into an executable, with the stack bounds linked in.
 
 mod body;
 mod c_compiler;
@@ -69,6 +70,7 @@ mod headers;
 mod link_glue;
 mod link_repr;
 mod ownership;
+pub mod stack_usage;
 mod symbols;
 mod types;
 mod work_list;
@@ -78,13 +80,15 @@ use std::fmt::Write as _;
 
 use crate::datastructures::ir::mir::{self, InstrId};
 use crate::datastructures::layout::{DescentScope, OwnershipPlan, RootHeaders};
+use crate::datastructures::span::Span;
+use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
 
-pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with};
+pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_stack_bounds};
 pub(crate) use self::symbols::c_str;
 
 /// Generates one C11 translation unit for the program, with the ownership checks lowered as `ownership` says and
@@ -96,9 +100,22 @@ pub fn emit_c(
     ownership: &OwnershipPlan,
     headers: &RootHeaders,
 ) -> String {
+    emit_c_with_stack_checks(program, typed, bodies, ownership, headers, &StackPlan::default())
+}
+
+/// Like [`emit_c`]; the functions `stack` names check the stack when they are entered.
+pub fn emit_c_with_stack_checks(
+    program: &Program,
+    typed: &Typed,
+    bodies: &HashMap<DefId, mir::Body>,
+    ownership: &OwnershipPlan,
+    headers: &RootHeaders,
+    stack: &StackPlan,
+) -> String {
     let link_repr = link_repr::decide(&mut Cx::new(program, typed, bodies, ownership, headers));
     let mut cx = Cx::new(program, typed, bodies, ownership, headers);
     cx.link_repr = link_repr;
+    cx.stack_checks = stack.checks.iter().map(|c| (c.func, c.span)).collect();
     cx.run()
 }
 
@@ -129,6 +146,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) exposes: bool,
     /// whether the generated code uses the helper `oof_mklink`
     uses_mklink: bool,
+    /// the functions that check the stack when they are entered, with where the check is reported (`hbc::stack`)
+    pub(crate) stack_checks: HashMap<DefId, Span>,
 
     /// forward declarations of struct tags
     fwd: String,
@@ -211,6 +230,7 @@ impl<'a> Cx<'a> {
             link_repr: link_repr::LinkRepr::all_fat(),
             exposes: bodies.values().any(exposes),
             uses_mklink: false,
+            stack_checks: HashMap::new(),
             fwd: String::new(),
             fwd_done: HashSet::new(),
             defs: String::new(),

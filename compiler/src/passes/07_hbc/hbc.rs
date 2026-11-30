@@ -41,6 +41,7 @@
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
+//! | [`stack`] | stack use: recursion with a proven depth, and the stack checks (`P`) of the other cycles of the call graph (in every mode, not in the table) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`, `a`) is erased (Observation 2 of the design notes: bookkeeping only
@@ -79,6 +80,7 @@ pub(crate) mod ownership;
 pub(crate) mod promises;
 pub(crate) mod ranges;
 pub(crate) mod returned_links;
+pub mod stack;
 pub(crate) mod summaries;
 pub(crate) mod targets;
 pub(crate) mod types;
@@ -92,6 +94,7 @@ use crate::datastructures::instrumentation::{
 };
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
 use crate::datastructures::layout::{OwnershipPlan, RootHeaders};
+use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{MirOutput, TyCx, pretty};
@@ -112,6 +115,8 @@ pub struct HbcOutput {
     pub headers: RootHeaders,
     /// the lowering of the ownership checks (the same in both modes)
     pub ownership: OwnershipPlan,
+    /// the stack checks that remain and the recursions proven bounded
+    pub stack: StackPlan,
 }
 
 /// How hybrid borrow checking runs.
@@ -191,6 +196,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         diags,
         headers: root_headers,
         ownership: plan,
+        stack: stack::plan(program, typed, &mir.bodies),
     }
 }
 

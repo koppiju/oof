@@ -80,6 +80,34 @@ void oofrt_fail(const oofrt_site *site, const char *msg) {
                     site->file, site->line, site->column);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* stack                                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+
+/* the reserve where the build computed none: enough for the runtime's own failure path and deep call chains */
+#define OOFRT_STACK_DEFAULT_RESERVE ((size_t)64 * 1024)
+
+OOFPORT_TLS uintptr_t oofrt_stack_limit = UINTPTR_MAX;
+__attribute__((weak)) const size_t oofrt_stack_reserve = OOFRT_STACK_DEFAULT_RESERVE;
+
+_Noreturn static void oofrt_stack_fail(const oofrt_site *site) {
+    oofrt_panic_out("panic: runtime check %s in %s failed: the stack is exhausted\n  at %s:%u:%u\n", site->id,
+                    site->item, site->file, site->line, site->column);
+}
+
+void oofrt_stack_slow(uintptr_t frame, const oofrt_site *site) {
+    if (oofrt_stack_limit == UINTPTR_MAX) {
+        /* the first check of the thread: the limit from the extent of its stack the port reports */
+        uintptr_t low;
+        size_t size;
+        oofrt_stack_limit = oofport_stack_extent(&low, &size) ? low + oofrt_stack_reserve : 0;
+        if (frame >= oofrt_stack_limit) {
+            return;
+        }
+    }
+    oofrt_stack_fail(site);
+}
+
 void *oofrt_check_oom(void *block) {
     if (!block) {
         oofrt_panic("out of memory", "<runtime>", 0, 0);
@@ -100,9 +128,9 @@ typedef struct oofrt_work {
 
 #define OOFRT_WORK_INLINE 32
 
-static _Thread_local oofrt_work oofrt_work_inline[OOFRT_WORK_INLINE];
+static OOFPORT_TLS oofrt_work oofrt_work_inline[OOFRT_WORK_INLINE];
 /* the work list of the running thread; `items` is NULL until the first push, then the inline array or a heap block */
-static _Thread_local struct {
+static OOFPORT_TLS struct {
     oofrt_work *items;
     size_t len;
     size_t cap;
@@ -445,6 +473,8 @@ struct oofrt_task {
     void (*run)(void *env);
     void *env;
     void *result;
+    /* the stack the frames of the program need on the task's thread (0: unknown, the default size is used) */
+    size_t stack;
     oofrt_thread_view *views;
     size_t nviews, cap_views;
 };
@@ -502,8 +532,12 @@ static void *oofrt_task_main(void *arg) {
     return NULL;
 }
 
+void oofrt_task_stack(oofrt_task *task, size_t bytes) {
+    task->stack = bytes;
+}
+
 void oofrt_task_start(oofrt_task *task) {
-    if (oofport_thread_start(&task->thread, oofrt_task_main, task) != 0) {
+    if (oofport_thread_start(&task->thread, oofrt_task_main, task, task->stack) != 0) {
         oofrt_panic("cannot start a thread for a context", "<runtime>", 0, 0);
     }
 }
