@@ -15,9 +15,10 @@
 //!    or passed to functions whose summary says that they do not retain that parameter (see `summaries`); it is
 //!    never stored into a field, a heap object, a global, an aggregate, the return place, a raw pointer, and no
 //!    link to a holder that may contain it is created;
-//! 2. no other runtime operation (access, ownership, availability checks and bookkeeping, checked destructions of
-//!    places reached through a link) inspects the metadata of `x`: neither one of this function on a place that
-//!    may lie in `x`, nor one of a callee a link into `x` is passed to (its `uses_metadata` summary);
+//! 2. no other runtime operation (access and ownership checks and their bookkeeping, tests of memory predicates,
+//!    checked destructions of places reached through a link) inspects the metadata of `x`: neither one of this
+//!    function on a place that may lie in `x`, nor one of a callee a link into `x` is passed to (its
+//!    `uses_metadata` summary);
 //! 3. at every lifetime check that inspects the header of `x` (the destruction group of `x`), after the links of
 //!    the group itself have been released, no holder may still contain a link into `x`.
 //!

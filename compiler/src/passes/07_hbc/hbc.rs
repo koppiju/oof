@@ -23,7 +23,7 @@
 //! |---|---|
 //! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
 //! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types, refutation), `l` |
-//! | [`access`] | `A` (root-type filter), `a`, `i` |
+//! | [`access`] | `A` (root-type filter), `a` |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |

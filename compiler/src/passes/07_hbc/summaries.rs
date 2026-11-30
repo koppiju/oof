@@ -12,8 +12,8 @@
 //!   function: destroying them at its end (or earlier) is included like any destruction.
 //! - `uses_metadata(i)`: a runtime operation of the function, or of a callee it passes the link to, may read or
 //!   write the metadata (header) of the storage root that link parameter `i` points into: a held view, an access
-//!   or availability check or update, an ownership operation, or a checked destruction of a place reached through
-//!   the link. Computed by [`compute_metadata_uses`] on the operations that remain after the other checks and the
+//!   check, an ownership operation, the test of a memory predicate, or a checked destruction of a place reached
+//!   through the link. Computed by [`compute_metadata_uses`] on the operations that remain after the other checks and the
 //!   bookkeeping observed only by them have been erased (phase 2 of `hbc`); until then the map is empty, which
 //!   makes every callee unknown (conservative). A caller's local whose links are passed to such a parameter needs
 //!   its header (`lifetime`, header-free locals, condition 2).
