@@ -401,3 +401,50 @@ fn addresses_passed_to_atomic_accesses_do_not_escape() {
     let v = o.verdicts("main", RtKind::LifetimeCheck);
     assert!(!v.is_empty() && v.iter().all(|v| *v != Verdict::Proven), "{v:?}");
 }
+
+#[test]
+fn links_in_local_values_count_by_the_types_of_their_links() {
+    // `c` holds a slice of characters: its count cannot be the count of an array of items, so the relocation of
+    // `Shelf.items` (reached through a stored link, hence not in a tracked region) is not checked
+    let o = run("@copy enum Cmd(Take([]char), Look)\nstruct Item(u32 w)\nstruct Shelf([*Item] items)\n\
+                 struct Hand(&mut Shelf at)\n\
+                 u0 put(&mut Hand h, *Item x) { h.at.items.push(x) }\n\
+                 u8 main() {\n mut s := new Shelf(new [*Item])\n mut h := Hand(&mut *s)\n\
+                 cmds := [Cmd::Take(\"lamp\"), Cmd::Look]\n\
+                 for c in cmds { if Take(n) = c { put(&mut h, new Item(n.len as u32)) } }\n 0 }");
+    assert!(o.all_proven("put", RtKind::RelocationCheck));
+}
+
+#[test]
+fn a_link_passed_into_its_own_structure_keeps_the_region_closed() {
+    // `leaf` is given the list and a link into it: the callee does not move owners between its parameters, so the
+    // region of `it` stays closed in `walk` and its destruction in `run` needs no check
+    let o = run(r#"
+struct Env(i64 value, ?&Env parent)
+struct Interp([*mut Env] frames)
+
+impl Interp {
+    &mut Env mut.frame(i64 value, ?&Env parent) {
+        this.frames.push(new Env(value, parent))
+        &mut *this.frames[this.frames.len - 1]
+    }
+    i64 mut.leaf(&Env env) { env.value }
+    i64 mut.walk(i64 n, &Env env) {
+        f := this.frame(n, some(env))
+        this.leaf(f)
+    }
+}
+
+i64 run(i64 n) {
+    mut it := Interp(new [*mut Env])
+    global := new Env(7, none)
+    it.walk(n, &*global)
+}
+
+u8 main() {
+    discard run(3)
+    0
+}
+"#);
+    assert!(o.all_proven("run", RtKind::LifetimeCheck));
+}

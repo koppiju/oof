@@ -1,0 +1,40 @@
+//@ run
+// A constructor builds a ring in a local and returns it by value. `join` stores links to the persons the ring
+// owns (objects behind owners in `this.people`), never a link to the ring value itself, so returning `r` moves no
+// storage that a link points to. (Before, the summary of `join` did not tell the two apart, and `of` was rejected
+// with "returns a link to the local variable `r`".)
+use std.io
+
+struct Person(u32 id, ?&mut Person next)
+
+struct Ring([*mut Person] people, ?&mut Person last)
+
+impl Ring {
+    Self of(u32 n) {
+        mut r := Ring(new [*mut Person], none)
+        for i in 1..=n { r.join(i) }
+        r
+    }
+
+    u0 mut.join(u32 id) {
+        this.people.push(new Person(id, none))
+        link := &mut *this.people[this.people.len - 1]
+        if some(l) = this.last {
+            link.next = l.next
+            l.next = some(link)
+        } else {
+            link.next = some(link)
+        }
+        this.last = some(link)
+    }
+
+    u32 .after_last() {
+        this.last?!.next?!.id
+    }
+}
+
+u8 main() {
+    ring := Ring::of(5)
+    io::println(f"{ring.people.len} {ring.after_last()}")
+    0
+}

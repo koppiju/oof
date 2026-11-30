@@ -59,7 +59,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::promises::{Promises, Step};
-use crate::passes::hbc::summaries::{Summaries, destroyed_places};
+use crate::passes::hbc::summaries::{Returned, Summaries, destroyed_places};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
 
@@ -676,8 +676,13 @@ impl<'r> LinkFlow<'r> {
             let Some(other) = given.get(mix.behind) else { continue };
             // what the callee may store behind the other argument: the argument's link or a link it finds in what
             // the argument gives access to, or a link into what such a link's target owns
-            let links = if mix.found { self.reachable(s, &found) } else { own.clone() };
-            let stored = links.into_iter().flat_map(|t| [t, t.owned()]).collect();
+            let stored: BTreeSet<Tgt> = if mix.found {
+                self.reachable(s, &found).into_iter().flat_map(|t| [t, t.owned()]).collect()
+            } else if mix.below {
+                own.iter().map(|t| t.owned()).collect()
+            } else {
+                own.clone()
+            };
             let into = Stored { whole: false, owning: false, outside: kept.clone() };
             self.store(s, Pos::At(self.behind(s, other, mix.reached)), stored, &into, ev);
         }
@@ -932,8 +937,12 @@ impl<'r> LinkFlow<'r> {
         // by what it reaches; and, unless its summary says otherwise, any other link
         let derived_only = matches!(callee, Callee::Fn(f) if self.summaries.returns_foreign(*f) == Some(false));
         let mut result: BTreeSet<Tgt> = if derived_only { BTreeSet::new() } else { [Tgt::Other].into() };
-        for a in &given {
-            result.extend(self.reachable(s, &a.targets).into_iter().flat_map(|t| [t, t.owned()]));
+        for (i, a) in given.iter().enumerate() {
+            let how = match callee {
+                Callee::Fn(f) => self.summaries.returns(*f, i),
+                _ => Returned::ANY,
+            };
+            result.extend(self.returned(s, a, how));
         }
         match callee {
             Callee::Fn(f) => {
@@ -987,6 +996,24 @@ impl<'r> LinkFlow<'r> {
         }
         let carries = self.rel.place_ty(&self.body.locals, destination).is_some_and(|t| self.rel.carries_links(t));
         self.assign(s, destination, if carries { result } else { BTreeSet::new() }, ev);
+    }
+
+    /// The targets of a link that a callee derives from the argument `a` in the ways `how` and returns: the
+    /// argument's own targets, heap storage they own, and the links found in what the argument gives access to
+    /// (for a value that carries links: those links) with the heap storage their targets own.
+    fn returned(&self, s: &Pts, a: &Arg, how: Returned) -> BTreeSet<Tgt> {
+        let mut out = BTreeSet::new();
+        if a.link && how.direct {
+            out.extend(a.targets.iter().copied());
+        }
+        if a.link && how.owned {
+            out.extend(a.targets.iter().map(|t| t.owned()));
+        }
+        if how.found {
+            let found = if a.link { self.contents(s, &Pos::At(a.targets.clone())) } else { a.targets.clone() };
+            out.extend(self.reachable(s, &found).into_iter().flat_map(|t| [t, t.owned()]));
+        }
+        out
     }
 
     fn entry(&self) -> Pts {

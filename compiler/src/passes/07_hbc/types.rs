@@ -418,6 +418,30 @@ impl<'a> TypeRel<'a> {
         self.tcx.place_ty_id(locals, place)
     }
 
+    /// The target types of the links a value of type `t` carries: the links (and slices, by their element type)
+    /// stored inline in the value and in the heap storage it owns. `None` if they are not known (the value has
+    /// generic contents). A link itself carries one link, to its target type.
+    pub fn carried_link_targets(&self, t: TyId) -> Option<BTreeSet<TyId>> {
+        let mut types = self.inline.get(t.0 as usize)?.clone();
+        let mut generic = self.generic[t.0 as usize];
+        let owned = self.heap_roots_of_value(t);
+        generic |= owned.all;
+        for r in owned.set {
+            let (contents, g) = self.contents(r);
+            types.extend(contents);
+            generic |= g;
+        }
+        if generic {
+            return None;
+        }
+        let target = |x: &TyId| match self.kind(*x) {
+            TyKind::Link { target, .. } => Some(*target),
+            TyKind::Slice { elem, .. } => Some(*elem),
+            _ => None,
+        };
+        Some(types.iter().filter_map(target).collect())
+    }
+
     /// Whether values of the type are links (or slices), possibly optional, or the result of a fallible call
     /// returning one (whose success value is reached through `Payload`, like the payload of an optional).
     pub fn is_linkish(&self, t: TyId) -> bool {

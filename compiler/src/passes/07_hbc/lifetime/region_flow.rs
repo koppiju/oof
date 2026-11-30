@@ -275,7 +275,10 @@ impl LinkFlow<'_> {
                     }
                 }
             }
-            if !into.is_empty() && (members().count() > 1 || from.foreign) {
+            // a slot the callee connects with no other slot and does not open keeps its owning values where they
+            // are: an argument that may lie in one of several regions (or in foreign storage) lies in one of them
+            // when the call runs, and the callee moves owning values only inside that one
+            if !into.is_empty() && (members().count() > 1 || opens) {
                 ev(Event::Owners { into, from, labelled: None });
             }
         }

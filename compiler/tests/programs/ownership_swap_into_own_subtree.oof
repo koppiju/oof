@@ -1,0 +1,20 @@
+//@ panic: runtime check O
+// Swapping a field with a place below it would make the left child own itself: the two places lie in different
+// storage roots (the object of `t`, and the object its left child owns), so the ownership check of the swap stays
+// and fails.
+use std.io
+
+struct Tree(u32 weight, ?*mut Tree left, ?*mut Tree right)
+
+u0 twist(&mut Tree t) {
+    if some(l) = &mut t.left {
+        swap(&mut t.left, &mut l.right)
+    }
+}
+
+u8 main() {
+    mut t := new Tree(1, some(new Tree(2, none, some(new Tree(3, none, none)))), none)
+    twist(&mut *t)
+    io::println("unreachable")
+    0
+}

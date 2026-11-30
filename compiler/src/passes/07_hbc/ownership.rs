@@ -25,6 +25,12 @@
 //!    (`l = n.next; if some(mut x) = l { x.v += 1; n.next = some(x) }`), installing a value above the place it was
 //!    taken from (unlinking a list node, lifting a child, rotations through a cursor link: the *ancestor rule*) and
 //!    installing it beside that place (the *sibling rule*).
+//! 5. **Same storage root.** `x` is stored in the root `Y` itself: the owner and the destination are the targets of
+//!    two links made, with nothing but index computations and checks in between, to places that leave their base
+//!    by the same last crossing (two elements of one growable array, two fields of one object:
+//!    `swap(&mut a[i], &mut a[j])`). The objects the value at `x` owns are children of `Y` in the ownership forest,
+//!    and a child of `Y` is neither `Y` nor one of its ancestors (the forest is acyclic), so the check passes.
+//!    Both checks of a `swap` read the forest before the swap, so the rule covers both.
 //!
 //! *Soundness of erasing `o`.* An `O` check reads the ownership parents along the chain from its destination root
 //! upwards. Every object on that chain has a root type that can (transitively) own a possible root type of the
@@ -405,6 +411,78 @@ impl<'r> Ownership<'r> {
         Verdict::Residual(reasons)
     }
 
+    /// Rule 5 (same storage root) for the check at statement `at` of block `b`: `owner` and `dest` are the targets
+    /// of two link temporaries made earlier in the block to places in one storage root, and nothing in between can
+    /// change which root that is.
+    fn in_same_root(&self, b: usize, at: usize, owner: &Place, dest: &Place) -> bool {
+        let target_of = |p: &Place| (p.global.is_none() && p.projection == [Projection::Deref]).then_some(p.local);
+        let (Some(a), Some(d)) = (target_of(owner), target_of(dest)) else { return false };
+        let stmts = &self.body.blocks[b].statements[..at];
+        let linked = |l: Local| {
+            let made = |st: &StatementKind| matches!(st, StatementKind::Assign(p, _) if p.whole_local() == Some(l));
+            let k = stmts.iter().rposition(|st| made(&st.kind))?;
+            match &stmts[k].kind {
+                StatementKind::Assign(_, Rvalue::Link { place, .. }) => Some((k, place)),
+                _ => None,
+            }
+        };
+        let (Some((ka, pa)), Some((kd, pd))) = (linked(a), linked(d)) else { return false };
+        let Some(prefix) = self.common_root_prefix(pa, pd) else { return false };
+        // the locals the root is found through keep their values, and no statement writes memory
+        let mut named: Vec<Local> = vec![pa.local, a, d];
+        named.extend(prefix.iter().filter_map(|p| match p {
+            Projection::Index(i) => Some(*i),
+            _ => None,
+        }));
+        let first = ka.min(kd);
+        stmts.iter().enumerate().skip(first + 1).all(|(k, st)| match &st.kind {
+            StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => true,
+            // a link variable ends at its last use: its link is released, no storage changes. The variables the
+            // root is found through are still needed for the second link, so they end after both links are made
+            StatementKind::DestroyGroup { places, check: None, .. } => places.iter().all(|p| {
+                let link = |l: Local| self.rel.is_linkish(self.body.local(l).ty);
+                p.whole_local().is_some_and(|l| link(l) && (k > ka.max(kd) || !named.contains(&l)))
+            }),
+            StatementKind::Assign(p, rv) => {
+                let pure = match rv {
+                    Rvalue::Use(o) | Rvalue::Unary(_, o) | Rvalue::Cast(o, _) => !matches!(o, Operand::Move(_)),
+                    Rvalue::Binary(_, x, y) | Rvalue::UncheckedBinary(_, x, y) | Rvalue::Overflows(_, x, y) => {
+                        !matches!(x, Operand::Move(_)) && !matches!(y, Operand::Move(_))
+                    }
+                    Rvalue::Link { .. } | Rvalue::Len(_) | Rvalue::IsSome(_) | Rvalue::Discriminant(_) => true,
+                    _ => false,
+                };
+                // temporaries that no link points to (a write to them changes nothing the prefix reads), or the
+                // second of the two links itself
+                let harmless = |l: Local| !named.contains(&l) && !self.addressed.contains(&l);
+                pure && (k == ka || k == kd || p.whole_local().is_some_and(harmless))
+            }
+            StatementKind::Rt(op) => {
+                // checks that only read, and the counting of the two links (it writes metadata words only)
+                matches!(
+                    op.kind,
+                    RtOpKind::CheckBounds { .. }
+                        | RtOpKind::CheckNotAncestor { .. }
+                        | RtOpKind::Retain { .. }
+                        | RtOpKind::Release { .. }
+                )
+            }
+            _ => false,
+        })
+    }
+
+    /// The projections up to the last crossing of two places of one local, if both places leave the local by that
+    /// same crossing: they lie in the same storage root whatever follows (fields, elements of inline arrays).
+    fn common_root_prefix<'p>(&self, a: &'p Place, b: &Place) -> Option<&'p [Projection]> {
+        if a.global.is_some() || b.global.is_some() || a.local != b.local {
+            return None;
+        }
+        let last = |p: &Place| self.rel.crossings(&self.body.locals, p).pop();
+        let ((ka, ca), (kb, cb)) = (last(a)?, last(b)?);
+        let known = !matches!(ca, Crossing::Unknown);
+        (known && ka == kb && ca == cb && a.projection[..ka] == b.projection[..kb]).then(|| &a.projection[..ka])
+    }
+
     /// Verdicts of all ownership checks of the body.
     pub fn run(&self) -> HashMap<InstrId, Verdict> {
         let join = |acc: &mut Fresh, new: &Fresh| {
@@ -430,11 +508,16 @@ impl<'r> Ownership<'r> {
         let mut out = HashMap::new();
         for (b, (s, o)) in ins.into_iter().zip(origin_ins).enumerate() {
             let (Some(mut s), Some(mut o)) = (s, o) else { continue };
-            for st in &self.body.blocks[b].statements {
+            for (k, st) in self.body.blocks[b].statements.iter().enumerate() {
                 if let StatementKind::Rt(op) = &st.kind
                     && let RtOpKind::CheckNotAncestor { owner, destination } = &op.kind
                 {
-                    out.insert(op.id, self.classify(&s, &o, owner, destination));
+                    let verdict = if self.in_same_root(b, k, owner, destination) {
+                        Verdict::Proven
+                    } else {
+                        self.classify(&s, &o, owner, destination)
+                    };
+                    out.insert(op.id, verdict);
                 }
                 self.statement(&mut s, &st.kind);
                 origin_flow.statement(&mut o, &st.kind);

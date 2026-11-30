@@ -275,3 +275,49 @@ fn disabled_cycle_checks_are_removed() {
     }
 }
 
+
+const HEAP: &str = "struct Item(u32 key, ?*Item more)\nstruct Heap([*Item] items)\n";
+
+#[test]
+fn ownership_swap_within_one_array() {
+    // both values stay in the element storage they were in: its elements never own it
+    let o = run(&format!(
+        "{HEAP}u0 up(&mut Heap h, usize i, usize p) {{ swap(&mut h.items[p], &mut h.items[i]) }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(o.all_proven("up", RtKind::OwnershipCheck));
+    let o = run(&format!(
+        "{HEAP}u0 first(&mut [*Item] items) {{ last := items.len - 1\n swap(&mut items[0], &mut items[last]) }}\n\
+         u8 main() {{ 0 }}"
+    ));
+    assert!(o.all_proven("first", RtKind::OwnershipCheck));
+}
+
+#[test]
+fn ownership_swap_of_two_fields_of_one_object() {
+    let o = run("struct Tree(?*mut Tree left, ?*mut Tree right)\n\
+                 u0 mirror(&mut Tree t) { swap(&mut t.left, &mut t.right) }\nu8 main() { 0 }");
+    assert!(o.all_proven("mirror", RtKind::OwnershipCheck));
+}
+
+#[test]
+fn ownership_swap_between_roots_stays() {
+    // two arrays, and a field with a place below it: the roots differ, the values may own each other's root
+    let o = run(&format!(
+        "{HEAP}u0 across(&mut Heap a, &mut Heap b) {{ swap(&mut a.items[0], &mut b.items[0]) }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(!o.reasons("across", RtKind::OwnershipCheck).is_empty());
+    let o = run("struct Tree(?*mut Tree left, ?*mut Tree right)\n\
+                 u0 down(&mut Tree t) { if some(l) = &mut t.left { swap(&mut t.right, &mut l.right) } }\n\
+                 u8 main() { 0 }");
+    assert!(!o.reasons("down", RtKind::OwnershipCheck).is_empty());
+}
+
+#[test]
+fn ownership_swap_with_a_call_between_the_links_stays() {
+    // the second index is computed by a function that may replace the array the first link points into
+    let o = run(&format!(
+        "{HEAP}usize pick(&mut Heap h) {{ h.items = new [*Item]\n 0 }}\n\
+         u0 odd(&mut Heap h) {{ swap(&mut h.items[0], &mut h.items[pick(h)]) }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(!o.reasons("odd", RtKind::OwnershipCheck).is_empty());
+}
