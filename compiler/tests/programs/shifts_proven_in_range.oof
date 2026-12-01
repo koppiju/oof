@@ -1,0 +1,23 @@
+//@ run
+// Shifts whose amount is known to be below the width of the shifted type cannot panic: hybrid borrow checking removes
+// their check, and they still wrap like checked shifts (bits shifted out are lost, also into and out of the sign bit).
+use std.io
+
+usize CHUNK = 1 << 30
+
+u8 wide(u8 x) { x << 1 }
+
+i32 sign(i32 x) { x << 31 }
+
+i64 halve(i64 x) { x >> 1 }
+
+u32 masked(u32 x, u32 n) { x << (n & 31) }
+
+u8 main() {
+    io::println(f"{CHUNK}")
+    io::println(f"{wide(200)}")
+    io::println(f"{sign(1)} {sign(3)}")
+    io::println(f"{halve(-8)} {halve(7)}")
+    io::println(f"{masked(1, 33)}")
+    0
+}
