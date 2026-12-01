@@ -165,6 +165,44 @@ length of a slice (it is part of the slice); `push` and `pop` change only the le
 a link, possibly of another array of the same type reached through a link). An unsigned remainder `x % n` is below
 `n`, so `v[i % v.len]` and `for i in 0..n { .. v[(i * 7 + 3) % n] .. }` with `n := v.len` need no check.
 
+An index that a loop moves keeps the bounds the loop preserves (*preview*). Where an order between two values
+(`j <= i`, `i < a.len`) holds when the loop is entered and every round of the body re-establishes it, the compiler
+knows it at the start of every round: it is an invariant of the loop. Integer arithmetic panics instead of
+wrapping, so `j -= 1` keeps every upper bound of `j`, `i += 1` every lower bound of `i`, and an index computed from a
+smaller one (`p := (i - 1) / 2`) is below what the smaller one is below. No check is needed in
+
+```oof
+u0 insertion([]mut i64 a) {
+    mut i := 1usize
+    while i < a.len {
+        x := a[i]
+        mut j := i                         // j <= i holds here and after every `j -= 1`
+        while j > 0 && a[j - 1] > x {
+            a[j] = a[j - 1]
+            j -= 1
+        }
+        a[j] = x
+        i += 1
+    }
+}
+
+usize search([]i64 a, i64 x) {
+    mut lo := 0usize
+    mut hi := a.len                        // hi <= a.len: hi only moves down
+    while lo < hi {
+        mid := lo + (hi - lo) / 2          // lo <= mid < hi
+        if a[mid] < x { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+```
+
+The same holds for reverse iteration (`mut j := a.len`, `while j > 0 { j -= 1 .. a[j] .. }`), two indices that move
+towards each other, and the sift loops of a binary heap. A relation that only the stored data guarantees (a scan
+that stops at a sentinel value) or that involves more than two variables (the output index of a merge) is not
+found; such a check stays and the report lists it. Overwriting an element that holds links (`heap.items[i] = item`)
+does not change what is known about the length of its array.
+
 A check inside a loop is not subsumed by itself in the previous iteration, and a check after a loop is not
 subsumed by a check in its body: the loop may run zero times. A check before the loop subsumes the checks in its
 body and after it. The report lists every subsumed check with the check that subsumes it (see
