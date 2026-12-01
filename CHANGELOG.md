@@ -144,6 +144,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `e.path()`, `e.kind()` (from the listing, looked up only where the file system does not report it),
   `e.metadata()` and `e.symlink_metadata()`. In `sal.fs`, `DirEntry.kind` is optional: `none` where the listing
   has no kind (`DT_UNKNOWN`) instead of `Other`.
+- Bounds checks in loops whose index is not the loop counter are proven where the loop keeps the index in bounds:
+  an index that only moves down from a valid one (`mut j := i`, then `j -= 1`; `mut hi := a.len`, then `hi = mid`),
+  two indices that move towards each other, the parent index of a binary heap (`i = (i - 1) / 2`), and a value chosen
+  by a branch from two values in bounds. Insertion sort, binary search, reverse iteration and the sift loops of a
+  heap need no bounds check. Overwriting an element that holds links no longer ends what is known about the length
+  of its array.
 
 ## 0.0.4 — 2026-11-26
 
