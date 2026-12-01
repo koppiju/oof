@@ -68,6 +68,16 @@ fn rule(tcx: &TyCx, k: &TyKind, module: ModuleId) -> Option<Rule> {
     }
 }
 
+/// A drop site at which a linear value would be destroyed implicitly.
+struct Exit<'p> {
+    site: &'p SiteKind,
+    /// the value is destroyed only if it is still there (consumed on some paths only)
+    maybe: bool,
+    /// the site is a scope exit of the function failing with an error
+    failing: bool,
+    origin: Origin,
+}
+
 /// A value of type `ty` that stores a value of the linear type `linear` (possibly `ty` itself).
 struct Found {
     ty: TyId,
@@ -111,8 +121,9 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     }
 
     /// Checks the actions of the drop plan of the site at `origin`; marks the destructions of growable arrays of
-    /// linear elements with their emptiness obligation.
-    pub fn site(&mut self, body: &Body, plan: &mut Plan, origin: Origin) {
+    /// linear elements with their emptiness obligation. `failing`: the site is a scope exit of the function failing
+    /// with an error (`!` passing one on, or `oof`).
+    pub fn site(&mut self, body: &Body, plan: &mut Plan, origin: Origin, failing: bool) {
         for action in &mut plan.actions {
             let Action { place, flag, role, .. } = &*action;
             let Some(ty) = self.tcx.place_ty_id(&body.locals, place) else { continue };
@@ -130,7 +141,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 continue;
             }
             if self.reported.insert(place.local) {
-                let mut d = self.report(body, place, Found { ty, linear }, &plan.kind, flag.is_some(), origin);
+                let exit = Exit { site: &plan.kind, maybe: flag.is_some(), failing, origin };
+                let mut d = self.report(body, place, Found { ty, linear }, exit);
                 if matches!(role, Role::Destructor(_)) {
                     let desc = self.tcx.place_desc(&body.locals, place);
                     d = d.note(format!(
@@ -229,10 +241,10 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         d.note(self.why(&rule)).note(format!("hint: consume it in the destructor: {}", self.how_to_consume(&rule)))
     }
 
-    /// The error for the implicit destruction of the value at `place` at the drop site `site` (at `origin`);
-    /// `maybe`: the value is destroyed only if it is still there (consumed on some paths only).
-    fn report(&self, body: &Body, place: &Place, found: Found, site: &SiteKind, maybe: bool, origin: Origin) -> Diag {
+    /// The error for the implicit destruction of the value at `place` at the drop site `exit`.
+    fn report(&self, body: &Body, place: &Place, found: Found, exit: Exit) -> Diag {
         let (tcx, Found { ty, linear }) = (self.tcx, found);
+        let Exit { site, maybe, failing, origin } = exit;
         let rule = rule(tcx, tcx.kind(linear), self.module).expect("a linear type");
         let lts = tcx.ty_str(linear);
         let msg = format!("value of linear type `{lts}` must be consumed: {}", self.how_to_consume(&rule));
@@ -261,7 +273,14 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             SiteKind::Group => {
                 let ends_here = origin.span.lo > decl.span.lo || origin.span.hi < decl.span.hi;
                 let d = Diag::error(self.module, decl.span, msg);
-                if ends_here && decl.name.is_some() {
+                if ends_here && decl.name.is_some() && failing {
+                    let label = format!("{what} would be destroyed implicitly here if this fails");
+                    d.label(self.module, origin.span, label)
+                        .note(
+                            "the function fails with an error here (passed on by `!`, or raised by `oof`): the error \
+                             leaves the function, and the values still in scope are destroyed implicitly on the way",
+                        )
+                } else if ends_here && decl.name.is_some() {
                     d.label(self.module, origin.span, format!("{what} would be destroyed implicitly here"))
                 } else if decl.name.is_some() {
                     d.note(format!("{what} would be destroyed implicitly at the end of its scope"))
@@ -295,7 +314,37 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             }
             _ => self.hint(&rule, named),
         };
-        self.with_declarations(d, &rule).note(self.why(&rule)).note(hint)
+        let d = self.with_declarations(d, &rule).note(self.why(&rule)).note(hint);
+        match named.filter(|_| failing) {
+            Some(x) => d.hint(self.error_path_hint(&rule, x)),
+            None => d,
+        }
+    }
+
+    /// How to consume the linear value in the variable `x` (of the type of `rule`) on an error exit: by handling the
+    /// error and passing it on only after `x` is consumed.
+    fn error_path_hint(&self, rule: &Rule, x: &str) -> String {
+        let consumer = match rule {
+            Rule::Explicit(s) | Rule::Private(s) => self.consumers(*s).into_iter().next(),
+            Rule::Promise | Rule::OwnRaw => None,
+        };
+        let fallible = |c: &Consumer| self.tcx.typed.fns.get(&c.def).is_some_and(|f| f.errset.is_some());
+        let consume = match &consumer {
+            Some(c) if c.method && fallible(c) => format!("{} catch {{}}", c.call(x)),
+            Some(c) if c.method => c.call(x),
+            Some(c) => format!("{}({x})", c.name),
+            None if matches!(rule, Rule::Promise) => format!("{x}->join()"),
+            None => {
+                return format!(
+                    "consume `{x}` on the error path as well: handle the error with `catch e {{ ..; oof e }}` and \
+                     consume `{x}` before passing the error on"
+                );
+            }
+        };
+        format!(
+            "consume `{x}` on the error path as well: handle the error and pass it on only afterwards, \
+             `catch e {{ {consume}; oof e }}`"
+        )
     }
 
     /// How a value of a linear type is consumed: by the consuming functions visible here, or else by passing it on
@@ -419,10 +468,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         let n = self.decl_name(s);
         let x = named.map_or("the value".to_string(), |x| format!("`{x}`"));
         let consume = match (self.consumers(s).first(), named) {
-            (Some(c), Some(v)) if c.method => {
-                let short = c.name.rsplit("::").next().unwrap_or(&c.name);
-                format!("consume {x} with `{v}->{short}({})`", if c.args { ".." } else { "" })
-            }
+            (Some(c), Some(v)) if c.method => format!("consume {x} with `{}`", c.call(v)),
             (Some(c), _) => format!("consume {x} by passing it to `{}`", c.name),
             (None, _) => format!(
                 "let {x} leave this scope: return it, move it into a field of a value that leaves the scope, or pass \
@@ -492,4 +538,12 @@ struct Consumer {
     method: bool,
     /// the function takes further arguments
     args: bool,
+}
+
+impl Consumer {
+    /// The call consuming the variable `v` with this function, which takes it as its first parameter (`v->f(..)`).
+    fn call(&self, v: &str) -> String {
+        let short = self.name.rsplit("::").next().unwrap_or(&self.name);
+        format!("{v}->{short}({})", if self.args { ".." } else { "" })
+    }
 }
