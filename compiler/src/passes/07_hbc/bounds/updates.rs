@@ -18,11 +18,15 @@
 //! Only the direct bounds of the old value are carried ([`Order::neighbours`]); the bounds of those bounds follow
 //! from the facts that stay.
 //!
+//! A length is an upper bound like a value, also where no local holds it any more (`BelowLen`): a local that held
+//! the length of a sequence and moves down stays at most that length (`mut hi := a.len`, then `hi = mid` or
+//! `hi -= 1`), and the values below it stay below the length ([`below_lengths`]).
+//!
 //! (Mechanized as arithmetic lemmas: `OrderUpdates` of the bounds model.)
 
 use super::join::ordered;
 use super::order::{Bound, Order};
-use super::{Bounds, Fact, State, Val};
+use super::{Bounds, Fact, State, Val, place_mentions};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Local, Rvalue};
 
@@ -105,7 +109,9 @@ impl Bounds<'_> {
         let dv = Val::L(d);
         let (below, above) = (order.neighbours(&dv, false), order.neighbours(&dv, true));
         let mut out = projected(order, &dv, &below, &above);
-        let Some(step) = self.step(d, rv) else { return out };
+        let step = self.step(d, rv);
+        out.extend(below_lengths(order, d, &below, step.as_ref()));
+        let Some(step) = step else { return out };
         let (behind, ahead) = if step.up { (below, above) } else { (above, below) };
         // the bound `v` of the old value, on the side the step moves away from (`behind`) or towards
         let bound = |v: Val, strict: bool, behind: bool| {
@@ -131,6 +137,30 @@ fn neighbours(s: &State, x: &Val, d: &Val, c: u128, up: bool) -> Vec<Fact> {
         _ => None,
     };
     s.iter().filter_map(beyond).collect()
+}
+
+/// The bounds by lengths that hold after an assignment to `d`, of which the old value was at most the lengths of some
+/// sequences (it was such a length, or bounded by one): the values `below` the old value are below those lengths
+/// (if another name of the old value stays, that name is), and after an update `step` the new value of `d` is
+/// too if it moved down (strictly if it changed), or up by one from strictly below.
+fn below_lengths(order: &Order, d: Local, below: &[Bound], step: Option<&Step>) -> Vec<Fact> {
+    let dv = Val::L(d);
+    let name = order.equals(&dv).into_iter().next();
+    let mut out = Vec::new();
+    // (a sequence indexed by `d` is another one after the assignment)
+    for (seq, strict) in order.lengths_above(&dv).into_iter().filter(|(seq, _)| !place_mentions(seq, d)) {
+        let bounded = |x: &Val, strict: bool| Fact::BelowLen { x: x.clone(), seq: seq.clone(), strict };
+        match &name {
+            Some(name) => out.push(bounded(name, strict)),
+            None => out.extend(below.iter().filter(|(x, _)| *x != dv).map(|(x, sx)| bounded(x, *sx || strict))),
+        }
+        match step {
+            Some(step) if !step.up => out.push(bounded(&dv, strict || step.strict)),
+            Some(step) if step.by_one && strict => out.push(bounded(&dv, false)),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The largest number of pairs of a lower and an upper bound that an overwritten local leaves as order facts: the

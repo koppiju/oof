@@ -5,6 +5,8 @@
 //! - `Eq(a, b)`: the locals hold the same value (from copies),
 //! - `Const(a, c)`: `a` holds the constant `c`,
 //! - `LenOf(a, P)`: `a` holds the current length of the sequence at place `P`,
+//! - `BelowLen { x, seq, strict }`: `x <= len(seq)`, or `x < len(seq)` if `strict`: a bound by a length that no local
+//!   needs to hold (what remains of `LenOf(hi, P)` when `hi` moves down: `mut hi := a.len`, then `hi = mid`),
 //! - `LenIs { seq, base, k }`: the sequence holds `base + k` elements (`base`: a local or 0), known from the pushes that
 //!   built a new growable array: `new` (or a literal) gives 0, a `push` adds one, `i = 0` makes a constant length
 //!   relative to `i`, and `i = i + 1` (exact) takes one off a relative one, so a loop that pushes once per round of
@@ -97,6 +99,8 @@ enum Fact {
     /// the sequence at `seq` holds `base + k` elements (`base`: a local, `None` for 0), known from the pushes that
     /// built a new growable array: `k` after `k` pushes, `i` in a loop that pushes once per round of its counter `i`
     LenIs { seq: Place, base: Option<Local>, k: u128 },
+    /// `x <= len(seq)`, or `x < len(seq)` if `strict`
+    BelowLen { x: Val, seq: Place, strict: bool },
     /// `c` holds `x op y` (`op` is `Lt`, `Le`, `Gt` or `Ge`)
     Cmp(Local, BinOp, Val, Val),
     Lt(Val, Val),
@@ -121,6 +125,7 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
         Fact::Const(a, _) | Fact::False(a) | Fact::True(a) => *a == l,
         Fact::LenOf(a, p) => *a == l || place_mentions(p, l),
         Fact::LenIs { seq, base, .. } => place_mentions(seq, l) || *base == Some(l),
+        Fact::BelowLen { x, seq, .. } => v(x) || place_mentions(seq, l),
         Fact::Cmp(c, _, x, y) => *c == l || v(x) || v(y),
         Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => v(x) || v(y),
         Fact::When(c, f) | Fact::Unless(c, f) => *c == l || mentions_local(f, l),
@@ -130,7 +135,7 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
 /// The length fact in `f` (also inside an implication).
 fn len_fact(f: &Fact) -> Option<&Place> {
     match f {
-        Fact::LenOf(_, q) | Fact::LenIs { seq: q, .. } => Some(q),
+        Fact::LenOf(_, q) | Fact::LenIs { seq: q, .. } | Fact::BelowLen { seq: q, .. } => Some(q),
         Fact::When(_, f) | Fact::Unless(_, f) => len_fact(f),
         _ => None,
     }
@@ -178,6 +183,8 @@ fn len_holders(f: &Fact) -> Vec<Local> {
     match f {
         Fact::LenOf(a, q) => [vec![*a], indices(q)].concat(),
         Fact::LenIs { seq, base, .. } => [base.iter().copied().collect(), indices(seq)].concat(),
+        Fact::BelowLen { x: Val::L(x), seq, .. } => [vec![*x], indices(seq)].concat(),
+        Fact::BelowLen { seq, .. } => indices(seq),
         Fact::When(c, g) | Fact::Unless(c, g) => [vec![*c], len_holders(g)].concat(),
         _ => Vec::new(),
     }

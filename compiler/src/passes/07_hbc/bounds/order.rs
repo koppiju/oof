@@ -26,6 +26,8 @@ pub(super) struct Order {
     above: BTreeMap<Val, Vec<Bound>>,
     /// the values directly below a canonical value
     below: BTreeMap<Val, Vec<Bound>>,
+    /// `(x, seq, strict)`: the canonical value `x` is below (strict) or at most the length of `seq`
+    below_lengths: Vec<(Val, Place, bool)>,
 }
 
 /// Classes of equal locals (union-find).
@@ -94,12 +96,18 @@ impl Order {
             constants.get(&class).map_or(Val::L(class), |c| Val::C(*c))
         };
         let canon: BTreeMap<Local, Val> = named.map(|l| (l, canonical_of(l))).filter(|(l, v)| Val::L(*l) != *v).collect();
-        let mut o = Order { canon, lens: BTreeMap::new(), above: BTreeMap::new(), below: BTreeMap::new() };
+        let (lens, above, below) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        let mut o = Order { canon, lens, above, below, below_lengths: Vec::new() };
         for f in s {
             match f {
                 Fact::LenOf(a, seq) => o.lens.entry(o.canonical(&Val::L(*a))).or_default().push(seq.clone()),
                 Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => {
                     o.edge(x, y, !matches!(f, Fact::Le(..)))
+                }
+                // a value below a length is below every local that holds that length
+                Fact::BelowLen { x, seq, strict } => {
+                    lengths(seq).iter().for_each(|a| o.edge(x, &Val::L(*a), *strict));
+                    o.below_lengths.push((o.canonical(x), seq.clone(), *strict));
                 }
                 // a length known to be `c + k` with `k >= 1` is above `c`
                 Fact::LenIs { seq, base: Some(c), k } if *k >= 1 => {
@@ -187,6 +195,23 @@ impl Order {
         let (a, b) = (self.canonical(a), self.canonical(b));
         let constant = |v: &Val| matches!(v, Val::C(_));
         a == b || (constant(&a) || self.above.contains_key(&a)) && (constant(&b) || self.below.contains_key(&b))
+    }
+
+    /// Whether `a < len(seq)` (`strict`) or `a <= len(seq)` follows from the facts: `a` is at most a local that holds
+    /// the length, or a value known to be below the length.
+    pub(super) fn below_length(&self, a: &Val, seq: &Place, strict: bool) -> bool {
+        let mut holders = self.lens.iter().filter(|(_, places)| places.contains(seq));
+        holders.any(|(v, _)| self.holds(a, v, strict))
+            || self.below_lengths.iter().any(|(x, p, st)| p == seq && self.holds(a, x, strict && !st))
+    }
+
+    /// The sequences whose length is directly above the value `a`, each with whether `a` is below it (strict) or at
+    /// most it: those whose length `a` is, and those of its bounds by a length.
+    pub(super) fn lengths_above(&self, a: &Val) -> Vec<(&Place, bool)> {
+        let class = self.canonical(a);
+        let held = self.lens.get(&class).into_iter().flatten().map(|seq| (seq, false));
+        let bounds = self.below_lengths.iter().filter(|(x, _, _)| *x == class).map(|(_, seq, strict)| (seq, *strict));
+        held.chain(bounds).collect()
     }
 
     /// The values the facts put directly above (`up`) or below the value `a`, each with whether the order is strict:

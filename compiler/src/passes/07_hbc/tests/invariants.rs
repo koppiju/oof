@@ -130,3 +130,28 @@ fn a_check_that_stays_subsumes_the_later_ones_in_the_loop() {
     let stay = v.iter().filter(|v| matches!(v, Verdict::Residual(_))).count();
     assert!(stay < v.len(), "the repeated reads of `h.items[p]` are subsumed: {v:?}");
 }
+
+/// A counter that starts at the length itself (no other local holds it) stays at most the length while it only
+/// moves down, and the values below it stay below the length: reverse iteration and binary search.
+#[test]
+fn a_bound_by_the_length_needs_no_local_holding_it() {
+    let reversed = "i64 f([]i64 a) { mut i64 s = 0\n mut j := a.len\n while j > 0 { j -= 1\n s += a[j] }\n s }";
+    assert!(proven(reversed, "f"));
+    let search = "usize f([]i64 a, i64 x) { mut lo := 0usize\n mut hi := a.len\n \
+                  while lo < hi { mid := lo + (hi - lo) / 2\n if a[mid] < x { lo = mid + 1 } else { hi = mid } }\n lo }";
+    assert!(proven(search, "f"));
+}
+
+/// The bound by a length ends where the length may shrink or the sequence is another one.
+#[test]
+fn a_bound_by_a_length_ends_with_the_length() {
+    let popped = "i64 f(&mut [i64] v) { mut i64 s = 0\n mut j := v.len\n discard v.pop()\n \
+                  while j > 0 { j -= 1\n s += v[j] }\n s }";
+    assert_eq!(residual(popped, "f"), 1);
+    let replaced = "i64 f([]i64 a0, []i64 b) { mut a := a0\n mut i64 s = 0\n mut j := a.len\n a = b\n \
+                    while j > 0 { j -= 1\n s += a[j] }\n s }";
+    assert_eq!(residual(replaced, "f"), 1);
+    // a counter that moves up from the length is not below it
+    let up = "i64 f([]i64 a) { mut j := a.len\n j += 1\n j -= 1\n if j > 0 { return a[j - 1] }\n 0 }";
+    assert_eq!(residual(up, "f"), 1);
+}
