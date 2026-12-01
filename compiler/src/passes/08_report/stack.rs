@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn a_missing_bound_explains_itself() {
-        let why = "recursion without a stack check: oof_check_1 -> oofrt_work_drain -> oof_check_1";
+        let why = "recursion without a stack check: oof_check_1 -> oofrt_work_run -> oof_check_1";
         let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100 };
         let error = missing_bound(Some(&stack)).expect("no bound");
         assert!(error.contains(&format!("the generated code of `main` has none: {why}")), "{error}");

@@ -22,6 +22,13 @@
 //! array (the elements, then the check or free of their storage). These items hold the address of the heap block
 //! itself, so the value holding the owner may be freed before them.
 //!
+//! **Chains.** A type whose only recursive part is a single owner of its own type (a list node,
+//! [`Cx::chain_link`]) would push exactly one item per object, which `oofrt_work_run` runs right after the one that
+//! pushed it. The items of the `release`, `check` and `free` phases of such an owner, and the unlimited descent step
+//! of such a type (`descent.rs`), follow the chain in a loop instead: same order, constant stack space, no work list
+//! traffic per object. The `hooks` phase keeps the work list (parts declared after the owner must run after the rest
+//! of the chain).
+//!
 //! The other glue that walks everything a value owns is split the same way ([`StepOf`]): the ownership walks
 //! (`ownership.rs`), the isolation check (`concurrency.rs`) and the descents (`descent.rs`). These walks change no
 //! ownership and free nothing, so their steps push the nested recursive values themselves; they only check or update
@@ -37,10 +44,10 @@ use super::ownership::OwnerWalk;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// The end of the C name of every work item: the stack bounds of the generated code take the functions with such
-/// names as the targets of the calls through a pointer in `oofrt_work_drain` (`stack_usage.rs`).
+/// names as the targets of the calls through a pointer in `oofrt_work_run` (`stack_usage.rs`).
 pub(crate) const WORK_ITEM_SUFFIX: &str = "_item";
 
-/// Whether the C function `name` is a work item, one of the functions `oofrt_work_drain` calls.
+/// Whether the C function `name` is a work item, one of the functions `oofrt_work_run` calls.
 pub(crate) fn is_work_item(name: &str) -> bool {
     name.ends_with(WORK_ITEM_SUFFIX)
 }
@@ -249,26 +256,88 @@ impl<'a> Cx<'a> {
     }
 
     /// Name of the work item `oof_<phase>_N_item(o, _, site)` of the recursive owner type `ty` (with target `target`):
-    /// the phase on the object `o`, then its lifetime check (`check`) or its release (`free`).
+    /// the phase on the object `o`, then its lifetime check (`check`) or its release (`free`). The item of a chain
+    /// link follows the chain in a loop instead ([`Self::chain_item`]).
     fn object_item(&mut self, phase: Phase, ty: TyId, target: TyId) -> String {
         let name = format!("oof_{}_{}{WORK_ITEM_SUFFIX}", phase.name(), ty.0);
+        if self.chain_link(target) == Some(ty) {
+            self.chain_item(&name, phase, ty, target);
+            return name;
+        }
         let tcty = self.cty_ref(target);
         let header = self.object_header(target, "o");
         let mut body = format!("    {tcty} *o = p;\n");
         if let Some(g) = self.part_glue(phase, target) {
             let _ = writeln!(body, "    {g}(o, {}, site);", header.as_deref().unwrap_or("NULL"));
         }
-        match (phase, &header) {
-            (Phase::Check, Some(h)) => {
-                let _ = writeln!(body, "    oofrt_check_unlinked{}({h}, site);", self.atomic_suffix(target));
-            }
-            (Phase::Free, _) => {
-                let _ = writeln!(body, "    {}", self.free_call(target, "o"));
-            }
-            _ => {}
+        if let Some(done) = self.object_done(phase, target, "o") {
+            let _ = writeln!(body, "    {done}");
         }
         self.emit_work_item(&name, &body);
         name
+    }
+
+    /// The statement that ends the phase on the object `o` of type `target` once its parts are done: its lifetime
+    /// check (`check`) or its release (`free`).
+    fn object_done(&self, phase: Phase, target: TyId, o: &str) -> Option<String> {
+        match phase {
+            Phase::Check => {
+                let h = self.object_header(target, o)?;
+                Some(format!("oofrt_check_unlinked{}({h}, site);", self.atomic_suffix(target)))
+            }
+            Phase::Free => Some(self.free_call(target, o)),
+            _ => None,
+        }
+    }
+
+    /// The owner type through which objects of type `target` form *chains*, like the nodes of a list: `target` is
+    /// a struct or an enum whose only recursive part is a single owner of a `target`. An object then reaches at most
+    /// one further object of its type, and nothing else that is recursive, so glue can follow the chain in a loop.
+    pub(crate) fn chain_link(&mut self, target: TyId) -> Option<TyId> {
+        if !matches!(self.kind(target), TyKind::Struct { .. } | TyKind::Enum { .. }) {
+            return None;
+        }
+        let mut recursive = Vec::new();
+        self.visit_parts(target, &mut String::new(), &mut |cx, _, part| {
+            if cx.is_recursive(part.ty) {
+                recursive.push(part.ty);
+            }
+        });
+        match recursive[..] {
+            [link] if self.owner_target(link) == Some(target) => Some(link),
+            _ => None,
+        }
+    }
+
+    /// Emits the work item `name` of `phase` for the chain link `ty` (see [`Self::chain_link`]) with target `target`.
+    ///
+    /// Without the loop, the item of an object would push the item of the next object as its only work item, and
+    /// `oofrt_work_run` would run that one directly after it. The loop runs the objects in exactly that order, but
+    /// without a round trip through the work list per object: the parts of each object (none of them recursive),
+    /// then its check or release, then the next object. It takes constant stack space like the work list does. The
+    /// owner field is not cleared before a release: its object is freed in the same iteration.
+    fn chain_item(&mut self, name: &str, phase: Phase, ty: TyId, target: TyId) {
+        let tcty = self.cty_ref(target);
+        let header = self.object_header(target, "p");
+        let mut parts = String::new();
+        self.visit_parts(target, &mut parts, &mut |cx, b, part| {
+            if part.ty == ty {
+                let _ = writeln!(b, "{}oof_next = *({});", part.indent, part.ptr);
+            } else if let Some(g) = cx.part_glue(phase, part.ty) {
+                let _ = writeln!(b, "{}{g}({}, {}, site);", part.indent, part.ptr, part.root);
+            }
+        });
+        let parts: String = parts.lines().map(|l| format!("    {l}\n")).collect();
+        let done = self.object_done(phase, target, "p").map(|d| format!("        {d}\n")).unwrap_or_default();
+        let sig = format!("static void {name}(void *oof_first, uintptr_t aux, const oofrt_site *site)");
+        let _ = writeln!(self.glue_protos, "{sig};");
+        let _ = writeln!(
+            self.glue_bodies,
+            "{sig} {{\n    (void)aux;\n    {tcty} *p = oof_first;\n    do {{\n        \
+             oofrt_header *root = {};\n        (void)root;\n        {tcty} *oof_next = NULL;\n{parts}{done}        \
+             p = oof_next;\n    }} while (p);\n}}\n",
+            header.as_deref().unwrap_or("NULL")
+        );
     }
 
     /// Name of the work item `oof_<phase>_N_item(data, len, site)` of the recursive growable array type `ty` (with

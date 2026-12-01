@@ -171,6 +171,12 @@ and for trees with up to a few dozen pending subtrees); beyond that it grows on 
 when the destruction ends. The runtime checks that visit everything a value owns (the ownership checks and their
 bookkeeping, the isolation check of a context, the test `owns`) work the same way.
 
+Chains, objects whose only recursive part is a single owner of an object of their own type (the nodes of a list),
+need no work list at all: releasing their links, their lifetime checks, freeing them and the descents of the
+ownership checks follow the chain in a loop, one object after the other in the same order as before (*since
+0.0.9*). Running their destructors still uses the work list, which keeps the order of the protocol for fields
+declared after the owner.
+
 Only the destruction itself is bounded: a destructor that destroys values of its own (for example one that unpacks
 its receiver and destroys the parts it takes) runs a complete destruction nested inside the current one, like any
 other function call.
