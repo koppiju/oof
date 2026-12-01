@@ -3,8 +3,10 @@
 //!
 //! - A write to a place replaces the sequences it may contain, not the sequences it lies in: a write into an element
 //!   (`a[i] = x`, `(*s)[i] = x`) leaves the length as it is ([`replaces`]).
-//! - Overwriting a value without sequences, links, owners or raw pointers in it cannot change a length elsewhere
-//!   ([`Lengths::may_hold_lengths`]).
+//! - Overwriting a value without sequences, links, owners or raw pointers in it cannot change a length elsewhere, and
+//!   overwriting one that holds links, owners or raw pointers but no sequence changes no sequence: only a place
+//!   that is found through such a pointer stored in memory may name another sequence afterwards
+//!   ([`Lengths::overwrite`], [`Lengths::through_stored_pointer`]).
 //! - A length is *volatile* — a callee, a destructor or a write through a link may change it — if the sequence is
 //!   reached through a dereference, is a global, or is a growable array in a local whose own storage is linked. The
 //!   handle of a growable array in a local that no link points into changes only by writes to the local, and the
@@ -56,26 +58,46 @@ impl<'r> Lengths<'r> {
 
     /// Whether overwriting the value at `p` may change the length of a sequence reached through another place.
     pub fn write_may_resize(&self, p: &Place) -> bool {
-        self.rel.place_ty(&self.body.locals, p).is_none_or(|t| self.may_hold_lengths(t, 0))
+        self.overwrite(p) != Overwrite::Nothing
     }
 
-    /// Whether overwriting a value of type `ty` may change the length of a sequence reached through another
-    /// place: it contains a sequence, or something that reaches one (a link, an owner, a raw pointer, a parameter).
-    fn may_hold_lengths(&self, ty: TyId, depth: usize) -> bool {
+    /// What overwriting the value at `p` may change of the lengths of sequences reached through other places.
+    pub fn overwrite(&self, p: &Place) -> Overwrite {
+        self.rel.place_ty(&self.body.locals, p).map_or(Overwrite::Sequences, |t| self.overwrite_of(t, 0))
+    }
+
+    /// What overwriting a value of type `ty` may change ([`Overwrite`]): the most that one of its parts may.
+    fn overwrite_of(&self, ty: TyId, depth: usize) -> Overwrite {
         let typed = &self.rel.tcx.typed;
+        let most = |parts: &mut dyn Iterator<Item = TyId>| {
+            parts.map(|t| self.overwrite_of(t, depth + 1)).max().unwrap_or(Overwrite::Nothing)
+        };
         match self.rel.kind(ty) {
-            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => false,
-            TyKind::Never | TyKind::Fn(_) => false,
-            TyKind::Array { elem, .. } | TyKind::Optional(elem) => self.may_hold_lengths(*elem, depth + 1),
+            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => {
+                Overwrite::Nothing
+            }
+            TyKind::Never | TyKind::Fn(_) => Overwrite::Nothing,
+            TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => Overwrite::Pointers,
+            TyKind::Array { elem, .. } | TyKind::Optional(elem) => self.overwrite_of(*elem, depth + 1),
             TyKind::Struct { def, .. } if depth < 8 => typed
                 .structs
                 .get(def)
-                .is_none_or(|st| st.fields.iter().any(|f| self.may_hold_lengths(f.ty, depth + 1))),
-            TyKind::Enum { def, .. } if depth < 8 => typed.enums.get(def).is_none_or(|e| {
-                e.variants.iter().flat_map(|v| &v.fields).any(|f| self.may_hold_lengths(*f, depth + 1))
-            }),
-            _ => true,
+                .map_or(Overwrite::Sequences, |st| most(&mut st.fields.iter().map(|f| f.ty))),
+            TyKind::Enum { def, .. } if depth < 8 => typed
+                .enums
+                .get(def)
+                .map_or(Overwrite::Sequences, |e| most(&mut e.variants.iter().flat_map(|v| &v.fields).copied())),
+            _ => Overwrite::Sequences,
         }
+    }
+
+    /// Whether the sequence at `q` is found through a link, owner or raw pointer that is stored where a write
+    /// through a link may reach it: behind another dereference, in a global, or in a local whose storage is linked.
+    /// (The first dereference of a place rooted in another local reads the pointer from that local, which only an
+    /// assignment to the local changes.)
+    pub fn through_stored_pointer(&self, q: &Place) -> bool {
+        let dereferences = q.projection.iter().filter(|p| matches!(p, Projection::Deref)).count();
+        dereferences >= 2 || (dereferences == 1 && (q.global.is_some() || self.addressed.contains(&q.local)))
     }
 
     /// The array a call of `callee` with `args` resizes, if it is `push` or `pop` (`None` for any other call; a
@@ -116,6 +138,19 @@ impl<'r> Lengths<'r> {
     fn place_kind(&self, p: &Place) -> Option<&'r TyKind> {
         self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t))
     }
+}
+
+/// What overwriting a value through a link may change of the lengths of sequences reached through other places (in
+/// growing order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Overwrite {
+    /// nothing: the value holds no sequence and nothing that leads to one
+    Nothing,
+    /// no sequence, but which sequence a place names that is found through a stored pointer
+    /// ([`Lengths::through_stored_pointer`]): the value holds links, owners or raw pointers
+    Pointers,
+    /// any sequence of a volatile place: the value may hold a sequence (or its type is not known)
+    Sequences,
 }
 
 /// A `push` or `pop`: the array it resizes (`None`: not known) with its type, and whether another place may name

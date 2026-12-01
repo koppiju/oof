@@ -44,7 +44,8 @@
 //! places that may contain its sequence (not by writes to its elements), by moves out of them and — for *volatile*
 //! sequences (reached through a dereference, globals, growable arrays in locals whose address is taken) — by every call
 //! (other than printing; user destructors run by destructions count as calls) and every write through a dereference of
-//! a value that may contain a sequence, a link or an owner (overwriting a number cannot change a length). The handle
+//! a value that may contain a sequence (overwriting a number cannot change a length; overwriting a link or an owner
+//! changes no sequence, only which one a place found through a stored link or owner names). The handle
 //! of a growable array in a local that no link points into is reached by nothing but the local, and the length of a
 //! slice is part of its value, so calls keep their lengths. `push` and `pop` run no code of the program and change the
 //! length of their own array only: they kill its facts and, if it is volatile, those of the volatile sequences of the
@@ -71,7 +72,7 @@ use self::hints::Hints;
 use self::join::join;
 use self::order::Order;
 use super::dataflow::forward;
-use super::lengths::{Lengths, Resize, replaces};
+use super::lengths::{Lengths, Overwrite, Resize, replaces};
 use super::midpoint::{Form, Midpoints};
 use super::summaries::{destroyed_places, runs_destructors};
 use super::types::TypeRel;
@@ -264,11 +265,12 @@ impl<'r> Bounds<'r> {
         s.retain(|f| !len_fact(f).is_some_and(|q| replaces(p, q)));
         if p.has_deref() {
             // a value without sequences, links or owners in it cannot change a length elsewhere when it is
-            // overwritten (`v[i] = 0` through a link), but it may be a local that a link points to
-            if self.lengths.write_may_resize(p) {
-                self.kill_aliased(s)
-            } else {
-                self.kill_addressed(s)
+            // overwritten (`v[i] = 0` through a link), but it may be a local that a link points to; one with links
+            // or owners but no sequence (`heap.items[i] = item`) changes only what stored pointers lead to
+            match self.lengths.overwrite(p) {
+                Overwrite::Nothing => self.kill_addressed(s),
+                Overwrite::Pointers => self.kill_reached(s, |q| self.lengths.through_stored_pointer(q)),
+                Overwrite::Sequences => self.kill_aliased(s),
             }
         }
     }
@@ -288,14 +290,20 @@ impl<'r> Bounds<'r> {
 
     /// Kills the facts about locals whose address is taken (a write through a link may change them).
     fn kill_addressed(&self, s: &mut State) {
-        s.retain(|f| !self.lengths.addressed().iter().any(|&l| mentions_local(f, l)));
+        self.kill_reached(s, |_| false)
     }
 
     /// Kills the facts that a write through a link may invalidate: lengths of sequences reached through
     /// dereferences (or shared), and every fact about a local whose address is taken.
     fn kill_aliased(&self, s: &mut State) {
+        self.kill_reached(s, |_| true)
+    }
+
+    /// Kills the facts that a write through a link may invalidate if it may change the volatile lengths `lost`: the
+    /// facts about those lengths, and every fact about a local whose address is taken.
+    fn kill_reached(&self, s: &mut State, lost: impl Fn(&Place) -> bool) {
         s.retain(|f| {
-            !len_fact(f).is_some_and(|q| self.lengths.volatile(q))
+            !len_fact(f).is_some_and(|q| self.lengths.volatile(q) && lost(q))
                 && !self.lengths.addressed().iter().any(|&l| mentions_local(f, l))
         });
     }
