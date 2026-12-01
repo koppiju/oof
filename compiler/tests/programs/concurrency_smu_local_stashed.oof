@@ -1,0 +1,21 @@
+//@ panic: runtime check L
+//@ report: L0001
+// A link to a local `smu` variable that a callee stores in shared-mutable storage outlives the variable: the
+// lifetime check of the variable stays and fails.
+use std.io
+smu ?&smu i64 stash = none
+
+u0 keep(&smu i64 l) { lock stash as mut s { s = some(l) } }
+
+u0 inner() {
+    smu i64 c = 41
+    keep(&c)
+}
+
+u8 main() {
+    inner()
+    mut ?&smu i64 got = none
+    lock stash as s { got = s }
+    if some(l) = got { lock *l as v { io::println(f"{v}") } }
+    0
+}

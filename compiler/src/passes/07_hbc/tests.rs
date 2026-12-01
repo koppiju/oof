@@ -16,6 +16,7 @@ mod lifetime;
 mod ownership;
 mod ranges;
 mod regions;
+mod sealed;
 mod stack;
 mod targets;
 mod uncounted;

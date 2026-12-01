@@ -1,0 +1,57 @@
+//@ panic: the value is not isolated
+//@ report: T0001
+// A node leaves the list while the tail still links to it: a function that returns an owning value does not keep
+// its receiver sealed, so the isolation check stays and fails.
+use std.io
+
+struct Node(
+    i32 value,
+    ?*Node next,
+    ?&mut Node prev,
+)
+
+struct List(
+    ?*Node head,
+    ?&mut Node tail,
+    usize len,
+)
+
+impl List {
+    List empty() { List(none, none, 0) }
+
+    u0 mut.push_back(i32 value) {
+        mut node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail {
+            t.next = some(node)
+        } else {
+            this.head = some(node)
+        }
+        this.tail = some(new_tail)
+        this.len += 1
+    }
+
+    i64 .sum_backwards() {
+        mut i64 s = 0
+        mut ?&Node cur = this.tail
+        while some(n) = cur {
+            s += n.value
+            cur = n.prev
+        }
+        s
+    }
+
+    ?*Node mut.take_head() { replace(&mut this.head, none) }
+}
+
+u8 main() {
+    mut l := List::empty()
+    l.push_back(1)
+    n := l.take_head()
+    p := context {
+        mut list := l
+        list.sum_backwards()
+    }
+    io::println(f"{p->join()}")
+    0
+}

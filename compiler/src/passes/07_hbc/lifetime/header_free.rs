@@ -20,9 +20,9 @@ pub(crate) struct LocalLinks {
     pub header_free: BTreeSet<Local>,
     /// why a linked local keeps its count
     pub reasons: HashMap<Local, Vec<Reason>>,
-    /// why links into a linked local may exist that no holder of the body accounts for (escapes, shared-mutable
-    /// storage): the part of `reasons` that every lifetime check on the local's frame storage inherits, while the
-    /// holders that may still link into it are known per check (`held`)
+    /// why links into a linked local may exist that no holder of the body accounts for (escapes): the part of
+    /// `reasons` that every lifetime check on the local's frame storage inherits, while the holders that may
+    /// still link into it are known per check (`held`)
     pub unseen: HashMap<Local, Vec<Reason>>,
     /// targets of whole-holder retains
     pub retains: HashMap<InstrId, Option<BTreeSet<Tgt>>>,
@@ -119,13 +119,18 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
         | Event::RegionCheck(_)
         | Event::CallSite(_)
         | Event::Fresh(_)
+        | Event::StoredIn { .. }
+        | Event::StoredBehind { .. }
+        | Event::OwnersOut(_)
         | Event::ViewPlace { .. } => {}
     });
-    // shared-mutable variables carry their lock in the header
+    // Shared-mutable variables carry their lock in the header, so they are never header-free. Their lifetime
+    // checks need no reason of their own: another thread reaches the variable only through a link it was given,
+    // and such a link is either lent to the promise of a quiet context (it ends at the join, like the links the
+    // context derives from it) or an escape, which is `unseen` already.
     for l in out.linked.iter().filter(|l| body.local(**l).smu) {
         let r = Reason::new(ReasonKind::Threads, format!("`{}` is shared-mutable storage", name(*l)));
-        reasons.entry(*l).or_default().insert(r.clone());
-        unseen.entry(*l).or_default().insert(r);
+        reasons.entry(*l).or_default().insert(r);
     }
     out.unseen = unseen.into_iter().map(|(l, r)| (l, r.into_iter().collect())).collect();
     for l in &out.linked {
