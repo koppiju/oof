@@ -1,88 +1,109 @@
 //! What the facts of the bounds analysis say about the order of two values: `x < y` and `x <= y` follow from chains
 //! of `Lt` and `Le` facts, where locals that are equal (`Eq`), constants and lengths of the same sequence are the
 //! same value.
+//!
+//! The values are made canonical first: a local known to hold a constant is that constant, and the other locals of
+//! a class of equal locals (by `Eq`, or lengths of one sequence) are its representative. The order facts are then
+//! the edges of a graph over canonical values, to which the order of the constants adds an edge from every constant
+//! to every larger one; `x <= y` holds if `y` is reached from `x`, and `x < y` if a strict edge is on the way.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Unbounded};
 
 use super::{Fact, State, Val};
 use crate::datastructures::ir::mir::{Local, Place};
 
+/// A bound of a value: the bounding value, and whether the order between the two is strict.
+pub(super) type Bound = (Val, bool);
+
 /// The order facts of a state, with the values they relate made canonical.
 pub(super) struct Order {
-    /// a representative of every class of equal locals
-    canon: BTreeMap<Local, Local>,
-    /// the constant of a canonical value, if known
-    consts: HashMap<Val, u128>,
+    /// the canonical value of every local that has another name: its constant, or the representative of its class
+    canon: BTreeMap<Local, Val>,
     /// the sequences whose length a canonical value is
-    lens: HashMap<Val, Vec<Place>>,
-    /// `(x, y, strict)`: `x < y` (strict) or `x <= y`, between canonical values
-    edges: Vec<(Val, Val, bool)>,
+    lens: BTreeMap<Val, Vec<Place>>,
+    /// the values directly above a canonical value: `(y, strict)` for `x < y` (strict) or `x <= y`
+    above: BTreeMap<Val, Vec<Bound>>,
+    /// the values directly below a canonical value
+    below: BTreeMap<Val, Vec<Bound>>,
+}
+
+/// Classes of equal locals (union-find).
+#[derive(Default)]
+struct Classes(BTreeMap<Local, Local>);
+
+impl Classes {
+    fn find(&self, l: Local) -> Local {
+        let mut root = l;
+        while let Some(&parent) = self.0.get(&root) {
+            if parent == root {
+                break;
+            }
+            root = parent;
+        }
+        root
+    }
+
+    fn union(&mut self, a: Local, b: Local) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        self.0.entry(rb).or_insert(rb);
+        self.0.insert(ra, rb);
+    }
 }
 
 impl Order {
     pub(super) fn new(s: &State) -> Order {
-        let mut parent: BTreeMap<Local, Local> = BTreeMap::new();
-        fn find(p: &BTreeMap<Local, Local>, x: Local) -> Local {
-            let mut r = x;
-            while let Some(&q) = p.get(&r) {
-                if q == r {
-                    break;
-                }
-                r = q;
+        // the locals that hold the length of each sequence
+        let mut holders: BTreeMap<&Place, Vec<Local>> = BTreeMap::new();
+        for f in s {
+            if let Fact::LenOf(a, seq) = f {
+                holders.entry(seq).or_default().push(*a);
             }
-            r
         }
-        // the locals that hold the length of a sequence known to be `base + k`
-        let lengths = |seq: &Place| -> Vec<Local> {
-            let of_seq = |f: &Fact| match f {
-                Fact::LenOf(a, q) if q == seq => Some(*a),
-                _ => None,
-            };
-            s.iter().filter_map(of_seq).collect()
-        };
-        let mut equal: Vec<(Local, Local)> = Vec::new();
+        let lengths = |seq: &Place| holders.get(seq).map(Vec::as_slice).unwrap_or_default();
+        let mut classes = Classes::default();
         for f in s {
             match f {
-                Fact::Eq(a, b) => equal.push((*a, *b)),
-                Fact::LenIs { seq, base: Some(c), k: 0 } => equal.extend(lengths(seq).into_iter().map(|a| (a, *c))),
+                Fact::Eq(a, b) => classes.union(*a, *b),
+                Fact::LenIs { seq, base: Some(c), k: 0 } => lengths(seq).iter().for_each(|a| classes.union(*a, *c)),
                 _ => {}
             }
         }
-        for (a, b) in equal {
-            let (ra, rb) = (find(&parent, a), find(&parent, b));
-            if ra != rb {
-                parent.insert(ra, rb);
-            }
+        for same_length in holders.values() {
+            same_length.iter().for_each(|a| classes.union(*a, same_length[0]));
         }
-        let locals: HashSet<Local> = parent.keys().copied().collect();
-        let canon: BTreeMap<Local, Local> = locals.into_iter().map(|l| (l, find(&parent, l))).collect();
-        let mut o = Order { canon, consts: HashMap::new(), lens: HashMap::new(), edges: Vec::new() };
+        // the constant of a class (of the first fact that gives one, where facts of code that is not reached
+        // contradict each other)
+        let mut constants: BTreeMap<Local, u128> = BTreeMap::new();
         for f in s {
             match f {
                 Fact::Const(a, c) => {
-                    let v = o.canonical(&Val::L(*a));
-                    o.consts.insert(v, *c);
+                    constants.entry(classes.find(*a)).or_insert(*c);
                 }
-                Fact::LenOf(a, p) => {
-                    let v = o.canonical(&Val::L(*a));
-                    o.lens.entry(v).or_default().push(p.clone());
-                }
-                Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => {
-                    let (x, y) = (o.canonical(x), o.canonical(y));
-                    o.edges.push((x, y, !matches!(f, Fact::Le(..))));
-                }
-                // a length known to be `k`, or `c + k` with `k >= 1` (above `c`)
-                Fact::LenIs { seq, base, k } => {
+                Fact::LenIs { seq, base: None, k } => {
                     for a in lengths(seq) {
-                        let a = o.canonical(&Val::L(a));
-                        match base {
-                            None => {
-                                o.consts.insert(a, *k);
-                            }
-                            Some(c) if *k >= 1 => o.edges.push((o.canonical(&Val::L(*c)), a, true)),
-                            Some(_) => {}
-                        }
+                        constants.entry(classes.find(*a)).or_insert(*k);
                     }
+                }
+                _ => {}
+            }
+        }
+        let named = classes.0.keys().chain(constants.keys()).copied();
+        let canonical_of = |l: Local| {
+            let class = classes.find(l);
+            constants.get(&class).map_or(Val::L(class), |c| Val::C(*c))
+        };
+        let canon: BTreeMap<Local, Val> = named.map(|l| (l, canonical_of(l))).filter(|(l, v)| Val::L(*l) != *v).collect();
+        let mut o = Order { canon, lens: BTreeMap::new(), above: BTreeMap::new(), below: BTreeMap::new() };
+        for f in s {
+            match f {
+                Fact::LenOf(a, seq) => o.lens.entry(o.canonical(&Val::L(*a))).or_default().push(seq.clone()),
+                Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => {
+                    o.edge(x, y, !matches!(f, Fact::Le(..)))
+                }
+                // a length known to be `c + k` with `k >= 1` is above `c`
+                Fact::LenIs { seq, base: Some(c), k } if *k >= 1 => {
+                    lengths(seq).iter().for_each(|a| o.edge(&Val::L(*c), &Val::L(*a), true))
                 }
                 _ => {}
             }
@@ -90,106 +111,131 @@ impl Order {
         o
     }
 
+    /// Adds the order fact `x < y` (`strict`) or `x <= y`.
+    fn edge(&mut self, x: &Val, y: &Val, strict: bool) {
+        let (x, y) = (self.canonical(x), self.canonical(y));
+        if x != y || strict {
+            self.above.entry(x.clone()).or_default().push((y.clone(), strict));
+            self.below.entry(y).or_default().push((x, strict));
+        }
+    }
+
     fn canonical(&self, v: &Val) -> Val {
         match v {
-            Val::L(l) => Val::L(self.canon.get(l).copied().unwrap_or(*l)),
+            Val::L(l) => self.canon.get(l).cloned().unwrap_or_else(|| v.clone()),
             c => c.clone(),
         }
     }
 
-    fn constant(&self, v: &Val) -> Option<u128> {
-        match v {
-            Val::C(c) => Some(*c),
-            l => self.consts.get(l).copied(),
+    /// Whether the canonical value `y` shows `y <= b` (`y < b` if `strict`) by itself: the same value, or constants
+    /// in that order.
+    fn reached(y: &Val, b: &Val, strict: bool) -> bool {
+        match (y, b) {
+            (Val::C(p), Val::C(q)) => if strict { p < q } else { p <= q },
+            _ => !strict && y == b,
         }
     }
 
-    /// Whether the canonical values are the same value: equal, the same constant, or lengths of one sequence.
-    fn same(&self, a: &Val, b: &Val) -> bool {
-        if a == b {
+    /// The canonical values directly above the canonical value `v`: those of its order facts and, for a constant,
+    /// those of the facts about the larger constants (strictly above).
+    fn successors<'a>(&'a self, v: &'a Val) -> impl Iterator<Item = Bound> + 'a {
+        let own = self.above.get(v).into_iter().flatten().cloned();
+        let larger_constants = matches!(v, Val::C(_)).then(|| self.above.range((Excluded(v), Unbounded)));
+        own.chain(larger_constants.into_iter().flatten().flat_map(|(_, ys)| ys.iter().map(|(y, _)| (y.clone(), true))))
+    }
+
+    /// Whether `a < b` (`strict`) or `a <= b` follows for the canonical values by the order facts and the order of
+    /// the constants.
+    fn search(&self, a: &Val, b: &Val, strict: bool) -> bool {
+        if Self::reached(a, b, strict) {
             return true;
         }
-        if let (Some(x), Some(y)) = (self.constant(a), self.constant(b)) {
-            return x == y;
-        }
-        matches!((self.lens.get(a), self.lens.get(b)), (Some(pa), Some(pb)) if pa.iter().any(|p| pb.contains(p)))
-    }
-
-    /// Whether `a <= b` holds directly: the same value, or constants in that order.
-    fn at_most(&self, a: &Val, b: &Val, strict: bool) -> bool {
-        match (self.constant(a), self.constant(b)) {
-            (Some(x), Some(y)) => if strict { x < y } else { x <= y },
-            _ => !strict && self.same(a, b),
-        }
-    }
-
-    /// Whether `a < b` (`strict`) or `a <= b` follows from the facts.
-    pub(super) fn holds(&self, a: &Val, b: &Val, strict: bool) -> bool {
-        let (a, b) = (self.canonical(a), self.canonical(b));
-        if self.at_most(&a, &b, strict) {
-            return true;
-        }
-        // the values reachable from `a` over the order edges, and whether a strict edge was taken
-        let mut seen: HashSet<(Val, bool)> = HashSet::new();
+        // the values reached from `a`, each with whether a strict order was on the way
+        let mut seen: BTreeSet<Bound> = BTreeSet::new();
         let mut work = vec![(a.clone(), false)];
         while let Some((v, through_strict)) = work.pop() {
             if !seen.insert((v.clone(), through_strict)) {
                 continue;
             }
-            for (x, y, st) in &self.edges {
-                if !self.at_most(&v, x, false) {
-                    continue;
-                }
-                let now_strict = through_strict || *st;
-                if self.at_most(y, &b, strict && !now_strict) {
+            for (y, edge_strict) in self.successors(&v) {
+                let now_strict = through_strict || edge_strict;
+                if Self::reached(&y, b, strict && !now_strict) {
                     return true;
                 }
-                work.push((y.clone(), now_strict));
+                work.push((y, now_strict));
             }
-        }
-        // integers: `c <= b` for a positive constant `c` is `c - 1 < b`, and `c < b` is `c + 1 <= b` (`9 < n` follows
-        // from `10 <= n`)
-        match self.constant(&a) {
-            Some(c) if !strict && c > 0 => self.holds(&Val::C(c - 1), &b, true),
-            Some(c) if strict && c < u128::MAX => self.holds_from_constant(c + 1, &b),
-            _ => false,
-        }
-    }
-
-    /// Whether `c <= b` follows from the order edges, for a constant `c` (without stepping back to `c - 1 < b`, which
-    /// would undo the step from `c - 1 < b` to `c <= b`).
-    fn holds_from_constant(&self, c: u128, b: &Val) -> bool {
-        let b = self.canonical(b);
-        if self.at_most(&Val::C(c), &b, false) {
-            return true;
-        }
-        self.edges.iter().any(|(x, y, _)| self.at_most(&Val::C(c), x, false) && self.reaches(y, &b))
-    }
-
-    /// Whether `a <= b` follows by order edges alone (no constants on the way but at the start).
-    fn reaches(&self, a: &Val, b: &Val) -> bool {
-        let mut seen: HashSet<Val> = HashSet::new();
-        let mut work = vec![a.clone()];
-        while let Some(v) = work.pop() {
-            if self.at_most(&v, b, false) {
-                return true;
-            }
-            if !seen.insert(v.clone()) {
-                continue;
-            }
-            work.extend(self.edges.iter().filter(|(x, _, _)| self.at_most(&v, x, false)).map(|(_, y, _)| y.clone()));
         }
         false
     }
 
+    /// Whether `a < b` (`strict`) or `a <= b` follows from the facts.
+    pub(super) fn holds(&self, a: &Val, b: &Val, strict: bool) -> bool {
+        let (a, b) = (self.canonical(a), self.canonical(b));
+        // integers: `c <= b` for a positive constant `c` is `c - 1 < b`, and `c < b` is `c + 1 <= b` (`9 < n` follows
+        // from `10 <= n`)
+        let as_integers = || match a {
+            Val::C(c) if !strict && c > 0 => self.search(&Val::C(c - 1), &b, true),
+            Val::C(c) if strict && c < u128::MAX => self.search(&Val::C(c + 1), &b, false),
+            _ => false,
+        };
+        self.search(&a, &b, strict) || as_integers()
+    }
+
+    /// A cheap necessary condition of [`Self::holds`] for two different values: some order fact (or the order of
+    /// the constants) leads on from `a`, and some leads to `b`.
+    pub(super) fn may_hold(&self, a: &Val, b: &Val) -> bool {
+        let (a, b) = (self.canonical(a), self.canonical(b));
+        let constant = |v: &Val| matches!(v, Val::C(_));
+        a == b || (constant(&a) || self.above.contains_key(&a)) && (constant(&b) || self.below.contains_key(&b))
+    }
+
+    /// The values the facts put directly above (`up`) or below the value `a`, each with whether the order is strict:
+    /// the other locals equal to it and its constant (not strict), and the other ends of the order facts about it.
+    /// Every other bound of `a` follows from these and the facts about them. The result names canonical values, of
+    /// which `a` is none.
+    pub(super) fn neighbours(&self, a: &Val, up: bool) -> Vec<Bound> {
+        let class = self.canonical(a);
+        let ordered = if up { &self.above } else { &self.below };
+        let mut out: Vec<Bound> = self.equals(a).into_iter().map(|v| (v, false)).collect();
+        out.extend(ordered.get(&class).into_iter().flatten().filter(|(v, _)| *v != class).cloned());
+        let strictly: BTreeSet<Val> = out.iter().filter(|(_, strict)| *strict).map(|(v, _)| v.clone()).collect();
+        out.retain(|(v, strict)| v != a && (*strict || !strictly.contains(v)));
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The other names of the value `a`: its constant if it has one (the other locals with that constant are
+    /// related to `a` through it), otherwise the other locals of its class.
+    pub(super) fn equals(&self, a: &Val) -> Vec<Val> {
+        let class = self.canonical(a);
+        if matches!(class, Val::C(_)) {
+            return if class == *a { Vec::new() } else { vec![class] };
+        }
+        let members = self.canon.iter().filter(|(_, v)| **v == class).map(|(l, _)| Val::L(*l));
+        members.chain([class.clone()]).filter(|v| v != a).collect()
+    }
+
+    /// Whether an order fact names the local (nothing but `l <= l` follows about any other local).
+    pub(super) fn names(&self, l: Local) -> bool {
+        let v = Val::L(l);
+        self.canon.contains_key(&l)
+            || self.lens.contains_key(&v)
+            || self.above.contains_key(&v)
+            || self.below.contains_key(&v)
+    }
+
     /// Whether the two values are known to be the same value.
     pub(super) fn equal(&self, a: &Val, b: &Val) -> bool {
-        self.same(&self.canonical(a), &self.canonical(b))
+        self.canonical(a) == self.canonical(b)
     }
 
     /// The constant the value is known to be.
     pub(super) fn constant_of(&self, v: &Val) -> Option<u128> {
-        self.constant(&self.canonical(v))
+        match self.canonical(v) {
+            Val::C(c) => Some(c),
+            Val::L(_) => None,
+        }
     }
 
     /// A sequence whose length the value is known to be.
@@ -200,7 +246,6 @@ impl Order {
     /// Whether `a < y` holds for some value `y` (of the type of `a`, as the operands of a comparison have one type):
     /// then `a + 1` cannot overflow.
     pub(super) fn below_some_value(&self, a: &Val) -> bool {
-        let a = self.canonical(a);
-        self.edges.iter().any(|(x, _, strict)| *strict && self.same(x, &a))
+        self.above.get(&self.canonical(a)).is_some_and(|ys| ys.iter().any(|(_, strict)| *strict))
     }
 }

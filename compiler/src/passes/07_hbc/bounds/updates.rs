@@ -1,0 +1,162 @@
+//! The order facts of integer arithmetic, and what an assignment `d = rv` keeps of the facts about the old value of
+//! `d`.
+//!
+//! Integer `+`, `-` and `*` panic instead of wrapping, and an unsigned division rounds down, so a result that is
+//! reached is the exact one:
+//!
+//! - *arithmetic* ([`Bounds::arithmetic_facts`]): `x - c <= x` and `x <= x + c` for a constant `c` (strict if `c > 0`),
+//!   `x - y <= x`, `x <= x + y`, `x / y <= x` and `x <= x * c` (`c >= 1`) for unsigned values, `x % y < y`; and
+//!   between neighbours, `x + 1 <= z` where `x < z`, and `z <= x - 1` where `z < x`;
+//! - *updates* (`d = d + c`, `d = d - y`, ...: [`Bounds::carried_facts`]): the new value is at least (or at most) the
+//!   old one, so the lower (upper) bounds of the old value are bounds of the new one, and after a step of exactly
+//!   one a strict bound on the other side still holds as `<=`. This is what keeps `j < len` across the `j -= 1` of
+//!   a loop that counts down;
+//! - *projection* (every assignment to a local with facts): the old value lies between its lower and its upper
+//!   bounds, so each lower bound is at most each upper bound, whatever `d` holds next (`t < len` from `t < i` and
+//!   `i < len` at `i = p`).
+//!
+//! Only the direct bounds of the old value are carried ([`Order::neighbours`]); the bounds of those bounds follow
+//! from the facts that stay.
+//!
+//! (Mechanized as arithmetic lemmas: `OrderUpdates` of the bounds model.)
+
+use super::join::ordered;
+use super::order::{Bound, Order};
+use super::{Bounds, Fact, State, Val};
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::mir::{Local, Rvalue};
+
+/// How an update `d = d op v` moves `d`.
+struct Step {
+    /// the new value is at least the old one (otherwise: at most)
+    up: bool,
+    /// the new value differs from the old one
+    strict: bool,
+    /// the new value is the old one plus or minus one
+    by_one: bool,
+}
+
+impl Bounds<'_> {
+    /// The operation and the operands of integer arithmetic.
+    fn arithmetic(&self, rv: &Rvalue) -> Option<(BinOp, Option<Val>, Option<Val>)> {
+        let (Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b)) = rv else { return None };
+        Some((*op, self.val(a), self.val(b)))
+    }
+
+    /// The order between the integer `d = rv` and the operands of the arithmetic `rv` (none of which is `d`), from
+    /// the facts `s` before the assignment: see the module documentation.
+    pub(super) fn arithmetic_facts(&self, s: &State, d: Local, rv: &Rvalue) -> Vec<Fact> {
+        let Some((op, a, b)) = self.arithmetic(rv) else { return Vec::new() };
+        let (dv, unsigned) = (Val::L(d), self.is_unsigned(d));
+        let other = |v: &Option<Val>| v.clone().filter(|x| *x != dv);
+        let constant = |v: &Option<Val>| match v {
+            Some(Val::C(c)) => Some(*c),
+            _ => None,
+        };
+        match (op, other(&a), other(&b)) {
+            (BinOp::Rem, _, Some(y)) if unsigned => vec![Fact::Lt(dv, y)],
+            (BinOp::Div, Some(x), _) if unsigned => vec![Fact::Le(dv, x)],
+            (BinOp::Mul, Some(x), _) if unsigned && constant(&b).is_some_and(|c| c >= 1) => vec![Fact::Le(x, dv)],
+            (BinOp::Mul, _, Some(y)) if unsigned && constant(&a).is_some_and(|c| c >= 1) => vec![Fact::Le(y, dv)],
+            (BinOp::Sub, Some(x), _) => match constant(&b) {
+                Some(c) => [vec![ordered(dv.clone(), x.clone(), c > 0)], neighbours(s, &x, &dv, c, false)].concat(),
+                None if unsigned => vec![Fact::Le(dv, x)],
+                None => Vec::new(),
+            },
+            (BinOp::Add, x, y) => match (constant(&a), constant(&b)) {
+                (Some(c), _) | (_, Some(c)) => {
+                    let Some(x) = x.filter(|v| !matches!(v, Val::C(_))).or(y.filter(|v| !matches!(v, Val::C(_))))
+                    else {
+                        return Vec::new();
+                    };
+                    [vec![ordered(x.clone(), dv.clone(), c > 0)], neighbours(s, &x, &dv, c, true)].concat()
+                }
+                _ if unsigned => x.into_iter().chain(y).map(|v| Fact::Le(v, dv.clone())).collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    /// How `d = rv` moves `d`, if `rv` is computed from the old value of `d`: `d + c` and `d - c` for a constant
+    /// `c`, and for unsigned values `d + y`, `d - y`, `d / y` and `d % y`.
+    fn step(&self, d: Local, rv: &Rvalue) -> Option<Step> {
+        let (op, a, b) = self.arithmetic(rv)?;
+        let dv = Some(Val::L(d));
+        let amount = match (op, a == dv, b == dv) {
+            (BinOp::Add, true, false) | (BinOp::Sub | BinOp::Div | BinOp::Rem, true, _) => b,
+            (BinOp::Add, false, true) => a,
+            _ => return None,
+        };
+        let moved = |up: bool, c: u128| Step { up, strict: c > 0, by_one: c == 1 };
+        match (op, amount) {
+            (BinOp::Add, Some(Val::C(c))) => Some(moved(true, c)),
+            (BinOp::Sub, Some(Val::C(c))) => Some(moved(false, c)),
+            (BinOp::Add, _) if self.is_unsigned(d) => Some(moved(true, 0)),
+            (BinOp::Sub | BinOp::Div | BinOp::Rem, _) if self.is_unsigned(d) => Some(moved(false, 0)),
+            _ => None,
+        }
+    }
+
+    /// The facts that survive the assignment `d = rv` although they involve the old value of `d` (see the module
+    /// documentation): the orders between the bounds of the old value, and for an update the bounds the new value
+    /// keeps.
+    pub(super) fn carried_facts(&self, order: &Order, d: Local, rv: &Rvalue) -> Vec<Fact> {
+        let dv = Val::L(d);
+        let (below, above) = (order.neighbours(&dv, false), order.neighbours(&dv, true));
+        let mut out = projected(order, &dv, &below, &above);
+        let Some(step) = self.step(d, rv) else { return out };
+        let (behind, ahead) = if step.up { (below, above) } else { (above, below) };
+        // the bound `v` of the old value, on the side the step moves away from (`behind`) or towards
+        let bound = |v: Val, strict: bool, behind: bool| {
+            if step.up == behind { ordered(v, dv.clone(), strict) } else { ordered(dv.clone(), v, strict) }
+        };
+        out.extend(behind.into_iter().map(|(v, strict)| bound(v, strict || step.strict, true)));
+        if step.by_one {
+            out.extend(ahead.into_iter().filter(|(_, strict)| *strict).map(|(v, _)| bound(v, false, false)));
+        }
+        out
+    }
+}
+
+/// `d = x + 1` (`up`) or `d = x - 1`, for the amount `c = 1`: `d` is still at most every value above `x` (at least
+/// every value below `x`).
+fn neighbours(s: &State, x: &Val, d: &Val, c: u128, up: bool) -> Vec<Fact> {
+    if c != 1 {
+        return Vec::new();
+    }
+    let beyond = |f: &Fact| match f {
+        Fact::Lt(y, z) if up && y == x && z != d => Some(Fact::Le(d.clone(), z.clone())),
+        Fact::Lt(z, y) if !up && y == x && z != d => Some(Fact::Le(z.clone(), d.clone())),
+        _ => None,
+    };
+    s.iter().filter_map(beyond).collect()
+}
+
+/// The largest number of pairs of a lower and an upper bound that an overwritten local leaves as order facts: the
+/// facts of a state must not grow with the square of the bounds of each local (states of code that is not reached
+/// relate everything to everything).
+const MAX_PROJECTED: usize = 16;
+
+/// The orders that hold without the value `d`, which lies between the values `below` and `above` it: if another
+/// name of the value stays (an equal local, its constant), the bounds of that name; otherwise `x <= y` for every
+/// `x` below and `y` above (strict if one of the two orders is).
+fn projected(order: &Order, d: &Val, below: &[Bound], above: &[Bound]) -> Vec<Fact> {
+    let named = |(v, _): &&Bound| v != d;
+    if let Some(name) = order.equals(d).into_iter().next() {
+        let lower = below.iter().filter(named).map(|(x, strict)| (x.clone(), name.clone(), *strict));
+        let upper = above.iter().filter(named).map(|(y, strict)| (name.clone(), y.clone(), *strict));
+        return lower.chain(upper).filter_map(|(x, y, strict)| meaningful(x, y, strict)).collect();
+    }
+    if below.len() * above.len() > MAX_PROJECTED {
+        return Vec::new();
+    }
+    let pairs = below.iter().filter(named).flat_map(|l| above.iter().filter(named).map(move |u| (l, u)));
+    pairs.filter_map(|((x, sx), (y, sy))| meaningful(x.clone(), y.clone(), *sx || *sy)).collect()
+}
+
+/// `x < y` or `x <= y` as a fact, unless it says nothing (`x <= x`, an order of two constants).
+fn meaningful(x: Val, y: Val, strict: bool) -> Option<Fact> {
+    let trivial = x == y || matches!((&x, &y), (Val::C(_), Val::C(_)));
+    (!trivial).then(|| ordered(x, y, strict))
+}

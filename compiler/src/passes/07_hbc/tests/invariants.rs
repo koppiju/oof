@@ -1,0 +1,132 @@
+//! Loop invariants of the bounds analysis: order facts that hold when a loop is entered and that its body
+//! re-establishes are kept at the loop head.
+
+use super::*;
+
+/// Whether every bounds check of `f` in `src` (followed by an empty `main`) is proven.
+fn proven(src: &str, f: &str) -> bool {
+    run(&format!("{src}\nu8 main() {{ 0 }}")).all_proven(f, RtKind::BoundsCheck)
+}
+
+/// The number of bounds checks of `f` in `src` that stay.
+fn residual(src: &str, f: &str) -> usize {
+    run(&format!("{src}\nu8 main() {{ 0 }}")).reasons(f, RtKind::BoundsCheck).len()
+}
+
+/// `j <= i` holds at the entry (`j = i`) and is kept by `j -= 1`: with `i < hi <= a.len`, every access is proven.
+#[test]
+fn an_index_counted_down_from_another_stays_below_it() {
+    let insertion = "u0 insertion([]mut i64 a, usize lo, usize hi: hi <= a.len) { mut i := lo + 1\n \
+                     while i < hi { x := a[i]\n mut j := i\n \
+                     while j > lo && a[j - 1] > x { a[j] = a[j - 1]\n j -= 1 }\n a[j] = x\n i += 1 } }";
+    assert!(proven(insertion, "insertion"));
+}
+
+/// A counter that starts at the length and counts down stays at most the length; the element below it exists.
+#[test]
+fn a_countdown_from_the_length_stays_in_bounds() {
+    let reversed = "i64 f([]i64 a) { mut i64 s = 0\n n := a.len\n mut j := n\n while j > 0 { j -= 1\n s += a[j] }\n s }";
+    assert!(proven(reversed, "f"));
+    let heapsort = "u0 f([]mut i64 a) { n := a.len\n mut e := n\n \
+                    while e > 1 { e -= 1\n t := a[0]\n a[0] = a[e]\n a[e] = t } }";
+    assert!(proven(heapsort, "f"));
+}
+
+/// Two indices that move towards each other: the upper one only decreases, the lower one stays below it.
+#[test]
+fn indices_moving_towards_each_other_stay_in_bounds() {
+    let reverse = "u0 f([]mut u8 w) { if w.len < 2 { return }\n mut i := 0usize\n mut j := w.len - 1\n \
+                   while i < j { t := w[i]\n w[i] = w[j]\n w[j] = t\n i += 1\n j -= 1 } }";
+    assert!(proven(reverse, "f"));
+}
+
+/// `1 <= i` is an invariant of a loop that counts up from 1, so `i - 1` is an index below `i`.
+#[test]
+fn a_counter_stays_at_least_its_start() {
+    let pairs = "i64 f([]i64 a) { mut i64 s = 0\n mut i := 1usize\n \
+                 while i < a.len { s += a[i] - a[i - 1]\n i += 1 }\n s }";
+    assert!(proven(pairs, "f"));
+}
+
+/// The sift-up loop of a binary heap: `i < len` is kept by `i = (i - 1) / 2`.
+#[test]
+fn a_heap_parent_stays_in_bounds() {
+    let sift_up = "u0 f([]mut i64 a) { if a.len == 0 { return }\n mut i := a.len - 1\n \
+                   while i > 0 { p := (i - 1) / 2\n if a[p] <= a[i] { break }\n \
+                   t := a[p]\n a[p] = a[i]\n a[i] = t\n i = p } }";
+    assert!(proven(sift_up, "f"));
+}
+
+/// A value chosen by a branch is below what both choices are below.
+#[test]
+fn a_value_from_two_branches_keeps_their_common_bound() {
+    let clamp = "u32 f([u32; 32] hist, usize l) { k := if l < 31 { l } else { 31 }\n hist[k] }";
+    assert!(proven(clamp, "f"));
+    let either = "i64 f([]i64 a, usize i, usize j, u1 c) { if i >= a.len { return 0 }\n \
+                  if j >= a.len { return 0 }\n mut m := i\n if c { m = j }\n a[m] }";
+    assert!(proven(either, "f"));
+}
+
+/// A candidate that the body breaks on one path is not an invariant.
+#[test]
+fn an_invariant_broken_on_one_path_is_dropped() {
+    let grows = "i64 f([]i64 a, usize i, u1 c) { if i >= a.len { return 0 }\n mut j := i\n mut i64 s = 0\n \
+                 while j > 0 { if c { j += 2 } else { j -= 1 }\n s += a[j] }\n s }";
+    assert_eq!(residual(grows, "f"), 1);
+    // the same loop without the growing path is proven
+    let shrinks = "i64 f([]i64 a, usize i, u1 c) { if i >= a.len { return 0 }\n mut j := i\n mut i64 s = 0\n \
+                   while j > 0 { j -= 1\n s += a[j] }\n s }";
+    assert!(proven(shrinks, "f"));
+}
+
+/// A step of two does not keep `i <= n` (only a step of one turns `i < n` into `i + 1 <= n`).
+#[test]
+fn a_step_of_two_may_pass_the_bound() {
+    let by = |step: usize| {
+        format!(
+            "i64 f([]i64 a) {{ n := a.len\n mut i := 0usize\n while i < n {{ i += {step} }}\n \
+             if i > 0 {{ return a[i - 1] }}\n 0 }}"
+        )
+    };
+    assert!(proven(&by(1), "f"));
+    assert_eq!(residual(&by(2), "f"), 1);
+}
+
+/// The invariant is relative to the length: a body that shrinks the array ends it.
+#[test]
+fn a_loop_that_shrinks_the_array_keeps_no_bound() {
+    let pops = "i64 f(&mut [i64] v) { mut i64 s = 0\n n := v.len\n mut j := n\n \
+                while j > 0 { j -= 1\n s += v[j]\n discard v.pop() }\n s }";
+    assert_eq!(residual(pops, "f"), 1);
+}
+
+/// A value assigned from a call or from data is not related to the old one.
+#[test]
+fn an_index_from_a_call_keeps_no_bound() {
+    let src = "usize next(usize j) { j * 7 }\n\
+               i64 f([]i64 a, usize i) { if i >= a.len { return 0 }\n mut j := i\n mut i64 s = 0\n \
+               while j > 0 { j = next(j)\n s += a[j] }\n s }";
+    assert_eq!(residual(src, "f"), 1);
+}
+
+/// A signed counter that counts down loses `0 <= i`: the converted index may be huge.
+#[test]
+fn a_signed_countdown_is_not_known_to_stay_non_negative() {
+    let src = "i64 f([]i64 a) { mut i64 s = 0\n mut i32 i = 3\n \
+               while i > -3 { i -= 1\n if i < a.len as i32 { s += a[i as usize] } }\n s }";
+    assert_eq!(residual(src, "f"), 1);
+}
+
+/// A check proven in the first round of a loop and not in a later one still leaves the fact of the passed check
+/// for the accesses after it.
+#[test]
+fn a_check_that_stays_subsumes_the_later_ones_in_the_loop() {
+    let src = "struct V(i64 d)\n@copy struct Item(i64 key, &mut V v)\nstruct Heap([Item] items)\n\
+               u0 f(&mut Heap h) { if h.items.len == 0 { return }\n mut i := h.items.len - 1\n \
+               while i > 0 { p := (i - 1) / 2\n if h.items[p].key <= h.items[i].key { break }\n \
+               t := h.items[p]\n h.items[p] = h.items[i]\n h.items[i] = t\n i = p } }";
+    let o = run(&format!("{src}\nu8 main() {{ 0 }}"));
+    let v = o.verdicts("f", RtKind::BoundsCheck);
+    let stay = v.iter().filter(|v| matches!(v, Verdict::Residual(_))).count();
+    assert!(stay < v.len(), "the repeated reads of `h.items[p]` are subsumed: {v:?}");
+}
