@@ -406,8 +406,9 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
             "move values whose types contain no links, or that are built in this function and never linked.",
         ),
         RtKind::LockAcquire => out.push(
-            "keep `lock` blocks on shared-mutable storage short: the operation waits while another thread holds the \
-             lock.",
+            "use the storage only while no other context that locks it runs (before the contexts start, after their \
+             promises are joined): such a block acquires nothing. Otherwise keep the block short: the operation \
+             waits while another thread holds the lock.",
         ),
         RtKind::Assumption => out.push(
             "establish the condition by a test that the compiler sees (`if`, `while`), and \

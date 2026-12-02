@@ -32,6 +32,8 @@ struct Directives {
     /// compile with optimized instrumentation only (`//@ hbc: optimized`): no differential run with full
     /// instrumentation
     hbc_optimized: bool,
+    /// compile with `--atomic-locks` (`//@ atomic-locks`)
+    atomic_locks: bool,
 }
 
 fn directives(src: &str) -> Directives {
@@ -50,6 +52,7 @@ fn directives(src: &str) -> Directives {
             "compile-fail" => d.compile_fail = Some(val),
             "report" => d.report.push(val),
             "report-all" => d.report_all.push(val),
+            "atomic-locks" => d.atomic_locks = true,
             "hbc" => match val.as_str() {
                 "full" => d.hbc_full = true,
                 "optimized" => d.hbc_optimized = true,
@@ -79,7 +82,8 @@ fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
     let exe = out_dir.join(&name);
     let mode = if d.hbc_full { HbcMode::Full } else { HbcMode::Optimized };
 
-    let result = compile(path, Some(&exe), Options { hbc: mode, ownership_repr: repr, ..Options::default() });
+    let options = Options { hbc: mode, ownership_repr: repr, atomic_locks: d.atomic_locks, ..Options::default() };
+    let result = compile(path, Some(&exe), options);
     if let Some(text) = &d.compile_fail {
         return match result {
             Ok(_) => Err(format!("expected a compile error containing `{text}`, but compilation succeeded")),
@@ -95,8 +99,7 @@ fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
         }
     }
     if !d.report_all.is_empty() {
-        let options = Options { hbc: mode, ownership_repr: repr, report_explicit: true, ..Options::default() };
-        let all = compile(path, None, options).map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
+        let all = compile(path, None, Options { report_explicit: true, ..options }).map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
         let text = report::text::render(&all.report);
         if let Some(r) = d.report_all.iter().find(|r| !text.contains(r.as_str())) {
             return Err(format!("expected the report with `--report=all` to contain `{r}`, report:\n{text}"));
@@ -213,7 +216,7 @@ fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
 }
 
 /// Builds every program of `files` with the sanitizer flags `cflags` (through `OOFC_CFLAGS`) in both modes of hybrid
-/// borrow checking and runs it. Returns the runs that fail or whose stderr mentions `sanitizer`, or `None` if the C
+/// borrow checking (only in the one its `//@ hbc` directive names, if any) and runs it. Returns the runs that fail or whose stderr mentions `sanitizer`, or `None` if the C
 /// compiler cannot build with the sanitizer.
 fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(&str, &str)]) -> Option<Vec<String>> {
     disable_core_dumps();
@@ -222,7 +225,13 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
     let mut failures = Vec::new();
     for f in files {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
-        for mode in ["optimized", "full"] {
+        let d = directives(&std::fs::read_to_string(f).unwrap());
+        let modes = match (d.hbc_full, d.hbc_optimized) {
+            (true, _) => &["full"][..],
+            (_, true) => &["optimized"][..],
+            _ => &["optimized", "full"][..],
+        };
+        for mode in modes {
             let exe = out_dir.join(format!("{name}.{mode}"));
             let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
                 .env("OOFC_CFLAGS", cflags)
@@ -231,6 +240,7 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
                 .arg("-o")
                 .arg(&exe)
                 .arg(format!("--hbc={mode}"))
+                .args(d.atomic_locks.then_some("--atomic-locks"))
                 .output()
                 .expect("run the compiler");
             if !built.status.success() {
@@ -247,13 +257,13 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
     Some(failures)
 }
 
-/// The concurrent programs (`concurrency_*` with `//@ run`) are free of data races: built with ThreadSanitizer
-/// (`OOFC_CFLAGS=-fsanitize=thread`) in both modes of hybrid borrow checking, they run without reports. Skipped if
-/// the C compiler cannot build with ThreadSanitizer.
+/// The concurrent programs (`//@ run` programs that start contexts or use shared-mutable storage, whose locks may be
+/// erased) are free of data races: built with ThreadSanitizer (`OOFC_CFLAGS=-fsanitize=thread`) in both modes of
+/// hybrid borrow checking, they run without reports. Skipped if the C compiler cannot build with ThreadSanitizer.
 #[test]
 fn concurrent_programs_are_race_free() {
-    let concurrent = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("concurrency_"));
-    let files = run_programs_where(|p, _| concurrent(p));
+    let concurrent = |src: &str| src.contains("context {") || src.split(|c: char| !c.is_alphanumeric()).any(|w| w == "smu");
+    let files = run_programs_where(|_, src| concurrent(src));
     if let Some(failures) = sanitized_failures(&files, "-fsanitize=thread -g", "ThreadSanitizer", &[]) {
         assert!(failures.is_empty(), "data races or failures:\n{}", failures.join("\n"));
     }

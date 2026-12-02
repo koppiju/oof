@@ -80,7 +80,7 @@ pub fn summary(sum: &ReportSummary) -> String {
         optional(sum.blocking, "blocking", "blocking"),
         optional(sum.tests, "test", "tests"),
         plural(sum.functions, "function", "functions"),
-        disabled_note(sum),
+        disabled_note(sum) + &locks_note(sum),
     )
 }
 
@@ -99,6 +99,22 @@ pub fn kinds_of_checks(sum: &ReportSummary) -> String {
         }
     }
     out
+}
+
+/// `; locks: 3 `lock` blocks: 2 never contended (no lock), 1 atomic, 0 acquire a lock` if the report covers the
+/// operations the program writes itself and the program has `lock` blocks on shared-mutable storage, else empty.
+pub fn locks_note(sum: &ReportSummary) -> String {
+    match sum.locks {
+        None => String::new(),
+        Some(l) => format!(
+            "; locks: {} `lock` {}: {} never contended (no lock), {} atomic, {} acquire a lock",
+            l.blocks,
+            if l.blocks == 1 { "block" } else { "blocks" },
+            l.erased,
+            l.atomic,
+            l.kept
+        ),
+    }
 }
 
 /// `; N ownership cycle checks disabled ...` if `--no-cycle-checks` removed checks, else empty: appended to both

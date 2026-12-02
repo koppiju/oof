@@ -1,0 +1,23 @@
+//@ run
+// The contexts write `log` while `main` writes it too, and all blocks push (not one word): real locks. The blocks
+// of `counter` after the joins are free. The block that takes both keeps one lock of two.
+//@ report-all: 1 never contended (no lock), 0 atomic, 2 acquire a lock
+//@ report-all: another thread may be in the `lock` block at locks_kept.oof:
+use std.io
+
+smu [i64] log = new [i64]
+smu i64 counter = 0
+
+u0 note(i64 x) {
+    lock log as mut l { l.push(x) }
+}
+
+u8 main() {
+    mut ps := new [Promise[u0]]
+    for i in 0..4 { ps.push(context { for k in 0..100 { note(k as i64) } }) }
+    note(7)
+    lock log as mut l, counter as mut c { c += l.len as i64 - l.len as i64 + 1 }
+    for p in ps { p->join() }
+    lock log as l, counter as c { io::println(f"{l.len} {c}") }
+    0
+}

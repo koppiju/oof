@@ -13,8 +13,127 @@ fn deadlock_checks_outside_of_locks_are_proven() {
     let o = run("smu i64 c = 0\nu0 add() { lock c as mut v { v += 1 } }\n\
                  u8 main() { p := context { 1 }\n i32 r = Promise::join(p)\n smu i64 d = 0\n lock d as mut v { v = 2 }\n 0 }");
     assert!(o.all_proven("main", RtKind::DeadlockCheck));
-    assert!(o.verdicts("main", RtKind::LockAcquire).iter().all(|v| matches!(v, Verdict::Residual(_))));
+    // no context runs while `main` locks `d`: nothing is acquired
+    assert!(o.all_proven("main", RtKind::LockAcquire));
     assert!(errors(&o).is_empty(), "{:?}", errors(&o));
+}
+
+/// The `lock` blocks of the item with the path `item` (a function, or a context `f::context#1`), in id order:
+/// `true` for the blocks that acquire nothing.
+fn erased(o: &Out, item: &str) -> Vec<bool> {
+    let entries = o.hbc.table.entries.iter();
+    entries
+        .filter(|e| e.info.id.kind == RtKind::LockAcquire)
+        .filter(|e| crate::utils::items::item_path(&o.program, e.info.id.item) == item)
+        .map(|e| e.verdict == Verdict::Proven)
+        .collect()
+}
+
+#[test]
+fn locks_are_erased_where_no_other_context_is_alive() {
+    // before the start, in the only context while `main` waits in the join, and after the join
+    let o = run("smu [i64] c = new [i64]
+                 u8 main() { lock c as mut v { v.push(1) }
+ p := context { lock c as mut v { v.push(2) } }
+                  Promise::join(p)
+ lock c as v { }
+ 0 }");
+    assert_eq!(erased(&o, "main"), [true, true]);
+    assert_eq!(erased(&o, "main::context#1"), [true]);
+    assert_eq!(o.hbc.table.locks.erased, 3);
+    // `main` locks while the context runs: both blocks keep the lock, the block after the join does not
+    let o = run("smu [i64] c = new [i64]
+                 u8 main() { p := context { lock c as mut v { v.push(2) } }
+ lock c as mut v { v.push(1) }
+                  Promise::join(p)
+ lock c as v { }
+ 0 }");
+    assert_eq!(erased(&o, "main"), [false, true]);
+    assert_eq!(erased(&o, "main::context#1"), [false]);
+}
+
+#[test]
+fn read_locks_do_not_contend_with_each_other() {
+    let src = |write: &str| {
+        format!(
+            "smu [i64] c = new [i64]
+i64 len() {{ mut n := 0i64
+ lock c as v {{ n = v.len as i64 }}
+ n }}
+             u8 main() {{ p := context {{ len() }}
+ q := context {{ len() }}
+ {write}
+              i64 a = Promise::join(p)
+ i64 b = Promise::join(q)
+ 0 }}"
+        )
+    };
+    assert_eq!(erased(&run(&src("")), "len"), [true]);
+    assert_eq!(erased(&run(&src("lock c as mut v { v.push(1) }")), "len"), [false]);
+}
+
+#[test]
+fn contexts_started_in_a_loop_contend_with_themselves() {
+    let o = run("smu [i64] c = new [i64]
+                 u8 main() { mut ps := new [Promise[u0]]
+                  for i in 0..4 { ps.push(context { lock c as mut v { v.push(1) } }) }
+                  for p in ps { Promise::join(p) }
+ lock c as v { }
+ 0 }");
+    assert_eq!(erased(&o, "main::context#1"), [false]);
+    assert_eq!(erased(&o, "main"), [true]);
+}
+
+#[test]
+fn a_promise_that_leaves_its_function_keeps_every_lock() {
+    let o = run("smu [i64] c = new [i64]
+                 Promise[u0] start() { context { lock c as mut v { v.push(1) } } }
+                 u8 main() { p := start()
+ Promise::join(p)
+ lock c as v { }
+ 0 }");
+    assert_eq!(erased(&o, "main"), [false]);
+    assert_eq!(erased(&o, "start::context#1"), [false]);
+}
+
+#[test]
+fn blocks_held_around_a_call_that_starts_contexts_overlap_with_them() {
+    let o = run("smu [i64] c = new [i64]
+smu [i64] d = new [i64]
+                 u0 work() { p := context { lock c as mut v { v.push(1) }
+ lock d as mut v { v.push(1) } }
+                  Promise::join(p) }
+                 u8 main() { lock c as v { }
+ lock d as mut w { assume unlocked
+ work() }
+ 0 }");
+    // the context waits for `d` (held by `main` around the call), never for `c`
+    assert_eq!(erased(&o, "work::context#1"), [true, false]);
+}
+
+#[test]
+fn one_word_globals_with_single_access_blocks_become_atomic() {
+    let src = |block: &str| {
+        format!(
+            "smu i64 hits = 0
+u0 work() {{ {block} }}
+             u8 main() {{ p := context {{ work() }}
+ work()
+ Promise::join(p)
+ 0 }}"
+        )
+    };
+    let atomic = |src: &str| run_with(src, crate::passes::hbc::Settings { atomic_locks: true, ..Default::default() });
+    let o = atomic(&src("lock hits as mut h { h += 1 }"));
+    assert_eq!(o.hbc.table.locks.atomic, 1);
+    assert!(o.all_proven("work", RtKind::LockAcquire));
+    // only with `--atomic-locks` (D186)
+    let o = run(&src("lock hits as mut h { h += 1 }"));
+    assert_eq!((o.hbc.table.locks.atomic, o.hbc.table.locks.kept), (0, 1));
+    // two accesses in one block need the lock
+    let o = atomic(&src("lock hits as mut h { h += 1
+ h *= 2 }"));
+    assert_eq!((o.hbc.table.locks.atomic, o.hbc.table.locks.kept), (0, 1));
 }
 
 #[test]
@@ -168,4 +287,21 @@ fn context_views_and_definite_conflicts() {
                  p := context { &mut A l = &mut a\n l.t = 3 }\n i32 b = a.t\n \
                  Promise::join(p)\n 0 }");
     assert!(errors(&o).iter().any(|e| e.contains("`a` cannot be read here: a running context uses it")));
+}
+
+/// Every context thread runs the initializers of the `@tls` globals when it starts: their blocks may overlap with
+/// the blocks of the thread that starts the context.
+#[test]
+fn blocks_in_initializers_of_thread_locals_overlap_with_the_surroundings_of_contexts() {
+    let o = run("smu i64 c = 0
+i64 seed() { lock c as mut v { v += 1 }
+ 0 }
+@tls mut i64 t = seed()
+u8 main() { p := context { 1 }
+ lock c as mut v { v += 1 }
+ i32 r = Promise::join(p)
+ 0 }");
+    assert_eq!(erased(&o, "main"), [false]);
+    assert_eq!(erased(&o, "seed"), [false]);
+    assert!(errors(&o).is_empty(), "{:?}", errors(&o));
 }

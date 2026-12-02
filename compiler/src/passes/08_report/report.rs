@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use self::held_views::Registrations;
 use crate::datastructures::instrumentation::{
-    CheckRef, Classified, EntryKind, HbcMode, InstrTable, ItemReport, Reason, ReasonKind, Report, ReportEntry,
-    ReportSummary, SiteRole, Verdict, needed_by,
+    CheckRef, Classified, EntryKind, HbcMode, InstrTable, ItemReport, LockBlock, Reason, ReasonKind, Report,
+    ReportEntry, ReportLock, ReportLockTarget, ReportSummary, SiteRole, Verdict, needed_by,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{InstrId, RtKind};
@@ -64,6 +64,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
             HbcMode::Optimized => "optimized".into(),
         },
         instrumented: table.total(),
+        locks: Some(table.locks).filter(|l| explicit && l.blocks > 0),
         ..Default::default()
     };
     let readers_of = Readers::new(table, explicit);
@@ -184,7 +185,23 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
     });
     summary.functions = out.len();
     let items: Vec<ItemReport> = out.into_iter().map(|(_, r)| r).collect();
-    Report { items, summary, stack: None }
+    Report { items, summary, stack: None, locks: lock_blocks(program, table) }
+}
+
+/// The `lock` blocks on shared-mutable storage with their lowering, in the order of their acquisitions.
+fn lock_blocks(program: &Program, table: &InstrTable) -> Vec<ReportLock> {
+    let span = |id: InstrId| table.entries.iter().find(|e| e.info.id == id).map(|e| e.info.origin.span.lo);
+    let block = |b: &LockBlock| {
+        let (file, line, col) = short_location(program, def_module(program, b.id.item), span(b.id).unwrap_or(0));
+        let targets = b.targets.iter().map(|(t, l)| ReportLockTarget { target: t.clone(), lowering: *l });
+        ReportLock {
+            item: item_path(program, b.id.item),
+            location: format!("{file}:{line}:{col}"),
+            lowering: b.cost(),
+            targets: targets.collect(),
+        }
+    };
+    table.lock_blocks.iter().map(block).collect()
 }
 
 /// Whether the program writes the operation `e` itself, so that the report lists it only on request: the locks and
@@ -454,6 +471,6 @@ pub fn summary_line(report: &Report) -> String {
         plural(s.functions, "function", "functions"),
         s.eliminated,
         s.instrumented,
-        text::disabled_note(s),
+        text::disabled_note(s) + &text::locks_note(s),
     )
 }

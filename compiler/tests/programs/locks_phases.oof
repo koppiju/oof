@@ -1,0 +1,19 @@
+//@ run
+// Pay-as-you-go locks: `total` is set up before any context exists, updated by one context while `main` waits for
+// it, and read after the join. No two threads are ever inside a block at the same time: no lock is acquired.
+//@ report-all: 3 never contended (no lock), 0 atomic, 0 acquire a lock
+use std.io
+
+smu i64 total = 0
+
+u8 main() {
+    for i in 0..1000 { lock total as mut t { t += i as i64 } }
+    w := context {
+        for i in 0..1000 { lock total as mut t { t += 1 } }
+    }
+    w->join()
+    mut s := 0i64
+    for i in 0..1000 { lock total as t { s += t } }
+    io::println(f"{s}")
+    0
+}

@@ -2,10 +2,12 @@
 
 use std::collections::HashSet;
 
-use crate::datastructures::ir::mir::{Body, Const, InstrId, Operand, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{
+    Body, Const, InstrId, Operand, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+};
 
 /// Removes the runtime operations with the given ids: `Rt` statements are deleted (a test of a memory predicate is
-/// replaced by storing `true`, its result), lifetime checks of destruction groups and the sites of calls (relocation
+/// replaced by storing `true`, its result; a lock acquisition loses its targets), lifetime checks of destruction groups and the sites of calls (relocation
 /// checks of `push`, operations of context starts) are detached (the group / the call itself stays).
 pub(crate) fn remove(body: &mut Body, ids: &HashSet<InstrId>) {
     if ids.is_empty() {
@@ -13,8 +15,13 @@ pub(crate) fn remove(body: &mut Body, ids: &HashSet<InstrId>) {
     }
     for bb in &mut body.blocks {
         bb.statements.retain_mut(|st| {
-            let StatementKind::Rt(op) = &st.kind else { return true };
+            let StatementKind::Rt(op) = &mut st.kind else { return true };
             if !ids.contains(&op.id) {
+                return true;
+            }
+            // a `lock` block without locks stays, as the boundary of the block for the analyses
+            if let RtOpKind::AcquireLocks { targets } = &mut op.kind {
+                targets.clear();
                 return true;
             }
             match &op.test {
@@ -86,6 +93,7 @@ mod tests {
             in_place: Default::default(),
             lenders: Default::default(),
             lending_flags: Default::default(),
+            locks: Default::default(),
         };
         let ids: HashSet<InstrId> = [id(RtKind::LinkCount, 0), id(RtKind::LifetimeCheck, 0)].into();
         remove(&mut body, &ids);
@@ -120,6 +128,7 @@ mod tests {
             in_place: Default::default(),
             lenders: Default::default(),
             lending_flags: Default::default(),
+            locks: Default::default(),
         };
         remove(&mut body, &HashSet::from([id]));
         let [st] = body.blocks[0].statements.as_slice() else { panic!("the test is replaced") };

@@ -226,6 +226,7 @@ pub(crate) fn lower_body(
             in_place: Default::default(),
             lenders: Default::default(),
             lending_flags: Default::default(),
+            locks: Default::default(),
     };
     let mut b = Builder {
         tcx,

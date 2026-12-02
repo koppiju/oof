@@ -59,7 +59,7 @@ pub fn groups(report: &Report) -> Vec<Group<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::datastructures::instrumentation::{ItemReport, ReportSummary};
+    use crate::datastructures::instrumentation::ItemReport;
     use crate::datastructures::span::Span;
     use crate::datastructures::types::def::ModuleId;
 
@@ -96,7 +96,7 @@ mod tests {
             ],
         };
         let g = ItemReport { item: "g".into(), location: "a.oof:5".into(), entries: vec![entry("L0001", EntryKind::Check, &[])] };
-        let report = Report { items: vec![f, g], summary: ReportSummary::default(), stack: None };
+        let report = Report { items: vec![f, g], ..Report::default() };
         let groups = groups(&report);
         let shape: Vec<(&str, &str, Vec<&str>)> =
             groups.iter().map(|g| (g.item, g.head.id.as_str(), g.bookkeeping.iter().map(|(_, b)| b.id.as_str()).collect())).collect();

@@ -4,6 +4,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
 
 static const oofrt_site site = {"L0001", "test", "test.oof", 1, 1, NULL};
 
@@ -25,6 +27,195 @@ static void count_up(void *p) {
         oofrt_unlock(&e->root, &exclusive, 1);
     }
     e->result = oofrt_cancelled() ? -1 : 1;
+}
+
+static void sleep_ms(long ms) {
+    struct timespec ts = {ms / 1000, (ms % 1000) * 1000000};
+    nanosleep(&ts, NULL);
+}
+
+/* fair locks: readers that keep arriving with overlapping read locks (held for a millisecond each) hardly ever let the
+ * reader count drop to zero */
+typedef struct reader_env {
+    oofrt_header *root;
+    const uint32_t *stop;
+    uint32_t *reads;
+} reader_env;
+
+static void keep_reading(void *p) {
+    reader_env *e = p;
+    bool shared = false;
+    while (!__atomic_load_n(e->stop, __ATOMIC_ACQUIRE)) {
+        oofrt_lock(&e->root, &shared, 1, &site);
+        sleep_ms(1);
+        oofrt_unlock(&e->root, &shared, 1);
+        __atomic_add_fetch(e->reads, 1, __ATOMIC_RELAXED);
+    }
+}
+
+typedef struct writer_env {
+    oofrt_header *root;
+    uint32_t *written;
+} writer_env;
+
+static void write_once(void *p) {
+    writer_env *e = p;
+    bool exclusive = true;
+    oofrt_lock(&e->root, &exclusive, 1, &site);
+    oofrt_check_access(e->root, true, true, &site);
+    __atomic_store_n(e->written, 1, __ATOMIC_RELEASE);
+    oofrt_unlock(&e->root, &exclusive, 1);
+}
+
+/* mixed readers and writers: a writer is alone in the lock, readers only share it with readers */
+typedef struct mixed_env {
+    oofrt_header *root;
+    unsigned seed;
+    uint32_t *writers, *readers, *violations;
+    long *value;
+} mixed_env;
+
+static void mixed_locking(void *p) {
+    mixed_env *e = p;
+    for (int i = 0; i < 5000; i++) {
+        bool write = rand_r(&e->seed) % 4 == 0;
+        oofrt_lock(&e->root, &write, 1, &site);
+        oofrt_check_access(e->root, write, true, &site);
+        uint32_t *inside = write ? e->writers : e->readers;
+        __atomic_add_fetch(inside, 1, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(e->writers, __ATOMIC_SEQ_CST) > (write ? 1u : 0u) ||
+            (write && __atomic_load_n(e->readers, __ATOMIC_SEQ_CST) != 0)) {
+            __atomic_add_fetch(e->violations, 1, __ATOMIC_SEQ_CST);
+        }
+        if (write) {
+            *e->value += 1;
+        }
+        __atomic_sub_fetch(inside, 1, __ATOMIC_SEQ_CST);
+        oofrt_unlock(&e->root, &write, 1);
+    }
+}
+
+/* A writer gets the lock while four readers keep taking it (strict FIFO hand-off, D183): with a reader-preferring
+ * lock the readers overlap and the writer waits for as long as they run. */
+static void fair_lock_tests(void) {
+    oofrt_frame_header smu = OOFRT_SMU_FRAME_HEADER;
+    uint32_t writers = 0, inside_readers = 0, violations = 0;
+    long value = 0;
+    oofrt_task *mixed[8];
+    for (unsigned i = 0; i < 8; i++) {
+        mixed_env *e = oofrt_env_alloc(sizeof *e);
+        *e = (mixed_env){smu.words, i + 1, &writers, &inside_readers, &violations, &value};
+        mixed[i] = oofrt_task_new(mixed_locking, e, NULL);
+        oofrt_task_start(mixed[i]);
+    }
+    for (int i = 0; i < 8; i++) {
+        oofrt_task_join(mixed[i]);
+        oofrt_task_free(mixed[i]);
+    }
+    assert(violations == 0 && value > 0);
+    assert(*oofrt_views_of(smu.words) == (int64_t)OOFRT_SMU_UNLOCKED);
+
+    uint32_t stop = 0, reads = 0, written = 0;
+    oofrt_task *readers[4];
+    for (int i = 0; i < 4; i++) {
+        reader_env *e = oofrt_env_alloc(sizeof *e);
+        *e = (reader_env){smu.words, &stop, &reads};
+        readers[i] = oofrt_task_new(keep_reading, e, NULL);
+        oofrt_task_start(readers[i]);
+    }
+    while (__atomic_load_n(&reads, __ATOMIC_RELAXED) < 100) {
+        sleep_ms(1);
+    }
+    writer_env *w = oofrt_env_alloc(sizeof *w);
+    *w = (writer_env){smu.words, &written};
+    oofrt_task *writer = oofrt_task_new(write_once, w, NULL);
+    oofrt_task_start(writer);
+    for (int ms = 0; !__atomic_load_n(&written, __ATOMIC_ACQUIRE); ms++) {
+        if (ms == 10000) {
+            fprintf(stderr, "a writer starved while readers kept arriving\n");
+            exit(1);
+        }
+        sleep_ms(1);
+    }
+    uint32_t before = __atomic_load_n(&reads, __ATOMIC_RELAXED);
+    while (__atomic_load_n(&reads, __ATOMIC_RELAXED) < before + 100) {
+        sleep_ms(1); /* the readers go on after the writer */
+    }
+    __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
+    for (int i = 0; i < 4; i++) {
+        oofrt_task_join(readers[i]);
+        oofrt_task_free(readers[i]);
+    }
+    oofrt_task_join(writer);
+    oofrt_task_free(writer);
+    assert(*oofrt_views_of(smu.words) == (int64_t)OOFRT_SMU_UNLOCKED);
+}
+
+/* cancellation (D183): acquiring a lock is not a cancellation point, a join is */
+typedef struct cancel_env {
+    oofrt_header *root;
+    oofrt_task *task;
+    long value;
+    bool cancelled_in_block;
+} cancel_env;
+
+/* waits for the lock (held by `main`) and runs its block, although it is cancelled while it waits */
+static void locked_increment(void *p) {
+    cancel_env *e = p;
+    bool exclusive = true;
+    oofrt_lock(&e->root, &exclusive, 1, &site);
+    e->value += 1;
+    e->cancelled_in_block = oofrt_cancelled();
+    oofrt_unlock(&e->root, &exclusive, 1);
+}
+
+static void cancel_task(void *p) {
+    oofrt_task_cancel(((cancel_env *)p)->task);
+}
+
+/* runs until it observes a cancellation */
+static void until_cancelled(void *p) {
+    (void)p;
+    while (!oofrt_cancelled()) {
+        sleep_ms(1);
+    }
+}
+
+/* starts `until_cancelled` and joins it: the join passes the cancellation of this context on */
+static void join_inner(void *p) {
+    (void)p;
+    oofrt_task *inner = oofrt_task_new(until_cancelled, oofrt_env_alloc(1), NULL);
+    oofrt_task_start(inner);
+    oofrt_task_join(inner);
+    oofrt_task_free(inner);
+}
+
+static void cancellation_tests(void) {
+    oofrt_frame_header smu = OOFRT_SMU_FRAME_HEADER;
+    cancel_env e = {smu.words, NULL, 0, false};
+    bool exclusive = true;
+    oofrt_lock(&e.root, &exclusive, 1, &site);
+    cancel_env *env = oofrt_env_alloc(sizeof *env);
+    *env = e;
+    oofrt_task *waiter = oofrt_task_new(locked_increment, env, NULL);
+    oofrt_task_start(waiter);
+    sleep_ms(20); /* the waiter is parked on the lock (most likely; the outcome is the same if not) */
+    cancel_env *c = oofrt_env_alloc(sizeof *c);
+    *c = (cancel_env){NULL, waiter, 0, false};
+    oofrt_task *canceller = oofrt_task_new(cancel_task, c, NULL);
+    oofrt_task_start(canceller);
+    sleep_ms(20);
+    oofrt_unlock(&e.root, &exclusive, 1);
+    oofrt_task_join(canceller); /* returns once the cancelled waiter has run its block */
+    assert(env->value == 1 && env->cancelled_in_block);
+    oofrt_task_free(canceller);
+    oofrt_task_free(waiter);
+
+    oofrt_task *outer = oofrt_task_new(join_inner, oofrt_env_alloc(1), NULL);
+    oofrt_task_start(outer);
+    sleep_ms(5);
+    oofrt_task_cancel(outer); /* returns only if the inner context observed the cancellation */
+    oofrt_task_free(outer);
 }
 
 /* the registry of exposed objects */
@@ -164,6 +355,7 @@ static void work_list_tests(void) {
 }
 
 int main(void) {
+    alarm(60); /* a starved or deadlocked test fails instead of hanging */
     /* allocation gives a zeroed header and an aligned payload */
     long *p = oofrt_alloc(sizeof(long), _Alignof(long), OOFRT_HEADER_WORDS);
     oofrt_header *h = oofrt_header_of(p);
@@ -295,6 +487,8 @@ int main(void) {
     oofrt_free(p, OOFRT_HEADER_WORDS);
     exposure_tests();
     concurrency_tests();
+    fair_lock_tests();
+    cancellation_tests();
     work_list_tests();
     puts("ok");
     return 0;

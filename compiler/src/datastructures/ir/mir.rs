@@ -54,6 +54,28 @@ pub struct Body {
     /// The link parameters that take a hidden *lending flag* (D193): some calls pass a lent link for them, others
     /// do not; the flag tells the accesses through the parameter which one it is (`Lent::IfLent`).
     pub lending_flags: Vec<Local>,
+    /// How the `lock` blocks of the body on shared-mutable storage are lowered where they do not acquire locks
+    /// (decided by hybrid borrow checking, `passes::hbc::concurrency::locks`).
+    pub locks: LockLowering,
+}
+
+/// The lowering of the `lock` blocks of a body whose targets hybrid borrow checking removed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LockLowering {
+    /// the link bindings of the blocks that are one atomic access to a shared-mutable global
+    pub atomic: std::collections::BTreeMap<Local, AtomicLock>,
+    /// whether a block without targets still counts as a held lock (a deadlock check of the program reads the
+    /// count)
+    pub count_erased: bool,
+}
+
+/// A `lock` block lowered to one atomic access: the block works on a private copy of the global.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtomicLock {
+    pub global: DefId,
+    /// a write block: its assignment through the binding is a compare-and-swap loop; a read block loads the copy
+    /// once, at the binding
+    pub write: bool,
 }
 
 impl Body {
@@ -322,7 +344,8 @@ pub enum StatementKind {
     /// (`hbc::conditions`) or reports a compile error, and then removes the statement; it never generates code.
     CondObligation(Box<CondObligation>),
     /// releases the reader-writer locks of shared-mutable roots acquired by an `AcquireLocks` with the same targets
-    /// (at the exit of a `lock` block); not instrumentation, it is never erased
+    /// (at the exit of a `lock` block); not instrumentation. Hybrid borrow checking removes the targets whose lock
+    /// is not needed, here and in the acquisition (`passes::hbc::concurrency::locks`)
     ReleaseLocks { targets: Vec<(Place, bool)> },
     Nop,
 }

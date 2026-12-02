@@ -167,6 +167,11 @@ impl Builder<'_, '_> {
         let mut views = Vec::new();
         let mut locks = Vec::new();
         let mut places = Vec::new();
+        // the bindings of `lock` blocks on shared-mutable globals: their links end while the locks are still held,
+        // so they are not held across the release (links held across it must stay counted, `hbc::uncounted`).
+        // Only for globals, which are never destroyed while the program runs: the lifetime check of other
+        // shared-mutable storage reads the counts of all links into it
+        let mut bindings = Vec::new();
         let mut dead = Vec::new();
         for s in self.scopes[from..to].iter().rev() {
             views.extend(s.views.iter().rev().map(|v| (v.place.clone(), v.mutable, v.arm, v.span)));
@@ -174,7 +179,9 @@ impl Builder<'_, '_> {
                 locks.push(s.locks.clone());
             }
             for l in s.locals.iter().rev() {
-                places.push(Place::local(*l));
+                let globals = !s.locks.is_empty() && s.locks.iter().all(|(p, _)| p.global.is_some() && !p.has_deref());
+                let binding = globals && self.lock_bindings.contains(l);
+                if binding { &mut bindings } else { &mut places }.push(Place::local(*l));
                 dead.push(*l);
             }
         }
@@ -182,6 +189,9 @@ impl Builder<'_, '_> {
             let of = if arm { "the view of a match arm on" } else { "the view of" };
             let desc = format!("held view: release {of} `{}`", self.desc(&place));
             self.explicit_rt(RtKind::ViewRegistration, RtOpKind::ExitView { place, mutable }, desc, span);
+        }
+        if !bindings.is_empty() {
+            self.push(StatementKind::DestroyGroup { places: bindings, partial: Vec::new(), check: None });
         }
         for targets in locks {
             self.push(StatementKind::ReleaseLocks { targets });

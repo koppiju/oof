@@ -150,6 +150,7 @@ impl B {
             in_place: Default::default(),
             lenders: Default::default(),
             lending_flags: Default::default(),
+            locks: Default::default(),
         };
         B { body, cur: BlockId(0), span: Span::default() }
     }

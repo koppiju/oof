@@ -119,14 +119,16 @@ typedef struct oofrt_frame_header {
  * - high half, *thread views*: on ordinary storage, the views contexts hold on the roots they use by link for as long
  *   as they run: 0 = none, n > 0 = n shared views, -id = an exclusive view of the thread with id `id` (accesses from
  *   that thread pass). On shared-mutable (`smu`) storage, the reader-writer lock: OOFRT_SMU is always set, then
- *   either OOFRT_SMU_WRITER plus the id of the writing thread, or the number of readers.
+ *   either OOFRT_SMU_WRITER plus the id of the writing thread, or the number of readers; OOFRT_SMU_PARKED while
+ *   threads wait for the lock (see `oofrt_lock`).
  *
  * Roots that several threads may access (decided statically, see `docs/language-reference/src/concurrency.md`, "Atomic
  * bookkeeping") are updated with atomic operations; the `atomic` parameters below select them. */
 #define OOFRT_EXCLUSIVE (-1)
 #define OOFRT_SMU ((int32_t)1 << 30)
 #define OOFRT_SMU_WRITER ((int32_t)1 << 29)
-#define OOFRT_SMU_COUNT (OOFRT_SMU_WRITER - 1)
+#define OOFRT_SMU_PARKED ((int32_t)1 << 28)
+#define OOFRT_SMU_COUNT (OOFRT_SMU_PARKED - 1)
 /* the view state of unlocked shared-mutable storage */
 #define OOFRT_SMU_UNLOCKED ((uint64_t)OOFRT_SMU << 32)
 
@@ -459,10 +461,19 @@ static inline void oofrt_init_smu(void *payload) {
 
 /* K: acquires the reader-writer locks of the shared-mutable roots `roots[0..n]` (exclusively where `exclusive[i]`),
  * all together, in the order of their addresses; waits while another thread holds a conflicting lock. A root locked
- * twice is locked once (exclusively if one of the targets is exclusive). */
+ * twice is locked once (exclusively if one of the targets is exclusive). The locks are fair: waiting threads get a
+ * lock in the order in which they arrived, so neither readers nor writers starve. Acquiring a lock is not a
+ * cancellation point: a cancelled context that waits for a lock takes it. */
 void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const oofrt_site *site);
 /* releases the locks acquired by `oofrt_lock` with the same arguments */
 void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n);
+/* `oofrt_lock` / `oofrt_unlock` for a single root */
+void oofrt_lock1(oofrt_header *root, bool exclusive, const oofrt_site *site);
+void oofrt_unlock1(oofrt_header *root, bool exclusive);
+/* a `lock` block whose locks were erased at compile time (no other thread can contend for them) still counts as a
+ * held lock while a deadlock check of the program remains */
+void oofrt_hold(void);
+void oofrt_unhold(void);
 
 /* D: the running thread is about to wait (lock, join, cancel) and must not hold a lock */
 void oofrt_check_no_locks(const oofrt_site *site);
@@ -481,13 +492,16 @@ void oofrt_task_start(oofrt_task *task);
 /* the functions every context thread runs when it starts and before it ends: they initialize and destroy the
  * thread's `@tls` globals. Set by the generated `main` before the first context starts. */
 void oofrt_thread_hooks(void (*start)(void), void (*end)(void));
-/* waits for the task and releases its views; the result is then at `oofrt_task_result` until `oofrt_task_free` */
+/* waits for the task and releases its views; the result is then at `oofrt_task_result` until `oofrt_task_free`.
+ * A join is a cancellation point: while a cancelled context joins a task, the task counts as cancelled too (and so do
+ * the tasks it joins), and the join still waits for it to finish. */
 void oofrt_task_join(oofrt_task *task);
 /* requests cancellation (`context::cancelled()` returns true in the task from then on), then joins */
 void oofrt_task_cancel(oofrt_task *task);
 void *oofrt_task_result(oofrt_task *task);
 void oofrt_task_free(oofrt_task *task);
-/* `context::cancelled()`: whether the context running on this thread has been cancelled (false on the main thread) */
+/* `context::cancelled()`: whether the context running on this thread has been cancelled, or is joined by a context
+ * that has been cancelled (false on the main thread) */
 bool oofrt_cancelled(void);
 
 /* T: isolation of a value used by a context (book: `concurrency.md`, "Isolation"). The generated glue reports every

@@ -304,6 +304,60 @@ pub struct InstrTable {
     pub entries: Vec<Classified>,
     /// checks removed by an option although not proven (`--no-cycle-checks`); their verdict is `Proven`
     pub disabled: HashSet<InstrId>,
+    /// how the `lock` blocks on shared-mutable storage are lowered: counted, and block by block
+    pub locks: LockSummary,
+    pub lock_blocks: Vec<LockBlock>,
+}
+
+/// How one target of a `lock` block on shared-mutable storage is lowered (`passes::hbc::concurrency::locks`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LockCost {
+    /// nothing is acquired: no other thread can be inside a conflicting block
+    None,
+    /// one atomic access instead of the lock (`--atomic-locks`)
+    Atomic,
+    /// the reader-writer lock is acquired
+    Lock,
+}
+
+/// The lowering of one `lock` block on shared-mutable storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockBlock {
+    /// the acquisition of the block
+    pub id: InstrId,
+    /// what each target names (`` `total` ``) and how it is lowered, in the order of the block
+    pub targets: Vec<(String, LockCost)>,
+}
+
+impl LockBlock {
+    /// The cost of the whole block: a lock if one of its targets is acquired, nothing if none needs anything.
+    pub fn cost(&self) -> LockCost {
+        let costs = || self.targets.iter().map(|(_, c)| *c);
+        if costs().any(|c| c == LockCost::Lock) {
+            LockCost::Lock
+        } else if costs().any(|c| c == LockCost::Atomic) {
+            LockCost::Atomic
+        } else {
+            LockCost::None
+        }
+    }
+}
+
+/// How the `lock` blocks of a program on shared-mutable storage are lowered (`passes::hbc::concurrency::locks`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct LockSummary {
+    /// `lock` blocks on shared-mutable storage
+    pub blocks: usize,
+    /// blocks without any synchronisation left: no other thread can be inside a conflicting block
+    pub erased: usize,
+    /// blocks lowered to one atomic access
+    pub atomic: usize,
+    /// blocks that acquire at least one lock
+    pub kept: usize,
+    /// the lock targets of all blocks, and how many of them are still acquired
+    pub targets: usize,
+    pub kept_targets: usize,
 }
 
 impl InstrTable {
@@ -454,6 +508,10 @@ pub struct ReportSummary {
     pub disabled_cycle_checks: usize,
     /// stack checks (`P`), counted among the checks
     pub stack_checks: usize,
+    /// the lowering of the `lock` blocks on shared-mutable storage (only with the operations the program writes
+    /// itself, `--report=all`, and if there are such blocks)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locks: Option<LockSummary>,
 }
 
 /// The instrumentation report of a program (book: `hbc/report.md`).
@@ -464,4 +522,28 @@ pub struct Report {
     /// the stack bounds, once the program is built with a C compiler that reports frame sizes
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackUse>,
+    /// every `lock` block on shared-mutable storage with its lowering (only in the JSON form: the text report counts
+    /// them, with `--report=all`)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<ReportLock>,
+}
+
+/// A `lock` block on shared-mutable storage in the JSON report: what it costs at run time (D186).
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportLock {
+    /// item path of the function the block is in
+    pub item: String,
+    /// `file:line:col` of the block
+    pub location: String,
+    /// `none`, `atomic` or `lock` (see [`LockBlock::cost`])
+    pub lowering: LockCost,
+    pub targets: Vec<ReportLockTarget>,
+}
+
+/// A target of a `lock` block in the JSON report.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportLockTarget {
+    /// the locked place, e.g. `` `total` ``
+    pub target: String,
+    pub lowering: LockCost,
 }
