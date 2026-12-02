@@ -67,6 +67,23 @@ pub struct LockLowering {
     /// whether a block without targets still counts as a held lock (a deadlock check of the program reads the
     /// count)
     pub count_erased: bool,
+    /// with `count_erased`, the targets erased from the acquisitions of the blocks: they keep their place in the
+    /// lock order, so that a lock-order check fails exactly where it failed before
+    pub erased: std::collections::BTreeMap<InstrId, Vec<Place>>,
+    /// the lock order of the program (the same in every body)
+    pub order: std::sync::Arc<LockOrder>,
+}
+
+/// The lock order of a program (D142 ordered nesting, `passes::hbc::concurrency::order`): a thread acquires locks
+/// only in increasing order of their keys `(level, address)`, which rules out deadlocks between `lock` blocks.
+/// Shared-mutable globals have distinct levels, inferred from how the program nests their `lock` blocks; all other
+/// shared-mutable storage has the level `u32::MAX` and is ordered by address.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LockOrder {
+    /// the level of every shared-mutable global
+    pub levels: std::collections::BTreeMap<DefId, u32>,
+    /// the globals of which the program takes a `&smu` link: a `lock` through a link may lock one of them
+    pub linked: std::collections::BTreeSet<DefId>,
 }
 
 /// A `lock` block lowered to one atomic access: the block works on a private copy of the global.
@@ -749,8 +766,12 @@ pub enum RtOpKind {
     /// `K`: acquire the reader-writer locks of the shared-mutable roots of the places (exclusively where marked),
     /// all together in a global order; may wait for other threads
     AcquireLocks { targets: Vec<(Place, bool)> },
-    /// `D`: the thread is about to wait (`wait`) and must not hold a lock on shared-mutable storage
-    CheckNoLocksHeld { wait: Wait },
+    /// `D`: the thread is about to wait for a context (join, cancel) and must not hold a lock on shared-mutable
+    /// storage (also the test `unlocked`)
+    CheckNoLocksHeld,
+    /// `D`: the thread is about to acquire the locks of the targets of a `lock` block (before their `AcquireLocks`):
+    /// each must come after every lock the thread holds in the lock order ([`LockOrder`])
+    CheckLockOrder { targets: Vec<Place> },
     /// `S`: the condition of an `assume` statement, evaluated into the `u1` local `cond`, is false: the program
     /// panics, naming the condition (its source `text`). The operation is the only statement of the block an `assume`
     /// branches to when its condition is false, so the analyses learn the condition from the branch.
@@ -767,11 +788,3 @@ pub enum Lent {
     IfLent(Local),
 }
 
-/// What a thread waits for (deadlock freedom, D45).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wait {
-    /// the locks of a `lock` block on shared-mutable storage
-    Lock,
-    /// a context (`Promise::join`, `Promise::cancel`)
-    Join,
-}

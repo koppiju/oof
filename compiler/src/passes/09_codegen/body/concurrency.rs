@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use super::{FnCx, PlaceC};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
-use crate::datastructures::ir::mir::{Operand, Origin, Place, Projection, Rvalue, Spawn};
+use crate::datastructures::ir::mir::{InstrId, Operand, Origin, Place, Projection, Rvalue, Spawn};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::codegen::{Cx, stack_usage};
 
@@ -71,14 +71,63 @@ impl Cx<'_> {
 
     /// The acquisition of the locks of a `lock` block. A block whose locks hybrid borrow checking erased acquires
     /// nothing (it is only counted as a held lock if a deadlock check of the program reads the count); a single
-    /// lock takes the inlined fast path.
-    pub(super) fn lock(&mut self, f: &FnCx, targets: &[(Place, bool)], site: &str) -> String {
-        match targets {
+    /// lock takes the inlined fast path. The runtime records the key of the last lock acquired (the greatest in the
+    /// lock order) for the lock-order checks; erased targets keep their place in it.
+    pub(super) fn lock(&mut self, f: &FnCx, id: InstrId, targets: &[(Place, bool)], site: &str) -> String {
+        let erased = f.body.locks.erased.get(&id).cloned().unwrap_or_default();
+        let raises = erased.iter().map(|p| {
+            let (root, level) = (self.root_of(f, p), self.lock_level(f, p));
+            format!(" oofrt_hold_key({level}, {root});")
+        });
+        let raises: String = raises.collect();
+        let acquire = match targets {
             [] if f.body.locks.count_erased => format!("oofrt_hold(); /* {site} */"),
             [] => format!("/* lock erased: {site} */"),
-            [(p, exclusive)] => format!("oofrt_lock1({}, {exclusive}, &{site});", self.root_of(f, p)),
-            _ => format!("oofrt_lock({}, &{site});", self.lock_args(f, targets)),
+            [(p, exclusive)] => {
+                let (root, level) = (self.root_of(f, p), self.lock_level(f, p));
+                format!("oofrt_lock1({root}, {exclusive}, {level}, &{site});")
+            }
+            _ => {
+                let levels: Vec<String> = targets.iter().map(|(p, _)| self.lock_level(f, p)).collect();
+                let levels = format!("(uint32_t[]){{{}}}", levels.join(", "));
+                format!("oofrt_lock({}, {levels}, &{site});", self.lock_args(f, targets))
+            }
+        };
+        acquire + &raises
+    }
+
+    /// The lock-order check `D` before the acquisition of the locks of the `targets` (D142): each must come after
+    /// the locks the thread holds.
+    pub(super) fn check_lock_order(&mut self, f: &FnCx, targets: &[Place], site: &str) -> String {
+        let checks: Vec<String> = targets
+            .iter()
+            .map(|p| {
+                let (root, level) = (self.root_of(f, p), self.lock_level(f, p));
+                format!("oofrt_check_lock_order({level}, {root}, &{site});")
+            })
+            .collect();
+        checks.join(" ")
+    }
+
+    /// The level of the lock of the shared-mutable target `p` in the lock order (`mir::LockOrder`): the level of a
+    /// global named directly; for a target reached through a link, the level of the linked global it is (compared
+    /// by root address) or else `OOFRT_LEVEL_UNNAMED`, which is the level of all other storage.
+    fn lock_level(&mut self, f: &FnCx, p: &Place) -> String {
+        let order = f.body.locks.order.clone();
+        if !p.has_deref() {
+            return match p.global.and_then(|g| order.levels.get(&g)) {
+                Some(level) => level.to_string(),
+                None => "OOFRT_LEVEL_UNNAMED".to_string(),
+            };
         }
+        let root = self.root_of(f, p);
+        let mut out = "OOFRT_LEVEL_UNNAMED".to_string();
+        for g in order.linked.iter().rev() {
+            let global = self.root_of(f, &Place::global(*g));
+            let level = order.levels.get(g).copied().unwrap_or(0);
+            out = format!("({root} == {global} ? {level}u : {out})");
+        }
+        out
     }
 
     /// The release of the locks of a `lock` block (see [`Self::lock`]).

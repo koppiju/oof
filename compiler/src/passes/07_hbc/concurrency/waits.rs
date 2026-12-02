@@ -1,74 +1,109 @@
-//! The functions that may wait (Q43 of D104; rule D45: a thread never waits while it holds a lock).
+//! What a function may do that matters while its caller holds a lock (Q43 of D104; D45, D142): *join* (wait for a
+//! context: `Promise::join`, `Promise::cancel`), which is never allowed while a lock is held, and *lock* storage,
+//! which is allowed only in the lock order ([`super::order`]).
 //!
-//! A function *may wait* if it contains a wait — a `lock` on shared-mutable storage, `Promise::join`,
-//! `Promise::cancel`, each preceded by its deadlock check `D` — or calls a function that may wait, directly or through
-//! a destructor that a destruction in it runs. The property is path-insensitive (a wait on some path suffices) and
-//! transitive over the known call graph (a least fixpoint). A wait whose deadlock check a fact proves
-//! (`assume unlocked` right before it, see `facts`) does not count: the program states there that no caller holds a
-//! lock, and the assumption checks it at run time. Calls through function pointers are not followed: the waits of
-//! the functions whose address is taken keep their runtime checks instead.
+//! Both summaries are path-insensitive (a site on some path suffices) and transitive over the known call graph,
+//! also through the destructors that destructions run (least fixpoints). A site whose deadlock check a fact proves
+//! (`assume unlocked` right before it, see `facts`) does not count: the program states there that no caller holds
+//! a lock, and the assumption checks it at run time. Calls through function pointers are not followed: the sites
+//! in the functions whose address is taken keep their runtime checks instead.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::super::sorted_defs;
 use super::super::summaries::destroyed_places;
 use super::super::types::TypeRel;
-use crate::datastructures::ir::mir::{Body, Callee, InstrId, RtOpKind, StatementKind, TerminatorKind};
+use super::order::{LockKey, target_key};
+use crate::datastructures::ir::mir::{Body, Callee, InstrId, LockOrder, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::{def_module, item_path};
 
-/// Why a function may wait: the first wait or call of a waiting function found in it.
+/// Why a function may do something: the first site found in it.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Waits {
-    /// it waits itself: the span of the wait
+pub(super) enum Cause {
+    /// it does it itself, at the span
     Here(Span),
-    /// it calls (at the span) the function, which may wait
+    /// it calls (at the span) the function, which may do it
     Calls(Span, DefId),
 }
 
-/// The functions that may wait, with why (see the module documentation); `proven`: the deadlock checks proven by
-/// facts.
-pub(super) fn may_wait(
+/// Per function, what it may do (`K`) and why.
+pub(super) type Summary<K> = HashMap<DefId, BTreeMap<K, Cause>>;
+
+/// The functions that may join or cancel a context, with why; `proven`: the deadlock checks proven by facts.
+pub(super) fn joins(rel: &TypeRel, bodies: &HashMap<DefId, Body>, proven: &HashSet<InstrId>) -> Summary<()> {
+    summarize(rel, bodies, &|body| {
+        own_sites(body, proven)
+            .filter(|(op, _)| matches!(op, RtOpKind::CheckNoLocksHeld))
+            .map(|(_, span)| ((), span))
+            .collect()
+    })
+}
+
+/// The keys of the storage every function may lock (`order`: for the keys of locks through links), with why.
+pub(super) fn locks(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
     proven: &HashSet<InstrId>,
-) -> HashMap<DefId, Waits> {
+    order: &LockOrder,
+) -> Summary<LockKey> {
+    summarize(rel, bodies, &|body| {
+        let mut out = Vec::new();
+        for (op, span) in own_sites(body, proven) {
+            if let RtOpKind::CheckLockOrder { targets } = op {
+                out.extend(targets.iter().map(|p| (target_key(rel, body, p, order), span)));
+            }
+        }
+        out
+    })
+}
+
+/// The least fixpoint of "`f` does `k` itself (`own`) or calls a function that may do `k`".
+fn summarize<K: Ord + Copy>(
+    rel: &TypeRel,
+    bodies: &HashMap<DefId, Body>,
+    own: &dyn Fn(&Body) -> Vec<(K, Span)>,
+) -> Summary<K> {
     let defs = sorted_defs(bodies);
-    let mut out: HashMap<DefId, Waits> = HashMap::new();
+    let mut out: Summary<K> = HashMap::new();
     for d in &defs {
-        if let Some(span) = own_wait(&bodies[d], proven) {
-            out.insert(*d, Waits::Here(span));
+        let mut found = BTreeMap::new();
+        for (k, span) in own(&bodies[d]) {
+            found.entry(k).or_insert(Cause::Here(span));
+        }
+        if !found.is_empty() {
+            out.insert(*d, found);
         }
     }
+    let calls: HashMap<DefId, Vec<(Span, DefId)>> = defs.iter().map(|d| (*d, known_calls(rel, &bodies[d]))).collect();
     loop {
-        let found: Vec<(DefId, Waits)> = defs
-            .iter()
-            .filter(|d| !out.contains_key(d))
-            .filter_map(|d| {
-                let (span, callee) = known_calls(rel, &bodies[d]).into_iter().find(|(_, g)| out.contains_key(g))?;
-                Some((*d, Waits::Calls(span, callee)))
-            })
-            .collect();
-        if found.is_empty() {
+        let mut changed = false;
+        for d in &defs {
+            for (span, g) in &calls[d] {
+                let Some(theirs) = out.get(g) else { continue };
+                let mine = out.get(d);
+                let new: Vec<K> = theirs.keys().filter(|k| !mine.is_some_and(|m| m.contains_key(k))).copied().collect();
+                changed |= !new.is_empty();
+                for k in new {
+                    out.entry(*d).or_default().insert(k, Cause::Calls(*span, *g));
+                }
+            }
+        }
+        if !changed {
             return out;
         }
-        out.extend(found);
     }
 }
 
-/// The first wait of the body whose deadlock check is not proven by a fact.
-fn own_wait(body: &Body, proven: &HashSet<InstrId>) -> Option<Span> {
-    let mut stmts = body.blocks.iter().flat_map(|bb| &bb.statements);
-    stmts
-        .find(|st| {
-            matches!(&st.kind, StatementKind::Rt(op) if op.test.is_none()
-                && matches!(op.kind, RtOpKind::CheckNoLocksHeld { .. })
-                && !proven.contains(&op.id))
-        })
-        .map(|st| st.origin.span)
+/// The runtime operations of the body that are not tests and whose checks no fact proves, with their spans.
+fn own_sites<'b>(body: &'b Body, proven: &'b HashSet<InstrId>) -> impl Iterator<Item = (&'b RtOpKind, Span)> + 'b {
+    body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(move |st| match &st.kind {
+        StatementKind::Rt(op) if op.test.is_none() && !proven.contains(&op.id) => Some((&op.kind, st.origin.span)),
+        _ => None,
+    })
 }
 
 /// The functions the body calls by name (or runs as destructors), with the span of the call.
@@ -89,21 +124,33 @@ fn known_calls(rel: &TypeRel, body: &Body) -> Vec<(Span, DefId)> {
     out
 }
 
-/// `d` with the chain of calls from `f` to a wait as labels: where each function calls the next, and the wait.
-pub(super) fn explain(program: &Program, may_wait: &HashMap<DefId, Waits>, f: DefId, d: Diag) -> Diag {
+/// How [`explain`] words the chain: the site itself (for the name of its function), and the end of "`f` calls `g`
+/// here, which ...".
+pub(super) struct Wording<'w> {
+    pub here: &'w dyn Fn(&str) -> String,
+    pub which: &'w str,
+}
+
+/// `d` with the chain of calls from `f` to a site of `k` as labels: where each function calls the next, and the
+/// site itself.
+pub(super) fn explain<K: Ord>(
+    program: &Program,
+    summary: &Summary<K>,
+    (f, k): (DefId, &K),
+    w: &Wording,
+    d: Diag,
+) -> Diag {
     let mut d = d;
     let mut seen = HashSet::new();
     let mut at = f;
     while seen.insert(at) {
         let module = def_module(program, at);
         let name = item_path(program, at);
-        match may_wait.get(&at) {
-            Some(Waits::Here(span)) => {
-                return d.label(module, *span, format!("`{name}` waits here (it locks shared-mutable storage or joins)"));
-            }
-            Some(Waits::Calls(span, g)) => {
+        match summary.get(&at).and_then(|m| m.get(k)) {
+            Some(Cause::Here(span)) => return d.label(module, *span, (w.here)(&name)),
+            Some(Cause::Calls(span, g)) => {
                 let callee = item_path(program, *g);
-                d = d.label(module, *span, format!("`{name}` calls `{callee}` here, which may wait"));
+                d = d.label(module, *span, format!("`{name}` calls `{callee}` here, which {}", w.which));
                 at = *g;
             }
             None => break,

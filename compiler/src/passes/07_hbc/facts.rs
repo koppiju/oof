@@ -119,7 +119,7 @@ pub(crate) fn proven(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<In
 fn fact_of(op: &RtOpKind) -> Option<Fact> {
     match op {
         RtOpKind::CheckUnlinked { place } if place.global.is_none() => Some(Fact::Unlinked(place.clone())),
-        RtOpKind::CheckNoLocksHeld { .. } => Some(Fact::Unlocked),
+        RtOpKind::CheckNoLocksHeld => Some(Fact::Unlocked),
         RtOpKind::CheckAccess { place, write: true, lent: Lent::No } if place.global.is_none() => Some(Fact::Unviewed(place.clone())),
         _ => None,
     }
@@ -371,7 +371,8 @@ fn discharged(s: &State, st: &StatementKind) -> Vec<InstrId> {
             let proven = match &op.kind {
                 RtOpKind::CheckUnlinked { place } => unlinked(place),
                 RtOpKind::CheckBufferUnlinked { buffer } => holds(&Fact::Unlinked(buffer.clone())),
-                RtOpKind::CheckNoLocksHeld { .. } => holds(&Fact::Unlocked),
+                // a thread that holds no lock may take any lock
+                RtOpKind::CheckNoLocksHeld | RtOpKind::CheckLockOrder { .. } => holds(&Fact::Unlocked),
                 RtOpKind::CheckAccess { place, .. } => {
                     s.iter().any(|(c, f)| c.is_none() && matches!(f, Fact::Unviewed(q) if same_root(q, place)))
                 }

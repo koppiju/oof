@@ -1,4 +1,4 @@
-//@ compile-fail: deadlock: `apply` may wait (lock or join), but it is called while a lock on shared-mutable storage is held
+//@ compile-fail: deadlock: `apply` may lock `total`, but it is called while a lock that comes later in the lock order is held
 // D45 through a function pointer whose targets are known (D155): `f` can only be `add_one`, so calling `apply`
 // inside the `lock` block waits for the lock on `total` while holding the lock on `other` — a compile error, as
 // for a direct call of `add_one`.

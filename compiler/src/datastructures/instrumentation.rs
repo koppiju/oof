@@ -205,6 +205,10 @@ pub enum ReasonKind {
     /// depends on the contents of the structure, not on the code around the removal. Marks the check as an
     /// invariant of the data structure (D187) rather than a gap of the analysis; the detail names the structure
     Removal,
+    /// the order of a lock relative to the locks the thread may hold is only known at run time (D142): it is
+    /// reached through a link, or a lock on unnamed storage (ordered by address) may be held on some paths or by
+    /// the callers
+    LockOrder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]

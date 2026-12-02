@@ -28,7 +28,11 @@ pub fn checks(kind: RtKind, reasons: &[Reason]) -> Option<String> {
         RtKind::OwnershipCheck => "that the object does not end up owning itself (an ownership cycle)",
         RtKind::BoundsCheck => "that the index is smaller than the length",
         RtKind::IsolationCheck => "that nothing outside the context links into the value the context uses",
-        RtKind::DeadlockCheck => "that the thread holds no lock when it is about to wait",
+        RtKind::DeadlockCheck if is_order_check(reasons) => {
+            "that the lock comes after every lock the thread holds in the lock order"
+        }
+        RtKind::DeadlockCheck => "that the thread holds no lock when it is about to wait (or, before a `lock`, only \
+             locks that come earlier in the lock order)",
         RtKind::Assumption => "the condition of the `assume` statement",
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
     }
@@ -49,6 +53,11 @@ fn or_list(names: &[&str]) -> String {
         [one] => one.to_string(),
         [init @ .., last] => format!("{} or {last}", init.join(", ")),
     }
+}
+
+/// Whether a deadlock check with these reasons is the lock-order check of a `lock` block (D142).
+fn is_order_check(reasons: &[Reason]) -> bool {
+    reasons.iter().any(|r| r.kind == ReasonKind::LockOrder)
 }
 
 /// What an access check verifies, after the views it guards against: "that no match arm binding in place holds a
@@ -165,6 +174,9 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
         ReasonKind::MetadataUse => {
             "other runtime checks read what is recorded about this variable at run time, so links into it are counted"
         }
+        ReasonKind::LockOrder => {
+            "the compiler orders only the locks of `smu` globals that `lock` blocks name and locks held on every path"
+        }
         // the reason says it all
         ReasonKind::DynamicIndex | ReasonKind::MaybeSome | ReasonKind::HeldView | ReasonKind::Removal => return None,
     })
@@ -180,6 +192,7 @@ fn goal(kind: RtKind, reasons: &[Reason]) -> Option<String> {
         RtKind::OwnershipCheck => "that the object does not end up owning itself",
         RtKind::BoundsCheck => "that the index is smaller than the length",
         RtKind::IsolationCheck => "that nothing outside the context links into it",
+        RtKind::DeadlockCheck if is_order_check(reasons) => "that it comes after every lock the thread holds",
         RtKind::DeadlockCheck => "that the thread holds no lock there",
         RtKind::Assumption
         | RtKind::LinkCount
@@ -215,6 +228,10 @@ fn checked(kind: RtKind, reasons: &[Reason]) -> Option<String> {
             "before the context starts, the program checks at run time that nothing outside the context links into \
              the value it uses; if something does, it stops with a panic instead of letting two threads reach the \
              same storage."
+        }
+        RtKind::DeadlockCheck if is_order_check(reasons) => {
+            "before the lock is acquired, the program checks at run time that it comes after every lock the thread \
+             holds in the lock order; if it does not, it stops with a panic instead of risking a deadlock."
         }
         RtKind::DeadlockCheck => {
             "before the thread may wait, the program checks at run time that it holds no lock; if it does, it stops \
@@ -413,6 +430,10 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
         RtKind::Assumption => out.push(
             "establish the condition by a test that the compiler sees (`if`, `while`), and \
              remove the `assume` once the compiler proves it.",
+        ),
+        RtKind::DeadlockCheck if is_order_check(reasons) => out.push(
+            "lock `smu` globals by name (not through links) and nest them in the same order everywhere, or take the \
+             locks together in one `lock` block (`lock a as x, b as y { .. }`), which acquires them in the lock order.",
         ),
         RtKind::DeadlockCheck => out.push(
             "do not call functions that may lock or join (or functions through pointers) inside \

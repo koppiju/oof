@@ -399,8 +399,9 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         }
         RtOpKind::CheckNotAncestor { owner, destination } => vec![owner, destination],
         RtOpKind::AcquireLocks { targets } => targets.iter().map(|(p, _)| p).collect(),
+        RtOpKind::CheckLockOrder { targets } => targets.iter().collect(),
         // the receiver check of a destructor reads the mask passed to it, not the metadata of a root
-        RtOpKind::CheckBounds { .. } | RtOpKind::CheckNoLocksHeld { .. } | RtOpKind::FailAssumption { .. } => {
+        RtOpKind::CheckBounds { .. } | RtOpKind::CheckNoLocksHeld | RtOpKind::FailAssumption { .. } => {
             vec![]
         }
     }

@@ -19,7 +19,8 @@
 //! A lock is also read by the access checks through links leaked from a `lock` block, and by the registration of
 //! views on places inside shared-mutable storage; blocks on storage that such a remaining operation may concern
 //! keep their locks. If a deadlock check remains in the program, erased blocks still count as held locks
-//! (`LockLowering::count_erased`): the check must fail exactly where it failed before.
+//! (`LockLowering::count_erased`), and erased targets keep their place in the lock order (`LockLowering::erased`):
+//! the check must fail exactly where it failed before.
 //!
 //! *Soundness.* Mechanised for the erasure in `oof-cc-research` (lock erasure: the program without the erased
 //! acquisitions has the same steps in every reachable state as the program with them).
@@ -165,6 +166,10 @@ pub(crate) fn lower(
             .filter(|(_, l)| matches!(l, Lowering::Kept(_)))
             .map(|(t, _)| t.clone())
             .collect();
+        if options.count_erased && kept.len() < site.targets.len() {
+            let erased = site.targets.iter().zip(lowered).filter(|(_, l)| !matches!(l, Lowering::Kept(_)));
+            body.locks.erased.insert(site.id, erased.map(|((p, _), _)| p.clone()).collect());
+        }
         out.summary.targets += site.targets.len();
         out.summary.kept_targets += kept.len();
         rewrite(body, site, &kept);

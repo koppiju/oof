@@ -296,8 +296,32 @@ static OOFPORT_TLS uint32_t oofrt_tid;
 static uint32_t oofrt_next_tid = 2;
 /* the context running on this thread (NULL on the main thread) */
 static OOFPORT_TLS oofrt_task *oofrt_current_task;
-/* number of shared-mutable locks the running thread holds (D45: it must not wait while holding one) */
+/* The `lock` blocks on shared-mutable storage the running thread is inside of (D45: it must not wait for a context
+ * while it holds a lock), each with the greatest key the thread holds in it (D142: it acquires locks only in
+ * increasing order of their keys, so the last entry holds the greatest key the thread holds). */
+typedef struct oofrt_lock_key {
+    uint32_t level;
+    uintptr_t root;
+} oofrt_lock_key;
 static OOFPORT_TLS uint32_t oofrt_held_locks;
+static OOFPORT_TLS oofrt_lock_key oofrt_held_keys[OOFRT_MAX_HELD];
+
+static bool oofrt_key_less(oofrt_lock_key a, oofrt_lock_key b) {
+    return a.level < b.level || (a.level == b.level && a.root < b.root);
+}
+
+/* enters a `lock` block that holds the locks up to `key` */
+static void oofrt_push_held(oofrt_lock_key key) {
+    if (oofrt_held_locks == OOFRT_MAX_HELD) {
+        oofrt_panic("too many nested `lock` blocks", "<runtime>", 0, 0);
+    }
+    oofrt_held_keys[oofrt_held_locks++] = key;
+}
+
+/* the greatest key the thread holds ({0, 0}, less than every key, if it holds none) */
+static oofrt_lock_key oofrt_top_key(void) {
+    return oofrt_held_locks ? oofrt_held_keys[oofrt_held_locks - 1] : (oofrt_lock_key){0, 0};
+}
 
 uint32_t oofrt_thread_id(void) {
     if (!oofrt_tid) {
@@ -317,6 +341,12 @@ static uint32_t oofrt_fresh_tid(void) {
 void oofrt_check_no_locks(const oofrt_site *site) {
     if (oofrt_held_locks) {
         oofrt_fail(site, "waiting while holding a lock on shared-mutable storage could deadlock");
+    }
+}
+
+void oofrt_check_lock_order(uint32_t level, oofrt_header *root, const oofrt_site *site) {
+    if (oofrt_held_locks && !oofrt_key_less(oofrt_top_key(), (oofrt_lock_key){level, (uintptr_t)root})) {
+        oofrt_fail(site, "acquiring a lock that comes before a held lock in the lock order could deadlock");
     }
 }
 
@@ -498,14 +528,15 @@ static void oofrt_release_lock(oofrt_header *root, bool exclusive) {
     oofrt_mutex_unlock(&b->mutex);
 }
 
-/* The distinct roots of a lock block in address order (the global acquisition order), each with its strongest
- * mode. Returns their number. */
-static size_t oofrt_lock_order(oofrt_header **roots, const bool *exclusive, size_t n, oofrt_header **out_roots,
-                               bool *out_exclusive) {
+/* The distinct roots of a lock block in the lock order (by level, then address; all levels 0 if `levels` is NULL),
+ * each with its strongest mode and its key. Returns their number. */
+static size_t oofrt_lock_order(oofrt_header **roots, const bool *exclusive, const uint32_t *levels, size_t n,
+                               oofrt_lock_key *out_keys, bool *out_exclusive) {
     size_t m = 0;
     for (size_t i = 0; i < n; i++) {
+        oofrt_lock_key key = {levels ? levels[i] : 0, (uintptr_t)roots[i]};
         size_t j = 0;
-        while (j < m && out_roots[j] != roots[i]) {
+        while (j < m && out_keys[j].root != key.root) {
             j++;
         }
         if (j < m) {
@@ -514,12 +545,12 @@ static size_t oofrt_lock_order(oofrt_header **roots, const bool *exclusive, size
         }
         /* insertion into the sorted prefix */
         size_t k = m++;
-        while (k > 0 && (uintptr_t)out_roots[k - 1] > (uintptr_t)roots[i]) {
-            out_roots[k] = out_roots[k - 1];
+        while (k > 0 && oofrt_key_less(key, out_keys[k - 1])) {
+            out_keys[k] = out_keys[k - 1];
             out_exclusive[k] = out_exclusive[k - 1];
             k--;
         }
-        out_roots[k] = roots[i];
+        out_keys[k] = key;
         out_exclusive[k] = exclusive[i];
     }
     return m;
@@ -527,23 +558,24 @@ static size_t oofrt_lock_order(oofrt_header **roots, const bool *exclusive, size
 
 #define OOFRT_MAX_LOCKS 64
 
-void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const oofrt_site *site) {
-    oofrt_header *order[OOFRT_MAX_LOCKS];
+void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const uint32_t *levels,
+                const oofrt_site *site) {
+    oofrt_lock_key order[OOFRT_MAX_LOCKS];
     bool modes[OOFRT_MAX_LOCKS];
     if (n > OOFRT_MAX_LOCKS) {
         oofrt_fail(site, "too many locks in one `lock` block");
     }
-    size_t m = oofrt_lock_order(roots, exclusive, n, order, modes);
+    size_t m = oofrt_lock_order(roots, exclusive, levels, n, order, modes);
     for (size_t i = 0; i < m; i++) {
-        oofrt_acquire(order[i], modes[i]);
+        oofrt_acquire((oofrt_header *)order[i].root, modes[i]);
     }
-    oofrt_held_locks += 1;
+    oofrt_push_held(order[m - 1]);
 }
 
-void oofrt_lock1(oofrt_header *root, bool exclusive, const oofrt_site *site) {
+void oofrt_lock1(oofrt_header *root, bool exclusive, uint32_t level, const oofrt_site *site) {
     (void)site;
     oofrt_acquire(root, exclusive);
-    oofrt_held_locks += 1;
+    oofrt_push_held((oofrt_lock_key){level, (uintptr_t)root});
 }
 
 void oofrt_unlock1(oofrt_header *root, bool exclusive) {
@@ -551,8 +583,18 @@ void oofrt_unlock1(oofrt_header *root, bool exclusive) {
     oofrt_held_locks -= 1;
 }
 
+/* An erased block holds what the enclosing one holds, plus the keys of its erased targets (`oofrt_hold_key`): erased
+ * locks keep their place in the lock order, so that a program fails a lock-order check whether or not its locks were
+ * erased. */
 void oofrt_hold(void) {
-    oofrt_held_locks += 1;
+    oofrt_push_held(oofrt_top_key());
+}
+
+void oofrt_hold_key(uint32_t level, oofrt_header *root) {
+    oofrt_lock_key key = {level, (uintptr_t)root};
+    if (oofrt_held_locks && oofrt_key_less(oofrt_held_keys[oofrt_held_locks - 1], key)) {
+        oofrt_held_keys[oofrt_held_locks - 1] = key;
+    }
 }
 
 void oofrt_unhold(void) {
@@ -560,11 +602,11 @@ void oofrt_unhold(void) {
 }
 
 void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n) {
-    oofrt_header *order[OOFRT_MAX_LOCKS];
+    oofrt_lock_key order[OOFRT_MAX_LOCKS];
     bool modes[OOFRT_MAX_LOCKS];
-    size_t m = oofrt_lock_order(roots, exclusive, n, order, modes);
+    size_t m = oofrt_lock_order(roots, exclusive, NULL, n, order, modes);
     for (size_t i = m; i-- > 0;) {
-        oofrt_release_lock(order[i], modes[i]);
+        oofrt_release_lock((oofrt_header *)order[i].root, modes[i]);
     }
     oofrt_held_locks -= 1;
 }

@@ -169,7 +169,14 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut root_headers = RootHeaders::default();
     let mut locks = concurrency::locks::Lowered::default();
     let mut disabled = HashSet::new();
+    // the lock order is the same in both modes: inferred before calls are resolved
+    let (lock_order, order_diags) = concurrency::order::infer(&rel, program, &mir.bodies);
+    let shared = std::sync::Arc::new(lock_order.order.clone());
+    for body in mir.bodies.values_mut() {
+        body.locks.order = shared.clone();
+    }
     if settings.mode == HbcMode::Optimized {
+        diags.extend(order_diags);
         // calls through function pointers become direct calls of their targets (D155): the analyses join over them
         let resolution = targets::devirtualize(&rel, &mut mir.bodies);
         rel.set_escaping(resolution.escaping);
@@ -180,7 +187,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         let mut hbc =
             Hbc { program, rel: &rel, plan: &plan, verdicts: &mut verdicts, observers: &mut observers, diags: &mut diags };
         let counted;
-        (counted, locks) = hbc.optimize(mir, &failure_free, settings, &mut disabled);
+        (counted, locks) = hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled));
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
     } else if !settings.cycle_checks {
         disabled = cycle_checks(mir);
@@ -299,13 +306,13 @@ impl Hbc<'_, '_> {
     /// Returns the counted heap root types (`lifetime`, "Links into heap objects") and how the `lock` blocks are
     /// lowered. Without cycle checks (`settings`), the ownership checks are removed right after their
     /// classification (so that the parent updates only they observe are erased too) and collected in `disabled`.
-    /// `failure_free`: the functions that cannot fail (`feasibility`).
+    /// `failure_free`: the functions that cannot fail (`feasibility`); `lock_order`: the inferred lock order.
     fn optimize(
         &mut self,
         mir: &mut MirOutput,
         failure_free: &HashSet<DefId>,
         settings: Settings,
-        disabled: &mut HashSet<InstrId>,
+        (lock_order, disabled): (&concurrency::order::Inferred, &mut HashSet<InstrId>),
     ) -> (TySet, concurrency::locks::Lowered) {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
@@ -324,8 +331,15 @@ impl Hbc<'_, '_> {
             self.verdicts.extend(bounds::Bounds::new(rel, body).run());
         }
         self.verdicts.extend(access::classify(rel, &mir.bodies, &regions));
-        let (verdicts, diags) =
-            concurrency::classify(rel, self.program, &mir.bodies, &mir.instrs, &infeasible, &by_facts, &regions);
+        let (verdicts, diags) = concurrency::classify(
+            rel,
+            self.program,
+            &mir.bodies,
+            &mir.instrs,
+            (&infeasible, &by_facts),
+            &regions,
+            lock_order,
+        );
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);
         self.prove_by_facts(&by_facts, &[RtKind::AccessCheck, RtKind::DeadlockCheck]);

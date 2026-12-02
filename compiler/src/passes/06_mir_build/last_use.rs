@@ -272,7 +272,8 @@ fn rt_locals(op: &RtOpKind, used: &mut Vec<Local>) {
             operand_locals(len, used);
         }
         RtOpKind::AcquireLocks { targets } => targets.iter().for_each(|(p, _)| place_locals(p, used)),
-        RtOpKind::CheckNoLocksHeld { .. } => {}
+        RtOpKind::CheckLockOrder { targets } => targets.iter().for_each(|p| place_locals(p, used)),
+        RtOpKind::CheckNoLocksHeld => {}
         RtOpKind::FailAssumption { cond, .. } => used.push(*cond),
     }
 }

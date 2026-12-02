@@ -459,24 +459,38 @@ static inline void oofrt_init_smu(void *payload) {
     *oofrt_views_of(oofrt_header_of(payload)) = (int64_t)OOFRT_SMU_UNLOCKED;
 }
 
-/* K: acquires the reader-writer locks of the shared-mutable roots `roots[0..n]` (exclusively where `exclusive[i]`),
- * all together, in the order of their addresses; waits while another thread holds a conflicting lock. A root locked
- * twice is locked once (exclusively if one of the targets is exclusive). The locks are fair: waiting threads get a
- * lock in the order in which they arrived, so neither readers nor writers starve. Acquiring a lock is not a
- * cancellation point: a cancelled context that waits for a lock takes it. */
-void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const oofrt_site *site);
-/* releases the locks acquired by `oofrt_lock` with the same arguments */
+/* The lock order (D142, book: `concurrency.md`, "Nested locks"): a thread acquires locks only in increasing order of
+ * their keys (level, root address), which rules out deadlocks between `lock` blocks. The compiler gives every
+ * shared-mutable global a level; all other shared-mutable storage has the level OOFRT_LEVEL_UNNAMED. */
+#define OOFRT_LEVEL_UNNAMED UINT32_MAX
+/* the number of `lock` blocks a thread can be inside of at the same time */
+#define OOFRT_MAX_HELD 64
+
+/* K: acquires the reader-writer locks of the shared-mutable roots `roots[0..n]` (exclusively where `exclusive[i]`)
+ * with the levels `levels[0..n]`, all together, in the lock order; waits while another thread holds a conflicting
+ * lock. A root locked twice is locked once (exclusively if one of the targets is exclusive). The locks are fair:
+ * waiting threads get a lock in the order in which they arrived, so neither readers nor writers starve. Acquiring a
+ * lock is not a cancellation point: a cancelled context that waits for a lock takes it. */
+void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const uint32_t *levels,
+                const oofrt_site *site);
+/* releases the locks acquired by `oofrt_lock` with the same roots and modes */
 void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n);
 /* `oofrt_lock` / `oofrt_unlock` for a single root */
-void oofrt_lock1(oofrt_header *root, bool exclusive, const oofrt_site *site);
+void oofrt_lock1(oofrt_header *root, bool exclusive, uint32_t level, const oofrt_site *site);
 void oofrt_unlock1(oofrt_header *root, bool exclusive);
 /* a `lock` block whose locks were erased at compile time (no other thread can contend for them) still counts as a
  * held lock while a deadlock check of the program remains */
 void oofrt_hold(void);
 void oofrt_unhold(void);
+/* an erased target of the innermost `lock` block keeps its place in the lock order: the block holds the locks up to
+ * the key of `root` (with the level `level`) too */
+void oofrt_hold_key(uint32_t level, oofrt_header *root);
 
-/* D: the running thread is about to wait (lock, join, cancel) and must not hold a lock */
+/* D: the running thread is about to wait for a context (join, cancel) and must not hold a lock */
 void oofrt_check_no_locks(const oofrt_site *site);
+/* D: the running thread is about to acquire the lock of `root` with the level `level`, which must come after every
+ * lock it holds in the lock order */
+void oofrt_check_lock_order(uint32_t level, oofrt_header *root, const oofrt_site *site);
 
 /* A context (book: `concurrency.md`, "Context blocks") runs `run(env)` on a thread of its own; `result` points to
  * where `run` stores the context's value. `env` is allocated with `oofrt_env_alloc` and freed with the task. */

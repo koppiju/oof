@@ -1,0 +1,21 @@
+//@ run
+//@ report: 0 checks
+//@ report-all: 2 never contended (no lock)
+// D142 with lock erasure: `log` is only used by `main`, so its lock is erased; the nesting inside `total` (which a
+// context contends for) stays proven.
+use std.io
+
+smu i64 total = 0
+smu i64 log = 0
+
+u8 main() {
+    p := context { for i in 0..100 { lock total as mut t { t += 1 } } }
+    for i in 0..100 {
+        lock total as t {
+            lock log as mut l { l += t }
+        }
+    }
+    Promise::join(p)
+    lock total as t { io::println(f"total {t}") }
+    0
+}
