@@ -55,7 +55,7 @@ u8 main() {
     show(("dir/.profile" as Path).extension())
     show(("noext" as Path).extension())
     io::println(f"{("/x" as Path).is_absolute()} {("x" as Path).is_absolute()}")
-    io::println(f"{3 in [1, 2, 3]} {'z' in "abc"} {cmp::max(2, 7)}")
+    io::println(f"{3 in [1, 2, 3]} {'z' in "abc"} {2.max(7)} {3.cmp(&5) == cmp::Ordering::Less}")
     mut [u8; 3] dst = [0; 3]
     n := dst.copy_from([7u8, 8, 9, 10][..])
     mut v := "ab".to_array()

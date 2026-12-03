@@ -1,8 +1,7 @@
 //@ run
 // `Ord` and `Eq` on a user-defined type: the comparison operators call the trait functions, and the generic
-// `std.cmp::max`/`min` and a generic `largest` work for it as for primitive types.
+// `max`/`min`/`clamp` methods of `std.cmp` and a generic `largest` work for it as for primitive types.
 use std.io
-use std.cmp::{max, min}
 
 @copy
 struct Version(u32 major, u32 minor)
@@ -40,11 +39,13 @@ u8 main() {
     a := Version(1, 2)
     b := Version(1, 10)
     io::println(f"{a < b} {a >= b} {a == b} {a != b}")
-    m := max(a, b)
+    m := a.max(b)
     io::println(f"max {m.major}.{m.minor}")
-    n := min(Version(3, 0), Version(2, 9))
+    n := Version(3, 0).min(Version(2, 9))
     io::println(f"min {n.major}.{n.minor}")
-    io::println(f"{max(3, 9)} {min(2.5, -1.0)}")
+    io::println(f"{3.max(9)} {2.5.min(-1.0)} {'q'.clamp('a', 'f')}")
+    c := Version(9, 9).clamp(a, b)
+    io::println(f"clamp {c.major}.{c.minor}")
     vs := [Version(0, 1), Version(4, 2), Version(4, 1)]
     l := largest(&vs)
     io::println(f"largest {l.major}.{l.minor}")

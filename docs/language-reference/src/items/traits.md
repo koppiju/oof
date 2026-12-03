@@ -142,7 +142,9 @@ overloaded. A struct or enum without `@copy` and without a written `drop` gets a
    primitive types and built-in type constructors (`&T`, `?T`, `[T; N]`, ...) are not allowed. Use
    [`ext`](ext.md) to create a local type first. The standard library is the exception (D198, D202): its modules
    declare the methods, associated functions and constants of the built-in types (see
-   [the orphan rule](#the-orphan-rule)).
+   [the orphan rule](#the-orphan-rule)). An impl of the standard library for a type parameter needs a numeric
+   bound (`impl T: int`) or a trait bound; the latter is a *blanket impl* (D208, `impl T: Ord + Copy` in `std.cmp`)
+   whose methods belong to every type satisfying the bounds, structs and enums included.
 3. Members are private unless marked `pub`. Overloading follows [Functions](functions.md#overloading).
 
 ## Traits
@@ -238,7 +240,10 @@ For `e.m(args)`, at each step of automatic dereferencing (see [Methods](#methods
 1. among the methods of the inherent impls of the type. If found, that method is called,
 2. otherwise among the methods of the traits in scope that are implemented for the type. If exactly one trait
    provides `m`, its method is called. If several do, the call is ambiguous and must be written as
-   `Trait::m(link, args)`.
+   `Trait::m(link, args)`,
+3. otherwise among the methods of the standard library's blanket impls whose bounds the type satisfies (`3.max(7)`,
+   D208). Links and owners are dereferenced first, and arrays, growable arrays and slices take the methods of their
+   element slices instead.
 
 If no step finds `m`, the call is a compile error.
 

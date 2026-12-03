@@ -1,7 +1,6 @@
 //@ run
 // Numeric marker bounds: built-in operators, literals, `as` and implied traits in generic bodies.
 use std.io
-use std.cmp
 use cix.num::{int, signed, unsigned, float, num}
 
 T add3[T: int](T a, T b) { a + b + 1 }
@@ -11,7 +10,7 @@ T mask[T: unsigned](T a) { (a & 255) ^ (a >> 1) % 7 }
 i64 widen[T: num](T a) { a as i64 }
 T from[T: num](i32 a) { a as T }
 u1 less[T: int](T a, T b) { a < b }
-T big[T: int](T a) { cmp::max(a, 0) }
+T big[T: int](T a) { a.max(0) }
 
 u8 main() {
     io::println(add3(1u8, 2u8))

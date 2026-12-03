@@ -36,15 +36,40 @@ impl Checker<'_> {
         } else if is_builtin_receiver(&kind) {
             d.note(format!(
                 "the methods of `{ts}` are those the standard library declares for it (in `std.str`, `std.string`, \
-                 `std.slice`, `std.mem`, `std.num`, `std.bits` and `std.math`), and the methods of the traits it \
+                 `std.slice`, `std.mem`, `std.num`, `std.bits`, `std.math` and `std.cmp`), and the methods of the traits it \
                  implements"
             ))
             .hint("check the spelling; the standard library reference lists the methods of every built-in type")
+        } else if let Some((all, unmet)) = self.unmet_blanket_bounds(ty, &name.name) {
+            d.note(format!(
+                "`{}` is a method of every type implementing {all} (declared by the standard library for all of them), \
+                 but `{ts}` does not implement {unmet}",
+                name.name
+            ))
+            .hint(format!("implement {unmet} for `{ts}`, or declare the method in an `impl {ts}` block"))
         } else {
             d.note(format!("the methods of `{ts}` are declared in its `impl` blocks and in the traits it implements"))
                 .hint(format!("check the spelling, or declare the method in an `impl {ts}` block"))
         };
         self.emit(d);
+    }
+
+    /// For a method `name` of a blanket impl of the standard library (`impl T: Ord + Copy`, D208) that does not cover
+    /// `ty`: the bounds of the impl and those `ty` does not satisfy, as text (`` `Ord` and `Copy` ``).
+    fn unmet_blanket_bounds(&mut self, ty: TyId, name: &str) -> Option<(String, String)> {
+        let f = self.std_impl_fns_named(name, true).into_iter().find(|f| self.is_blanket_impl_fn(*f))?;
+        let self_ty = self.fns.get(&f).and_then(|s| s.self_ty)?;
+        let TyKind::Param { index, .. } = self.kind_of(self_ty) else { return None };
+        let bounds = self.generics_of(f).params.get(index as usize)?.bounds.clone();
+        let unmet: Vec<DefId> = bounds.iter().copied().filter(|b| !self.implements(ty, *b)).collect();
+        if unmet.is_empty() {
+            return None;
+        }
+        let names = |defs: &[DefId]| -> String {
+            let quoted: Vec<String> = defs.iter().map(|d| format!("`{}`", self.program.def(*d).name)).collect();
+            quoted.join(" and ")
+        };
+        Some((names(&bounds), names(&unmet)))
     }
 
     /// Whether `ty` is text: an array, slice or growable array of `char`.

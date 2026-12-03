@@ -311,9 +311,13 @@ impl FileView<'_> {
         let members = match typed.types.kind(ty) {
             TyKind::Struct { def, .. } => {
                 let fields = typed.structs.get(def).into_iter().flat_map(|s| s.fields.iter().map(|f| f.def));
-                fields.chain(self.methods(typed, *def)).collect()
+                let own: Vec<DefId> = fields.chain(self.methods(typed, *def)).collect();
+                self.with_blanket_methods(typed, own, ty)
             }
-            TyKind::Enum { def, .. } => self.methods(typed, *def),
+            TyKind::Enum { def, .. } => {
+                let own = self.methods(typed, *def);
+                self.with_blanket_methods(typed, own, ty)
+            }
             // an `ext` type has its own methods and those of its representation (D150)
             TyKind::Ext { def, .. } => {
                 let own: Vec<DefId> = self.methods(typed, *def);
@@ -346,6 +350,19 @@ impl FileView<'_> {
             }
         }
         out
+    }
+
+    /// The members `own` of the struct or enum type `ty`, followed by the methods of the standard library's blanket
+    /// impls that cover it (`v.max(w)` for a copy type implementing `Ord`, D208) and that `own` does not shadow.
+    fn with_blanket_methods(&self, typed: &Typed, own: Vec<DefId>, ty: TyId) -> Vec<DefId> {
+        let program = &self.analysis.program;
+        let mut all = own;
+        for f in self.builtin_methods_of(typed, ty) {
+            if !all.iter().any(|g| program.def(*g).name == program.def(f).name) {
+                all.push(f);
+            }
+        }
+        all
     }
 
     /// The methods of the struct or enum `def`.
@@ -503,6 +520,13 @@ fn bound_holds(typed: &Typed, tr: DefId, ty: TyId) -> bool {
     let primitive = matches!(kind, TyKind::Int(_) | TyKind::Float(_) | TyKind::Char | TyKind::Bool);
     if primitive && [lang.copy, lang.clone, lang.eq, lang.ord, lang.fmt].contains(&Some(tr)) {
         return true;
+    }
+    if lang.copy == Some(tr) {
+        match kind {
+            TyKind::Struct { def, .. } => return typed.structs.get(def).is_some_and(|s| s.is_copy),
+            TyKind::Enum { def, .. } => return typed.enums.get(def).is_some_and(|e| e.is_copy),
+            _ => {}
+        }
     }
     typed.generic.impls.iter().any(|i| i.trait_ == tr && typed.types.instance_args(i.self_ty, ty).is_some())
 }

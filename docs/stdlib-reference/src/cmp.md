@@ -1,9 +1,9 @@
 # std.cmp
 
-Comparison: the traits behind the comparison operators, and `min` and `max`.
+Comparison: the traits behind the comparison operators, and the methods `max`, `min` and `clamp` of every ordered
+copy type.
 
 ```oof
-use std.cmp                     // for cmp::min and cmp::max
 use std.cmp::{ Ordering }       // Eq, Ord and Ordering are also available through the prelude
 ```
 
@@ -23,17 +23,33 @@ compared element by element. `@impl(Eq)` lets the compiler implement `Eq` for a 
 | `pub trait Ord` | A total order. An implementation defines `cmp`; the other methods have default implementations based on it. |
 | `Ordering .cmp(&Self other)` | Whether `this` comes before, equals or comes after `other`. Must be a total order consistent with `Eq`. |
 | `u1 .lt(&Self other)`, `u1 .le(&Self other)`, `u1 .gt(&Self other)`, `u1 .ge(&Self other)` | `this < other`, `<=`, `>`, `>=`. |
-| `pub T max[T: Ord](T a, T b)` | The larger of two values, `b` if they are equal. Both are moved in; the other one is destroyed. |
-| `pub T min[T: Ord](T a, T b)` | The smaller of two values, `a` if they are equal. Both are moved in; the other one is destroyed. |
 
 The methods of both traits take the other value by link; nothing is moved. None of these functions fails.
+
+## Methods of ordered copy types
+
+*Since 0.0.9 (D208).* A blanket impl `impl T: Ord + Copy` gives every copy type with a total order these methods:
+the numbers, `char`, `u1`, and structs and enums that implement `Ord` and are `@copy`. The prelude loads the
+module, so no `use` is needed: `3.max(7)`, `c.clamp('a', 'z')`, `v.max(w)`; in generic code they are available on a
+`T: Ord + Copy` (and on `T: int`). They are found after the type's own methods and its trait methods, so a type may
+declare its own `max`: `f32` and `f64` do ([std.math](math.md), NaN-aware). The receiver and the arguments are
+copied.
+
+| Method | Description |
+|---|---|
+| `pub T .max(T other)` | The larger of `this` and `other`, `other` if they are equal: `3.max(7)` is 7. |
+| `pub T .min(T other)` | The smaller of `this` and `other`, `this` if they are equal: `3.min(7)` is 3. |
+| `pub T .clamp(T lo, T hi)` | `this` limited to `lo..=hi`: `lo` if it is below, `hi` if it is above. Expects `lo <= hi`. |
+
+Values of other types (classes, linear types) are compared with the operators: `if a > b { a } else { b }` moves the
+chosen one.
 
 ## Example
 
 ```oof
 use std.io
-use std.cmp
 
+@copy
 struct Version(u32 major, u32 minor)
 
 impl Eq for Version {
@@ -58,18 +74,14 @@ impl Ord for Version {
 u8 main() {
     a := Version(1, 4)
     b := Version(1, 10)
-    io::println(f"{a < b} {a == b} {cmp::max(3, 7)} {cmp::min(3, 7)}")
-    newest := cmp::max(a, b)
+    io::println(f"{a < b} {a == b} {3.max(7)} {3.min(7)} {12.clamp(0, 10)}")
+    newest := a.max(b)
     io::println(f"{newest.major}.{newest.minor}")
     0
 }
 ```
 
 ```text
-true false 7 3
+true false 7 3 10
 1.10
 ```
-
-## Planned
-
-`clamp` for `Ord` types.

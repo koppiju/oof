@@ -94,6 +94,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A call keeps what the caller knows about an array's length where the callee cannot resize it: every function gets
   a summary of the array types it may resize or replace for its callers (through its callees too), so `v[i]` after
   `bump(&mut v)` needs no new check when `bump` only writes elements.
+- `a.max(b)`, `a.min(b)` and `a.clamp(lo, hi)` are methods of every copy type with a total order (D208): numbers,
+  `char`, and `@copy` structs and enums implementing `Ord`, through a blanket impl `impl T: Ord + Copy` in `std.cmp`.
+  A type's own methods and trait methods come first (`f32`/`f64` keep their NaN-aware `max`). The free functions
+  `cmp::max` and `cmp::min` are gone.
 
 ## 0.0.4 — 2026-11-26
 

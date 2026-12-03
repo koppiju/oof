@@ -1,0 +1,37 @@
+//@ run
+// The methods of the blanket impl `impl T: Ord + Copy` (`std.cmp`) come after a type's own methods and its trait
+// methods: `Score` declares its own `max`, `Level` gets one from a trait; `f64` keeps its NaN-aware `max`.
+use std.io
+
+@copy
+struct Score(u32 n)
+
+impl Eq for Score { u1 .eq(&Score o) { this.n == o.n } }
+impl Ord for Score { Ordering .cmp(&Score o) { this.n.cmp(&o.n) } }
+
+impl Score {
+    // the own method: the sum instead of the larger value
+    pub Score .max(Score o) { Score(this.n + o.n) }
+}
+
+trait Top {
+    u32 .max(u32 cap)
+}
+
+@copy
+struct Level(u32 n)
+
+impl Eq for Level { u1 .eq(&Level o) { this.n == o.n } }
+impl Ord for Level { Ordering .cmp(&Level o) { this.n.cmp(&o.n) } }
+impl Top for Level { u32 .max(u32 cap) { cap } }
+
+T largest[T: Ord + Copy](T a, T b, T c) { a.max(b).max(c) }
+
+u8 main() {
+    io::println(Score(2).max(Score(3)).n)
+    io::println(Score(2).min(Score(3)).n)
+    io::println(Level(1).max(99))
+    io::println(Level(5).clamp(Level(1), Level(3)).n)
+    io::println(f"{largest(4, 9, 2)} {largest('x', 'b', 'q')} {1.0.max(f64::NAN)}")
+    0
+}

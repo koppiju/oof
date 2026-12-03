@@ -79,7 +79,7 @@ fn trait_calls_resolve_to_impls_and_provided_functions() {
 #[test]
 fn intrinsic_impls_are_synthesized() {
     let (p, t) = mono(
-        "use std.cmp::max;\n\
+        "T max[T: Ord](T a, T b) { if a > b { a } else { b } }\n\
          @impl(Clone) struct S(*i32 v)\n\
          u8 main() { m := max(1, 2); s := S(new 1); c := s.clone(); 0 }",
     );

@@ -92,7 +92,7 @@ arguments:
 
 | Item | Path in the report |
 |---|---|
-| generic function | `max[i32]`, `cmp::max[Version]` (declared in module `std.cmp`) |
+| generic function | `max[i32]`, `slice::max[Version]` (declared in module `std.slice`) |
 | function of a generic type | `Stack[*Item]::push`, `Pair[u8, u1]::left` |
 | provided trait function, instantiated for a type | `Version::lt` (in the module of the trait: `cmp::Version::lt`) |
 | function the language implements | `*Tree::clone`, `i32::cmp` |

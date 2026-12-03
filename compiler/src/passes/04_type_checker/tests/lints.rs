@@ -153,21 +153,21 @@ fn unused_imports() {
     let d = only(src);
     assert_eq!(d.msg, "the module `std.io` is imported as `io` but `io` is never used");
     assert_eq!(d.fixed(src), "u8 main() { 0 }\n");
-    let src = "use std.cmp::{min, max}\nu8 main() { discard min(1, 2); 0 }\n";
+    let src = "use std.time::{unix_secs, unix_nanos}\nu8 main() { discard unix_secs(); 0 }\n";
     let d = only(src);
-    assert_eq!(d.msg, "the import `max` is never used");
-    assert_eq!(d.fixed(src), "use std.cmp::{min}\nu8 main() { discard min(1, 2); 0 }\n");
+    assert_eq!(d.msg, "the import `unix_nanos` is never used");
+    assert_eq!(d.fixed(src), "use std.time::{unix_secs}\nu8 main() { discard unix_secs(); 0 }\n");
     assert_eq!(
-        messages("use std.cmp::{min, max}\nu8 main() { 0 }\n"),
-        ["warning: none of the imports `min`, `max` is used"]
+        messages("use std.time::{unix_secs, unix_nanos}\nu8 main() { 0 }\n"),
+        ["warning: none of the imports `unix_secs`, `unix_nanos` is used"]
     );
     assert_eq!(
-        messages("use std.cmp::*\nu8 main() { 0 }\n"),
-        ["warning: nothing that `use std.cmp::*` imports is used"]
+        messages("use std.time::*\nu8 main() { 0 }\n"),
+        ["warning: nothing that `use std.time::*` imports is used"]
     );
-    clean("use std.cmp::*\nu8 main() { discard min(1, 2); 0 }\n");
+    clean("use std.time::*\nu8 main() { discard unix_secs(); 0 }\n");
     clean("use std.io\nu8 main() { io::println(\"hi\"); 0 }\n");
-    clean("pub use std.cmp::{min}\nu8 main() { 0 }\n");
+    clean("pub use std.time::{unix_secs}\nu8 main() { 0 }\n");
     clean("@!allow(unused_import)\nuse std.io\nu8 main() { 0 }\n");
 }
 

@@ -74,7 +74,7 @@ fn as_converts_between_marker_parameters_and_numbers() {
 
 #[test]
 fn markers_imply_copy_eq_and_ord() {
-    ok(&format!("{USE}use std.cmp\nT f[T: int](T a) {{ b := a\n c := a\n cmp::max(b, c) }}\nu8 main() {{ 0 }}"));
+    ok(&format!("{USE}T f[T: int](T a) {{ b := a\n c := a\n b.max(c) }}\nu8 main() {{ 0 }}"));
     ok(&format!("{USE}@copy struct P[T](T x)\nP[T] f[T: float](T a) {{ P(a) }}\nu8 main() {{ 0 }}"));
     ok_num("T f[T: int](T a) { a.clone() }");
 }
