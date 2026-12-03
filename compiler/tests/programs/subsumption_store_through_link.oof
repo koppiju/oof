@@ -1,0 +1,23 @@
+//@ panic: runtime check A0002 in f failed
+// A store through a link may redirect a link variable: after `*pp = b`, `p` points into another object, so the
+// access through `p` is checked again (against the view held on that object), and fails.
+@copy struct A(i64 t)
+
+u0 f(&mut A a, &mut A b) {
+    mut &mut A p = a
+    pp := &mut p
+    p.t = 1
+    *pp = b
+    p.t = 2
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    0
+}

@@ -306,8 +306,31 @@ what it costs at run time ([locks that cost nothing](../concurrency.md#locks-tha
 and `lowering`. The text report only counts the blocks, with `--report=all`; the JSON `summary`
 then has `locks` too, with the numbers `blocks`, `erased`, `atomic`, `kept`, `targets` and `kept_targets`.
 
+*Preview.* The field `subsumed` lists the [subsumed checks](runtime-checks.md#subsumed-checks), and the `summary`
+counts them in `subsumed` (they are among the `eliminated` operations).
+
 The compiler also prints a one-line summary of the report after every build. The full report is not shown by
 default, so that prototypes with many checks remain usable.
+
+## Subsumed checks
+
+*Preview.* A check the compiler erases because an earlier check [subsumes](runtime-checks.md#subsumed-checks) it
+keeps its place in the report: the text report (`--diagnostics=plain`) lists it before the totals as *erased*, with
+the check that subsumes it, and the JSON report has it in `subsumed` (`item`, `id`, `location`, `by`,
+`by_location`):
+
+```text
+erased by subsumption
+  A0003  erased          step            particle.oof:5:5: subsumed by the check A0001 at particle.oof:4:5
+  A0004  erased          step            particle.oof:5:5: subsumed by the check A0001 at particle.oof:4:5
+  A0005  erased          step            particle.oof:5:5: subsumed by the check A0002 at particle.oof:4:5
+```
+
+for the function `step` of the example in [Subsumed checks](runtime-checks.md#subsumed-checks), called while a view of
+another `Particle` is held.
+
+So every site of the full instrumentation is accounted for: listed with its reasons, listed as subsumed, or proven
+and counted among the eliminated operations.
 
 ## Output on the terminal
 

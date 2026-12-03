@@ -1,0 +1,18 @@
+//@ panic: runtime check A0002 in touch failed
+// A view registered between two accesses to the same object ends what the first access check showed: the second
+// access is checked again, and fails.
+@copy struct A(i64 t)
+
+u0 touch(&mut A a, &mut A b) {
+    a.t = 1
+    lock *b as mut v {
+        a.t = 2
+        v.t = 3
+    }
+}
+
+u8 main() {
+    x := new A(0)
+    touch(&mut *x, &mut *x)
+    0
+}

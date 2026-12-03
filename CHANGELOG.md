@@ -69,6 +69,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Fixes: a float literal that rounds to the largest finite `f32` (`3.40282347e38`) is accepted; trait methods are
   found on slices (`ab.hash(&mut h)` for a `[]char`) and through them on arrays and growable arrays; completion
   after `use std.` offers `fs` once, for both `std.fs` and `std.fs.path`.
+- Check subsumption: an access check (`A`) is erased where an earlier access check of the same object, which
+  checked a write or which checked a read before a read, passed on every path, with no view registration, lock,
+  call, write to the variables the place is reached through, or store of a link through a link in between. The
+  report lists each such check as erased, with the check that subsumes it (JSON: `subsumed`). A function that
+  updates several fields through a `&mut` parameter keeps two access checks instead of one per access.
 
 ## 0.0.4 — 2026-11-26
 

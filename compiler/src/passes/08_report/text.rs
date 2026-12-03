@@ -13,6 +13,13 @@
 //! 1 check (with 1 bookkeeping operation), 0 unsafe in 1 function
 //! ```
 //!
+//! The checks erased because an earlier check subsumes them are listed before the summary, with that check:
+//!
+//! ```text
+//! erased by subsumption
+//!   A0004  erased          add             a.oof:4:5: subsumed by the check A0002 at a.oof:3:5
+//! ```
+//!
 //! The checks of `assume` statements are written by the program (D157), so they are listed only with `--report=all`,
 //! as checks of kind `check (assumed)`; the summary then counts them among the checks (`3 checks (1 assumed, with ..)`):
 //!
@@ -29,7 +36,7 @@
 use std::fmt::Write as _;
 
 use super::{entry_ref, groups, wording};
-use crate::datastructures::instrumentation::{Report, ReportEntry, ReportSummary};
+use crate::datastructures::instrumentation::{Report, ReportEntry, ReportSummary, SubsumedCheck};
 
 /// The text form of `report`: the groups (D133) by item — each check with its headline sentence, what it checks,
 /// why it is not proven, hints, and the bookkeeping it needs — followed by the [`summary`].
@@ -51,8 +58,25 @@ pub fn render(report: &Report) -> String {
         }
         s.push('\n');
     }
+    subsumed(&mut s, &report.subsumed);
     s.push_str(&summary(&report.summary));
     s
+}
+
+/// The checks erased by subsumption, one line each with the check that subsumes it (nothing if there are none).
+fn subsumed(s: &mut String, checks: &[SubsumedCheck]) {
+    if checks.is_empty() {
+        return;
+    }
+    s.push_str("erased by subsumption\n");
+    for c in checks {
+        let _ = writeln!(
+            s,
+            "  {:<6} erased          {:<15} {}: subsumed by the check {} at {}",
+            c.id, c.item, c.location, c.by, c.by_location
+        );
+    }
+    s.push('\n');
 }
 
 /// The lines of one entry: its headline sentence, the explanation and the hints.

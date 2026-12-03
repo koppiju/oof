@@ -453,6 +453,32 @@ impl<'a> TypeRel<'a> {
         }
     }
 
+    /// Whether a value of the type may contain (inline) something a place can be dereferenced through: an owner, a
+    /// growable array, a link, a slice or a raw pointer, or a value of a type that is not known (generic). Storing
+    /// a value of any other type cannot change the storage root a place resolves to.
+    pub fn holds_indirection(&self, t: TyId) -> bool {
+        let plain = |k: &TyKind| {
+            matches!(
+                k,
+                TyKind::Unit
+                    | TyKind::Bool
+                    | TyKind::Char
+                    | TyKind::Int(_)
+                    | TyKind::Float(_)
+                    | TyKind::Errset(_)
+                    | TyKind::Fn(_)
+                    | TyKind::Never
+                    | TyKind::Struct { .. }
+                    | TyKind::Enum { .. }
+                    | TyKind::Array { .. }
+                    | TyKind::Optional(_)
+                    | TyKind::Fallible { .. }
+                    | TyKind::Smu(_)
+            )
+        };
+        self.tcx.reaches(t, false, &|k| !plain(k))
+    }
+
     /// Whether a value of the type contains owners or buffers (inline).
     pub fn has_owners(&self, t: TyId) -> bool {
         !self.owned_children(t).is_empty()

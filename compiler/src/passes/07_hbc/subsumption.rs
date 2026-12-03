@@ -1,0 +1,235 @@
+//! Check subsumption: an access check (`A`) is proven when an access check of the same storage root that is at
+//! least as strong passed earlier on every path to it, and nothing since may have made a passing check fail
+//! (research agenda §1.1; mechanized as `subsume_never_stuck`, `subsume_abort_iff` and `subsume_final_iff` of the
+//! subsumption model).
+//!
+//! A *must* analysis per body over the checks that **passed and still hold**: each is the storage root it
+//! inspected (its place up to the last crossing into another root, see [`TypeRel::crossings`]), whether it
+//! checked a write, whether it was made through a lent link (D193), and the check itself, which the report names as
+//! the reason of the erasure. The join is intersection, so a check is only subsumed by one that dominates it.
+//!
+//! **Implication.** An access check reads only the views registered on its root and the access mode: a check of a
+//! write passes only if no view conflicts with a write, which implies that no view conflicts with a read. So a
+//! passed check covers a later one on the same root if it checked a write or the later one checks a read, and if
+//! it saw every view (not lent) or was lent in the same way.
+//!
+//! **Invalidation.** A passed check stops holding where an instruction might make it fail (`Benign` of the
+//! model is the complement):
+//!
+//! | what | invalidates |
+//! |---|---|
+//! | a view registration (`a`), the acquisition or release of the locks of a `lock` block | every passed check (`reg` of the model) |
+//! | a call other than printing or a length, a destruction that may run a destructor | every passed check (code the analysis does not see may register views, start contexts or take locks) |
+//! | an assignment to, move out of or the end of a local | the checks whose root is reached through it or indexed with it (the rebinding of the base local) |
+//! | a write or move through a dereference or into a global | if it stores something a place can be dereferenced through ([`TypeRel::holds_indirection`]): the checks whose root is reached through a link, owner or array; and the checks whose root is reached by an index (a link may point to the index variable) |
+//!
+//! Ending a view only makes checks pass more often, so it invalidates nothing; nor do link counts.
+//!
+//! *Soundness.* Two states that agree on a check's footprint — the locals and links its place is resolved through
+//! and the registered views of the resolved root — give it the same outcome, and a state in which the root holds
+//! fewer views lets it pass if it passed before (the frame lemmas of the model). Views are registered only by `a`
+//! operations of the body, by callees and destructors (calls and destructions the analysis does not see invalidate
+//! everything) and by context starts (calls); other threads reach storage of the body only through
+//! shared-mutable storage, whose views the thread holds while it holds the lock (lock acquisitions and releases
+//! invalidate everything) or through contexts, whose starts are calls. Places of globals are not tracked. The
+//! resolution of a root changes only by a write to a local or link it is resolved through: a direct write to such a
+//! local is seen by name, and a write through a dereference that stores no indirection cannot overwrite a link,
+//! owner or array (typing), so only the index variables remain, which are treated as if any such write could
+//! change them. The analysis runs on the full instrumentation, before any operation is erased, so every view
+//! registration is seen. A check covered by an earlier one that is itself erased is still sound: in the original
+//! program the earlier check runs and passes, which is what the argument uses.
+//!
+//! *Beyond the model.* The model has places `x` and `*x`; here a place may cross several roots, and the
+//! covering check may name another place of the same root (its footprint is the same). The typing argument for
+//! writes through dereferences and the treatment of calls, destructions and threads are not mechanized.
+
+use std::collections::{HashMap, HashSet};
+
+use super::dataflow::{Edges, forward};
+use super::facts::is_transparent;
+use super::sorted_defs;
+use super::summaries::runs_destructors;
+use super::types::TypeRel;
+use crate::datastructures::ir::mir::{
+    Body, InstrId, Lent, Local, Operand, Place, Projection, RtOp, RtOpKind, StatementKind, TerminatorKind,
+};
+use crate::datastructures::types::def::DefId;
+use crate::passes::mir_build::successors;
+
+/// The access checks erased by subsumption, each with the check that subsumes it.
+pub(crate) type Subsumed = HashMap<InstrId, InstrId>;
+
+/// An access check that passed and still holds.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Passed {
+    /// the place up to its last crossing: it names the storage root the check inspected
+    root: Place,
+    write: bool,
+    lent: Lent,
+    /// the check
+    by: InstrId,
+}
+
+impl Passed {
+    /// Whether the check covers a later check of the root `root` (with the same resolution), of a write if
+    /// `write`, lent as `lent`.
+    fn covers(&self, root: &Place, write: bool, lent: Lent) -> bool {
+        self.root == *root && (self.write || !write) && (self.lent == Lent::No || self.lent == lent)
+    }
+
+    /// Whether the check depends on the value of the local `l`: its root is resolved through or indexed with `l`,
+    /// or `l` is the lending flag it was made with.
+    fn uses_local(&self, l: Local) -> bool {
+        self.root.uses_local(l) || self.lent == Lent::IfLent(l)
+    }
+
+    /// Whether a write through a dereference may change the root the check inspected: if the write may store an
+    /// indirection (`redirects`) and the root is reached through one, or if the root is reached by an index.
+    fn reached_through_memory(&self, redirects: bool) -> bool {
+        let indexed = self.root.projection.iter().any(|p| matches!(p, Projection::Index(_)));
+        (redirects && !self.root.projection.is_empty()) || indexed
+    }
+}
+
+type State = HashSet<Passed>;
+
+/// The access checks of all bodies that an earlier check subsumes, with the subsuming check.
+pub(crate) fn subsumed(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Subsumed {
+    let mut out = Subsumed::new();
+    for d in sorted_defs(bodies) {
+        Subsumption { rel, body: &bodies[&d] }.run(&mut out);
+    }
+    out
+}
+
+/// The subsumption analysis of one body.
+struct Subsumption<'r> {
+    rel: &'r TypeRel<'r>,
+    body: &'r Body,
+}
+
+impl Subsumption<'_> {
+    /// Adds the subsumed checks of the body to `out`.
+    fn run(&self, out: &mut Subsumed) {
+        let meet = |acc: &mut State, new: &State| {
+            let before = acc.len();
+            acc.retain(|p| new.contains(p));
+            acc.len() != before
+        };
+        let transfer = |b: usize, s: &State| self.edges(b, s);
+        for (b, s) in forward(self.body, State::new(), &meet, &transfer).into_iter().enumerate() {
+            let Some(mut s) = s else { continue };
+            for st in &self.body.blocks[b].statements {
+                if let StatementKind::Rt(op) = &st.kind
+                    && let Some(by) = self.access(&mut s, op)
+                {
+                    out.insert(op.id, by);
+                }
+                self.statement(&mut s, &st.kind);
+            }
+        }
+    }
+
+    /// The checks holding at the end of block `b`, along each of its edges.
+    fn edges(&self, b: usize, s: &State) -> Edges<State> {
+        let mut s = s.clone();
+        let bb = &self.body.blocks[b];
+        for st in &bb.statements {
+            if let StatementKind::Rt(op) = &st.kind {
+                self.access(&mut s, op);
+            }
+            self.statement(&mut s, &st.kind);
+        }
+        self.terminator(&mut s, &bb.terminator.kind);
+        successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
+    }
+
+    /// An access check `op`: the check that subsumes it, if one does (the smallest id, for a deterministic report);
+    /// otherwise a check that fails if it does not pass is added to `s` (a test does not fail, so it adds nothing).
+    /// Checks of globals are never subsumed: another thread may change their views.
+    fn access(&self, s: &mut State, op: &RtOp) -> Option<InstrId> {
+        let RtOpKind::CheckAccess { place, write, lent } = &op.kind else { return None };
+        if place.global.is_some() {
+            return None;
+        }
+        let root = self.root(place);
+        let by = s.iter().filter(|p| p.covers(&root, *write, *lent)).map(|p| p.by).min();
+        if by.is_none() && op.test.is_none() {
+            s.insert(Passed { root, write: *write, lent: *lent, by: op.id });
+        }
+        by
+    }
+
+    /// The place up to its last crossing into another storage root (the whole local if it stays in its frame):
+    /// places with the same such prefix lie in the same root.
+    fn root(&self, place: &Place) -> Place {
+        let crossings = self.rel.crossings(&self.body.locals, place);
+        let end = crossings.last().map_or(0, |(k, _)| k + 1);
+        Place { projection: place.projection[..end].to_vec(), ..place.clone() }
+    }
+
+    /// The effect of a statement on the passed checks (the access check itself is handled by [`Self::access`]).
+    fn statement(&self, s: &mut State, st: &StatementKind) {
+        match st {
+            StatementKind::Assign(dest, rv) => {
+                for o in rv.operands() {
+                    self.read(s, o);
+                }
+                self.write(s, dest);
+            }
+            StatementKind::SetNone(p) => self.write(s, p),
+            StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => s.retain(|p| !p.uses_local(*l)),
+            StatementKind::Drop(p) => self.destruction(s, std::slice::from_ref(p), st),
+            StatementKind::DestroyGroup { places, .. } => self.destruction(s, places, st),
+            StatementKind::Rt(op) => {
+                if matches!(op.kind, RtOpKind::EnterView { .. } | RtOpKind::AcquireLocks { .. }) {
+                    s.clear();
+                }
+            }
+            StatementKind::ReleaseLocks { .. } => s.clear(),
+            StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
+        }
+    }
+
+    /// The destruction of `places` by the statement `st`: the places are written, and a destructor may do anything.
+    fn destruction(&self, s: &mut State, places: &[Place], st: &StatementKind) {
+        for p in places {
+            self.write(s, p);
+        }
+        if runs_destructors(self.rel, self.body, st) {
+            s.clear();
+        }
+    }
+
+    /// A move out of a place writes it.
+    fn read(&self, s: &mut State, o: &Operand) {
+        if let Operand::Move(p) = o {
+            self.write(s, p);
+        }
+    }
+
+    /// The effect of writing `dest` (an assignment, a move out of it, its destruction): a direct write to a local
+    /// ends the checks resolved through or indexed with it; a write through a dereference or into a global ends
+    /// those it may redirect ([`Passed::reached_through_memory`]).
+    fn write(&self, s: &mut State, dest: &Place) {
+        if dest.global.is_none() && !dest.has_deref() {
+            s.retain(|p| !p.uses_local(dest.local));
+            return;
+        }
+        let redirects = self.rel.place_ty(&self.body.locals, dest).is_none_or(|t| self.rel.holds_indirection(t));
+        s.retain(|p| !p.reached_through_memory(redirects));
+    }
+
+    /// The effect of a call terminator: a call other than printing or a length may register views (it ends every
+    /// passed check); the values moved into it are gone and its destination is written.
+    fn terminator(&self, s: &mut State, t: &TerminatorKind) {
+        let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
+        if !is_transparent(callee) {
+            s.clear();
+        }
+        for a in args {
+            self.read(s, a);
+        }
+        self.write(s, destination);
+    }
+}

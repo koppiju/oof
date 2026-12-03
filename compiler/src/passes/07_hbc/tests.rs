@@ -19,6 +19,7 @@ mod ranges;
 mod regions;
 mod sealed;
 mod stack;
+mod subsumption;
 mod targets;
 mod uncounted;
 mod versioning;

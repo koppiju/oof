@@ -122,6 +122,35 @@ The compiler removes runtime operations in three independent steps:
 Consequently, a program in which all checks are removed has no bookkeeping and no metadata either: its memory safety
 costs nothing at run time.
 
+### Subsumed checks
+
+*Preview.* An access check (`A`) is also removed where an earlier access check of the same storage root has passed
+on every path to it and nothing since could make the later one fail. The earlier check covers it if it checked a
+write (no view conflicts with a write, so none conflicts with a read either) or if both check reads. Between the
+two checks there must be no
+
+- view registration (a `lock` block, a match arm that binds in place) and no acquisition or release of the locks of
+  shared-mutable storage,
+- call (except printing and lengths) and no destruction that runs a destructor: the callee could register a view
+  or start a context,
+- assignment to, move out of or end of a variable the place is reached through (`p` in `p.x`, an index variable),
+- store through a link or into a global of a value that contains links, owners, slices, growable arrays or raw
+  pointers, if the place is reached through a link, owner or array: the store could redirect it (a store of a plain
+  number cannot).
+
+```oof
+@copy struct Particle(i64 x, i64 vx)
+
+u0 step(&mut Particle p) {
+    p.vx += 1          // A0001 (read), A0002 (write): checked
+    p.x += p.vx        // erased: subsumed by A0001 and A0002
+}
+```
+
+A check inside a loop is not subsumed by itself in the previous iteration, and a check after a loop is not
+subsumed by a check in its body: the loop may run zero times. The report lists every subsumed check with the
+check that subsumes it (see [the report](report.md#subsumed-checks)). The other checks are not subsumed this way.
+
 Bookkeeping is reported separately from checks because it can remain even where a check is proven. A held view that
 is statically known not to conflict with anything inside its own block must still be registered if an access
 elsewhere — one that is checked dynamically — may run while the view is held.

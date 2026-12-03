@@ -29,6 +29,7 @@
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
+//! | [`subsumption`] | `A` proven by an earlier access check of the same root that dominates it and still holds (reported with that check) |
 //! | [`in_place`] | static obligation of in-place payload bindings: no link into them outlives their arm (D121) |
 //! | [`returned_links`] | static obligation: no link into the function's own frame reaches its result or an out-parameter (D151) |
 //! | [`conditions`] | static obligations of preconditions at calls and of conditions of variables at writes (D86, D148; in every mode) |
@@ -83,6 +84,7 @@ pub(crate) mod promises;
 pub(crate) mod ranges;
 pub(crate) mod returned_links;
 pub mod stack;
+pub(crate) mod subsumption;
 pub(crate) mod summaries;
 pub(crate) mod targets;
 pub(crate) mod types;
@@ -157,6 +159,7 @@ impl From<HbcMode> for Settings {
 pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Settings) -> HbcOutput {
     let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
     let mut observers: HashMap<InstrId, Vec<InstrId>> = HashMap::new();
+    let mut subsumed = subsumption::Subsumed::new();
     let tcx = TyCx { program, typed };
     let rel = TypeRel::new(&tcx);
     // static obligations hold in every mode
@@ -186,8 +189,15 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     access::lending::mark_lent_accesses(&rel, &mut mir.bodies);
     let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);
     if settings.mode == HbcMode::Optimized {
-        let mut hbc =
-            Hbc { program, rel: &rel, plan: &plan, verdicts: &mut verdicts, observers: &mut observers, diags: &mut diags };
+        let mut hbc = Hbc {
+            program,
+            rel: &rel,
+            plan: &plan,
+            verdicts: &mut verdicts,
+            observers: &mut observers,
+            subsumed: &mut subsumed,
+            diags: &mut diags,
+        };
         let counted;
         (counted, locks) = hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled));
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
@@ -212,7 +222,14 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         })
         .collect();
     HbcOutput {
-        table: InstrTable { mode: settings.mode, entries, disabled, locks: locks.summary, lock_blocks: locks.blocks },
+        table: InstrTable {
+            mode: settings.mode,
+            entries,
+            disabled,
+            subsumed,
+            locks: locks.summary,
+            lock_blocks: locks.blocks,
+        },
         diags,
         headers: root_headers,
         ownership: plan,
@@ -247,6 +264,8 @@ struct Hbc<'h, 'r> {
     verdicts: &'h mut HashMap<InstrId, Verdict>,
     /// the checks that observe each kept bookkeeping operation (D133)
     observers: &'h mut HashMap<InstrId, Vec<InstrId>>,
+    /// the checks erased by subsumption, with the check that subsumes each
+    subsumed: &'h mut subsumption::Subsumed,
     diags: &'h mut Vec<Diag>,
 }
 
@@ -276,6 +295,17 @@ impl Hbc<'_, '_> {
         for id in by_facts.iter().filter(|id| kinds.contains(&id.kind)) {
             if !matches!(self.verdicts.get(id), Some(Verdict::Refuted(_))) {
                 self.verdicts.insert(*id, Verdict::Proven);
+            }
+        }
+    }
+
+    /// Marks the checks that an earlier check subsumes (`subsumption`) as proven, unless another analysis decided
+    /// them already: the report names the subsuming check only where subsumption is what proves the check.
+    fn prove_subsumed(&mut self, subsumed: &subsumption::Subsumed) {
+        for (id, by) in subsumed {
+            if !matches!(self.verdicts.get(id), Some(Verdict::Proven | Verdict::Refuted(_))) {
+                self.verdicts.insert(*id, Verdict::Proven);
+                self.subsumed.insert(*id, *by);
             }
         }
     }
@@ -325,6 +355,7 @@ impl Hbc<'_, '_> {
             defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect();
         // on the full instrumentation: every retain and view registration that may kill a fact is still there
         let by_facts = facts::proven(rel, &mir.bodies);
+        let subsumed = subsumption::subsumed(rel, &mir.bodies);
 
         // 1. checks other than lifetime and relocation
         for d in &defs {
@@ -345,6 +376,7 @@ impl Hbc<'_, '_> {
         self.verdicts.extend(verdicts);
         self.diags.extend(diags);
         self.prove_by_facts(&by_facts, &[RtKind::AccessCheck, RtKind::DeadlockCheck]);
+        self.prove_subsumed(&subsumed);
         if !settings.cycle_checks {
             *disabled = self::cycle_checks(mir);
             for id in disabled.iter() {

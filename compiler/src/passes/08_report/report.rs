@@ -21,7 +21,7 @@ use self::held_views::Registrations;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::{
     CheckRef, Classified, EntryKind, HbcMode, InstrTable, ItemReport, LockBlock, Reason, ReasonKind, Report,
-    ReportEntry, ReportLock, ReportLockTarget, ReportSummary, SiteRole, Verdict, needed_by,
+    ReportEntry, ReportLock, ReportLockTarget, ReportSummary, SiteRole, SubsumedCheck, Verdict, needed_by,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{InstrId, RtKind};
@@ -189,7 +189,30 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
     });
     summary.functions = out.len();
     let items: Vec<ItemReport> = out.into_iter().map(|(_, r)| r).collect();
-    Report { items, summary, stack: None, locks: lock_blocks(program, table) }
+    let subsumed = subsumed_checks(program, table);
+    summary.subsumed = subsumed.len();
+    Report { items, summary, stack: None, locks: lock_blocks(program, table), subsumed }
+}
+
+/// The checks erased by subsumption, each with the check that subsumes it, in source order.
+fn subsumed_checks(program: &Program, table: &InstrTable) -> Vec<SubsumedCheck> {
+    let span = |id: &InstrId| table.entries.iter().find(|e| e.info.id == *id).map_or(0, |e| e.info.origin.span.lo);
+    let location = |id: &InstrId| {
+        let (file, line, col) = short_location(program, def_module(program, id.item), span(id));
+        format!("{file}:{line}:{col}")
+    };
+    let mut erased: Vec<(&InstrId, &InstrId)> = table.subsumed.iter().collect();
+    erased.sort_by_key(|(id, _)| (id.item, span(id), **id));
+    erased
+        .into_iter()
+        .map(|(id, by)| SubsumedCheck {
+            item: item_path(program, id.item),
+            id: instr_id(id),
+            location: location(id),
+            by: instr_id(by),
+            by_location: location(by),
+        })
+        .collect()
 }
 
 /// The `lock` blocks on shared-mutable storage with their lowering, in the order of their acquisitions.
