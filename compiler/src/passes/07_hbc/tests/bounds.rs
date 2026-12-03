@@ -269,3 +269,31 @@ fn a_bound_hint_needs_a_length_that_survives_the_loop() {
                  for i in 0..n { g(&mut v)\n v[i] = 0 } }\nu8 main() { 0 }");
     assert!(!hints(&o, "f").iter().any(|h| h.contains("is below")), "{:?}", hints(&o, "f"));
 }
+
+/// The length of a new growable array is known from the pushes that built it: a literal, `k` pushes, and a loop that
+/// pushes once per round of its counter (`len = i` is kept around the loop; at its end `n <= i`).
+#[test]
+fn lengths_are_known_from_the_pushes_that_built_the_array() {
+    let o = run("u8 main() { mut w := new [1 as i64, 2, 3]\n x := w[2]\n mut v := new [i64]\n \
+                 for i in 0..10 { v.push(i as i64) }\n y := v[9]\n 0 }");
+    assert!(o.all_proven("main", RtKind::BoundsCheck));
+    let o = run("i64 f(usize n) { mut v := new [i64]\n for i in 0..n { v.push(0) }\n mut i64 s = 0\n \
+                 for i in 0..n { s += v[i] }\n s }\nu8 main() { 0 }");
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+}
+
+/// A push that not every round makes, a `pop`, and a call given the array end what the pushes showed.
+#[test]
+fn lengths_from_pushes_end_where_they_may_differ() {
+    for body in [
+        "for i in 0..10 { if i % 2 == 0 { v.push(0) } }",
+        "for i in 0..10 { v.push(0) }\n discard v.pop()",
+        "for i in 0..10 { v.push(0) }\n shrink(&mut v)",
+    ] {
+        let o = run(&format!(
+            "u0 shrink(&mut [i64] v) {{ discard v.pop() }}\n\
+             u8 main() {{ mut v := new [i64]\n {body}\n x := v[9]\n 0 }}"
+        ));
+        assert_eq!(o.reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{body}");
+    }
+}

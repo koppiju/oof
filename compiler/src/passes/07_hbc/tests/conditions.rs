@@ -224,3 +224,20 @@ fn facts_of_all_parts_of_a_conjunction_reach_a_loop_body() {
         "is not known to hold",
     );
 }
+
+/// A caller knows the length of a growable array it built by pushes (a literal, a loop pushing once per round of its
+/// counter), and loses it where a round may push nothing.
+#[test]
+fn callers_know_lengths_from_pushes() {
+    let r = "u0 r(&mut [i64] v, usize i: i < v.len) { v[i] = 0 }\n";
+    proven(&format!(
+        "{r}u8 main() {{ mut w := new [i64]\n for i in 0..10 {{ w.push(0) }}\n r(&mut w, 9)\n \
+         mut z := new [1 as i64, 2, 3]\n r(&mut z, 2)\n 0 }}"
+    ));
+    rejected(
+        &format!(
+            "{r}u8 main() {{ mut w := new [i64]\n for i in 0..10 {{ if i > 3 {{ w.push(0) }} }}\n r(&mut w, 9)\n 0 }}"
+        ),
+        "is not known to hold",
+    );
+}

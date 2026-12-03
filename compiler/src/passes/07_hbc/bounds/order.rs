@@ -32,12 +32,26 @@ impl Order {
             }
             r
         }
+        // the locals that hold the length of a sequence known to be `base + k`
+        let lengths = |seq: &Place| -> Vec<Local> {
+            let of_seq = |f: &Fact| match f {
+                Fact::LenOf(a, q) if q == seq => Some(*a),
+                _ => None,
+            };
+            s.iter().filter_map(of_seq).collect()
+        };
+        let mut equal: Vec<(Local, Local)> = Vec::new();
         for f in s {
-            if let Fact::Eq(a, b) = f {
-                let (ra, rb) = (find(&parent, *a), find(&parent, *b));
-                if ra != rb {
-                    parent.insert(ra, rb);
-                }
+            match f {
+                Fact::Eq(a, b) => equal.push((*a, *b)),
+                Fact::LenIs { seq, base: Some(c), k: 0 } => equal.extend(lengths(seq).into_iter().map(|a| (a, *c))),
+                _ => {}
+            }
+        }
+        for (a, b) in equal {
+            let (ra, rb) = (find(&parent, a), find(&parent, b));
+            if ra != rb {
+                parent.insert(ra, rb);
             }
         }
         let locals: HashSet<Local> = parent.keys().copied().collect();
@@ -56,6 +70,19 @@ impl Order {
                 Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => {
                     let (x, y) = (o.canonical(x), o.canonical(y));
                     o.edges.push((x, y, !matches!(f, Fact::Le(..))));
+                }
+                // a length known to be `k`, or `c + k` with `k >= 1` (above `c`)
+                Fact::LenIs { seq, base, k } => {
+                    for a in lengths(seq) {
+                        let a = o.canonical(&Val::L(a));
+                        match base {
+                            None => {
+                                o.consts.insert(a, *k);
+                            }
+                            Some(c) if *k >= 1 => o.edges.push((o.canonical(&Val::L(*c)), a, true)),
+                            Some(_) => {}
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -120,11 +147,39 @@ impl Order {
                 work.push((y.clone(), now_strict));
             }
         }
-        // integers: `c <= b` for a positive constant `c` is `c - 1 < b`
+        // integers: `c <= b` for a positive constant `c` is `c - 1 < b`, and `c < b` is `c + 1 <= b` (`9 < n` follows
+        // from `10 <= n`)
         match self.constant(&a) {
             Some(c) if !strict && c > 0 => self.holds(&Val::C(c - 1), &b, true),
+            Some(c) if strict && c < u128::MAX => self.holds_from_constant(c + 1, &b),
             _ => false,
         }
+    }
+
+    /// Whether `c <= b` follows from the order edges, for a constant `c` (without stepping back to `c - 1 < b`, which
+    /// would undo the step from `c - 1 < b` to `c <= b`).
+    fn holds_from_constant(&self, c: u128, b: &Val) -> bool {
+        let b = self.canonical(b);
+        if self.at_most(&Val::C(c), &b, false) {
+            return true;
+        }
+        self.edges.iter().any(|(x, y, _)| self.at_most(&Val::C(c), x, false) && self.reaches(y, &b))
+    }
+
+    /// Whether `a <= b` follows by order edges alone (no constants on the way but at the start).
+    fn reaches(&self, a: &Val, b: &Val) -> bool {
+        let mut seen: HashSet<Val> = HashSet::new();
+        let mut work = vec![a.clone()];
+        while let Some(v) = work.pop() {
+            if self.at_most(&v, b, false) {
+                return true;
+            }
+            if !seen.insert(v.clone()) {
+                continue;
+            }
+            work.extend(self.edges.iter().filter(|(x, _, _)| self.at_most(&v, x, false)).map(|(_, y, _)| y.clone()));
+        }
+        false
     }
 
     /// Whether the two values are known to be the same value.

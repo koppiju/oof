@@ -1,0 +1,7 @@
+//@ panic: runtime check B0001 in main failed
+// A loop that does not push in every round says nothing about the length: the access is checked, and fails.
+u8 main() {
+    mut v := new [u64]
+    for i in 0..10 { if i % 2 == 0 { v.push(i as u64) } }
+    v[9] as u8
+}

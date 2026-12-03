@@ -16,7 +16,9 @@
 //! ([`super::super::lengths`]): a write into an element, a write through a link of a value without sequences or links
 //! in it, and a call keep the lengths that cannot change by them; `push` and `pop` end only the lengths of their
 //! array. A slice made from a link to a sequence, and a copy of a link to one, have its length; an unsigned remainder
-//! is below the divisor.
+//! is below the divisor. A new growable array is empty and a `push` adds one to the length of its array; assigning a
+//! constant to a local restates the constant lengths relative to it, so that a loop pushing once per round of its
+//! counter keeps `len = counter`.
 //!
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
@@ -29,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::super::summaries::{destroyed_places, runs_destructors};
-use super::super::lengths::{Lengths, replaces};
+use super::super::lengths::{Lengths, Resize, replaces};
 use super::super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -250,6 +252,19 @@ impl<'r> Facts<'r> {
         self.trackable(&p).then_some(Val::Len(p))
     }
 
+    /// The lengths known as constants (`len(P) = m`) as facts relative to `d`, which now holds the constant `c`:
+    /// `len(P) = d + (m - c)`.
+    fn lengths_relative_to(&self, s: &State, d: &Val, c: i128) -> Vec<Fact> {
+        let independent = |p: &Place| !d.place().is_some_and(|q| p.uses_local(q.local));
+        let constant_length = |f: &Fact| match f {
+            Fact::Same(Val::Len(p), Val::Int(m)) | Fact::Same(Val::Int(m), Val::Len(p)) if independent(p) => {
+                Some(offset(Val::Len(p.clone()), d.clone(), m - c))
+            }
+            _ => None,
+        };
+        s.iter().filter_map(constant_length).flatten().collect()
+    }
+
     /// Whether the place holds a slice.
     fn is_slice(&self, p: &Place) -> bool {
         self.rel.place_ty(&self.body.locals, p).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Slice { .. }))
@@ -387,18 +402,24 @@ impl<'r> Facts<'r> {
     /// copies become exact differences); differences and comparisons end.
     fn shift(&self, s: &mut State, target: &Place, k: i128) {
         let v = Val::At(target.clone());
-        let (about, rest): (Vec<Fact>, Vec<Fact>) = std::mem::take(s).into_iter().partition(|f| f.vals().contains(&&v) || f.condition().is_some_and(|c| Some(c) == target.whole_local()));
-        *s = rest.into_iter().collect();
+        let condition = |f: &Fact| f.condition().is_some_and(|c| Some(c) == target.whole_local());
+        let about = take_about(s, &v, &condition);
         if target.has_deref() {
             self.kill_volatile(s);
         }
-        for f in about {
-            match f {
-                Fact::Le { a, b, k: w, strict } if a == v && b != v => s.extend([Fact::Le { a, b, k: w + k, strict }]),
-                Fact::Le { a, b, k: w, strict } if b == v && a != v => s.extend([Fact::Le { a, b, k: w - k, strict }]),
-                Fact::Same(a, b) if a == v || b == v => s.extend(offset(v.clone(), if a == v { b } else { a }, k)),
-                _ => {}
-            }
+        s.extend(shifted(about, &v, k));
+    }
+
+    /// `push` / `pop` (`resize`): the facts about the lengths it may change end ([`Lengths::resized`]), except that a
+    /// `push` adds one to the length of its array (`len(v) = i` becomes `len(v) = i + 1`).
+    fn resize(&self, s: &mut State, resize: &Resize, push: bool) {
+        let grown = match resize.buffer().and_then(|b| self.len_val(s, b)) {
+            Some(len) if push => Some((take_about(s, &len, &|_| false), len)),
+            _ => None,
+        };
+        kill(s, &|v| matches!(v, Val::Len(q) if self.lengths.resized(resize, q)), &|_| false);
+        if let Some((about, len)) = grown {
+            s.extend(shifted(about, &len, 1));
         }
     }
 
@@ -408,7 +429,12 @@ impl<'r> Facts<'r> {
         let whole = dest.whole_local();
         match rv {
             Rvalue::Use(o) => {
-                let mut out: Vec<Fact> = self.val(s, o).map(|v| Fact::same(d, v)).into_iter().collect();
+                let mut out: Vec<Fact> = self.val(s, o).map(|v| Fact::same(d.clone(), v)).into_iter().collect();
+                // `i = c`: the lengths known as constants, also relative to `i` (`len = i + (m - c)`), so that a loop
+                // that counts `i` up once per push keeps them
+                if let (Operand::Const(Const::Int { value, .. }), Some(_)) = (o, whole) {
+                    out.extend(self.lengths_relative_to(s, &d, *value as i128));
+                }
                 // a copy of a slice has its length
                 if let (true, Some(p)) = (self.is_slice(dest), o.place())
                     && let (Some(a), Some(b)) = (self.len_val(s, dest), self.len_val(s, p))
@@ -425,6 +451,10 @@ impl<'r> Facts<'r> {
                 out
             }
             Rvalue::Len(p) => self.len_val(s, p).map(|v| vec![Fact::same(d, v)]).unwrap_or_default(),
+            // a new growable array is empty
+            Rvalue::NewBuffer => {
+                self.len_val(s, dest).map(|len| vec![Fact::same(len, Val::Int(0))]).unwrap_or_default()
+            }
             Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b) => {
                 let (Some(va), Some(vb)) = (self.val(s, a), self.val(s, b)) else { return Vec::new() };
                 if let (Some(cmp), Some(c)) = (cmp_of(*op), whole) {
@@ -492,7 +522,7 @@ impl<'r> Facts<'r> {
                 Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
             );
             if let Some(resize) = self.lengths.resize(callee, args) {
-                kill(s, &|v| matches!(v, Val::Len(q) if self.lengths.resized(&resize, q)), &|_| false);
+                self.resize(s, &resize, matches!(callee, Callee::Intrinsic { kind: Intrinsic::Push, .. }));
             } else if !pure {
                 self.kill_volatile(s);
             }
@@ -646,6 +676,29 @@ fn known_bools(s: &State) -> Vec<(Local, bool)> {
             _ => None,
         })
         .collect()
+}
+
+/// Removes from `s` the facts about the value `v` and those for which `also` holds, and returns them.
+fn take_about(s: &mut State, v: &Val, also: &dyn Fn(&Fact) -> bool) -> Vec<Fact> {
+    let (about, rest): (Vec<Fact>, Vec<Fact>) =
+        std::mem::take(s).into_iter().partition(|f| f.vals().contains(&v) || also(f));
+    *s = rest.into_iter().collect();
+    about
+}
+
+/// The facts `about` the old value of `v`, restated for its new value `v + k`: orders shift, copies become exact
+/// differences; differences and comparisons end.
+fn shifted(about: Vec<Fact>, v: &Val, k: i128) -> Vec<Fact> {
+    let mut out = Vec::new();
+    for f in about {
+        match f {
+            Fact::Le { a, b, k: w, strict } if a == *v && b != *v => out.push(Fact::Le { a, b, k: w + k, strict }),
+            Fact::Le { a, b, k: w, strict } if b == *v && a != *v => out.push(Fact::Le { a, b, k: w - k, strict }),
+            Fact::Same(a, b) if a == *v || b == *v => out.extend(offset(v.clone(), if a == *v { b } else { a }, k)),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `d = x + k` (exact: checked arithmetic panics on overflow).
