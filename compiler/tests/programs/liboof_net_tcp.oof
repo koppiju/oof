@@ -1,8 +1,9 @@
 //@ run
 // `std.net`, TCP over the loopback interface: an echo server on another thread (a `context` that owns the
 // listener), stream options, a read timeout, a connection refused by a closed port and a write after the peer
-// closed, which fails instead of killing the process with SIGPIPE.
+// closed, which fails instead of killing the process with SIGPIPE. The client reads the echo through `std.io::Read`.
 use std.io
+use std.io::{ Read }
 use std.net::{ Ipv4Addr, NetErr, Shutdown, SocketAddr, TcpListener, TcpStream }
 use std.time::{ Duration }
 
@@ -58,15 +59,9 @@ u0 talk(&mut TcpStream s) !NetErr {
     s.write_all("hello, ")!
     s.write_all("echo")!
     s.shutdown(Shutdown::Write)!
-    mut [char; 64] buf = ['\0'; 64]
-    mut usize got = 0
-    loop {
-        if got >= buf.len { break }
-        n := s.read(buf[got..])!
-        if n == 0 { break }
-        got +|= n
-    }
-    if got <= buf.len { io::println(f"client: echoed {buf[..got]}") }
+    mut [char] got = new [char]
+    s.read_text_to_end(&mut got) catch e { io::println(f"client: reading the echo: {e}") }
+    io::println(f"client: echoed {got}")
 }
 
 // A connection whose server side sends nothing: a read with a timeout ends with `TIMED_OUT`; after the server side

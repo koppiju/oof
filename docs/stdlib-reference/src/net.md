@@ -137,6 +137,7 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 | `.peek([]mut u8)` | like `read`, the data stays queued |
 | `.write([]u8)`, `.write([]char)` | bytes written, possibly fewer than given |
 | `.write_all([]u8)`, `.write_all([]char)` | writes everything (on a non-blocking stream: `WOULD_BLOCK` after an unknown part) |
+| `std.io::Read`, `Write` | *since 0.0.9*: `.read_exact`, `.read_to_end`, `.read_text_to_end`, `.write_text`, `.write_line`, and generic code over streams (errors `IoErr`, see [std.io](io.md#streams-read-and-write)) |
 | `.shutdown(Shutdown)` | `Read`, `Write` (the peer reads the end of the stream) or `Both` |
 | `.peer_addr()`, `.local_addr()` | |
 | `.set_nodelay(u1)`, `.nodelay()` | Nagle's algorithm off (`true`) |
@@ -173,7 +174,7 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 | `UnixListener::bind([]char path)` | creates the socket file; `ADDR_IN_USE` if the path exists (remove a stale file with `std.fs::remove`) |
 | `listener.accept()` | the connection's `UnixStream` |
 | `UnixStream::connect([]char path)` | `NOT_FOUND` without a socket there, `REFUSED` if nobody listens |
-| `.read`, `.write`, `.write_all`, `.shutdown`, timeouts, `.set_nonblocking` | as for `TcpStream` |
+| `.read`, `.write`, `.write_all`, `Read` and `Write`, `.shutdown`, timeouts, `.set_nonblocking` | as for `TcpStream` |
 | `->close()` | closing a listener does not remove its file |
 
 ## Event loops: `PollSet`

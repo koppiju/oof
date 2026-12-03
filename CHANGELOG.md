@@ -98,6 +98,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `char`, and `@copy` structs and enums implementing `Ord`, through a blanket impl `impl T: Ord + Copy` in `std.cmp`.
   A type's own methods and trait methods come first (`f32`/`f64` keep their NaN-aware `max`). The free functions
   `cmp::max` and `cmp::min` are gone.
+- `std.io` has the byte stream traits `Read` (`read`, `read_exact`, `read_to_end`, `read_text_to_end`) and `Write`
+  (`write`, `write_all`, `write_text`, `write_line`, `flush`), implemented by `fs::File`, the console's `Reader` and
+  `Writer`, `net::TcpStream` and `net::UnixStream`. Their provided methods fail with the new `IoErr`
+  (`FsErr | NetErr | ConsoleErr | EndErr`); the types' own methods keep their precise error sets. The functions
+  `fs::read_to_end` and `fs::write_all` are replaced by the trait methods.
 
 ## 0.0.4 — 2026-11-26
 

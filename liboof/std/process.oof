@@ -8,8 +8,8 @@
 
 use sal.fs
 use sal.process
-use .fs as stdfs
 use .mem
+use .io::{ Read }
 
 // From `sal.process`: `ProcessErr`, why starting or waiting for a program failed; `ExitStatus`, how a process
 // ended (`Exited(code)` or `Signaled(signal)`, `s.success()`).
@@ -137,7 +137,7 @@ u1 read_some(&mut fs::File f, &mut [u8] out) {
 /// Reads `f` to its end into `out` (an error ends it early) and closes it.
 u0 drain(fs::File f, &mut [u8] out) {
     mut g := f
-    stdfs::read_to_end(&mut g, out) catch {}
+    g.read_to_end(out) catch {}
     g->close() catch {}
 }
 

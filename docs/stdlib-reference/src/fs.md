@@ -5,7 +5,7 @@ Files, directories and paths. `std.fs` opens files and reads and writes them as 
 else with a path: `p.read_text()`, `p.exists()`, `p.parent()`, `p.join("x")`. `std.fs` re-exports `Path`:
 
 ```oof
-use std.fs                   // fs::open, fs::create, fs::append, fs::write_all, ...
+use std.fs                   // fs::open, fs::create, fs::append, ...
 use std.fs::{ Path }         // the path type and, with it, its methods
 ```
 
@@ -41,7 +41,7 @@ pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind }
 
 | Item | Description |
 |---|---|
-| `File` | An open file or pipe end (linear). Its methods: `usize f.read([]mut u8 buf) !FsErr` and `f.read([]mut char buf)` (bytes read, 0 at the end), `usize f.write([]u8 bytes) !FsErr` and `f.write([]char text)` (bytes written, possibly fewer than given), `u64 f.seek(Seek to) !FsErr`, `u0 f.sync() !FsErr`, and `u0 f->close() !FsErr`. See [`sal.fs`](sal.md#salfs). |
+| `File` | An open file or pipe end (linear). Its methods: `usize f.read([]mut u8 buf) !FsErr` and `f.read([]mut char buf)` (bytes read, 0 at the end), `usize f.write([]u8 bytes) !FsErr` and `f.write([]char text)` (bytes written, possibly fewer than given), `u64 f.seek(Seek to) !FsErr`, `u0 f.sync() !FsErr`, and `u0 f->close() !FsErr`. See [`sal.fs`](sal.md#salfs). Implements [`std.io`](io.md)'s `Read` and `Write`: `f.read_to_end(&mut out)`, `f.read_text_to_end(&mut text)`, `f.read_exact(buf)`, `f.write_all(bytes)`, `f.write_text(text)` (errors `IoErr`). |
 | `FsErr` | Why a file system operation failed (above). |
 | `Metadata` | `@copy struct Metadata(pub u64 size, pub FileKind kind, pub i64 modified_s, pub u32 modified_ns)`: the size in bytes, the kind and the time of the last modification (seconds and nanoseconds since 1970-01-01 00:00 UTC). |
 | `Kind` | `FileKind` under the name `Kind`: what a path names, `Kind::File`, `Kind::Dir`, `Kind::Symlink` or `Kind::Other`. |
@@ -53,10 +53,46 @@ pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind }
 | `pub File open(Path p) !FsErr` | Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`. Errors: `NOT_FOUND`, `DENIED`, `IS_DIR`, `TOO_MANY`, `INVALID`, `OTHER`. |
 | `pub File create(Path p) !FsErr` | Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must close it with `f->close()`. Errors: `NOT_FOUND` (missing parent directory), `DENIED`, `IS_DIR`, `NO_SPACE`, `OTHER`. |
 | `pub File append(Path p) !FsErr` | Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller must close it with `f->close()`. |
-| `pub u0 read_to_end(&mut File f, &mut [u8] out) !FsErr` | Reads `f` from its position to the end and appends the bytes to `out`. `f` stays open; on an error, `out` keeps what was read before. |
-| `pub u0 read_to_end(&mut File f, &mut [char] out) !FsErr` | Reads `f` from its position to the end and appends the text to `out` (not checked to be UTF-8). `f` stays open. |
-| `pub u0 write_all(&mut File f, []u8 bytes) !FsErr` | Writes all of `bytes` to `f`, repeating partial writes. `f` stays open. Errors: `NO_SPACE`, `INTERRUPTED`, `OTHER`. |
-| `pub u0 write_all(&mut File f, []char text) !FsErr` | Writes all of `text` to `f`, repeating partial writes. `f` stays open. |
+
+A file open for reading or writing is read and written through its own methods (`f.read`, `f.write`, partial) and
+those of the traits `std.io::Read` and `Write` (*since 0.0.9*; they replace the functions `fs::read_to_end(&mut f,
+out)` and `fs::write_all(&mut f, bytes)` of earlier versions):
+
+```oof
+use std.fs
+use std.fs::{ Path }
+use std.io
+use std.io::{ Read, Write }
+
+// Writes a line into the file `p`, then reads the file back as text.
+[char] round_trip(Path p) !io::IoErr {
+    mut f := fs::create(p)!
+    f.write_line("first") catch e {
+        f->close() catch {}
+        oof e
+    }
+    f->close()!
+    mut g := fs::open(p)!
+    mut [char] text = new [char]
+    g.read_text_to_end(&mut text) catch e {
+        g->close() catch {}
+        oof e
+    }
+    g->close()!
+    text
+}
+
+u8 main() {
+    Path p = "streams.txt"
+    io::print(round_trip(p)!!)
+    p.remove_file()!!
+    0
+}
+```
+
+```text
+first
+```
 
 ## Paths: `std.fs.path`
 
@@ -100,6 +136,7 @@ part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 use std.fs
 use std.fs::{ Path }
 use std.io
+use std.io::{ Write }
 
 u8 main() {
     Path dir = "example-dir"
@@ -111,7 +148,7 @@ u8 main() {
     Path file = name
     file.write_text("first line\n")!!
     mut f := fs::append(file)!!
-    fs::write_all(&mut f, "second line\n") catch e {
+    f.write_text("second line\n") catch e {
         f->close() catch {}
         io::eprintln(f"cannot append: {e}")
         return 1

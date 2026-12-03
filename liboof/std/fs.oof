@@ -2,10 +2,10 @@
 // the type `Path` of `std.fs.path`, re-exported here, whose methods do everything else with a path
 // (`p.read_text()`, `p.exists()`, `p.parent()`, ...).
 //
-// A `File` is linear: every file must be closed with `f->close()`, which can fail.
+// A `File` is linear: every file must be closed with `f->close()`, which can fail. It implements `std.io`'s `Read`
+// and `Write` (`f.read_to_end(&mut out)`, `f.write_all(bytes)`).
 
 use sal.fs
-use .mem
 use sal.fs::{ OpenFlags }
 
 /// From `sal.fs`: `File`, an open file (`read`, `write`, `seek`, `sync` and `close`); `FsErr`, why a file system
@@ -36,42 +36,4 @@ pub File create(Path p) !FsErr {
 /// close it with `f->close()`.
 pub File append(Path p) !FsErr {
     fs::open(p, OpenFlags(false, true, true, false, false, true))!
-}
-
-/// Reads `f` from its position to the end and appends the bytes to `out`. `f` stays open; on an error, `out` keeps what
-/// was read before.
-pub u0 read_to_end(&mut File f, &mut [u8] out) !FsErr {
-    mut [u8; 4096] buf = [0; 4096]
-    loop {
-        n := f.read(&mut buf)!
-        if n == 0 || n > buf.len { return }
-        if n <= buf.len { out.append(buf[..n]) }
-    }
-}
-
-/// Reads `f` from its position to the end and appends the text to `out` (not checked to be UTF-8). `f` stays open.
-pub u0 read_to_end(&mut File f, &mut [char] out) !FsErr {
-    mut [char; 4096] buf = ['\0'; 4096]
-    loop {
-        n := f.read(&mut buf)!
-        if n == 0 || n > buf.len { return }
-        if n <= buf.len { out.append(buf[..n]) }
-    }
-}
-
-/// Writes all of `bytes` to `f`, repeating partial writes. `f` stays open. Errors: `NO_SPACE`, `INTERRUPTED`, `OTHER`.
-pub u0 write_all(&mut File f, []u8 bytes) !FsErr {
-    mut usize done = 0
-    while done < bytes.len {
-        // a write returns at most the bytes it was given, so `done` stays within the slice
-        done +|= f.write(bytes[done..])!
-    }
-}
-
-/// Writes all of `text` to `f`, repeating partial writes. `f` stays open.
-pub u0 write_all(&mut File f, []char text) !FsErr {
-    mut usize done = 0
-    while done < text.len {
-        done +|= f.write(text[done..])!
-    }
 }

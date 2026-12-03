@@ -1,0 +1,9 @@
+text: hello, file
+123
+head 104 111, rest 10 bytes
+read_exact at the end: UNEXPECTED_END true
+hello, file
+123
+15 bytes copied
+hello, console
+stdin: 0 bytes
