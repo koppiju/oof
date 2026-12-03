@@ -35,9 +35,10 @@ pub struct Options {
     pub static_mode: StaticMode,
     /// `--no-cycle-checks`: remove the ownership cycle checks (ownership cycles then leak)
     pub no_cycle_checks: bool,
-    /// `--atomic-locks`: lower contended `lock` blocks that are one access to a one-word global to an atomic access
-    /// (D186: off by default until it has been fuzzed longer)
-    pub atomic_locks: bool,
+    /// `--no-atomic-locks`: keep the locks of contended `lock` blocks that are one access to a one-word global
+    /// instead of lowering them to atomic accesses (the default, D186; the option is an escape hatch for one
+    /// version)
+    pub no_atomic_locks: bool,
     /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
     /// `lock` blocks, D141; the checks of `assume` statements, D157)
     pub report_explicit: bool,
@@ -170,7 +171,7 @@ pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: 
         mode: options.hbc,
         cycle_checks: !options.no_cycle_checks,
         ownership_repr: options.ownership_repr,
-        atomic_locks: options.atomic_locks,
+        atomic_locks: !options.no_atomic_locks,
     };
     let mut hbc = hbc::run(program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
@@ -284,10 +285,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--atomic-locks] \
+                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
-                     oofc check <file.oof> [--report[=text|json|all]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--atomic-locks] \
+                     oofc check <file.oof> [--report[=text|json|all]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
                      oofc lsp";
@@ -360,7 +361,7 @@ impl Job {
             "--static" => self.options.static_mode = StaticMode::Checks,
             "--static=bounds" => self.options.static_mode = StaticMode::ChecksAndBounds,
             "--no-cycle-checks" => self.options.no_cycle_checks = true,
-            "--atomic-locks" => self.options.atomic_locks = true,
+            "--no-atomic-locks" => self.options.no_atomic_locks = true,
             "--static-stack" => self.options.static_stack = true,
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
@@ -487,7 +488,8 @@ mod tests {
     #[test]
     fn flags_set_the_options_of_a_job() {
         let mut job = Job::new(PathBuf::from("main.oof"), None);
-        let flags = ["--report=json", "--hbc=full", "--static=bounds", "--no-cycle-checks", "--atomic-locks", "--diagnostics=plain"];
+        let flags =
+            ["--report=json", "--hbc=full", "--static=bounds", "--no-cycle-checks", "--no-atomic-locks", "--diagnostics=plain"];
         for flag in flags {
             assert_eq!(job.apply_flag(flag), Ok(true), "{flag}");
         }
@@ -495,7 +497,7 @@ mod tests {
         assert_eq!(job.options.hbc, HbcMode::Full);
         assert_eq!(job.options.static_mode, StaticMode::ChecksAndBounds);
         assert!(job.options.no_cycle_checks);
-        assert!(job.options.atomic_locks);
+        assert!(job.options.no_atomic_locks);
         assert_eq!(job.style, DiagStyle::Plain);
         assert_eq!(job.apply_flag("main.oof"), Ok(false));
         assert!(job.apply_flag("--diagnostics=fancy").unwrap_err().contains("`pretty` or `plain`"));

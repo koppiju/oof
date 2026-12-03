@@ -1,0 +1,30 @@
+//@ run
+// Updates that compute the new value of a one-word global from its old value through temporaries — a remainder by
+// a constant, a copy of the old value — are one read-modify-write each: the whole computation runs in the
+// compare-and-swap loop. Addition modulo a constant does not depend on the order of the updates.
+//@ report-all: 2 never contended (no lock), 2 atomic, 0 acquire a lock
+use std.io
+
+smu i32 sum = 0
+smu i64 count = 0
+
+u0 work(i32 t, i64 n) {
+    for _ in 0..n {
+        lock sum as mut s { s = (s + t) % 1000 }
+        lock count as mut c {
+            old := c
+            c = old + 1
+        }
+    }
+}
+
+u8 main() {
+    a := context { work(7, 20000) }
+    b := context { work(3, 20003) }
+    a->join()
+    b->join()
+    i32 s = lock sum as s { s }
+    i64 c = lock count as c { c }
+    io::println(f"sum {s}, count {c}")
+    0
+}

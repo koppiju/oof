@@ -5,7 +5,10 @@ use std::fmt::Write as _;
 
 use super::{FnCx, PlaceC};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
-use crate::datastructures::ir::mir::{InstrId, Operand, Origin, Place, Projection, Rvalue, Spawn};
+use crate::datastructures::ir::mir::{
+    InstrId, Local, Operand, Origin, Place, Projection, Rvalue, Spawn, Statement, StatementKind,
+};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::codegen::{Cx, stack_usage};
 
@@ -141,15 +144,25 @@ impl Cx<'_> {
     }
 
     /// The code of an assignment in a `lock` block that is one atomic access to a shared-mutable global
-    /// (`mir::LockLowering::atomic`); `None` for every other assignment.
+    /// (`mir::LockLowering::atomic`); `None` for every other assignment. `rest` are the statements of the basic
+    /// block after the assignment.
     ///
     /// - The binding of the block links to a private cell instead of the global. A read block loads the cell from
     ///   the global once, here: the block reads one value, as it would under the lock.
-    /// - The assignment of a write block through the binding runs on the cell inside a compare-and-swap loop: the
-    ///   cell starts with the value last seen in the global, and the result is stored only if the global still
-    ///   holds that value. The assignment reads nothing else that another thread may change, so repeating it is
-    ///   not observable; a panic in it (overflow) happens for a value the global did hold.
-    pub(super) fn atomic_access(&mut self, f: &mut FnCx, dest: &Place, rv: &Rvalue, origin: Origin) -> Option<String> {
+    /// - The *update* of a write block — its statements from the first read through the binding up to the
+    ///   assignment through the binding — runs on the cell inside a compare-and-swap loop: the cell starts with
+    ///   the value last seen in the global, and the result is stored only if the global still holds that value.
+    ///   The update reads nothing else that another thread may change and assigns every local once before reading
+    ///   it (hybrid borrow checking checks the shape), so repeating it is not observable; a panic in it (overflow,
+    ///   division) happens for a value the global did hold.
+    pub(super) fn atomic_access(
+        &mut self,
+        f: &mut FnCx,
+        dest: &Place,
+        rv: &Rvalue,
+        origin: Origin,
+        rest: &[Statement],
+    ) -> Option<String> {
         if let (Some(l), Rvalue::Link { place, .. }) = (dest.whole_local(), rv)
             && let Some(lock) = f.body.locks.atomic.get(&l)
         {
@@ -165,20 +178,38 @@ impl Cx<'_> {
             let link = self.make_link(f, dty, PlaceC { expr: cell.clone(), ..global });
             return Some(format!("{cty} {cell};{load} {} = {link};", dst.expr));
         }
-        let cell_of = |p: &Place| {
-            (p.global.is_none() && p.projection == [Projection::Deref]).then_some(p.local)
-        };
-        let l = cell_of(dest)?;
-        let lock = f.body.locks.atomic.get(&l).filter(|lock| lock.write)?;
-        let global = self.place(f, &Place::global(lock.global));
+        let assign = |cx: &mut Self, f: &mut FnCx| cx.assign(f, dest, rv, origin);
+        // the assignment through the binding ends the update
+        if let Some(l) = cell_of(dest)
+            && let Some(lock) = f.body.locks.atomic.get(&l).filter(|lock| lock.write)
+        {
+            let start = match f.update.take() == Some(l) {
+                true => String::new(),
+                false => self.update_start(f, l, lock.global)?,
+            };
+            return Some(format!("{start}{} {}", assign(self, f), update_end(l)));
+        }
+        // a read through the binding of a write block before its assignment starts the update
+        if f.update.is_none()
+            && let Some(l) = rv.operands().into_iter().filter_map(Operand::place).find_map(cell_of)
+            && let Some(lock) = f.body.locks.atomic.get(&l).filter(|lock| lock.write)
+            && rest.iter().any(|st| matches!(&st.kind, StatementKind::Assign(d, _) if cell_of(d) == Some(l)))
+        {
+            let start = self.update_start(f, l, lock.global)?;
+            f.update = Some(l);
+            return Some(format!("{start}{}", assign(self, f)));
+        }
+        None
+    }
+
+    /// The start of the compare-and-swap loop of the update through the binding `l` of the global `g`.
+    fn update_start(&mut self, f: &FnCx, l: Local, g: DefId) -> Option<String> {
+        let global = self.place(f, &Place::global(g));
         let cty = self.cty(self.place_ty(&global)?);
-        let cell = format!("oof_cell_{}", l.0);
-        let assign = self.assign(f, dest, rv, origin);
         Some(format!(
             "{{ {cty} *oof_p = &{}; {cty} oof_seen = __atomic_load_n(oof_p, __ATOMIC_RELAXED); \
-             do {{ {cell} = oof_seen; {assign} }} while (!__atomic_compare_exchange_n(oof_p, &oof_seen, {cell}, 1, \
-             __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)); }}",
-            global.expr
+             do {{ oof_cell_{} = oof_seen; ",
+            global.expr, l.0
         ))
     }
 
@@ -189,4 +220,19 @@ impl Cx<'_> {
         let modes: Vec<String> = targets.iter().map(|(_, m)| m.to_string()).collect();
         format!("(oofrt_header *[]){{{}}}, (bool[]){{{}}}, {}", roots.join(", "), modes.join(", "), targets.len())
     }
+}
+
+/// The binding whose target the place is (`(*l)`): the private cell of an atomically lowered `lock` block if `l` is
+/// the binding of one.
+fn cell_of(p: &Place) -> Option<Local> {
+    (p.global.is_none() && p.projection == [Projection::Deref]).then_some(p.local)
+}
+
+/// The end of the compare-and-swap loop of the update through the binding `l` (see [`Cx::update_start`]).
+fn update_end(l: Local) -> String {
+    format!(
+        "}} while (!__atomic_compare_exchange_n(oof_p, &oof_seen, oof_cell_{}, 1, __ATOMIC_SEQ_CST, \
+         __ATOMIC_RELAXED)); }}",
+        l.0
+    )
 }

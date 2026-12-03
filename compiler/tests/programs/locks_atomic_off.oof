@@ -1,0 +1,19 @@
+//@ run
+//@ no-atomic-locks
+// With `--no-atomic-locks`, contended single-access blocks of a one-word global keep their reader-writer lock.
+//@ report-all: 1 never contended (no lock), 0 atomic, 1 acquire a lock
+use std.io
+
+smu i64 hits = 0
+
+u0 work(i64 n) {
+    for _ in 0..n { lock hits as mut h { h = (h + 3) % 1000 } }
+}
+
+u8 main() {
+    a := context { work(20000) }
+    work(100)
+    a->join()
+    lock hits as h { io::println(f"hits {h}") }
+    0
+}

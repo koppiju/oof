@@ -215,6 +215,7 @@ mod tests {
             "fz_relink0(&mut x",
             "smu i32 x",
             "lock fz_shared as ",
+            "= lock fz_shared as ",
             "fz_slot = ",
             "&FZ_K",
             "::D(",

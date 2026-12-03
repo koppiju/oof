@@ -16,7 +16,7 @@
 
 use super::Gen;
 use super::scope::Place;
-use super::types::{SLOT, Ty};
+use super::types::{SHARED, SLOT, Ty};
 
 /// Helper items of programs with contexts: `fz_signal(&f)` sets a flag, `fz_wait(&f)` spins until it is set and
 /// clears it; `fz_join(p)` joins a promise passed to it (D149: the join of the caller's context is visible there).
@@ -67,6 +67,7 @@ impl Gen {
         self.cur.fallible = false;
         let n = self.rng.below(4);
         self.stmts(n);
+        self.shared_lock();
         self.cur = outer;
         self.scope.restore_visibility(&visibility);
         if !context_first {
@@ -112,6 +113,7 @@ impl Gen {
             if !quiet {
                 let n = g.rng.range(1, 4);
                 g.stmts(n);
+                g.shared_lock();
             }
             // the value leaves the context: it must not link to the context's own variables (D151)
             let inner = g.scope.vars.split_off(mark);
@@ -185,20 +187,58 @@ impl Gen {
         true
     }
 
-    /// A `lock` block on a shared-mutable integer that adds to it or prints it. Nothing in the block can wait.
+    /// A `lock` block on a shared-mutable integer that adds to it or reads it. Nothing in the block can wait.
+    ///
+    /// The blocks on the global `fz_shared` (an `i64`) have the shapes that the compiler lowers to atomic accesses
+    /// on a one-word global: an update `v += t` or `v = (v + t) % 1000`, a read that copies the value out of the
+    /// block. The blocks on shared-mutable locals (`i32`, never atomic) may also print inside.
     pub(super) fn smu_lock(&mut self) -> bool {
         let Some(p) = self.pick_place(|_, p| p.ty == Ty::Smu) else { return false };
+        self.lock_block(&p.text)
+    }
+
+    /// Sometimes a `lock` block on `fz_shared`, on both sides of a context (in it and in the enclosing code before
+    /// the join): these blocks may run at the same time, so they are contended and become atomic accesses.
+    fn shared_lock(&mut self) {
+        if self.globals.shared && self.rng.chance(50) {
+            self.lock_block(SHARED);
+        }
+    }
+
+    /// A `lock` block on the shared-mutable integer `place` (see [`Self::smu_lock`]).
+    fn lock_block(&mut self, place: &str) -> bool {
+        let shared = place == SHARED;
+        let (word, cast) = match shared {
+            true => ("i64", " as i64"),
+            false => ("i32", ""),
+        };
         let v = self.fresh("v");
-        if self.rng.chance(60) {
-            let Some(e) = self.expr(&Ty::Int, 1) else { return false };
-            let t = self.fresh("t");
-            self.line(format!("i32 {t} = {e}"));
-            self.line(format!("lock {} as mut {v} {{", p.text));
-            self.line(format!("    {v} = ({v} + {t}) % 1000"));
-        } else {
-            let tag = self.fresh("t");
-            self.line(format!("lock {} as {v} {{", p.text));
-            self.line(format!("    io::println(f\"{tag} {{{v}}}\")"));
+        // the blocks on `fz_shared` never print inside
+        let shapes = if shared { 85 } else { 100 };
+        match self.rng.below(shapes) {
+            0..60 => {
+                let Some(e) = self.expr(&Ty::Int, 1) else { return false };
+                let t = self.fresh("t");
+                self.line(format!("i32 {t} = ({e}) % 1000"));
+                self.line(format!("lock {place} as mut {v} {{"));
+                match self.rng.chance(50) {
+                    true => self.line(format!("    {v} += {t}{cast}")),
+                    false => self.line(format!("    {v} = ({v} + {t}{cast}) % 1000")),
+                }
+            }
+            60..85 => {
+                let (r, tag) = (self.fresh("r"), self.fresh("t"));
+                self.line(format!("{word} {r} = lock {place} as {v} {{"));
+                self.line(format!("    {v}"));
+                self.line("}");
+                self.line(format!("io::println(f\"{tag} {{{r}}}\")"));
+                return true;
+            }
+            _ => {
+                let tag = self.fresh("t");
+                self.line(format!("lock {place} as {v} {{"));
+                self.line(format!("    io::println(f\"{tag} {{{v}}}\")"));
+            }
         }
         self.line("}");
         true

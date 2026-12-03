@@ -11,7 +11,7 @@ Each `.oof` file is compiled and run by `tests/programs.rs`. Directives in comme
 | `//@ report: TEXT` | the text instrumentation report (`--report`) must contain TEXT |
 | `//@ report-all: TEXT` | the text report with the operations the program writes itself (`--report=all`: `lock` blocks, `assume`) must contain TEXT |
 | `//@ hbc: full` | compile with full instrumentation (no static elimination); used for programs whose violation the optimizing analysis would reject at compile time |
-| `//@ atomic-locks` | compile with `--atomic-locks` (contended `lock` blocks that are one access to a one-word global become atomic accesses) |
+| `//@ no-atomic-locks` | compile with `--no-atomic-locks` (contended `lock` blocks that are one access to a one-word global keep their lock instead of becoming atomic accesses) |
 | `//@ hbc: optimized` | compile with optimized instrumentation only, without the differential run below; used for programs whose fully instrumented build would be too slow at the size they need (e.g. destroying structures millions of nodes deep) |
 
 Programs without `//@ hbc: full` are compiled twice — with optimized hybrid borrow checking (default) and with full

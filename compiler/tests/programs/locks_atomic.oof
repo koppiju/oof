@@ -1,5 +1,4 @@
 //@ run
-//@ atomic-locks
 // Two contexts update a one-word global at the same time, each block is one assignment: the blocks become
 // compare-and-swap loops, the read-out after the joins needs nothing.
 //@ report-all: 1 never contended (no lock), 1 atomic, 0 acquire a lock

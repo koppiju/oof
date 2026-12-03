@@ -105,7 +105,10 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
 - `concurrency.rs`: context blocks — with statements, with a value moved in (which must be isolated), or *quiet*
   ones that only compute an integer from what they read — a few statements of the enclosing code while the context
   is not joined, and the join (directly, or by the helper `fz_join`, which joins the promise passed to it: D149 ends
-  the context's views and links there); shared-mutable integers (`smu i32`, local and global) and `lock` blocks on them.
+  the context's views and links there); shared-mutable integers (`smu i32` locals, the global `smu i64 fz_shared`)
+  and `lock` blocks on them: updates `v += t` and `v = (v + t) % 1000` and reads that copy the value out of the
+  block — the shapes that become atomic accesses on a one-word global — and, on the locals, reads that print inside.
+  `fz_shared` has a type no other variable has, so that no remaining check on an `i32` keeps its lock.
   **Contexts are deterministic:** the two sides never run at the same time. They hand over through a shared-mutable
   flag (`fz_wait`/`fz_signal`): either the context runs first and the enclosing code continues while its views are
   still held, or the context starts only when the enclosing code has reached the join — and then uses whatever the
@@ -130,7 +133,7 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   values (`fl_make`, `fl_make_opt`, `fl_make_boxed`); optional-returning functions with link payloads (`fl_pick`,
   `fl_last`, `fl_newest`), whose results are used across kills and inserts; kills (`pop`, overwrites, a replaced
   ring), with and without a sweep of the links first, and exchanges of owners between the rings.
-- global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i32 fz_shared`, and a
+- global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
   in loops, merges after branches), and the places reachable from them, so that moved values are not used again.

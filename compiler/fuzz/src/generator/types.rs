@@ -124,7 +124,7 @@ pub struct EnumDef {
 pub struct Globals {
     /// `i32 FZ_K`: immutable, a link to it is valid forever
     pub constant: bool,
-    /// `smu i32 fz_shared`
+    /// `smu i64 fz_shared`: of a type no other variable has, so that no remaining check on an `i32` keeps its lock
     pub shared: bool,
     /// `@tls mut ?*mut S fz_slot`: owns heap storage that no local owns
     pub slot: Option<usize>,

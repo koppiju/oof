@@ -442,11 +442,15 @@ and per target:
   the `@tls` globals when it starts). Storage that is set up before the first context starts,
   used by one context at a time, read by several contexts at once (read locks never conflict), or used after the
   joins needs no lock in those phases.
-- **One atomic access** (only with the option `--atomic-locks`, off by default until this lowering has been tested
-  longer). A `smu` global of one machine word (an integer or `u1`) whose contended blocks all consist of one access
-  needs no lock either: a read block that only computes on local variables works on a copy loaded once, a write
-  block with a single assignment to the variable (`c += 1`, `c = x`) is a compare-and-swap loop around that
-  assignment. Such a block never waits.
+- **One atomic access.** A `smu` global of one machine word (an integer or `u1`) whose contended blocks all consist
+  of one access needs no lock either: a read block that only computes on local variables works on a copy loaded
+  once; a write block that assigns the variable once, computing the new value from the old one, constants and local
+  variables (`c += 1`, `c = x`, `c = (c + t) % 1000`, `old := c` then `c = old * 2`), is a compare-and-swap loop
+  around that computation. Such a block never waits. The option `--no-atomic-locks` keeps the locks of these blocks
+  (an escape hatch for one version). Overflow and division checks fail exactly where they would under the lock;
+  only, since a failing computation may be tried by several threads at once, a panic in it may be reported by more
+  than one thread (the standard error output can differ from a run with locks, the standard output and the exit
+  status do not).
 - **A lock.** Every other target acquires the reader-writer lock.
 
 ```oof

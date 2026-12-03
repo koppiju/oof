@@ -319,7 +319,7 @@ pub struct InstrTable {
 pub enum LockCost {
     /// nothing is acquired: no other thread can be inside a conflicting block
     None,
-    /// one atomic access instead of the lock (`--atomic-locks`)
+    /// one atomic access instead of the lock (by default; not with `--no-atomic-locks`)
     Atomic,
     /// the reader-writer lock is acquired
     Lock,

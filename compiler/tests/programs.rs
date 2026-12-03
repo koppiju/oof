@@ -32,8 +32,8 @@ struct Directives {
     /// compile with optimized instrumentation only (`//@ hbc: optimized`): no differential run with full
     /// instrumentation
     hbc_optimized: bool,
-    /// compile with `--atomic-locks` (`//@ atomic-locks`)
-    atomic_locks: bool,
+    /// compile with `--no-atomic-locks` (`//@ no-atomic-locks`): every contended `lock` block acquires its lock
+    no_atomic_locks: bool,
 }
 
 fn directives(src: &str) -> Directives {
@@ -52,7 +52,7 @@ fn directives(src: &str) -> Directives {
             "compile-fail" => d.compile_fail = Some(val),
             "report" => d.report.push(val),
             "report-all" => d.report_all.push(val),
-            "atomic-locks" => d.atomic_locks = true,
+            "no-atomic-locks" => d.no_atomic_locks = true,
             "hbc" => match val.as_str() {
                 "full" => d.hbc_full = true,
                 "optimized" => d.hbc_optimized = true,
@@ -82,7 +82,7 @@ fn run_program(path: &Path, repr: OwnershipRepr) -> Result<(), String> {
     let exe = out_dir.join(&name);
     let mode = if d.hbc_full { HbcMode::Full } else { HbcMode::Optimized };
 
-    let options = Options { hbc: mode, ownership_repr: repr, atomic_locks: d.atomic_locks, ..Options::default() };
+    let options = Options { hbc: mode, ownership_repr: repr, no_atomic_locks: d.no_atomic_locks, ..Options::default() };
     let result = compile(path, Some(&exe), options);
     if let Some(text) = &d.compile_fail {
         return match result {
@@ -216,8 +216,9 @@ fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
 }
 
 /// Builds every program of `files` with the sanitizer flags `cflags` (through `OOFC_CFLAGS`) in both modes of hybrid
-/// borrow checking (only in the one its `//@ hbc` directive names, if any) and runs it. Returns the runs that fail or whose stderr mentions `sanitizer`, or `None` if the C
-/// compiler cannot build with the sanitizer.
+/// borrow checking (only in the one its `//@ hbc` directive names, if any) and runs it. Returns the runs that fail
+/// otherwise than their `//@ panic` / `//@ exit` directives expect or whose stderr mentions `sanitizer`, or `None` if
+/// the C compiler cannot build with the sanitizer.
 fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(&str, &str)]) -> Option<Vec<String>> {
     disable_core_dumps();
     let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("programs-{}", sanitizer.to_lowercase()));
@@ -240,7 +241,7 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
                 .arg("-o")
                 .arg(&exe)
                 .arg(format!("--hbc={mode}"))
-                .args(d.atomic_locks.then_some("--atomic-locks"))
+                .args(d.no_atomic_locks.then_some("--no-atomic-locks"))
                 .output()
                 .expect("run the compiler");
             if !built.status.success() {
@@ -249,7 +250,12 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
             }
             let run = Command::new(&exe).envs(env.iter().copied()).output().expect("run the program");
             let stderr = String::from_utf8_lossy(&run.stderr);
-            if !run.status.success() || stderr.contains(sanitizer) {
+            // a program that is expected to panic or to exit with a status fails as expected
+            let expected = match &d.panic {
+                Some(_) => !run.status.success(),
+                None => run.status.code() == Some(d.exit.unwrap_or(0)),
+            };
+            if !expected || stderr.contains(sanitizer) {
                 failures.push(format!("{name} ({mode}):\n{stderr}"));
             }
         }
