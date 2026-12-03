@@ -114,6 +114,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   destination such as the console. No flush on drop: a destructor could not report the error.
 - Reading a line of standard input is a method of the console reader, `io::stdin().read_line(&mut line)`, which
   fills a reused buffer and returns `false` at the end; it replaces the function `io::read_line()`.
+- `v.clear()` empties a growable array of any element type, dropping the elements and keeping the buffer.
 
 ## 0.0.4 — 2026-11-26
 

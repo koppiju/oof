@@ -59,6 +59,13 @@ u0 slices() {
     grown.append(&c)
     io::println(f"{b[1]} {grown.len} {grown.count(&4)}")
     io::println(f"{b.swap_with(&mut c)} {b[0]} {c[1]} {mem::size_of[i64]()}")
+    mut [[char]] words = new [[char]]
+    words.push("ab")
+    words.push("c")
+    grown.clear()
+    words.clear()
+    words.push("d")
+    io::println(f"{grown.len} {words.len}")
 }
 
 u0 atomics() {

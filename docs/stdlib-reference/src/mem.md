@@ -1,7 +1,8 @@
 # std.mem
 
 Safe memory operations on slices and growable arrays of copy types: copying, appending, filling and exchanging
-elements, as methods (`dst.copy_from(src)`, `v.append(items)`), and the size of a type.
+elements, as methods (`dst.copy_from(src)`, `v.append(items)`); emptying growable arrays of any element type
+(`v.clear()`); and the size of a type.
 
 ```oof
 use std.mem
@@ -35,6 +36,10 @@ Comparing slices needs no method: `a == b` and `a < b` compare element by elemen
 | Method of `[T]` | Description |
 |---|---|
 | `pub u0 mut.append([]T items)` | Appends copies of the elements of `items`, in order. May relocate the buffer, so no link into the array may be alive. |
+
+| Method of `[T]` (any `T`) | Description |
+|---|---|
+| `pub u0 mut.clear()` | Removes and drops all elements, keeping the buffer for new ones. |
 
 ## Functions
 

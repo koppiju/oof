@@ -197,7 +197,7 @@ impl Reader {
     ///     mut line := new [char]
     ///     while io::stdin().read_line(&mut line)!! { io::println(line) }
     pub u1 .read_line(&mut [char] line) !ConsoleErr {
-        clear(line)
+        line.clear()
         mut [u8; 1] b = [0]
         mut u1 any = false
         while console::read(&mut b)! > 0 {
@@ -243,7 +243,7 @@ impl BufReader[R: Read] {
     ///     mut line := new [char]
     ///     while r.read_line(&mut line)! { count += 1 }
     pub u1 mut.read_line(&mut [char] line) !IoErr {
-        clear(line)
+        line.clear()
         mut u1 any = false
         while this.fill()! {
             any = true
@@ -399,11 +399,6 @@ impl Write for BufWriter[W: Write] {
         this.write_buffer()!
         this.inner.flush()!
     }
-}
-
-/// Removes all elements of `line`, keeping its buffer.
-u0 clear(&mut [char] line) {
-    while line.len > 0 { discard line.pop() }
 }
 
 /// Removes a `\r` at the end of `line` (the rest of a `\r\n` line break).
