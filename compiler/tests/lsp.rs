@@ -852,6 +852,9 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert_eq!(labels(&mut client, text, "run(@"), ["noalloc", "nopanic", "nowait"]);
     let text = "u0 run(@nowait @ fn u0 (u8) f) {}\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@nowait @"), ["noalloc", "nopanic"]);
+    // `@test` only on functions of a module
+    let text = "@\nu0 check() {}\nu8 main() { 0 }\n";
+    assert!(labels(&mut client, text, "@").contains(&"test".to_string()));
     // `@noescape` only in `extern` blocks
     let text = "extern \"C\" {\n    @\n    i32 puts(#char s)\n}\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "    @").contains(&"noescape".to_string()));

@@ -163,3 +163,20 @@ fn init_keeps_existing_files_and_refuses_a_second_manifest() {
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("`poof.toml` already exists"), "{}", stderr(&out));
 }
+
+/// `poof test` builds the project with its `@test` functions and runs each one: a panicking test fails the run.
+#[test]
+fn test_runs_the_tests_of_the_project() {
+    let main = "u32 add(u32 a, u32 b) { a + b }\n\n@test\nu0 adds() {\n    if add(2, 2) != 4 { oof::WRONG!! }\n}\n\n\
+                @test\nu0 breaks() { oof::BROKEN!! }\n\nu8 main() { 0 }\n";
+    let dir = project("test", "[package]\nname = \"t\"\n", main);
+    let out = poof(&dir, &["test"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("test adds ... ok\ntest breaks ... FAILED"), "{text}");
+    assert!(text.contains("panic: error BROKEN"), "{text}");
+    assert!(text.ends_with("test result: FAILED. 1 passed; 1 failed\n"), "{text}");
+    assert!(dir.join("target/dev/t-test").exists());
+    // the program itself is built without the tests
+    assert!(poof(&dir, &["run"]).status.success());
+}

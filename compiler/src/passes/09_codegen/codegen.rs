@@ -302,15 +302,16 @@ impl<'a> Cx<'a> {
             }
         }
 
-        let main = match self.typed.main {
-            Some(m) => {
-                let returns_value = match self.bodies.get(&m) {
+        // a program built for testing may have no `main`
+        let main = match self.typed.main.is_some() || !self.typed.tests.is_empty() {
+            true => {
+                let returns_value = self.typed.main.is_some_and(|m| match self.bodies.get(&m) {
                     Some(b) => !self.is_zst(b.local(mir::RETURN_PLACE).ty),
                     None => self.typed.fns.get(&m).map(|s| !self.is_zst(s.result)).unwrap_or(false),
-                };
-                let name = self.fn_name(m);
+                });
+                let name = self.typed.main.map(|m| self.fn_name(m));
                 let hooks = self.entry_hooks_in_use();
-                let main = self.c_main(&name, returns_value, &hooks);
+                let main = self.c_main(name.as_deref(), returns_value, &hooks);
                 // the hooks and what they call
                 loop {
                     self.drain();
@@ -320,7 +321,7 @@ impl<'a> Cx<'a> {
                 }
                 main
             }
-            None => String::new(),
+            false => String::new(),
         };
 
         let mut out = String::new();

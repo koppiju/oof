@@ -46,6 +46,9 @@ pub struct Options {
     /// `--static-stack`: the stack use of the program must be proven — every stack check is a compile error, and
     /// so is an entry point without a bound after code generation
     pub static_stack: bool,
+    /// build the program for testing (`oofc test`): with its `@test` functions, which the C `main` runs one at a
+    /// time; otherwise they are removed before monomorphization
+    pub tests: bool,
 }
 
 /// Result of a successful compilation.
@@ -163,8 +166,19 @@ macro_rules! return_on_errors {
 /// Runs the passes after the front end on `program`, type-checked into `typed` without errors: monomorphization,
 /// MIR construction, hybrid borrow checking and static mode. `diags` are the diagnostics of the front end (warnings).
 /// Stops after the first pass that reports errors and returns the diagnostics of all passes then.
-pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: Options) -> Result<BackEnd, Vec<Diag>> {
+pub fn back_end(
+    program: &mut Program,
+    mut typed: Typed,
+    diags: Vec<Diag>,
+    options: Options,
+) -> Result<BackEnd, Vec<Diag>> {
     let mut diags = Diags { list: diags };
+    if !options.tests {
+        for t in std::mem::take(&mut typed.tests) {
+            typed.bodies.remove(&t);
+            typed.fns.remove(&t);
+        }
+    }
     let (mut typed, mono_diags) = monomorphization::run(program, typed);
     diags.list.extend(mono_diags);
     return_on_errors!(diags);
@@ -300,6 +314,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never] [--warnings=error|warn]\n       \
+                     oofc test <file.oof> [-o <output>] [build options]\n       \
                      oofc lsp";
 
 /// The form in which diagnostics and the text report are printed (`--diagnostics=...`).
@@ -463,6 +478,75 @@ pub fn run(job: &Job) -> i32 {
             1
         }
     }
+}
+
+/// `oofc test <file> [-o <out>] ...`: builds the program for testing into `out` (default: the file with the
+/// extension `.test`) and runs its tests ([`run_tests`]); returns the process exit code.
+pub fn main_test(args: &[String]) -> i32 {
+    match parse_build_args(args, false) {
+        Ok(mut job) => {
+            if !args.iter().any(|a| a == "-o") {
+                job.out = Some(job.file.with_extension("test"));
+            }
+            run_tests(&job)
+        }
+        Err(msg) => {
+            eprintln!("{msg}");
+            2
+        }
+    }
+}
+
+/// Builds the program of `job` for testing (with its `@test` functions, [`Options::tests`]) into `job.out` and runs
+/// every test in a process of its own: prints a line per test, the output of the failed ones and a summary to
+/// stdout. Returns 0 if every test passed, 1 if one failed or the program has errors.
+pub fn run_tests(job: &Job) -> i32 {
+    let options = Options { tests: true, ..job.options };
+    let checked = match check(&job.file, &DiskSources, options) {
+        Ok(checked) => checked,
+        Err(rejected) => {
+            print_diags(&rejected.program, &rejected.diags, job);
+            return 1;
+        }
+    };
+    print_diags(&checked.program, &checked.warnings, job);
+    let exe = job.out.clone().unwrap_or_else(|| job.file.with_extension("test"));
+    if let Err(e) = emit(&checked, Some(&exe), &job.cflags, options) {
+        eprintln!("{e}");
+        return 1;
+    }
+    let names: Vec<String> = checked.typed.tests.iter().map(|t| item_path(&checked.program, *t)).collect();
+    // a bare file name would be looked up in `PATH`
+    let exe = std::path::absolute(&exe).unwrap_or(exe);
+    run_test_executable(&exe, &names)
+}
+
+/// Runs the tests `names` of the test executable `exe` (the test `i` with `OOF_TEST=i`), each in a process of its
+/// own, so that a panicking test does not stop the others. A test passes if its process exits with status 0.
+fn run_test_executable(exe: &Path, names: &[String]) -> i32 {
+    println!("running {} test{}", names.len(), if names.len() == 1 { "" } else { "s" });
+    let mut failures = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let output = std::process::Command::new(exe).env("OOF_TEST", i.to_string()).output();
+        match output {
+            Ok(o) if o.status.success() => println!("test {name} ... ok"),
+            Ok(o) => {
+                println!("test {name} ... FAILED");
+                let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                failures.push((name, text));
+            }
+            Err(e) => {
+                println!("test {name} ... FAILED");
+                failures.push((name, format!("cannot run `{}`: {e}\n", exe.display())));
+            }
+        }
+    }
+    for (name, text) in &failures {
+        print!("\n---- {name} ----\n{text}");
+    }
+    let verdict = if failures.is_empty() { "ok" } else { "FAILED" };
+    println!("\ntest result: {verdict}. {} passed; {} failed", names.len() - failures.len(), failures.len());
+    i32::from(!failures.is_empty())
 }
 
 /// Prints `diags` (each once) to stderr in the style of `job`.

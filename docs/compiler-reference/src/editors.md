@@ -10,8 +10,9 @@ editor with an LSP client can use it; the VS Code extension in `tools/vsc-extens
 
 While you type, the server checks the open files, including changes that are not saved yet, and shows
 
-- the errors and warnings of the compiler, with secondary locations as related information and notes appended to
-  the message;
+- the errors and warnings of the compiler (warnings with the severity *warning*, see [Warnings](warnings.md)), with
+  secondary locations as related information and notes appended to the message; their mechanical fixes are quick
+  fixes (rename an unused variable to `_x`, remove an unneeded `mut` or an unused import, ..);
 - once the program has no errors, **every runtime check that remains** after hybrid borrow checking, one diagnostic
   of severity *information* at the instrumented operation (source `oof-hbc`). The message names the entry of the
   [instrumentation report](../../language-reference/book/hbc/report.html) (``runtime bounds check B0001 remains in `main`: index into `a` ``) and

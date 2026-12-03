@@ -74,6 +74,7 @@ mod place;
 mod signatures;
 mod structs;
 mod symbols;
+mod test_fns;
 mod traits;
 mod types;
 
@@ -124,6 +125,7 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
     cx.check_deferred_obligations();
     cx.check_statics();
     cx.check_fn_bodies();
+    cx.check_test_fns();
     cx.check_main();
     cx.finish()
 }
@@ -184,6 +186,8 @@ pub(super) struct Checker<'p> {
     bodies: HashMap<DefId, hir::Body>,
     /// see [`Typed::moved_out`]
     moved_out: HashMap<DefId, Vec<(hir::LocalId, Span)>>,
+    /// see [`Typed::tests`]
+    tests: Vec<DefId>,
 
     struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
     enum_items: BTreeMap<DefId, ItemOf<'p, ast::EnumItem>>,
@@ -266,6 +270,7 @@ impl<'p> Checker<'p> {
             runtime_inits: HashSet::new(),
             bodies: HashMap::new(),
             moved_out: HashMap::new(),
+            tests: Vec::new(),
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
             errset_items: BTreeMap::new(),
@@ -365,6 +370,7 @@ impl<'p> Checker<'p> {
             cix: self.cix,
             bodies: self.bodies,
             moved_out: self.moved_out,
+            tests: self.tests,
             main,
             generic,
         }

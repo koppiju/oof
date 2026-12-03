@@ -1,7 +1,7 @@
 # Options
 
-Options of `oofc build` and `oofc check`; they may appear before or after the file. Each option is written as one
-argument (`--report=json`, not `--report json`), except `-o <output>`.
+Options of `oofc build`, `oofc check` and `oofc test`; they may appear before or after the file. Each option is
+written as one argument (`--report=json`, not `--report json`), except `-o <output>`.
 
 | Option | Commands | Effect | Default |
 |---|---|---|---|

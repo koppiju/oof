@@ -12,6 +12,8 @@ pub enum Command {
     Build,
     Run,
     Check,
+    /// `poof test`: build the project with its `@test` functions and run them
+    Test,
     Report,
     Clean,
     Help,
@@ -39,6 +41,7 @@ commands:
   build            compile the project into target/<mode>/<name>
   run [-- <args>]  build the project and run it with <args>
   check            check the project without producing an executable
+  test             build the project with its tests into target/<mode>/<name>-test and run each test
   report           check the project and print its instrumentation report
   clean            remove target/ (with --mode: only target/<mode>/)
   help             print this help
@@ -58,6 +61,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         "build" => Command::Build,
         "run" => Command::Run,
         "check" => Command::Check,
+        "test" => Command::Test,
         "report" => Command::Report,
         "clean" => Command::Clean,
         "help" | "--help" | "-h" => Command::Help,
@@ -126,6 +130,7 @@ mod tests {
         assert_eq!(parse_args(&["check", "--mode=fast"]).unwrap().mode.as_deref(), Some("fast"));
         assert_eq!(parse_args(&["new", "dir/hello"]).unwrap().command, Command::New("dir/hello".into()));
         assert_eq!(parse_args(&["init"]).unwrap().command, Command::Init(None));
+        assert_eq!(parse_args(&["test", "--release"]).unwrap().command, Command::Test);
     }
 
     #[test]

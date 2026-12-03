@@ -59,6 +59,10 @@ impl FileView<'_> {
                     if t == AttrTarget::Fn && !self.in_extern_block(start) {
                         written.push("noescape");
                     }
+                    // tests are functions of a module
+                    if t == AttrTarget::Fn && self.in_member_block(start) {
+                        written.push("test");
+                    }
                     // entry hooks belong to SAL ports
                     let module = &self.analysis.program.module(self.module).name;
                     if t == AttrTarget::Fn && Layer::of_module(module) != Some(Layer::Sal) {
@@ -96,6 +100,13 @@ impl FileView<'_> {
                 open.map(item).collect()
             }
         }
+    }
+
+    /// Whether `start` lies inside an `impl`, trait or `extern` block of the module.
+    fn in_member_block(&self, start: usize) -> bool {
+        let ast = &self.analysis.program.module(self.module).ast;
+        let is_block = |k: &ItemKind| matches!(k, ItemKind::Impl(_) | ItemKind::Trait(_) | ItemKind::Extern(_));
+        ast.items.iter().any(|i| is_block(&i.kind) && i.span.lo <= start && start <= i.span.hi)
     }
 
     /// Whether `start` lies inside an `extern` block of the module.

@@ -33,10 +33,19 @@ impl<'a> Cx<'a> {
     /// The C `main`: runs the entry `hooks` (with `argc`/`argv` for those that take them; only then does the C
     /// `main` declare them), initializes the globals, runs the program's `main` (`name`; `returns_value` if its
     /// result is the exit status) and destroys the globals.
-    pub(super) fn c_main(&mut self, name: &str, returns_value: bool, hooks: &[DefId]) -> String {
-        let (call, status) = match returns_value {
-            true => (format!("int status = (int){name}();"), "status"),
-            false => (format!("{name}();"), "0"),
+    ///
+    /// A program built for testing (with `@test` functions, `Typed::tests`) runs the test numbered by the
+    /// environment variable `OOF_TEST` instead of `main` if it is set ([`Self::test_dispatch`]); `name` is `None` for
+    /// a program without `main`.
+    pub(super) fn c_main(&mut self, name: Option<&str>, returns_value: bool, hooks: &[DefId]) -> String {
+        let call = match (name, returns_value) {
+            (Some(name), true) => format!("status = (int){name}();"),
+            (Some(name), false) => format!("{name}();"),
+            (None, _) => String::new(),
+        };
+        let call = match self.typed.tests.is_empty() {
+            true => call,
+            false => self.test_dispatch(&call),
         };
         let mut params = "void";
         let mut setup = String::new();
@@ -52,8 +61,21 @@ impl<'a> Cx<'a> {
         }
         format!(
             "int main({params}) {{{setup}\n    oof_init_globals();\n    \
-             oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_tls();\n    {call}\n    oof_drop_tls();\n    \
-             oof_drop_globals();\n    return {status};\n}}\n"
+             oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_tls();\n    int status = 0;\n    {call}\n    \
+             oof_drop_tls();\n    oof_drop_globals();\n    return status;\n}}\n"
+        )
+    }
+
+    /// The statements of the C `main` of a program built for testing: the test `OOF_TEST` names (by its index in
+    /// `Typed::tests`) if the variable is set, `call` (of the program's `main`) otherwise.
+    fn test_dispatch(&mut self, call: &str) -> String {
+        let mut cases = String::new();
+        for (i, t) in self.typed.tests.clone().into_iter().enumerate() {
+            let _ = write!(cases, "\n        case {i}: {}(); break;", self.fn_name(t));
+        }
+        format!(
+            "const char *test = getenv(\"OOF_TEST\");\n    if (test) {{\n        switch (atoi(test)) {{{cases}\n        \
+             default: status = 2;\n        }}\n    }} else {{\n        {call}\n    }}"
         )
     }
 
