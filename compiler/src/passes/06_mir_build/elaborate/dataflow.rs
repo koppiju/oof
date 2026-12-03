@@ -196,8 +196,11 @@ impl Analysis<'_, '_> {
             StatementKind::DestroyGroup { places, .. } => {
                 out.extend(places.iter().filter_map(|p| self.exact(locals, p)).map(|i| (i, uninit)))
             }
-            StatementKind::Rt(_)
-            | StatementKind::EmptyObligation(_)
+            // the test of a memory predicate stores its result
+            StatementKind::Rt(op) => {
+                out.extend(op.test.as_ref().and_then(|p| self.exact(locals, p)).map(|i| (i, Effect::Init)))
+            }
+            StatementKind::EmptyObligation(_)
             | StatementKind::ReleaseLocks { .. }
             | StatementKind::Nop => {}
         }

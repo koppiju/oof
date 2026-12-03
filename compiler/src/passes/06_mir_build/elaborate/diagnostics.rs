@@ -56,6 +56,9 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
                         self.read(s, p, span, at);
                     }
                 }
+                if let Some(result) = &op.test {
+                    self.write(s, result, span, at);
+                }
             }
             _ => {}
         }

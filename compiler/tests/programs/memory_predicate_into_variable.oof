@@ -1,0 +1,16 @@
+//@ run
+// The result of a memory predicate initializes the variable it is stored into (review finding: `mut b :=
+// unlinked(n)` was reported as a use of an uninitialized variable).
+use std.io
+
+@affine struct Node(i32 v)
+
+u8 main() {
+    n := new Node(1)
+    mut b := unlinked(n)
+    io::println("unlinked %", b)
+    l := &n.v
+    b = unlinked(n)
+    io::println("unlinked % (l = %)", b, *l)
+    0
+}
