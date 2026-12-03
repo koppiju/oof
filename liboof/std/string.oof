@@ -1,7 +1,7 @@
 // Building text: copying, concatenating, changing case, replacing, repeating and joining, as methods that return
 // new growable arrays `[char]` (`"ab".repeat(3)`, `parts.join(", ")`). Searching, trimming, splitting and parsing are
-// in `std.str`; an f-string becomes text with `.to_str()` (`f"x = {x}".to_str()`). The methods exist in a program
-// that uses this module (`use std.string`).
+// in `std.str`; an f-string becomes text where `[char]` is expected (`[char] s = f"x = {x}"`), or with `.to_str()`.
+// The methods exist in a program that uses this module (`use std.string`).
 
 use .mem
 

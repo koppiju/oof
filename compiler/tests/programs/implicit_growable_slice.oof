@@ -1,0 +1,9 @@
+//@ compile-fail: `[]char` does not convert implicitly to a growable array `[char]`
+// A slice does not convert to a growable array: it would copy a sequence of any length silently.
+u0 keep([char] s) { }
+
+u8 main() {
+    []char s = "abc"
+    keep(s)
+    0
+}

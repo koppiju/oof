@@ -2,7 +2,8 @@
 //!
 //! An f-string `f"x = {x:>8}"` is not a value of its own: it is written to a `std.fmt::Formatter` where it is
 //! used, as the argument of `io::print` / `io::println` (standard output), of `out.write(..)` in an implementation
-//! of `Fmt` (the formatter `out` is linked to), or as the receiver of `.to_str()` (a text buffer, then a `[char]`).
+//! of `Fmt` (the formatter `out` is linked to), or as the receiver of `.to_str()` (a text buffer, then a `[char]`),
+//! which is implied where text `[char]` or `[]char` is expected.
 //! A single value is written like an f-string with one hole. The writes become a block:
 //!
 //! ```text
@@ -144,15 +145,36 @@ impl<'p> Checker<'p> {
         self.write_parts(Target::Text, fstring_parts(parts), false, span, origin)
     }
 
-    /// An f-string used as a value: it can only be written or converted.
-    pub(super) fn check_fstring_value(&mut self, parts: &[ast::FStrPart], span: Span, origin: ast::NodeId) -> ExprId {
-        let d = self
-            .err(span, "an f-string is not a value: it can only be printed, written to a formatter or converted")
-            .note("an f-string is formatted where it is used: `io::println(f\"..\")`, `out.write(f\"..\")`")
-            .fix(Fix::replace("convert it to a string with `.to_str()`", Span::new(span.hi, span.hi), ".to_str()"));
-        self.emit(d);
+    /// An f-string used as a value: where text is expected (`[char]`, or a slice `[]char` of the temporary text), it
+    /// becomes a new `[char]` as with `.to_str()`; elsewhere it can only be written or converted.
+    pub(super) fn check_fstring_value(
+        &mut self,
+        parts: &[ast::FStrPart],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        if !ex.ty().is_some_and(|t| self.expects_text(t)) {
+            let d = self
+                .err(span, "an f-string is not a value: it can only be printed, written to a formatter or converted")
+                .note("an f-string is formatted where it is used: `io::println(f\"..\")`, `out.write(f\"..\")`, or where \
+                       text `[char]` is expected")
+                .fix(Fix::replace("convert it to a string with `.to_str()`", Span::new(span.hi, span.hi), ".to_str()"));
+            self.emit(d);
+        }
         // checked as if converted, so that the holes are checked
         self.fstring_to_str(parts, span, origin)
+    }
+
+    /// Whether `ty` is a text type an f-string converts to: `[char]`, `[]char`, or an `@implicit` `ext` type of
+    /// them (`Path`), which the text then converts to.
+    fn expects_text(&mut self, ty: TyId) -> bool {
+        let ty = self.implicit_ext_repr(ty).unwrap_or(ty);
+        let elem = match self.kind_of(ty) {
+            TyKind::Buffer(elem) | TyKind::Slice { mutable: false, elem } => elem,
+            _ => return false,
+        };
+        self.kind_of(elem) == TyKind::Char
     }
 
     /// Writes the argument `arg` (an f-string or a single value) to `target`.

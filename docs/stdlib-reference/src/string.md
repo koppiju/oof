@@ -9,7 +9,7 @@ use std.string
 
 Like those of [`std.str`](str.md), the operations are methods of built-in types, declared by this module: methods
 of `[]char` (which string literals, slices and growable arrays have) and of lists of text. They exist in a program
-that uses this module. An f-string becomes text with `.to_str()` (`f"x = {x}".to_str()`); searching, trimming and
+that uses this module. An f-string becomes text where `[char]` is expected (`[char] s = f"x = {x}"`), or with `.to_str()`; searching, trimming and
 splitting are in `std.str`.
 
 Nothing here fails; every method allocates its result (and running out of memory ends the program like every

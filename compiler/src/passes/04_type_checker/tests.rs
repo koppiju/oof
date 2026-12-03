@@ -15,6 +15,7 @@ mod enums;
 mod exts;
 mod errors;
 mod generics;
+mod growable;
 mod intrinsics;
 mod items;
 mod lambdas;

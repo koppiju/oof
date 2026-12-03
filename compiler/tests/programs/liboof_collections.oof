@@ -16,10 +16,10 @@ enum Shape(Dot, Circle(u32 r), Rect(u32 w, u32 h))
 
 u0 maps() {
     mut m := Map[[char], [char]]()
-    discard m.insert("one".copy(), "eins".copy())
-    discard m.insert("two".copy(), "zwei".copy())
-    old := m.insert("one".copy(), "uno".copy()) ?? "-".copy()
-    k := "one".copy()
+    discard m.insert("one", "eins")
+    discard m.insert("two", "zwei")
+    old := m.insert("one", "uno") ?? "-"
+    [char] k = "one"
     if some(v) = m.get(&k) { io::println(f"one = {v}, was {old}, {m.len()} entries") }
     for i in 0..m.len() {
         if some(key) = m.key_at(i) {
@@ -27,7 +27,7 @@ u0 maps() {
         }
     }
     io::println("")
-    gone := m.remove(&k) ?? "-".copy()
+    gone := m.remove(&k) ?? "-"
     io::println(f"removed {gone}: {m.contains(&k)}, {m.len()} left")
     mut n := Map[u32, u64]()
     for i in 0..1000u32 { discard n.insert(i, (i as u64) * 3) }
@@ -46,11 +46,11 @@ u0 sets_and_queues() {
     io::println(f"{s.insert(Shape::Circle(1))} {s.insert(Shape::Circle(1))} {s.insert(Shape::Dot)} {s.len()}")
     io::println(f"{s.contains(&Shape::Dot)} {s.remove(&Shape::Dot)} {s.contains(&Shape::Dot)} {s.elements().len}")
     mut d := Deque[[char]]()
-    d.push_back("b".copy())
-    d.push_front("a".copy())
-    d.push_back("c".copy())
-    first := d.pop_front() ?? "-".copy()
-    last := d.pop_back() ?? "-".copy()
+    d.push_back("b")
+    d.push_front("a")
+    d.push_back("c")
+    first := d.pop_front() ?? "-"
+    last := d.pop_back() ?? "-"
     io::println(f"{first} {last} {d.len()}")
     mut q := Deque[i32]()
     for i in 0..20 {

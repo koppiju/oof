@@ -10,7 +10,7 @@ use super::super::operation_text;
 use crate::datastructures::capabilities::Capability::{self, NoAlloc, NoPanic, NoWait};
 use crate::datastructures::instrumentation::{Classified, InstrTable, Verdict};
 use crate::datastructures::ir::ast::{BinOp, UnOp};
-use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::ir::hir::{self, Coercion, ExprKind, Intrinsic};
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Place, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
@@ -54,6 +54,7 @@ impl<'a> Sites<'a> {
 
     /// The sites of `body`, in the order of its blocks.
     pub fn of(&self, body: &Body) -> Vec<Site> {
+        let conversions = self.growable_conversions(body.owner);
         let mut out = Vec::new();
         let mut add = |cap, span, what: String| out.push(Site { cap, span, what });
         if self.stack_checks.contains(&body.owner) {
@@ -82,6 +83,11 @@ impl<'a> Sites<'a> {
             }
             let span = bb.terminator.origin.span;
             match &bb.terminator.kind {
+                TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, site: None }, .. }
+                    if let Some(&ty) = conversions.get(&span) =>
+                {
+                    alloc(&mut add, span, self.conversion_text(ty));
+                }
                 TerminatorKind::Call { callee, .. } => self.call(body, callee, span, &mut add),
                 TerminatorKind::Panic(msg) if msg != OUTSIDE_TARGET_SET => add(NoPanic, span, format!("panics: {msg}")),
                 TerminatorKind::PanicError { .. } => {
@@ -91,6 +97,30 @@ impl<'a> Sites<'a> {
             }
         }
         out
+    }
+
+    /// The implicit conversions to growable arrays in the body of `f` (`Coercion::ToGrowable`), by their span, with
+    /// the type `[T]` they produce: the pushes of the loop filling the new array have the span of the conversion.
+    fn growable_conversions(&self, f: DefId) -> HashMap<Span, TyId> {
+        let typed = self.rel.tcx.typed;
+        let Some(hir) = typed.bodies.get(&f).or_else(|| typed.statics.get(&f).map(|(_, b)| b)) else {
+            return HashMap::new();
+        };
+        let converted = |e: &&hir::Expr| matches!(e.kind, ExprKind::Coerce { kind: Coercion::ToGrowable, .. });
+        hir.exprs.iter().filter(converted).map(|e| (e.span, e.ty)).collect()
+    }
+
+    /// What the implicit conversion to the growable array type `ty` does, with the slice type that avoids it.
+    fn conversion_text(&self, ty: TyId) -> String {
+        let slice = match self.rel.kind(ty) {
+            TyKind::Buffer(elem) => format!("[]{}", self.rel.name(*elem)),
+            _ => "[]T".into(),
+        };
+        format!(
+            "the implicit conversion to a growable array `{}` allocates a new buffer (a slice `{slice}` would take \
+             the value without a copy)",
+            self.rel.name(ty)
+        )
     }
 
     /// The sites of an assignment to `dest`: checked arithmetic, checked slicing, `new`.

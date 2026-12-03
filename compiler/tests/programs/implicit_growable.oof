@@ -1,0 +1,68 @@
+//@ run
+// Arrays, string literals and links to arrays of copy elements convert implicitly to growable arrays where one is
+// expected (book: `types/conversions.md#growable-arrays`): a new buffer with the elements moved or copied in.
+use std.collections::Map
+use std.io
+
+struct Named([char] name, [u8] data)
+
+// a parameter of a growable array type takes a literal or an array
+usize total([u8] v) {
+    mut usize n = 0
+    for x in v { n += x as usize }
+    n
+}
+
+// returned arrays and literals become the declared growable array
+[u8] bytes() { [u8; 3] a = [1, 2, 3]; a }
+[char] greeting() { "hello" }
+
+// move elements: the array is moved into the new growable array
+[[char]] names() {
+    [[char]; 2] a = ["ada", "alan"]
+    a
+}
+
+// an array without elements (still evaluated)
+[u8; 0] no_elements() { [] }
+
+// generic element types convert too
+[T] twice[T: Copy](&[T; 2] pair) { pair }
+
+u8 main() {
+    mut m := Map[u32, [char]]()
+    discard m.insert(0, "hansi")
+    discard m.insert(1, "franz")
+    old := m.insert(0, "sepp") ?? "-"
+    if some(name) = m.get(&1) { io::println(f"{name} {old} {m.len()}") }
+
+    mut [[char]] v = ["a", "bc"]
+    v.push("def")
+    for &s in v { io::print(f"{s} ") }
+    io::println("")
+
+    // a copy array stays usable after the conversion
+    [u8; 3] a = [4, 5, 6]
+    io::println(f"{total(a)} {total(&a)} {a[0]} {total(bytes())}")
+
+    r := Named("rec", a)
+    io::println(f"{r.name} {r.data.len} {greeting()} {names()[1]}")
+
+    // nested arrays: the outer array converts, its elements stay arrays
+    [[u8; 2]; 2] grid = [[1, 2], [3, 4]]
+    [[u8; 2]] rows = grid
+    io::println(f"{rows.len} {rows[1][0]}")
+
+    // `as` performs the implicit conversion as well; without a target type a literal stays a link
+    s := "xyz"
+    owned := s as [char]
+    t := twice(&[7u32, 8])
+    io::println(f"{owned} {owned.len} {t[1]} {typeof(s)}")
+
+    // empty arrays and the empty string become empty growable arrays
+    [[char]] no_names = []
+    [char] blank = ""
+    [u8] no_bytes = no_elements()
+    io::println(f"{no_names.len} {blank.len} {no_bytes.len}")
+    0
+}

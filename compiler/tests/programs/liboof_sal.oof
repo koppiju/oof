@@ -17,7 +17,7 @@ use std.io
 
 // A path in the temporary directory that no other run of this program uses.
 [char] temp_path([]char name) {
-    mut [char] p = env::var("TMPDIR") ?? f"/tmp".to_str()
+    mut [char] p = env::var("TMPDIR") ?? "/tmp"
     for c in f"/oof-sal-{process::pid()}-".to_str() { p.push(c) }
     for c in name { p.push(c) }
     p

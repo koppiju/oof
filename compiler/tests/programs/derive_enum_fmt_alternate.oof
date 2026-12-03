@@ -40,7 +40,7 @@ u8 main() {
     io::println(f"{p} {p:#} {Option::Some(p):#}")
     t := Tag(Color::Red)
     io::println(f"{t} {t:#}")
-    [char] text = f"{s:#}".to_str()
+    [char] text = f"{s:#}"
     io::println(f"{text.len}")
     0
 }

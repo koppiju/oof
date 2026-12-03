@@ -42,6 +42,14 @@ arrays and growable arrays too: `fixed.contains(" ")` for a `[char; 3]`. See
 | `v.len`, `v[i]`, slicing, comparisons | as for arrays |
 | `for x in v`, `for &x in v`, `for &mut x in v` | copies of the elements (copy types) or the elements themselves, consuming `v`; links to the elements ([`for`](../../language-reference/book/expr/control-flow.html#for)) |
 
+Where a growable array `[T]` is expected (a parameter, a declaration with a type, a return value, a field of a
+constructor, ...), an array `[T; N]` and a link `&[T; N]` to an array of copy elements (a string literal) convert to
+a new growable array, and an f-string converts to a new `[char]` (*since 0.0.14*): `m.insert(0, "ada")` for a
+`Map[u32, [char]]`, `[char] label = f"item {n}"`. The conversion allocates. A slice `[]T` and a link to a growable
+array do not convert, since that would copy a sequence of any length without a trace: copy them explicitly with
+`s.to_array()` (`s.copy()` for text). See
+[Conversions](../../language-reference/book/types/conversions.html#growable-arrays).
+
 `v.push`, `v.pop` and `v.swap_remove` need `v` to be a mutable place. Growing the buffer may move its elements, so
 `push` is rejected or checked while links into the array exist
 ([address stability](../../language-reference/book/hbc/address-stability.html)). The result of `v.pop()` may be
@@ -50,8 +58,9 @@ dropped by ending the statement with `;` (`v.pop();`); the other results must be
 ## Text
 
 Text is a sequence of bytes: the owned, growable `[char]` and the view `[]char`. A string literal `"abc"` is a link
-to a constant array (`&[char; 3]`) that converts to `[]char` wherever a slice is expected; it is not a `[char]`.
-An f-string becomes a new `[char]` with `.to_str()`: `f"x = {x}".to_str()`.
+to a constant array (`&[char; 3]`) that converts to `[]char` wherever a slice is expected; it is not a `[char]`,
+but converts to a new one where a `[char]` is expected.
+An f-string becomes a new `[char]` where text is expected (`[char] s = f"x = {x}"`) or with `.to_str()`.
 
 ## Promises: `Promise[T]`
 

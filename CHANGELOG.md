@@ -17,6 +17,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - `std.path` moved into `std.fs` as `std.fs.path`, with the borrowed path type `Path` (`@implicit ext []char`):
   `p.read_text()`, `p.exists()`, `p.parent()`, `p.join("x")`. String literals and `[char]` convert to `Path`
   (a value converts to an `@implicit` ext type through its representation).
+- Text and arrays convert implicitly to growable arrays where one is expected: a string literal or another link to
+  an array of copy elements `&[T; N]` and an array `[T; N]` (its elements are moved, or copied) become a new `[T]`,
+  so `m.insert(0, "hansi")` works for a `Map[u32, [char]]` without `.copy()`. The conversion applies at
+  arguments, declarations with a type, assignments, returns, constructor fields, list elements, `??` and `as`, never where expressions meet in a common type or to a method
+  receiver. Slices `[]T` do not convert (that would hide a copy of any length); the error says so and how to copy
+  explicitly. The conversion allocates: a `@noalloc` function rejects it at the converted expression, and
+  `--report=allocs` lists it.
+- An f-string becomes text where `[char]` or `[]char` is expected, as with `.to_str()`: `take(f"item {n}")`,
+  `[char] label(u32 n) { f"item {n}" }`.
 
 ## 0.0.4 — 2026-11-26
 

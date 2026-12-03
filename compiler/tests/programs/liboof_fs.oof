@@ -9,9 +9,9 @@ use std.process
 
 // A directory in the temporary directory that no other run of this program uses.
 [char] temp_dir() {
-    tmp := env::var("TMPDIR") ?? f"/tmp".to_str()
+    tmp := env::var("TMPDIR") ?? "/tmp"
     Path base = tmp
-    base.join(f"oof-fs-{process::pid()}".to_str())
+    base.join(f"oof-fs-{process::pid()}")
 }
 
 u0 run(Path dir) !fs::FsErr {

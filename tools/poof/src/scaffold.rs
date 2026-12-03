@@ -10,7 +10,7 @@ use crate::project::TARGET_DIR;
 /// The root file of a new project.
 const HELLO: &str = "use std.env\nuse std.io\n\n\
 // Greets the first command-line argument (`poof run -- Ada`), or the world.\n\
-u8 main() {\n    name := env::arg(1) ?? f\"world\".to_str()\n    io::println(f\"Hello, {name}!\")\n    0\n}\n";
+u8 main() {\n    name := env::arg(1) ?? \"world\"\n    io::println(f\"Hello, {name}!\")\n    0\n}\n";
 
 /// The `poof.toml` of a new project called `name`.
 fn manifest_text(name: &str) -> String {

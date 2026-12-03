@@ -17,7 +17,7 @@ pub trait Fmt {
     u0 .fmt(&mut Formatter out)
 
     /// The formatted value as a new string, which the caller owns: `Point(1, 2).to_str()`, `f"x = {x}".to_str()`.
-    [char] .to_str() { f"{this}".to_str() }
+    [char] .to_str() { f"{this}" }
 }
 
 extern "C" {

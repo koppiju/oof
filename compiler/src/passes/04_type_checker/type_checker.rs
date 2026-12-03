@@ -62,6 +62,7 @@ mod errsets;
 mod expr;
 mod exts;
 mod generics;
+mod growable;
 mod impl_headers;
 mod impl_instances;
 mod infer;
