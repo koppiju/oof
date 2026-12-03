@@ -792,6 +792,15 @@ enum {
     OOFSAL_EBROKEN_PIPE = 12,
     OOFSAL_EBUSY = 13,
     OOFSAL_ETOO_MANY = 14,
+    OOFSAL_EREFUSED = 15,
+    OOFSAL_ERESET = 16,
+    OOFSAL_EABORTED = 17,
+    OOFSAL_ETIMED_OUT = 18,
+    OOFSAL_EADDR_IN_USE = 19,
+    OOFSAL_EADDR_NOT_AVAILABLE = 20,
+    OOFSAL_EUNREACHABLE = 21,
+    OOFSAL_ENOT_CONNECTED = 22,
+    OOFSAL_EWOULD_BLOCK = 23,
 };
 
 /* The portable code of the error `e` (an `errno` value). */

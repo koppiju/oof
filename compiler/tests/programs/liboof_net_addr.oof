@@ -1,0 +1,69 @@
+//@ run
+// `std.net` addresses: parsing and formatting IPv4, IPv6 and socket addresses (also the text that is rejected),
+// the classification methods, equality and hashing.
+use std.io
+use std.hash::{ Hash }
+use std.net::{ IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr }
+
+u0 v4([]char text) {
+    a := Ipv4Addr::parse(text) catch e {
+        io::println(f"v4 [{text}]: {e}")
+        return
+    }
+    io::println(f"v4 [{text}]: {a}, bits {a.to_bits():#x}")
+}
+
+u0 v6([]char text) {
+    a := Ipv6Addr::parse(text) catch e {
+        io::println(f"v6 [{text}]: {e}")
+        return
+    }
+    io::println(f"v6 [{text}]: {a}")
+}
+
+u0 sock([]char text) {
+    a := SocketAddr::parse(text) catch e {
+        io::println(f"socket [{text}]: {e}")
+        return
+    }
+    io::println(f"socket [{text}]: {a}, ip {a.ip()}, port {a.port()}, scope {a.scope_id()}")
+}
+
+u8 main() {
+    for t in ["127.0.0.1", "0.0.0.0", "255.255.255.255", "192.168.1.20", "1.2.3", "1.2.3.4.5", "256.1.1.1", "01.2.3.4",
+              "1..2.3", "", "1.2.3.4 ", "a.b.c.d"] {
+        v4(t)
+    }
+    for t in ["::", "::1", "1::", "2001:db8::8a2e:370:7334", "2001:DB8:0:0:1:0:0:1", "fe80::1:0:0:0",
+              "1:2:3:4:5:6:7:8", "1:0:0:2:0:0:0:3", "0:0:1:0:0:1:0:0", "::ffff:192.0.2.1", "64:ff9b::192.0.2.33",
+              "1:2:3:4:5:6:7::", ":::", "1:2:3:4:5:6:7:8:9", "1::2::3", "12345::", "1:2", "::1:", ":1::", "fe80::1%2",
+              "::ffff:1.2.3"] {
+        v6(t)
+    }
+    for t in ["127.0.0.1:8080", "[::1]:443", "[fe80::1%3]:80", "0.0.0.0:0", "1.2.3.4:65535", "1.2.3.4:65536",
+              "1.2.3.4", "[::1]", "::1:80", "[::1:80", "1.2.3.4:", "1.2.3.4:+80", "[fe80::1%x]:80"] {
+        sock(t)
+    }
+    lo := Ipv4Addr::localhost()
+    io::println(f"{lo}: loopback {lo.is_loopback()}, private {lo.is_private()}, octets {lo.octets()[0]}")
+    for a in [Ipv4Addr(10, 1, 2, 3), Ipv4Addr(172, 16, 0, 1), Ipv4Addr(172, 32, 0, 1), Ipv4Addr(169, 254, 1, 1),
+              Ipv4Addr(224, 0, 0, 251), Ipv4Addr::broadcast(), Ipv4Addr::unspecified()] {
+        io::println(f"{a}: private {a.is_private()}, link-local {a.is_link_local()}, multicast {a.is_multicast()}, broadcast {a.is_broadcast()}, unspecified {a.is_unspecified()}")
+    }
+    for a in [Ipv6Addr::localhost(), Ipv6Addr::unspecified(), Ipv6Addr(0xfe80, 0, 0, 0, 0, 0, 0, 1),
+              Ipv6Addr(0xff02, 0, 0, 0, 0, 0, 0, 0xfb), Ipv6Addr(0xfd00, 0, 0, 0, 0, 0, 0, 1)] {
+        io::println(f"{a}: loopback {a.is_loopback()}, link-local {a.is_unicast_link_local()}, multicast {a.is_multicast()}, unique local {a.is_unique_local()}")
+    }
+    mapped := Ipv4Addr(192, 0, 2, 1).to_ipv6_mapped()
+    io::println(f"mapped {mapped}, back {mapped.to_ipv4_mapped() ?? Ipv4Addr::unspecified()}, segment 5 {mapped.segments()[5]:x}")
+    io::println(f"not mapped: {Ipv6Addr::localhost().to_ipv4_mapped() == none}")
+    ip := IpAddr::parse("::1")!!
+    io::println(f"IpAddr {ip}: v6 {ip.is_ipv6()}, loopback {ip.is_loopback()}; {IpAddr::parse("10.0.0.1")!!}")
+    a := SocketAddr(Ipv4Addr::localhost(), 80)
+    b := SocketAddr::parse("127.0.0.1:80")!!
+    c := a.with_port(81)
+    io::println(f"equal {a == b}, {a == c}; hashes equal {a.hash_code() == b.hash_code()}; {c}")
+    s := SocketAddr(Ipv6Addr::localhost(), 9).with_scope_id(4)
+    io::println(f"{s} v6 {s.is_ipv6()}; scope ignored for v4: {a.with_scope_id(4)}")
+    0
+}

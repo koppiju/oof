@@ -12,16 +12,17 @@ Conventions:
   (`[]u8`).
 - Failures are error ids of small *enumerating* error sets, one per module (`FsErr`, `ConsoleErr`, …). The port
   maps the system's error codes to them; codes without a portable meaning become `OTHER`.
-- Handles (`fs::File`, `fs::Dir`) are [linear](../items/structs.md#linear-structs): forgetting to close one is a
-  compile error.
+- Handles (`fs::File`, `fs::Dir`, `net::Socket`) are [linear](../items/structs.md#linear-structs): forgetting to
+  close one is a compile error.
 - Functions that cannot be made safe at this level (`sal.heap`) are `unsafe`.
 - Every function is proven statically: using `sal` adds no entry to the
   [instrumentation report](../hbc/report.md).
 
 ## Modules
 
-`sal.rt`, `sal.console`, `sal.fs`, `sal.env`, `sal.time`, `sal.random`, `sal.heap`, `sal.process`, `sal.thread`
-and `sal.sync`. Their declarations, error sets and behaviour are listed in the
+`sal.rt`, `sal.console`, `sal.fs`, `sal.env`, `sal.time`, `sal.random`, `sal.heap`, `sal.process`, `sal.thread`,
+`sal.sync` and `sal.net` (sockets; preview, not in a released version yet). Their declarations, error sets and
+behaviour are listed in the
 [standard library reference](../../../stdlib-reference/book/sal.html).
 
 ## The interface and its ports

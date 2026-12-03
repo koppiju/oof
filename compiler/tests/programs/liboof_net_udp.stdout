@@ -1,0 +1,10 @@
+sent 4, peeked 4, received 4 from a: true
+truncated to 4 bytes
+a's peer is b: true
+connected receive: 4 bytes, first p
+receive with a timeout: TIMED_OUT
+timeout cleared: true
+non-blocking receive: WOULD_BLOCK
+broadcast true, ttl 17, multicast ttl 3, loop false
+no pending error: true
+ipv6 bound: true

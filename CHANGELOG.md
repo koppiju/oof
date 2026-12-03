@@ -46,6 +46,17 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   specifies: `use std.fs::{ OpenFlags }` is an error ("imported by module 'std.fs' but not re-exported") with
   the hint to import it from `sal.fs`. The prelude re-exports `Eq`, `Ord`, `Ordering`, `Fmt` and `Formatter` with
   `pub use`.
+- `std.net`: IPv4, IPv6 and socket addresses (parsing, formatting as RFC 5952 recommends, `Eq`, `Hash`,
+  classification such as `is_loopback`), linear `TcpListener`, `TcpStream`, `UdpSocket`, `UnixStream` and
+  `UnixListener` with timeouts, non-blocking mode and the common options, name resolution (`net::resolve`,
+  `TcpStream::connect(host, port)`), a `PollSet` for event loops, and raw descriptors (`AsFd`, `into_fd`,
+  `unsafe from_fd`) for libraries that wrap sockets. Like the rest of liboof it adds no runtime check to a program.
+- `sal.net`, its interface in the SAL: one linear `Socket` handle, `poll` and `resolve`. The port `posix` handles the
+  differences between Linux and macOS in a C helper (socket address layouts, `SOCK_CLOEXEC`/`accept4` or `fcntl`,
+  `MSG_NOSIGNAL` or `SO_NOSIGPIPE`): a write to a closed connection fails with `BROKEN_PIPE` instead of killing the
+  process with SIGPIPE.
+- A slice `a[lo..hi]` passed to overloads that all take mutable slices is mutable, so `s.read(buf[n..])` selects
+  between `read([]mut u8)` and `read([]mut char)` (it was rejected as an immutable slice).
 
 ## 0.0.4 — 2026-11-26
 

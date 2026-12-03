@@ -18,9 +18,14 @@ pub const OOFRT_PORT_C: &str = include_str!("../../runtime/oofrt_port_posix.c");
 pub const OOFRT_PORT_H: &str = include_str!("../../runtime/oofrt_port_posix.h");
 /// Source of the C helpers of the SAL port `posix` (`liboof/sal/posix/sys.oof`).
 pub const SAL_POSIX_C: &str = include_str!("../../runtime/sal_posix.c");
+/// Source of the network helpers of the SAL port `posix` (`sal.net`).
+pub const SAL_POSIX_NET_C: &str = include_str!("../../runtime/sal_posix_net.c");
 
 /// The prefix of the C helpers of the SAL port: [`SAL_POSIX_C`] is compiled only into programs that call one.
 const SAL_HELPER_PREFIX: &str = "oofsal_";
+/// The prefix of the network helpers: [`SAL_POSIX_NET_C`] is compiled only into programs that call one (they call
+/// helpers of [`SAL_POSIX_C`] as well).
+const SAL_NET_HELPER_PREFIX: &str = "oofsal_net_";
 
 /// Writes the C source and the runtime into a directory next to `out_path` (`<out>.c.d`) and compiles them into
 /// the executable `out_path` with `$CC` (default `cc`).
@@ -60,6 +65,9 @@ pub fn build_with_stack_bounds(
     let mut units = vec![(dir.join(format!("{file_name}.c")), c_source), (dir.join("oofrt.c"), OOFRT_C)];
     if c_source.contains(SAL_HELPER_PREFIX) {
         units.push((dir.join("sal_posix.c"), SAL_POSIX_C));
+    }
+    if c_source.contains(SAL_NET_HELPER_PREFIX) {
+        units.push((dir.join("sal_posix_net.c"), SAL_POSIX_NET_C));
     }
     let included = [("oofrt.h", OOFRT_H), ("oofrt_port_posix.c", OOFRT_PORT_C), ("oofrt_port_posix.h", OOFRT_PORT_H)];
     for (path, text) in units.iter().map(|(p, t)| (p.clone(), *t)).chain(included.map(|(n, t)| (dir.join(n), t))) {

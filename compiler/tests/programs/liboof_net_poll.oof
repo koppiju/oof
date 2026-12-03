@@ -1,0 +1,149 @@
+//@ run
+// `std.net` for event loops and other libraries: a single-threaded exchange over non-blocking sockets driven by a
+// `PollSet`, raw descriptors (`into_fd`/`from_fd`), name resolution, connecting by host name, and Unix domain
+// stream sockets.
+use std.env
+use std.fs.path::{ Path }
+use std.io
+use std.net
+use std.net::{ AsFd, Interest, Ipv4Addr, NetErr, Readiness, Shutdown, SocketAddr, TcpListener, TcpStream }
+use std.net::{ UnixListener, UnixStream }
+use std.process
+use std.time::{ Duration }
+
+// Waits until the entry `i` of `set` is ready for something (at most about 5 s).
+Readiness ready(&mut net::PollSet set, usize i) !NetErr {
+    for _ in 0..100 {
+        discard set.wait(Duration::from_millis(50))!
+        r := set.readiness(i)
+        if r.readable || r.writable || r.hangup || r.error { return r }
+    }
+    oof::TIMED_OUT
+}
+
+u0 event_loop(&mut TcpListener l) !NetErr {
+    l.set_nonblocking(true)!
+    mut set := net::PollSet()
+    li := set.add(l, Interest::Read)
+    io::println(f"nothing ready yet: {set.wait(Duration::from_millis(10))! == 0}")
+    mut client := TcpStream::connect_nonblocking(l.local_addr()!)!
+    connect_and_accept(l, &mut set, li, &mut client) catch e {
+        client->close() catch {}
+        oof e
+    }
+    client->close()!
+}
+
+u0 connect_and_accept(&mut TcpListener l, &mut net::PollSet set, usize li, &mut TcpStream client) !NetErr {
+    ci := set.add(client, Interest::Write)
+    w := ready(set, ci)!
+    io::println(f"client writable: {w.writable}, connected without error: {client.take_error()! == none}")
+    io::println(f"listener readable: {ready(set, li)!.readable}")
+    mut server, _ := l.accept()!
+    exchange(set, &mut server, client) catch e {
+        server->close() catch {}
+        oof e
+    }
+    raw_descriptors(server)
+}
+
+u0 exchange(&mut net::PollSet set, &mut TcpStream server, &mut TcpStream client) !NetErr {
+    set.clear()
+    si := set.add(server, Interest::Read)
+    server.set_nonblocking(true)!
+    mut [u8; 8] buf = [0; 8]
+    discard server.read(&mut buf) catch e {
+        io::println(f"read with nothing there: {e}")
+        0
+    }
+    client.write_all("hi")!
+    r := ready(set, si)!
+    n := server.read(&mut buf)!
+    io::println(f"readable {r.readable}, read {n} bytes")
+    client.shutdown(Shutdown::Write)!
+    discard ready(set, si)!
+    io::println(f"after the peer's shutdown: read {server.read(&mut buf)!} bytes")
+}
+
+// A stream given up as a descriptor and taken over again.
+u0 raw_descriptors(TcpStream s) {
+    fd := s->into_fd()
+    back := unsafe TcpStream::from_fd(fd)
+    io::println(f"the same descriptor again: {back.as_fd() == fd}")
+    back->close() catch {}
+}
+
+u0 names(&TcpListener l) !NetErr {
+    addrs := net::resolve("localhost", 80)!
+    mut all := true
+    for &a in addrs[..] {
+        if !a.ip().is_loopback() || a.port() != 80 { all = false }
+    }
+    io::println(f"localhost resolves: {addrs.len > 0}, to loopback addresses with the port: {all}")
+    numeric := net::resolve("127.0.0.1", 5)!
+    for &a in numeric[..] { io::println(f"numeric: {a}") }
+    discard net::resolve("", 1) catch e {
+        io::println(f"empty host name: {e}")
+        new [SocketAddr]
+    }
+    // `localhost` may resolve to ::1 first, where nothing listens: the next address is tried
+    s := TcpStream::connect("localhost", l.local_addr()!.port())!
+    peer := s.peer_addr() catch { SocketAddr(Ipv4Addr::unspecified(), 0) }
+    io::println(f"connected by name to the loopback: {peer.ip().is_loopback()}")
+    s->close()!
+}
+
+u0 unix([]char file) !NetErr {
+    ?UnixStream missing = UnixStream::connect(file) catch e {
+        io::println(f"connect to a missing socket: {e}")
+        none
+    }
+    if some(m) = missing { m->close()! }
+    mut l := UnixListener::bind(file)!
+    unix_echo(&mut l, file) catch e {
+        l->close() catch {}
+        oof e
+    }
+    ?UnixListener again = UnixListener::bind(file) catch e {
+        io::println(f"bind an existing path: {e}")
+        none
+    }
+    if some(a) = again { a->close() catch {} }
+    l->close()!
+}
+
+u0 unix_echo(&mut UnixListener l, []char file) !NetErr {
+    mut c := UnixStream::connect(file)!
+    mut s := l.accept() catch e {
+        c->close() catch {}
+        oof e
+    }
+    c.write_all("over a unix socket") catch {}
+    c.shutdown(Shutdown::Write) catch {}
+    mut [char; 64] buf = ['\0'; 64]
+    mut usize got = 0
+    while got < buf.len {
+        n := s.read(buf[got..]) catch { 0 }
+        if n == 0 { break }
+        got +|= n
+    }
+    if got <= buf.len { io::println(f"unix stream: {buf[..got]}") }
+    s->close() catch {}
+    c->close()!
+}
+
+u8 main() {
+    mut l := TcpListener::bind(SocketAddr(Ipv4Addr::localhost(), 0))!!
+    event_loop(&mut l) catch e { io::println(f"event loop: {e}") }
+    l.set_nonblocking(false)!!
+    names(&l) catch e { io::println(f"names: {e}") }
+    l->close()!!
+    tmp := env::var("TMPDIR") ?? "/tmp"
+    Path base = tmp
+    name := base.join(f"oof-net-{process::pid()}.sock")
+    Path file = name
+    unix(file) catch e { io::println(f"unix: {e}") }
+    file.remove_file() catch {}
+    io::println(f"socket file removed: {!file.exists()}")
+    0
+}

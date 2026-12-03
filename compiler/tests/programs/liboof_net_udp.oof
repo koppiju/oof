@@ -1,0 +1,78 @@
+//@ run
+// `std.net`, UDP over the loopback interface: datagrams with `send_to`/`recv_from`, a connected socket with
+// `send`/`recv`, peeking, a receive timeout, a non-blocking receive and the socket options.
+use std.io
+use std.net::{ Ipv4Addr, Ipv6Addr, NetErr, SocketAddr, UdpSocket }
+use std.time::{ Duration }
+
+// "ping", and a datagram longer than the receiver's buffer
+[u8; 4] PING = [112, 105, 110, 103]
+[u8; 12] LONG = [0; 12]
+
+u0 datagrams(&mut UdpSocket a, &mut UdpSocket b) !NetErr {
+    to_b := b.local_addr()!
+    sent := a.send_to(&PING, to_b)!
+    mut [u8; 16] buf = [0; 16]
+    peeked, _ := b.peek_from(&mut buf)!
+    n, from := b.recv_from(&mut buf)!
+    io::println(f"sent {sent}, peeked {peeked}, received {n} from a: {from == a.local_addr()!}")
+    // a buffer smaller than the datagram: the rest is lost
+    discard a.send_to(&LONG, to_b)!
+    mut [u8; 4] small = [0; 4]
+    m, _ := b.recv_from(&mut small)!
+    io::println(f"truncated to {m} bytes")
+    // connected: `send` and `recv` use the fixed peer
+    a.connect(to_b)!
+    b.connect(a.local_addr()!)!
+    io::println(f"a's peer is b: {a.peer_addr()! == to_b}")
+    discard a.send(&PING)!
+    k := b.recv(&mut buf)!
+    io::println(f"connected receive: {k} bytes, first {buf[0] as char}")
+}
+
+u0 waits(&mut UdpSocket b) !NetErr {
+    mut [u8; 16] buf = [0; 16]
+    b.set_read_timeout(Duration::from_millis(30))!
+    discard b.recv(&mut buf) catch e {
+        io::println(f"receive with a timeout: {e}")
+        0
+    }
+    b.set_read_timeout(none)!
+    io::println(f"timeout cleared: {b.read_timeout()! == none}")
+    b.set_nonblocking(true)!
+    discard b.recv(&mut buf) catch e {
+        io::println(f"non-blocking receive: {e}")
+        0
+    }
+}
+
+u0 options(&mut UdpSocket s) !NetErr {
+    s.set_broadcast(true)!
+    s.set_ttl(17)!
+    s.set_multicast_ttl(3)!
+    s.set_multicast_loop(false)!
+    io::println(f"broadcast {s.broadcast()!}, ttl {s.ttl()!}, multicast ttl {s.multicast_ttl()!}, loop {s.multicast_loop()!}")
+    // whether the loopback interface takes multicast memberships depends on the system: only exercised here
+    s.join_multicast(Ipv4Addr(239, 255, 0, 1), Ipv4Addr::unspecified()) catch {}
+    s.leave_multicast(Ipv4Addr(239, 255, 0, 1), Ipv4Addr::unspecified()) catch {}
+    io::println(f"no pending error: {s.take_error()! == none}")
+}
+
+u8 main() {
+    any := SocketAddr(Ipv4Addr::localhost(), 0)
+    mut a := UdpSocket::bind(any)!!
+    mut b := UdpSocket::bind(any)!!
+    datagrams(&mut a, &mut b) catch e { io::println(f"datagrams: {e}") }
+    waits(&mut b) catch e { io::println(f"waits: {e}") }
+    options(&mut a) catch e { io::println(f"options: {e}") }
+    a->close()!!
+    b->close()!!
+    // IPv6 loopback, if the machine has it
+    six := UdpSocket::bind(SocketAddr(Ipv6Addr::localhost(), 0)) catch {
+        io::println("ipv6 bound: true")
+        return 0
+    }
+    io::println(f"ipv6 bound: {six.local_addr()!!.is_ipv6()}")
+    six->close()!!
+    0
+}

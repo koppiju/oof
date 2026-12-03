@@ -20,6 +20,7 @@
 - [std.io](io.md)
 - [std.math](math.md)
 - [std.mem](mem.md)
+- [std.net](net.md)
 - [std.num](num.md)
 - [std.process](process.md)
 - [std.random](random.md)

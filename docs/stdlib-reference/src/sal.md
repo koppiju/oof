@@ -225,6 +225,53 @@ on macOS `os_sync_wait_on_address` (macOS 14.4 and later) or `__ulock_wait`.
 | `@nowait @nopanic @noalloc pub unsafe u0 wake_one(#mut u32 addr)` | Wakes one thread waiting on `addr`. |
 | `@nowait @nopanic @noalloc pub unsafe u0 wake_all(#mut u32 addr)` | Wakes all threads waiting on `addr`. |
 
+## sal.net
+
+*Preview (not in a released version yet).* Sockets with one handle type for every kind of socket, roughly one
+system call per function; [`std.net`](net.md) builds the typed sockets and the address types on it.
+
+```text
+errset NetErr ( REFUSED, RESET, ABORTED, TIMED_OUT, ADDR_IN_USE, ADDR_NOT_AVAILABLE, UNREACHABLE, NOT_CONNECTED,
+                BROKEN_PIPE, WOULD_BLOCK, INTERRUPTED, NOT_FOUND, DENIED, TOO_MANY, INVALID, UNSUPPORTED, OTHER )
+@copy enum Domain(V4, V6, Unix)
+@copy enum Kind(Stream, Datagram)
+@copy struct SockAddr(u8 family, u64 hi, u64 lo, u16 port, u32 flowinfo, u32 scope_id)
+@copy enum Shutdown(Read, Write, Both)
+@copy enum Opt(NoDelay, KeepAlive, ReuseAddr, Broadcast, NonBlocking, ReadTimeout, WriteTimeout, Ttl, V6Only,
+               MulticastLoop, MulticastTtl, RecvBuffer, SendBuffer)
+@linear struct Socket(..)
+@linear struct Lookup(..)
+```
+
+| Function | |
+|---|---|
+| `Socket open(Domain, Kind, u1 nonblocking)` | a new socket: close-on-exec, and without SIGPIPE (see below) |
+| `s.bind(SockAddr)`, `s.bind_unix([]char path)`, `s.listen(u32 backlog)` | |
+| `(Socket, SockAddr) s.accept()` | the new socket is blocking on every system |
+| `u1 s.connect(SockAddr, i64 timeout_ns)` | `timeout_ns >= 0`: waits at most that long (`TIMED_OUT`); negative: as the socket's mode says, `false` while a non-blocking connect is in progress |
+| `s.connect_unix([]char path)` | |
+| `usize s.recv([]mut u8 / []mut char, u1 peek)`, `usize s.send([]u8 / []char)` | 0 at the end of a stream |
+| `(usize, SockAddr) s.recv_from([]mut u8, u1 peek)`, `usize s.send_to([]u8, SockAddr)` | datagrams |
+| `s.shutdown(Shutdown)`, `SockAddr s.local_addr()`, `s.peer_addr()` | |
+| `s.set_option(Opt, i64)`, `i64 s.option(Opt)` | switches 0/1, timeouts in nanoseconds (0: none), counts |
+| `?NetErr s.take_error()` | the pending error (`SO_ERROR`), cleared |
+| `s.membership(u1 join, SockAddr group, SockAddr iface)` | multicast groups (IPv6: the interface index in `iface.scope_id`) |
+| `i32 s.fd()`, `i32 s->into_fd()`, `unsafe Socket from_fd(i32)` | raw descriptors |
+| `s->close()` | consumes the handle (released also on failure) |
+| `usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns)` | readiness of several descriptors (`READABLE`, `WRITABLE`; `HANGUP`, `ERROR` in `ready`) |
+| `Lookup resolve([]char host, u16 port, Kind)`, `?SockAddr l.next()`, `l->close()` | name resolution (`getaddrinfo`), read address by address |
+
+`SockAddr` is the port-independent form of an address: `family` 4 or 6 (0: none, as for the peer of a Unix socket),
+the IP address in `hi` and `lo` (IPv4 in the low 32 bits of `lo`). The functions that cannot wait (`open`, `bind`,
+`listen`, `shutdown`, the addresses and options, `close`) are `@nowait @nopanic @noalloc`; `accept`, `connect`, the
+transfers, `poll` and `resolve` may wait.
+
+The port maps the differences between Linux and macOS in a C helper (`sal_posix_net.c`, compiled only into programs
+that use sockets): socket addresses (BSD systems have a length byte `sin_len`), `SOCK_CLOEXEC`/`SOCK_NONBLOCK` and
+`accept4` where they exist and `fcntl` otherwise, and SIGPIPE: a write to a connection whose peer has closed fails
+with `BROKEN_PIPE` and never kills the process (`MSG_NOSIGNAL` on Linux, the socket option `SO_NOSIGPIPE` on macOS).
+A read or write timeout on a blocking socket is reported as `TIMED_OUT`, `WOULD_BLOCK` only for non-blocking sockets.
+
 ## Example
 
 ```oof
@@ -249,5 +296,5 @@ written by sal.console
 
 ## Planned
 
-The modules `sal.net` (sockets), `sal.shm` (shared memory) and `sal.vmem` (reserving and protecting pages), more of
+The modules `sal.shm` (shared memory) and `sal.vmem` (reserving and protecting pages), more of
 `sal.thread`, and the ports `none` (bare metal), `wasi` and `windows`.

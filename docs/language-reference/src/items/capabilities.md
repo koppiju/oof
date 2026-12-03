@@ -105,7 +105,9 @@ liboof declares the capabilities its functions keep, so that code with capabilit
 helpers of `std.num` and `std.bits`, the float helpers of `std.math` and every operation of
 [`std.atomic`](../stdlib/index.md) are `@nowait @nopanic @noalloc`; `sal.time::monotonic_ns`, `wall_ns`,
 `sal.process::pid` and `sal.sync::wake_one`/`wake_all` as well; `sal.time::sleep_ns`, `sal.sync::wait` and
-`sal.thread::yield_now` are `@nopanic @noalloc` but may wait. The SAL interface declares them, so every port keeps
+`sal.thread::yield_now` are `@nopanic @noalloc` but may wait. Of `sal.net`, the functions that only create,
+configure, inspect or close sockets are `@nowait @nopanic @noalloc`; accepting, connecting, the transfers, `poll`
+and `resolve` may wait. The SAL interface declares them, so every port keeps
 them. The compiler checks the declarations of the library like those of the program.
 
 ## Interrupt handlers

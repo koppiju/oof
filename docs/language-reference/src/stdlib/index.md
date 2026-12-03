@@ -31,10 +31,11 @@ The modules, their items and examples are documented in the
 | prelude, `std.cmp`, `std.fmt` | the core traits (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`), `min`/`max`, formatting | since 0.0.1 |
 | `std.io`, `std.fs` (with `std.fs.path`), `std.env`, `std.time`, `std.random`, `std.process` | console, files and paths, arguments and environment, clocks, randomness, other programs | preview, since 0.0.8 |
 | `std.str`, `std.string` | the methods of text (`s.trim()`, `parts.join(", ")`) | preview, since 0.0.8 (methods since 0.0.9) |
+| `std.net` | IP and socket addresses, linear TCP, UDP and Unix domain sockets, name resolution, `PollSet` for event loops | preview (not in a released version yet) |
 | `std.hash`, `std.collections` | `Hash`; `Map`, `Set`, `Deque`, `Heap` | preview, since 0.0.8 |
 | `std.num`, `std.bits`, `std.math` | the numeric core: [numeric bounds](numeric-bounds.md), checked/wrapping/saturating arithmetic, parsing, bit operations, float functions | preview, since 0.0.8 |
 | `std.mem`, `std.slice`, `std.atomic` | copying and filling slices, searching and sorting, atomic integers | preview, since 0.0.8 |
-| [`sal.*`](sal.md) | the system abstraction layer: `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync` | preview, since 0.0.8 |
+| [`sal.*`](sal.md) | the system abstraction layer: `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync`; `net` (not in a released version yet) | preview, since 0.0.8 |
 | [`cix.*`](cix.md) | compiler intrinsics: bit operations, overflow-aware arithmetic, math, atomics, volatile accesses, hints | preview, since 0.0.8 |
 
 ## Static by construction

@@ -1,0 +1,1169 @@
+// Networking, built on `sal.net`: IP addresses and socket addresses, TCP and UDP sockets, Unix domain stream
+// sockets, name resolution and readiness (`PollSet`) for event loops.
+//
+//     mut s := net::TcpStream::connect("example.org", 80)!
+//     s.write_all("GET / HTTP/1.0\r\nHost: example.org\r\n\r\n")!
+//     mut [u8; 4096] buf = [0; 4096]
+//     n := s.read(&mut buf)!
+//     s->close()!
+//
+// Every socket is linear: it must be closed with `s->close()`, which can fail. Sockets are blocking unless
+// `set_nonblocking(true)` is called; reads, writes, `accept`, `connect` and `resolve` may then wait (none of them is
+// `@nowait`). A socket stores no links, so it can be moved into a `context` block and used on another thread.
+
+use cix.arith
+use sal.net
+use std.fmt::{ Fmt, Formatter }
+use std.hash::{ Hash }
+use std.num
+use std.slice
+use std.str
+use std.time::{ Duration }
+
+/// Why a network operation failed: `REFUSED`, `RESET`, `ABORTED`, `TIMED_OUT`, `ADDR_IN_USE`, `ADDR_NOT_AVAILABLE`,
+/// `UNREACHABLE`, `NOT_CONNECTED`, `BROKEN_PIPE`, `WOULD_BLOCK`, `INTERRUPTED`, `NOT_FOUND`, `DENIED`, `TOO_MANY`,
+/// `INVALID` (also: text that is not an address), `UNSUPPORTED` or `OTHER`.
+pub use sal.net::{ NetErr }
+
+/// Which direction of a connection `shutdown` ends: `Read`, `Write` (the peer reads the end of the stream) or
+/// `Both`.
+pub use sal.net::{ Shutdown }
+
+// -------------------------------------------------------------------------------------------------
+// addresses
+// -------------------------------------------------------------------------------------------------
+
+/// An IPv4 address such as `127.0.0.1`. Formats in dotted decimal notation; `parse` reads it back.
+@copy
+@impl(Eq, Hash)
+pub struct Ipv4Addr(u32 bits)
+
+impl Ipv4Addr {
+    /// The address `a.b.c.d`: `Ipv4Addr(192, 168, 0, 1)`.
+    pub Self init(u8 a, u8 b, u8 c, u8 d) {
+        hi := arith::shl_wrap(a as u32, 24) | arith::shl_wrap(b as u32, 16)
+        Self(hi | arith::shl_wrap(c as u32, 8) | d as u32)
+    }
+
+    /// The address whose 32 bits are `bits`, the first octet in the highest byte (`0x7f000001` is `127.0.0.1`).
+    pub Self from_bits(u32 bits) { Self(bits) }
+
+    /// `127.0.0.1`, the loopback address of this machine.
+    pub Self localhost() { Self(0x7f00_0001) }
+
+    /// `0.0.0.0`: bound to it, a socket accepts on every interface.
+    pub Self unspecified() { Self(0) }
+
+    /// `255.255.255.255`, the broadcast address of the local network.
+    pub Self broadcast() { Self(0xffff_ffff) }
+
+    /// The address written in `text` as four decimal octets (`192.168.0.1`); `INVALID` for anything else, also for
+    /// octets with leading zeros (`01`, which other tools read as octal).
+    pub Self parse([]char text) !NetErr {
+        mut u32 bits = 0
+        mut u32 parts = 0
+        mut usize start = 0
+        for i in 0..=text.len {
+            if i < text.len && text[i] != '.' { continue }
+            octet := decimal(text, start, i, 255, false) ?? oof::INVALID
+            if parts == 4 { oof::INVALID }
+            bits = arith::shl_wrap(bits, 8) | octet
+            parts = arith::add_wrap(parts, 1)
+            start = arith::add_wrap(i, 1)
+        }
+        if parts != 4 { oof::INVALID }
+        Self(bits)
+    }
+
+    /// The 32 bits of the address, the first octet in the highest byte.
+    pub u32 .to_bits() { this.bits }
+
+    /// The four octets, the first one first.
+    pub [u8; 4] .octets() {
+        b := this.bits
+        [arith::shr_wrap(b, 24) as u8, arith::shr_wrap(b, 16) as u8, arith::shr_wrap(b, 8) as u8, b as u8]
+    }
+
+    /// Whether it is a loopback address (`127.0.0.0/8`).
+    pub u1 .is_loopback() { arith::shr_wrap(this.bits, 24) == 127 }
+
+    /// Whether it is `0.0.0.0`.
+    pub u1 .is_unspecified() { this.bits == 0 }
+
+    /// Whether it is a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, RFC 1918).
+    pub u1 .is_private() {
+        b := this.bits
+        arith::shr_wrap(b, 24) == 10 || arith::shr_wrap(b, 20) == 0xac1 || arith::shr_wrap(b, 16) == 0xc0a8
+    }
+
+    /// Whether it is a link-local address (`169.254.0.0/16`).
+    pub u1 .is_link_local() { arith::shr_wrap(this.bits, 16) == 0xa9fe }
+
+    /// Whether it is a multicast address (`224.0.0.0/4`).
+    pub u1 .is_multicast() { arith::shr_wrap(this.bits, 28) == 0xe }
+
+    /// Whether it is `255.255.255.255`.
+    pub u1 .is_broadcast() { this.bits == 0xffff_ffff }
+
+    /// The IPv4-mapped IPv6 address `::ffff:a.b.c.d`.
+    pub Ipv6Addr .to_ipv6_mapped() { Ipv6Addr(0, 0xffff_0000_0000 | this.bits as u64) }
+}
+
+impl Fmt for Ipv4Addr {
+    u0 .fmt(&mut Formatter out) {
+        o := this.octets()
+        out.write(f"{o[0]}.{o[1]}.{o[2]}.{o[3]}")
+    }
+}
+
+/// An IPv6 address such as `::1` or `2001:db8::8a2e:370:7334`. Formats as RFC 5952 recommends (lower-case hex, the
+/// longest run of zero groups shortened to `::`, IPv4-mapped addresses as `::ffff:1.2.3.4`); `parse` reads every
+/// textual form.
+@copy
+@impl(Eq, Hash)
+pub struct Ipv6Addr(u64 hi, u64 lo)
+
+impl Ipv6Addr {
+    /// The address with the eight 16-bit groups `a` to `h`: `Ipv6Addr(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)`.
+    pub Self init(u16 a, u16 b, u16 c, u16 d, u16 e, u16 f, u16 g, u16 h) {
+        Self(join_groups(a, b, c, d), join_groups(e, f, g, h))
+    }
+
+    /// The address whose 128 bits are `hi` (the first 64) and `lo` (the last 64).
+    pub Self from_bits(u64 hi, u64 lo) { Self(hi, lo) }
+
+    /// `::1`, the loopback address of this machine.
+    pub Self localhost() { Self(0, 1) }
+
+    /// `::`: bound to it, a socket accepts on every interface (and, unless the system is set up otherwise, IPv4
+    /// connections too).
+    pub Self unspecified() { Self(0, 0) }
+
+    /// The address written in `text`: up to eight hexadecimal groups separated by `:`, at most one `::` for a run of
+    /// zero groups, optionally an IPv4 address as the last 32 bits (`::ffff:192.0.2.1`); `INVALID` for anything
+    /// else (a zone such as `%eth0` belongs to a `SocketAddr`).
+    pub Self parse([]char text) !NetErr {
+        mut [u16; 8] groups = [0; 8]
+        mut usize n = 0
+        mut ?usize gap = none
+        mut usize i = 0
+        if text.starts_with("::") {
+            gap = 0
+            i = 2
+        }
+        while i < text.len {
+            start := i
+            mut u32 value = 0
+            while i < text.len {
+                digit := text[i].digit_value(16) ?? break
+                value = arith::shl_wrap(value, 4) | digit
+                i = arith::add_wrap(i, 1)
+            }
+            if i < text.len && text[i] == '.' {
+                // the last 32 bits as an IPv4 address
+                if n > 6 { oof::INVALID }
+                if start > text.len { oof::INVALID }
+                v4 := Ipv4Addr::parse(text[start..])!.bits
+                if n < 8 { groups[n] = arith::shr_wrap(v4, 16) as u16 }
+                n = arith::add_wrap(n, 1)
+                if n < 8 { groups[n] = v4 as u16 }
+                n = arith::add_wrap(n, 1)
+                break
+            }
+            digits := arith::sub_wrap(i, start)
+            if digits == 0 || digits > 4 || n >= 8 { oof::INVALID }
+            if n < 8 { groups[n] = value as u16 }
+            n = arith::add_wrap(n, 1)
+            if i >= text.len { break }
+            if text[i] != ':' { oof::INVALID }
+            i = arith::add_wrap(i, 1)
+            if i < text.len && text[i] == ':' {
+                if gap != none { oof::INVALID }
+                gap = n
+                i = arith::add_wrap(i, 1)
+            } else if i >= text.len {
+                oof::INVALID
+            }
+        }
+        // `::` stands for at least one zero group; without it, all eight groups are written
+        g := match gap {
+            some(at) => {
+                if n > 7 { oof::INVALID }
+                at
+            }
+            none => {
+                if n != 8 { oof::INVALID }
+                8
+            }
+        }
+        expand(groups, n, g)
+    }
+
+    /// The eight 16-bit groups, the first one first.
+    pub [u16; 8] .segments() {
+        h := this.hi
+        l := this.lo
+        [
+            arith::shr_wrap(h, 48) as u16, arith::shr_wrap(h, 32) as u16, arith::shr_wrap(h, 16) as u16, h as u16,
+            arith::shr_wrap(l, 48) as u16, arith::shr_wrap(l, 32) as u16, arith::shr_wrap(l, 16) as u16, l as u16,
+        ]
+    }
+
+    /// The first 64 bits of the address.
+    pub u64 .hi() { this.hi }
+
+    /// The last 64 bits of the address.
+    pub u64 .lo() { this.lo }
+
+    /// Whether it is `::1`.
+    pub u1 .is_loopback() { this.hi == 0 && this.lo == 1 }
+
+    /// Whether it is `::`.
+    pub u1 .is_unspecified() { this.hi == 0 && this.lo == 0 }
+
+    /// Whether it is a multicast address (`ff00::/8`).
+    pub u1 .is_multicast() { arith::shr_wrap(this.hi, 56) == 0xff }
+
+    /// Whether it is a link-local unicast address (`fe80::/10`), which needs a scope id (`SocketAddr`) to be used.
+    pub u1 .is_unicast_link_local() { arith::shr_wrap(this.hi, 54) == 0x3fa }
+
+    /// Whether it is a unique local address (`fc00::/7`), the IPv6 counterpart of private IPv4 addresses.
+    pub u1 .is_unique_local() { arith::shr_wrap(this.hi, 57) == 0x7e }
+
+    /// The IPv4 address of an IPv4-mapped address (`::ffff:a.b.c.d`), `none` for every other address.
+    pub ?Ipv4Addr .to_ipv4_mapped() {
+        if this.hi != 0 || arith::shr_wrap(this.lo, 32) != 0xffff { return none }
+        Ipv4Addr(this.lo as u32)
+    }
+}
+
+// One 64-bit half of an IPv6 address from four groups.
+u64 join_groups(u16 a, u16 b, u16 c, u16 d) {
+    arith::shl_wrap(a as u64, 48) | arith::shl_wrap(b as u64, 32) | arith::shl_wrap(c as u64, 16) | d as u64
+}
+
+// The address of the `n` groups `g` read by `Ipv6Addr::parse`, with zero groups inserted at index `gap` (8: none)
+// so that there are eight.
+Ipv6Addr expand([u16; 8] g, usize n, usize gap) {
+    mut [u16; 8] r = [0; 8]
+    zeros := arith::sub_wrap(8, n)
+    for k in 0..8 {
+        if k < n {
+            j := if k < gap { k } else { arith::add_wrap(k, zeros) }
+            if j < 8 { r[j] = g[k] }
+        }
+    }
+    Ipv6Addr(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7])
+}
+
+impl Fmt for Ipv6Addr {
+    u0 .fmt(&mut Formatter out) {
+        if some(v4) = this.to_ipv4_mapped() {
+            out.write(f"::ffff:{v4}")
+            return
+        }
+        s := this.segments()
+        gap, len := longest_zero_run(s)
+        mut usize i = 0
+        while i < 8 {
+            if i == gap {
+                out.write("::")
+                i = arith::add_wrap(gap, len)
+                continue
+            }
+            if i > 0 && i != arith::add_wrap(gap, len) { out.write(":") }
+            out.write(f"{s[i]:x}")
+            i = arith::add_wrap(i, 1)
+        }
+    }
+}
+
+// The start and length of the first longest run of at least two zero groups in `s` (RFC 5952), `(8, 0)` if there
+// is none.
+(usize, usize) longest_zero_run([u16; 8] s) {
+    mut usize best = 8
+    mut usize best_len = 0
+    mut usize run = 0
+    mut usize run_len = 0
+    for i in 0..8 {
+        if s[i] != 0 {
+            run_len = 0
+            continue
+        }
+        if run_len == 0 { run = i }
+        run_len = arith::add_wrap(run_len, 1)
+        if run_len > best_len {
+            best = run
+            best_len = run_len
+        }
+    }
+    if best_len < 2 { return (8, 0) }
+    (best, best_len)
+}
+
+/// An IPv4 or an IPv6 address.
+@copy
+@impl(Eq, Hash)
+pub enum IpAddr(
+    /// An IPv4 address.
+    V4(Ipv4Addr addr),
+    /// An IPv6 address.
+    V6(Ipv6Addr addr),
+)
+
+impl IpAddr {
+    /// The IPv4 or IPv6 address written in `text` (see `Ipv4Addr::parse` and `Ipv6Addr::parse`); `INVALID` for
+    /// anything else.
+    pub IpAddr parse([]char text) !NetErr {
+        if some(_) = text.find_char(':') { return IpAddr::V6(Ipv6Addr::parse(text)!) }
+        IpAddr::V4(Ipv4Addr::parse(text)!)
+    }
+
+    /// Whether it is an IPv4 address.
+    pub u1 .is_ipv4() {
+        match *this {
+            V4(_) => true,
+            V6(_) => false,
+        }
+    }
+
+    /// Whether it is an IPv6 address.
+    pub u1 .is_ipv6() { !this.is_ipv4() }
+
+    /// Whether it is a loopback address (`127.0.0.0/8` or `::1`).
+    pub u1 .is_loopback() {
+        match *this {
+            V4(a) => a.is_loopback(),
+            V6(a) => a.is_loopback(),
+        }
+    }
+
+    /// Whether it is the unspecified address (`0.0.0.0` or `::`).
+    pub u1 .is_unspecified() {
+        match *this {
+            V4(a) => a.is_unspecified(),
+            V6(a) => a.is_unspecified(),
+        }
+    }
+
+    /// Whether it is a multicast address.
+    pub u1 .is_multicast() {
+        match *this {
+            V4(a) => a.is_multicast(),
+            V6(a) => a.is_multicast(),
+        }
+    }
+}
+
+impl Fmt for IpAddr {
+    u0 .fmt(&mut Formatter out) {
+        match *this {
+            V4(a) => out.write(f"{a}"),
+            V6(a) => out.write(f"{a}"),
+        }
+    }
+}
+
+/// An IP address and a port: where a socket is bound or connected. IPv6 addresses carry a scope id, the index of
+/// the network interface a link-local address belongs to (0: none). Formats as `127.0.0.1:80` and `[::1]:80`
+/// (`[fe80::1%2]:80` with a scope id); `parse` reads these forms back.
+@copy
+@impl(Eq, Hash)
+pub struct SocketAddr(IpAddr ip, u16 port, u32 scope_id)
+
+impl SocketAddr {
+    /// The address of `ip` and `port`: `SocketAddr(Ipv4Addr::localhost(), 8080)`. Port 0 lets the system pick a
+    /// free port when a socket is bound.
+    pub Self init(IpAddr ip, u16 port) { Self(ip, port, 0) }
+    /// The address of the IPv4 address `ip` and `port`.
+    pub Self init(Ipv4Addr ip, u16 port) { Self(IpAddr::V4(ip), port, 0) }
+    /// The address of the IPv6 address `ip` and `port` (scope id 0).
+    pub Self init(Ipv6Addr ip, u16 port) { Self(IpAddr::V6(ip), port, 0) }
+
+    /// The address written in `text`: `1.2.3.4:80`, `[::1]:80` or `[fe80::1%2]:80` (a numeric scope id); `INVALID`
+    /// for anything else. Host names are not resolved here: see `resolve`.
+    pub Self parse([]char text) !NetErr {
+        colon := text.rfind_char(':') ?? oof::INVALID
+        port := decimal(text, arith::add_wrap(colon, 1), text.len, 65535, true) ?? oof::INVALID
+        if colon > text.len { oof::INVALID }
+        host := text[..colon]
+        if !host.starts_with("[") {
+            return Self(IpAddr::V4(Ipv4Addr::parse(host)!), port as u16, 0)
+        }
+        // `[ip]` or `[ip%scope]`
+        if host.len < 3 || !host.ends_with("]") { oof::INVALID }
+        end := arith::sub_wrap(host.len, 1)
+        if end < 1 { oof::INVALID }
+        if end > host.len { oof::INVALID }
+        inner := host[1..end]
+        mut u32 scope = 0
+        mut usize ip_end = inner.len
+        if some(p) = inner.find_char('%') {
+            scope = decimal(inner, arith::add_wrap(p, 1), inner.len, 0xffff_ffff, true) ?? oof::INVALID
+            ip_end = p
+        }
+        if ip_end > inner.len { oof::INVALID }
+        Self(IpAddr::V6(Ipv6Addr::parse(inner[..ip_end])!), port as u16, scope)
+    }
+
+    /// The IP address.
+    pub IpAddr .ip() { this.ip }
+
+    /// The port.
+    pub u16 .port() { this.port }
+
+    /// The scope id of an IPv6 address (0: none; always 0 for IPv4).
+    pub u32 .scope_id() { this.scope_id }
+
+    /// The same address with the port `port`.
+    pub SocketAddr .with_port(u16 port) { SocketAddr(this.ip, port, this.scope_id) }
+
+    /// The same address with the scope id `scope_id` (ignored for IPv4).
+    pub SocketAddr .with_scope_id(u32 scope_id) {
+        if this.ip.is_ipv4() { return *this }
+        SocketAddr(this.ip, this.port, scope_id)
+    }
+
+    /// Whether the IP address is an IPv4 address.
+    pub u1 .is_ipv4() { this.ip.is_ipv4() }
+
+    /// Whether the IP address is an IPv6 address.
+    pub u1 .is_ipv6() { this.ip.is_ipv6() }
+}
+
+impl Fmt for SocketAddr {
+    u0 .fmt(&mut Formatter out) {
+        match this.ip {
+            V4(a) => out.write(f"{a}:{this.port}"),
+            V6(a) => {
+                if this.scope_id == 0 {
+                    out.write(f"[{a}]:{this.port}")
+                } else {
+                    out.write(f"[{a}%{this.scope_id}]:{this.port}")
+                }
+            }
+        }
+    }
+}
+
+// The decimal number written in `text[from..to]`: digits only, at most `max`; `none` if the range is empty or out
+// of `text`, if the number is larger, or (unless `zeros`) if it has a leading zero.
+?u32 decimal([]char text, usize from, usize to, u32 max, u1 zeros) {
+    if from >= to || to > text.len { return none }
+    mut u64 value = 0
+    for i in from..to {
+        if i < text.len {
+            c := text[i]
+            if !c.is_digit() { return none }
+            if !zeros && i > from && value == 0 { return none }
+            value = arith::add_wrap(arith::mul_wrap(value, 10), arith::sub_wrap(c as u8 as u64, 48))
+            if value > max as u64 { return none }
+        }
+    }
+    value as u32
+}
+
+// The address in the form of `sal.net`.
+net::SockAddr to_sal(SocketAddr a) {
+    match a.ip {
+        V4(v4) => net::SockAddr(4, 0, v4.bits as u64, a.port, 0, 0),
+        V6(v6) => net::SockAddr(6, v6.hi, v6.lo, a.port, 0, a.scope_id),
+    }
+}
+
+// The address of the `sal.net` address `s` (`0.0.0.0:0` for one without an IP address).
+SocketAddr from_sal(net::SockAddr s) {
+    if s.family == 6 { return SocketAddr(IpAddr::V6(Ipv6Addr(s.hi, s.lo)), s.port, s.scope_id) }
+    SocketAddr(IpAddr::V4(Ipv4Addr(s.lo as u32)), s.port, 0)
+}
+
+// The socket domain of addresses like `a`.
+net::Domain domain(SocketAddr a) {
+    if a.is_ipv4() { net::Domain::V4 } else { net::Domain::V6 }
+}
+
+/// The addresses of the host `host` (a name such as `example.org`, or a numeric IPv4 or IPv6 address) with the
+/// port `port`, in the order the system prefers them. Blocks while name servers are asked; `NOT_FOUND` if the name
+/// does not resolve, `TIMED_OUT` if no name server answered.
+pub [SocketAddr] resolve([]char host, u16 port) !NetErr {
+    mut lookup := net::resolve(host, port, net::Kind::Stream)!
+    mut out := new [SocketAddr]
+    while some(a) = lookup.next() { out.push(from_sal(a)) }
+    lookup->close()
+    if out.len == 0 { oof::NOT_FOUND }
+    out
+}
+
+// -------------------------------------------------------------------------------------------------
+// options and transfers shared by the socket types
+// -------------------------------------------------------------------------------------------------
+
+/// Something with a socket descriptor: every socket type of this module, and wrappers that other libraries build
+/// around them, so that `PollSet::add` can watch them.
+pub trait AsFd {
+    /// The descriptor, still owned by the value: it must not be closed through it.
+    i32 .as_fd()
+}
+
+// The nanoseconds of `d` for `sal.net` (at most the largest `i64`).
+i64 nanos(Duration d) {
+    ns := d.as_nanos()
+    if ns > i64::MAX as u64 { return i64::MAX }
+    ns as i64
+}
+
+// Sets the timeout option `o` of `s`: `none` for no timeout; `INVALID` for a zero duration.
+u0 set_timeout(&mut net::Socket s, net::Opt o, ?Duration t) !NetErr {
+    mut i64 ns = 0
+    if some(d) = t {
+        if d.as_nanos() == 0 { oof::INVALID }
+        ns = nanos(d)
+    }
+    s.set_option(o, ns)!
+}
+
+// The timeout option `o` of `s`, `none` if there is none.
+?Duration get_timeout(&net::Socket s, net::Opt o) !NetErr {
+    ns := s.option(o)!
+    if ns <= 0 { return none }
+    Duration::from_nanos(ns as u64)
+}
+
+// Sets the switch `o` of `s` on or off.
+u0 set_switch(&mut net::Socket s, net::Opt o, u1 on) !NetErr { s.set_option(o, on as i64)! }
+
+// Whether the switch `o` of `s` is on.
+u1 get_switch(&net::Socket s, net::Opt o) !NetErr { s.option(o)! != 0 }
+
+// Sets the count option `o` of `s` to `n`.
+u0 set_count(&mut net::Socket s, net::Opt o, u32 n) !NetErr { s.set_option(o, n as i64)! }
+
+// The count option `o` of `s`.
+u32 get_count(&net::Socket s, net::Opt o) !NetErr {
+    n := s.option(o)!
+    if n < 0 || n > 0xffff_ffff { return 0 }
+    n as u32
+}
+
+// Sends all of `bytes` through the stream socket `s`.
+u0 send_all(&mut net::Socket s, []u8 bytes) !NetErr {
+    mut usize done = 0
+    while done < bytes.len {
+        // a send returns at most the bytes it was given, so `done` stays within the slice
+        done +|= s.send(bytes[done..])!
+    }
+}
+
+// Sends all of `text` through the stream socket `s`.
+u0 send_all(&mut net::Socket s, []char text) !NetErr {
+    mut usize done = 0
+    while done < text.len {
+        done +|= s.send(text[done..])!
+    }
+}
+
+// -------------------------------------------------------------------------------------------------
+// TCP
+// -------------------------------------------------------------------------------------------------
+
+/// A TCP connection: a byte stream to a peer, made with `TcpStream::connect` or accepted by a `TcpListener`.
+/// Linear: it must be closed with `s->close()`. Blocking unless `set_nonblocking(true)`; reads and writes then fail
+/// with `WOULD_BLOCK` instead of waiting, and a read or write timeout makes them fail with `TIMED_OUT`.
+@linear
+pub struct TcpStream(net::Socket sock)
+
+impl TcpStream {
+    /// Connects to `addr`, waiting until the connection is made: `REFUSED` if nothing listens there, `TIMED_OUT` or
+    /// `UNREACHABLE` if the host does not answer.
+    pub TcpStream connect(SocketAddr addr) !NetErr { connected(addr, -1, false)! }
+
+    /// Resolves `host` (see `resolve`: blocks) and connects to its addresses in turn until one accepts; the error
+    /// of the last attempt if none does.
+    pub TcpStream connect([]char host, u16 port) !NetErr {
+        addrs := resolve(host, port)!
+        mut NetErr last = NetErr::NOT_FOUND
+        for &a in addrs[..] {
+            s := connected(*a, -1, false) catch e {
+                last = e
+                continue
+            }
+            return s
+        }
+        oof last
+    }
+
+    /// Connects to `addr`, waiting at most `timeout` (`TIMED_OUT`); `INVALID` for a zero timeout.
+    pub TcpStream connect_timeout(SocketAddr addr, Duration timeout) !NetErr {
+        if timeout.as_nanos() == 0 { oof::INVALID }
+        connected(addr, nanos(timeout), false)!
+    }
+
+    /// Starts connecting to `addr` without waiting, for event loops: the stream is non-blocking and its connection
+    /// may still be in progress. It becomes writable (see `PollSet`) once the attempt ends; `take_error` then tells
+    /// whether it failed.
+    pub TcpStream connect_nonblocking(SocketAddr addr) !NetErr { connected(addr, -1, true)! }
+
+    /// The stream that owns the open socket descriptor `fd` from now on (it closes it). Unsafe: `fd` must be a
+    /// connected TCP socket that nothing else uses or closes, without `SO_LINGER`.
+    pub unsafe TcpStream from_fd(i32 fd) { TcpStream(unsafe net::Socket::from_fd(fd)) }
+
+    /// Gives up the stream without closing it: the caller owns the returned descriptor.
+    pub i32 into_fd(Self s) {
+        sock, .. := s
+        net::Socket::into_fd(sock)
+    }
+
+    /// Reads into `buf`; returns the number of bytes read, at least 1 unless `buf` is empty, and 0 once the peer
+    /// closed its side. Waits until data arrives (blocking stream).
+    pub usize mut.read([]mut u8 buf) !NetErr { this.sock.recv(buf, false)! }
+    /// Like `read` of bytes, into text.
+    pub usize mut.read([]mut char buf) !NetErr { this.sock.recv(buf, false)! }
+
+    /// Like `read`, but the data stays queued: the next read returns it again.
+    pub usize mut.peek([]mut u8 buf) !NetErr { this.sock.recv(buf, true)! }
+
+    /// Writes `bytes`; returns the number of bytes written, which may be smaller than `bytes.len`. `BROKEN_PIPE`
+    /// or `RESET` once the peer is gone (the process never receives SIGPIPE).
+    pub usize mut.write([]u8 bytes) !NetErr { this.sock.send(bytes)! }
+    /// Like `write` of bytes, for text.
+    pub usize mut.write([]char text) !NetErr { this.sock.send(text)! }
+
+    /// Writes all of `bytes`, waiting as needed. On a non-blocking stream it fails with `WOULD_BLOCK` when the
+    /// system's buffer is full, having written an unknown part: use `write` there.
+    pub u0 mut.write_all([]u8 bytes) !NetErr { send_all(&mut this.sock, bytes)! }
+    /// Like `write_all` of bytes, for text.
+    pub u0 mut.write_all([]char text) !NetErr { send_all(&mut this.sock, text)! }
+
+    /// Ends reading, writing or both. After `Shutdown::Write` the peer reads the end of the stream while this side
+    /// can still read.
+    pub u0 mut.shutdown(Shutdown how) !NetErr { this.sock.shutdown(how)! }
+
+    /// The address of the peer.
+    pub SocketAddr .peer_addr() !NetErr { from_sal(this.sock.peer_addr()!) }
+
+    /// The local address of the stream.
+    pub SocketAddr .local_addr() !NetErr { from_sal(this.sock.local_addr()!) }
+
+    /// Turns Nagle's algorithm off (`true`): small writes are sent at once instead of being collected.
+    pub u0 mut.set_nodelay(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::NoDelay, on)! }
+
+    /// Whether Nagle's algorithm is off.
+    pub u1 .nodelay() !NetErr { get_switch(&this.sock, net::Opt::NoDelay)! }
+
+    /// Sends keepalive probes on an idle connection (`true`), so that a dead peer is noticed.
+    pub u0 mut.set_keepalive(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::KeepAlive, on)! }
+
+    /// Whether keepalive probes are sent.
+    pub u1 .keepalive() !NetErr { get_switch(&this.sock, net::Opt::KeepAlive)! }
+
+    /// Lets reads fail with `TIMED_OUT` after waiting `t` (`none`: wait forever); `INVALID` for a zero duration.
+    pub u0 mut.set_read_timeout(?Duration t) !NetErr { set_timeout(&mut this.sock, net::Opt::ReadTimeout, t)! }
+
+    /// The read timeout, `none` if there is none.
+    pub ?Duration .read_timeout() !NetErr { get_timeout(&this.sock, net::Opt::ReadTimeout)! }
+
+    /// Lets writes fail with `TIMED_OUT` after waiting `t` (`none`: wait forever); `INVALID` for a zero duration.
+    pub u0 mut.set_write_timeout(?Duration t) !NetErr { set_timeout(&mut this.sock, net::Opt::WriteTimeout, t)! }
+
+    /// The write timeout, `none` if there is none.
+    pub ?Duration .write_timeout() !NetErr { get_timeout(&this.sock, net::Opt::WriteTimeout)! }
+
+    /// Makes reads and writes fail with `WOULD_BLOCK` instead of waiting (`true`), or wait again (`false`).
+    pub u0 mut.set_nonblocking(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::NonBlocking, on)! }
+
+    /// Sets the time to live (IPv4) or hop limit (IPv6) of the packets the stream sends.
+    pub u0 mut.set_ttl(u32 hops) !NetErr { set_count(&mut this.sock, net::Opt::Ttl, hops)! }
+
+    /// The time to live or hop limit of the packets the stream sends.
+    pub u32 .ttl() !NetErr { get_count(&this.sock, net::Opt::Ttl)! }
+
+    /// The pending error of the stream, which it clears (`none` if there is none): how `connect_nonblocking` ended.
+    pub ?NetErr mut.take_error() !NetErr { this.sock.take_error()! }
+
+    /// Closes the stream; the descriptor is released also when closing fails.
+    pub u0 close(Self s) !NetErr {
+        sock, .. := s
+        sock->close()!
+    }
+
+    // Closes the stream, ignoring errors; used where a stream is given up.
+    u0 drop(Self self) {
+        sock, .. := self
+        sock->close() catch {}
+    }
+}
+
+impl AsFd for TcpStream {
+    /// The descriptor, still owned by the socket.
+    i32 .as_fd() { this.sock.fd() }
+}
+
+// A new TCP stream connected to `addr`, waiting at most `timeout_ns` (negative: as long as it takes); a
+// `nonblocking` stream returns while the connection may still be in progress.
+TcpStream connected(SocketAddr addr, i64 timeout_ns, u1 nonblocking) !NetErr {
+    mut s := net::open(domain(addr), net::Kind::Stream, nonblocking)!
+    discard s.connect(to_sal(addr), timeout_ns) catch e {
+        s->close() catch {}
+        oof e
+    }
+    TcpStream(s)
+}
+
+/// A TCP socket that accepts connections. Linear: it must be closed with `l->close()`.
+@linear
+pub struct TcpListener(net::Socket sock)
+
+// The number of connections a listener lets wait by default.
+u32 BACKLOG = 128
+
+impl TcpListener {
+    /// Listens at `addr` (port 0: a free port the system picks, see `local_addr`). The address can be reused at once
+    /// after an earlier listener closed (`SO_REUSEADDR`); `ADDR_IN_USE` if another socket listens there.
+    pub TcpListener bind(SocketAddr addr) !NetErr { TcpListener::bind(addr, BACKLOG)! }
+
+    /// Listens at `addr`, letting at most `backlog` connections wait to be accepted (the system may lower it).
+    pub TcpListener bind(SocketAddr addr, u32 backlog) !NetErr {
+        mut s := net::open(domain(addr), net::Kind::Stream, false)!
+        listen_at(&mut s, addr, backlog) catch e {
+            s->close() catch {}
+            oof e
+        }
+        TcpListener(s)
+    }
+
+    /// The listener that owns the open socket descriptor `fd` from now on (it closes it). Unsafe: `fd` must be a
+    /// listening TCP socket that nothing else uses or closes.
+    pub unsafe TcpListener from_fd(i32 fd) { TcpListener(unsafe net::Socket::from_fd(fd)) }
+
+    /// Gives up the listener without closing it: the caller owns the returned descriptor.
+    pub i32 into_fd(Self l) {
+        sock, .. := l
+        net::Socket::into_fd(sock)
+    }
+
+    /// Waits for a connection and returns its stream (always blocking, also from a non-blocking listener) and the
+    /// peer's address: `stream, peer := listener.accept()!`. A non-blocking listener fails with `WOULD_BLOCK` when
+    /// no connection is waiting.
+    pub (TcpStream, SocketAddr) mut.accept() !NetErr {
+        sock, peer := this.sock.accept()!
+        (TcpStream(sock), from_sal(peer))
+    }
+
+    /// The local address, with the port the system picked for port 0.
+    pub SocketAddr .local_addr() !NetErr { from_sal(this.sock.local_addr()!) }
+
+    /// Makes `accept` fail with `WOULD_BLOCK` instead of waiting (`true`), or wait again (`false`).
+    pub u0 mut.set_nonblocking(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::NonBlocking, on)! }
+
+    /// The pending error of the listener, which it clears (`none` if there is none).
+    pub ?NetErr mut.take_error() !NetErr { this.sock.take_error()! }
+
+    /// Closes the listener: connections not accepted yet are refused.
+    pub u0 close(Self l) !NetErr {
+        sock, .. := l
+        sock->close()!
+    }
+
+    // Closes the listener, ignoring errors; used where a listener is given up.
+    u0 drop(Self self) {
+        sock, .. := self
+        sock->close() catch {}
+    }
+}
+
+impl AsFd for TcpListener {
+    /// The descriptor, still owned by the socket.
+    i32 .as_fd() { this.sock.fd() }
+}
+
+// Binds `s` to `addr` (reusing the address) and listens with `backlog`.
+u0 listen_at(&mut net::Socket s, SocketAddr addr, u32 backlog) !NetErr {
+    s.set_option(net::Opt::ReuseAddr, 1)!
+    s.bind(to_sal(addr))!
+    s.listen(backlog)!
+}
+
+// -------------------------------------------------------------------------------------------------
+// UDP
+// -------------------------------------------------------------------------------------------------
+
+/// A UDP socket: sends and receives datagrams, each delivered whole or not at all, in any order. Linear: it must be
+/// closed with `s->close()`. `connect` fixes a peer for `send` and `recv`; without it, `send_to` and `recv_from` name
+/// the peer of each datagram.
+@linear
+pub struct UdpSocket(net::Socket sock)
+
+impl UdpSocket {
+    /// A socket bound to `addr` (port 0: a free port the system picks; `0.0.0.0` or `::`: every interface).
+    pub UdpSocket bind(SocketAddr addr) !NetErr {
+        mut s := net::open(domain(addr), net::Kind::Datagram, false)!
+        s.bind(to_sal(addr)) catch e {
+            s->close() catch {}
+            oof e
+        }
+        UdpSocket(s)
+    }
+
+    /// The socket that owns the open socket descriptor `fd` from now on (it closes it). Unsafe: `fd` must be a UDP
+    /// socket that nothing else uses or closes.
+    pub unsafe UdpSocket from_fd(i32 fd) { UdpSocket(unsafe net::Socket::from_fd(fd)) }
+
+    /// Gives up the socket without closing it: the caller owns the returned descriptor.
+    pub i32 into_fd(Self s) {
+        sock, .. := s
+        net::Socket::into_fd(sock)
+    }
+
+    /// Sends `bytes` as one datagram to `to`; returns the number of bytes sent. `INVALID` if the datagram is too
+    /// large; `DENIED` for a broadcast address without `set_broadcast(true)`.
+    pub usize mut.send_to([]u8 bytes, SocketAddr to) !NetErr { this.sock.send_to(bytes, to_sal(to))! }
+
+    /// Waits for a datagram, writes it to `buf` (the part that does not fit is lost) and returns its length and
+    /// sender: `n, from := socket.recv_from(&mut buf)!`.
+    pub (usize, SocketAddr) mut.recv_from([]mut u8 buf) !NetErr {
+        n, from := this.sock.recv_from(buf, false)!
+        (n, from_sal(from))
+    }
+
+    /// Like `recv_from`, but the datagram stays queued: the next receive returns it again.
+    pub (usize, SocketAddr) mut.peek_from([]mut u8 buf) !NetErr {
+        n, from := this.sock.recv_from(buf, true)!
+        (n, from_sal(from))
+    }
+
+    /// Fixes the peer: `send` goes to `addr`, and only its datagrams are received. Sends no packet.
+    pub u0 mut.connect(SocketAddr addr) !NetErr { discard this.sock.connect(to_sal(addr), -1)! }
+
+    /// Sends `bytes` as one datagram to the connected peer (`NOT_CONNECTED` without one). `REFUSED` may report that
+    /// an earlier datagram found no receiver.
+    pub usize mut.send([]u8 bytes) !NetErr { this.sock.send(bytes)! }
+
+    /// Waits for a datagram from the connected peer and writes it to `buf`; returns its length.
+    pub usize mut.recv([]mut u8 buf) !NetErr { this.sock.recv(buf, false)! }
+
+    /// Like `recv`, but the datagram stays queued.
+    pub usize mut.peek([]mut u8 buf) !NetErr { this.sock.recv(buf, true)! }
+
+    /// The local address of the socket.
+    pub SocketAddr .local_addr() !NetErr { from_sal(this.sock.local_addr()!) }
+
+    /// The connected peer (`NOT_CONNECTED` without one).
+    pub SocketAddr .peer_addr() !NetErr { from_sal(this.sock.peer_addr()!) }
+
+    /// Allows sending to broadcast addresses (`true`).
+    pub u0 mut.set_broadcast(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::Broadcast, on)! }
+
+    /// Whether sending to broadcast addresses is allowed.
+    pub u1 .broadcast() !NetErr { get_switch(&this.sock, net::Opt::Broadcast)! }
+
+    /// Joins the IPv4 multicast group `group` on the interface with the address `iface` (`0.0.0.0`: the system's
+    /// choice), so that the socket receives the group's datagrams.
+    pub u0 mut.join_multicast(Ipv4Addr group, Ipv4Addr iface) !NetErr { this.membership(true, group, iface)! }
+
+    /// Joins the IPv6 multicast group `group` on the interface with the index `iface` (0: the system's choice).
+    pub u0 mut.join_multicast(Ipv6Addr group, u32 iface) !NetErr { this.membership(true, group, iface)! }
+
+    /// Leaves an IPv4 multicast group joined with `join_multicast`.
+    pub u0 mut.leave_multicast(Ipv4Addr group, Ipv4Addr iface) !NetErr { this.membership(false, group, iface)! }
+
+    /// Leaves an IPv6 multicast group joined with `join_multicast`.
+    pub u0 mut.leave_multicast(Ipv6Addr group, u32 iface) !NetErr { this.membership(false, group, iface)! }
+
+    u0 mut.membership(u1 join, Ipv4Addr group, Ipv4Addr iface) !NetErr {
+        this.sock.membership(join, to_sal(SocketAddr(group, 0)), to_sal(SocketAddr(iface, 0)))!
+    }
+    u0 mut.membership(u1 join, Ipv6Addr group, u32 iface) !NetErr {
+        index := to_sal(SocketAddr(Ipv6Addr::unspecified(), 0).with_scope_id(iface))
+        this.sock.membership(join, to_sal(SocketAddr(group, 0)), index)!
+    }
+
+    /// Whether the socket receives its own multicast datagrams (`true`, the default).
+    pub u0 mut.set_multicast_loop(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::MulticastLoop, on)! }
+
+    /// Whether the socket receives its own multicast datagrams.
+    pub u1 .multicast_loop() !NetErr { get_switch(&this.sock, net::Opt::MulticastLoop)! }
+
+    /// Sets how many routers the socket's multicast datagrams may pass (1, the default: the local network only).
+    pub u0 mut.set_multicast_ttl(u32 hops) !NetErr { set_count(&mut this.sock, net::Opt::MulticastTtl, hops)! }
+
+    /// How many routers the socket's multicast datagrams may pass.
+    pub u32 .multicast_ttl() !NetErr { get_count(&this.sock, net::Opt::MulticastTtl)! }
+
+    /// Sets the time to live (IPv4) or hop limit (IPv6) of the datagrams the socket sends.
+    pub u0 mut.set_ttl(u32 hops) !NetErr { set_count(&mut this.sock, net::Opt::Ttl, hops)! }
+
+    /// The time to live or hop limit of the datagrams the socket sends.
+    pub u32 .ttl() !NetErr { get_count(&this.sock, net::Opt::Ttl)! }
+
+    /// Lets receives fail with `TIMED_OUT` after waiting `t` (`none`: wait forever); `INVALID` for a zero duration.
+    pub u0 mut.set_read_timeout(?Duration t) !NetErr { set_timeout(&mut this.sock, net::Opt::ReadTimeout, t)! }
+
+    /// The read timeout, `none` if there is none.
+    pub ?Duration .read_timeout() !NetErr { get_timeout(&this.sock, net::Opt::ReadTimeout)! }
+
+    /// Lets sends fail with `TIMED_OUT` after waiting `t` (`none`: wait forever); `INVALID` for a zero duration.
+    pub u0 mut.set_write_timeout(?Duration t) !NetErr { set_timeout(&mut this.sock, net::Opt::WriteTimeout, t)! }
+
+    /// The write timeout, `none` if there is none.
+    pub ?Duration .write_timeout() !NetErr { get_timeout(&this.sock, net::Opt::WriteTimeout)! }
+
+    /// Makes sends and receives fail with `WOULD_BLOCK` instead of waiting (`true`), or wait again (`false`).
+    pub u0 mut.set_nonblocking(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::NonBlocking, on)! }
+
+    /// The pending error of the socket, which it clears (`none` if there is none), such as `REFUSED` for a datagram
+    /// that found no receiver.
+    pub ?NetErr mut.take_error() !NetErr { this.sock.take_error()! }
+
+    /// Closes the socket; the descriptor is released also when closing fails.
+    pub u0 close(Self s) !NetErr {
+        sock, .. := s
+        sock->close()!
+    }
+
+    // Closes the socket, ignoring errors; used where a socket is given up.
+    u0 drop(Self self) {
+        sock, .. := self
+        sock->close() catch {}
+    }
+}
+
+impl AsFd for UdpSocket {
+    /// The descriptor, still owned by the socket.
+    i32 .as_fd() { this.sock.fd() }
+}
+
+// -------------------------------------------------------------------------------------------------
+// Unix domain sockets
+// -------------------------------------------------------------------------------------------------
+
+/// A connection over a Unix domain stream socket: a byte stream to another process on the same machine, named by
+/// a path in the file system. Linear: it must be closed with `s->close()`. Reads and writes behave as for
+/// `TcpStream`.
+@linear
+pub struct UnixStream(net::Socket sock)
+
+impl UnixStream {
+    /// Connects to the socket at `path` (at most about 100 bytes: `INVALID` otherwise): `NOT_FOUND` if there is
+    /// none, `REFUSED` if nobody listens there.
+    pub UnixStream connect([]char path) !NetErr {
+        mut s := net::open(net::Domain::Unix, net::Kind::Stream, false)!
+        s.connect_unix(path) catch e {
+            s->close() catch {}
+            oof e
+        }
+        UnixStream(s)
+    }
+
+    /// The stream that owns the open socket descriptor `fd` from now on (it closes it). Unsafe: `fd` must be a
+    /// connected Unix stream socket that nothing else uses or closes.
+    pub unsafe UnixStream from_fd(i32 fd) { UnixStream(unsafe net::Socket::from_fd(fd)) }
+
+    /// Gives up the stream without closing it: the caller owns the returned descriptor.
+    pub i32 into_fd(Self s) {
+        sock, .. := s
+        net::Socket::into_fd(sock)
+    }
+
+    /// Reads into `buf`; returns the number of bytes read, 0 once the peer closed its side.
+    pub usize mut.read([]mut u8 buf) !NetErr { this.sock.recv(buf, false)! }
+    /// Like `read` of bytes, into text.
+    pub usize mut.read([]mut char buf) !NetErr { this.sock.recv(buf, false)! }
+
+    /// Writes `bytes`; returns the number of bytes written, which may be smaller than `bytes.len`.
+    pub usize mut.write([]u8 bytes) !NetErr { this.sock.send(bytes)! }
+    /// Like `write` of bytes, for text.
+    pub usize mut.write([]char text) !NetErr { this.sock.send(text)! }
+
+    /// Writes all of `bytes`, waiting as needed.
+    pub u0 mut.write_all([]u8 bytes) !NetErr { send_all(&mut this.sock, bytes)! }
+    /// Like `write_all` of bytes, for text.
+    pub u0 mut.write_all([]char text) !NetErr { send_all(&mut this.sock, text)! }
+
+    /// Ends reading, writing or both.
+    pub u0 mut.shutdown(Shutdown how) !NetErr { this.sock.shutdown(how)! }
+
+    /// Lets reads fail with `TIMED_OUT` after waiting `t` (`none`: wait forever); `INVALID` for a zero duration.
+    pub u0 mut.set_read_timeout(?Duration t) !NetErr { set_timeout(&mut this.sock, net::Opt::ReadTimeout, t)! }
+
+    /// Lets writes fail with `TIMED_OUT` after waiting `t` (`none`: wait forever); `INVALID` for a zero duration.
+    pub u0 mut.set_write_timeout(?Duration t) !NetErr { set_timeout(&mut this.sock, net::Opt::WriteTimeout, t)! }
+
+    /// Makes reads and writes fail with `WOULD_BLOCK` instead of waiting (`true`), or wait again (`false`).
+    pub u0 mut.set_nonblocking(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::NonBlocking, on)! }
+
+    /// Closes the stream; the descriptor is released also when closing fails.
+    pub u0 close(Self s) !NetErr {
+        sock, .. := s
+        sock->close()!
+    }
+
+    // Closes the stream, ignoring errors; used where a stream is given up.
+    u0 drop(Self self) {
+        sock, .. := self
+        sock->close() catch {}
+    }
+}
+
+impl AsFd for UnixStream {
+    /// The descriptor, still owned by the socket.
+    i32 .as_fd() { this.sock.fd() }
+}
+
+/// A Unix domain socket that accepts connections at a path. Linear: it must be closed with `l->close()`. Closing
+/// does not remove the path: remove it with `std.fs::remove`.
+@linear
+pub struct UnixListener(net::Socket sock)
+
+impl UnixListener {
+    /// Creates the socket file `path` and listens there; `ADDR_IN_USE` if the path exists (also a stale socket
+    /// file of an earlier run: remove it first).
+    pub UnixListener bind([]char path) !NetErr {
+        mut s := net::open(net::Domain::Unix, net::Kind::Stream, false)!
+        listen_unix(&mut s, path) catch e {
+            s->close() catch {}
+            oof e
+        }
+        UnixListener(s)
+    }
+
+    /// The listener that owns the open socket descriptor `fd` from now on (it closes it). Unsafe: `fd` must be a
+    /// listening Unix stream socket that nothing else uses or closes.
+    pub unsafe UnixListener from_fd(i32 fd) { UnixListener(unsafe net::Socket::from_fd(fd)) }
+
+    /// Gives up the listener without closing it: the caller owns the returned descriptor.
+    pub i32 into_fd(Self l) {
+        sock, .. := l
+        net::Socket::into_fd(sock)
+    }
+
+    /// Waits for a connection and returns its stream (always blocking). A non-blocking listener fails with
+    /// `WOULD_BLOCK` when no connection is waiting.
+    pub UnixStream mut.accept() !NetErr {
+        sock, _ := this.sock.accept()!
+        UnixStream(sock)
+    }
+
+    /// Makes `accept` fail with `WOULD_BLOCK` instead of waiting (`true`), or wait again (`false`).
+    pub u0 mut.set_nonblocking(u1 on) !NetErr { set_switch(&mut this.sock, net::Opt::NonBlocking, on)! }
+
+    /// Closes the listener (the socket file stays).
+    pub u0 close(Self l) !NetErr {
+        sock, .. := l
+        sock->close()!
+    }
+
+    // Closes the listener, ignoring errors; used where a listener is given up.
+    u0 drop(Self self) {
+        sock, .. := self
+        sock->close() catch {}
+    }
+}
+
+impl AsFd for UnixListener {
+    /// The descriptor, still owned by the socket.
+    i32 .as_fd() { this.sock.fd() }
+}
+
+// Binds `s` to `path` and listens with the default backlog.
+u0 listen_unix(&mut net::Socket s, []char path) !NetErr {
+    s.bind_unix(path)!
+    s.listen(BACKLOG)!
+}
+
+// -------------------------------------------------------------------------------------------------
+// readiness
+// -------------------------------------------------------------------------------------------------
+
+/// What a `PollSet` entry waits for: data to read (or a connection to accept), room to write (or a finished
+/// non-blocking connect), or both.
+@copy
+@impl(Eq)
+pub enum Interest(
+    /// Data to read, or a connection to accept.
+    Read,
+    /// Room to write, or a finished non-blocking connect.
+    Write,
+    /// Both.
+    ReadWrite,
+)
+
+/// What a `PollSet` entry is ready for after `wait`: `readable` (a read or accept will not wait), `writable`,
+/// `hangup` (the peer closed: reads return the rest, then 0) and `error` (an error is pending: see `take_error`, or
+/// the descriptor is not open).
+@copy
+@impl(Eq, Fmt)
+pub struct Readiness(pub u1 readable, pub u1 writable, pub u1 hangup, pub u1 error)
+
+/// A set of sockets to wait on, the building block of event loops: add the sockets with the readiness they wait
+/// for, `wait`, then ask each entry's `readiness`. Entries are numbered by `add` in order and keep their index until
+/// `clear`; the set refers to the sockets by descriptor and does not own them, so a socket closed elsewhere must be
+/// `remove`d from it. Portable (`poll` of POSIX); the cost of a wait grows with the number of entries.
+///
+///     mut set := net::PollSet()
+///     l := set.add(&listener, net::Interest::Read)
+///     discard set.wait(Duration::from_secs(1))!
+///     if set.readiness(l).readable { stream, peer := listener.accept()! ... }
+pub struct PollSet([i32] fds, [u8] interest, [u8] ready)
+
+impl PollSet {
+    /// An empty set: `PollSet()`.
+    pub Self init() { Self(new [i32], new [u8], new [u8]) }
+
+    /// Adds the socket `source` with the interest `i`; returns the entry's index.
+    pub usize mut.add[S: AsFd](&S source, Interest i) { this.add_fd(source.as_fd(), i) }
+
+    /// Adds the descriptor `fd` (any descriptor `poll` accepts, also a pipe) with the interest `i`; returns the
+    /// entry's index.
+    pub usize mut.add_fd(i32 fd, Interest i) {
+        this.fds.push(fd)
+        this.interest.push(interest_bits(i))
+        this.ready.push(0)
+        arith::sub_wrap(this.fds.len, 1)
+    }
+
+    /// Changes the interest of the entry `index` (an index not in the set is ignored).
+    pub u0 mut.set_interest(usize index, Interest i) {
+        bits := interest_bits(i)
+        if index < this.interest.len { this.interest[index] = bits }
+    }
+
+    /// Stops watching the entry `index`; the other entries keep their indices.
+    pub u0 mut.remove(usize index) {
+        if index < this.fds.len { this.fds[index] = -1 }
+        if index < this.ready.len { this.ready[index] = 0 }
+    }
+
+    /// Removes every entry; indices start at 0 again.
+    pub u0 mut.clear() {
+        this.fds = new [i32]
+        this.interest = new [u8]
+        this.ready = new [u8]
+    }
+
+    /// The number of entries, removed ones included.
+    pub usize .len() { this.fds.len }
+
+    /// Waits until an entry is ready, at most `timeout` (`none`: no limit; a zero duration only checks); returns
+    /// the number of ready entries, 0 after the timeout. `INTERRUPTED` if a signal ended the wait.
+    pub usize mut.wait(?Duration timeout) !NetErr {
+        mut i64 ns = -1
+        if some(d) = timeout { ns = nanos(d) }
+        net::poll(this.fds[..], this.interest[..], &mut this.ready, ns)!
+    }
+
+    /// What the entry `index` was ready for in the last `wait` (nothing for an index not in the set).
+    pub Readiness .readiness(usize index) {
+        if index >= this.ready.len { return Readiness(false, false, false, false) }
+        r := this.ready[index]
+        Readiness(r & net::READABLE != 0, r & net::WRITABLE != 0, r & net::HANGUP != 0, r & net::ERROR != 0)
+    }
+}
+
+// The interest bits of `sal.net::poll` for `i`.
+u8 interest_bits(Interest i) {
+    match i {
+        Read => net::READABLE,
+        Write => net::WRITABLE,
+        ReadWrite => net::READABLE | net::WRITABLE,
+    }
+}
