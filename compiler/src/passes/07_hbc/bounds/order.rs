@@ -53,9 +53,9 @@ impl Order {
                     let v = o.canonical(&Val::L(*a));
                     o.lens.entry(v).or_default().push(p.clone());
                 }
-                Fact::Lt(x, y) | Fact::Le(x, y) => {
+                Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => {
                     let (x, y) = (o.canonical(x), o.canonical(y));
-                    o.edges.push((x, y, matches!(f, Fact::Lt(..))));
+                    o.edges.push((x, y, !matches!(f, Fact::Le(..))));
                 }
                 _ => {}
             }

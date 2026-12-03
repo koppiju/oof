@@ -1,0 +1,14 @@
+//@ panic: runtime check B0002 in f failed
+// A new value of the index variable is checked again, and fails.
+u0 f([]mut i64 a, usize j) {
+    mut i := j
+    a[i] = 1
+    i = i + 1
+    a[i] = 2
+}
+
+u8 main() {
+    mut v := new [1 as i64, 2, 3]
+    f(v[..], 2)
+    0
+}

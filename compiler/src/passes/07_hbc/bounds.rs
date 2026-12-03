@@ -9,6 +9,10 @@
 //!   (`c = !d` of such a `d`),
 //! - `Lt(x, y)`, `Le(x, y)`: `x < y` / `x <= y` holds: on the edges of a branch on a compared boolean (the `false`
 //!   edge of `x < y` gives `y <= x`), and `d <= a` after an unsigned `d = a - b` (which panics instead of wrapping),
+//! - `Checked { index, len, by }`: the bounds check `by` passed, so `index < len` (check subsumption: a later check of
+//!   the same values, read into other temporaries, is proven and reported as subsumed by `by`; generated only where
+//!   the facts do not prove the check already; mechanized as `opt_abort_iff` / `opt_final_iff` of the bounds
+//!   subsumption model, whose `eq` / `isLen` facts are `Eq` / `LenOf` here),
 //! - `False(c)`, `True(c)`: the boolean `c` is `false` / `true`,
 //! - `When(c, f)`: if the boolean `c` is `true`, `f` holds. The facts that hold where `c` is computed hold whenever it
 //!   is `true`, and a path on which `c` is `false` keeps them at a join: this is how the facts of the left operand of
@@ -48,7 +52,7 @@ use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    BlockId, Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind,
+    BlockId, Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RtOp, RtOpKind, Rvalue, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
@@ -69,6 +73,8 @@ enum Fact {
     Cmp(Local, BinOp, Val, Val),
     Lt(Val, Val),
     Le(Val, Val),
+    /// the bounds check `by` passed: `index < len` (an `Lt` that names the check, for the report)
+    Checked { index: Val, len: Val, by: InstrId },
     False(Local),
     True(Local),
     When(Local, Box<Fact>),
@@ -87,7 +93,7 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
         Fact::Const(a, _) | Fact::False(a) | Fact::True(a) => *a == l,
         Fact::LenOf(a, p) => *a == l || place_mentions(p, l),
         Fact::Cmp(c, _, x, y) => *c == l || v(x) || v(y),
-        Fact::Lt(x, y) | Fact::Le(x, y) => v(x) || v(y),
+        Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => v(x) || v(y),
         Fact::When(c, f) | Fact::Unless(c, f) => *c == l || mentions_local(f, l),
     }
 }
@@ -390,10 +396,21 @@ impl<'r> Bounds<'r> {
             // other threads may change shared-mutable storage while the thread does not hold its lock
             StatementKind::ReleaseLocks { .. } => self.kill_aliased(s),
             StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => self.kill_aliased(s),
-            StatementKind::Rt(_)
-            | StatementKind::EmptyObligation(_)
+            StatementKind::Rt(op) => Self::passed(s, op),
+            StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::Nop => {}
+        }
+    }
+
+    /// A bounds check that does not fail establishes `index < len` (check subsumption), unless the facts prove it
+    /// already: a later check of the same values is then subsumed by this one.
+    fn passed(s: &mut State, op: &RtOp) {
+        if let RtOpKind::CheckBounds { index, len } = &op.kind
+            && let (Some(index), Some(len)) = (Self::val(index), Self::val(len))
+            && !Self::proves(s, &index, &len)
+        {
+            s.insert(Fact::Checked { index, len, by: op.id });
         }
     }
 
@@ -576,19 +593,28 @@ impl<'r> Bounds<'r> {
         })
     }
 
-    pub fn run(&self) -> HashMap<InstrId, Verdict> {
+    /// The verdicts of the bounds checks of the body, and the checks among the proven ones that an earlier check
+    /// subsumes (they are proven only with the facts of passed checks), each with that check.
+    pub fn run(&self) -> (HashMap<InstrId, Verdict>, HashMap<InstrId, InstrId>) {
         let ins = self.block_states();
         let mut out = HashMap::new();
+        let mut subsumed = HashMap::new();
         for (b, s) in ins.into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             for st in &self.body.blocks[b].statements {
                 if let StatementKind::Rt(op) = &st.kind
                     && let RtOpKind::CheckBounds { index, len } = &op.kind
                 {
-                    let proven = match (Self::val(index), Self::val(len)) {
-                        (Some(i), Some(n)) => Self::proves(&s, &i, &n),
+                    let values = (Self::val(index), Self::val(len));
+                    let proven = match &values {
+                        (Some(i), Some(n)) => Self::proves(&s, i, n),
                         _ => false,
                     };
+                    if let ((Some(i), Some(n)), true) = (&values, proven)
+                        && let Some(by) = Self::subsuming(&s, i, n)
+                    {
+                        subsumed.insert(op.id, by);
+                    }
                     let v = if proven {
                         Verdict::Proven
                     } else {
@@ -602,7 +628,26 @@ impl<'r> Bounds<'r> {
                 self.statement(&mut s, &st.kind);
             }
         }
-        out
+        (out, subsumed)
+    }
+
+    /// The passed check that proves `index < len` where the other facts do not: the first one that proves it alone
+    /// with them, or else the first one (several are needed together).
+    fn subsuming(s: &State, index: &Val, len: &Val) -> Option<InstrId> {
+        let (checks, rest): (State, State) = s.iter().cloned().partition(|f| matches!(f, Fact::Checked { .. }));
+        if checks.is_empty() || Self::proves(&rest, index, len) {
+            return None;
+        }
+        let by = |f: &Fact| match f {
+            Fact::Checked { by, .. } => Some(*by),
+            _ => None,
+        };
+        let alone = checks.iter().find(|c| {
+            let mut with: State = rest.clone();
+            with.insert((*c).clone());
+            Self::proves(&with, index, len)
+        });
+        alone.or(checks.first()).and_then(by)
     }
 }
 

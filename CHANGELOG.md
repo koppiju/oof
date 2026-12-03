@@ -73,7 +73,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   checked a write or which checked a read before a read, passed on every path, with no view registration, lock,
   call, write to the variables the place is reached through, or store of a link through a link in between. The
   report lists each such check as erased, with the check that subsumes it (JSON: `subsumed`). A function that
-  updates several fields through a `&mut` parameter keeps two access checks instead of one per access.
+  updates several fields through a `&mut` parameter keeps two access checks instead of one per access. A bounds
+  check (`B`) is erased where an earlier bounds check of the same index and length passed (`a[i] = a[i] + 1` has
+  one check), until the index variable, the array's length or the array variable may have changed.
 
 ## 0.0.4 — 2026-11-26
 

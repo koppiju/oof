@@ -1,0 +1,17 @@
+//@ run
+//@ report: B0003  erased          bump            subsumption_bounds_runs.oof:9:5: subsumed by the check B0002 at subsumption_bounds_runs.oof:8:12
+// Bounds checks subsumed by an earlier check of the same index and length (the index and the length are read into
+// new temporaries for each access): the program behaves as with every check (differential run).
+use std.io
+
+u0 bump([]mut i64 a, usize i) {
+    a[i] = a[i] + 1
+    a[i] += a[i]
+}
+
+u8 main() {
+    mut v := new [1 as i64, 2, 3]
+    for k in 0..6 { bump(v[..], k % 3) }
+    io::println(f"{v[0]} {v[1]} {v[2]}")
+    0
+}

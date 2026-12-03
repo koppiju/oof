@@ -1,0 +1,15 @@
+//@ panic: runtime check B0002 in f failed
+// Assigning the slice variable gives it another length: the access through it is checked again, and fails.
+u0 f([]mut i64 a, []mut i64 b, usize i) {
+    mut s := a
+    s[i] = 1
+    s = b
+    s[i] = 2
+}
+
+u8 main() {
+    mut v := new [1 as i64, 2, 3]
+    mut w := new [1 as i64]
+    f(v[..], w[..], 2)
+    0
+}
