@@ -1,0 +1,11 @@
+//@ compile-fail: value of linear type `Token` must be consumed: call `Token::spend`
+// Outside of its module, the private consumers of a linear type (its explicit destructor `Token::drop` and
+// `Token::burn`) cannot be called: the error suggests only the public `Token::spend`. No function consumes a `Seal`
+// here, so the error explains how it can leave the scope instead.
+use src.modules.token::{ Token, Seal }
+
+u8 main() {
+    t := Token::make(1)
+    s := Seal::make(2)
+    0
+}

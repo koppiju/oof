@@ -89,6 +89,35 @@ fn static_mode_errors_name_the_attribute_and_the_reason() {
     assert!(stderr.contains("note: hint: clear the links into the object"), "{stderr}");
 }
 
+/// The error for an unconsumed linear value suggests only the consumers that can be called where it is reported: a
+/// private destructor of the library or of another module is never suggested, and without any visible consumer the
+/// error explains how the value can leave the scope instead.
+#[test]
+fn linear_errors_suggest_only_visible_consumers() {
+    let file = std::path::Path::new("tests/programs/linear_library_handle_forgotten.oof");
+    let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("error: value of linear type `File` must be consumed: call `File::close`\n"), "{stderr}");
+    assert!(stderr.contains("note: `File::close` consumes values of `File`\n"), "{stderr}");
+    let private = "the destructor `File::drop` is private to module `sal.fs` and cannot be called here";
+    assert!(stderr.contains(private), "{stderr}");
+    assert!(stderr.contains("  note: hint: consume `f` with `f->close()`\n"), "{stderr}");
+    assert!(!stderr.contains("calling `File::drop`") && !stderr.contains("@linear` from"), "{stderr}");
+
+    let file = std::path::Path::new("tests/programs/linear_private_drop_other_module_forgotten.oof");
+    let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("error: value of linear type `Token` must be consumed: call `Token::spend`\n"), "{stderr}");
+    assert!(stderr.contains("token.oof:10:12: note: `Token::spend` consumes values of `Token`\n"), "{stderr}");
+    let hint = "hint: consume `t` with `t->spend()`; or make the destructor of `Token` `pub`\n";
+    assert!(stderr.contains(hint), "{stderr}");
+    assert!(!stderr.contains("Token::burn") && !stderr.contains("call `Token::drop`"), "{stderr}");
+    let seal = "error: value of linear type `Seal` must be consumed: pass it on, since no function that consumes it can \
+                be called here\n";
+    assert!(stderr.contains(seal), "{stderr}");
+    assert!(stderr.contains("hint: let `s` leave this scope: return it, move it into a field"), "{stderr}");
+}
+
 /// Runs `oofc check <file> <flags>`; returns the exit code, stdout and stderr.
 fn check_with(file: &std::path::Path, flags: &[&str]) -> (Option<i32>, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_oofc"))

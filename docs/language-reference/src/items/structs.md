@@ -128,6 +128,8 @@ must then be consumed on every path:
 
 Letting a value go out of scope, `discard`, overwriting it, or destroying it as part of another value is a compile
 error, which names the consuming functions visible there (see [Destructors](../ownership/lifecycle.md#destructors)):
+outside the declaring module only the public ones, so a private destructor (like the one of `std.fs::File`) is never
+suggested; where no consuming function is visible, the error explains how the value can leave the scope instead.
 
 ```oof
 @linear

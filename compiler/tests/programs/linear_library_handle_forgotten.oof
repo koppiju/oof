@@ -1,0 +1,9 @@
+//@ compile-fail: value of linear type `File` must be consumed: call `File::close`
+// A file of the standard library is linear; its destructor is private to the library, so the error suggests only
+// the public `File::close`.
+use std.fs
+
+u8 main() {
+    f := fs::open("linear_library_handle_forgotten.oof") catch { return 1 }
+    0
+}

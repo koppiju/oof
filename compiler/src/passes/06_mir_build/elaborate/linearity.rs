@@ -295,71 +295,89 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             }
             _ => self.hint(&rule, named),
         };
-        self.with_declaration(d, &rule).note(self.why(&rule)).note(hint)
+        self.with_declarations(d, &rule).note(self.why(&rule)).note(hint)
     }
 
-    /// How a value of a linear type is consumed: by the consuming functions visible here, or else in the module of
-    /// its type.
+    /// How a value of a linear type is consumed: by the consuming functions visible here, or else by passing it on
+    /// to code that can consume it.
     fn how_to_consume(&self, rule: &Rule) -> String {
-        if let Rule::OwnRaw = rule {
-            return "pass it on (to the function that frees it) or give it up with `ignore(p)`".to_string();
-        }
-        let (fns, owner) = match rule {
-            Rule::Promise => (vec!["Promise::join".to_string(), "Promise::cancel".to_string()], None),
-            Rule::OwnRaw => unreachable!("handled above"),
-            Rule::Explicit(s) | Rule::Private(s) => (self.consuming_fns(*s), Some(*s)),
+        let s = match rule {
+            Rule::Promise => return "call `Promise::join` or `Promise::cancel`".to_string(),
+            Rule::OwnRaw => return "pass it on (to the function that frees it) or give it up with `ignore(p)`".into(),
+            Rule::Explicit(s) | Rule::Private(s) => *s,
         };
-        let quoted: Vec<String> = fns.iter().map(|f| format!("`{f}`")).collect();
-        match (quoted.split_last(), owner) {
-            (Some((last, [])), _) => format!("call {last}"),
-            (Some((last, rest)), _) => format!("call {} or {last}", rest.join(", ")),
-            // the destructor of an instance of a generic type exists only once it is called
-            (None, Some(s)) if self.destructor_callable(s) => format!("call `{}::drop`", self.decl_name(s)),
-            (None, Some(s)) => {
-                let m = self.tcx.def_module(s);
-                format!("move it into module `{}`, which can destroy it", self.tcx.program.module(m).display_name())
-            }
-            (None, None) => "consume it".to_string(),
+        let quoted: Vec<String> = self.consumers(s).iter().map(|c| format!("`{}`", c.name)).collect();
+        match quoted.split_last() {
+            Some((last, [])) => format!("call {last}"),
+            Some((last, rest)) => format!("call {} or {last}", rest.join(", ")),
+            None => "pass it on, since no function that consumes it can be called here".to_string(),
         }
     }
 
-    /// The associated functions of the struct or enum `s` visible here that take a value of it (not a link): its
-    /// consuming functions. The destructor counts only if it is explicit (`@implicit` ones cannot be called).
-    fn consuming_fns(&self, s: DefId) -> Vec<String> {
+    /// The functions visible here that consume a value of the struct or enum `s` (take it by value): its associated
+    /// functions and the free functions of its module that are public or declared in this module, sorted by name.
+    /// The destructor counts only if it is explicit (`@implicit` ones cannot be called) and visible here; a private
+    /// destructor of another module is never suggested, since it cannot be called.
+    fn consumers(&self, s: DefId) -> Vec<Consumer> {
         let tcx = self.tcx;
         let dtor = tcx.typed.destructor(s);
+        let home = tcx.def_module(s);
         let is_s = |t: TyId| matches!(tcx.kind(t), TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if *def == s);
-        let mut fns: Vec<(DefId, String)> = tcx
+        let mut consumers: Vec<Consumer> = tcx
             .typed
             .fns
             .iter()
-            .filter(|(f, fs)| {
+            .filter(|(f, sig)| {
                 let d = tcx.program.def(**f);
-                fs.receiver.is_none()
-                    && fs.self_ty.is_some_and(is_s)
-                    && fs.params.iter().any(|p| is_s(p.ty))
+                let owned = match sig.self_ty {
+                    Some(t) => is_s(t),
+                    None => d.module == home,
+                };
+                sig.receiver.is_none()
+                    && owned
+                    && sig.params.iter().any(|p| is_s(p.ty))
                     && (d.is_pub || d.module == self.module)
                     && dtor.is_none_or(|d| d.def != **f || !d.implicit)
             })
-            .map(|(f, _)| {
+            .map(|(f, sig)| {
                 // the functions of an instance are named after it (`Option[Point]::drop`)
                 let name = &tcx.program.def(*f).name;
-                (*f, format!("{}::{}", self.decl_name(s), name.rsplit("::").next().unwrap_or(name)))
+                let short = name.rsplit("::").next().unwrap_or(name);
+                let name = match sig.self_ty {
+                    Some(_) => format!("{}::{short}", self.decl_name(s)),
+                    None if home == self.module => short.to_string(),
+                    None => format!("{}::{short}", tcx.program.module(home).display_name()),
+                };
+                Consumer { def: *f, name, method: sig.takes_self(), args: sig.params.len() > 1 }
             })
             .collect();
-        fns.sort();
-        fns.into_iter().map(|(_, n)| n).collect()
+        consumers.sort_by(|a, b| a.name.cmp(&b.name));
+        consumers.dedup_by(|a, b| a.name == b.name);
+        // the destructor of an instance of a generic type exists only once it is called
+        if consumers.is_empty()
+            && let Some(d) = dtor.filter(|_| self.destructor_callable(s))
+        {
+            let name = format!("{}::drop", self.decl_name(s));
+            consumers.push(Consumer { def: d.def, name, method: true, args: false });
+        }
+        consumers
     }
 
-    /// `d` with a label at the declaration of the linear type of `rule` (a struct or enum).
-    fn with_declaration(&self, d: Diag, rule: &Rule) -> Diag {
-        match rule {
-            Rule::Promise | Rule::OwnRaw => d,
-            Rule::Explicit(s) | Rule::Private(s) => {
-                let decl = self.tcx.program.def(*s);
-                d.label(decl.module, decl.span, format!("`{}` is declared here", self.decl_name(*s)))
-            }
-        }
+    /// `d` with labels at the declaration of the linear type of `rule` (a struct or enum) and at the declarations of
+    /// the functions that consume it here; those in the library are shown as well (a language server opens them). A
+    /// destructor provided by the compiler has no declaration of its own.
+    fn with_declarations(&self, d: Diag, rule: &Rule) -> Diag {
+        let (Rule::Explicit(s) | Rule::Private(s)) = rule else { return d };
+        let tcx = self.tcx;
+        let decl = tcx.program.def(*s);
+        let n = self.decl_name(*s);
+        let d = d.label(decl.module, decl.span, format!("`{n}` is declared here"));
+        let provided = tcx.typed.destructor(*s).filter(|d| d.provided).map(|d| d.def);
+        let declared = self.consumers(*s).into_iter().filter(|c| Some(c.def) != provided);
+        declared.fold(d, |d, c| {
+            let f = tcx.program.def(c.def);
+            d.label(f.module, f.span, format!("`{}` consumes values of `{n}`", c.name))
+        })
     }
 
     /// Whether the destructor of the struct or enum `s` can be called here: it is public or `s` is declared in this
@@ -367,6 +385,12 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     fn destructor_callable(&self, s: DefId) -> bool {
         let tcx = self.tcx;
         tcx.typed.destructor(s).is_some_and(|d| tcx.program.def(d.def).is_pub || tcx.def_module(s) == self.module)
+    }
+
+    /// Whether the declaration of the struct or enum `s` is part of the program, not of the library: only then can a
+    /// fix change it.
+    fn editable(&self, s: DefId) -> bool {
+        !self.tcx.program.module(self.tcx.def_module(s)).is_library()
     }
 
     /// The name of the declaration of the struct or enum `s`: for an instance of a generic one (`Option[Point]`) the
@@ -379,7 +403,6 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// How to fix the implicit destruction of a value of the linear type of `rule`; `named`: the variable or place
     /// holding the value, if it has a name.
     fn hint(&self, rule: &Rule, named: Option<&str>) -> String {
-        let tcx = self.tcx;
         let s = match rule {
             Rule::Promise => {
                 return "hint: join the promise with `p->join()` or cancel it with `p->cancel()`".into();
@@ -393,52 +416,80 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             }
             Rule::Explicit(s) | Rule::Private(s) => *s,
         };
-        let (n, m) = (self.decl_name(s), tcx.def_module(s));
-        let dtor = tcx.typed.destructor(s).expect("a linear type has a destructor");
-        let consume = match (self.destructor_callable(s), named) {
-            (true, Some(x)) => format!("consume `{x}` (e.g. `{x}->drop()`)"),
-            (true, None) => "consume the value (e.g. call `->drop()` on it)".to_string(),
-            (false, _) => format!("consume the value with a consuming function of `{n}`"),
-        };
-        match rule {
-            Rule::Explicit(_) if dtor.provided => {
-                format!("hint: {consume}, or remove `@linear` from the declaration of `{n}` to destroy its values implicitly")
+        let n = self.decl_name(s);
+        let x = named.map_or("the value".to_string(), |x| format!("`{x}`"));
+        let consume = match (self.consumers(s).first(), named) {
+            (Some(c), Some(v)) if c.method => {
+                let short = c.name.rsplit("::").next().unwrap_or(&c.name);
+                format!("consume {x} with `{v}->{short}({})`", if c.args { ".." } else { "" })
             }
-            Rule::Explicit(_) => format!("hint: {consume}, or mark the destructor of `{n}` `@implicit`"),
-            _ => format!(
-                "hint: move the value into module `{}`, or make the destructor of `{n}` `pub`",
-                tcx.program.module(m).display_name()
+            (Some(c), _) => format!("consume {x} by passing it to `{}`", c.name),
+            (None, _) => format!(
+                "let {x} leave this scope: return it, move it into a field of a value that leaves the scope, or pass \
+                 it to a function that takes it"
             ),
+        };
+        let dtor = self.tcx.typed.destructor(s).expect("a linear type has a destructor");
+        let change = match rule {
+            _ if !self.editable(s) => None,
+            Rule::Explicit(_) if dtor.provided => {
+                Some(format!("remove `@linear` from the declaration of `{n}` to destroy its values implicitly"))
+            }
+            Rule::Explicit(_) if self.destructor_callable(s) => {
+                Some(format!("mark the destructor of `{n}` `@implicit`"))
+            }
+            _ => Some(format!("make the destructor of `{n}` `pub`")),
+        };
+        match change {
+            Some(change) => format!("hint: {consume}; or {change}"),
+            None => format!("hint: {consume}"),
         }
     }
 
     /// Why values of the type cannot be destroyed implicitly here.
     fn why(&self, rule: &Rule) -> String {
         let tcx = self.tcx;
+        let s = match rule {
+            Rule::Promise => {
+                return "promises are linear: a promise is consumed only by `Promise::join` (which waits for its \
+                        context) or `Promise::cancel`"
+                    .to_string();
+            }
+            Rule::OwnRaw => {
+                return "an owning raw pointer `#own T` is linear: it is responsible for its memory, which nothing \
+                        frees implicitly"
+                    .to_string();
+            }
+            Rule::Explicit(s) | Rule::Private(s) => *s,
+        };
+        let n = self.decl_name(s);
+        let m = tcx.program.module(tcx.def_module(s)).display_name();
+        let consumed =
+            "its values are never destroyed implicitly, only by passing them to a function that consumes them";
+        let private = match self.destructor_callable(s) {
+            true => String::new(),
+            false => format!("; the destructor `{n}::drop` is private to module `{m}` and cannot be called here"),
+        };
         match rule {
-            Rule::Promise => "promises are linear: a promise is consumed only by `Promise::join` (which waits for its \
-                              context) or `Promise::cancel`"
-                .to_string(),
-            Rule::OwnRaw => "an owning raw pointer `#own T` is linear: it is responsible for its memory, which nothing \
-                             frees implicitly"
-                .to_string(),
-            Rule::Explicit(s) if tcx.typed.destructor(*s).is_some_and(|d| d.provided) => {
-                let n = self.decl_name(*s);
-                let m = tcx.program.module(tcx.def_module(*s)).display_name();
-                format!("`{n}` is declared `@linear`: its values are destroyed only by calling `{n}::drop` in module \
-                         `{m}`")
+            Rule::Explicit(_) if tcx.typed.destructor(s).is_some_and(|d| d.provided) => {
+                format!("`{n}` is declared `@linear`: {consumed}{private}")
             }
-            Rule::Explicit(s) => {
-                let n = self.decl_name(*s);
-                format!("the destructor of `{n}` is explicit (not `@implicit`): values of `{n}` are destroyed only by \
-                         calling `{n}::drop`")
-            }
-            Rule::Private(s) => {
-                let n = self.decl_name(*s);
-                let m = tcx.program.module(tcx.def_module(*s)).display_name();
-                format!("the destructor of `{n}` is private to module `{m}`: outside of it, values of `{n}` cannot be \
-                         destroyed implicitly")
-            }
+            Rule::Explicit(_) => format!("the destructor of `{n}` is explicit (not `@implicit`): {consumed}{private}"),
+            _ => format!(
+                "the destructor of `{n}` is private to module `{m}`: outside of it, values of `{n}` cannot be \
+                 destroyed implicitly"
+            ),
         }
     }
+}
+
+/// A function visible at an error that consumes a value of a linear struct or enum (takes it by value).
+struct Consumer {
+    def: DefId,
+    /// the name in messages: `File::close`, or `std.net::finish` for a free function of another module
+    name: String,
+    /// the function takes the value as its first parameter, so `x->f(..)` calls it (D101)
+    method: bool,
+    /// the function takes further arguments
+    args: bool,
 }

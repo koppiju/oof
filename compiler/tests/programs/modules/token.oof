@@ -1,0 +1,25 @@
+// Linear types for `linear_private_drop_*.oof`: their explicit destructors are private to this module, so outside of
+// it a `Token` is consumed only by `Token::spend` and a `Seal` by no function at all.
+
+@linear
+pub struct Token(i32 id)
+
+impl Token {
+    pub Self make(i32 id) { Self(id) }
+
+    pub u0 spend(Self t) { t->burn() }
+
+    // a consumer that only this module can call
+    u0 burn(Self t) { Token::drop(t) }
+
+    u0 drop(Self self) { }
+}
+
+@linear
+pub struct Seal(i32 id)
+
+impl Seal {
+    pub Self make(i32 id) { Self(id) }
+
+    u0 drop(Self self) { }
+}
