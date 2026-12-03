@@ -9,7 +9,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
 - Associated constants (D201): `pub T NAME = value` in an impl, named `Type::NAME` and `Self::NAME`; the value is a
-  constant expression.
+  constant expression. A constant of a number type, `char` or `u1` is folded to its value like a constant global,
+  so it may appear in array lengths (`[u8; u16::BITS]`) and in the initializers of constant globals.
 - The standard library declares methods, associated functions and constants of the built-in types (D198, D202):
   text (`s.trim()`, `parts.join(", ")`), slices and arrays (`a.sort()`, `s.index_of(&x)`, `dst.copy_from(src)`),
   numbers (`u32::MAX`, `u32::parse("42")`, `x.checked_add(y)`, `x.count_ones()`, `x.sqrt()`, `f64::EPSILON`) and
@@ -62,6 +63,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   process with SIGPIPE.
 - A slice `a[lo..hi]` passed to overloads that all take mutable slices is mutable, so `s.read(buf[n..])` selects
   between `read([]mut u8)` and `read([]mut char)` (it was rejected as an immutable slice).
+- A method call on text finds no method of an `@implicit` ext type of text (`"a/b".parent()`): the error now names
+  the type and shows how to convert first, `Path p = "a/b"` or `("a/b" as Path).parent()`, with the `as` form as a
+  fix.
+- Fixes: a float literal that rounds to the largest finite `f32` (`3.40282347e38`) is accepted; trait methods are
+  found on slices (`ab.hash(&mut h)` for a `[]char`) and through them on arrays and growable arrays; completion
+  after `use std.` offers `fs` once, for both `std.fs` and `std.fs.path`.
 
 ## 0.0.4 — 2026-11-26
 

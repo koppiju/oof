@@ -1140,6 +1140,25 @@ mod tests {
         assert!(!diags.has_errors(), "{:?}", diags.list);
     }
 
+    /// A module re-exported with `pub use` can be imported from the re-exporting module like an item.
+    #[test]
+    fn re_exported_modules_can_be_imported() {
+        let dir = std::env::temp_dir().join("oof-re-exported-modules");
+        let mut sources = Overlay::default();
+        sources.set(dir.join("main.oof"), "use .geo::{ math }\nu8 main() { 0 }\n".into());
+        sources.set(dir.join("geo.oof"), "pub use std.math\n".into());
+        let mut diags = Diags::default();
+        load_program_from(&dir.join("main.oof"), &sources, &mut diags);
+        assert!(!diags.has_errors(), "{:?}", diags.list);
+        // a private `use` of a module is not re-exported
+        sources.set(dir.join("geo.oof"), "use std.math\n".into());
+        let mut diags = Diags::default();
+        load_program_from(&dir.join("main.oof"), &sources, &mut diags);
+        let e = diags.errors().next().expect("an error");
+        assert_eq!(e.msg, "'math' is imported by module 'src.geo' but not re-exported");
+        assert_eq!(e.hints()[0], "import it from where it is declared: `use std.math`");
+    }
+
     #[test]
     fn dependency_paths_are_reserved() {
         let src = "use dep.json\n";

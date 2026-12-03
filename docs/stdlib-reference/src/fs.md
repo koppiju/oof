@@ -12,7 +12,8 @@ use std.fs::{ Path }         // the path type and, with it, its methods
 Paths are byte strings with `/` as separator (POSIX), passed to the system unchanged. String literals, slices
 `[]char` and growable arrays `[char]` convert to `Path` implicitly, without a copy: `fs::open("notes.txt")`,
 `Path p = name`. A method call does not convert its receiver, so the methods of `Path` are called on a `Path`
-value: declare one (`Path p = "notes.txt"`), then type `p.` to see everything a path can do.
+value: declare one (`Path p = "notes.txt"`), then type `p.` to see everything a path can do, or convert in place
+with `as`: `("a/b" as Path).parent()`. The error for `"a/b".parent()` says so.
 
 ## Ownership of files
 

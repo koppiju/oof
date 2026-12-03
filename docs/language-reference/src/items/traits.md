@@ -97,9 +97,12 @@ associated function.
 type, named through it without parentheses, `Point::ORIGIN`, and as `Self::NAME` inside the impl. Its value must
 be a constant expression: literals, operators and casts of constants, immutable globals, other associated
 constants, constructors of structs and variants, and the type queries of [`cix.num`](../stdlib/cix.md)
-(`num::bits[T]()`), which are constants once the type arguments are known. The value is computed where the
-constant is used, so a constant of a generic impl has the value of the instance it is named through (`u8::MAX` is
-255, `u16::MAX` 65535).
+(`num::bits[T]()`), which are constants once the type arguments are known. The value is computed for the type the
+constant is named through, so a constant of a generic impl has the value of that instance (`u8::MAX` is 255,
+`u16::MAX` 65535). A constant of a number type, `char` or `u1` is a compile-time constant: each use is its value,
+folded like a [constant global](globals.md#constant-expressions), so it may appear in array lengths
+(`[u8; u16::BITS]`) and in the initializers of constant globals, which are folded too. In generic code it is named
+through a type parameter (`T::MAX`) and computed for each instance.
 
 ```oof
 struct Point(i32 x, i32 y)
@@ -410,20 +413,21 @@ own its components:
    *Since 0.0.8*, the modules of the library shipped with the compiler ([liboof](../stdlib/index.md)) may also
    implement its traits for such types (`std.collections` implements `Eq` for text, so that only the programs using
    collections compile that impl).
-3. An inherent impl is allowed only in the module declaring the type ([above](#rules-for-inherent-impls)).
-   *Since 0.0.9* (D198, D202), the built-in types (arrays, growable arrays and slices, the numbers, `char` and
-   `u1`) are treated as declared by the standard library: only the modules of `std` may write an inherent impl for
-   them (`impl []char { .. }` in `std.str` gives text its methods, `s.trim()`). Such an impl may be generic: the
-   bounds of a parameter are written at its name, also when it is the element type (`impl []T: Eq`,
-   `impl [T: Copy]`) or the whole self type, which must then have a numeric bound (`impl T: int` in `std.num` gives
-   every integer type `T::MAX`, `T::parse(..)` and `x.checked_add(y)`). The functions and constants of a built-in
-   type are named through it, `u32::parse("42")`, `u32::MAX`, also through a type parameter whose bounds admit the
-   impl (`T::MAX` for `T: int`). Their methods exist in every program: the
-   prelude loads the modules that declare them (*since 0.0.9*), and only the functions a program reaches are
-   compiled. A `use` of such a module counts as used by a call of one of them. Such an impl in any other module is an error; a program adds methods to a built-in type through an
-   [`ext`](ext.md) type or a trait of its own. The methods of a slice type `[]T` also apply to arrays `[T; N]` and
-   growable arrays `[T]` (and string literals): a method call on them that finds no method of their own uses the
-   slice of their elements as the receiver.
+3. An inherent impl is allowed only in the module declaring the type ([above](#rules-for-inherent-impls)). *Since
+   0.0.9* (D198, D202), the built-in types (arrays, growable arrays and slices, the numbers, `char` and `u1`) are
+   treated as declared by the standard library: only the modules of `std` may write an inherent impl for them (`impl
+   []char { .. }` in `std.str` gives text its methods, `s.trim()`). Such an impl may be generic: the bounds of a
+   parameter are written at its name, also when it is the element type (`impl []T: Eq`, `impl [T: Copy]`) or the
+   whole self type, which must then have a numeric bound (`impl T: int` in `std.num` gives every integer type
+   `T::MAX`, `T::parse(..)` and `x.checked_add(y)`). The functions and constants of a built-in type are named through
+   it, `u32::parse("42")`, `u32::MAX`, also through a type parameter whose bounds admit the impl (`T::MAX` for `T:
+   int`). Their methods exist in every program: the prelude loads the modules that declare them (*since 0.0.9*), and
+   only the functions a program reaches are compiled. A `use` of such a module counts as used by a call of one of
+   them. Such an impl in any other module is an error; a program adds methods to a built-in type through an
+   [`ext`](ext.md) type or a trait of its own. The methods of a slice type `[]T`, those of the standard library and
+   those of the traits implemented for it (`impl Hash for []char`), also apply to arrays `[T; N]` and growable arrays
+   `[T]` (and string literals): a method call on them that finds no method of their own uses the slice of their
+   elements as the receiver.
 4. There is at most one impl of a trait for a type in the whole program. Two modules that both satisfy rule 1
    cannot both implement it.
 

@@ -61,9 +61,10 @@ pub(super) fn exact_in_float(value: i128, f: FloatTy) -> bool {
     }
 }
 
-/// Whether the finite float `value` lies beyond the largest finite value of `f` (it would become infinite).
+/// Whether the finite float `value` lies beyond the range of `f`: rounded to `f`, it becomes infinite. A value a
+/// little above the largest finite value that rounds to it (`3.40282347e38` for `f32`) is in range.
 pub(super) fn beyond_float_range(value: f64, f: FloatTy) -> bool {
-    f == FloatTy::F32 && value.is_finite() && value.abs() > f32::MAX as f64
+    f == FloatTy::F32 && value.is_finite() && (value as f32).is_infinite()
 }
 
 #[derive(Debug, Default)]

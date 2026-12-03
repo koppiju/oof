@@ -502,8 +502,9 @@ impl<'p> Checker<'p> {
     }
 
     /// The traits usable for a receiver (or `T::f` path) of type `ty` that have a member named `name`: the bounds of
-    /// a type parameter; otherwise the traits in scope that are implemented for the type. Trait impls of link types
-    /// are not considered: method syntax looks through links to their targets.
+    /// a type parameter; otherwise the traits in scope that are implemented for the type, slices included
+    /// (`impl Hash for []char`). Trait impls of link types are not considered: method syntax looks through links to
+    /// their targets.
     pub(super) fn trait_members_named(&mut self, ty: TyId, name: &str, methods: bool) -> Vec<DefId> {
         let ty = self.resolve(ty);
         let traits: Vec<DefId> = match self.kind_of(ty) {
@@ -521,7 +522,7 @@ impl<'p> Checker<'p> {
                 }
                 bounds
             }
-            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Error => return vec![],
+            TyKind::Link { .. } | TyKind::Error => return vec![],
             _ => {
                 let mut ts: Vec<DefId> = self.traits.keys().copied().filter(|t| self.trait_in_scope(*t)).collect();
                 ts.sort();

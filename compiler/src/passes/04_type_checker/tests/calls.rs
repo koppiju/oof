@@ -211,6 +211,25 @@ fn constant_statics_are_folded() {
     assert_eq!(values, vec![20, 41, 44, 97]);
 }
 
+/// Associated constants of numbers, `char` and `u1` fold like constant globals (D201): their uses are their values
+/// for the concrete type of the impl (`u16::BITS` is 16), so they may appear in array lengths, also of struct fields,
+/// and in the initializers of constant globals.
+#[test]
+fn associated_constants_are_folded() {
+    let t = ok("struct Buf([u8; u16::BITS] bytes)\nimpl Buf {\n pub usize SIZE = Self::HALF * 2\n pub usize HALF = 4\n}\n\
+                u32 LIMIT = u32::MAX - 1\ni8 LOW = i8::MIN\n[u8; Buf::SIZE] PAD = [0; 8]\n\
+                u8 main() { [u8; u64::BITS] a = [0; 64]; x := u32::MAX; 0 }");
+    let mut values: Vec<i128> = t.static_consts.values().copied().collect();
+    values.sort();
+    assert_eq!(values, vec![-128, 4294967294]);
+    let calls = main_body(&t).exprs.iter().filter(|e| matches!(e.kind, ExprKind::Call { .. })).count();
+    assert_eq!(calls, 0, "`u32::MAX` is its value");
+    err(
+        "struct P(i32 x)\nimpl P {\n pub P ORIGIN = P(0)\n}\nu8 main() { [u8; P::ORIGIN] a = []; 0 }",
+        "`P::ORIGIN` is not an integer constant known at compile time",
+    );
+}
+
 #[test]
 fn main_signature() {
     err("i32 main() { 0 }", "invalid signature of `main`");

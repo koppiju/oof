@@ -48,6 +48,7 @@
 
 mod affinity;
 mod aliases;
+mod assoc_consts;
 mod body;
 mod entry_hooks;
 mod moved_out;
@@ -129,6 +130,14 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
     cx.check_test_fns();
     cx.check_main();
     cx.finish()
+}
+
+/// The context of the code being checked (see [`Checker::save_context`]).
+pub(super) struct SavedContext {
+    module: ModuleId,
+    self_ty: Option<TyId>,
+    self_def: Option<DefId>,
+    generics: Generics,
 }
 
 /// A collected function item with the context it is declared in.
@@ -237,8 +246,10 @@ pub(super) struct Checker<'p> {
     implements_goals: Vec<(TyId, DefId)>,
     /// values of integer constants (statics, discriminants) computed by `const_int`
     const_cache: HashMap<DefId, Option<i128>>,
-    /// globals whose constant value is being computed (to detect cycles)
+    /// globals and associated constants whose constant value is being computed (to detect cycles)
     const_evaluating: HashSet<DefId>,
+    /// the folded values of associated constants for the type arguments of their impls (`assoc_consts`)
+    assoc_const_cache: HashMap<(DefId, Vec<TyId>), Option<assoc_consts::ConstValue>>,
 
     /// the module whose code is being checked (for name lookup and diagnostics)
     module: ModuleId,
@@ -305,6 +316,7 @@ impl<'p> Checker<'p> {
             implements_goals: Vec::new(),
             const_cache: HashMap::new(),
             const_evaluating: HashSet::new(),
+            assoc_const_cache: HashMap::new(),
             module: program.root,
             self_ty: None,
             self_def: None,
@@ -455,6 +467,17 @@ impl<'p> Checker<'p> {
         self.self_ty = self_ty;
         self.self_def = self_def;
         self.generics = self.generics_of(def);
+    }
+
+    /// The context of the code being checked, to return to after evaluating a declaration elsewhere.
+    pub(super) fn save_context(&self) -> SavedContext {
+        SavedContext { module: self.module, self_ty: self.self_ty, self_def: self.self_def, generics: self.generics.clone() }
+    }
+
+    /// Returns to a context saved by [`Self::save_context`].
+    pub(super) fn restore_context(&mut self, saved: SavedContext) {
+        (self.module, self.self_ty, self.self_def, self.generics) =
+            (saved.module, saved.self_ty, saved.self_def, saved.generics);
     }
 
     /// Starts checking the declaration of the struct, enum or impl `def` of `module` (its type parameters).

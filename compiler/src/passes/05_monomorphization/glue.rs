@@ -44,6 +44,7 @@ impl Builder {
             pats: vec![],
             value: ExprId(0),
             unresolved_names: vec![],
+            folded_constants: vec![],
         };
         Builder { body, span }
     }

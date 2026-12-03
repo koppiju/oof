@@ -18,6 +18,7 @@ mod membership;
 mod memory;
 mod methods;
 mod move_calls;
+mod no_method;
 mod operators;
 pub(super) mod overloads;
 mod patterns;

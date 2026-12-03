@@ -74,6 +74,9 @@ fn literals_in_float_positions_must_be_exact() {
     err_main("f32 a = 1e40", "float literal `1e40` is out of the range of `f32`");
     err_main("f32 a = -1e40", "float literal `-1e40` is out of the range of `f32`");
     err_main("a := 1e40f32", "out of the range of `f32`");
+    // the range check uses the rounded value: these literals round to the largest finite `f32`
+    ok_main("f32 a = 3.40282347e38\nf32 b = -3.40282347e38\nf32 c = 3.4028235e38");
+    err_main("f32 a = 3.4028236e38", "out of the range of `f32`");
 }
 
 #[test]
