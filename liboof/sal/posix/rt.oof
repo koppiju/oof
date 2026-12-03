@@ -2,12 +2,13 @@
 
 use .sys
 
-// Ends the program at once, without running destructors or flushing buffered output (`SIGABRT` on POSIX).
+/// Ends the program at once, without running destructors or flushing buffered output (`SIGABRT` on POSIX).
 pub never abort() { unsafe sys::oofport_abort() }
 
-// Ends the program with the exit status `code`. Runs no destructors; output buffered by the C library (standard
-// output) is flushed.
+/// Ends the program with the exit status `code`. Runs no destructors; standard output buffered by the C library is
+/// flushed.
 pub never exit(u8 code) { unsafe sys::exit(code as i32) }
 
-// Writes the text `bytes` to the panic output (standard error) as far as possible; failures are ignored.
+/// Writes `bytes` to the panic output (standard error) as far as possible; failures are ignored. Used for panic
+/// messages.
 pub u0 panic_write([]char bytes) { unsafe sys::oofport_panic_write((bytes as #char) as #u8, bytes.len) }

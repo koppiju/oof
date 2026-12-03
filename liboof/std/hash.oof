@@ -7,24 +7,25 @@
 
 use cix.arith
 
-// The FNV-1a offset basis and prime (32 bits).
+/// The FNV-1a offset basis and prime (32 bits).
 u64 OFFSET = 2166136261
 u64 PRIME = 16777619
 
-// The state of a hash computation.
+/// The state of an FNV-1a hash computation (32 bits, kept in a `u64`): fast, but not suitable against attackers who
+/// choose the keys. Start with `Hasher()`, feed it, read `finish()`.
 @copy
 pub struct Hasher(u64 state)
 
 impl Hasher {
-    // A hasher in its initial state: `Hasher()`.
+    /// A hasher in its initial state: `Hasher()`.
     pub Self init() { Self(OFFSET) }
 
-    // Feeds the byte `b` (FNV-1a: the product is taken modulo 2^32).
+    /// Feeds one byte.
     pub u0 mut.write_u8(u8 b) {
         this.state = ((this.state ^ b as u64) *% PRIME) & 0xffff_ffff
     }
 
-    // Feeds the 8 bytes of `v`, lowest first.
+    /// Feeds the 8 bytes of `v`, lowest first. The numbers hash this way, whatever their width.
     pub u0 mut.write_u64(u64 v) {
         mut x := v
         for _ in 0..8 {
@@ -33,28 +34,31 @@ impl Hasher {
         }
     }
 
-    // Feeds the bytes of `bytes` and their number (so that `"ab", "c"` and `"a", "bc"` differ in a sequence).
+    /// Feeds the bytes and then their number, so that `"ab", "c"` and `"a", "bc"` differ in a sequence.
     pub u0 mut.write_bytes([]u8 bytes) {
         for b in bytes { this.write_u8(b) }
         this.write_u64(bytes.len as u64)
     }
 
-    // Feeds the bytes of `text` and their number.
+    /// Feeds the bytes of `text` and then their number, like `write_bytes`.
     pub u0 mut.write_text([]char text) {
         for c in text { this.write_u8(c as u8) }
         this.write_u64(text.len as u64)
     }
 
-    // The hash of what was fed so far.
+    /// The hash of what was fed so far (below 2^32). The hasher can be fed further.
     pub u64 .finish() { this.state }
 }
 
-// A value that can be fed to a `Hasher`. Equal values must feed the same bytes.
+/// A value that can be fed to a `Hasher`, as keys of `Map` and elements of `Set` must be. Equal values (`==`) must feed
+/// the same bytes. The numbers, `char`, `u1` and text and bytes implement it; `@impl(Hash)` lets the compiler implement
+/// it for a struct or enum (the fields in order, for an enum the variant first).
 pub trait Hash {
+    /// Feeds the parts of the value to `h`, in an order that equal values share.
     u0 .hash(&mut Hasher h)
 }
 
-// The hash of `x`, from a hasher in its initial state.
+/// The hash of `x`, from a hasher in its initial state. `x` is only borrowed.
 pub u64 hash_of[T: Hash](&T x) {
     mut h := Hasher()
     x.hash(&mut h)

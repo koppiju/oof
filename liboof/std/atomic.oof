@@ -1,4 +1,4 @@
-// Typed atomic integers (`docs/language-reference/src/stdlib/atomic.md`), for hand-written lock-free code and
+// Typed atomic integers (`docs/stdlib-reference/src/atomic.md`), for hand-written lock-free code and
 // interrupt flags. The value is only ever accessed with the atomic instructions of `cix.atomic`, so the operations
 // are safe, also through a read-only link: no ordinary load of the value can see a write half done. Every operation
 // is sequentially consistent, except the `_relaxed`, `_acquire` and `_release` variants: an ordering must be a
@@ -8,64 +8,70 @@ pub use cix.num::{int}
 use cix.atomic
 use cix.atomic::{Ordering, Exchange}
 
-// An integer whose value is only accessed atomically.
+/// An integer that is only accessed with atomic instructions, for lock-free code and interrupt flags. Every method
+/// takes `this` by read-only link, so one atomic can be used through shared links. The methods without suffix are
+/// sequentially consistent.
+///
+///     hits := Atomic[u64](0)
+///     discard hits.fetch_add(1)
 pub struct Atomic[T: int](T value)
 
 impl Atomic[T: int] {
-    // An atomic integer holding `value`.
+    /// An atomic integer holding `value`: `Atomic[u32](0)`.
     @nowait @nopanic @noalloc
     pub Self init(T value) { Self(value) }
 
-    // The value.
+    /// The value.
     @nowait @nopanic @noalloc
     pub T .load() { unsafe atomic::load(&this.value as #T, Ordering::SeqCst) }
-    // The value; orders nothing else.
+    /// The value; orders nothing else.
     @nowait @nopanic @noalloc
     pub T .load_relaxed() { unsafe atomic::load(&this.value as #T, Ordering::Relaxed) }
-    // The value; the accesses after it are not moved before it.
+    /// The value; the accesses after it are not moved before it.
     @nowait @nopanic @noalloc
     pub T .load_acquire() { unsafe atomic::load(&this.value as #T, Ordering::Acquire) }
 
-    // Replaces the value with `v`.
+    /// Replaces the value with `v`.
     @nowait @nopanic @noalloc
     pub u0 .store(T v) { unsafe atomic::store(&this.value as #T as #mut T, v, Ordering::SeqCst) }
-    // Replaces the value with `v`; orders nothing else.
+    /// Replaces the value with `v`; orders nothing else.
     @nowait @nopanic @noalloc
     pub u0 .store_relaxed(T v) { unsafe atomic::store(&this.value as #T as #mut T, v, Ordering::Relaxed) }
-    // Replaces the value with `v`; the accesses before it are not moved after it.
+    /// Replaces the value with `v`; the accesses before it are not moved after it.
     @nowait @nopanic @noalloc
     pub u0 .store_release(T v) { unsafe atomic::store(&this.value as #T as #mut T, v, Ordering::Release) }
 
-    // Replaces the value with `v` and returns the previous one.
+    /// Replaces the value with `v` and returns the previous one.
     @nowait @nopanic @noalloc
     pub T .swap(T v) { unsafe atomic::swap(&this.value as #T as #mut T, v, Ordering::SeqCst) }
 
-    // Replaces the value with `desired` if it is `expected`; returns the previous value and whether it was replaced.
+    /// Replaces the value with `desired` if it equals `expected`. Returns `Exchange(previous, exchanged)`: the value
+    /// found and whether it was replaced.
     @nowait @nopanic @noalloc
     pub Exchange[T] .compare_exchange(T expected, T desired) {
         p := &this.value as #T as #mut T
         unsafe atomic::compare_exchange(p, expected, desired, Ordering::SeqCst, Ordering::SeqCst)
     }
 
-    // Adds `v` (wrapping) and returns the previous value.
+    /// Adds `v` (wrapping) and returns the previous value.
     @nowait @nopanic @noalloc
     pub T .fetch_add(T v) { unsafe atomic::fetch_add(&this.value as #T as #mut T, v, Ordering::SeqCst) }
-    // Subtracts `v` (wrapping) and returns the previous value.
+    /// Subtracts `v` (wrapping) and returns the previous value.
     @nowait @nopanic @noalloc
     pub T .fetch_sub(T v) { unsafe atomic::fetch_sub(&this.value as #T as #mut T, v, Ordering::SeqCst) }
-    // `value &= v`; returns the previous value.
+    /// `value &= v`; returns the previous value.
     @nowait @nopanic @noalloc
     pub T .fetch_and(T v) { unsafe atomic::fetch_and(&this.value as #T as #mut T, v, Ordering::SeqCst) }
-    // `value |= v`; returns the previous value.
+    /// `value |= v`; returns the previous value.
     @nowait @nopanic @noalloc
     pub T .fetch_or(T v) { unsafe atomic::fetch_or(&this.value as #T as #mut T, v, Ordering::SeqCst) }
-    // `value ^= v`; returns the previous value.
+    /// `value ^= v`; returns the previous value.
     @nowait @nopanic @noalloc
     pub T .fetch_xor(T v) { unsafe atomic::fetch_xor(&this.value as #T as #mut T, v, Ordering::SeqCst) }
-    // `value = min(value, v)`; returns the previous value.
+    /// `value = min(value, v)`; returns the previous value.
     @nowait @nopanic @noalloc
     pub T .fetch_min(T v) { unsafe atomic::fetch_min(&this.value as #T as #mut T, v, Ordering::SeqCst) }
-    // `value = max(value, v)`; returns the previous value.
+    /// `value = max(value, v)`; returns the previous value.
     @nowait @nopanic @noalloc
     pub T .fetch_max(T v) { unsafe atomic::fetch_max(&this.value as #T as #mut T, v, Ordering::SeqCst) }
 }

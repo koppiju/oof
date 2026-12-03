@@ -61,13 +61,6 @@
 - [The library: liboof (preview)](stdlib/index.md)
     - [Compiler intrinsics: cix](stdlib/cix.md)
     - [Numeric bounds](stdlib/numeric-bounds.md)
-    - [std.num](stdlib/num.md)
-    - [std.bits](stdlib/bits.md)
-    - [std.math](stdlib/math.md)
-    - [std.mem](stdlib/mem.md)
-    - [std.slice](stdlib/slice.md)
-    - [std.atomic](stdlib/atomic.md)
-    - [`std`: hosted modules](stdlib/std.md)
     - [`sal`: the system abstraction layer](stdlib/sal.md)
 
 ---

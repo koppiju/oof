@@ -1,39 +1,40 @@
-// Integer arithmetic that never panics (`docs/language-reference/src/stdlib/cix.md#cixarith`): with an overflow flag, saturating
+// Integer arithmetic that never panics (`docs/stdlib-reference/src/cix.md#cixarith`): with an overflow flag, saturating
 // or wrapping. Plain `+`, `-` and `*` stay checked; these are the explicit alternatives and add nothing to the
 // instrumentation report.
 
 use cix.num::{int}
 
-// The wrapped result of an operation and whether the exact result was out of range.
+/// The wrapped result of an operation and whether the exact result was out of range.
 @copy pub struct Overflowing[T: int](pub T value, pub u1 overflowed)
 
-// `a + b` modulo 2^width, and whether the exact sum is out of range.
+/// `a + b` modulo 2^width, and whether the exact sum is out of range.
 @intrinsic("add.with.overflow") pub Overflowing[T] add_overflow[T: int](T a, T b)
-// `a - b` modulo 2^width, and whether the exact difference is out of range.
+/// `a - b` modulo 2^width, and whether the exact difference is out of range.
 @intrinsic("sub.with.overflow") pub Overflowing[T] sub_overflow[T: int](T a, T b)
-// `a * b` modulo 2^width, and whether the exact product is out of range.
+/// `a * b` modulo 2^width, and whether the exact product is out of range.
 @intrinsic("mul.with.overflow") pub Overflowing[T] mul_overflow[T: int](T a, T b)
 
-// `a + b`, clamped to the range of `T`.
+/// `a + b`, clamped to the range of `T`.
 @intrinsic("add.sat") pub T add_sat[T: int](T a, T b)
-// `a - b`, clamped to the range of `T`.
+/// `a - b`, clamped to the range of `T`.
 @intrinsic("sub.sat") pub T sub_sat[T: int](T a, T b)
-// `a << n`, clamped to the range of `T` if bits would be lost (an `n` of at least the width saturates any nonzero `a`).
+/// `a << n`, clamped to the range of `T` if bits would be lost (an `n` of at least the width saturates any nonzero
+/// `a`).
 @intrinsic("shl.sat") pub T shl_sat[T: int](T a, T n)
 
-// `a + b` modulo 2^width.
+/// `a + b` modulo 2^width.
 @intrinsic("wrapping.add") pub T add_wrap[T: int](T a, T b)
-// `a - b` modulo 2^width.
+/// `a - b` modulo 2^width.
 @intrinsic("wrapping.sub") pub T sub_wrap[T: int](T a, T b)
-// `a * b` modulo 2^width.
+/// `a * b` modulo 2^width.
 @intrinsic("wrapping.mul") pub T mul_wrap[T: int](T a, T b)
-// `a << (n mod width)`.
+/// `a << (n mod width)`.
 @intrinsic("wrapping.shl") pub T shl_wrap[T: int](T a, u32 n)
-// `a >> (n mod width)`, arithmetic for signed and logical for unsigned types.
+/// `a >> (n mod width)`, arithmetic for signed and logical for unsigned types.
 @intrinsic("wrapping.shr") pub T shr_wrap[T: int](T a, u32 n)
 
-// `a / b` rounded toward zero. The caller guarantees that `b` is not zero and that the quotient is in range (not
-// `min_value() / -1`).
+/// `a / b` rounded toward zero. The caller guarantees that `b` is not zero and that the quotient is in range (not
+/// `min_value() / -1`).
 @intrinsic("unchecked.div") pub unsafe T div_unchecked[T: int](T a, T b)
-// The remainder of `a / b`, with the precondition of `div_unchecked`.
+/// The remainder of `a / b`, with the precondition of `div_unchecked`.
 @intrinsic("unchecked.rem") pub unsafe T rem_unchecked[T: int](T a, T b)

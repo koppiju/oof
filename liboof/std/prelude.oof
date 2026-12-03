@@ -10,20 +10,24 @@
 use std.cmp::{Eq, Ord, Ordering}
 use std.fmt::{Fmt, Formatter}
 
-// The values of a copy type are duplicated bit by bit on every transfer (`docs/language-reference/src/items/traits.md#copy`).
+/// The values of the type are duplicated bit by bit on every transfer instead of being moved. The compiler implements
+/// it for the numbers, `u1`, `char`, links, and structs and enums declared `@copy`; it cannot be implemented by hand.
 pub trait Copy {}
 
-// The values of an affine type may be destroyed implicitly everywhere: copy types, structs and enums declared without
-// `@linear`, and types with an `@implicit pub` destructor (`docs/language-reference/src/items/traits.md#affine`). Implemented by the compiler only.
+/// Values of the type may be destroyed implicitly where they go out of scope: copy types, structs and enums declared
+/// without `@linear`, and types with an `@implicit pub` destructor. Implemented by the compiler only; use it as a bound
+/// (`T: Affine`) in generic code that drops values.
 pub trait Affine {}
 
-// An independent duplicate of a value, including the resources it owns (`docs/language-reference/src/items/traits.md#clone`).
+/// An independent duplicate of a value, including the resources it owns (heap objects, growable arrays). `@impl(Clone)`
+/// lets the compiler implement it for a struct or enum whose fields all implement it.
 pub trait Clone {
+    /// A deep copy of the value: the copy owns duplicates of everything the original owns. `this` is only borrowed.
     Self .clone()
 }
 
-// `v.swap_remove(i)` of a growable array: removes the element at `i` and puts the last element in its place (the
-// order of the others changes, nothing is shifted); `none` if `i` is not below `v.len`. Called by the compiler.
+/// `v.swap_remove(i)` of a growable array: removes the element at `i` and puts the last element in its place (the
+/// order of the others changes, nothing is shifted); `none` if `i` is not below `v.len`. Called by the compiler.
 ?T buffer_swap_remove[T](&mut [T] v, usize i) {
     if i >= v.len { return none }
     last := v.pop() ?? return none

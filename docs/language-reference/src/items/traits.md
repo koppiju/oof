@@ -316,7 +316,7 @@ struct Document([char] title, [[char]] paragraphs)
    optional or owner of such a type (D156). It is allowed on copy structs too.
 5. `@impl(Eq)` (*since 0.0.7*) synthesizes `eq`, so that `==` and `!=` compare the values: a struct field by
    field, an enum by its variant and then the payload fields. Every field type must implement `Eq`.
-6. `@impl(Hash)` (*since 0.0.8*) synthesizes `hash` of [`std.hash`](../stdlib/std.md#stdhash): a struct feeds
+6. `@impl(Hash)` (*since 0.0.8*) synthesizes `hash` of [`std.hash`](../../../stdlib-reference/book/hash.html): a struct feeds
    its fields to the hasher in order, an enum the position of its variant and then the payload fields. Every field
    type must implement `Hash`; the module that declares the type must `use std.hash` (to name the trait). Together
    with `@impl(Eq)` it makes a type a key of `std.collections::Map` and `Set`.

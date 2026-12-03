@@ -4,11 +4,11 @@
 
 use .sys
 
-// The largest alignment `alloc` and `realloc` guarantee.
+/// The largest alignment `alloc` and `realloc` guarantee, in bytes.
 pub usize MAX_ALIGN = 16
 
-// A new uninitialized block of `size` bytes aligned to `align` (at most `MAX_ALIGN`), or `none` if no memory is
-// left or the alignment is too large.
+/// A new uninitialized block of `size` bytes aligned to `align` (a power of two, at most `MAX_ALIGN`), or `none` if no
+/// memory is left or the alignment is too large. The caller owns the block and must give it back with `free`.
 pub unsafe ?#mut u8 alloc(usize size, usize align) {
     if align > MAX_ALIGN { return none }
     p := unsafe sys::oofport_alloc(size)
@@ -16,13 +16,14 @@ pub unsafe ?#mut u8 alloc(usize size, usize align) {
     p
 }
 
-// The block `p` resized to `size` bytes, keeping its contents up to the smaller size; `none` if no memory is left
-// (then `p` is unchanged).
+/// The block `p` (from `alloc` or `realloc`) resized to `size` bytes, keeping its contents up to the smaller size; the
+/// block may move, and `p` must not be used afterwards. `none` if no memory is left; then `p` is unchanged and still
+/// owned by the caller.
 pub unsafe ?#mut u8 realloc(#mut u8 p, usize size) {
     q := unsafe sys::oofport_realloc(p, size)
     if q == 0usize as #mut u8 { return none }
     q
 }
 
-// Releases the block `p` (from `alloc` or `realloc`).
+/// Releases the block `p`, which came from `alloc` or `realloc`. It must not be used or freed again.
 pub unsafe u0 free(#mut u8 p) { unsafe sys::oofport_free(p) }

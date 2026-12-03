@@ -1,4 +1,4 @@
-// Floating point mathematics (`docs/language-reference/src/stdlib/math.md`): constants, the elementary functions,
+// Floating point mathematics (`docs/stdlib-reference/src/math.md`): constants, the elementary functions,
 // rounding and classification. The functions are generic over `f32` and `f64` (`T: float`); each call compiles to
 // one machine instruction or one call of the C math library.
 
@@ -9,39 +9,40 @@ pub use cix.float::{fma, mul_add, copy_sign, is_nan, is_infinite, is_finite}
 use cix.math
 use cix.float as fp
 
-// The ratio of a circle's circumference to its diameter.
+/// π, the ratio of a circle's circumference to its diameter.
 pub f64 PI = 3.141592653589793
-// The full turn in radians, 2π.
+/// τ = 2π, a full turn in radians.
 pub f64 TAU = 6.283185307179586
-// Euler's number, the base of the natural logarithm.
+/// Euler's number, the base of the natural logarithm.
 pub f64 E = 2.718281828459045
-// The square root of 2.
+/// The square root of 2.
 pub f64 SQRT_2 = 1.4142135623730951
-// The natural logarithm of 2.
+/// The natural logarithm of 2.
 pub f64 LN_2 = 0.6931471805599453
-// The natural logarithm of 10.
+/// The natural logarithm of 10.
 pub f64 LN_10 = 2.302585092994046
 
-// `x` limited to `lo..=hi`: `lo` below, `hi` above, NaN stays NaN.
+/// `x` limited to `lo..=hi`: `lo` below, `hi` above, NaN stays NaN. Expects `lo <= hi`.
 @nowait @nopanic @noalloc
 pub T clamp[T: float](T x, T lo, T hi) { if x < lo { lo } else if x > hi { hi } else { x } }
 
-// -1, 0 or 1 with the sign of `x` (0 for both zeros), NaN for NaN.
+/// -1, 0 or 1 with the sign of `x` (0 for both zeros), NaN for NaN.
 @nowait @nopanic @noalloc
 pub T signum[T: float](T x) { if x > 0 { 1 } else if x < 0 { -1 } else { x } }
 
-// `x` radians in degrees.
+/// `x` radians in degrees.
 @nowait @nopanic @noalloc
 pub T to_degrees[T: float](T x) { x * (180.0 / PI) as T }
-// `x` degrees in radians.
+/// `x` degrees in radians.
 @nowait @nopanic @noalloc
 pub T to_radians[T: float](T x) { x * (PI / 180.0) as T }
 
-// The point at the fraction `t` of the way from `a` to `b` (`a` for 0, `b` for 1).
+/// The point at the fraction `t` of the way from `a` to `b`: `a` for 0, `b` for 1; `t` outside 0 to 1 extrapolates. One
+/// fused multiply-add.
 @nowait @nopanic @noalloc
 pub T lerp[T: float](T a, T b, T t) { fp::fma(t, b - a, a) }
 
-// The length of the hypotenuse of a right triangle with legs `a` and `b`, without overflow for large legs.
+/// The length of the hypotenuse of a right triangle with legs `a` and `b`, without overflow for large legs.
 @nowait @nopanic @noalloc
 pub T hypot[T: float](T a, T b) {
     x := math::abs(a)

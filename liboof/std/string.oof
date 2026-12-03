@@ -5,18 +5,20 @@
 
 use .mem
 
+/// The text-building methods of `std.string`: each returns a new `[char]`, owned by the caller; the receiver is only
+/// read.
 impl []char {
-    // A copy of the text as a new growable array.
+    /// A copy of the text as a new growable array: `"ada".copy()`.
     pub [char] .copy() { mem::to_array(*this) }
 
-    // The text followed by `other`, as a new string.
+    /// The text followed by `other`, as a new string.
     pub [char] .concat([]char other) {
         mut out := this.copy()
         mem::append(&mut out, other)
         out
     }
 
-    // A copy of the text with the ASCII letters in upper case.
+    /// A copy with the ASCII letters in upper case; other bytes are unchanged.
     pub [char] .to_upper() {
         mut [char] out = new [char]
         s := *this
@@ -26,7 +28,7 @@ impl []char {
         out
     }
 
-    // A copy of the text with the ASCII letters in lower case.
+    /// A copy with the ASCII letters in lower case; other bytes are unchanged.
     pub [char] .to_lower() {
         mut [char] out = new [char]
         s := *this
@@ -36,8 +38,8 @@ impl []char {
         out
     }
 
-    // The text with every occurrence of `from` replaced by `to`, from left to right without overlaps; a copy if
-    // `from` is empty.
+    /// A copy with every occurrence of `from` replaced by `to`, from left to right without overlaps; a plain copy if
+    /// `from` is empty: `"a-b".replace("-", "+")`.
     pub [char] .replace([]char from, []char to) {
         s := *this
         mut [char] out = new [char]
@@ -61,7 +63,7 @@ impl []char {
         out
     }
 
-    // The text repeated `n` times.
+    /// The text repeated `n` times: `"ab".repeat(3)` is `"ababab"`.
     pub [char] .repeat(usize n) {
         mut [char] out = new [char]
         s := *this
@@ -70,8 +72,9 @@ impl []char {
     }
 }
 
+/// Joining a list of strings, such as the result of `split`.
 impl [][char] {
-    // The parts with `sep` between each two of them (`["a", "b"]` joined by `", "` is `"a, b"`).
+    /// The parts with `sep` between each two of them; `""` for no parts: `parts.join(", ")`.
     pub [char] .join([]char sep) {
         mut [char] out = new [char]
         mut u1 first = true
@@ -85,8 +88,9 @@ impl [][char] {
     }
 }
 
+/// Joining a list of slices.
 impl [][]char {
-    // The parts with `sep` between each two of them: `["a", "b"].join("-")` is `"a-b"`.
+    /// The parts with `sep` between each two of them: `["a", "b"].join("-")` is `"a-b"`.
     pub [char] .join([]char sep) {
         mut [char] out = new [char]
         mut u1 first = true

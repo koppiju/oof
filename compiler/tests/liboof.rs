@@ -4,7 +4,8 @@
 //!   entry located in a library file (owner requirement; `--report=all`, so `lock` blocks and `assume` count too),
 //!   and no library function keeps an operation that may panic (checked arithmetic or negation, an unwrap);
 //! - the parts that need the process environment (command-line arguments, environment variables, standard input)
-//!   behave as documented; `tests/programs/liboof_*.oof` cover the rest.
+//!   behave as documented; `tests/programs/liboof_*.oof` cover the rest;
+//! - every public item has a doc comment, which the language server shows on hover.
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -15,6 +16,7 @@ use oof::datastructures::instrumentation::{EntryKind, Report};
 use oof::datastructures::ir::ast::{BinOp, UnOp};
 use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, TerminatorKind};
 use oof::datastructures::span::Span;
+use oof::datastructures::symbols::{Symbol, SymbolKind, SymbolTable};
 use oof::datastructures::types::ty::TyKind;
 use oof::driver::{Checked, Options, check, compile, front_end};
 use oof::passes::mir_build;
@@ -123,6 +125,73 @@ fn the_library_has_no_warnings() {
     }
     let warnings: Vec<String> = warnings.into_iter().collect();
     assert!(warnings.is_empty(), "warnings in library code:\n{}", warnings.join("\n"));
+}
+
+/// The modules internal to the SAL port `posix`, which programs never name: they need no doc comments.
+const PORT_INTERNAL: [&str; 2] = ["sal.sys", "sal.codes"];
+
+/// Every public item of liboof has a `///` doc comment, which hover shows wherever the item is used: the types,
+/// traits, functions, methods, globals, enum variants and error ids of the `std`, `cix` and `sal` modules (of the
+/// port), and the public declarations of the SAL interface (`liboof/sal-api/`).
+#[test]
+fn every_public_library_item_has_a_doc_comment() {
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-all-modules.oof");
+    let uses: String = Library::embedded().module_names().map(|m| format!("use {m}\n")).collect();
+    std::fs::write(&file, format!("{uses}u8 main() {{ 0 }}\n")).unwrap();
+    let front = front_end(&file, &DiskSources);
+    let mut missing = Vec::new();
+    for (_, s) in front.symbols.symbols() {
+        let module = front.program.module(s.module);
+        if !module.is_library() || PORT_INTERNAL.contains(&module.name.as_str()) || s.docs.is_some() {
+            continue;
+        }
+        if is_public_api(&front.symbols, s, &module.source) {
+            let line = module.source[..s.span.lo].matches('\n').count() + 1;
+            missing.push(format!("{}:{line}: {}", module.name, s.signature));
+        }
+    }
+    let api = Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof/sal-api");
+    for entry in std::fs::read_dir(&api).unwrap() {
+        let path = entry.unwrap().path();
+        let source = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.starts_with("pub ") || line.starts_with("pub use") {
+                continue;
+            }
+            // the doc comment comes before the attributes
+            let before = lines[..i].iter().rev().find(|l| !l.starts_with('@'));
+            if !before.is_some_and(|l| l.starts_with("///")) {
+                missing.push(format!("{}:{}: {line}", path.display(), i + 1));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "public library items without a doc comment:\n{}", missing.join("\n"));
+}
+
+/// Whether the library symbol `s` is part of the public interface: a `pub` item or member, a member of a public
+/// trait, or a variant or error id of a public enum or error set. Fields and the members of trait implementations
+/// are documented by their struct and their trait.
+fn is_public_api(table: &SymbolTable, s: &Symbol, source: &str) -> bool {
+    let declared_pub = |s: &Symbol| source.get(s.span.lo..s.name_span.lo).is_some_and(|d| d.contains("pub "));
+    let parent = s.parent.map(|p| table.symbol(p));
+    match s.kind {
+        SymbolKind::Variant | SymbolKind::ErrorId => parent.is_some_and(declared_pub),
+        SymbolKind::Method | SymbolKind::AssocFn if parent.is_some_and(|p| p.kind == SymbolKind::Trait) => {
+            parent.is_some_and(declared_pub)
+        }
+        SymbolKind::Struct
+        | SymbolKind::Enum
+        | SymbolKind::Errset
+        | SymbolKind::Function
+        | SymbolKind::Method
+        | SymbolKind::AssocFn
+        | SymbolKind::Global
+        | SymbolKind::Trait
+        | SymbolKind::TypeAlias
+        | SymbolKind::Extension => declared_pub(s),
+        _ => false,
+    }
 }
 
 /// The operations of library functions that may panic, with their function and line.

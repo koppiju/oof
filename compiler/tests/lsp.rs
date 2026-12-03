@@ -367,6 +367,30 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
     client.shutdown();
 }
 
+/// Hover over a library item shows its `///` doc comment, also when it has several lines (a function of `std.io`,
+/// a method of text, an error id, an item whose comment is above its attributes).
+#[test]
+fn hover_shows_the_doc_comments_of_library_items() {
+    let main = uri(&workspace("hover_library").join("main.oof"));
+    let text = "use std.io\nuse std.str\nuse std.num\n\nu8 main() {\n    line := io::read_line()!! ?? \"\".to_str()\n    \
+                io::println(line.trim())\n    io::println(num::checked_add(1u8, 2u8) ?? 0)\n    \
+                n := num::parse[u8](\"x\") catch e {\n        if e == num::ParseErr::EMPTY { 1 } else { 2 }\n    }\n    n\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let read_line = client.hover(&main, text, "read_line", 0).unwrap();
+    assert!(read_line.contains("?[char] read_line()"), "{read_line}");
+    assert!(read_line.contains("The next line of standard input"), "{read_line}");
+    assert!(read_line.contains("nothing after the line is consumed"), "the second line of the comment: {read_line}");
+    let trim = client.hover(&main, text, "trim", 0).unwrap();
+    assert!(trim.contains("without leading and trailing white space"), "{trim}");
+    let checked = client.hover(&main, text, "checked_add", 0).unwrap();
+    assert!(checked.contains("or `none` if the sum is out of range"), "{checked}");
+    let empty = client.hover(&main, text, "EMPTY", 0).unwrap();
+    assert!(empty.contains("The text has no digit"), "{empty}");
+    client.shutdown();
+}
+
 #[test]
 fn definitions_and_references_span_the_modules_of_the_program() {
     let dir = workspace("navigation");

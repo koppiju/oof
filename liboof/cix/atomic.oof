@@ -1,37 +1,49 @@
-// Atomic operations on raw pointers (`docs/language-reference/src/stdlib/cix.md#cixatomic`). The pointer must be valid and
+// Atomic operations on raw pointers (`docs/stdlib-reference/src/cix.md#cixatomic`). The pointer must be valid and
 // aligned, and every concurrent access to the location must be atomic. The ordering arguments must be constants.
 
 use cix.num::{int}
 
-// The memory ordering of an atomic operation, from the weakest to the strongest.
-@copy pub enum Ordering(Relaxed, Acquire, Release, AcqRel, SeqCst)
+/// The memory ordering of an atomic operation, from the weakest to the strongest. The argument must be a constant.
+@copy
+pub enum Ordering(
+    /// Atomicity only: orders no other access.
+    Relaxed,
+    /// For a load: the accesses after it are not moved before it.
+    Acquire,
+    /// For a store: the accesses before it are not moved after it.
+    Release,
+    /// For a read-modify-write: both `Acquire` and `Release`.
+    AcqRel,
+    /// `AcqRel`, and one total order of all `SeqCst` operations.
+    SeqCst,
+)
 
-// The previous value of a compare-exchange and whether the new value was written.
+/// The previous value of a compare-exchange and whether the new value was written.
 @copy pub struct Exchange[T: int](pub T previous, pub u1 exchanged)
 
-// Reads `*p` (not `Release` or `AcqRel`).
+/// Reads `*p` (not `Release` or `AcqRel`).
 @intrinsic("atomic.load") pub unsafe T load[T: int](#T p, Ordering order)
-// Writes `v` to `*p` (not `Acquire` or `AcqRel`).
+/// Writes `v` to `*p` (not `Acquire` or `AcqRel`).
 @intrinsic("atomic.store") pub unsafe u0 store[T: int](#mut T p, T v, Ordering order)
-// Writes `v` to `*p` and returns the previous value.
+/// Writes `v` to `*p` and returns the previous value.
 @intrinsic("atomic.swap") pub unsafe T swap[T: int](#mut T p, T v, Ordering order)
-// Writes `desired` to `*p` if it holds `expected`. `fail` orders the read of a failed exchange: not `Release` or
-// `AcqRel`, and not stronger than `success`.
+/// Writes `desired` to `*p` if it holds `expected`. `fail` orders the read of a failed exchange: not `Release` or
+/// `AcqRel`, and not stronger than `success`.
 @intrinsic("atomic.cmpxchg")
 pub unsafe Exchange[T] compare_exchange[T: int](#mut T p, T expected, T desired, Ordering success, Ordering fail)
-// Adds `v` to `*p` (wrapping) and returns the previous value.
+/// Adds `v` to `*p` (wrapping) and returns the previous value.
 @intrinsic("atomic.fetch_add") pub unsafe T fetch_add[T: int](#mut T p, T v, Ordering order)
-// Subtracts `v` from `*p` (wrapping) and returns the previous value.
+/// Subtracts `v` from `*p` (wrapping) and returns the previous value.
 @intrinsic("atomic.fetch_sub") pub unsafe T fetch_sub[T: int](#mut T p, T v, Ordering order)
-// `*p &= v`; returns the previous value.
+/// `*p &= v`; returns the previous value.
 @intrinsic("atomic.fetch_and") pub unsafe T fetch_and[T: int](#mut T p, T v, Ordering order)
-// `*p |= v`; returns the previous value.
+/// `*p |= v`; returns the previous value.
 @intrinsic("atomic.fetch_or") pub unsafe T fetch_or[T: int](#mut T p, T v, Ordering order)
-// `*p ^= v`; returns the previous value.
+/// `*p ^= v`; returns the previous value.
 @intrinsic("atomic.fetch_xor") pub unsafe T fetch_xor[T: int](#mut T p, T v, Ordering order)
-// `*p = min(*p, v)`; returns the previous value.
+/// `*p = min(*p, v)`; returns the previous value.
 @intrinsic("atomic.fetch_min") pub unsafe T fetch_min[T: int](#mut T p, T v, Ordering order)
-// `*p = max(*p, v)`; returns the previous value.
+/// `*p = max(*p, v)`; returns the previous value.
 @intrinsic("atomic.fetch_max") pub unsafe T fetch_max[T: int](#mut T p, T v, Ordering order)
-// A memory fence (not `Relaxed`).
+/// A memory fence (not `Relaxed`).
 @intrinsic("atomic.fence") pub u0 fence(Ordering order)

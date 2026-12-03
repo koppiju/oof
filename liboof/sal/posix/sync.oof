@@ -4,15 +4,16 @@
 
 use .sys
 
-// Blocks while `*addr == expected`, until a `wake` on `addr`, at most `timeout_ns` nanoseconds (0: no limit), or
-// spuriously: the caller checks its condition again after every return.
+/// Blocks while `*addr == expected`, until a `wake_one` or `wake_all` on `addr`, at most `timeout_ns` nanoseconds (0:
+/// no limit), or spuriously: the caller checks its condition again after every return. Unsafe: `addr` must be valid and
+/// aligned for the whole call. A futex on Linux, `os_sync_wait_on_address` or `__ulock_wait` on macOS.
 @nopanic @noalloc
 pub unsafe u0 wait(#mut u32 addr, u32 expected, u64 timeout_ns) { unsafe sys::oofport_wait(addr, expected, timeout_ns) }
 
-// Wakes one thread waiting on `addr`.
+/// Wakes one thread waiting on `addr` in `wait`, if there is one.
 @nowait @nopanic @noalloc
 pub unsafe u0 wake_one(#mut u32 addr) { unsafe sys::oofport_wake(addr, false) }
 
-// Wakes all threads waiting on `addr`.
+/// Wakes all threads waiting on `addr` in `wait`.
 @nowait @nopanic @noalloc
 pub unsafe u0 wake_all(#mut u32 addr) { unsafe sys::oofport_wake(addr, true) }
