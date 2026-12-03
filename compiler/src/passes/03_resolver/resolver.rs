@@ -9,7 +9,7 @@
 //! Names inside function bodies (locals, paths in expressions) are resolved later by the type checker,
 //! using the module namespaces built here (`Program::lookup`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 
 use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
@@ -26,7 +26,7 @@ mod library;
 mod sources;
 
 pub use destructors::DROP;
-pub use library::{DEFAULT_PORT, Layer, Library, is_runtime_function, is_stderr_print};
+pub use library::{DEFAULT_PORT, Layer, Library, embedded_files, is_runtime_function, is_stderr_print, module_file};
 use library::{DEPENDENCY_ROOT, ExternRule};
 
 pub use sources::{DiskSources, Overlay, SourceProvider};
@@ -53,6 +53,9 @@ pub struct ModuleData {
     pub globs: Vec<ModuleId>,
     /// the modules named by the `use` items of the module (each once), in source order
     pub uses: Vec<ModuleId>,
+    /// the names bound by its `pub use` items: re-exported, part of the module's interface (a private `use`
+    /// binds a name only inside the module)
+    pub exports: HashSet<String>,
 }
 
 impl ModuleData {
@@ -133,6 +136,25 @@ pub fn library_module(name: &str) -> Option<(&'static str, Vec<&'static str>)> {
     Some((source, library::intrinsics(name).iter().map(|(n, _)| *n).collect()))
 }
 
+/// The span of the name that a `use` item of `module` binds to `name` (the entry, its alias or the module path), if
+/// a `use` binds it.
+fn import_span(module: &ModuleData, name: &str) -> Option<Span> {
+    module.ast.items.iter().find_map(|item| {
+        let ItemKind::Use(u) = &item.kind else { return None };
+        match &u.tree {
+            UseTree::Items(entries) => entries.iter().find_map(|e| {
+                let bound = e.alias.as_ref().unwrap_or(&e.name);
+                (bound.name == name).then_some(bound.span)
+            }),
+            UseTree::Module { alias } => {
+                let bound = alias.as_ref().or(u.module.last())?;
+                (bound.name == name).then_some(bound.span)
+            }
+            UseTree::Glob => None,
+        }
+    })
+}
+
 /// The dotted name and file of the module that the `use`/`ext` path `names` (`.a.b` if `relative`) names in the
 /// module `from`, with the source root `src_dir` (`docs/language-reference/src/items/modules.md#module-paths`); `None`
 /// for a path that starts with neither `.`, `src` nor the root of a library layer (`std`, `sal`, `cix`). Library
@@ -195,13 +217,13 @@ impl Program {
         }
         for glob in &m.globs {
             if let Some(b) = self.module(*glob).names.get(name)
-                && self.is_public_binding(b)
+                && self.is_exported(*glob, name, b)
             {
                 return Some(b.clone());
             }
         }
-        let prelude = self.module(self.prelude?);
-        prelude.names.get(name).filter(|b| self.is_public_binding(b)).cloned()
+        let prelude = self.prelude?;
+        self.module(prelude).names.get(name).filter(|b| self.is_exported(prelude, name, b)).cloned()
     }
 
     /// The names visible in `module`: its own, the public ones of its glob imports and of the prelude.
@@ -209,7 +231,7 @@ impl Program {
         let m = self.module(module);
         let public = |mid: ModuleId| {
             let names = &self.module(mid).names;
-            names.iter().filter(|(_, b)| self.is_public_binding(b)).map(|(n, _)| n.as_str()).collect::<Vec<_>>()
+            names.iter().filter(|(n, b)| self.is_exported(mid, n, b)).map(|(n, _)| n.as_str()).collect::<Vec<_>>()
         };
         let mut out: Vec<&str> = m.names.keys().map(String::as_str).collect();
         for glob in &m.globs {
@@ -255,7 +277,7 @@ impl Program {
         match of {
             Binding::Module(m) => {
                 let b = self.module(*m).names.get(name)?.clone();
-                (self.is_public_binding(&b) || *m == module).then_some(b)
+                (*m == module || self.is_exported(*m, name, &b)).then_some(b)
             }
             Binding::Def(d) if self.def(*d).kind == DefKind::TypeAlias => {
                 let target = self.named_target(*d)?;
@@ -319,11 +341,61 @@ impl Program {
         out
     }
 
-    fn is_public_binding(&self, b: &Binding) -> bool {
+    /// Whether the name `name` of `module`, bound to `b`, belongs to the module's interface, so that other modules
+    /// can name it: a public item declared in the module, or a name re-exported with `pub use`. A name imported
+    /// with a private `use` is never re-exported (`docs/language-reference/src/items/modules.md#re-exports`).
+    pub fn is_exported(&self, module: ModuleId, name: &str, b: &Binding) -> bool {
+        let declared_pub = |d: &DefId| self.def(*d).is_pub && self.def(*d).module == module;
         match b {
-            Binding::Def(d) => self.def(*d).is_pub,
-            Binding::Fns(fs) => fs.iter().any(|f| self.def(*f).is_pub),
+            _ if self.module(module).exports.contains(name) => true,
+            Binding::Def(d) => declared_pub(d),
+            Binding::Fns(fs) => fs.iter().any(declared_pub),
             Binding::Module(_) => false,
+        }
+    }
+
+    /// The error for naming `name` of the module `target` (bound to `b` there, not exported) at `span` in
+    /// `module`: the item is private to `target`, or `target` imports it without re-exporting it.
+    pub fn not_exported_error(&self, module: ModuleId, span: Span, target: ModuleId, name: &str, b: &Binding) -> Diag {
+        let target_data = self.module(target);
+        let target_name = &target_data.name;
+        let origin = match b {
+            Binding::Def(d) => Some(*d),
+            Binding::Fns(fs) => fs.first().copied(),
+            Binding::Module(_) => None,
+        };
+        match origin.map(|d| (d, self.def(d))) {
+            Some((_, def)) if def.module == target => {
+                Diag::error(module, span, format!("'{name}' is private to module '{target_name}'"))
+                    .label(def.module, def.span, "declared here without `pub`")
+                    .note("only `pub` items can be imported by other modules")
+                    .hint(format!("declare '{name}' `pub` in module '{target_name}'"))
+            }
+            _ => {
+                let msg = format!("'{name}' is imported by module '{target_name}' but not re-exported");
+                let mut d = Diag::error(module, span, msg)
+                    .note("a `use` without `pub` binds the name only inside its module");
+                if !target_data.is_library()
+                    && let Some(import) = import_span(target_data, name)
+                {
+                    d = d.label(target, import, "imported here without `pub`");
+                }
+                let from = match origin.map(|d| self.def(d)) {
+                    Some(def) => {
+                        let entry = if def.name == name { def.name.clone() } else { format!("{} as {name}", def.name) };
+                        format!("use {}::{{ {entry} }}", self.module(def.module).name)
+                    }
+                    None => match b {
+                        Binding::Module(m) => format!("use {}", self.module(*m).name),
+                        _ => unreachable!("only modules have no definition"),
+                    },
+                };
+                d = d.hint(format!("import it from where it is declared: `{from}`"));
+                if !target_data.is_library() {
+                    d = d.hint(format!("or re-export it: make the import `pub use` in module '{target_name}'"));
+                }
+                d
+            }
         }
     }
 }
@@ -458,6 +530,7 @@ impl Loader<'_> {
             names: HashMap::new(),
             globs: Vec::new(),
             uses: Vec::new(),
+            exports: HashSet::new(),
         });
         id
     }
@@ -790,6 +863,9 @@ impl Loader<'_> {
             match &u.tree {
                 UseTree::Module { alias } => {
                     if let Some(name) = alias.clone().or(module_ident) {
+                        if item.is_pub {
+                            self.export(module, &name.name);
+                        }
                         self.bind(module, &name, Binding::Module(target));
                     }
                 }
@@ -803,17 +879,16 @@ impl Loader<'_> {
                     for entry in entries {
                         let found = self.program.module(target).names.get(&entry.name.name).cloned();
                         match found {
-                            Some(b) if self.program.is_public_binding(&b) => {
+                            Some(b) if self.program.is_exported(target, &entry.name.name, &b) => {
                                 let name = entry.alias.as_ref().unwrap_or(&entry.name);
+                                if item.is_pub {
+                                    self.export(module, &name.name);
+                                }
                                 self.bind(module, name, b);
                             }
                             Some(b) => {
-                                let msg = format!("'{}' is private to module '{}'", entry.name.name, target_name);
-                                let d = Diag::error(module, entry.name.span, msg);
-                                let d = self.with_previous(d, &b, "declared here without `pub`");
-                                let d = d
-                                    .note("only `pub` items can be imported by other modules")
-                                    .hint(format!("declare '{}' `pub` in module '{}'", entry.name.name, target_name));
+                                let span = entry.name.span;
+                                let d = self.program.not_exported_error(module, span, target, &entry.name.name, &b);
                                 self.diags.push(d);
                             }
                             None => {
@@ -864,6 +939,11 @@ impl Loader<'_> {
                 names.insert(name.name.clone(), b);
             }
         }
+    }
+
+    /// Makes the name `name` bound by a `pub use` of `module` part of the module's interface.
+    fn export(&mut self, module: ModuleId, name: &str) {
+        self.program.modules[module.0 as usize].exports.insert(name.to_string());
     }
 
     fn bind_weak(&mut self, module: ModuleId, name: &ast::Ident, b: Binding) {
@@ -1010,6 +1090,54 @@ mod tests {
             "pub use std.cmp::{ Ordering }\n",
         );
         assert!(!d.has_errors(), "{:?}", d.list);
+    }
+
+    #[test]
+    fn private_imports_are_not_re_exported() {
+        let probe = "use std.cmp::{ Eq }\npub use std.cmp::{ Ordering as Order }\npub use std.math\n";
+        let d = load_with_library_module("use std.probe::{ Order, math }\nu8 main() { 0 }\n", "std.probe", probe);
+        assert!(!d.has_errors(), "the `pub use` names are re-exported: {:?}", d.list);
+        let d = load_with_library_module("use std.probe::{ Eq }\nu8 main() { 0 }\n", "std.probe", probe);
+        let e = d.errors().next().expect("an error");
+        assert_eq!(e.msg, "'Eq' is imported by module 'std.probe' but not re-exported");
+        assert!(e.labels.is_empty(), "the library's import is not shown: {:?}", e.labels);
+        assert_eq!(e.hints(), vec!["import it from where it is declared: `use std.cmp::{ Eq }`"]);
+        let d = load_with_library_module("use std.probe::{ Ordering }\nu8 main() { 0 }\n", "std.probe", probe);
+        // renamed: only the new name is bound
+        assert_eq!(d.errors().next().expect("an error").msg, "module 'std.probe' has no item named 'Ordering'");
+        // `std.fs` uses `OpenFlags` of `sal.fs` without offering it
+        let (_, d) = load("use std.fs::{ OpenFlags }\nu8 main() { 0 }\n");
+        let e = d.errors().next().expect("an error");
+        assert_eq!(e.hints(), vec!["import it from where it is declared: `use sal.fs::{ OpenFlags }`"]);
+    }
+
+    #[test]
+    fn private_imports_of_program_modules_are_shown_with_both_fixes() {
+        let dir = std::env::temp_dir().join("oof-private-imports");
+        let mut sources = Overlay::default();
+        sources.set(dir.join("main.oof"), "use .geo::{ Point }\nu8 main() { 0 }\n".into());
+        sources.set(dir.join("geo.oof"), "use .shapes::{ Point }\n".into());
+        sources.set(dir.join("shapes.oof"), "@copy pub struct Point(i32 x)\n".into());
+        let mut diags = Diags::default();
+        let p = load_program_from(&dir.join("main.oof"), &sources, &mut diags);
+        let e = diags.errors().next().expect("an error");
+        assert_eq!(e.msg, "'Point' is imported by module 'src.geo' but not re-exported");
+        let geo = p.module_named("src.geo").unwrap();
+        assert_eq!(e.labels.len(), 1, "{:?}", e.labels);
+        assert_eq!((e.labels[0].module, e.labels[0].msg.as_str()), (geo, "imported here without `pub`"));
+        assert_eq!(&p.module(geo).source[e.labels[0].span.lo..e.labels[0].span.hi], "Point");
+        assert_eq!(
+            e.hints(),
+            vec![
+                "import it from where it is declared: `use src.shapes::{ Point }`",
+                "or re-export it: make the import `pub use` in module 'src.geo'",
+            ]
+        );
+        // with `pub use` it is accepted
+        sources.set(dir.join("geo.oof"), "pub use .shapes::{ Point }\n".into());
+        let mut diags = Diags::default();
+        load_program_from(&dir.join("main.oof"), &sources, &mut diags);
+        assert!(!diags.has_errors(), "{:?}", diags.list);
     }
 
     #[test]

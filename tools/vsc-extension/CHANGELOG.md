@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The copies of the library sources that go to definition opens (`<cache>/oof/liboof-*/`) are read-only in the
+  editor (configuration default of `files.readonlyInclude`).
 - Attributes are one token with their arguments (`@impl(Clone, Fmt)`; `impl` is no keyword there), of the semantic
   token type `attribute`, coloured violet and bold by default (configuration defaults of the extension).
 - f-strings (`f"x = {x:>8}"`, 0.0.7): the holes are coloured as code, `{{`/`}}` as escapes and the format

@@ -13,10 +13,12 @@
 //! - [`analysis`]: running the pipeline, collecting the diagnostics of every file and keeping the front end output
 //! - [`features`]: the answers to the document requests
 //! - [`convert`]: compiler diagnostics and byte offsets to LSP diagnostics and positions
+//! - [`library`]: read-only copies of the embedded library sources, so that navigation can open them
 
 mod analysis;
 mod convert;
 mod features;
+mod library;
 mod requests;
 mod server;
 mod transport;

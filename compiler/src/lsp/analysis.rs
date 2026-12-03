@@ -29,6 +29,7 @@ use crate::passes::resolver::{Binding, Overlay, Program};
 use crate::utils::diag::Diag;
 
 use super::convert::{DiagSource, ProgramFiles};
+use super::library::{document_path, is_library_file};
 
 /// The diagnostics of every file, by URI. Files of checked programs without diagnostics have an empty entry, so
 /// that their old diagnostics are cleared.
@@ -58,9 +59,9 @@ impl ProgramAnalysis {
         ProgramAnalysis { program, typed, symbols, diags, residual: Vec::new(), back_end_pending }
     }
 
-    /// The module of the program whose file is `path`.
+    /// The module of the program whose file is `path` (for a library module: its copy, see [`document_path`]).
     pub fn module_of(&self, path: &Path) -> Option<ModuleId> {
-        self.program.modules.iter().find(|m| m.file == path).map(|m| m.id)
+        self.program.modules.iter().find(|m| document_path(m).is_some_and(|file| file == path)).map(|m| m.id)
     }
 
     /// The diagnostics of the program's files: the errors and warnings of the passes and the remaining runtime
@@ -101,12 +102,13 @@ impl Analysis {
         self.owners.get(path).is_some_and(|i| declares_main(&self.programs[*i].program))
     }
 
-    /// Adds a program checked by the front end; a complete program takes over its files.
+    /// Adds a program checked by the front end; a complete program takes over its files (and those of the library
+    /// modules it uses).
     fn add(&mut self, analysis: ProgramAnalysis) {
         let complete = declares_main(&analysis.program);
         let index = self.programs.len();
-        for module in &analysis.program.modules {
-            let owner = self.owners.entry(module.file.clone()).or_insert(index);
+        for file in analysis.program.modules.iter().filter_map(document_path) {
+            let owner = self.owners.entry(file).or_insert(index);
             if complete {
                 *owner = index;
             }
@@ -207,11 +209,12 @@ impl BackEndInput {
     }
 }
 
-/// Runs the front end on the programs rooted at the open documents `roots` (contents taken from `sources`).
+/// Runs the front end on the programs rooted at the open documents `roots` (contents taken from `sources`). Open
+/// library files are not roots: they are answered by the programs that use their modules.
 pub fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay) -> Analysis {
     let mut out = Analysis::default();
     for root in roots {
-        if !out.in_complete_program(root) {
+        if !is_library_file(root) && !out.in_complete_program(root) {
             out.add(ProgramAnalysis::new(driver::front_end(root, sources)));
         }
     }

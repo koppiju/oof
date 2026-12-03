@@ -94,15 +94,10 @@ impl<'p> Checker<'p> {
         let target_name = target_name.clone();
         let found = self.program.module(target).names.get(&entry.name.name).cloned();
         match found {
-            Some(Binding::Def(s)) if matches!(self.program.def(s).kind, DefKind::Struct | DefKind::Enum) => {
-                if !self.program.def(s).is_pub {
-                    let label = self.def_label(s, "declared here without `pub`");
-                    let d = self
-                        .err(entry.name.span, format!("`{}` is private to module `{target_name}`", entry.name.name))
-                        .with_label(label)
-                        .note("only public types of another module can be extended")
-                        .hint(format!("declare `{}` `pub` in module `{target_name}`", entry.name.name));
-                    self.emit(d);
+            Some(b @ Binding::Def(s)) if matches!(self.program.def(s).kind, DefKind::Struct | DefKind::Enum) => {
+                if !self.program.is_exported(target, &entry.name.name, &b) {
+                    let d = self.program.not_exported_error(module, entry.name.span, target, &entry.name.name, &b);
+                    self.emit(d.note("only public types of another module can be extended"));
                 }
                 Some(s)
             }

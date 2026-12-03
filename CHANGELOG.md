@@ -24,7 +24,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   receiver. Slices `[]T` do not convert (that would hide a copy of any length); the error says so and how to copy
   explicitly. The conversion allocates: a `@noalloc` function rejects it at the converted expression, and
   `--report=allocs` lists it.
-- An f-string becomes text where `[char]` or `[]char` is expected, as with `.to_str()`: `take(f"item {n}")`,
+- An f-string becomes text where `[char]`, `[]char` or an `@implicit` ext type of text (`Path`) is expected, as
+  with `.to_str()`: `take(f"item {n}")`,
   `[char] label(u32 n) { f"item {n}" }`.
 - Collection literals (D200): an array literal initializes a library collection where one is expected,
   `Set[u8] s = [1, 2]`, `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`, through the collection's associated
@@ -37,6 +38,14 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   still prints as text.
 - A call through a module that is not imported (`io::println(..)` without `use std.io`) is reported as such, with
   the `use` item as the fix.
+- Language server: go to definition, find references and hover lead into the sources of liboof (`std`, `sal`,
+  `cix`). The server writes read-only copies of the embedded library into the cache directory
+  (`<cache>/oof/liboof-<version>-<fingerprint>/`); an open library file gets hover, further go to definition, the
+  outline and semantic tokens from the program using it, and no diagnostics.
+- A name imported with a private `use` is no longer part of the module's interface, as the language reference
+  specifies: `use std.fs::{ OpenFlags }` is an error ("imported by module 'std.fs' but not re-exported") with
+  the hint to import it from `sal.fs`. The prelude re-exports `Eq`, `Ord`, `Ordering`, `Fmt` and `Formatter` with
+  `pub use`.
 
 ## 0.0.4 — 2026-11-26
 

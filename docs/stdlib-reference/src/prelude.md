@@ -55,7 +55,7 @@ u8 main() {
     swap(&mut a, &mut b)
     old := replace(&mut a, 10)
     io::println(f"a = {a}, b = {b}, old = {old}")
-    t := Tags(new ['x', 'y'])
+    t := Tags(['x', 'y'])
     mut u := t.clone()
     u.names.push('z')
     io::println(f"{t.names.len} {u.names.len}")

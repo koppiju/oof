@@ -19,6 +19,9 @@ Language support for oof (`.oof`) files:
 - *(since 0.0.6)* completion (names in scope, fields and methods after `.`, items after `::`, keywords), signature
   help, rename across the modules of a program, semantic colouring (types and values told apart, mutable variables
   marked) and quick fixes for diagnostics with a mechanical fix (e.g. `class` → `struct`).
+- go to definition into the library (`std`, `sal`, `cix`): the server opens read-only copies of the library
+  sources from the cache directory, which the extension marks read-only (`files.readonlyInclude` default
+  `**/oof/liboof-*/**`).
 
 ## Colours
 

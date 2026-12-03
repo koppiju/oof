@@ -403,19 +403,14 @@ impl FileView<'_> {
         }
     }
 
-    /// The items of the module `m` that may be named here: all of this module's, the public ones of others.
+    /// The items of the module `m` that may be named here: all of this module's, the public ones of others. Each
+    /// is labelled with the name it is bound to in `m`, which differs from its declaration for an import renamed
+    /// with `as` (`pub use sal.fs::{ FileKind as Kind }` offers `Kind`).
     fn module_items(&self, m: ModuleId) -> Vec<CompletionItem> {
         let names = &self.analysis.program.module(m).names;
-        let visible = names.values().filter(|b| m == self.module || self.public_binding(b));
-        visible.flat_map(|b| self.binding_items(b)).collect()
-    }
-
-    fn public_binding(&self, b: &Binding) -> bool {
-        match b {
-            Binding::Def(d) => self.accessible(*d),
-            Binding::Fns(fs) => fs.iter().any(|f| self.accessible(*f)),
-            Binding::Module(_) => false,
-        }
+        let program = &self.analysis.program;
+        let visible = names.iter().filter(|(name, b)| m == self.module || program.is_exported(m, name, b));
+        visible.flat_map(|(name, b)| self.binding_items(b).into_iter().map(|item| bound_as(item, name))).collect()
     }
 
     /// The items for what a name of a namespace is bound to (one per overload of a function).
@@ -502,6 +497,15 @@ fn bound_holds(typed: &Typed, tr: DefId, ty: TyId) -> bool {
         return true;
     }
     typed.generic.impls.iter().any(|i| i.trait_ == tr && typed.types.instance_args(i.self_ty, ty).is_some())
+}
+
+/// `item` labelled `name`, the name it is bound to (see [`FileView::module_items`]).
+pub(super) fn bound_as(item: CompletionItem, name: &str) -> CompletionItem {
+    if item.label == name {
+        return item;
+    }
+    let sort_text = item.sort_text.as_ref().map(|t| t.replacen(&item.label, name, 1));
+    CompletionItem { label: name.to_string(), sort_text, ..item }
 }
 
 /// An item with a label, a kind and a detail.

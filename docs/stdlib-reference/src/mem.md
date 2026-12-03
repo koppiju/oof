@@ -52,7 +52,7 @@ u8 main() {
     a.fill(7)
     mut grown := b.to_array()
     grown.append(&a)
-    io::println(f"{copied} {b[1]} {grown.len} {grown == new [1, 2, 7, 7, 7, 7]} {mem::size_of[u64]()}")
+    io::println(f"{copied} {b[1]} {grown.len} {grown == [1, 2, 7, 7, 7, 7]} {mem::size_of[u64]()}")
     0
 }
 ```

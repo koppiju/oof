@@ -57,6 +57,9 @@
       }
     }],
     "configurationDefaults": {
+      "files.readonlyInclude": {
+        "**/oof/liboof-*/**": true
+      },
       "editor.semanticTokenColorCustomizations": {
         "rules": {
           "attribute:oof": { "foreground": "#B180D7", "bold": true }

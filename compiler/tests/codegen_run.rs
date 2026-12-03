@@ -40,6 +40,7 @@ impl World {
             names: HashMap::new(),
             globs: vec![],
             uses: vec![],
+            exports: Default::default(),
         });
         program.root = ModuleId(0);
         let (types, common) = Types::new();

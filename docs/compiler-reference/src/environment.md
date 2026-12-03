@@ -6,3 +6,4 @@
 | `OOFC_CFLAGS` | additional flags for the C compiler, separated by whitespace, appended after the default flags (e.g. `OOFC_CFLAGS="-O2 -march=native"`, or `-fsanitize=address,undefined` when testing the runtime) |
 | `NO_COLOR` | when set to a non-empty value, `--color=auto` prints no colours |
 | `OOFC_DUMP_MIR` | when set, `oofc build` and `oofc check` print the MIR of every function and the chosen object header layouts to standard error (for debugging the compiler) |
+| `XDG_CACHE_HOME` | *since 0.0.12 (preview)*: the cache directory of the language server, which writes read-only copies of the library sources there for [navigating into the library](editors.md#navigating-into-the-library) (default `~/.cache`, on macOS `~/Library/Caches`) |
