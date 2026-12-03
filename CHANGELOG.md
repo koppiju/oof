@@ -32,6 +32,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   name a generic type without type arguments when it has an initializer, `Set s = [1, 2]`, `Map m = make()`; the
   arguments are taken from the initializer. The literal allocates (`@noalloc`, `--report=allocs`). New warning
   `duplicate_key` for a constant key given twice in a map literal.
+- Arrays, slices and growable arrays of formattable elements implement `Fmt` (D203): `f"{v}"` writes `[1, 2, 3]`,
+  nested sequences nest, `#` reaches the elements, and a `T: Fmt` bound accepts them. Text (`[char]`, `[]char`)
+  still prints as text.
+- A call through a module that is not imported (`io::println(..)` without `use std.io`) is reported as such, with
+  the `use` item as the fix.
 
 ## 0.0.4 — 2026-11-26
 

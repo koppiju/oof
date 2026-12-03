@@ -308,3 +308,26 @@ fn calling_a_function_pointer_field_like_a_method() {
     assert!(fixed.contains("return (r.handler)(3) as u8"), "{fixed}");
     ok(&fixed);
 }
+
+/// A call through a module that is not imported names the module, with the `use` item as the fix; an f-string
+/// argument is not reported on its own.
+#[test]
+fn calls_through_modules_that_are_not_imported() {
+    let src = "u8 main() {\n    x := 5\n    io::println(f\"{x}\")\n    0\n}\n";
+    let (_, diags) = check(src);
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert_eq!(errors, ["cannot find the module `io`: it is not imported"]);
+    assert!(fixed(src, "cannot find the module").starts_with("use std.io\nu8 main()"));
+    err("u8 main() { foo::bar(1)\n0 }", "import the module with `use` (`use a.foo` binds `foo`)");
+}
+
+/// Arrays, slices and growable arrays implement `Fmt` when their elements do (D203), also for trait bounds; the
+/// specifications other than `#` do not apply to them.
+#[test]
+fn sequences_of_formattable_elements_are_formattable() {
+    let src = "use std.io\nu0 show[T: Fmt](T x) { io::println(f\"{x}\") }\n@copy struct P(i32 x)\n";
+    let main = |body: &str| format!("{src}u8 main() {{ {body}; 0 }}");
+    ok(&main("[u32] v = new [1, 2]\nshow(v)\n[u8; 2] a = [1, 2]\nio::println(f\"{a} {a[..]} {a:#}\")"));
+    err(&main("[P] v = new [P(1)]\nio::println(f\"{v}\")"), "a sequence is formatted (`[a, b]`) when its element type");
+    err(&main("[u8; 2] a = [1, 2]\nio::println(f\"{a:x}\")"), "does not apply to a value of type `[u8; 2]`");
+}

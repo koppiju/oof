@@ -1,0 +1,24 @@
+//@ run
+// Arrays, slices and growable arrays of formattable elements are written as `[a, b, c]` (D203); text stays text.
+use std.io
+@impl(Fmt)
+enum Color(Red, Green)
+@impl(Fmt)
+struct Bag([u32] items, ?u8 x)
+u0 show[T: Fmt](T x) { io::println(f"<{x}>") }
+u8 main() {
+    [u8; 3] a = [1, 2, 3]
+    [u32] v = new [10, 20]
+    []u8 s = a[1..]
+    [[u8; 2]; 2] grid = [[1, 2], [3, 4]]
+    [char] t = "text"
+    [Color; 2] cs = [Color::Red, Color::Green]
+    io::println(f"{a} {v} {s} {grid} {t} {cs} {cs:#}")
+    show(v)
+    show(a[..])
+    [?u8; 2] o = [some(1), none]
+    io::println(f"{Bag(new [1], some(3))} {o}")
+    [char] str = f"{a}"
+    io::println(str)
+    0
+}

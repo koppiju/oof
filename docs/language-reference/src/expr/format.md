@@ -41,11 +41,18 @@ the writes of the text before them. Its value must be *formattable*:
 | `[]char`, `[char; N]` (string literals `&[char; N]` are links to one), `[char]` | the bytes of the string |
 | error set types (*since 0.0.7, D154*) | the error id, `NOT_FOUND`; with `#` qualified by its set, `IoErr::NOT_FOUND` |
 | optionals `?T` of formattable `T` (*since 0.0.7, D156*) | `none`, or `some(..)` with the payload |
+| arrays `[T; N]`, slices `[]T` and growable arrays `[T]` of formattable `T` other than `char` (*since 0.0.14, D203*) | `[1, 2, 3]`, each element by its own formatting; nested sequences `[[1, 2], [3]]` |
 | types implementing [`Fmt`](../../../stdlib-reference/book/fmt.html) | as their `fmt` writes them |
 
 Links and owners are formatted as their targets (`{r}` with `r: &Point` formats the `Point`); a value is never
-moved or copied by a hole, it is read in place. Other types (optionals of types without `Fmt`, arrays of numbers,
-enums without `Fmt`) are errors with a hint: implement `Fmt`, or match the value and format its parts.
+moved or copied by a hole, it is read in place. Other types (optionals or sequences of types without `Fmt`, enums
+without `Fmt`) are errors with a hint: implement `Fmt`, or match the value and format its parts.
+
+A sequence of characters is text, never a list: `[char]`, `[]char` and `[char; N]` print their bytes, and there is
+no form that writes them as `['a', 'b']` (format the characters one by one for that). A sequence passes its formatter
+on to its elements, so `{a:#}` writes each element in its alternate form, `[Color::Red, Color::Green]`, as a derived
+`Fmt` does for fields. The other specifications (`{a:x}`, widths) do not apply to a sequence, as to any value written
+by its `Fmt`: the formatter carries only the alternate form, so they are an error; format the elements for them.
 `@impl(Fmt)` lets the compiler implement `Fmt` for a struct whose fields are formattable, `Point(x: 1, y: -2)`, and
 for an enum, `Some(3)` (with `#` `Option::Some(3)`).
 

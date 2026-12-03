@@ -425,14 +425,18 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, strings (`[]char`, `[N]char`,
-    /// `[char]`), error sets (every one, D154), optionals and owners of `Fmt` types (D156), the structs and enums
-    /// declared `@impl(Fmt)` whose fields are formattable members, and the tuples whose elements are formattable
-    /// members (D153: a link element is written shallowly as `&T`, as in a derived `Fmt`).
+    /// `[char]`), arrays, slices and growable arrays of `Fmt` elements (D203), error sets (every one, D154),
+    /// optionals and owners of `Fmt` types (D156), the structs and enums declared `@impl(Fmt)` whose fields are
+    /// formattable members, and the tuples whose elements are formattable members (D153: a link element is written
+    /// shallowly as `&T`, as in a derived `Fmt`).
     pub(super) fn is_intrinsic_fmt(&mut self, ty: TyId) -> bool {
         let Some(fmt) = self.lang.fmt else { return false };
         match self.kind_of(ty) {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => true,
-            TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => elem == self.common.char,
+            // text, or `[a, b, c]` (D203)
+            TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
+                elem == self.common.char || self.implements(elem, fmt)
+            }
             TyKind::Optional(t) | TyKind::Owner { target: t, .. } => self.implements(t, fmt),
             TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_fmt.contains(&def) => {
                 let fields = self.member_tys(def, &args);

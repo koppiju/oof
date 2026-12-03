@@ -387,7 +387,10 @@ pub trait Ord {
 ```
 
 The language implements `Eq` for every type with a built-in `==` and `Ord` for every type with a built-in `<`
-(integers, floating point types, `char`, raw pointers); these implementations cannot be written by hand. `std.cmp`
+(integers, floating point types, `char`, raw pointers); these implementations cannot be written by hand. It also
+implements `Fmt` for numbers, `u1`, `char`, text, error sets, optionals of `Fmt` types and, *since 0.0.14* (D203),
+arrays, slices and growable arrays of `Fmt` elements (`[1, 2, 3]`), so that `show[T: Fmt](T x)` accepts a `[u32]`
+(see [Formatting](../expr/format.md#holes)). `std.cmp`
 also provides the generic functions `max` and `min`.
 
 `Ord` does not include `Eq`: traits have no supertraits, so a type parameter that is compared with `<` and with `==`

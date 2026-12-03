@@ -342,6 +342,9 @@ impl<'p> Checker<'p> {
             | TyKind::Param { .. }
             | TyKind::Ext { .. }
             | TyKind::Optional(_)
+            | TyKind::Slice { .. }
+            | TyKind::Array { .. }
+            | TyKind::Buffer(_)
                 if self.lang.fmt.is_some_and(|f| self.implements(t, f)) =>
             {
                 Some(HoleKind::Fmt)
@@ -350,12 +353,21 @@ impl<'p> Checker<'p> {
                 let ts = self.ty_str(t);
                 let d = self
                     .err(span, format!("a value of type `{ts}` cannot be formatted"))
-                    .note("formattable are numbers, `u1`, `char`, strings, error ids and the types implementing `Fmt`");
+                    .note(
+                        "formattable are numbers, `u1`, `char`, strings, error ids, arrays, slices and growable arrays \
+                         of formattable elements, and the types implementing `Fmt`",
+                    );
                 let d = match k {
                     TyKind::Struct { .. } => {
                         d.hint(format!("add `@impl(Fmt)` to the declaration of `{ts}`, or implement `Fmt` for it"))
                     }
                     TyKind::Param { name, .. } => d.hint(format!("add the bound `{name}: Fmt` to the type parameter")),
+                    TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
+                        let es = self.ty_str(elem);
+                        let why = "a sequence is formatted (`[a, b]`) when its element type implements `Fmt`";
+                        d.note(format!("{why}, and `{es}` does not"))
+                            .hint(format!("implement `Fmt` for `{es}`, or format the elements one by one"))
+                    }
                     TyKind::Optional(t) => {
                         let ps = self.ty_str(t);
                         d.note(format!("an optional is formatted (`none`, `some(..)`) when its payload type implements `Fmt`, and `{ps}` does not"))

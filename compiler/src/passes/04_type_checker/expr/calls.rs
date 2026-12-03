@@ -19,8 +19,8 @@ use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
-use crate::passes::resolver::{Binding, is_stderr_print};
-use crate::utils::diag::Diag;
+use crate::passes::resolver::{Binding, Layer, Library, is_stderr_print};
+use crate::utils::diag::{Diag, Fix};
 use crate::passes::type_checker::types::primitive;
 use crate::passes::type_checker::{Checker, path_str, plural};
 
@@ -187,6 +187,7 @@ impl<'p> Checker<'p> {
             }
             None => match self.type_path_trait_fn(path) {
                 Ok(Some((member, self_ty))) => self.call_trait_fn(member, Some(self_ty), args, ex, span, origin),
+                Ok(None) if self.reports_unknown_module(path, callee.span) => self.reject_call(args, span, origin),
                 Ok(None) => {
                     let last = &path.segments[path.segments.len() - 1].name;
                     let d = self.err(callee.span, format!("cannot find function `{}` in this scope", name));
@@ -403,8 +404,42 @@ impl<'p> Checker<'p> {
 
     /// The result of a call that was rejected (after reporting the error): the arguments are still checked.
     pub(super) fn reject_call(&mut self, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
-        self.check_args_unhinted(args);
+        // the arguments are checked for their own errors; an f-string is checked as if converted, since the call
+        // that could take it is unknown
+        for a in args {
+            match &unparen(&a.value).kind {
+                ast::ExprKind::FStr(parts) => self.fstring_to_str(parts, a.value.span, a.value.id),
+                _ => self.check_expr(&a.value, Expect::None),
+            };
+        }
         self.error_expr(span, origin)
+    }
+
+    /// Reports the call path `path` (at `span`) whose first segment names no module, type or other item of the
+    /// current module, such as `io::println` without `use std.io`; returns whether it did.
+    fn reports_unknown_module(&mut self, path: &ast::Path, span: Span) -> bool {
+        let [first, .., _] = path.segments.as_slice() else { return false };
+        let known = self.lookup_param(&first.name).is_some() || self.program.lookup(self.module, &first.name).is_some();
+        if first.name == "Self" || known {
+            return false;
+        }
+        let name = &first.name;
+        let d = self
+            .err(span, format!("cannot find the module `{name}`: it is not imported"))
+            .local_label(first.span, format!("`{name}` names no module, type or item of this module"))
+            .note(format!("a call `{name}::f(..)` names a function of the module `{name}`, which a `use` item imports"));
+        let library = Library::embedded();
+        // the standard library first, then the lower layers
+        let mut modules = Layer::ALL.into_iter().rev().map(|l| format!("{}.{name}", l.root()));
+        let d = match modules.find(|m| library.source(m).is_some()) {
+            Some(m) => {
+                let title = format!("import the module: `use {m}`");
+                d.fix(Fix::replace(title, Span::new(0, 0), format!("use {m}\n")))
+            }
+            None => d.hint(format!("import the module with `use` (`use a.{name}` binds `{name}`), or correct the name")),
+        };
+        self.emit(d);
+        true
     }
 
     /// `u32(x)` is `x` converted to `u32`.
