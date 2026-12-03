@@ -166,3 +166,110 @@ fn unlinked_of_a_field_ignores_links_into_its_object() {
     // only the test of the assumption stays: the overwrite of `bx.item` is proven by it
     assert_eq!(residual(&verdicts), 1, "{verdicts:?}");
 }
+
+/// Tree nodes whose children may link to each other (stored links keep the lifetime checks of overwrites), with
+/// helpers that link two nodes, that store a node into the left child of a node they are given, and that return new
+/// nodes (`leaf` always with `none` children, `either` with a given right child on one path, `same` the node it is
+/// given).
+const TREE: &str = "struct T(i32 v, ?*mut T left, ?*mut T right, ?&T peer)\n\
+                    u0 link(&mut T a, &T b) { a.peer = some(b) }\n\
+                    u0 fill(&mut T n, *mut T x) { n.left = some(x) }\n\
+                    *mut T pass(*mut T n, *mut T x) { fill(&mut *n, x)\n n }\n\
+                    *mut T leaf(i32 v) { new T(v, none, none, none) }\n\
+                    *mut T same(*mut T n) { n }\n\
+                    *mut T either(i32 v, ?*mut T x) { if v > 0 { return new T(v, none, none, none) }\n \
+                    new T(v, none, x, none) }\n";
+
+/// `build` constructing `t` with the left child `left` (an expression that may use the parameter `first`, which
+/// `main` links to), building two linked children (calls between the construction and the stores), running `before`
+/// and storing the children into `t`.
+fn tree(left: &str, before: &str) -> String {
+    format!(
+        "{TREE}*mut T build(i32 d, ?*mut T first) {{ mut t := new T(d, {left}, none, none)\n \
+         mut l := new T(0, none, none, none)\n r := new T(1, none, none, none)\n link(&mut *l, &*r)\n \
+         {before}\n t.left = some(l)\n t.right = some(r)\n t }}\n\
+         u8 main() {{ f := new T(2, none, none, none)\n mut g := new T(3, none, none, none)\n link(&mut *g, &*f)\n \
+         t := build(3, some(f))\n 0 }}"
+    )
+}
+
+/// The number of residual lifetime checks of overwrites in `build` whose description names `field`.
+fn overwrite_checks_in_build(src: &str, field: &str) -> usize {
+    let o = run(src);
+    let build = o.def("build");
+    let overwrite = |e: &&crate::datastructures::instrumentation::Classified| {
+        e.info.id.item == build
+            && e.info.id.kind == RtKind::LifetimeCheck
+            && e.info.description.contains(&format!("overwriting `{field}`"))
+    };
+    o.hbc.table.entries.iter().filter(overwrite).filter(|e| matches!(e.verdict, Verdict::Residual(_))).count()
+}
+
+/// The number of residual lifetime checks of the stores into `t` in `build`.
+fn overwrites_checked(src: &str) -> usize {
+    overwrite_checks_in_build(src, "t.left") + overwrite_checks_in_build(src, "t.right")
+}
+
+/// D188 E: the fields of a new object built from `none` are `none`; nothing but `t` reaches the object, so the call
+/// linking the children and the store into `t.left` (a write the other field cannot see) keep the fact, and both
+/// stores destroy nothing.
+#[test]
+fn fields_of_a_fresh_object_are_none_across_calls() {
+    assert_eq!(overwrites_checked(&tree("none", "")), 0);
+    // also through a temporary holding `none`
+    let temporary = tree("n0", "").replace("mut t := ", "?*mut T n0 = none\n mut t := ");
+    assert_eq!(overwrites_checked(&temporary), 0, "{temporary}");
+    // and for a struct value in a local (no `new`)
+    let local = tree("none", "")
+        .replace("mut t := new T(", "mut t := T(")
+        .replace("\n t }", "\n new T(0, none, none, none) }");
+    assert_eq!(overwrites_checked(&local), 0, "{local}");
+    // a move keeps what is known about the object
+    assert_eq!(overwrites_checked(&tree("none", "mut u := t\n t = u")), 0);
+}
+
+/// A field that may hold an object keeps its check.
+#[test]
+fn a_field_constructed_with_a_value_keeps_its_check() {
+    assert_eq!(overwrite_checks_in_build(&tree("first", ""), "t.left"), 1);
+}
+
+/// D188 E: the fact ends at every action that may write the field: a direct store, a store through a link into
+/// the object, a callee given a link into it, a link to the variable itself, the object moved into a callee and back.
+#[test]
+fn the_fresh_none_fact_ends_at_a_possible_write() {
+    // the node stored before is linked to, so destroying it is checked
+    let linked = "r2 := new T(2, none, none, none)\n link(&mut *l, &*r2)\n";
+    let unchecked: Vec<&str> = [
+        "t.left = some(r2)",
+        "p := &mut *t\n p.left = some(r2)",
+        "fill(&mut *t, r2)",
+        "mut &mut *mut T s = &mut t\n fill(&mut **s, r2)",
+        "t = pass(t, r2)",
+        "discard replace(&mut t.left, some(r2))",
+    ]
+    .into_iter()
+    .filter(|before| overwrite_checks_in_build(&tree("none", &format!("{linked}{before}")), "t.left") != 1)
+    .collect();
+    assert!(unchecked.is_empty(), "the store into `t.left` is not checked after {unchecked:?}");
+}
+
+/// A recursive tree builder whose node `t` comes from `init` (an expression that may use the parameter `first`).
+fn recursive_tree(init: &str) -> String {
+    format!(
+        "{TREE}*mut T build(i32 d, ?*mut T first) {{ mut t := {init}\n if d > 0 {{ mut l := build(d - 1, none)\n \
+         r := build(d - 1, none)\n link(&mut *l, &*r)\n t.left = some(l)\n t.right = some(r) }}\n t }}\n\
+         u8 main() {{ t := build(3, none)\n 0 }}"
+    )
+}
+
+/// D188 E: a function that returns a new object with `none` fields on every return (and creates no link into it)
+/// tells its callers so; a function where one return may hold a child does not, nor does one returning an object it
+/// was given.
+#[test]
+fn fields_of_an_object_returned_new_are_none() {
+    assert_eq!(overwrites_checked(&recursive_tree("leaf(d)")), 0);
+    assert_eq!(overwrite_checks_in_build(&recursive_tree("either(d, first)"), "t.right"), 1);
+    // an object passed through a parameter is not new to the callee, whatever the caller knew
+    assert!(overwrites_checked(&recursive_tree("same(leaf(d))")) > 0);
+}

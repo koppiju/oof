@@ -1,0 +1,21 @@
+//@ run
+//@ report: 1 check (with 1 bookkeeping operation), 0 unsafe in 2 functions
+// D188 E, the negative case: the node is built with a child that a sibling links to, so storing a new child into
+// `t.left` destroys it while the link may still exist. The store keeps its lifetime check (and the link count it
+// reads); here the link is gone before the store, so the check succeeds.
+use std.io
+
+struct Node(i64 v, ?*mut Node left, ?*mut Node right, ?&Node sibling)
+
+u0 link(&mut Node a, &Node b) { a.sibling = some(b) }
+
+u8 main() {
+    first := new Node(2, none, none, none)
+    mut other := new Node(3, none, none, none)
+    link(&mut *other, &*first)
+    other.sibling = none
+    mut t := new Node(1, some(first), none, none)
+    t.left = some(new Node(4, none, none, none))
+    io::println(f"{t.left?!.v} {other.v}")
+    0
+}

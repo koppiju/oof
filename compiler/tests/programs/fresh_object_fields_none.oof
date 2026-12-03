@@ -1,0 +1,45 @@
+//@ run
+//@ report: 3 checks (with 0 bookkeeping operations), 0 unsafe in 3 functions
+// D188 E: the fields of a new object built with `none` are `none` until something may write them. `build` stores
+// the children into a node it has just allocated, after calls (the recursion, `link`); nothing but `t` reaches the
+// new node, so neither store destroys anything and neither is checked, although nodes link to their siblings (before:
+// a check of the store into `t.right` and the count of the stored sibling link). Only the stack checks of the
+// recursions remain.
+use std.io
+
+struct Node(i64 v, ?*mut Node left, ?*mut Node right, ?&Node sibling)
+
+u0 link(&mut Node a, &Node b) { a.sibling = some(b) }
+
+*mut Node build(u32 depth, i64 v) {
+    mut t := new Node(v, none, none, none)
+    if depth > 0 {
+        mut l := build(depth - 1, 2 * v)
+        r := build(depth - 1, 2 * v + 1)
+        link(&mut *l, &*r)
+        t.left = some(l)
+        t.right = some(r)
+    }
+    t
+}
+
+i64 sum(&Node t) {
+    mut i64 n = t.v
+    if some(l) = &t.left { n += sum(l) }
+    if some(r) = &t.right { n += sum(r) }
+    n
+}
+
+i64 siblings(&Node t) {
+    mut i64 n = 0
+    if some(s) = &t.sibling { n += s.v }
+    if some(l) = &t.left { n += siblings(l) }
+    if some(r) = &t.right { n += siblings(r) }
+    n
+}
+
+u8 main() {
+    t := build(5, 1)
+    io::println(f"sum {sum(&*t)} siblings {siblings(&*t)}")
+    0
+}

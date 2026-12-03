@@ -230,8 +230,9 @@ impl Checks<'_, '_> {
         };
         let place = self.rel.tcx.place_desc(&self.body.locals, &source);
         let what = format!(
-            "the compiler knows that `{place}` is `none` only after a failed `some(..)` test or after `none` was \
-             assigned to it (with no later write), and neither is the case here"
+            "the compiler knows that `{place}` is `none` only after a failed `some(..)` test, after `none` was \
+             assigned to it, or in a new object built with `none` there (each with no later write that may reach \
+             it), and none of these is the case here"
         );
         Some(Reason::new(ReasonKind::MaybeSome, what))
     }
