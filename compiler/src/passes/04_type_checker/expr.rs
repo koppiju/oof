@@ -6,6 +6,7 @@ mod bare_variants;
 mod blocks;
 mod calls;
 mod collect;
+mod collections;
 mod concurrency;
 mod control_flow;
 mod errors;
@@ -555,8 +556,22 @@ impl<'p> Checker<'p> {
     // array literals (`docs/language-reference/src/types/arrays.md`)
     // --------------------------------------------------------------------------------------------
 
-    /// `[a, b, c]`: the elements have one common type, taken from the expected array type if there is one.
+    /// `[a, b, c]`: the elements have one common type, taken from the expected array type if there is one. Where a
+    /// library collection is expected, the literal initializes it (`collections.rs`).
     fn check_list(&mut self, xs: &[ast::Expr], ex: Expect, span: Span, origin: ast::NodeId) -> ExprId {
+        if let Some(t) = ex.ty().map(|t| self.resolve(t))
+            && let Some(fe) = self.collection_ctor(t)
+        {
+            return self.check_collection_literal(xs, fe, t, span, origin);
+        }
+        let (ids, elem) = self.check_list_elements(xs, ex, span);
+        let ty = self.types.intern(TyKind::Array { elem, len: xs.len() as u64 });
+        self.add_expr(ExprKind::List(ids), ty, span, origin)
+    }
+
+    /// The elements of the list literal `xs` (at `span`) and their common type, taken from the expected array type
+    /// if there is one; `never` for an empty list without one.
+    fn check_list_elements(&mut self, xs: &[ast::Expr], ex: Expect, span: Span) -> (Vec<ExprId>, TyId) {
         let elem_expect = match ex.ty().map(|t| self.kind_of(t)) {
             Some(TyKind::Array { elem, .. } | TyKind::Buffer(elem)) => Some(elem),
             _ => None,
@@ -605,8 +620,7 @@ impl<'p> Checker<'p> {
                 "store values of another type, or count the elements instead",
             );
         }
-        let ty = self.types.intern(TyKind::Array { elem, len: xs.len() as u64 });
-        self.add_expr(ExprKind::List(ids), ty, span, origin)
+        (ids, elem)
     }
 
     /// `[e; n]` with a constant `n`; only copy values can be repeated.

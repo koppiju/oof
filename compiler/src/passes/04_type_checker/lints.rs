@@ -10,6 +10,7 @@
 //! - `imports`: `use` items whose names nothing uses,
 //! - `unreachable`: statements after an expression that never completes (`return`, `break`, a call of a function
 //!   returning `never`, ...),
+//! - `duplicate_keys`: map literals that give a constant key twice,
 //! - `constants`: arithmetic on constants that always overflows, divisions by a constant zero and shifts by a
 //!   constant amount not below the width (errors: the operation would panic whenever it runs).
 //!
@@ -17,6 +18,7 @@
 //! module, silences it there ([`Allows`]). Names starting with `_` silence the warnings about unused names.
 
 mod constants;
+mod duplicate_keys;
 mod imports;
 mod items;
 mod locals;
@@ -41,11 +43,18 @@ pub enum Lint {
     UnusedImport,
     UnusedItem,
     UnreachableCode,
+    DuplicateKey,
 }
 
 impl Lint {
-    pub const ALL: [Lint; 5] =
-        [Lint::UnusedVariable, Lint::UnusedMut, Lint::UnusedImport, Lint::UnusedItem, Lint::UnreachableCode];
+    pub const ALL: [Lint; 6] = [
+        Lint::UnusedVariable,
+        Lint::UnusedMut,
+        Lint::UnusedImport,
+        Lint::UnusedItem,
+        Lint::UnreachableCode,
+        Lint::DuplicateKey,
+    ];
 
     /// The name of the lint in `@allow(..)`.
     pub fn name(self) -> &'static str {
@@ -55,6 +64,7 @@ impl Lint {
             Lint::UnusedImport => "unused_import",
             Lint::UnusedItem => "unused_item",
             Lint::UnreachableCode => "unreachable_code",
+            Lint::DuplicateKey => "duplicate_key",
         }
     }
 
@@ -196,6 +206,9 @@ impl<'a> Lints<'a> {
         self.check_locals(def, body);
         if !self.allowed(def, Lint::UnreachableCode) {
             self.unreachable_code(def, body);
+        }
+        if !self.allowed(def, Lint::DuplicateKey) {
+            self.duplicate_keys(def, body);
         }
         self.constant_failures(def, body);
     }

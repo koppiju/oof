@@ -103,17 +103,7 @@ impl<'p> Checker<'p> {
     /// `T x = e`, `x := e`, `mut T x`, `T x: cond = e`, ...: the type is declared or inferred from the initializer.
     fn check_local_decl(&mut self, decl: LocalDecl, span: Span, diverges: &mut bool) -> hir::Stmt {
         let LocalDecl { modifier, ty, name, cond, init } = decl;
-        let declared = ty.map(|t| self.lower_ty(t));
-        let init_id = match (declared, init) {
-            (Some(t), Some(e)) => {
-                let ts = self.ty_str(t);
-                let declared = format!("`{}` is declared with type `{ts}` here", name.name);
-                let because = ty.map(|a| self.here(a.span, declared));
-                Some(self.check_coerce_because(e, t, because))
-            }
-            (None, Some(e)) => Some(self.check_expr(e, Expect::None)),
-            (_, None) => None,
-        };
+        let (declared, init_id) = self.check_declared_init(ty, init, name);
         let ty = match (declared, init_id) {
             (Some(t), _) => t,
             (None, Some(id)) => self.inferred_local_ty(id, name),
@@ -139,6 +129,34 @@ impl<'p> Checker<'p> {
         self.b.info_mut(l).declared_uninit = init.is_none();
         self.declare_local_or_fix(&name.name, l, name.span, assign);
         hir::Stmt::Local { local: l, init: init_id }
+    }
+
+    /// The declared type of a variable (if any) and its checked initializer (if any). A generic type written without
+    /// type arguments takes them from the initializer (`collections.rs`).
+    fn check_declared_init(
+        &mut self,
+        ty: Option<&ast::Type>,
+        init: Option<&ast::Expr>,
+        name: &ast::Ident,
+    ) -> (Option<TyId>, Option<ExprId>) {
+        if let (Some(t), Some(e)) = (ty, init)
+            && let Some(def) = self.generic_without_args(t)
+        {
+            let (id, ty) = self.check_init_inferring_args(def, t, e);
+            return (Some(ty), Some(id));
+        }
+        let declared = ty.map(|t| self.lower_ty(t));
+        let init_id = match (declared, init) {
+            (Some(t), Some(e)) => {
+                let ts = self.ty_str(t);
+                let declared = format!("`{}` is declared with type `{ts}` here", name.name);
+                let because = ty.map(|a| self.here(a.span, declared));
+                Some(self.check_coerce_because(e, t, because))
+            }
+            (None, Some(e)) => Some(self.check_expr(e, Expect::None)),
+            (_, None) => None,
+        };
+        (declared, init_id)
     }
 
     /// The fix that turns `x := e` into `x = e` if `x` names a visible variable of the type `ty` that may be

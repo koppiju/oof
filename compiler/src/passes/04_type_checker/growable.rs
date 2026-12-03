@@ -26,7 +26,13 @@ pub(super) enum GrowableSource {
 impl<'p> Checker<'p> {
     /// Whether `e` (of type `from`) converts to the growable array type `[elem]`, and from what. With `commit`,
     /// inference variables are bound.
-    pub(super) fn growable_source(&mut self, e: ExprId, from: TyId, elem: TyId, commit: bool) -> Option<GrowableSource> {
+    pub(super) fn growable_source(
+        &mut self,
+        e: ExprId,
+        from: TyId,
+        elem: TyId,
+        commit: bool,
+    ) -> Option<GrowableSource> {
         match self.kind_of(from) {
             TyKind::Array { elem: x, .. } => {
                 let x = self.moved_elem_ty(e, x);

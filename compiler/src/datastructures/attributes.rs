@@ -200,7 +200,7 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
             AttrTarget::Impl,
             AttrTarget::Module,
         ],
-        args: &["unused_variable", "unused_mut", "unused_import", "unused_item", "unreachable_code"],
+        args: &["unused_variable", "unused_mut", "unused_import", "unused_item", "unreachable_code", "duplicate_key"],
         optional_args: false,
         doc: "silences the named warnings in the item (`docs/compiler-reference/src/warnings.md`)",
     },

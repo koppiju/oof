@@ -26,6 +26,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `--report=allocs` lists it.
 - An f-string becomes text where `[char]` or `[]char` is expected, as with `.to_str()`: `take(f"item {n}")`,
   `[char] label(u32 n) { f"item {n}" }`.
+- Collection literals (D200): an array literal initializes a library collection where one is expected,
+  `Set[u8] s = [1, 2]`, `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`, through the collection's associated
+  function `from_elements([E] elements)` (liboof's `Map`, `Set`, `Deque` and `Heap` have one). A local variable may
+  name a generic type without type arguments when it has an initializer, `Set s = [1, 2]`, `Map m = make()`; the
+  arguments are taken from the initializer. The literal allocates (`@noalloc`, `--report=allocs`). New warning
+  `duplicate_key` for a constant key given twice in a map literal.
 
 ## 0.0.4 — 2026-11-26
 

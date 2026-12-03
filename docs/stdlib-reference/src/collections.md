@@ -19,6 +19,12 @@ numbers, `char`, `u1`, text (`[char]`, `[]char`) and bytes (`[u8]`, `[]u8`) can 
 struct or enum a key. The module implements `Eq` for `[char]`, `[]char`, `[u8]` and `[]u8`, so that text and bytes
 can be keys.
 
+An array literal initializes a collection where one is expected (a *collection literal*, D200): `Set[u8] s = [1, 2]`,
+`Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. The compiler calls the collection's associated function
+`from_elements` with the elements in a new growable array, so the literal allocates. A local variable may leave out
+the type arguments when its initializer gives them: `Set s = [1, 2]`. A map literal that gives the same constant key
+twice gets the warning `duplicate_key`.
+
 The hash function is FNV-1a: fast, but not suitable for keys chosen by an attacker who wants to make the table slow.
 
 ## `Map[K, V]`
@@ -33,6 +39,7 @@ entry into the gap; an open-addressing index over them is at most half full. The
 | Method | Description |
 |---|---|
 | `pub Self init()` | An empty map: `Map[[char], u32]()`. |
+| `pub Self from_elements([(K, V)] entries)` | The map with the entries of a collection literal: `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. A later entry with the same key replaces an earlier one, as `insert` does. Called by the compiler. |
 | `pub usize .len()` | The number of entries. |
 | `pub u1 .is_empty()` | Whether the map has no entries. |
 | `pub u1 .contains(&K key)` | Whether the map has an entry for `key`. |
@@ -57,6 +64,7 @@ A set of values: a `Map` without values. The methods need `T: Hash + Eq`.
 | Method | Description |
 |---|---|
 | `pub Self init()` | An empty set: `Set[u32]()`. |
+| `pub Self from_elements([T] elements)` | The set with the elements of a collection literal: `Set[u8] s = [1, 2, 3]`; repeated elements are kept once. Called by the compiler. |
 | `pub usize .len()` | The number of elements. |
 | `pub u1 .is_empty()` | Whether the set has no elements. |
 | `pub u1 .contains(&T x)` | Whether `x` is an element. |
@@ -76,6 +84,7 @@ A double-ended queue in a ring buffer: adding and removing at both ends takes co
 | Method | Description |
 |---|---|
 | `pub Self init()` | An empty queue: `Deque[i32]()`. |
+| `pub Self from_elements([T] elements)` | The queue with the elements of a collection literal, the first in front: `Deque[u8] q = [1, 2]`. Called by the compiler. |
 | `pub usize .len()` | The number of elements. |
 | `pub u1 .is_empty()` | Whether the queue has no elements. |
 | `pub u0 mut.push_back(T x)` | Adds `x` at the back. |
@@ -99,6 +108,7 @@ A priority queue: a binary heap in a growable array, `pop` removes the largest e
 | Method | Description |
 |---|---|
 | `pub Self init()` | An empty heap: `Heap[u32]()`. |
+| `pub Self from_elements([T] elements)` | The heap with the elements of a collection literal: `Heap[u8] h = [3, 1, 2]`. Called by the compiler. |
 | `pub usize .len()` | The number of elements. |
 | `pub u1 .is_empty()` | Whether the heap has no elements. |
 | `pub u0 mut.push(T x)` | Adds `x`. |
@@ -110,15 +120,12 @@ A priority queue: a binary heap in a growable array, `pop` removes the largest e
 
 ```oof
 use std.io
-use std.string
 use std.collections::{ Map, Set, Deque, Heap }
 
 u8 main() {
-    mut ages := Map[[char], u32]()
-    discard ages.insert("ada".copy(), 36)
-    discard ages.insert("alan".copy(), 41)
-    old := ages.insert("ada".copy(), 37)
-    key := "ada".copy()
+    mut Map[[char], u32] ages = [("ada", 36), ("alan", 41)]      // a collection literal
+    old := ages.insert("ada", 37)                                // the key converts to a new `[char]`
+    [char] key = "ada"
     io::println(f"{ages.get_copy(&key) ?? 0} (was {old ?? 0}), {ages.len()} entries")
     for i in 0..ages.len() {
         if some(k) = ages.key_at(i) {
@@ -130,15 +137,12 @@ u8 main() {
         if !seen.insert(x) { io::println(f"duplicate {x}") }
     }
     io::println(f"{seen.len()} distinct")
-    mut queue := Deque[i32]()
-    queue.push_back(2)
-    queue.push_back(3)
+    mut Deque[i32] queue = [2, 3]
     queue.push_front(1)
     io::println(f"front {queue.front_copy() ?? 0}, back {queue.back_copy() ?? 0}")
     while some(x) = queue.pop_front() { io::print(f"{x} ") }
     io::println("")
-    mut heap := Heap[u32]()
-    for x in [5u32, 1, 8, 3] { heap.push(x) }
+    mut Heap[u32] heap = [5, 1, 8, 3]
     while some(x) = heap.pop() { io::print(f"{x} ") }
     io::println("")
     0

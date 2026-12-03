@@ -208,6 +208,10 @@ pub enum Coercion {
     /// the collecting `for` loop that moves or copies them into it, of type `[T]` too; the node marks its
     /// allocations as those of an implicit conversion (for the capability check and its reports)
     ToGrowable,
+    /// an array literal where a library collection is expected (`Set[u8] s = [1, 2]`): the operand is the call of
+    /// the collection's `from_elements` with the elements in a new growable array; the node marks its allocations
+    /// as those of a collection literal (for the capability check and its reports)
+    CollectionLiteral,
     /// `T` → `?T`
     WrapSome,
     /// `none` to a specific optional type, `never` to any type

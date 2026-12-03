@@ -30,6 +30,14 @@ impl Map[K: Hash + Eq, V] {
     /// An empty map: `Map[K, V]()`.
     pub Self init() { Self(new [Entry[K, V]], new [u32]) }
 
+    /// The map with the entries of a collection literal: `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. A later
+    /// entry with the same key replaces an earlier one, as `insert` does. Called by the compiler.
+    pub Self from_elements([(K, V)] entries) {
+        mut m := Map[K, V]()
+        for (k, v) in entries { discard m.insert(k, v) }
+        m
+    }
+
     /// The number of entries.
     pub usize .len() { this.entries.len }
 
@@ -233,6 +241,14 @@ impl Set[T: Hash + Eq] {
     /// An empty set: `Set[T]()`.
     pub Self init() { Self(Map[T, u1]()) }
 
+    /// The set with the elements of a collection literal: `Set[u8] s = [1, 2, 3]`; repeated elements are kept once.
+    /// Called by the compiler.
+    pub Self from_elements([T] elements) {
+        mut s := Set[T]()
+        for x in elements { discard s.insert(x) }
+        s
+    }
+
     /// The number of elements.
     pub usize .len() { this.map.len() }
 
@@ -271,6 +287,14 @@ pub struct Deque[T]([?T] slots, usize head, usize len)
 impl Deque[T] {
     /// An empty queue: `Deque[T]()`.
     pub Self init() { Self(new [?T], 0, 0) }
+
+    /// The queue with the elements of a collection literal, the first in front: `Deque[u8] q = [1, 2]`. Called by the
+    /// compiler.
+    pub Self from_elements([T] elements) {
+        mut q := Deque[T]()
+        for x in elements { q.push_back(x) }
+        q
+    }
 
     /// The number of elements.
     pub usize .len() { this.len }
@@ -393,6 +417,13 @@ pub struct Heap[T]([T] items)
 impl Heap[T: Ord] {
     /// An empty heap: `Heap[T]()`.
     pub Self init() { Self(new [T]) }
+
+    /// The heap with the elements of a collection literal: `Heap[u8] h = [3, 1, 2]`. Called by the compiler.
+    pub Self from_elements([T] elements) {
+        mut h := Heap[T]()
+        for x in elements { h.push(x) }
+        h
+    }
 
     /// The number of elements.
     pub usize .len() { this.items.len }
