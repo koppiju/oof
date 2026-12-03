@@ -157,6 +157,7 @@ impl Builder<'_, '_> {
             TermBase::Global(d) => self.tcx.program.def(*d).name.clone(),
             TermBase::Var => String::new(),
         });
+        let text = texts.iter().fold(text, |text, arg| through_link_as_written(&text, arg));
         self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text, reason })));
     }
 
@@ -250,5 +251,17 @@ fn binop(op: CmpOp) -> BinOp {
         CmpOp::Le => BinOp::Le,
         CmpOp::Gt => BinOp::Gt,
         CmpOp::Ge => BinOp::Ge,
+    }
+}
+
+/// The condition text `text` with a member access through the argument `arg` written as the program would: a link
+/// argument `(&mut ents)` read through (`(&mut ents).len`) is `ents.len`.
+fn through_link_as_written(text: &str, arg: &str) -> String {
+    let inner = arg.strip_prefix("(&mut ").or_else(|| arg.strip_prefix("(&")).and_then(|a| a.strip_suffix(')'));
+    match inner {
+        Some(place) if place.chars().all(|c| c.is_alphanumeric() || "_.".contains(c)) => {
+            text.replace(&format!("{arg}."), &format!("{place}."))
+        }
+        _ => text.to_string(),
     }
 }

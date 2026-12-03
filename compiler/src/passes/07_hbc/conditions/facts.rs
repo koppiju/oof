@@ -12,7 +12,11 @@
 //! reached through a dereference, is a global or is a local whose address is taken — by a write through a
 //! dereference, a call (other than printing or `len`), a destruction that runs a user destructor, and the
 //! acquisition or release of locks (other threads; shared-mutable storage changes only while its lock is held).
-//! Values reached through index projections are not tracked.
+//! Values reached through index projections are not tracked. Lengths follow the rules the bounds analysis uses
+//! ([`super::super::lengths`]): a write into an element, a write through a link of a value without sequences or links
+//! in it, and a call keep the lengths that cannot change by them; `push` and `pop` end only the lengths of their
+//! array. A slice made from a link to a sequence, and a copy of a link to one, have its length; an unsigned remainder
+//! is below the divisor.
 //!
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
@@ -25,6 +29,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::super::summaries::{destroyed_places, runs_destructors};
+use super::super::lengths::{Lengths, replaces};
 use super::super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -173,6 +178,8 @@ pub(crate) struct Facts<'r> {
     pub body: &'r Body,
     /// locals whose address is taken: they may change through links
     addressed: HashSet<Local>,
+    /// what may change the lengths of the body's sequences (the rules of the bounds analysis)
+    lengths: Lengths<'r>,
     /// the conditions of the variables (D148) the body can see, each with the variable's place: they hold wherever
     /// the variable can be read, since every write establishes them
     pub axioms: Vec<(Place, CondExpr<Place>)>,
@@ -180,7 +187,13 @@ pub(crate) struct Facts<'r> {
 
 impl<'r> Facts<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Facts<'r> {
-        Facts { rel, body, addressed: body.addressed_locals(), axioms: axioms(rel, body) }
+        Facts {
+            rel,
+            body,
+            addressed: body.addressed_locals(),
+            lengths: Lengths::new(rel, body),
+            axioms: axioms(rel, body),
+        }
     }
 
     /// The place `p` as seen through the links whose targets are known: `*l.f` with `Points(l, P)` is `P.f`.
@@ -237,6 +250,24 @@ impl<'r> Facts<'r> {
         self.trackable(&p).then_some(Val::Len(p))
     }
 
+    /// Whether the place holds a slice.
+    fn is_slice(&self, p: &Place) -> bool {
+        self.rel.place_ty(&self.body.locals, p).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Slice { .. }))
+    }
+
+    /// Whether the place holds a link to a growable array, an array or a slice.
+    fn links_to_sequence(&self, p: &Place) -> bool {
+        let sequence = |t| matches!(self.rel.kind(t), TyKind::Buffer(_) | TyKind::Array { .. } | TyKind::Slice { .. });
+        let link = |t| matches!(self.rel.kind(t), TyKind::Link { target, .. } if sequence(*target));
+        self.rel.place_ty(&self.body.locals, p).is_some_and(link)
+    }
+
+    /// Whether the place holds an unsigned integer.
+    fn is_unsigned(&self, p: &Place) -> bool {
+        let unsigned = |t| matches!(self.rel.kind(t), TyKind::Int(i) if !i.is_signed());
+        self.rel.place_ty(&self.body.locals, p).is_some_and(unsigned)
+    }
+
     /// Whether the value is a float.
     pub fn is_float(&self, o: &Operand) -> bool {
         match o {
@@ -250,23 +281,49 @@ impl<'r> Facts<'r> {
     /// Whether the value at `p` may change without an assignment naming its place: through links, by callees or
     /// other threads.
     fn volatile(&self, p: &Place) -> bool {
-        let smu = self.body.locals.get(p.local.0 as usize).is_some_and(|d| d.smu);
-        p.global.is_some() || p.has_deref() || self.addressed.contains(&p.local) || smu
+        p.global.is_some() || p.has_deref() || self.addressed.contains(&p.local) || self.smu(p)
     }
 
-    /// A write to (or a move out of) the place `p`.
+    /// Whether the length of the sequence at `p` may change without an assignment naming its place: the volatile
+    /// lengths of the bounds analysis ([`Lengths::volatile`]), and the lengths of slices in locals whose address is
+    /// taken (the slice may be replaced through the link).
+    fn volatile_length(&self, p: &Place) -> bool {
+        self.lengths.volatile(p) || self.addressed.contains(&p.local) || self.smu(p)
+    }
+
+    /// Whether `p` lies in a shared-mutable local.
+    fn smu(&self, p: &Place) -> bool {
+        p.global.is_none() && self.body.locals.get(p.local.0 as usize).is_some_and(|d| d.smu)
+    }
+
+    /// A write to (or a move out of) the place `p`. A write into an element leaves the length of the sequence as it
+    /// is; a write through a link of a value without sequences, links or owners in it changes no length.
     pub fn write(&self, s: &mut State, p: &Place) {
         let p = self.normalize(s, p);
         let local = p.global.is_none().then_some(p.local);
-        kill(s, &|v| v.place().is_some_and(|q| q.may_overlap(&p)), &|l| Some(l) == local);
+        let overwritten = |v: &Val| match v {
+            Val::Len(q) => replaces(&p, q),
+            v => v.place().is_some_and(|q| q.may_overlap(&p)),
+        };
+        kill(s, &overwritten, &|l| Some(l) == local);
         if p.has_deref() {
-            self.kill_volatile(s);
+            self.kill_aliased(s, self.lengths.write_may_resize(&p));
         }
     }
 
-    /// Kills the facts that a callee, a destructor, another thread or a write through a link may invalidate.
+    /// Kills the facts that a callee, a destructor or another thread may invalidate.
     pub fn kill_volatile(&self, s: &mut State) {
-        kill(s, &|v| v.place().is_some_and(|p| self.volatile(p)), &|l| self.addressed.contains(&l));
+        self.kill_aliased(s, true);
+    }
+
+    /// Kills the facts that code reaching the body's storage through links may invalidate: the volatile values and,
+    /// if `lengths`, the volatile lengths.
+    fn kill_aliased(&self, s: &mut State, lengths: bool) {
+        let dead = |v: &Val| match v {
+            Val::Len(q) => lengths && self.volatile_length(q),
+            v => v.place().is_some_and(|q| self.volatile(q)),
+        };
+        kill(s, &dead, &|l| self.addressed.contains(&l));
     }
 
     pub fn statement(&self, s: &mut State, st: &StatementKind) {
@@ -353,9 +410,15 @@ impl<'r> Facts<'r> {
             Rvalue::Use(o) => {
                 let mut out: Vec<Fact> = self.val(s, o).map(|v| Fact::same(d, v)).into_iter().collect();
                 // a copy of a slice has its length
-                let slice = self.rel.place_ty(&self.body.locals, dest).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Slice { .. }));
-                if let (true, Some(p)) = (slice, o.place())
+                if let (true, Some(p)) = (self.is_slice(dest), o.place())
                     && let (Some(a), Some(b)) = (self.len_val(s, dest), self.len_val(s, p))
+                {
+                    out.push(Fact::same(a, b));
+                }
+                // a copy of a link to a sequence points to the same sequence (a link parameter passed on)
+                let target = |p: &Place| self.len_val(s, &p.project(Projection::Deref));
+                if let (true, Some(p)) = (self.links_to_sequence(dest), o.place())
+                    && let (Some(a), Some(b)) = (target(dest), target(p))
                 {
                     out.push(Fact::same(a, b));
                 }
@@ -372,6 +435,10 @@ impl<'r> Facts<'r> {
                         offset(d, x.clone(), *k)
                     }
                     (BinOp::Sub, x, Val::Int(k)) if !self.is_float(a) && !x.is_const() => offset(d, x.clone(), -k),
+                    // an unsigned remainder is below the divisor (a zero divisor panics first)
+                    (BinOp::Rem, _, y) if self.is_unsigned(dest) && *y != d => {
+                        vec![Fact::Le { a: d, b: y.clone(), k: -1, strict: false }]
+                    }
                     _ => Vec::new(),
                 }
             }
@@ -394,9 +461,21 @@ impl<'r> Facts<'r> {
                 })
                 .collect(),
             Rvalue::Link { place, .. } => match whole {
-                Some(l) => vec![Fact::Points(l, self.normalize(s, place))],
+                Some(l) => {
+                    let mut out = vec![Fact::Points(l, self.normalize(s, place))];
+                    // a slice made from a link to a growable array or an array has its length (`&mut v` passed as
+                    // `[]mut T`)
+                    if self.is_slice(dest)
+                        && let Some(seq) = self.lengths.sequence_of_link(place)
+                        && let (Some(a), Some(b)) = (self.len_val(s, dest), self.len_val(s, &seq))
+                    {
+                        out.push(Fact::same(a, b));
+                    }
+                    out
+                }
                 None => Vec::new(),
             },
+
             Rvalue::SliceOf { place, lo: Operand::Const(Const::Int { value: 0, .. }), hi: None, .. } => {
                 let (Some(slice), Some(len)) = (self.len_val(s, dest), self.len_val(s, place)) else { return Vec::new() };
                 vec![Fact::same(slice, len)]
@@ -407,12 +486,14 @@ impl<'r> Facts<'r> {
 
     /// The facts established by the terminator on all its edges (calls); branches add theirs per edge.
     pub fn terminator(&self, s: &mut State, t: &TerminatorKind) {
-        if let TerminatorKind::Call { callee, destination, .. } = t {
+        if let TerminatorKind::Call { callee, args, destination, .. } = t {
             let pure = matches!(
                 callee,
                 Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
             );
-            if !pure {
+            if let Some(resize) = self.lengths.resize(callee, args) {
+                kill(s, &|v| matches!(v, Val::Len(q) if self.lengths.resized(&resize, q)), &|_| false);
+            } else if !pure {
                 self.kill_volatile(s);
             }
             self.write(s, destination);
