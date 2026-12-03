@@ -1,7 +1,7 @@
 # std.io
 
-Input and output: the byte stream traits `Read` and `Write`, printing values and f-strings, writers for standard
-output and standard error, and reading standard input. The console part is built on
+Input and output: the byte stream traits `Read` and `Write`, buffered readers and writers, printing values and
+f-strings, writers for standard output and standard error, and reading standard input. The console part is built on
 [`sal.console`](sal.md#salconsole).
 
 ```oof
@@ -19,10 +19,13 @@ flushing, so output printed shortly before a panic may be lost.
 ## Streams: `Read` and `Write`
 
 *Since 0.0.9.* A byte stream is read through the trait `Read` and written through the trait `Write`. Both are
-implemented by files ([`fs::File`](fs.md)), the console's `Reader` and `Writer` below, and the stream sockets
+implemented by files ([`fs::File`](fs.md)), the console's `Reader` and `Writer` below, the buffered `BufReader` and
+`BufWriter`, and the stream sockets
 `TcpStream` and `UnixStream` of [std.net](net.md); generic code takes any of them (`[R: Read]`). An implementation
 defines `read` or `write` (and `flush` if it buffers); the other methods are provided, built on them. Calling a
-trait method with `.` needs the trait in scope: `use std.io::{ Read, Write }`.
+trait method with `.` needs the trait in scope: `use std.io::{ Read, Write }`. A call of a trait method whose trait
+is not imported is an error that names the trait and offers the `use` item as a fix; completion after `.` offers such
+methods and adds the import when one is accepted.
 
 | Item | Description |
 |---|---|
@@ -98,7 +101,61 @@ The `%` form of 0.0.1 to 0.0.6 (`io::println("x = %", x)`) is an error whose fix
 | `pub Reader stdin()` | The reader of standard input. |
 | `pub usize .read([]mut u8 buf) !ConsoleErr` | Reads into the start of `buf`, after flushing standard output. Returns the number of bytes read, 0 at the end of the input; it may be fewer than are available. |
 | `pub usize .read([]mut char buf) !ConsoleErr` | The same for text. |
-| `pub ?[char] read_line() !ConsoleErr` | The next line of standard input without its line break (`\n` or `\r\n`), or `none` at the end of the input; a last line without a line break is returned too. Reads byte by byte, so nothing after the line is consumed. The caller owns the line. |
+| `pub u1 .read_line(&mut [char] line) !ConsoleErr` | Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input. Reads byte by byte, so nothing after the line is consumed (a started program or a later `BufReader` sees the rest); for many lines a `BufReader` is faster. *Since 0.0.9*; replaces the function `io::read_line()`. |
+
+## Buffered streams
+
+*Since 0.0.9.* `BufReader` reads its source in chunks of `BUFFER_SIZE` bytes into a buffer and hands the bytes out from
+there; `BufWriter` collects small writes in a buffer and passes them on in chunks. Many small reads or writes then
+cost few system calls. Both implement `Read` or `Write` themselves, so `use std.io::{ Read, Write }` gives them the
+stream methods, and generic code takes them like any stream.
+
+Both are linear, like the files and sockets they are made for: a buffered stream must be consumed, so a program
+that forgets one does not compile. For `BufWriter` this is what keeps data safe: bytes still in its buffer are never
+dropped unnoticed. `w->finish()` passes them on, flushes the destination and returns it *together with the error*
+(`none` if all went well). The destination comes back even when writing failed, so a file can still be closed.
+For an affine destination such as the console's `Writer`, `w->into_inner()!` is shorter: it fails with the error and
+drops the destination then. There is no implicit flush when a writer goes out of scope: a destructor could not report
+a failed write.
+
+| Item | Description |
+|---|---|
+| `pub usize BUFFER_SIZE = 8192` | The size of the buffer of a `BufReader` or `BufWriter`, in bytes. |
+| `@linear pub struct BufReader[R: Read]` | A buffered reader of the source `R`. Implements `Read`. |
+| `pub Self init(R inner)` | A buffered reader of `inner`: `BufReader(file)`. |
+| `pub u1 mut.read_line(&mut [char] line) !IoErr` | Reads the next line into `line`, replacing its contents, without the line break (`\n` or `\r\n`); a last line without a line break is read too. Returns `false` at the end of the source. The bytes are taken as text (not checked to be UTF-8). |
+| `pub R into_inner(Self self)` | Returns the source. Bytes read ahead into the buffer and not handed out yet are lost. |
+| `@linear pub struct BufWriter[W: Write]` | A buffered writer to the destination `W`. Implements `Write`; `flush` passes the buffered bytes on and flushes the destination. |
+| `pub Self init(W inner)` | A buffered writer to `inner`: `BufWriter(file)`. |
+| `pub (W, ?IoErr) finish(Self self)` | Passes the buffered bytes on, flushes the destination and returns it with the error, if any. |
+| `pub W into_inner(Self self) !IoErr` | For an affine `W` only: passes the buffered bytes on, flushes and returns the destination. |
+
+If writing fails, the bytes not written stay in the buffer, so a later `flush` tries them again.
+
+```oof
+use std.io
+use std.io::{ BufReader, BufWriter, Write }
+
+// Numbers the lines of standard input.
+u8 main() {
+    mut input := BufReader(io::stdin())
+    mut out := BufWriter(io::stdout())
+    mut line := new [char]
+    mut n := 0
+    while input.read_line(&mut line)!! {
+        n += 1
+        out.write_line(f"{n}: {line}")!!
+    }
+    discard input->into_inner()
+    discard out->into_inner()!!
+    0
+}
+```
+
+```text
+1: Ada
+2: Alan
+```
 
 ## Example
 
@@ -114,8 +171,8 @@ u8 main() {
         return 1
     }
     mut count := 0
-    loop {
-        line := io::read_line()!! ?? break
+    mut line := new [char]
+    while io::stdin().read_line(&mut line)!! {
         count += 1
         io::println(f"{count}: hello, {line}!")
     }
@@ -130,7 +187,3 @@ names:
 2: hello, Alan!
 2 lines
 ```
-
-## Planned
-
-Buffered readers and writers.

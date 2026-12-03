@@ -14,11 +14,12 @@ u8 main() {
     io::eprintln(f"to standard error: {40 + 2}")
     io::eprint(7)
     io::stderr().write_line("also to standard error") catch { return 1 }
-    line := io::read_line() catch e {
+    mut line := new [char]
+    got := io::stdin().read_line(&mut line) catch e {
         io::println(f"read failed: {e}")
         return 1
     }
-    io::println(f"end of input: {line == none}")
+    io::println(f"end of input: {!got}")
     mut [u8; 8] buf = [0; 8]
     io::println(f"bytes read: {io::stdin().read(&mut buf) catch { 99 }}")
     0

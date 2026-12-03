@@ -8,9 +8,10 @@
 // ends normally, by `Writer::flush`, and before input is read. Standard error is unbuffered. A panic aborts
 // without flushing.
 //
-// `Read` and `Write` are implemented by files (here), the console's `Reader` and `Writer`, and the stream sockets of
-// `std.net`. Their provided methods fail with `IoErr`, the union of the error sets of all of them; the types' own
-// methods of the same names (`File::read`, `TcpStream::write_all`) keep their precise error sets.
+// `Read` and `Write` are implemented by files (here), the console's `Reader` and `Writer`, the buffered `BufReader`
+// and `BufWriter`, and the stream sockets of `std.net`. Their provided methods fail with `IoErr`, the union of the
+// error sets of all of them; the types' own methods of the same names (`File::read`, `TcpStream::write_all`) keep
+// their precise error sets.
 
 use sal.console
 use sal.fs::{ File, FsErr }
@@ -187,6 +188,26 @@ impl Reader {
     /// Reads text into the start of `buf`, like `read([]mut u8)`. Returns the number of bytes read, 0 at the end of the
     /// input. Errors: `ConsoleErr`.
     pub usize .read([]mut char buf) !ConsoleErr { console::read(buf)! }
+
+    /// Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or
+    /// `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input (`line` is then
+    /// empty). Reads byte by byte, so nothing after the line is consumed: a program it starts, or a later
+    /// `BufReader`, sees the rest. For many lines, a `BufReader` of `stdin()` is faster. Errors: `ConsoleErr`.
+    ///
+    ///     mut line := new [char]
+    ///     while io::stdin().read_line(&mut line)!! { io::println(line) }
+    pub u1 .read_line(&mut [char] line) !ConsoleErr {
+        clear(line)
+        mut [u8; 1] b = [0]
+        mut u1 any = false
+        while console::read(&mut b)! > 0 {
+            any = true
+            if b[0] == '\n' as u8 { break }
+            line.push(b[0] as char)
+        }
+        strip_cr(line)
+        any
+    }
 }
 
 impl Write for Writer {
@@ -198,23 +219,195 @@ impl Read for Reader {
     usize mut.read([]mut u8 buf) !ConsoleErr { Reader::read(this, buf)! }
 }
 
-/// The next line of standard input without its line break (`\n` or `\r\n`), or `none` at the end of the input; a last
-/// line without a line break is returned too. Reads byte by byte, so nothing after the line is consumed. The caller
-/// owns the line. Errors: `ConsoleErr`.
+/// The size in bytes of the buffer of a `BufReader` or `BufWriter`.
+pub usize BUFFER_SIZE = 8192
+
+/// A reader that reads its source in large chunks into a buffer and hands the bytes out from there, so that many
+/// small reads (`read_line`, a few bytes at a time) cost few reads of the source. Implements `Read`.
 ///
-///     while some(line) = io::read_line()!! { io::println(line) }
-pub ?[char] read_line() !ConsoleErr {
-    mut [char] line = new [char]
-    mut [char; 1] c = ['\0']
-    loop {
-        if console::read(&mut c)! == 0 {
-            if line.len == 0 { return none }
-            break
+/// Linear like the sources it is made for (files, sockets): it must be consumed with `r->into_inner()`, which
+/// returns the source; bytes read ahead into the buffer and not handed out yet are lost then.
+@linear
+pub struct BufReader[R: Read](R inner, [u8] buf, usize pos, usize filled)
+
+impl BufReader[R: Read] {
+    /// A buffered reader of `inner`, with a buffer of `BUFFER_SIZE` bytes.
+    pub Self init(R inner) { Self(inner, [0u8; BUFFER_SIZE], 0, 0) }
+
+    /// Reads the next line into `line`, replacing its contents, without the line break (`\n` or `\r\n`); a last line
+    /// without a line break is read too. Returns `false` at the end of the source (`line` is then empty). The bytes
+    /// are taken as text, not checked to be UTF-8. Errors: `IoErr` (those of the source); `line` then holds the part
+    /// of the line read before.
+    ///
+    ///     mut r := BufReader(file)
+    ///     mut line := new [char]
+    ///     while r.read_line(&mut line)! { count += 1 }
+    pub u1 mut.read_line(&mut [char] line) !IoErr {
+        clear(line)
+        mut u1 any = false
+        while this.fill()! {
+            any = true
+            mut usize i = this.pos
+            filled := this.filled
+            []u8 buf = this.buf[..]
+            while i < filled && i < buf.len {
+                b := buf[i]
+                i += 1
+                if b == '\n' as u8 {
+                    this.pos = i
+                    strip_cr(line)
+                    return true
+                }
+                line.push(b as char)
+            }
+            this.pos = i
         }
-        if c[0] == '\n' { break }
-        line.push(c[0])
+        strip_cr(line)
+        any
     }
+
+    /// Returns the source and consumes the reader. Bytes read ahead into the buffer and not handed out yet are lost.
+    pub R into_inner(Self self) {
+        inner, _, _, _ := self
+        inner
+    }
+
+    /// Refills the buffer from the source if it has no bytes left; returns whether it has bytes (`false` at the end
+    /// of the source).
+    u1 mut.fill() !IoErr {
+        if this.pos < this.filled { return true }
+        n := this.inner.read(this.buf[..])!
+        this.pos = 0
+        // a read returns at most the bytes it was given
+        this.filled = n.min(this.buf.len)
+        this.filled > 0
+    }
+}
+
+impl Read for BufReader[R: Read] {
+    /// Hands out buffered bytes, refilling the buffer from the source when it is empty. A read at least as large as
+    /// the buffer, made while it is empty, goes to the source directly.
+    usize mut.read([]mut u8 out) !IoErr {
+        if this.pos >= this.filled && out.len >= this.buf.len { return this.inner.read(out)! }
+        if !this.fill()! { return 0 }
+        pos := this.pos
+        filled := this.filled
+        []u8 buf = this.buf[..]
+        mut usize n = 0
+        if pos <= filled && filled <= buf.len {
+            mut []mut u8 dst = out
+            n = dst.copy_from(buf[pos..filled])
+        }
+        this.pos = pos +| n
+        n
+    }
+}
+
+/// A writer that collects small writes in a buffer and passes them on to its destination in large chunks, so that
+/// many small writes cost few writes of the destination. Implements `Write`: `flush` passes the buffered bytes on.
+///
+/// Linear, so that buffered bytes cannot be lost unnoticed: it must be consumed with `w->finish()`, which passes the
+/// buffered bytes on and returns the destination together with the error, if any; for an affine destination (the
+/// console's `Writer`) also with `w->into_inner()!`.
+@linear
+pub struct BufWriter[W: Write](W inner, [u8] buf, usize len)
+
+impl BufWriter[W: Write] {
+    /// A buffered writer to `inner`, with a buffer of `BUFFER_SIZE` bytes.
+    pub Self init(W inner) { Self(inner, [0u8; BUFFER_SIZE], 0) }
+
+    /// Passes the buffered bytes on, flushes the destination and returns it, with the error if that failed (`none`
+    /// if not). The destination is returned in either case, so that a linear one (a file, a socket) can still be
+    /// closed.
+    ///
+    ///     f, failed := w->finish()
+    ///     f->close()!
+    ///     if some(e) = failed { oof e }
+    pub (W, ?IoErr) finish(Self self) {
+        mut w := self
+        mut ?IoErr failed = none
+        w.flush() catch e { failed = some(e) }
+        inner, _, _ := w
+        (inner, failed)
+    }
+
+    /// Passes the buffered bytes on to the destination. On an error, the bytes not written stay buffered.
+    u0 mut.write_buffer() !IoErr {
+        len := this.len
+        mut usize done = 0
+        while done < len {
+            []u8 buf = this.buf[..]
+            if len > buf.len { break }
+            n := this.inner.write(buf[done..len]) catch e {
+                this.keep_from(done)
+                oof e
+            }
+            done +|= n
+        }
+        this.len = 0
+    }
+
+    /// Moves the buffered bytes from `start` on to the front of the buffer, dropping those before.
+    u0 mut.keep_from(usize start) {
+        if start == 0 { return }
+        len := this.len
+        mut usize kept = 0
+        mut usize i = start
+        while i < len && i < this.buf.len && kept < this.buf.len {
+            this.buf[kept] = this.buf[i]
+            kept += 1
+            i += 1
+        }
+        this.len = kept
+    }
+}
+
+impl BufWriter[W: Write + Affine] {
+    /// Passes the buffered bytes on, flushes the destination and returns it. On an error, the writer and the
+    /// destination are dropped. Errors: `IoErr` (those of the destination).
+    pub W into_inner(Self self) !IoErr {
+        mut w := self
+        w.flush() catch e {
+            _, _, _ := w
+            oof e
+        }
+        inner, _, _ := w
+        inner
+    }
+}
+
+impl Write for BufWriter[W: Write] {
+    /// Takes all of `bytes` into the buffer, passing the buffer on first if they do not fit. Bytes at least as many
+    /// as the buffer holds go to the destination directly.
+    usize mut.write([]u8 bytes) !IoErr {
+        if this.len +| bytes.len > this.buf.len { this.write_buffer()! }
+        if bytes.len >= this.buf.len {
+            this.inner.write_all(bytes)!
+            return bytes.len
+        }
+        len := this.len
+        []mut u8 buf = this.buf[..]
+        if len <= buf.len {
+            mut []mut u8 free = buf[len..]
+            this.len = len +| free.copy_from(bytes)
+        }
+        bytes.len
+    }
+
+    /// Passes the buffered bytes on and flushes the destination.
+    override u0 mut.flush() !IoErr {
+        this.write_buffer()!
+        this.inner.flush()!
+    }
+}
+
+/// Removes all elements of `line`, keeping its buffer.
+u0 clear(&mut [char] line) {
+    while line.len > 0 { discard line.pop() }
+}
+
+/// Removes a `\r` at the end of `line` (the rest of a `\r\n` line break).
+u0 strip_cr(&mut [char] line) {
     last := line.len -% 1
     if last < line.len && line[last] == '\r' { discard line.pop() }
-    line
 }

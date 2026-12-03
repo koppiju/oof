@@ -107,6 +107,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A method call that finds no method, where a trait that is not imported has one for the receiver's type, names
   the trait and its module and offers the import as a fix (`use std.io::{ Write }`, also a quick fix in editors).
   Completion after `.` offers such trait methods and adds the import when one is accepted.
+- Buffered streams in `std.io`: `BufReader[R: Read]` (`r.read_line(&mut line)`) and `BufWriter[W: Write]`, with a
+  buffer of `io::BUFFER_SIZE` (8 KiB) bytes, implementing `Read` and `Write` themselves. Both are linear, so buffered
+  output is never lost unnoticed: `w->finish()` passes it on and returns the destination together with the error, if
+  any (a file comes back for closing even when writing failed); `w->into_inner()!` does the same for an affine
+  destination such as the console. No flush on drop: a destructor could not report the error.
+- Reading a line of standard input is a method of the console reader, `io::stdin().read_line(&mut line)`, which
+  fills a reused buffer and returns `false` at the end; it replaces the function `io::read_line()`.
 
 ## 0.0.4 — 2026-11-26
 

@@ -1,0 +1,100 @@
+//@ run
+// `std.io::BufReader` and `BufWriter`: many small writes and reads through the buffer, lines across refills,
+// `\r\n` line breaks and a last line without one, reads larger than the buffer, `finish` returning the file for
+// closing, and `into_inner` of a buffered console writer.
+use std.env
+use std.fs
+use std.fs::{ File, Path }
+use std.io
+use std.io::{ BufReader, BufWriter, IoErr, Read, Write }
+use std.process
+
+// Writes 3000 numbered lines (more than the buffer holds), the last ones with `\r\n` and without a line break.
+u0 write_lines(Path path) !IoErr {
+    mut w := BufWriter(fs::create(path)!)
+    mut i := 0
+    mut ?IoErr failed = none
+    while i < 3000 && failed == none {
+        w.write_line(f"line {i}") catch e { failed = some(e) }
+        i += 1
+    }
+    if failed == none { w.write_text("crlf\r\nlast") catch e { failed = some(e) } }
+    f, flushed := w->finish()
+    f->close()!
+    if some(e) = failed { oof e }
+    if some(e) = flushed { oof e }
+}
+
+// Reads the lines back; returns the reader's file.
+File read_lines(File file) {
+    mut r := BufReader(file)
+    mut line := new [char]
+    mut count := 0
+    mut ?IoErr failed = none
+    loop {
+        more := r.read_line(&mut line) catch e {
+            failed = some(e)
+            false
+        }
+        if !more { break }
+        if count == 0 || count == 2999 || count >= 3000 { io::println(f"[{line}]") }
+        count += 1
+    }
+    io::println(f"{count} lines, end: [{line}] {failed == none}")
+    r->into_inner()
+}
+
+// Reads the file through `read` with a small and with a large buffer; returns the number of bytes.
+u64 read_bytes(File file, usize chunk) !IoErr {
+    mut r := BufReader(file)
+    mut [u8; 10000] buf = [0; 10000]
+    n := chunk.min(buf.len)
+    mut u64 total = 0
+    loop {
+        got := r.read(buf[..n]) catch e {
+            r->into_inner()->close() catch {}
+            oof e
+        }
+        if got == 0 { break }
+        total += got as u64
+    }
+    r->into_inner()->close()!
+    total
+}
+
+u0 run(Path dir) !IoErr {
+    name := dir.join("lines.txt")
+    Path path = name
+    write_lines(path)!
+    read_lines(fs::open(path)!)->close()!
+    io::println(f"bytes in chunks of 7: {read_bytes(fs::open(path)!, 7)!}")
+    io::println(f"bytes in chunks of 10000: {read_bytes(fs::open(path)!, 10000)!}")
+    path.remove_file()!
+    dir.remove_dir()!
+}
+
+u8 main() {
+    tmp := env::var("TMPDIR") ?? "/tmp"
+    Path base = tmp
+    dir_name := base.join(f"oof-bufio-{process::pid()}")
+    Path dir = dir_name
+    dir.create_dir() catch e {
+        io::println(f"cannot create the directory: {e}")
+        return 1
+    }
+    run(dir) catch e {
+        io::println(f"failed: {e:#}")
+        return 1
+    }
+    // a buffered console writer: the output appears when it is passed on
+    mut out := BufWriter(io::stdout())
+    out.write_text("buffered ") catch {}
+    out.write_line("console") catch {}
+    discard out->into_inner() catch { return 1 }
+    // standard input is closed when the tests run: no line
+    mut input := BufReader(io::stdin())
+    mut line := new [char]
+    io::println(f"stdin line: {input.read_line(&mut line) catch { true }}")
+    discard input->into_inner()
+    0
+}
