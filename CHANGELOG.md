@@ -79,6 +79,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   growable array in a variable no link points into, and of a slice, is kept across calls; `push` and `pop` end only
   what is known about their own array (and arrays of the same type reached through links); `x % n` (unsigned) is
   known to be below `n`. 25 of the 155 remaining bounds checks of the benchmarks go away.
+- Slices (and so arrays and growable arrays) have `get(i)` and `get_mut(i)`, which return `?&T` / `?&mut T`: `none`
+  where `i` is not below the length, instead of a panic, and no bounds check.
+- The advice of a remaining bounds check names what is missing where the compiler sees it: the precondition of a
+  parameter index (`add the precondition \`src < verts.len\` to the parameter \`src\` of \`bfs\``, also as a quick fix
+  in the editor), iterating over the length, binding a repeated index expression once, or testing an index read
+  from data (or using `get`). Following these hints removes 55 of the 130 remaining bounds checks of the benchmarks.
 
 ## 0.0.4 — 2026-11-26
 

@@ -46,8 +46,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+mod hints;
 mod order;
 
+use self::hints::Hints;
 use self::order::Order;
 use super::dataflow::forward;
 use super::summaries::{destroyed_places, runs_destructors};
@@ -647,6 +649,7 @@ impl<'r> Bounds<'r> {
         let ins = self.block_states();
         let mut out = HashMap::new();
         let mut subsumed = HashMap::new();
+        let hints = std::cell::OnceCell::new();
         for (b, s) in ins.into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             for st in &self.body.blocks[b].statements {
@@ -666,10 +669,15 @@ impl<'r> Bounds<'r> {
                     let v = if proven {
                         Verdict::Proven
                     } else {
+                        let remedy = match &values {
+                            (Some(i), Some(n)) => hints.get_or_init(|| Hints::new(self)).remedy(&s, i, n),
+                            _ => None,
+                        };
                         Verdict::Residual(vec![Reason::new(
                             ReasonKind::DynamicIndex,
                             "the index is computed at run time and not known to be smaller than the length",
-                        )])
+                        )
+                        .remedy(remedy)])
                     };
                     out.insert(op.id, v);
                 }

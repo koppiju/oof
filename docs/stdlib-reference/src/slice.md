@@ -1,7 +1,7 @@
 # std.slice
 
-Algorithms on slices: searching, counting, reversing and sorting in place, as methods of the slice types
-(`s.index_of(&x)`, `a.sort()`).
+Algorithms on slices: access by index without a panic, searching, counting, reversing and sorting in place, as
+methods of the slice types (`s.get(i)`, `s.index_of(&x)`, `a.sort()`).
 
 ```oof
 use std.slice
@@ -14,7 +14,8 @@ The methods are declared for `[]T` (and `[]mut T` where they change the elements
 `impl []T: Eq`, `impl []T: Ord`, `impl []mut T: Ord + Copy`, ... Arrays and growable arrays have them too: a method
 call on an array or growable array that finds no method of its own uses the slice of its elements. The methods
 that change the elements need a receiver that may be changed (`mut a`). Nothing here allocates, fails or panics;
-the elements are only linked, never moved.
+the elements are only linked, never moved. `get` and `get_mut` are declared without bounds (`impl []T`,
+`impl []mut T`).
 
 Text (`[]char`) has these methods as well: `"hello".starts_with("he")`, `line.ends_with("\n")`. The text methods of
 [`std.str`](str.md) add what is specific to text.
@@ -23,6 +24,8 @@ Text (`[]char`) has these methods as well: `"hello".starts_with("he")`, `line.en
 
 | Method | Description |
 |---|---|
+| `pub ?&T .get(usize i)` | A link to the element at index `i`, or `none` if `i` is not below the length: `if some(x) = s.get(i) { .. }`. Unlike `s[i]`, it cannot panic, and it costs no bounds check. |
+| `pub ?&mut T mut.get_mut(usize i)` | A mutable link to the element at index `i`, or `none` if `i` is not below the length. Needs `[]mut T`. |
 | `pub ?usize .index_of(&T x)` | The index of the first element equal to `x`, or `none`. Needs `T: Eq`. |
 | `pub ?usize .last_index_of(&T x)` | The index of the last element equal to `x`, or `none`. Needs `T: Eq`. |
 | `pub u1 .contains(&T x)` | Whether an element equals `x` (the same as `*x in s`). Needs `T: Eq`. |

@@ -312,6 +312,23 @@ counts them in `subsumed` (they are among the `eliminated` operations).
 The compiler also prints a one-line summary of the report after every build. The full report is not shown by
 default, so that prototypes with many checks remain usable.
 
+## Hints for bounds checks
+
+*Preview.* The advice of a remaining bounds check (`B`) says what is missing where the compiler can tell, so that
+following the report removes the check:
+
+| What the compiler sees | Advice |
+|---|---|
+| the index is a parameter the function never assigns, and the array is reached from a parameter | add the precondition: "add the precondition `src < verts.len` to the parameter `src` of `bfs`; the callers then show it where they call `bfs`" — offered as a quick fix in the editor, which writes `: src < verts.len` after the parameter |
+| the index is below a parameter (`for i in lo..hi`) | the precondition `hi <= a.len` on that parameter, also as a quick fix |
+| the index is below a local bound that is not the length (`n := 3; for i in 0..n { a[i] }`) | "iterate with `for i in 0..a.len`, or test `n <= a.len` before the index is used" |
+| the same index expression was checked before (`p.nodes[first as usize]` twice) | "bind `first as usize` to a variable once and index with it" |
+| the index is read from memory (`p.nodes[p.free]`), returned by a call, a remainder, or a constant | "test `p.free < p.nodes.len` before indexing, or use `p.nodes.get(p.free)`, which returns `none` instead of panicking" ([`get`](../../../stdlib-reference/book/slice.html)) |
+
+Otherwise the advice is the general one ("iterate with `for x in a` or `for i in 0..a.len`, or index with
+constants"). A precondition moves the obligation to the callers, which must show it where they call the function
+(a call that does not is a compile error that names the condition).
+
 ## Subsumed checks
 
 *Preview.* A check the compiler erases because an earlier check [subsumes](runtime-checks.md#subsumed-checks) it

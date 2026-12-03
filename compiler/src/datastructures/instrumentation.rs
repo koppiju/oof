@@ -216,6 +216,9 @@ pub struct Reason {
     pub kind: ReasonKind,
     /// what exactly failed, e.g. "the field `Node.prev` can hold links into a `Node`"
     pub detail: String,
+    /// a change to the program after which the analysis proves the check, where the analysis knows one; the
+    /// report states it instead of the generic advice of the kind (D87)
+    pub remedy: Option<Remedy>,
     /// the declarations the reason is about (e.g. the field `Node.prev`), shown as locations by static-mode errors
     pub about: Vec<DefId>,
     /// for access checks: the views the access may conflict with, by what holds them, with the registration of each
@@ -240,7 +243,13 @@ pub enum ViewHolder {
 
 impl Reason {
     pub fn new(kind: ReasonKind, detail: impl Into<String>) -> Reason {
-        Reason { kind, detail: detail.into(), about: Vec::new(), views: Vec::new() }
+        Reason { kind, detail: detail.into(), remedy: None, about: Vec::new(), views: Vec::new() }
+    }
+
+    /// The reason with a change that removes the check (see [`Reason::remedy`]).
+    pub fn remedy(mut self, remedy: Option<Remedy>) -> Reason {
+        self.remedy = remedy;
+        self
     }
 
     /// The reason with the views it is about (see [`Reason::views`]).
@@ -254,6 +263,25 @@ impl Reason {
         self.about = defs;
         self
     }
+}
+
+/// A change to the program after which a check is proven: the advice, and the edit that makes it if it is one
+/// insertion (a quick fix of the editor).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Remedy {
+    /// the advice as a sentence: "add the precondition `src < verts.len` to the parameter `src` of `bfs`"
+    pub hint: String,
+    pub insertion: Option<Insertion>,
+}
+
+/// An insertion of text into the source of the module of the check's item.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Insertion {
+    /// the title of the quick fix: "add the precondition `src < verts.len`"
+    pub title: String,
+    /// the byte offset the text is inserted at
+    pub at: usize,
+    pub text: String,
 }
 
 /// The reason detail of a bookkeeping operation that the checks named `names` (`L0003 in `main``, at least one)
@@ -476,6 +504,9 @@ pub struct ReportEntry {
     /// related locations in the module of the site, with messages (not part of the JSON form)
     #[serde(skip)]
     pub related: Vec<(Span, String)>,
+    /// the insertions that apply the hints, in the module of the site (quick fixes; not part of the JSON form)
+    #[serde(skip)]
+    pub fixes: Vec<Insertion>,
 }
 
 /// The entries of one item.

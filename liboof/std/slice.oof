@@ -1,8 +1,22 @@
-// Algorithms on slices (`docs/stdlib-reference/src/slice.md`): searching, reversing and sorting in place, as methods
-// of the slice types (`s.index_of(&x)`, `a.sort()`), which arrays and growable arrays have too. Nothing allocates
-// and nothing fails. The prelude loads this module, so the methods need no `use`.
+// Algorithms on slices (`docs/stdlib-reference/src/slice.md`): access by index without a panic (`s.get(i)`),
+// searching, reversing and sorting in place, as methods of the slice types (`s.index_of(&x)`, `a.sort()`), which
+// arrays and growable arrays have too. Nothing allocates and nothing fails. The prelude loads this module, so the
+// methods need no `use`.
 
 use cix.arith
+
+/// Access by index that cannot fail: `none` where the index is not below the length. Indexing with `s[i]` panics there
+/// instead (and keeps a bounds check where the compiler cannot prove the index); `get` makes the test part of the
+/// program and costs no runtime check.
+impl []T {
+    /// A link to the element at index `i`, or `none` if `i` is not below the length: `if some(x) = s.get(i) { .. }`.
+    pub ?&T .get(usize i) { if i < this.len { some(&this[i]) } else { none } }
+}
+
+impl []mut T {
+    /// A mutable link to the element at index `i`, or `none` if `i` is not below the length.
+    pub ?&mut T mut.get_mut(usize i) { if i < this.len { some(&mut this[i]) } else { none } }
+}
 
 /// Searching and comparing: the elements are compared with `==`.
 impl []T: Eq {

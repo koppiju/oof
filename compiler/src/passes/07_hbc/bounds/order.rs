@@ -127,6 +127,21 @@ impl Order {
         }
     }
 
+    /// Whether the two values are known to be the same value.
+    pub(super) fn equal(&self, a: &Val, b: &Val) -> bool {
+        self.same(&self.canonical(a), &self.canonical(b))
+    }
+
+    /// The constant the value is known to be.
+    pub(super) fn constant_of(&self, v: &Val) -> Option<u128> {
+        self.constant(&self.canonical(v))
+    }
+
+    /// A sequence whose length the value is known to be.
+    pub(super) fn sequence_of(&self, v: &Val) -> Option<&Place> {
+        self.lens.get(&self.canonical(v)).and_then(|ps| ps.first())
+    }
+
     /// Whether `a < y` holds for some value `y` (of the type of `a`, as the operands of a comparison have one type):
     /// then `a + 1` cannot overflow.
     pub(super) fn below_some_value(&self, a: &Val) -> bool {

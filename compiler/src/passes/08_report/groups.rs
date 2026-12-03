@@ -80,6 +80,7 @@ mod tests {
             rt: None,
             site: (ModuleId(0), Span::default()),
             related: vec![],
+            fixes: Vec::new(),
         }
     }
 
