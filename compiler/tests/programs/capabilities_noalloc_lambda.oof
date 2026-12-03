@@ -1,0 +1,8 @@
+//@ compile-fail: this lambda is converted to a `@noalloc` function type, but it may allocate
+@noalloc
+u0 each(@noalloc fn u0 (i32) f) { f(1); f(2) }
+
+u8 main() {
+    each((x) => { b := new i32(x) })
+    0
+}

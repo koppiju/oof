@@ -2,6 +2,7 @@
 
 use super::{Checker, path_str};
 use crate::datastructures::ir::ast;
+use crate::datastructures::capabilities::Capability;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind, Types};
 use super::infer::InferTable;
@@ -142,12 +143,14 @@ impl<'p> Checker<'p> {
                 let target = self.lower_ty(target);
                 self.types.intern(TyKind::Raw { mutable: *mutable || *own, own: *own, target })
             }
-            K::Fn { is_unsafe, ret, params, errset } => {
+            K::Fn { caps, is_unsafe, ret, params, errset } => {
                 let ret = self.lower_ty(ret);
                 let tys: Vec<TyId> = params.iter().map(|p| self.lower_ty(&p.ty)).collect();
                 let errset = self.lower_errset_clause(errset);
                 let (conds, names) = self.fn_type_conds(params, &tys);
-                let f = FnTy { is_unsafe: *is_unsafe, params: tys, ret, errset, conds, names };
+                // the parser accepts only the names of capabilities
+                let caps = caps.iter().filter_map(|c| Capability::from_name(&c.name)).collect();
+                let f = FnTy { is_unsafe: *is_unsafe, params: tys, ret, errset, conds, names, caps };
                 self.types.intern(TyKind::Fn(f))
             }
         }

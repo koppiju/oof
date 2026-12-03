@@ -26,9 +26,10 @@ fn ty_str(t: &Type) -> String {
         TypeKind::Tuple(elems) => format!("({})", elems.iter().map(ty_str).collect::<Vec<_>>().join(", ")),
         TypeKind::Raw { own: true, target, .. } => format!("#own {}", ty_str(target)),
         TypeKind::Raw { mutable, target, .. } => format!("#{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
-        TypeKind::Fn { is_unsafe, ret, params, errset } => {
+        TypeKind::Fn { caps, is_unsafe, ret, params, errset } => {
             let mut s = format!(
-                "{}fn {} ({})",
+                "{}{}fn {} ({})",
+                caps.iter().map(|c| format!("@{} ", c.name)).collect::<String>(),
                 if *is_unsafe { "unsafe " } else { "" },
                 ty_str(ret),
                 params.iter().map(fn_type_param_str).collect::<Vec<_>>().join(", ")
@@ -845,6 +846,34 @@ fn types() {
     assert_eq!(t("smu [i32; 4]"), "smu [i32; 4]");
     assert_eq!(t("smu"), "smu");
     assert_eq!(t("Vec[smu]"), "Vec[smu]");
+    // capability qualifiers (D170)
+    assert_eq!(t("@nowait fn u0 (u8)"), "@nowait fn u0 (u8)");
+    assert_eq!(t("@nowait @noalloc unsafe fn (#u8)"), "@nowait @noalloc unsafe fn u0 (#u8)");
+    assert_eq!(t("?@nopanic fn u1 (u32)"), "?@nopanic fn u1 (u32)");
+}
+
+/// Capability attributes right before `fn` qualify the function type the declaration starts with (D170); other
+/// attributes, and capabilities not followed by `fn`, belong to the item.
+#[test]
+fn capability_qualifiers_of_function_types() {
+    let item = only_item("@nowait fn u0 (u8) handler = f");
+    assert!(item.attrs.is_empty());
+    let ItemKind::Static(s) = item.kind else { panic!() };
+    assert_eq!(ty_str(&s.ty), "@nowait fn u0 (u8)");
+    let item = only_item("@tls @nopanic fn u0 () cb = f");
+    assert_eq!(item.attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(), ["tls"]);
+    let ItemKind::Fn(f) = only_item("@nowait u0 run(@nowait fn u0 (u8) f, fn () g) { f(1) }").kind else { panic!() };
+    assert_eq!(ty_str(&f.sig.params[0].ty), "@nowait fn u0 (u8)");
+    assert_eq!(ty_str(&f.sig.params[1].ty), "fn u0 ()");
+    let item = only_item("@nowait u0 run() {}");
+    assert_eq!(item.attrs[0].name.name, "nowait");
+    assert_eq!(body("@noalloc fn u0 () cb = f;"), "{(local None @noalloc fn u0 () cb f)}");
+    let ItemKind::Fn(f) = only_item("@nowait (fn u0 ()) pick() { g }").kind else { panic!() };
+    assert_eq!(ty_str(&f.sig.ret), "fn u0 ()");
+    let errs = module_errors("@nowait(x) u0 run() {}");
+    assert_eq!(errs[0].0, "`@nowait` takes no arguments");
+    let errs = module_errors("u0 run(@static fn u0 () f) {}");
+    assert!(!errs.is_empty(), "only capabilities qualify function types");
 }
 
 #[test]

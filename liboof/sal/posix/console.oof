@@ -11,6 +11,8 @@ use .sys
 pub errset ConsoleErr ( BROKEN_PIPE, INTERRUPTED, NO_SPACE, INVALID, OTHER )
 
 // The console error of the helper error code `code`.
+// Callers pass `0 -% n` for a helper result `n < 0`: the code itself for every `-code`, and for `i64::MIN`, which no
+// helper returns, an unknown code (the `OTHER` error) instead of a panic.
 ConsoleErr error(i64 code) {
     if code == codes::BROKEN_PIPE { return ConsoleErr::BROKEN_PIPE }
     if code == codes::INTERRUPTED { return ConsoleErr::INTERRUPTED }
@@ -24,7 +26,7 @@ ConsoleErr error(i64 code) {
 
 // The result of a helper call that returns a byte count or `-code`.
 usize count(i64 n) !ConsoleErr {
-    if n < 0 { oof error(-n) }
+    if n < 0 { oof error(0 -% n) }
     n as usize
 }
 
@@ -43,7 +45,7 @@ pub usize write_err([]char text) !ConsoleErr {
 // Writes the buffered standard output.
 pub u0 flush() !ConsoleErr {
     n := unsafe sys::oofrt_console_flush()
-    if n < 0 { oof error(-n) }
+    if n < 0 { oof error(0 -% n) }
 }
 
 // Reads from standard input into `buf` (after flushing standard output); returns the number of bytes read, 0 at

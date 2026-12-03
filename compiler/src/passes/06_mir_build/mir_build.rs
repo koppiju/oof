@@ -63,6 +63,7 @@ mod ty_cx;
 
 use std::collections::HashMap;
 
+use crate::datastructures::capabilities::CapDecl;
 use crate::datastructures::ir::hir;
 use crate::datastructures::ir::mir;
 use crate::datastructures::span::Span;
@@ -100,7 +101,7 @@ pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
 
 /// Adds the signature of the function `name` lifted out of the function `def` (named `<def>::<name>`) and returns
 /// it. The lifted function is part of `def`, so it inherits its static mode; it is not a method, cannot fail and is
-/// not `unsafe`.
+/// not `unsafe`. It declares no capabilities (a lambda takes those of its function type, see `lambdas`).
 fn add_lifted_fn(
     program: &mut Program,
     typed: &mut Typed,
@@ -130,6 +131,7 @@ fn add_lifted_fn(
         noescape: false,
         entry_hook: false,
         static_mode,
+        caps: CapDecl::default(),
     };
     typed.fns.insert(lifted, sig);
     lifted

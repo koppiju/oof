@@ -282,3 +282,18 @@ fn invariant_checks_are_marked() {
     let (_, summary) = check_output("user_game.oof", &["--report"]);
     assert!(summary.contains("(1 invariant, with"), "{summary}");
 }
+
+/// `--report=waits`, `--report=panics` and `--report=allocs` list the sites that break a capability (D170), one line
+/// each with the function and the reason, and count them.
+#[test]
+fn site_reports_list_what_breaks_a_capability() {
+    let (waits, _) = check_output("locks_kept.oof", &["--report=waits"]);
+    assert!(waits.contains("locks_kept.oof:12:5: in `note`: acquires a lock that another thread may hold"), "{waits}");
+    assert!(waits.contains("in `main`: waits for a context to end (`Promise::join`)"), "{waits}");
+    assert!(waits.lines().last().is_some_and(|l| l.ends_with("sites may wait")), "{waits}");
+    let (allocs, _) = check_output("locks_kept.oof", &["--report=allocs"]);
+    assert!(allocs.contains("in `note`: may grow a growable array (`push`)"), "{allocs}");
+    let (panics, _) = check_output("locks_kept.oof", &["--report=panics"]);
+    assert!(panics.contains("an allocation panics when memory is exhausted"), "{panics}");
+    assert!(!panics.contains("acquires a lock"), "{panics}");
+}

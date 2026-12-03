@@ -3,10 +3,13 @@
 
 // Blocks while `*addr == expected`, until a `wake` on `addr`, at most `timeout_ns` nanoseconds (0: no limit), or
 // spuriously: the caller checks its condition again after every return.
+@nopanic @noalloc
 pub unsafe u0 wait(#mut u32 addr, u32 expected, u64 timeout_ns)
 
 // Wakes one thread waiting on `addr`.
+@nowait @nopanic @noalloc
 pub unsafe u0 wake_one(#mut u32 addr)
 
 // Wakes all threads waiting on `addr`.
+@nowait @nopanic @noalloc
 pub unsafe u0 wake_all(#mut u32 addr)

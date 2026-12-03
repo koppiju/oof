@@ -5,6 +5,7 @@
 //! program (entries of kind *unsafe*, `U`). Rendered as
 //! source excerpts ([`pretty`]), text ([`text`]) or JSON ([`json`]); [`summary_line`] is printed after every build.
 
+pub mod capabilities;
 pub mod groups;
 mod held_views;
 pub mod json;
@@ -17,6 +18,7 @@ pub mod wording;
 use std::collections::{BTreeMap, HashMap};
 
 use self::held_views::Registrations;
+use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::{
     CheckRef, Classified, EntryKind, HbcMode, InstrTable, ItemReport, LockBlock, Reason, ReasonKind, Report,
     ReportEntry, ReportLock, ReportLockTarget, ReportSummary, SiteRole, Verdict, needed_by,
@@ -37,6 +39,8 @@ use crate::utils::items::{def_module, item_path, short_location};
 pub enum Format {
     Text,
     Json,
+    /// the sites that break a capability (`--report=waits`, `--report=panics`, `--report=allocs`; D170), as text
+    Sites(Capability),
 }
 
 /// The hint of the test of a memory predicate.

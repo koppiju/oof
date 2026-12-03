@@ -53,6 +53,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
     let ExprKind::Lambda { params, body: value } = &expr.kind else { unreachable!("not a lambda") };
     let TyKind::Fn(fn_ty) = typed.types.kind(expr.ty) else { unreachable!("a lambda has a function type") };
     let ret = fn_ty.ret;
+    let caps = fn_ty.caps;
     let mut lifted_body = body.extract(*value);
     lifted_body.params = params.clone();
     let name = |b: &TermBase| match *b {
@@ -73,6 +74,8 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
         .collect();
     let span = expr.span;
     let lifted = super::add_lifted_fn(program, typed, def, format!("lambda#{n}"), span, param_sigs, ret);
+    // a lambda converted to a function type with capabilities declares them (they are verified like declared ones)
+    typed.fns.get_mut(&lifted).expect("lifted").caps.caps = caps;
     lifted_body.owner = lifted;
     typed.bodies.insert(lifted, lifted_body);
 

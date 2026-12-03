@@ -547,9 +547,12 @@ impl Parser {
         is_header
     }
 
-    /// True if the current token can only start an item.
+    /// True if the current token can only start an item (capability qualifiers before `fn` start a type).
     pub(super) fn at_item_start(&self) -> bool {
         use Keyword::*;
+        if self.at_fn_caps(0) {
+            return false;
+        }
         self.at_type_modifier().is_some()
             || matches!(
             self.peek(),

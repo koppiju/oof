@@ -1,0 +1,12 @@
+//@ compile-fail: may grow a growable array (`push`)
+// `collect` allocates through `append`
+u0 append(&mut [i32] v, i32 x) { v.push(x) }
+
+@noalloc
+u0 collect(&mut [i32] v) { append(v, 1) }
+
+u8 main() {
+    mut v := new [i32]
+    collect(&mut v)
+    v.len as u8
+}

@@ -3,6 +3,7 @@
 
 use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
+use crate::datastructures::capabilities::Capability;
 use crate::datastructures::span::Span;
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::utils::diag::{Edit, Fix};
@@ -72,7 +73,11 @@ impl Parser {
             _ => self.expect_ident()?,
         };
         let mut args = Vec::new();
-        if self.eat(Punct::LParen) {
+        // capabilities take no arguments: a `(` after one (and a blank) starts a parenthesized type (`@nowait (fn u0
+        // ()) f()`)
+        let capability = Capability::from_name(&name.name).is_some();
+        let adjacent = self.span().lo == name.span.hi;
+        if (!capability || adjacent) && self.eat(Punct::LParen) {
             self.delimited(false, |p| {
                 while !p.at(Punct::RParen) {
                     args.push(p.expr()?);
@@ -82,6 +87,11 @@ impl Parser {
                 }
                 p.expect(Punct::RParen)
             })?;
+            if capability {
+                let msg = format!("`@{}` takes no arguments", name.name);
+                let hint = "remove the arguments; a parenthesized type after the attribute is separated by a blank";
+                self.error_hint(msg, self.span_from(name.span.hi), hint);
+            }
         }
         Ok(Attribute { name, args, span: self.span_from(lo) })
     }
@@ -89,7 +99,8 @@ impl Parser {
     /// Outer attributes before an item, member or entry.
     fn outer_attrs(&mut self) -> PResult<Vec<Attribute>> {
         let mut attrs = Vec::new();
-        while self.at(Punct::At) {
+        // capability attributes right before `fn` qualify the function type the item starts with
+        while self.at(Punct::At) && !self.at_fn_caps(0) {
             let inner = self.nth_is(1, Punct::Bang);
             let attr = self.attribute()?;
             if inner {

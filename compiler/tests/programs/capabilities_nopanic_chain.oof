@@ -1,0 +1,15 @@
+//@ compile-fail: an integer overflow is not excluded
+// `checksum` may panic through `add`, whose `+` may overflow (D170)
+u32 add(u32 a, u32 b) { a + b }
+
+@nopanic
+u32 checksum([]u32 xs) {
+    mut s := 0u32
+    for x in xs { s = add(s, x) }
+    s
+}
+
+u8 main() {
+    [u32; 3] a = [1, 2, 3]
+    checksum(&a) as u8
+}

@@ -9,6 +9,7 @@
 //! body.
 
 use super::Expect;
+use crate::datastructures::capabilities::Caps;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, LocalId, LocalKind};
 use crate::datastructures::span::Span;
@@ -41,7 +42,8 @@ impl<'p> Checker<'p> {
         // the preconditions of the expected type are the lambda's own (D86): facts in its body
         let conds = expected.as_ref().filter(|f| f.params.len() == params.len()).map(|f| f.conds.clone()).unwrap_or_default();
         let param_tys = expected.as_ref().map(|f| self.expected_param_tys(f, params.len(), span));
-        let enclosing = self.enter_lambda(expected.map(|f| f.ret));
+        let caps = expected.as_ref().map(|f| f.caps).unwrap_or_default();
+        let enclosing = self.enter_lambda(expected.as_ref().map(|f| f.ret), caps);
         self.b.push_scope();
         let locals: Vec<LocalId> = params
             .iter()
@@ -53,6 +55,7 @@ impl<'p> Checker<'p> {
         let ret = self.leave_lambda(enclosing, value);
         let params_tys = locals.iter().map(|l| self.b.local(*l).ty).collect();
         let mut fn_ty = FnTy::plain(false, params_tys, ret, None);
+        fn_ty.caps = caps;
         if !conds.is_empty() {
             fn_ty.names = ParamNames(params.iter().map(|p| Some(p.name.name.clone())).collect());
             fn_ty.conds = conds;
@@ -120,10 +123,10 @@ impl<'p> Checker<'p> {
         l
     }
 
-    /// Starts checking a lambda returning `ret` (`None`: inferred): hides the loops, the error set, the `unsafe`
-    /// context and the `context` blocks of the enclosing code and returns them.
-    fn enter_lambda(&mut self, ret: Option<TyId>) -> Enclosing {
-        let cx = LambdaCx { first_local: self.b.locals.len(), ret };
+    /// Starts checking a lambda returning `ret` (`None`: inferred) and declaring the capabilities `caps`: hides the
+    /// loops, the error set, the `unsafe` context and the `context` blocks of the enclosing code and returns them.
+    fn enter_lambda(&mut self, ret: Option<TyId>, caps: Caps) -> Enclosing {
+        let cx = LambdaCx { first_local: self.b.locals.len(), ret, caps };
         Enclosing {
             lambda: self.b.lambda.replace(cx),
             loops: std::mem::take(&mut self.b.loops),

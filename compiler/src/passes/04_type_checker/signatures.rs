@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::Checker;
 use crate::datastructures::ir::ast;
+use crate::datastructures::capabilities::{CapDecl, Capability};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, ParamSig, StructSig, VariantSig};
@@ -289,7 +290,20 @@ impl<'p> Checker<'p> {
             noescape,
             entry_hook,
             static_mode,
+            caps: self.declared_caps(&item.attrs),
         }
+    }
+
+    /// The capabilities declared by the attributes `@nowait`, `@nopanic` and `@noalloc` among `attrs` (D170).
+    fn declared_caps(&self, attrs: &[ast::Attribute]) -> CapDecl {
+        let mut decl = CapDecl::default();
+        for a in attrs {
+            if let Some(c) = Capability::from_name(&a.name.name) {
+                decl.caps.insert(c);
+                decl.attrs.push((c, a.span));
+            }
+        }
+        decl
     }
 
     /// Whether the function is declared `@noescape`; reports the attribute on a function that is not foreign

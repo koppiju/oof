@@ -1,0 +1,38 @@
+//@ run
+// Code with capabilities calls the library functions that declare them (D170): the integer and bit helpers, the
+// float helpers, atomics, the monotonic clock and the process id never wait, panic or allocate.
+use std.io
+use std.atomic::{Atomic}
+use std.bits
+use std.math
+use std.num
+use sal.process
+use sal.time
+
+Atomic[u32] events = Atomic[u32](0)
+
+@nowait @nopanic @noalloc
+u32 integers(u32 x) {
+    a := num::checked_add(x, 1) ?? 0
+    b := num::saturating_mul(x, 3) +% num::wrapping_sub(x, 1)
+    c := bits::count_ones(x) +% bits::rotate_left(x, 3)
+    d := num::isqrt(x) +% (num::parse[u32]("12") catch _ { 0 })
+    a +% b +% c +% d
+}
+
+@nowait @nopanic @noalloc
+f64 floats(f64 x) { math::hypot(math::clamp(x, 0.0, 3.0), 4.0) + math::lerp(0.0, 1.0, 0.5) }
+
+@nowait @nopanic @noalloc
+u32 tick() {
+    discard events.fetch_add(1)
+    events.load()
+}
+
+@nowait @nopanic @noalloc
+u1 environment() { time::monotonic_ns() >= 0 && process::pid() > 0 }
+
+u8 main() {
+    io::println(f"{integers(9)} {floats(3.0)} {tick()} {tick()} {environment()}")
+    0
+}

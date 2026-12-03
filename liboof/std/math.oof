@@ -23,20 +23,26 @@ pub f64 LN_2 = 0.6931471805599453
 pub f64 LN_10 = 2.302585092994046
 
 // `x` limited to `lo..=hi`: `lo` below, `hi` above, NaN stays NaN.
+@nowait @nopanic @noalloc
 pub T clamp[T: float](T x, T lo, T hi) { if x < lo { lo } else if x > hi { hi } else { x } }
 
 // -1, 0 or 1 with the sign of `x` (0 for both zeros), NaN for NaN.
+@nowait @nopanic @noalloc
 pub T signum[T: float](T x) { if x > 0 { 1 } else if x < 0 { -1 } else { x } }
 
 // `x` radians in degrees.
+@nowait @nopanic @noalloc
 pub T to_degrees[T: float](T x) { x * (180.0 / PI) as T }
 // `x` degrees in radians.
+@nowait @nopanic @noalloc
 pub T to_radians[T: float](T x) { x * (PI / 180.0) as T }
 
 // The point at the fraction `t` of the way from `a` to `b` (`a` for 0, `b` for 1).
+@nowait @nopanic @noalloc
 pub T lerp[T: float](T a, T b, T t) { fp::fma(t, b - a, a) }
 
 // The length of the hypotenuse of a right triangle with legs `a` and `b`, without overflow for large legs.
+@nowait @nopanic @noalloc
 pub T hypot[T: float](T a, T b) {
     x := math::abs(a)
     y := math::abs(b)

@@ -1,0 +1,8 @@
+//@ compile-fail: a function converts to a function type with capabilities (`@nowait fn ..`) only if it declares them
+u0 run(u32 x) {}
+
+u8 main() {
+    @nowait fn u0 (u32) f = run
+    f(1)
+    0
+}

@@ -98,7 +98,8 @@ impl Builder<'_, '_> {
                 self.eval_to_temp(x);
                 Rvalue::Use(Operand::Const(Const::None { ty }))
             }
-            Coercion::LinkWeaken | Coercion::Freeze | Coercion::Reinterpret | Coercion::Unify | Coercion::ErrsetSubset | Coercion::Precondition => {
+            Coercion::LinkWeaken | Coercion::Freeze | Coercion::Reinterpret | Coercion::Unify | Coercion::ErrsetSubset | Coercion::Precondition
+            | Coercion::DropCapabilities => {
                 Rvalue::Use(self.operand(x))
             }
             Coercion::WrapSome => Rvalue::Some(self.operand(x)),

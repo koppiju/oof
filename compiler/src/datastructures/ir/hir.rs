@@ -214,6 +214,9 @@ pub enum Coercion {
     /// a pointer to a function to a pointer type that requires more (D86): every conjunct of the preconditions of the
     /// source type is one of the target type's (and the error sets may widen); the representation is unchanged
     Precondition,
+    /// a pointer to a function to a pointer type with fewer capabilities (D170: `@nowait fn u0 ()` to `fn u0 ()`;
+    /// the other conversions of function pointers may apply as well); the representation is unchanged
+    DropCapabilities,
     /// calls an `@implicit` constructor
     ImplicitCtor(DefId),
     /// a value or place of an `ext` type as one of its representation or back (D150): the bits are unchanged

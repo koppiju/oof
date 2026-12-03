@@ -19,6 +19,7 @@
     - [Traits and implementations](items/traits.md)
     - [`ext`](items/ext.md)
     - [`extern`](items/extern.md)
+    - [Capabilities: `@nowait`, `@nopanic`, `@noalloc`](items/capabilities.md)
 - [Expressions and statements](expr/index.md)
     - [Blocks and declarations](expr/blocks.md)
     - [Operators](expr/operators.md)

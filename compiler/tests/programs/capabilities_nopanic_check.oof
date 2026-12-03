@@ -1,0 +1,6 @@
+//@ compile-fail: the runtime bounds check
+// an index that the analysis cannot prove in bounds keeps its check, which panics when it fails
+@nopanic
+i32 at([]i32 xs, usize i) { xs[i] }
+
+u8 main() { at(&[1, 2, 3], 1) as u8 }

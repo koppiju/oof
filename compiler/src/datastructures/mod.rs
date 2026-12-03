@@ -1,4 +1,5 @@
 pub mod attributes;
+pub mod capabilities;
 pub mod cix;
 pub mod instrumentation;
 pub mod ir;

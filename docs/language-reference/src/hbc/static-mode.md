@@ -103,6 +103,16 @@ An entry belongs to the item that contains the instrumented operation, as in the
 Static mode applies to the result of the static analysis. With `--hbc=full` (no static elimination, every operation
 stays) it is not enforced.
 
+## Capabilities
+
+Static mode is about one property, memory safety without runtime checks, and constrains only the code written in
+the static region. The [capability attributes](../items/capabilities.md) (*since 0.0.13 (preview)*) state three
+related properties of a function *and everything it calls*: `@nopanic` (no runtime check of any kind remains, no
+overflow, no `!!`, no allocation), `@nowait` (nothing blocks) and `@noalloc` (no heap allocation). `@nopanic`
+implies that no memory-safety check remains in the function and its callees, so it is stronger than `@static` on
+the function alone; static mode remains the tool for whole modules and programs, and for checks that the program
+may keep but wants to see.
+
 ## Working towards static mode
 
 A typical way of developing a program in oof:

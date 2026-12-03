@@ -1,0 +1,249 @@
+//! The sites of a body that a capability forbids (D170): what the function does *itself* that may wait, panic or
+//! allocate. Calls of functions with bodies are not sites; [`super`] follows them. Everything is read from the
+//! final bodies, after hybrid borrow checking erased what it proved, so a check that the analysis removed or a
+//! `lock` block that it erased or lowered to an atomic access is no site.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+use super::super::operation_text;
+use crate::datastructures::capabilities::Capability::{self, NoAlloc, NoPanic, NoWait};
+use crate::datastructures::instrumentation::{Classified, InstrTable, Verdict};
+use crate::datastructures::ir::ast::{BinOp, UnOp};
+use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::ir::mir::{
+    Body, Callee, InstrId, Place, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+};
+use crate::datastructures::span::Span;
+use crate::datastructures::stack::StackPlan;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::hbc::summaries::destroyed_places;
+use crate::passes::hbc::targets::OUTSIDE_TARGET_SET;
+use crate::passes::hbc::types::TypeRel;
+use crate::utils::items::item_path;
+
+/// Something a function does itself that the capability `cap` forbids, with what it is (a label text: "acquires a
+/// lock that another thread may hold").
+#[derive(Debug, Clone)]
+pub(crate) struct Site {
+    pub cap: Capability,
+    pub span: Span,
+    pub what: String,
+}
+
+/// Finds the sites of bodies.
+pub(super) struct Sites<'a> {
+    rel: &'a TypeRel<'a>,
+    entries: HashMap<InstrId, &'a Classified>,
+    /// the functions that check the stack when they are entered (heads of unbounded recursions)
+    stack_checks: HashSet<DefId>,
+    /// whether destroying a value of a type may use the runtime's work list (cache of [`Sites::uses_work_list`])
+    work_list: RefCell<HashMap<TyId, bool>>,
+}
+
+impl<'a> Sites<'a> {
+    pub fn new(rel: &'a TypeRel<'a>, table: &'a InstrTable, stack: &StackPlan) -> Sites<'a> {
+        Sites {
+            rel,
+            entries: table.entries.iter().map(|e| (e.info.id, e)).collect(),
+            stack_checks: stack.checks.iter().map(|c| c.func).collect(),
+            work_list: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// The sites of `body`, in the order of its blocks.
+    pub fn of(&self, body: &Body) -> Vec<Site> {
+        let mut out = Vec::new();
+        let mut add = |cap, span, what: String| out.push(Site { cap, span, what });
+        if self.stack_checks.contains(&body.owner) {
+            let what = "checks the stack when it is entered: it is part of a recursion whose depth is not proven bounded";
+            add(NoPanic, body.span, what.into());
+        }
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                let span = st.origin.span;
+                match &st.kind {
+                    StatementKind::Assign(dest, rv) => self.rvalue(body, dest, rv, span, &mut add),
+                    StatementKind::Rt(op) if op.test.is_none() => self.rt_op(op.id, &op.kind, span, &mut add),
+                    StatementKind::DestroyGroup { check: Some(id), .. } => self.check(*id, span, &mut add),
+                    _ => {}
+                }
+                for p in destroyed_places(&st.kind).map(|(ps, _)| ps).unwrap_or_default() {
+                    if let Some(t) = self.rel.place_ty(&body.locals, p).filter(|t| self.uses_work_list(*t)) {
+                        let what = format!(
+                            "destroys a `{}`, a recursive structure: its destruction may grow the runtime's work \
+                             list on the heap",
+                            self.rel.name(t)
+                        );
+                        alloc(&mut add, span, what);
+                    }
+                }
+            }
+            let span = bb.terminator.origin.span;
+            match &bb.terminator.kind {
+                TerminatorKind::Call { callee, .. } => self.call(body, callee, span, &mut add),
+                TerminatorKind::Panic(msg) if msg != OUTSIDE_TARGET_SET => add(NoPanic, span, format!("panics: {msg}")),
+                TerminatorKind::PanicError { .. } => {
+                    add(NoPanic, span, "panics if the error is not handled (`!!`)".into())
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The sites of an assignment to `dest`: checked arithmetic, checked slicing, `new`.
+    fn rvalue(&self, body: &Body, dest: &Place, rv: &Rvalue, span: Span, add: &mut dyn FnMut(Capability, Span, String)) {
+        let int_dest = || self.rel.place_ty(&body.locals, dest).is_some_and(|t| self.rel.is_int(t));
+        match rv {
+            Rvalue::Binary(op, ..) if int_dest() => {
+                let what = match op {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => "an integer overflow is not excluded",
+                    BinOp::Div | BinOp::Rem => "a division by zero (or an overflow) is not excluded",
+                    BinOp::Shl | BinOp::Shr => "the shift amount may be out of range",
+                    _ => return,
+                };
+                add(NoPanic, span, what.into());
+            }
+            Rvalue::Unary(UnOp::Neg, _) if int_dest() && self.signed(body, dest) => {
+                add(NoPanic, span, "an integer overflow is not excluded (negation)".into())
+            }
+            Rvalue::SliceOf { checked: true, .. } => {
+                add(NoPanic, span, "the bounds of the slice are not proven".into())
+            }
+            Rvalue::New(_) => alloc(add, span, "allocates a heap object (`new`)".into()),
+            _ => {}
+        }
+    }
+
+    fn signed(&self, body: &Body, place: &Place) -> bool {
+        let t = self.rel.place_ty(&body.locals, place);
+        matches!(t.map(|t| self.rel.kind(t)), Some(TyKind::Int(i)) if i.is_signed())
+    }
+
+    /// The sites of a runtime operation that the analysis kept.
+    fn rt_op(&self, id: InstrId, op: &RtOpKind, span: Span, add: &mut dyn FnMut(Capability, Span, String)) {
+        match op {
+            RtOpKind::AcquireLocks { targets } if !targets.is_empty() => {
+                add(NoWait, span, "acquires a lock that another thread may hold (a contended `lock` block)".into())
+            }
+            RtOpKind::Expose { .. } => {
+                alloc(add, span, "registers an exposed address: the runtime's registry may grow on the heap".into())
+            }
+            _ => self.check(id, span, add),
+        }
+    }
+
+    /// The site of the instrumentation site `id` if it is a check (which panics when it fails), with the text and
+    /// the first reason of its report entry.
+    fn check(&self, id: InstrId, span: Span, add: &mut dyn FnMut(Capability, Span, String)) {
+        if matches!(id.kind, RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire) {
+            return;
+        }
+        let Some(e) = self.entries.get(&id) else {
+            return add(NoPanic, span, format!("the runtime check {id} may fail"));
+        };
+        let reason = match &e.verdict {
+            Verdict::Residual(reasons) => reasons.first().map(|r| format!(" ({})", r.detail)).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let what = format!(
+            "the runtime {} check {id} may fail: {}{reason}",
+            e.info.category,
+            operation_text(&e.info.description)
+        );
+        add(NoPanic, e.info.origin.span, what);
+    }
+
+    /// The sites of a call: intrinsics that wait or allocate, the checks they perform, context starts, foreign
+    /// functions and calls through pointers without the capability.
+    fn call(&self, body: &Body, callee: &Callee, span: Span, add: &mut dyn FnMut(Capability, Span, String)) {
+        for id in callee.sites() {
+            self.check(id, span, add);
+        }
+        match callee {
+            Callee::Intrinsic { kind: Intrinsic::Join, .. } => {
+                add(NoWait, span, "waits for a context to end (`Promise::join`)".into())
+            }
+            Callee::Intrinsic { kind: Intrinsic::Cancel, .. } => {
+                add(NoWait, span, "waits for a context to end (`Promise::cancel`)".into())
+            }
+            Callee::Intrinsic { kind: Intrinsic::Push, .. } => {
+                alloc(add, span, "may grow a growable array (`push`)".into())
+            }
+            Callee::Intrinsic { kind: Intrinsic::Print | Intrinsic::Println, .. } => {
+                add(NoWait, span, "writes formatted text, which may block on the console".into());
+                alloc(add, span, "writes formatted text, which may grow a text buffer".into());
+            }
+            Callee::Spawn(_) => {
+                add(NoWait, span, "starts a context: starting a thread is a system call that may block".into());
+                alloc(add, span, "starts a context, which allocates its task".into());
+            }
+            Callee::Fn(g) => {
+                let Some(sig) = self.rel.tcx.typed.fns.get(g).filter(|s| s.is_extern) else { return };
+                let name = item_path(self.rel.tcx.program, *g);
+                for cap in Capability::ALL.into_iter().filter(|c| !sig.caps.caps.contains(*c)) {
+                    add(cap, span, format!("calls `{name}`, a foreign function not declared `{cap}`"));
+                }
+            }
+            Callee::Indirect(op) => {
+                let ty = op.place().and_then(|p| self.rel.place_ty(&body.locals, p));
+                let caps = match ty.map(|t| self.rel.kind(t)) {
+                    Some(TyKind::Fn(f)) => f.caps,
+                    _ => Default::default(),
+                };
+                let name = ty.map(|t| self.rel.name(t)).unwrap_or_else(|| "fn".into());
+                for cap in Capability::ALL.into_iter().filter(|c| !caps.contains(*c)) {
+                    add(cap, span, format!("calls through a pointer of type `{name}`, which does not promise `{cap}`"));
+                }
+            }
+            Callee::Intrinsic { .. } => {}
+        }
+    }
+
+    /// Whether destroying a value of type `t` may push work items onto the runtime's work list beyond its inline
+    /// part: `t` reaches a recursive type (one that can contain itself through owners and growable arrays), whose
+    /// destruction runs in constant stack space by deferring parts to the work list (book: `hbc/destruction.md`).
+    fn uses_work_list(&self, t: TyId) -> bool {
+        if let Some(&r) = self.work_list.borrow().get(&t) {
+            return r;
+        }
+        let tcx = self.rel.tcx;
+        let reaches = |from: TyId, to: TyId| {
+            let mut seen = HashSet::new();
+            let mut pending = tcx.children(from, true);
+            while let Some(u) = pending.pop() {
+                if u == to {
+                    return true;
+                }
+                if seen.insert(u) {
+                    pending.extend(tcx.children(u, true));
+                }
+            }
+            false
+        };
+        let mut seen = HashSet::new();
+        let mut pending = vec![t];
+        let mut found = false;
+        while let Some(u) = pending.pop() {
+            if !seen.insert(u) {
+                continue;
+            }
+            if reaches(u, u) {
+                found = true;
+                break;
+            }
+            pending.extend(tcx.children(u, true));
+        }
+        self.work_list.borrow_mut().insert(t, found);
+        found
+    }
+}
+
+/// An allocation site: it allocates, and panics when memory is exhausted.
+fn alloc(add: &mut dyn FnMut(Capability, Span, String), span: Span, what: String) {
+    add(NoPanic, span, format!("{what}; an allocation panics when memory is exhausted"));
+    add(NoAlloc, span, what);
+}
+

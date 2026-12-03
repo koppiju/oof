@@ -299,8 +299,46 @@ impl<'p> Checker<'p> {
                 .hint("wrap the call in `unsafe` after checking the function's contract");
             self.emit(d);
         }
+        self.check_pointer_caps(callee, f, span);
         let result = self.fallible_ty(f.ret, f.errset);
         self.add_expr(ExprKind::CallIndirect { callee, args: ids }, result, span, origin)
+    }
+
+    /// Reports a call through a pointer of type `f` whose capabilities do not include those of the code being
+    /// checked (D170): a function declared `@nowait` (or a lambda converted to a `@nowait fn` type) calls through
+    /// pointers only if their types promise `@nowait` too. A `context` block runs on its own thread and declares
+    /// nothing.
+    fn check_pointer_caps(&mut self, callee: ExprId, f: &FnTy, span: Span) {
+        if self.b.context_depth > 0 {
+            return;
+        }
+        let (required, decl) = match self.b.lambda {
+            Some(cx) => (cx.caps, None),
+            None => {
+                let sig = self.b.owner.and_then(|o| self.fns.get(&o));
+                (sig.map(|s| s.caps.caps).unwrap_or_default(), sig.map(|s| s.caps.clone()))
+            }
+        };
+        let missing = f.caps.missing(required);
+        let Some(first) = missing.iter().next() else { return };
+        let ts = self.ty_str(self.ety(callee));
+        let wanted = FnTy { caps: f.caps.union(required), ..f.clone() };
+        let wanted = self.types.intern(TyKind::Fn(wanted));
+        let wanted = self.ty_str(wanted);
+        let who = if decl.is_some() { "this function" } else { "this lambda" };
+        let mut d = self
+            .err(span, format!("{who} is declared `{missing}`, but the function pointer it calls is not"))
+            .local_label(self.ex(callee).span, format!("this function pointer has type `{ts}`"))
+            .note(format!(
+                "a call through a pointer may call any function of its type; only a type with `{missing}` \
+                 guarantees that the called function {}",
+                missing.iter().map(|c| c.violation().replacen("may", "does not", 1)).collect::<Vec<_>>().join(" and ")
+            ));
+        if let Some(at) = decl.as_ref().and_then(|d| d.attr(first)) {
+            d = d.local_label(at, format!("`{first}` is declared here"));
+        }
+        let d = d.hint(format!("declare the pointer's type as `{wanted}`"));
+        self.emit(d);
     }
 
     /// The result of a call that was rejected (after reporting the error): the arguments are still checked.

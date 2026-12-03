@@ -7,6 +7,7 @@ use .fs
 pub errset ProcessErr ( NOT_FOUND, DENIED, INTERRUPTED, INVALID, TOO_MANY, OTHER )
 
 // The id of the process.
+@nowait @nopanic @noalloc
 pub u32 pid()
 
 // Ends the process with the exit status `code`, like `sal.rt::exit`.

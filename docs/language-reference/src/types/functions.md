@@ -23,6 +23,14 @@ through such a pointer requires an `unsafe` context. Calls through function poin
 for the purpose of hybrid borrow checking: the compiler cannot use the callee's summary, which may cause runtime
 checks to remain around the call (see [The instrumentation report](../hbc/report.md)).
 
+## Capabilities
+
+*Since 0.0.13 (preview), D170.* A function type may carry the capabilities `@nowait`, `@nopanic` and `@noalloc` as
+qualifiers before `fn`: `@nowait fn u0 (u8)`. A function converts to such a type only if it declares the
+capabilities, and a function type converts to one with fewer capabilities, never to one with more. A function that
+declares a capability calls through a pointer only if the pointer's type has it too. See
+[Capabilities](../items/capabilities.md#function-types).
+
 ## Preconditions
 
 *Since 0.0.8* (D86). The parameters of a function type may be named and carry

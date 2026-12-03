@@ -53,6 +53,11 @@ index or slice the compiler cannot prove in range (it uses the [wrapping and sat
 operators](../expr/operators.md#wrapping-and-saturating-arithmetic), `cix.arith` and guards instead). The test suite
 checks these properties for programs that use every module.
 
+*Since 0.0.13 (preview)* the functions that never wait, panic or allocate say so with the [capability
+attributes](../items/capabilities.md#the-library) `@nowait`, `@nopanic` and `@noalloc` (the helpers of `std.num`,
+`std.bits` and `std.math`, `std.atomic`, the clocks of `sal.time`), so that code with capabilities can call them;
+the compiler checks these declarations like the program's.
+
 Programs normally import only `std`. `sal` and `cix` are open to user code too, since drivers, allocators and
 other low-level code need them.
 

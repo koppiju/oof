@@ -36,6 +36,7 @@
 //! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
 //! | [`promises`] | how promises move from the start of their context to its join (for the views and links of contexts) |
 //! | [`targets`] | target sets of calls through function pointers; devirtualizes them (D155) |
+//! | [`call_summaries`] | transitive summaries over the call graph, with the chains that explain them |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
@@ -64,6 +65,7 @@ pub(crate) mod access;
 pub(crate) mod assumable;
 pub(crate) mod assumptions;
 pub(crate) mod bounds;
+pub(crate) mod call_summaries;
 pub(crate) mod conditions;
 pub(crate) mod concurrency;
 pub(crate) mod dataflow;
@@ -249,7 +251,7 @@ struct Hbc<'h, 'r> {
 }
 
 /// The items of the bodies, sorted (the analyses visit bodies in a deterministic order).
-fn sorted_defs(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
+pub(crate) fn sorted_defs(bodies: &HashMap<DefId, Body>) -> Vec<DefId> {
     let mut defs: Vec<DefId> = bodies.keys().copied().collect();
     defs.sort();
     defs

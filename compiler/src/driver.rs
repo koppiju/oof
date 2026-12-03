@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::ast::ItemKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
@@ -176,9 +177,11 @@ pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: 
     let mut hbc = hbc::run(program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
     return_on_errors!(diags);
-    // full instrumentation keeps every check on purpose, so static mode only constrains the optimized analysis
+    // full instrumentation keeps every check on purpose, so static mode and capabilities only constrain the
+    // optimized analysis
     if options.hbc == HbcMode::Optimized {
         diags.list.extend(report::static_mode::violations(program, &typed, &hbc.table, options.static_mode));
+        diags.list.extend(report::capabilities::violations(program, &typed, &mir.bodies, &hbc.table, &hbc.stack));
     }
     if options.static_stack {
         diags.list.extend(report::stack::violations(program, &hbc.stack));
@@ -284,11 +287,11 @@ fn dump_mir(checked: &Checked) {
 }
 
 /// The command line synopsis, printed on usage errors.
-pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all]] [--hbc=full|optimized] \
+pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
                      [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
-                     oofc check <file.oof> [--report[=text|json|all]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
                      [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
                      [--color=auto|always|never]\n       \
                      oofc lsp";
@@ -355,6 +358,9 @@ impl Job {
                 self.options.report_explicit = true;
             }
             "--report=json" => self.report = Some(report::Format::Json),
+            "--report=waits" => self.report = Some(report::Format::Sites(Capability::NoWait)),
+            "--report=panics" => self.report = Some(report::Format::Sites(Capability::NoPanic)),
+            "--report=allocs" => self.report = Some(report::Format::Sites(Capability::NoAlloc)),
             "--hbc=full" => self.options.hbc = HbcMode::Full,
             "--hbc=optimized" | "--hbc=opt" => self.options.hbc = HbcMode::Optimized,
             "--strict" => self.options.static_mode = StaticMode::Strict,
@@ -430,6 +436,10 @@ pub fn run(job: &Job) -> i32 {
     print_diags(&checked.program, &checked.warnings, job);
     match emit(&checked, job.out.as_deref(), &job.cflags, job.options) {
         Ok(report) => {
+            if let Some(report::Format::Sites(cap)) = job.report {
+                let Checked { program, typed, mir, hbc, .. } = &checked;
+                print!("{}", report::capabilities::sites_text(program, typed, &mir.bodies, &hbc.table, &hbc.stack, cap));
+            }
             print_report(&checked.program, &report, job);
             0
         }
@@ -461,7 +471,8 @@ fn print_report(program: &Program, instr_report: &Report, job: &Job) {
         }
         (Some(report::Format::Text), DiagStyle::Plain) => print!("{}", report::text::render(instr_report)),
         (Some(report::Format::Json), _) => println!("{}", report::json::render(instr_report)),
-        (None, _) => {}
+        // printed by `run`, from the bodies
+        (Some(report::Format::Sites(_)) | None, _) => {}
     }
     eprintln!("{}", report::summary_line(instr_report));
     if let Some(stack) = &instr_report.stack {

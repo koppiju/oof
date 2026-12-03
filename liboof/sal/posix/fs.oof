@@ -11,6 +11,8 @@ pub errset FsErr (
 )
 
 // The file system error of the helper error code `code`.
+// Callers pass `0 -% n` for a helper result `n < 0`: the code itself for every `-code`, and for `i64::MIN`, which no
+// helper returns, an unknown code (the `OTHER` error) instead of a panic.
 FsErr error(i64 code) {
     if code == codes::NOT_FOUND { return FsErr::NOT_FOUND }
     if code == codes::DENIED { return FsErr::DENIED }
@@ -29,7 +31,7 @@ FsErr error(i64 code) {
 
 // The result of a helper call that returns a count or `-code`.
 i64 checked(i64 n) !FsErr {
-    if n < 0 { oof error(-n) }
+    if n < 0 { oof error(0 -% n) }
     n
 }
 

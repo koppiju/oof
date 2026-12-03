@@ -6,6 +6,7 @@
 use lsp_types::{CompletionItem, CompletionItemKind, Documentation, InsertTextFormat};
 
 use crate::datastructures::attributes::{ATTRIBUTES, AttrSpec, AttrTarget, attribute, attributes_for};
+use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::ast::{self, ItemKind};
 use crate::passes::resolver::Layer;
 
@@ -70,6 +71,11 @@ impl FileView<'_> {
                             || a.name == "linear" && written.contains(&"copy")
                     };
                     attributes_for(t).filter(|a| !excluded(a)).flat_map(attribute_items).collect()
+                }
+                Target::FnType => {
+                    let written = self.written_attributes(start);
+                    let caps = ATTRIBUTES.iter().filter(|a| Capability::from_name(a.name).is_some());
+                    caps.filter(|a| !written.contains(&a.name)).flat_map(attribute_items).collect()
                 }
                 Target::None => Vec::new(),
                 Target::Unknown => ATTRIBUTES
@@ -156,7 +162,7 @@ impl FileView<'_> {
         self.analysis.program.module(self.module).ast.items.iter().all(|item| item.span.lo >= start)
     }
 
-    /// What the attribute being written at `start` applies to: the item after it.
+    /// What the attribute being written at `start` applies to: the item after it, or the function type after it.
     fn attributed_target(&self, start: usize) -> Target {
         let source = &self.analysis.program.module(self.module).source;
         let in_member = self.in_member_list(start);
@@ -171,6 +177,9 @@ impl FileView<'_> {
             "copy" | "linear" => Target::Known(AttrTarget::Struct),
             "impl" => Target::Known(AttrTarget::Impl),
             "use" | "ext" | "errset" | "trait" | "extern" => Target::None,
+            // capabilities right before `fn` qualify the function type (the parser's `at_fn_caps`)
+            "fn" => Target::FnType,
+            "unsafe" if next_word.starts_with("fn") => Target::FnType,
             _ if in_member => Target::Known(AttrTarget::Fn),
             "" => Target::Unknown,
             "mut" | "smu" => Target::Known(AttrTarget::Global),
@@ -202,6 +211,8 @@ impl FileView<'_> {
 /// What an attribute position applies to.
 enum Target {
     Known(AttrTarget),
+    /// a function type, which takes capabilities as qualifiers (`@nowait fn u0 (u8)`, D170)
+    FnType,
     /// an item that takes no attributes
     None,
     /// not known yet (nothing written after the attribute)

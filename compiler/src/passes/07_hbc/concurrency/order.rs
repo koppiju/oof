@@ -25,7 +25,8 @@ use super::super::sorted_defs;
 use super::super::summaries::destroyed_places;
 use super::super::types::TypeRel;
 use super::sites::{Location, held_lock_sites};
-use super::waits::{self, Summary, Wording};
+use super::super::call_summaries::{self, Summary, Wording};
+use super::waits;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, LockOrder, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
@@ -402,9 +403,9 @@ impl Explain<'_, '_> {
     /// `d` with the calls from `g` down to the `lock` block on storage with the key `k`.
     pub(super) fn calls(&self, d: Diag, g: DefId, k: LockKey) -> Diag {
         let name = self.key_name(k);
-        let here = |f: &str| format!("`{f}` locks {name} here");
+        let here = |_, _, f: &str| format!("`{f}` locks {name} here");
         let which = format!("may lock {name}");
-        waits::explain(self.program, self.locks, (g, &k), &Wording { here: &here, which: &which }, d)
+        call_summaries::explain(self.program, self.locks, (g, &k), &Wording { here: &here, which: &which }, d)
     }
 
     /// The error of a cycle of nestings `cycle` (`[a, b, ..]`: `b` is locked while `a` is held, ..., `a` while the

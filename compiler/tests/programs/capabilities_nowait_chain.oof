@@ -1,0 +1,17 @@
+//@ compile-fail: `on_event` is declared `@nowait`, but it may wait
+// `on_event` waits through `record`, which locks a `smu` global that other threads lock too (D170).
+smu [i64] log = new [i64]
+
+u0 record(i64 x) { lock log as mut l { l.push(x) } }
+
+u0 handle(i64 x) { record(x) }
+
+@nowait
+u0 on_event(i64 x) { handle(x) }
+
+u8 main() {
+    p := context { record(1) }
+    on_event(2)
+    p->join()
+    0
+}

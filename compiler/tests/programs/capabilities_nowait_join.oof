@@ -1,0 +1,8 @@
+//@ compile-fail: waits for a context to end (`Promise::join`)
+@nowait
+i64 compute() {
+    p := context { 41 }
+    p->join() + 1
+}
+
+u8 main() { compute() as u8 }
