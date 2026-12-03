@@ -6,8 +6,8 @@ use crate::datastructures::capabilities::Capability;
 #[test]
 fn functions_declare_their_capabilities() {
     let src = "@nowait @noalloc\nu0 quick() {}\nu8 main() { 0 }\n";
-    let t = ok(src);
-    let declared: Vec<_> = t.fns.values().filter(|s| !s.caps.caps.is_empty()).collect();
+    let (t, own) = ok_own(src);
+    let declared: Vec<_> = t.fns.iter().filter(|(d, s)| own.contains(d) && !s.caps.caps.is_empty()).map(|(_, s)| s).collect();
     assert_eq!(declared.len(), 1);
     assert_eq!(declared[0].caps.caps.iter().collect::<Vec<_>>(), [Capability::NoWait, Capability::NoAlloc]);
     let at = declared[0].caps.attr(Capability::NoAlloc).unwrap();

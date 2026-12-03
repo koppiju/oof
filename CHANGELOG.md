@@ -36,6 +36,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Arrays, slices and growable arrays of formattable elements implement `Fmt` (D203): `f"{v}"` writes `[1, 2, 3]`,
   nested sequences nest, `#` reaches the elements, and a `T: Fmt` bound accepts them. Text (`[char]`, `[]char`)
   still prints as text.
+- The methods, associated functions and constants of the built-in types need no `use` any more: the prelude loads
+  the modules that declare them (`std.str`, `std.string`, `std.slice`, `std.mem`, `std.num`, `std.bits`,
+  `std.math`), so `"  x ".trim()` and `u32::MAX` work in every program. Monomorphization keeps only the library
+  functions and globals a program reaches, so the unused ones are neither analysed, reported nor emitted, and the
+  initializers of unused library globals do not run.
 - A call through a module that is not imported (`io::println(..)` without `use std.io`) is reported as such, with
   the `use` item as the fix.
 - Language server: go to definition, find references and hover lead into the sources of liboof (`std`, `sal`,

@@ -15,9 +15,6 @@ use cix.arith
 use sal.net
 use std.fmt::{ Fmt, Formatter }
 use std.hash::{ Hash }
-use std.num
-use std.slice
-use std.str
 use std.time::{ Duration }
 
 /// Why a network operation failed: `REFUSED`, `RESET`, `ABORTED`, `TIMED_OUT`, `ADDR_IN_USE`, `ADDR_NOT_AVAILABLE`,

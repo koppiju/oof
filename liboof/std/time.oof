@@ -1,7 +1,6 @@
 // Durations, the monotonic clock (`Instant`), the wall clock and sleeping. Built on `sal.time`.
 
 use sal.time
-use std.num
 
 /// A span of time in whole nanoseconds (`ns`, up to about 584 years). A copy type; formats as `Duration(ns: 1500)`. The
 /// arithmetic saturates instead of failing.

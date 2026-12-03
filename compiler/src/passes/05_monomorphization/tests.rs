@@ -12,7 +12,7 @@ fn mono(src: &str) -> (Program, crate::datastructures::types::sigs::Typed) {
     let mut program = load_source(src, &mut diags);
     let typed = check_program(&program, &mut diags);
     assert!(!diags.has_errors(), "{:#?}", diags.list);
-    let (typed, errs) = super::run(&mut program, typed);
+    let (typed, errs) = super::run(&mut program, typed, super::LibraryFns::Reached);
     assert!(errs.is_empty(), "{:#?}", errs);
     (program, typed)
 }
@@ -95,7 +95,7 @@ fn runaway_instantiation_is_reported() {
     let mut program = load_source("u0 f[T](T x) { f(new x) }\nu8 main() { f(1); 0 }", &mut diags);
     let typed = check_program(&program, &mut diags);
     assert!(!diags.has_errors(), "{:#?}", diags.list);
-    let (_, errs) = super::run(&mut program, typed);
+    let (_, errs) = super::run(&mut program, typed, super::LibraryFns::Reached);
     let e = errs.iter().find(|e| e.msg.contains("does not terminate")).expect("the error");
     assert_eq!(e.hints().len(), 1, "{e:#?}");
 }

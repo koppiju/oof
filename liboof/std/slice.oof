@@ -1,6 +1,6 @@
 // Algorithms on slices (`docs/stdlib-reference/src/slice.md`): searching, reversing and sorting in place, as methods
 // of the slice types (`s.index_of(&x)`, `a.sort()`), which arrays and growable arrays have too. Nothing allocates
-// and nothing fails. The methods exist in a program that uses this module (`use std.slice`).
+// and nothing fails. The prelude loads this module, so the methods need no `use`.
 
 use cix.arith
 

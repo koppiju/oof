@@ -20,6 +20,7 @@ use oof::datastructures::symbols::{Symbol, SymbolKind, SymbolTable};
 use oof::datastructures::types::ty::TyKind;
 use oof::driver::{Checked, Options, check, compile, front_end};
 use oof::passes::mir_build;
+use oof::passes::monomorphization::LibraryFns;
 use oof::passes::resolver::{DiskSources, Layer, Library};
 use oof::passes::type_checker::lint_modules;
 use oof::utils::diag::plain;
@@ -68,12 +69,18 @@ fn library_violations(file: &Path, report: &Report) -> Vec<String> {
     out
 }
 
+/// The options of the builds that check the library: every function of the loaded library modules is compiled,
+/// not only those the program reaches, and the report lists the explicit operations too.
+fn library_options() -> Options {
+    Options { report_explicit: true, library: LibraryFns::All, ..Options::default() }
+}
+
 #[test]
 fn the_library_needs_no_runtime_checks() {
     let mut offending = Vec::new();
     let mut used = BTreeSet::new();
     for file in library_programs() {
-        let options = Options { report_explicit: true, ..Options::default() };
+        let options = library_options();
         let compiled = compile(&file, None, options).unwrap_or_else(|e| panic!("{}: {}", file.display(), e.join("\n")));
         offending.extend(library_violations(&file, &compiled.report));
         let own_checks = compiled.report.items.iter().flat_map(|i| &i.entries).any(|e| library_module(&e.location).is_none());
@@ -101,7 +108,7 @@ fn the_library_needs_no_runtime_checks() {
 fn library_functions_cannot_panic() {
     let mut findings = Vec::new();
     for file in library_programs() {
-        let options = Options { report_explicit: true, ..Options::default() };
+        let options = library_options();
         let checked = check(&file, &DiskSources, options)
             .unwrap_or_else(|r| panic!("{}: {:#?}", file.display(), r.diags.iter().map(|d| &d.msg).collect::<Vec<_>>()));
         findings.extend(panicking_operations(&checked));

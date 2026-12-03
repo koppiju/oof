@@ -7,12 +7,14 @@ view `[]char`.
 use std.str
 ```
 
+The prelude loads this module into every program, so its methods, associated functions and constants need
+no `use`; a `use std.str` is needed only to name its items through the module (`str::x`).
+
 The operations are *methods of `[]char`*, declared by this module with an
 [inherent impl of a built-in type](../../language-reference/book/items/traits.html#the-orphan-rule), which only the
 standard library may write. They apply to string literals, slices and growable arrays alike: an array or growable
 array has the methods of the slice of its elements. So `"a,b".split(',')`, `line.trim()` and
-`name.starts_with("x")` all work. The methods exist in a program that uses this module; the `use std.str` of any
-module of the program brings them in.
+`name.starts_with("x")` all work.
 
 Text is compared with the operators: `a == b` and `a < b` compare byte by byte. Building text (copying, joining,
 replacing, changing case) is [`std.string`](string.md). Unicode is not handled: a `char` is a byte, and multi-byte
@@ -53,8 +55,6 @@ Numbers are parsed with `u32::parse(s)` of [`std.num`](num.md).
 
 ```oof
 use std.io
-use std.num
-use std.str
 
 u8 main() {
     line := "  name = Ada Lovelace  "

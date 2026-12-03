@@ -20,7 +20,8 @@
 //! created by `ext` (D150) select their own impls and are then replaced by their representations, so that the later
 //! passes never see them. Functions
 //! the language implements (`clone` of owners, arrays and structs declared `@impl(Clone)`, `eq` and `cmp` of
-//! primitive types) get synthesized bodies ([`glue`]). Instances are created only for what is reachable from concrete code.
+//! primitive types) get synthesized bodies ([`glue`]). Instances are created only for what is reachable from concrete code,
+//! and the concrete functions and globals of the library only if the program reaches them ([`reach`]).
 //!
 //! Instantiation must terminate: a generic function that calls itself with ever larger type arguments
 //! (`f[T]` calling `f[*T]`) is reported once the nesting of type arguments exceeds [`MAX_TYPE_DEPTH`].
@@ -29,6 +30,7 @@ mod derive_glue;
 mod fmt_glue;
 mod glue;
 mod instances;
+mod reach;
 mod resolve;
 mod rewrite;
 #[cfg(test)]
@@ -36,6 +38,7 @@ mod tests;
 
 use std::collections::{HashMap, VecDeque};
 
+use crate::datastructures::ir::hir;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::generics::GenericItems;
 use crate::datastructures::types::sigs::{EnumSig, StructSig, Typed};
@@ -43,15 +46,21 @@ use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
+pub use reach::LibraryFns;
+
 /// The maximal nesting depth of the type arguments of an instance.
 pub const MAX_TYPE_DEPTH: usize = 40;
 
-/// Instantiates the generic items of the program (see the module documentation). Errors (runaway
-/// instantiation) are returned as diagnostics.
-pub fn run(program: &mut Program, typed: Typed) -> (Typed, Vec<Diag>) {
+/// Instantiates the generic items of the program (see the module documentation); `library` selects the concrete
+/// library functions that are kept. Errors (runaway instantiation) are returned as diagnostics.
+pub fn run(program: &mut Program, typed: Typed, library: LibraryFns) -> (Typed, Vec<Diag>) {
     let mut m = Mono::new(program, typed);
+    if library == LibraryFns::Reached {
+        m.defer_library_items();
+    }
     m.rewrite_concrete_items();
-    m.drain();
+    m.drain_reachable();
+    m.drop_unreached();
     m.finish()
 }
 
@@ -80,6 +89,10 @@ struct Mono<'a> {
     /// `(generic function, type arguments)` → instance (functions synthesized for intrinsic impls included)
     fn_instances: HashMap<(DefId, Vec<TyId>), DefId>,
     queue: VecDeque<Job>,
+    /// the concrete library functions not reached yet, with their bodies (not rewritten yet, see [`reach`])
+    deferred: HashMap<DefId, hir::Body>,
+    /// the library globals not reached yet, with their types and initializers (not rewritten yet)
+    deferred_statics: HashMap<DefId, (TyId, hir::Body)>,
     diags: Vec<Diag>,
 }
 
@@ -101,6 +114,8 @@ impl<'a> Mono<'a> {
             tuple_origin: HashMap::new(),
             fn_instances: HashMap::new(),
             queue: VecDeque::new(),
+            deferred: HashMap::new(),
+            deferred_statics: HashMap::new(),
             diags: Vec::new(),
         }
     }
@@ -126,11 +141,9 @@ impl<'a> Mono<'a> {
             }
             self.typed.enums.insert(d, sig);
         }
-        let fns: Vec<DefId> = self.typed.fns.keys().copied().collect();
+        let fns: Vec<DefId> = self.typed.fns.keys().copied().filter(|d| !self.deferred.contains_key(d)).collect();
         for d in fns {
-            let sig = self.typed.fns[&d].clone();
-            let sig = self.concrete_sig(&sig, &[]);
-            self.typed.fns.insert(d, sig);
+            self.rewrite_concrete_sig(d);
         }
         let mut defs: Vec<DefId> = self.typed.bodies.keys().copied().collect();
         defs.sort();
@@ -147,6 +160,13 @@ impl<'a> Mono<'a> {
             self.rewrite_body(&mut body, &[]);
             self.typed.statics.insert(d, (ty, body));
         }
+    }
+
+    /// Rewrites the signature of the concrete function `def`: it may mention instances of generic types.
+    fn rewrite_concrete_sig(&mut self, def: DefId) {
+        let sig = self.typed.fns[&def].clone();
+        let sig = self.concrete_sig(&sig, &[]);
+        self.typed.fns.insert(def, sig);
     }
 
     /// Creates and rewrites the bodies of the instances, including those requested meanwhile.

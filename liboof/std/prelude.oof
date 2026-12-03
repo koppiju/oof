@@ -10,6 +10,17 @@
 pub use std.cmp::{Eq, Ord, Ordering}
 pub use std.fmt::{Fmt, Formatter}
 
+// The modules that declare the methods, associated functions and constants of the built-in types (`s.trim()`,
+// `x.checked_add(1)`, `u32::MAX`, `x.sqrt()`): loaded into every program, so that a value offers its methods without
+// a `use`. Monomorphization keeps only the functions a program reaches.
+use std.bits
+use std.math
+use std.mem
+use std.num
+use std.slice
+use std.str
+use std.string
+
 /// The values of the type are duplicated bit by bit on every transfer instead of being moved. The compiler implements
 /// it for the numbers, `u1`, `char`, links, and structs and enums declared `@copy`; it cannot be implemented by hand.
 pub trait Copy {}

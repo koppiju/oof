@@ -30,10 +30,13 @@ mod symbols;
 mod traits;
 mod tuples;
 
+use std::collections::HashSet;
+
 use super::check_program;
 use crate::datastructures::ir::hir::{
     BindingMode, Body, Coercion, ElemAccess, ExprKind, ForIter, Intrinsic, Lit, PatKind,
 };
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::resolver::load_source;
@@ -55,6 +58,19 @@ fn ok(src: &str) -> Typed {
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "unexpected errors: {:#?}\nin:\n{}", errors, src);
     typed
+}
+
+/// Like [`ok`], with the definitions of the checked source itself (not of the library modules every program
+/// loads), for the tests that look at all items of a kind.
+#[track_caller]
+fn ok_own(src: &str) -> (Typed, HashSet<DefId>) {
+    let mut diags = Diags::default();
+    let program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert!(errors.is_empty(), "unexpected errors: {:#?}\nin:\n{}", errors, src);
+    let own = program.defs.iter().filter(|(_, d)| d.module == program.root).map(|(id, _)| id).collect();
+    (typed, own)
 }
 
 /// Wraps statements into `u8 main() { .. 0 }`.

@@ -385,14 +385,14 @@ fn addresses_passed_to_other_foreign_functions_escape() {
 /// another pointer type, does not escape either (D163): the atomic accesses in `bump` give the callers no link.
 #[test]
 fn addresses_passed_to_atomic_accesses_do_not_escape() {
-    let o = run_monomorphized(
+    let o = run(
         "use cix.atomic\nuse cix.atomic::{Ordering}\nstruct Cell(u32 v)\n\
          u0 bump(&Cell c) {\n unsafe { discard atomic::fetch_add(&c.v as #u32 as #mut u32, 1, Ordering::SeqCst) }\n}\n\
          u8 main() {\n mut c := new Cell(7)\n bump(&*c)\n c = new Cell(8)\n 0\n}",
     );
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
     // a pointer that is also dereferenced can recreate the link, which `bump` stores in `h`
-    let o = run_monomorphized(
+    let o = run(
         "use cix.atomic\nuse cix.atomic::{Ordering}\nstruct Cell(u32 v)\nstruct Holder(?&u32 link)\n\
          u0 bump(&mut Holder h, &Cell c) {\n p := &c.v as #u32\n unsafe { discard atomic::load(p, Ordering::SeqCst)\n \
          h.link = some(&*p) }\n}\n\

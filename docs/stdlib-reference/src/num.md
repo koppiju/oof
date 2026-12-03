@@ -7,12 +7,14 @@ constants, associated functions and methods of the integer types themselves.
 use std.num
 ```
 
+The prelude loads this module into every program, so its methods, associated functions and constants need
+no `use`; a `use std.num` is needed only to name its items through the module (`num::x`).
+
 With the module in the program, every integer type (`u8` .. `u64`, `usize`, `i8` .. `i64`, `isize`) has the
 constants `T::MIN`, `T::MAX`, `T::BITS` and `T::SIGNED`, the functions `T::parse` and `T::parse_radix`, and the
 arithmetic methods below: `u32::MAX`, `u32::parse("42")`, `x.checked_add(1)`, `n.isqrt()`. They are declared once
 for all integer types, by an impl for every type of the bound `int` (`impl T: int`); in generic code with
-`T: int` they are available on `T` too (`T::MAX`, `a.wrapping_add(b)`). Like all methods of built-in types, they
-exist in a program that uses the module (`use std.num` in any of its modules).
+`T: int` they are available on `T` too (`T::MAX`, `a.wrapping_add(b)`).
 
 Nothing here panics or needs a runtime check: overflow is part of every result. The plain operators `+`, `-` and
 `*` stay checked (and are reported where the compiler cannot prove them safe); these methods are the explicit
@@ -101,7 +103,6 @@ the range of the type; `INVALID_RADIX`: a base outside 2 to 36.
 
 ```oof
 use std.io
-use std.num
 
 u8 main() {
     io::println(f"{u8::MAX} {i8::MIN} {u64::BITS} {i32::SIGNED}")

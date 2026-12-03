@@ -304,16 +304,16 @@ fn ranges_of_fields_are_per_type() {
     assert_eq!(o.checked("fb"), vec![Add]);
 }
 
-/// The instances of a generic struct share the invariants of the fields declared with an integer type; a field of
-/// a parameter type has none.
+/// Without monomorphization, the instances of a generic struct share the invariants of the fields declared with an
+/// integer type; a field of a parameter type has none.
 #[test]
 fn ranges_of_fields_of_generic_structs() {
-    let o = run("@copy struct Tagged[T](T value, u8 tag)\n\
+    let o = run_unmonomorphized("@copy struct Tagged[T](T value, u8 tag)\n\
                  u8 tag(&Tagged[u8] t) { t.tag + 1 }\nu8 value(&Tagged[u8] t) { t.value + 1 }\n\
                  u8 main() { a := Tagged[u8](1, 10)\n b := Tagged[i64](7, 20)\n 0 }");
     assert!(o.all_unchecked("tag"));
     assert_eq!(o.checked("value"), vec![Add]);
-    let wide = run("@copy struct Tagged[T](T value, u8 tag)\nu8 tag(&Tagged[u8] t) { t.tag + 1 }\n\
+    let wide = run_unmonomorphized("@copy struct Tagged[T](T value, u8 tag)\nu8 tag(&Tagged[u8] t) { t.tag + 1 }\n\
                     u8 main() { a := Tagged[u8](1, 10)\n b := Tagged[i64](7, 255)\n 0 }");
     assert_eq!(wide.checked("tag"), vec![Add]);
 }
