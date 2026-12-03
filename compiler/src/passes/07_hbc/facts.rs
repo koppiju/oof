@@ -10,7 +10,8 @@
 //!
 //! **Generation.** After a check that does not fail (a deadlock check, an access check of a write): it succeeded.
 //! A test (`unlinked(x)` in `if unlinked(x)` or in an `assume`) generates its fact *under the condition* that its
-//! result local is `true`; the `true` edge of a branch on the local makes it unconditional. Every action that kills
+//! result local is `true`; the `true` edge of a branch on the local makes it unconditional. A move of a place with
+//! the fact `Unlinked` into a whole local carries the fact over to the local. Every action that kills
 //! a fact also kills it while it is conditional, and an assignment to the local drops the condition's facts.
 //!
 //! **Use.** A check (or test) of the matching kind is proven where its fact holds: the lifetime check of a
@@ -148,6 +149,8 @@ impl Facts<'_> {
     fn statement(&self, s: &mut State, st: &StatementKind) {
         match st {
             StatementKind::Assign(dest, rv) => {
+                // the facts about a value moved into a whole local hold for the local (see `moved_facts`)
+                let moved = moved_facts(s, dest, rv);
                 let creates_link = matches!(rv, Rvalue::Link { .. } | Rvalue::SliceOf { .. } | Rvalue::RawAddr { .. });
                 if creates_link || dest.has_deref() || dest.global.is_some() {
                     kill(s, is_unlinked);
@@ -158,6 +161,7 @@ impl Facts<'_> {
                     }
                 }
                 written(s, dest.local);
+                s.extend(moved);
             }
             StatementKind::SetNone(p) => written(s, p.local),
             StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => written(s, *l),
@@ -199,6 +203,16 @@ impl Facts<'_> {
         }
         successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
     }
+}
+
+/// The facts `Unlinked(dest)` that the move `dest = move p` carries over from `Unlinked(p)` (unconditional or under a
+/// condition), for a whole local `dest`: the moved value owns the same objects, which nothing links into, and the
+/// storage of `dest` is new (a link to it would be created afterwards, which kills the fact). This keeps the fact of
+/// `assume unlinked(x)` for an overwrite `x = ..`, which moves the old value into a temporary that is destroyed.
+fn moved_facts(s: &State, dest: &Place, rv: &Rvalue) -> Vec<(Option<Local>, Fact)> {
+    let (Some(d), Rvalue::Use(Operand::Move(p))) = (dest.whole_local(), rv) else { return Vec::new() };
+    let carried = s.iter().filter(|(_, f)| *f == Fact::Unlinked(p.clone()));
+    carried.map(|(c, _)| (*c, Fact::Unlinked(Place::local(d)))).filter(|(c, _)| *c != Some(d)).collect()
 }
 
 /// The checks the statement performs that the facts `s` prove.

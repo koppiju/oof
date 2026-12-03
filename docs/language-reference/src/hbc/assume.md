@@ -87,9 +87,10 @@ the check, the predicate is the constant `true` (for `owns`: `false`) and costs 
 An `assume` (or an `if`) on a predicate is a fact for the analyses, which they use to prove the check it stands for
 later in the code (*since 0.0.6*):
 
-- after `assume unlinked(x)`, the lifetime check of destroying or moving `x` (and the relocation check of `x`) is
-  proven until the next action that might create a link into it: a link creation, a call, an assignment to `x` or
-  through a link, a move out of `x`;
+- after `assume unlinked(x)`, the lifetime check of destroying, overwriting or moving `x` (and the relocation check
+  of `x`) is proven until the next action that might create a link into it: a link creation, a call, an assignment
+  through a link, another assignment to or move out of `x` (an overwrite `x = ..` destroys the old value, which the
+  fact still covers);
 - after `assume unlocked`, the deadlock check of a wait (a `lock` on shared-mutable storage, `Promise::join`,
   `Promise::cancel`) is proven until the next `lock` block on shared-mutable storage is entered;
 - after `assume unviewed(p)`, the access checks on the root of `p` are proven until the next view is registered (a
