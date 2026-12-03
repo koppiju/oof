@@ -91,6 +91,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   same rules for lengths as bounds checks (element writes and calls that cannot reach an array keep its length,
   `x % n < n`, `&mut v` passed as a slice has `v.len`). Conditions read through a link argument print as written
   (`ents.len`).
+- A call keeps what the caller knows about an array's length where the callee cannot resize it: every function gets
+  a summary of the array types it may resize or replace for its callers (through its callees too), so `v[i]` after
+  `bump(&mut v)` needs no new check when `bump` only writes elements.
 
 ## 0.0.4 — 2026-11-26
 

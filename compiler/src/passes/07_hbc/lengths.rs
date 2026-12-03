@@ -44,6 +44,16 @@ impl<'r> Lengths<'r> {
         p.global.is_some() || p.has_deref() || (self.addressed.contains(&p.local) && buffer())
     }
 
+    /// Whether the length of the sequence at `q` survives a call of `callee`: by the length summary of a function
+    /// ([`super::resizes`]); calls through pointers, context starts and intrinsics other than the harmless ones
+    /// change any volatile length.
+    pub fn survives_call(&self, callee: &Callee, q: &Place) -> bool {
+        match callee {
+            Callee::Fn(f) => self.rel.call_keeps_length(*f, q, self.rel.place_ty(&self.body.locals, q)),
+            _ => false,
+        }
+    }
+
     /// Whether overwriting the value at `p` may change the length of a sequence reached through another place.
     pub fn write_may_resize(&self, p: &Place) -> bool {
         self.rel.place_ty(&self.body.locals, p).is_none_or(|t| self.may_hold_lengths(t, 0))

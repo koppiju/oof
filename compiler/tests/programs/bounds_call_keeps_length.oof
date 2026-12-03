@@ -1,0 +1,25 @@
+//@ run
+//@ report: 0 checks
+// Callees given `&mut v` that do not resize it (by their length summaries) keep what the caller knows about its
+// length: `v[i]` for `i < n` after the calls needs no bounds check.
+use std.io
+
+u0 bump(&mut [u64] v) { for i in 0..v.len { v[i] += 1 } }
+
+u0 twice(&mut [u64] v) {
+    bump(v)
+    bump(v)
+}
+
+u8 main() {
+    mut v := new [u64]
+    for i in 0..10 { v.push(i as u64) }
+    n := v.len
+    mut u64 s = 0
+    for i in 0..n {
+        twice(&mut v)
+        s += v[i]
+    }
+    io::println(f"{s}")
+    0
+}

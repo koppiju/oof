@@ -27,6 +27,7 @@
 //! | [`access`] | `A` (the views that may be held on the root of the access: private roots, root types), `a` (also of contexts) |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `A` conflicting with contexts |
 //! | [`midpoint`] | midpoints `lo + (hi - lo) / 2` and `(lo + hi) / 2` of unsigned values (for `bounds`, `conditions`) |
+//! | [`resizes`] | length effect summaries: the array types each function may resize for its callers |
 //! | [`lengths`] | what may change the length of a sequence (shared by `bounds` and `conditions`) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
@@ -85,6 +86,7 @@ pub(crate) mod linear_globals;
 pub(crate) mod midpoint;
 pub(crate) mod ownership;
 pub(crate) mod promises;
+pub(crate) mod resizes;
 pub(crate) mod ranges;
 pub(crate) mod returned_links;
 pub mod stack;
@@ -166,6 +168,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut subsumed = subsumption::Subsumed::new();
     let tcx = TyCx { program, typed };
     let rel = TypeRel::new(&tcx);
+    rel.set_resizes(resizes::summaries(&rel, &mir.bodies));
     // static obligations hold in every mode
     let failure_free = feasibility::failure_free(&rel, &mir.bodies);
     let mut diags = emptiness::check(&rel, program, &mir.bodies, &failure_free);
@@ -189,6 +192,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         // calls through function pointers become direct calls of their targets (D155): the analyses join over them
         let resolution = targets::devirtualize(&rel, &mut mir.bodies);
         rel.set_escaping(resolution.escaping);
+        // the calls through pointers that became direct calls have summaries now
+        rel.set_resizes(resizes::summaries(&rel, &mir.bodies));
     }
     access::lending::mark_lent_accesses(&rel, &mut mir.bodies);
     let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);

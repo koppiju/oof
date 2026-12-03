@@ -546,10 +546,20 @@ impl<'r> Facts<'r> {
             if let Some(resize) = self.lengths.resize(callee, args) {
                 self.resize(s, &resize, matches!(callee, Callee::Intrinsic { kind: Intrinsic::Push, .. }));
             } else if !pure {
-                self.kill_volatile(s);
+                self.kill_at_call(s, callee);
             }
             self.write(s, destination);
         }
+    }
+
+    /// The facts a call of `callee` may invalidate: those of [`Self::kill_volatile`], except the lengths the callee's
+    /// length summary keeps ([`Lengths::survives_call`]).
+    fn kill_at_call(&self, s: &mut State, callee: &Callee) {
+        let dead = |v: &Val| match v {
+            Val::Len(q) => self.volatile_length(q) && !self.lengths.survives_call(callee, q),
+            v => v.place().is_some_and(|q| self.volatile(q)),
+        };
+        kill(s, &dead, &|l| self.addressed.contains(&l));
     }
 
     /// The state on the edge of a branch on the `u1` local `c` that is taken if `c` is `value`.

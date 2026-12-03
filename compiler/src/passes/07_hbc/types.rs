@@ -94,6 +94,8 @@ pub(crate) struct TypeRel<'a> {
     /// the functions that calls through function pointers which stayed (or foreign code) may call, once the calls
     /// through pointers have been devirtualized (`targets`); `None` before
     escaping: std::cell::RefCell<Option<HashSet<DefId>>>,
+    /// what each function may change of its callers' array lengths (`resizes`); `None` before they are computed
+    resizes: std::cell::RefCell<Option<super::resizes::Summaries>>,
 }
 
 impl<'a> TypeRel<'a> {
@@ -144,6 +146,7 @@ impl<'a> TypeRel<'a> {
             carries: Default::default(),
             owned_buffers,
             escaping: Default::default(),
+            resizes: Default::default(),
         }
     }
 
@@ -159,6 +162,18 @@ impl<'a> TypeRel<'a> {
     /// Records the functions calls through pointers that stayed may call ([`Self::called_indirectly`]).
     pub fn set_escaping(&self, escaping: HashSet<DefId>) {
         *self.escaping.borrow_mut() = Some(escaping);
+    }
+
+    /// Records the length effect summaries of the functions ([`super::resizes`]).
+    pub fn set_resizes(&self, summaries: super::resizes::Summaries) {
+        *self.resizes.borrow_mut() = Some(summaries);
+    }
+
+    /// Whether a call of `f` keeps the length of the caller's sequence at `q` (of type `ty`): `f`'s summary is known
+    /// and does not change it.
+    pub fn call_keeps_length(&self, f: DefId, q: &Place, ty: Option<TyId>) -> bool {
+        let summaries = self.resizes.borrow();
+        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(r)) if r.keeps(q, ty))
     }
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {
