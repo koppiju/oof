@@ -4,6 +4,8 @@
 //! `TokenKind::Error` tokens together with a diagnostic message, so that the parser can continue
 //! and report further errors.
 
+use std::sync::OnceLock;
+
 use crate::datastructures::span::Span;
 use crate::utils::format_spec::FormatSpec;
 
@@ -326,6 +328,19 @@ pub struct Lexer<'a> {
 }
 
 /// Splits `src` into tokens. The result always ends with an `Eof` token.
+/// The indices into [`PUNCTUATION`] of the tokens that start with the byte `c`, in table order.
+fn punctuation_starting_with(c: u8) -> &'static [usize] {
+    static BY_FIRST_BYTE: OnceLock<Vec<Vec<usize>>> = OnceLock::new();
+    let table = BY_FIRST_BYTE.get_or_init(|| {
+        let mut table = vec![Vec::new(); 256];
+        for (i, (text, _)) in PUNCTUATION.iter().enumerate() {
+            table[text.as_bytes()[0] as usize].push(i);
+        }
+        table
+    });
+    &table[c as usize]
+}
+
 pub fn lex(src: &str) -> (Vec<Token>, Vec<LexError>) {
     let mut lexer = Lexer {
         src: src.as_bytes(),
@@ -389,10 +404,7 @@ impl<'a> Lexer<'a> {
             self.char_literal();
         } else if c == b'"' {
             self.string();
-        } else if let Some((text, punct)) = PUNCTUATION
-            .iter()
-            .find(|(text, _)| self.src[self.pos..].starts_with(text.as_bytes()))
-        {
+        } else if let Some((text, punct)) = self.punctuation(c) {
             self.pos += text.len();
             self.push(TokenKind::Punct(*punct), lo);
         } else {
@@ -407,6 +419,14 @@ impl<'a> Lexer<'a> {
             );
             self.push(TokenKind::Error, lo);
         }
+    }
+
+    /// The punctuation token at the current position, starting with `c`: the longest that matches among the
+    /// tokens starting with `c` (the table lists longer tokens first).
+    fn punctuation(&self, c: u8) -> Option<&'static (&'static str, Punct)> {
+        let rest = &self.src[self.pos..];
+        let candidates = punctuation_starting_with(c).iter().map(|i| &PUNCTUATION[*i]);
+        candidates.into_iter().find(|(text, _)| rest.starts_with(text.as_bytes()))
     }
 
     /// `f"..."`: text with the escapes of strings, `{{` and `}}` for braces, and holes `{expr}` / `{expr:spec}`.

@@ -16,11 +16,12 @@ use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
 use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::mir_build::{self, MirOutput};
-use crate::passes::monomorphization::{self, LibraryFns};
+use crate::datastructures::library::LibraryFns;
+use crate::passes::monomorphization;
 use crate::passes::report;
 use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
 use crate::datastructures::symbols::SymbolTable;
-use crate::passes::type_checker::{check_program, collect_symbols, lint_program};
+use crate::passes::type_checker::{check_program_with, collect_symbols, lint_program};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
 use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
 use crate::utils::items::item_path;
@@ -129,7 +130,7 @@ pub struct BackEnd {
 /// Runs the pipeline on the program rooted at `path` (module files read through `sources`) from loading through
 /// hybrid borrow checking and static mode, stopping after the first pass that reports errors.
 pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Result<Checked, Box<Rejected>> {
-    let front = front_end(path, sources);
+    let front = front_end(path, sources, options.library);
     let rejected = front.has_errors();
     let FrontEnd { mut program, typed, symbols, diags } = front;
     let Some(typed) = typed.filter(|_| !rejected) else {
@@ -142,14 +143,15 @@ pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Res
 }
 
 /// Loads the program rooted at `path` (module files read through `sources`), type-checks it and builds its symbol
-/// table. A program with syntax errors is type-checked as far as it was loaded (see [`reject_damaged`]).
-pub fn front_end(path: &Path, sources: &dyn SourceProvider) -> FrontEnd {
+/// table. A program with syntax errors is type-checked as far as it was loaded (see [`reject_damaged`]). `library`
+/// selects the library function bodies that are checked.
+pub fn front_end(path: &Path, sources: &dyn SourceProvider, library: LibraryFns) -> FrontEnd {
     let mut diags = Diags::default();
     let program = load_program_from(path, sources, &mut diags);
     if diags.has_errors() {
-        return reject_damaged(program, diags);
+        return reject_damaged(program, diags, library);
     }
-    let typed = check_program(&program, &mut diags);
+    let typed = check_program_with(&program, &mut diags, library);
     let symbols = collect_symbols(&program, &typed);
     if !diags.has_errors() {
         diags.list.extend(lint_program(&program, &typed, &symbols));
@@ -217,12 +219,12 @@ pub fn back_end(
 /// kept, so that an error in one function does not hide those of the others. Type errors are dropped if an error lies outside
 /// the items (an item lost to a syntax error, a failed `use`), since the missing items could cause follow-up errors
 /// anywhere.
-fn reject_damaged(program: Program, mut load_errors: Diags) -> FrontEnd {
+fn reject_damaged(program: Program, mut load_errors: Diags, library: LibraryFns) -> FrontEnd {
     if !program.has_root() {
         return FrontEnd { program, typed: None, symbols: SymbolTable::default(), diags: load_errors.list };
     }
     let mut type_diags = Diags::default();
-    let typed = check_program(&program, &mut type_diags);
+    let typed = check_program_with(&program, &mut type_diags, library);
     let symbols = collect_symbols(&program, &typed);
     if let Some(damaged) = damaged_items(&program, &load_errors.list) {
         let intact = |d: &Diag| !damaged.iter().any(|(m, span)| *m == d.module && span.lo <= d.span.lo && d.span.lo < span.hi);

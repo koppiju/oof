@@ -39,9 +39,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   still prints as text.
 - The methods, associated functions and constants of the built-in types need no `use` any more: the prelude loads
   the modules that declare them (`std.str`, `std.string`, `std.slice`, `std.mem`, `std.num`, `std.bits`,
-  `std.math`), so `"  x ".trim()` and `u32::MAX` work in every program. Monomorphization keeps only the library
-  functions and globals a program reaches, so the unused ones are neither analysed, reported nor emitted, and the
-  initializers of unused library globals do not run.
+  `std.math`), so `"  x ".trim()` and `u32::MAX` work in every program. Only the library functions and globals a
+  program reaches are type-checked in their bodies, analysed, reported and emitted, and the initializers of unused
+  library globals do not run. The library modules are parsed once per process.
 - A call through a module that is not imported (`io::println(..)` without `use std.io`) is reported as such, with
   the `use` item as the fix.
 - Language server: go to definition, find references and hover lead into the sources of liboof (`std`, `sal`,

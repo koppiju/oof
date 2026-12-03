@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Supplies the source text of module files to the loader.
-pub trait SourceProvider {
+/// Supplies the source text of module files to the loader (which may read them on its parser thread).
+pub trait SourceProvider: Sync {
     /// The source text of the module file `path`; `path` is built by the loader from the root file's path and the
     /// module names (see [`super::module_target`]).
     fn read(&self, path: &Path) -> io::Result<String>;

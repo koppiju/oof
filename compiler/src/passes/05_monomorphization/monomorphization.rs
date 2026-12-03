@@ -39,6 +39,7 @@ mod tests;
 use std::collections::{HashMap, VecDeque};
 
 use crate::datastructures::ir::hir;
+use crate::datastructures::library::LibraryFns;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::generics::GenericItems;
 use crate::datastructures::types::sigs::{EnumSig, StructSig, Typed};
@@ -46,7 +47,6 @@ use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
-pub use reach::LibraryFns;
 
 /// The maximal nesting depth of the type arguments of an instance.
 pub const MAX_TYPE_DEPTH: usize = 40;

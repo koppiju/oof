@@ -15,23 +15,13 @@
 //! bodies synthesized by monomorphization are scanned like the others, so a trait implementation that only glue
 //! calls is reached too.
 //!
-//! [`LibraryFns::All`] keeps every library item (the tests of the library prove all of it static).
+//! [`LibraryFns::All`](crate::datastructures::library::LibraryFns::All) keeps every library item (the tests of the library prove all of it static).
 
 use std::collections::HashSet;
 
 use super::Mono;
 use crate::datastructures::ir::hir::{Body, ExprKind};
 use crate::datastructures::types::def::DefId;
-
-/// Which concrete functions and globals of the library are kept.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum LibraryFns {
-    /// only those the program reaches (the default)
-    #[default]
-    Reached,
-    /// all of the loaded library modules
-    All,
-}
 
 impl Mono<'_> {
     /// Moves the library functions and globals that wait for a reference into [`Mono::deferred`] and

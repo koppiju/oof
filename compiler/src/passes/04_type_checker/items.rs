@@ -367,43 +367,37 @@ impl<'p> Checker<'p> {
         self.runtime_inits = runtime;
     }
 
-    pub(super) fn check_fn_bodies(&mut self) {
-        self.defer_obligations = false;
-        let defs: Vec<DefId> = self.fn_items.keys().copied().collect();
-        for def in defs {
-            let info = &self.fn_items[&def];
-            let (f, self_ty) = (info.f, info.self_ty);
-            let Some(block) = &f.body else { continue };
-            if info.is_extern {
-                continue;
-            }
-            self.enter_fn(def);
-            let sig = self.fns[&def].clone();
-            self.b = BodyCx::new(def, sig.ret);
-            self.b.errset = sig.errset;
-            self.b.push_scope();
-            if let (Some(mutable), Some(st)) = (sig.receiver, self_ty) {
-                let ty = self.types.link(mutable, st);
-                let l = self.b.add_local("this", ty, false, hir::LocalKind::This, f.sig.name.span);
-                self.b.params.push(l);
-                self.b.this_local = Some(l);
-            }
-            for (p, ast_p) in sig.params.iter().zip(&f.sig.params) {
-                let l = self.b.add_local(&p.name, p.ty, p.mutable, hir::LocalKind::Param, ast_p.name.span);
-                self.b.params.push(l);
-                self.check_not_an_item(&p.name, ast_p.name.span);
-                self.b.declare(&p.name, l);
-            }
-            let value = self.check_fn_block(block, sig.ret, &f.sig);
-            self.b.pop_scope();
-            let body = self.finish_body(value);
-            self.check_condition_writes(&body);
-            self.check_intrinsic_uses(&body);
-            if f.constant {
-                self.check_constant_value(&body, f.sig.span);
-            }
-            self.bodies.insert(def, body);
+    /// Checks the body of the function `def` (which has one and is not `extern`).
+    pub(super) fn check_fn_body(&mut self, def: DefId) {
+        let info = &self.fn_items[&def];
+        let (f, self_ty) = (info.f, info.self_ty);
+        let Some(block) = &f.body else { return };
+        self.enter_fn(def);
+        let sig = self.fns[&def].clone();
+        self.b = BodyCx::new(def, sig.ret);
+        self.b.errset = sig.errset;
+        self.b.push_scope();
+        if let (Some(mutable), Some(st)) = (sig.receiver, self_ty) {
+            let ty = self.types.link(mutable, st);
+            let l = self.b.add_local("this", ty, false, hir::LocalKind::This, f.sig.name.span);
+            self.b.params.push(l);
+            self.b.this_local = Some(l);
         }
+        for (p, ast_p) in sig.params.iter().zip(&f.sig.params) {
+            let l = self.b.add_local(&p.name, p.ty, p.mutable, hir::LocalKind::Param, ast_p.name.span);
+            self.b.params.push(l);
+            self.check_not_an_item(&p.name, ast_p.name.span);
+            self.b.declare(&p.name, l);
+        }
+        let value = self.check_fn_block(block, sig.ret, &f.sig);
+        self.b.pop_scope();
+        let body = self.finish_body(value);
+        self.check_condition_writes(&body);
+        self.check_intrinsic_uses(&body);
+        if f.constant {
+            self.check_constant_value(&body, f.sig.span);
+        }
+        self.bodies.insert(def, body);
     }
 
     // --------------------------------------------------------------------------------------------

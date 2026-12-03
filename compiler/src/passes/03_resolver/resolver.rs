@@ -17,7 +17,7 @@ use crate::utils::diag::{Diag, Diags};
 use crate::utils::suggest::closest;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::ast::{self, ItemKind, NodeId, UseTree};
-use crate::passes::parser::parse_module;
+use crate::passes::parser::{parse_module, parse_module_cached, with_parser_stack};
 use crate::datastructures::span::Span;
 
 mod conformance;
@@ -407,6 +407,11 @@ pub fn load_program(root_file: &FsPath, diags: &mut Diags) -> Program {
 
 /// Like [`load_program`], reading the module files through `sources`.
 pub fn load_program_from(root_file: &FsPath, sources: &dyn SourceProvider, diags: &mut Diags) -> Program {
+    with_parser_stack(|| load_program_here(root_file, sources, diags))
+}
+
+/// [`load_program_from`] on the current thread.
+fn load_program_here(root_file: &FsPath, sources: &dyn SourceProvider, diags: &mut Diags) -> Program {
     let mut loader = Loader {
         program: Program::default(),
         by_name: HashMap::new(),
@@ -427,6 +432,11 @@ pub fn load_source(source: &str, diags: &mut Diags) -> Program {
 
 /// Like [`load_source`], with the library modules taken from `library`.
 pub(crate) fn load_source_with(source: &str, library: &Library, diags: &mut Diags) -> Program {
+    with_parser_stack(|| load_source_here(source, library, diags))
+}
+
+/// [`load_source_with`] on the current thread.
+fn load_source_here(source: &str, library: &Library, diags: &mut Diags) -> Program {
     let mut loader = Loader {
         program: Program::default(),
         by_name: HashMap::new(),
@@ -513,7 +523,10 @@ impl Loader<'_> {
 
     fn add_module(&mut self, name: String, file: PathBuf, source: String) -> ModuleId {
         let id = ModuleId(self.program.modules.len() as u32);
-        let (mut ast, errors) = parse_module(&source);
+        let (mut ast, errors) = match Layer::of_module(&name) {
+            Some(_) => parse_module_cached(&source),
+            None => parse_module(&source),
+        };
         for e in errors {
             let d = e.labels.into_iter().fold(Diag::error(id, e.span, e.msg), |d, (span, msg)| d.label(id, span, msg));
             let d = e.notes.into_iter().fold(d, Diag::note);
@@ -671,10 +684,12 @@ impl Loader<'_> {
             self.declare(module, &ident, d);
         }
 
-        let items = self.program.modules[module.0 as usize].ast.items.clone();
+        // the items are taken out while their definitions are created (collecting reads no module's own items)
+        let items = std::mem::take(&mut self.program.modules[module.0 as usize].ast.items);
         for item in &items {
             self.collect_item(module, item, None);
         }
+        self.program.modules[module.0 as usize].ast.items = items;
     }
 
     fn collect_item(&mut self, module: ModuleId, item: &ast::Item, parent: Option<DefId>) {
@@ -848,7 +863,8 @@ impl Loader<'_> {
     }
 
     fn resolve_imports(&mut self, module: ModuleId) {
-        let items = self.program.modules[module.0 as usize].ast.items.clone();
+        let all = &self.program.modules[module.0 as usize].ast.items;
+        let items: Vec<ast::Item> = all.iter().filter(|i| matches!(i.kind, ItemKind::Use(_))).cloned().collect();
 
         for item in &items {
             let ItemKind::Use(u) = &item.kind else { continue };
