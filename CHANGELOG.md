@@ -103,6 +103,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `Writer`, `net::TcpStream` and `net::UnixStream`. Their provided methods fail with the new `IoErr`
   (`FsErr | NetErr | ConsoleErr | EndErr`); the types' own methods keep their precise error sets. The functions
   `fs::read_to_end` and `fs::write_all` are replaced by the trait methods.
+- Sleeping is a method of `Duration`: `Duration::from_millis(20).sleep()` replaces `time::sleep(d)`.
 
 ## 0.0.4 — 2026-11-26
 

@@ -37,15 +37,15 @@ use std.time
 
 u8 main() {
     io::println("waiting")
-    time::sleep(Duration::from_millis(10))
-    io::println("done")
+    Duration::from_millis(10).sleep()
+    io::println(f"done: {time::unix_secs() > 0}")
     0
 }
 ```
 
 ```text
 waiting
-done
+done: true
 ```
 
 A few names need no import at all: those of the [prelude](prelude.md) (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`,

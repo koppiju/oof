@@ -18,7 +18,7 @@ u8 main() {
     io::println(f"{d.as_secs()} s, {d.as_millis()} ms, {d.as_micros()} us, {d.as_secs_f64()}")
     io::println(f"{d.plus(Duration::from_secs(1)).as_millis()} {d.minus(Duration::from_secs(2)).as_nanos()} {d == Duration(1_500_000_000)}")
     start := Instant::now()
-    time::sleep(Duration::from_millis(5))
+    Duration::from_millis(5).sleep()
     io::println(f"slept at least 5 ms: {start.elapsed().as_millis() >= 5}")
     io::println(f"since a later instant: {start.since(Instant::now()).as_nanos()}")
     io::println(f"wall clock after 2020: {time::unix_secs() > 1_577_836_800}")
