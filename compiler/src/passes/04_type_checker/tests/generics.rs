@@ -219,3 +219,17 @@ fn literal_arguments_take_the_expected_type() {
     // a literal that does not fit the expected type is reported against it
     err("T id[T](T x) { x }\nu8 main() { u8 a = id(300)\n a }", "integer literal `300` does not fit in `u8`");
 }
+
+/// `T: Ord` does not include `Eq` (no supertraits): `==` on `T` names the bounds and offers to add `Eq` there, in a
+/// function or in the header of its `impl` block.
+#[test]
+fn ord_does_not_include_eq() {
+    let src = "u1 same[T: Ord](T a, T b) { a == b }\nu8 main() { 0 }";
+    let d = error_with(src, "operator `==` cannot be applied to values of type `T`");
+    assert_eq!(d.labels_by_line(src), vec!["1: `T` is bounded by `Ord` here"]);
+    assert!(d.notes.iter().any(|n| n.starts_with("`Ord` does not include `Eq`")), "{:?}", d.notes);
+    ok(&d.fixed(src));
+    let src = "pub struct Tree[T](T key)\nimpl Tree[T: Ord] {\n    pub u1 .has(T k) { k == this.key }\n}\nu8 main() { 0 }";
+    let d = error_with(src, "operator `==` cannot be applied");
+    assert!(d.fixed(src).contains("impl Tree[T: Ord + Eq]"), "{}", d.fixed(src));
+}

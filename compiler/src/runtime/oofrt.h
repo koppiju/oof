@@ -697,10 +697,11 @@ static inline void oofrt_check_not_same(oofrt_header *owned, oofrt_header *h, co
     }
 }
 
-/* B */
+/* B: fails with `index i out of range for length n` */
+void oofrt_fail_bounds(uint64_t index, uint64_t len, const oofrt_site *site);
 static inline void oofrt_check_bounds(uint64_t index, uint64_t len, const oofrt_site *site) {
     if (index >= len) {
-        oofrt_fail(site, "index out of bounds");
+        oofrt_fail_bounds(index, len, site);
     }
 }
 
@@ -744,6 +745,7 @@ typedef struct oofrt_spec {
     uint8_t align;  /* OOFRT_ALIGN_* */
     uint8_t zero;   /* pad numbers with zeros after the sign */
     uint8_t radix;  /* OOFRT_RADIX_* */
+    uint8_t alternate; /* `#`: an integer in another radix is written with its prefix `0x`, `0o` or `0b` */
     uint32_t width;
     int32_t precision; /* -1: none */
 } oofrt_spec;

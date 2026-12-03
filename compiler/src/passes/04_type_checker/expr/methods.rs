@@ -11,6 +11,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::FieldSig;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::ctors::CTOR_NAME;
@@ -140,6 +141,11 @@ impl<'p> Checker<'p> {
                     let repr = self.ext_repr(ty).expect("an ext type");
                     place = self.reinterpret(place, repr);
                 }
+                TyKind::Struct { def, .. } if self.fn_field(def, &name.name).is_some() => {
+                    let field = self.fn_field(def, &name.name).expect("a function pointer field");
+                    self.report_fn_field_call(ty, field, receiver.span, name);
+                    return self.reject_call(args, span, origin);
+                }
                 k => {
                     let ts = self.ty_str(ty);
                     let msg = format!("no method `{}` on type `{}`", name.name, ts);
@@ -164,6 +170,26 @@ impl<'p> Checker<'p> {
                 }
             }
         }
+    }
+
+    /// The field `name` of the struct `def` if it holds a function pointer.
+    fn fn_field(&self, def: DefId, name: &str) -> Option<FieldSig> {
+        let field = self.structs.get(&def)?.fields.iter().find(|f| f.name == name)?;
+        matches!(self.types.kind(field.ty), TyKind::Fn(_)).then(|| field.clone())
+    }
+
+    /// Reports `receiver.name(..)` where `name` is no method of `ty` but its field `field` holding a function
+    /// pointer: the call of a field is written `(receiver.name)(..)`.
+    fn report_fn_field_call(&mut self, ty: TyId, field: FieldSig, receiver: Span, name: &ast::Ident) {
+        let (ts, fs) = (self.ty_str(ty), self.ty_str(field.ty));
+        let access = Span::new(receiver.lo, name.span.hi);
+        let text = self.program.module(self.module).source.get(access.lo..access.hi).unwrap_or_default().to_string();
+        let d = self
+            .err(name.span, format!("`{}` is a field of `{ts}`, not a method", name.name))
+            .with_label(self.def_label(field.def, format!("the field `{}` holds a function pointer `{fs}`", name.name)))
+            .note("`x.f(..)` calls the method `f`; a function pointer stored in a field is called through the field's value")
+            .fix(Fix::replace(format!("call the function the field points to: `({text})(..)`"), access, format!("({text})")));
+        self.emit(d);
     }
 
     /// Reports the call of the associated function `name` of `ty` as a method (with `.` at `dot`). One that takes

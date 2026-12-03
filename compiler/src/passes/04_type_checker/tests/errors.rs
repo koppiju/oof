@@ -355,9 +355,11 @@ fn every_error_set_implements_fmt() {
     ok(&with_sets(src));
 }
 
-/// The alternate form `#` is for error ids only; a radix does not apply to them.
+/// The alternate form `#` is for error ids and integers in another radix (with the prefix, `{b:#x}`); a radix does
+/// not apply to error ids.
 #[test]
 fn format_specifications_of_error_ids() {
+    ok("use std.io\nu8 main() {\n io::println(f\"{255u8:#x} {5:#b}\")\n 0\n}");
     let src = "use std.io\nu8 main() {\n x := div(1, 0) catch e { io::println(f\"{e:x}\"); 0 }\n io::println(f\"{1:#}\")\n 0\n}";
     err(&with_sets(src), "the format specification `x` does not apply to a value of type `MathErr`");
     err(&with_sets(src), "`#` writes an error id with its error set");

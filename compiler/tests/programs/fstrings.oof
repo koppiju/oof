@@ -23,6 +23,8 @@ u8 main() {
     io::println("plain")
     io::print(f"no newline ")
     io::println(f"{-1i8:x} {255u8:b} {-5:5}")
+    // the alternate form of another radix writes the prefix; zeros pad after it
+    io::println(f"{255u8:#x} {255u8:#X} {8:#o} {5u8:#b} {-1i8:#x} {x:#06x} {x:>#6x}|")
     p := Point(1, -2)
     io::println(f"p = {p}")
     l := Line(Point(0, 0), p, new ['a', 'b'])

@@ -10,6 +10,9 @@
 [u8; 64] buf = [0; 64]        // repetition: the element is copied (Copy) or cloned (Clone) N-1 times
 ```
 
+The brackets come first: `T[]` (as in C or Java) is an error that names the element type and proposes `[T; N]` or
+`[T]` (*since 0.0.12, preview*; `[]char[] names` is written `[[]char; N] names`).
+
 An array type with `N = 0` is equivalent to `u0` and therefore cannot be used as the type of a variable; the compiler
 warns when such a type is written.
 
@@ -22,10 +25,10 @@ A raw pointer can be indexed too, but `p[i]` is an address, not a place: see
 [raw pointer arithmetic](../expr/operators.md#arithmetic-operators) (*since 0.0.7*).
 
 If `i` is a constant the compiler checks it against the length. Otherwise the index is checked at run time and
-an out-of-range index panics; the check is listed in the [instrumentation report](../hbc/report.md) unless the compiler
-can prove the index in range: a loop `for i in 0..a.len` over the same array, or an index the program compared
-with the length, also as one side of `&&` (`if i < a.len && i < b.len { a[i] = b[i] }`, `if i > 0 && i <= a.len
-{ a[i - 1] }`).
+an out-of-range index panics with the index and the length (`index 9 out of range for length 2`); the check is
+listed in the [instrumentation report](../hbc/report.md) unless the compiler can prove the index in range: a loop
+`for i in 0..a.len` over the same array, or an index the program compared with the length, also as one side of
+`&&` (`if i < a.len && i < b.len { a[i] = b[i] }`, `if i > 0 && i <= a.len { a[i - 1] }`).
 
 ## Slices
 

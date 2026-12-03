@@ -750,7 +750,7 @@ fn arrays_bounds_check_and_unit_functions() {
     w.add(b);
     let Some(o) = run(&w, "arrays") else { return };
     assert_eq!(stdout(&o), "noop 9\n4 3\n");
-    assert!(stderr(&o).contains("runtime check B0001 in main failed: index out of bounds"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("runtime check B0001 in main failed: index 3 out of range for length 3"), "{}", stderr(&o));
 }
 
 // ------------------------------------------------------------------------------------------------

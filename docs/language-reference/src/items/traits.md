@@ -361,6 +361,10 @@ The language implements `Eq` for every type with a built-in `==` and `Ord` for e
 (integers, floating point types, `char`, raw pointers); these implementations cannot be written by hand. `std.cmp`
 also provides the generic functions `max` and `min`.
 
+`Ord` does not include `Eq`: traits have no supertraits, so a type parameter that is compared with `<` and with `==`
+names both bounds, `T: Ord + Eq` (the error for `==` on a `T: Ord` proposes to add `Eq` there). This keeps every
+operation of generic code visible in its bounds; supertraits may come with generic traits (planned).
+
 ## The orphan rule
 
 To keep the program's set of trait impls consistent, an impl may only be written by one of the two parties that

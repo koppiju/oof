@@ -17,6 +17,10 @@ fn i32 (i32, i32) sub = (a, b) => a - b     // a lambda (since 0.0.2)
 
 `fn` only appears in function types; expressions never start with `fn` (lambdas are written `(params) => body`).
 
+A function pointer stored in a field is called through the field's value: `(route.handler)(req)`. `route.handler(req)`
+is a method call; if the type has no method `handler` but a field of that name holding a function pointer, the
+error names the field and proposes the parentheses (*since 0.0.12, preview*).
+
 A function that can fail has its error set in its type: `fn R (A) !E`; calling it through a pointer is subject to
 the usual [error handling](../errors.md) rules. A function marked `unsafe` has the type `unsafe fn R (...)`; calling
 through such a pointer requires an `unsafe` context. Calls through function pointers are calls to *unknown callees*

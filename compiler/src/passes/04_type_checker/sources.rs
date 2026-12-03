@@ -11,7 +11,7 @@ use super::expr::overloads::Cand;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::utils::diag::{Diag, Fix, Label};
 use crate::utils::suggest::closest;
@@ -96,6 +96,17 @@ impl<'p> Checker<'p> {
         let (first, last) = (info.f.sig.errset.first()?, info.f.sig.errset.last()?);
         let msg = format!("the function may fail with the errors of `{set}`, declared here");
         Some(Label { module: info.module, span: first.span.to(last.span), msg })
+    }
+
+    /// The module and the bounds written at the declaration of the type parameter `name` of the function being
+    /// checked or of its `impl` block (`T: Ord + Fmt`), if one of them declares it.
+    pub(super) fn param_bounds_decl(&self, name: &str) -> Option<(ModuleId, &'p [ast::Path])> {
+        let info = self.fn_items.get(&self.b.owner?)?;
+        let (module, item) = (info.module, info.item.id);
+        let in_impl = self.impl_items.iter().find(|i| i.module == module && i.imp.items.iter().any(|f| f.id == item));
+        let impl_params = in_impl.into_iter().flat_map(|i| i.imp.header_bounds.iter().chain(&i.imp.generics));
+        let param = info.f.sig.generics.iter().chain(impl_params).find(|g| g.name.name == name)?;
+        Some((module, param.bounds.as_slice()))
     }
 
     /// A label at the return type of the function being checked.

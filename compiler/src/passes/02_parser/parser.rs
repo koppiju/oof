@@ -173,6 +173,8 @@ pub(super) struct Parser {
     pub(super) item_columns: Vec<usize>,
     /// while the header of an impl is parsed: the bounds written at the type parameters (`Vector[T: Copy]`, D122)
     pub(super) header_bounds: Option<Vec<ast::GenericParam>>,
+    /// the number of types being parsed around the current position (a type inside a type counts twice)
+    pub(super) type_nesting: u32,
 }
 
 impl Parser {
@@ -194,6 +196,7 @@ impl Parser {
             line_starts: std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect(),
             item_columns: Vec::new(),
             header_bounds: None,
+            type_nesting: 0,
             depth: 0,
             newlines: true,
             in_guard: false,
@@ -424,6 +427,11 @@ impl Parser {
     /// True if no error has been recorded since the snapshot.
     pub(super) fn clean_since(&self, s: Snapshot) -> bool {
         self.errors.len() == s.errors
+    }
+
+    /// The errors recorded since `s`.
+    pub(super) fn errors_since(&self, s: Snapshot) -> &[ParseError] {
+        &self.errors[s.errors..]
     }
 
     /// Runs `f` one nesting level deeper; fails if the input is nested too deeply.

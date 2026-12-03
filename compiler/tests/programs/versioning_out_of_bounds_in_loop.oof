@@ -1,4 +1,4 @@
-//@ panic: index out of bounds
+//@ panic: index 11 out of range for length 9
 // The guard of the versioned loop finds the last index out of bounds, so the original loop runs with its bounds
 // checks: it prints the elements in range and panics at the first index outside, as with full instrumentation.
 use std.io

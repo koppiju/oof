@@ -233,8 +233,8 @@ Panics are caused by:
 | `oof::E!!` / `oof e!!` | `error Set::E` |
 | `call!!` on a failed call | `unhandled error Set::E from call to f` (`f` is `a function pointer` for calls through function pointers) |
 | `opt?!` on `none` | `unwrapped none` |
-| integer overflow, division by zero | `arithmetic overflow`, `division by zero` (see [Primitive types](types/primitive.md#integer-arithmetic)) |
-| array or slice index out of range | `index i out of range for length n` |
+| integer overflow, division by zero, shift out of range | `integer overflow`, `division by zero`, `shift amount out of range` (see [Primitive types](types/primitive.md#integer-arithmetic)) |
+| array or slice index out of range | `index i out of range for length n`, with the index and the length (*since 0.0.12, preview*: `runtime check B0001 in main failed: index 9 out of range for length 2`) |
 | failed runtime memory-safety check | the kind of check (see [Runtime checks](hbc/runtime-checks.md)) |
 | standard library functions | as documented for the function |
 
