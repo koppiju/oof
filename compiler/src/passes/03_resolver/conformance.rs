@@ -17,7 +17,6 @@ use std::collections::BTreeMap;
 use super::{Library, ModuleData};
 use crate::datastructures::ir::ast::{self, ItemKind};
 use crate::datastructures::span::Span;
-use crate::passes::parser::parse_module_cached;
 use crate::utils::diag::Diag;
 
 /// A public item of a module, as compared.
@@ -108,7 +107,7 @@ fn normalize(text: &str) -> String {
 /// diagnostics are reported at the port module.
 pub(super) fn check(module: &ModuleData, library: &Library) -> Vec<Diag> {
     let Some(reference) = library.reference(&module.name) else { return Vec::new() };
-    let (reference_ast, errors) = parse_module_cached(reference);
+    let (reference_ast, errors) = super::parsed::parse_library_module(reference);
     let id = module.id;
     if let Some(e) = errors.first() {
         let msg = format!("the SAL interface of `{}` cannot be parsed: {}", module.name, e.msg);
