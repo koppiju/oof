@@ -1475,3 +1475,33 @@ fn tuple_elements_have_hover_completion_and_tokens() {
     assert!(items.contains(&"0: u32 0".to_string()) && items.contains(&"1: u1 1".to_string()), "{items:#?}");
     client.shutdown();
 }
+
+/// A method of a trait that the receiver's type implements but that is not imported: the error offers the import as
+/// a quick fix, and completion after `.` offers the method with the import as an additional edit.
+#[test]
+fn methods_of_unimported_traits_come_with_their_import() {
+    let main = uri(&workspace("trait_import").join("main.oof"));
+    let text = "use std.io\nu8 main() {\n    mut out := io::stdout()\n    out.write_text(\"hi\")!!\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let at = position(text, "write_text", 0);
+    let params = json!({ "textDocument": { "uri": main }, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    assert_eq!(actions[0]["title"], json!("Import the trait: `use std.io::{ Write }`"), "{actions:?}");
+    let edit = &actions[0]["edit"]["changes"][&main][0];
+    assert_eq!(edit["newText"], json!("\nuse std.io::{ Write }"));
+    assert_eq!(edit["range"]["start"], json!({ "line": 0, "character": 10 }));
+    let text = "use std.io\nu8 main() {\n    mut out := io::stdout()\n    out.\n    0\n}\n";
+    client.change(&main, 2, text);
+    let at = position(text, "out.", 0);
+    let at = json!({ "line": at["line"], "character": at["character"].as_u64().unwrap() + 4 });
+    let result = client.request("textDocument/completion", json!({ "textDocument": { "uri": main }, "position": at }));
+    let items = result.as_array().unwrap();
+    let item = |label: &str| items.iter().find(|i| i["label"] == label).cloned().unwrap_or_else(|| panic!("{label}: {items:#?}"));
+    let write_text = item("write_text");
+    assert_eq!(write_text["labelDetails"]["description"], json!("use std.io::{ Write }"));
+    assert_eq!(write_text["additionalTextEdits"][0]["newText"], json!("\nuse std.io::{ Write }"));
+    // the type's own methods need no import
+    assert!(item("write_line")["additionalTextEdits"].is_null());
+    client.shutdown();
+}

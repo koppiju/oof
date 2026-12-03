@@ -104,6 +104,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`FsErr | NetErr | ConsoleErr | EndErr`); the types' own methods keep their precise error sets. The functions
   `fs::read_to_end` and `fs::write_all` are replaced by the trait methods.
 - Sleeping is a method of `Duration`: `Duration::from_millis(20).sleep()` replaces `time::sleep(d)`.
+- A method call that finds no method, where a trait that is not imported has one for the receiver's type, names
+  the trait and its module and offers the import as a fix (`use std.io::{ Write }`, also a quick fix in editors).
+  Completion after `.` offers such trait methods and adds the import when one is accepted.
 
 ## 0.0.4 — 2026-11-26
 
