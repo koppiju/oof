@@ -18,7 +18,7 @@ u8 main() {
         *s += 1
         io::println(f"{*p} {p as usize != 0usize} {n as usize}")
     }
-    mut char c = 0 as char
+    char c = 0 as char
     io::println(f"{unsafe strlen(&c as #char)}")
     0
 }

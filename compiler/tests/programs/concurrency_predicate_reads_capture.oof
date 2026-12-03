@@ -13,7 +13,7 @@ impl Node {
 u8 main() {
     n := Node(7)
     p := context {
-        u1 asked = unlinked(n)
+        u1 _asked = unlinked(n)
         io::println("context")
         1
     }

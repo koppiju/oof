@@ -21,13 +21,13 @@ u0 put(&mut Tree s, *Tree t) {
 }
 
 ?*Tree take(&mut Tree s) {
-    mut ?*Tree t = s.left
+    ?*Tree t = s.left
     t
 }
 
 u8 main() {
-    mut a := new Tree(-1, none, none)
-    mut b := new Tree(-2, none, none)
+    a := new Tree(-1, none, none)
+    b := new Tree(-2, none, none)
     mut ?*Tree t = some(build(DEPTH, 1))
     mut i64 check = 0
     for i in 0..MOVES {

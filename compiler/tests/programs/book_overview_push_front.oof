@@ -15,8 +15,8 @@ impl Node {
 }
 
 u0 push_front(&mut ?*mut Node head, i32 value) {
-    mut node := new Node(value, none, none)
-    if some(mut old) = *head {
+    node := new Node(value, none, none)
+    if some(old) = *head {
         old.prev = some(&mut *node)
         node.next = some(old)
     }

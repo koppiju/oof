@@ -11,7 +11,7 @@ struct Holder([Elem] items)
 u0 put(&mut Elem e, *Leaf l) { e.leaf = some(l) }
 
 u8 main() {
-    mut h := new Holder(new [Elem])
+    h := new Holder(new [Elem])
     h.items.push(Elem(1, none))
     put(&mut h.items[0], new Leaf(10))
     for i in 0..50 { h.items.push(Elem(i, none)) }      // relocates the storage

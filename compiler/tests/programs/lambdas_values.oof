@@ -30,7 +30,7 @@ T via_lambda[T](T x) {
 }
 
 u0 repeat(u32 n, fn u0 () f) {
-    for i in 0..n {
+    for _ in 0..n {
         f()
     }
 }

@@ -12,9 +12,9 @@ struct Node(i64 v, ?*mut Node left, ?*mut Node right, ?&Node sibling)
 u0 link(&mut Node a, &Node b) { a.sibling = some(b) }
 
 *mut Node build(u32 depth, i64 v) {
-    mut t := new Node(v, none, none, none)
+    t := new Node(v, none, none, none)
     if depth > 0 {
-        mut l := build(depth - 1, 2 * v)
+        l := build(depth - 1, 2 * v)
         r := build(depth - 1, 2 * v + 1)
         link(&mut *l, &*r)
         t.left = some(l)

@@ -68,6 +68,7 @@ mod infer;
 mod init_order;
 mod intrinsics;
 mod items;
+mod lints;
 mod named_types;
 mod place;
 mod signatures;
@@ -76,6 +77,7 @@ mod symbols;
 mod traits;
 mod types;
 
+pub use self::lints::{lint_modules, lint_program};
 pub use self::symbols::collect_symbols;
 pub use self::types::is_primitive_type;
 
@@ -180,6 +182,8 @@ pub(super) struct Checker<'p> {
     /// see [`Typed::runtime_inits`]
     runtime_inits: HashSet<DefId>,
     bodies: HashMap<DefId, hir::Body>,
+    /// see [`Typed::moved_out`]
+    moved_out: HashMap<DefId, Vec<(hir::LocalId, Span)>>,
 
     struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
     enum_items: BTreeMap<DefId, ItemOf<'p, ast::EnumItem>>,
@@ -261,6 +265,7 @@ impl<'p> Checker<'p> {
             init_order: Vec::new(),
             runtime_inits: HashSet::new(),
             bodies: HashMap::new(),
+            moved_out: HashMap::new(),
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
             errset_items: BTreeMap::new(),
@@ -359,6 +364,7 @@ impl<'p> Checker<'p> {
             generic_of: HashMap::new(),
             cix: self.cix,
             bodies: self.bodies,
+            moved_out: self.moved_out,
             main,
             generic,
         }

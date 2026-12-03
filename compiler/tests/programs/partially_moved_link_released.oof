@@ -53,7 +53,7 @@ u0 in_loop(&mut Holder h) {
 }
 
 u8 main() {
-    mut h := new Holder(none)
+    h := new Holder(none)
     local_link()
     cleared(h, false)!!
     cleared(h, true) catch { io::println("caught") }

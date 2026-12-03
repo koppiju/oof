@@ -27,11 +27,11 @@ u8 main() {
     mut tags := new [i32]
     tags.push(1)
     tags.push(2)
-    mut t := Tree(1, some(leaf), tags)
+    t := Tree(1, some(leaf), tags)
     mut c := t.clone()
     c.value = 10
     c.tags.push(3)
-    if some(mut l) = c.left {
+    if some(l) = c.left {
         l.value = 20
         c.left = some(l)
     }

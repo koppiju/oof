@@ -50,7 +50,7 @@ u8 main() {
         picks.push(Pick::One(&*last))
         mut total := 0
         for q in &picks { total += weigh(*q) }
-        mut index := new Index(new [&Token], none)
+        index := new Index(new [&Token], none)
         note(&mut *index, &*first)
         for t in &tokens { note(&mut *index, t) }
         io::println(f"{c.rest.len} {c.moves} {total} {index.found.len} {weigh(Pick::Nothing)}")

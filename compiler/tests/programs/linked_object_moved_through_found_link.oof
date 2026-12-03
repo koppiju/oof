@@ -10,7 +10,7 @@ struct Ring([*mut Node] nodes, ?&mut Node last)
 struct Shelf(?&mut Ring to)
 
 u0 lend(&mut Ring r, &mut Shelf sh, i32 v) {
-    mut p := new Node(v)
+    p := new Node(v)
     r.last = some(&mut *p)
     if some(o) = sh.to { o.nodes.push(p) }
 }

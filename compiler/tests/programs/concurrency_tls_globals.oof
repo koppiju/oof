@@ -23,7 +23,7 @@ u32 thread_seed() {
 
 [u32] PRIMES = primes()
 u32 FIRST = PRIMES[0] * 10
-Log SHARED = Log(0)
+Log _SHARED = Log(0)
 @tls mut u32 seed = thread_seed()
 @tls mut u32 calls = 0
 @tls mut ?Log log = some(Log(seed))

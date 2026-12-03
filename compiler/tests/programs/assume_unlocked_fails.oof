@@ -12,7 +12,7 @@ u0 apply(fn u0 () f) { f() }
 
 u8 main() {
     smu i64 other = 0
-    lock other as mut o {
+    lock other as mut _o {
         apply(add_one)
     }
     0

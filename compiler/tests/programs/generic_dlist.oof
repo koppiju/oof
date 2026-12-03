@@ -29,7 +29,7 @@ impl List[T] {
     Self empty() { List(none, none, 0) }
 
     u0 mut.push_back(T value) {
-        mut node := new Node(value, none, this.tail)
+        node := new Node(value, none, this.tail)
         &mut Node[T] new_tail = &mut *node
         if some(t) = this.tail {
             t.next = some(node)
@@ -42,8 +42,8 @@ impl List[T] {
 
     // the successor's link to the node is cleared before the node's value is moved out of it
     ?T mut.pop_front() {
-        if some(mut node) = replace(&mut this.head, none) {
-            if some(mut h) = replace(&mut node.next, none) {
+        if some(node) = replace(&mut this.head, none) {
+            if some(h) = replace(&mut node.next, none) {
                 h.prev = none
                 this.head = some(h)
             } else {

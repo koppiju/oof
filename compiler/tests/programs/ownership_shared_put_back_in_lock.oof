@@ -17,7 +17,7 @@ u8 main() {
         lock *l4 as mut h { h.held = some(new Inner(none)) }
     }
     lock *l as mut v {
-        mut ?*Node x = v.a
+        ?*Node x = v.a
         v.a = x
     }
     Promise::join(p)

@@ -14,7 +14,7 @@ i32 peek(&Outer o) {
 }
 
 u8 main() {
-    mut *mut Outer x = new Outer(1, new Inner(2, none))
+    *mut Outer x = new Outer(1, new Inner(2, none))
     io::println(f"peek {peek(&*x)}")
     p := context {
         x.v = x.v + 1

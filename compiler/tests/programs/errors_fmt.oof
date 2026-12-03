@@ -31,7 +31,7 @@ u8 main() {
         }
         io::println(f"parsed: {v}")
     }
-    u32 fallback = parse("", 1) catch e {
+    u32 _fallback = parse("", 1) catch e {
         io::println(f"[{e:>8}] [{e:<#18}]")
         show(e)
         [char] s = e.to_str()

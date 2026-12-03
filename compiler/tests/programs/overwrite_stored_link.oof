@@ -15,7 +15,7 @@ impl Shelf {
 u8 main() {
     mut a := new Item(1)
     b := new Item(2)
-    mut s := new Shelf(new [&Item])
+    s := new Shelf(new [&Item])
     s.items.push(&*a)
     s.put(0, &*b)
     a = new Item(3)                 // no link to the old `a` is left

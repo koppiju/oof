@@ -21,7 +21,7 @@ u0 escape(&mut Holder h, u1 fail) !E {
 }
 
 u8 main() {
-    mut h := new Holder(none)
+    h := new Holder(none)
     escape(h, false)!!
     io::println("success path ok")
     escape(h, true) catch { io::println("caught") }

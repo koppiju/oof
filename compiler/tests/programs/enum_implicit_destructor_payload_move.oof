@@ -28,7 +28,7 @@ u8 main() {
         E::A(l) => sink(l),
         E::B => io::println("b"),
     }
-    kept := E::A(new Leaf(8))
+    _kept := E::A(new Leaf(8))
     io::println("end")
     0
 }

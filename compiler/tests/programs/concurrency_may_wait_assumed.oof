@@ -17,7 +17,7 @@ u0 outer(u1 add) { maybe(add) }
 
 u8 main() {
     smu i64 other = 0
-    lock other as mut o {
+    lock other as mut _o {
         outer(false)
     }
     outer(true)

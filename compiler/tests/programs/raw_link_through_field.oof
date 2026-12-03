@@ -8,7 +8,7 @@ struct Slot(#Node ptr)
 u0 keep(&mut Holder h, &Slot s) { unsafe { h.link = some(&*s.ptr) } }
 u8 main() {
     mut n := new Node(7)
-    mut h := new Holder(none)
+    h := new Holder(none)
     s := new Slot(&*n as #Node)
     keep(&mut *h, &*s)
     n = new Node(8)

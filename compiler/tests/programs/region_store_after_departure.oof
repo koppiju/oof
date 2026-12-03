@@ -17,7 +17,7 @@ impl Node {
 mut ?*mut Node SLOT = none
 
 u8 main() {
-    mut a := new Node(1, none)
+    a := new Node(1, none)
     b := new Node(2, none)
     &mut Node h = &mut *a
     SLOT = some(a)

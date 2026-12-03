@@ -12,6 +12,6 @@ u8 main()
         r = max(&a, &b)
         assume unlinked(a)
     }
-    u32 new_x = r.x
+    u32 _new_x = r.x
     0
 }

@@ -11,7 +11,7 @@ u0 f(&mut Node x, &Node y) {
 }
 
 u8 main() {
-    mut a := new Node(1, some(new Node(2, none)))
+    a := new Node(1, some(new Node(2, none)))
     f(&mut *a, &*a.next?!)
     0
 }

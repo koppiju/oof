@@ -36,7 +36,7 @@ u1 clock_runs() { time::monotonic_ns() >= 0 }
 
 u8 main() {
     mut ps := new [Promise[u0]]
-    for i in 0..2 { ps.push(context { for k in 0..100 { tick() } }) }
+    for _ in 0..2 { ps.push(context { for _ in 0..100 { tick() } }) }
     for p in ps { p->join() }
     mut acc := 1u32
     apply(mix, &mut acc, 7)

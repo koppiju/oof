@@ -20,7 +20,7 @@ impl List {
     List empty() { List(none, none, 0) }
 
     u0 mut.push_back(i32 value) {
-        mut node := new Node(value, none, this.tail)
+        node := new Node(value, none, this.tail)
         &mut Node new_tail = &mut *node
         if some(t) = this.tail {
             t.next = some(node)
@@ -47,9 +47,9 @@ impl List {
 u8 main() {
     mut l := List::empty()
     l.push_back(1)
-    n := l.take_head()
+    _n := l.take_head()
     p := context {
-        mut list := l
+        list := l
         list.sum_backwards()
     }
     io::println(f"{p->join()}")

@@ -37,7 +37,7 @@ char at(&Rope r, usize i) {
 
 // splits `r` into the first `i` characters and the rest
 (*mut Rope, *mut Rope) split(*mut Rope r, usize i) {
-    mut node := r
+    node := r
     if some(l) = node.left {
         rt := node.right?!
         if i < node.weight {
@@ -87,7 +87,7 @@ u32 depth(&Rope r) {
 
 // collects the leaves from left to right (consumes the rope)
 u0 leaves(*mut Rope r, &mut [*mut Rope] out) {
-    mut node := r
+    node := r
     if some(l) = node.left {
         leaves(l, out)
         leaves(node.right?!, out)

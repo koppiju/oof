@@ -5,7 +5,7 @@ i32 LIMIT = 10
 mut i32 COUNTER = 0
 u0 bump() { COUNTER += 1 }
 u8 main() {
-    for i in 0..LIMIT { bump() }
+    for _ in 0..LIMIT { bump() }
     io::println(f"counter {COUNTER}")
     0
 }

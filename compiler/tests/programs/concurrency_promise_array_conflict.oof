@@ -6,7 +6,7 @@ struct Point(u32 x, u32 y)
 u8 main() {
     mut p := Point(23, 56)
     mut workers := new [Promise[u0]]
-    for i in 0..2 { workers.push(context { p.x += 1 }) }
+    for _ in 0..2 { workers.push(context { p.x += 1 }) }
     for w in workers { w->join() }
     0
 }

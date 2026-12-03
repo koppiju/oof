@@ -20,8 +20,8 @@ i64 both(&mut Cell a, &mut Cell b) {
 }
 
 u8 main() {
-    mut p := new Cell(1)
-    mut q := new Cell(2)
+    p := new Cell(1)
+    q := new Cell(2)
     plain := new Plain(5)
     io::println(f"{both(&mut *p, &mut *q)} {plain.v}")
     io::println(f"{both(&mut *q, &mut *p)} {p.v}")

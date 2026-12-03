@@ -11,7 +11,7 @@ u8 main() {
     other := Point(1, 2)
     mut &Point keep = &other
     {
-        mut p := Point(23, 56)
+        p := Point(23, 56)
         pr := context { &p }
         keep = pr->join()
     }

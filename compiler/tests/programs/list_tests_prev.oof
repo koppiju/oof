@@ -4,20 +4,19 @@
 //@ report: overwriting `this.head` destroys
 // `list_compares_addresses.oof` with a `pop` that tests the tail's back link instead of comparing addresses
 // (`modules/node_list_prev.oof`): the same two checks remain, and destroying `ls` needs none.
-use std.io
 
 use .modules.node_list_prev::List
 
 u8 main() {
     mut ls := List::empty()
     ls.push(32)
-    e1 := ls.pop()
-    e2 := ls.pop()
-    e3 := ls.pop()
+    _e1 := ls.pop()
+    _e2 := ls.pop()
+    _e3 := ls.pop()
     ls.push(45)
     ls.push(46)
     ls.push(47)
-    e4 := ls.pop()
+    _e4 := ls.pop()
     ls.push(48)
     ls.print()
     0

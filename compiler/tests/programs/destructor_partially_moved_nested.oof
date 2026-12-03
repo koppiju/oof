@@ -15,7 +15,7 @@ u8 main() {
         io::println(f"took {x.id}")
     }
     {
-        mut o := new Outer(6, Inner(7, Leaf(8), Leaf(9)), new Leaf(10))
+        o := new Outer(6, Inner(7, Leaf(8), Leaf(9)), new Leaf(10))
         x := o.i.a
         o.i.a = Leaf(11)
         io::println(f"took {x.id} and reassigned")

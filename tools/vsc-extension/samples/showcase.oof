@@ -57,7 +57,7 @@ struct Stack[T](
 
 // a linear type: every ticket must be consumed explicitly
 @linear
-struct Ticket(u32 seat)
+pub struct Ticket(u32 seat)
 
 impl Stack[T] {
     Self empty() { Stack(new [T]) }
@@ -95,7 +95,7 @@ T largest[T: Ord](T a, T b) { max(a, b) }
 @static
 i32 sum3([i32; 3] xs) { xs[0] + xs[1] + xs[2] }
 
-unsafe u8 first_byte(#u8 p) { unsafe *p }
+pub unsafe u8 first_byte(#u8 p) { unsafe *p }
 
 fn i32 (i32, i32) op_for(char c) {
     match c {
@@ -106,7 +106,7 @@ fn i32 (i32, i32) op_for(char c) {
 }
 
 u0 count(&smu i64 counter, i64 n) {
-    for i in 0..n {
+    for _ in 0..n {
         lock *counter as mut v { v += 1 }
     }
     assume n >= 0

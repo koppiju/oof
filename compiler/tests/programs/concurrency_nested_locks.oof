@@ -13,7 +13,7 @@ u0 add(i64 n) {
 }
 
 u0 work(&smu i64 seen) {
-    for i in 0..500 {
+    for _ in 0..500 {
         lock rate as r {
             add(r)
             lock total as mut t { t += 1 }

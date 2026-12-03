@@ -52,6 +52,11 @@ standard library.
 
 In builds with the `--release` profile the compiler may omit overflow checks; division by zero is always checked.
 
+*Since 0.0.12 (preview)*, an operation that panics whenever it runs is a compile error: arithmetic whose operands are
+constants and whose result does not fit the type (``200u8 + 100``: *the result 300 does not fit `u8`*), a division
+or remainder by a constant zero, a shift by a constant amount that is negative or not smaller than the bit width
+(`1u8 << 9`). See [Operations that always fail](../../../compiler-reference/book/warnings.html#operations-that-always-fail).
+
 The compiler removes the overflow check of a `+`, `-` or `*` that it proves unable to overflow *(since 0.0.3)*: it
 follows the ranges of integer variables through constants, conversions from narrower types (`b as i64` for a `u8`
 is in `0..=255`), remainders, masks and comparisons, so the counter of `while i < n { ..; i += 1 }` and a hash

@@ -33,7 +33,7 @@ u64 hash([]char s) {
 impl Table {
     Self with(usize n) {
         mut buckets := new [?*mut Entry]
-        for i in 0..n { buckets.push(none) }
+        for _ in 0..n { buckets.push(none) }
         Table(buckets, 0)
     }
 
@@ -51,7 +51,7 @@ impl Table {
         if some(e) = this.lookup(key) { return e }
         if this.len >= this.buckets.len * 2 { this.grow() }
         slot := hash(key) as usize % this.buckets.len
-        mut e := new Entry(key, 0, this.buckets[slot])
+        e := new Entry(key, 0, this.buckets[slot])
         r := &mut *e
         this.buckets[slot] = some(e)
         this.len += 1
@@ -61,10 +61,10 @@ impl Table {
     u0 mut.grow() {
         n := this.buckets.len * 2
         mut bigger := new [?*mut Entry]
-        for i in 0..n { bigger.push(none) }
+        for _ in 0..n { bigger.push(none) }
         for i in 0..this.buckets.len {
             mut ?*mut Entry chain = this.buckets[i]
-            while some(mut e) = chain {
+            while some(e) = chain {
                 chain = e.next
                 slot := hash(e.key) as usize % n
                 e.next = bigger[slot]
@@ -85,8 +85,8 @@ impl Table {
                 return false
             }
         }
-        mut ?*mut Entry victim = *link
-        if some(mut v) = victim { *link = v.next }
+        ?*mut Entry victim = *link
+        if some(v) = victim { *link = v.next }
         this.len -= 1
         true
     }

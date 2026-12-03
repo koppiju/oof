@@ -28,7 +28,7 @@ u1 same([]char a, []char b) {
 impl Node {
     // appends `child` and returns a link to it
     &mut Node mut.add(*mut Node child) {
-        mut c := child
+        c := child
         c.parent = some(this)
         this.kids.push(c)
         &mut *this.kids[this.kids.len - 1]
@@ -74,7 +74,7 @@ impl Node {
         if some(i) = this.index_of(name) {
             last := this.kids.len - 1
             swap(&mut this.kids[i], &mut this.kids[last])
-            mut child := this.kids.pop()?!
+            child := this.kids.pop()?!
             child.parent = none
             return some(child)
         }
@@ -88,7 +88,7 @@ impl Node {
     }
 
     u0 .dump(u32 indent) {
-        for i in 0..indent { io::print("  ") }
+        for _ in 0..indent { io::print("  ") }
         x, y := this.world()
         io::println(f"{this.name} at {x},{y} depth {this.depth()}")
         for k in &this.kids { k.dump(indent + 1) }
@@ -112,7 +112,7 @@ u1 reparent(&mut Node root, []char name, []char to) {
 }
 
 u8 main() {
-    mut root := node("root", 0, 0)
+    root := node("root", 0, 0)
     body := root.add(node("body", 10, 10))
     panel := body.add(node("panel", 5, 5))
     discard panel.add(node("ok", 1, 1))

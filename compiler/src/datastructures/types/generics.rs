@@ -120,6 +120,24 @@ pub struct LangItems {
     pub num: NumMarkers,
 }
 
+impl LangItems {
+    /// The library functions the compiler calls for operators and methods of built-in types (they need not be
+    /// named anywhere in the source).
+    pub fn functions(&self) -> impl Iterator<Item = DefId> {
+        let fns = [
+            self.slice_contains,
+            self.hasher_write_u64,
+            self.buffer_swap_remove,
+            self.optional_eq,
+            self.slice_eq,
+            self.slice_order,
+            self.text_formatter,
+            self.text_finish,
+        ];
+        fns.into_iter().flatten()
+    }
+}
+
 /// The generic part of the front end's output, consumed by monomorphization. After monomorphization, the
 /// program contains no generic items and this table is empty.
 #[derive(Debug, Clone, Default)]

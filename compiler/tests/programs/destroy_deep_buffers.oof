@@ -16,7 +16,7 @@ u8 main() {
     {
         mut root := new Dir(0, new [*Dir])
         for i in 1..n {
-            mut d := new Dir(i as i64, new [*Dir])
+            d := new Dir(i as i64, new [*Dir])
             d.subs.push(root)
             root = d
         }

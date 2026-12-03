@@ -31,9 +31,9 @@ i32 take_first(Item it) {
 
 u8 main() {
     {
-        s := Slot::Full(Res(1), Res(2))
-        h := Slot::Half(r: Res(3), n: 7)
-        e := Slot::Empty
+        _s := Slot::Full(Res(1), Res(2))
+        _h := Slot::Half(r: Res(3), n: 7)
+        _e := Slot::Empty
         io::println("scope end")
     }
     io::println("---")

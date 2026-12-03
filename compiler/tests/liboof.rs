@@ -16,9 +16,11 @@ use oof::datastructures::ir::ast::{BinOp, UnOp};
 use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, TerminatorKind};
 use oof::datastructures::span::Span;
 use oof::datastructures::types::ty::TyKind;
-use oof::driver::{Checked, Options, check, compile};
+use oof::driver::{Checked, Options, check, compile, front_end};
 use oof::passes::mir_build;
 use oof::passes::resolver::{DiskSources, Layer, Library};
+use oof::passes::type_checker::lint_modules;
+use oof::utils::diag::plain;
 use oof::utils::core_dumps::disable_core_dumps;
 
 /// The programs that exercise the library: the module tests and the examples.
@@ -105,6 +107,22 @@ fn library_functions_cannot_panic() {
     findings.sort();
     findings.dedup();
     assert!(findings.is_empty(), "operations that may panic in library code:\n{}", findings.join("\n"));
+}
+
+/// The library is free of warnings: the lints, run over the library modules the test programs use, find nothing
+/// (programs never see warnings about library code, so the library has to keep itself clean).
+#[test]
+fn the_library_has_no_warnings() {
+    let mut warnings = BTreeSet::new();
+    for file in library_programs() {
+        let front = front_end(&file, &DiskSources);
+        let typed = front.typed.as_ref().filter(|_| !front.has_errors());
+        let typed = typed.unwrap_or_else(|| panic!("{} does not type-check", file.display()));
+        let diags = lint_modules(&front.program, typed, &front.symbols, &|m| m.is_library());
+        warnings.extend(diags.iter().map(|d| plain::render(&front.program, d)));
+    }
+    let warnings: Vec<String> = warnings.into_iter().collect();
+    assert!(warnings.is_empty(), "warnings in library code:\n{}", warnings.join("\n"));
 }
 
 /// The operations of library functions that may panic, with their function and line.

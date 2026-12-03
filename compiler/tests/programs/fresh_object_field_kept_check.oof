@@ -11,10 +11,10 @@ u0 link(&mut Node a, &Node b) { a.sibling = some(b) }
 
 u8 main() {
     first := new Node(2, none, none, none)
-    mut other := new Node(3, none, none, none)
+    other := new Node(3, none, none, none)
     link(&mut *other, &*first)
     other.sibling = none
-    mut t := new Node(1, some(first), none, none)
+    t := new Node(1, some(first), none, none)
     t.left = some(new Node(4, none, none, none))
     io::println(f"{t.left?!.v} {other.v}")
     0

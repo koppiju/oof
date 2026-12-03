@@ -8,6 +8,6 @@ struct Outer(i32 v, Inner inner)
 u8 main() {
     mut Outer a = Outer(0, Inner(1, none))
     a.inner.back = some(&a)
-    Outer b = a
+    Outer _b = a
     0
 }

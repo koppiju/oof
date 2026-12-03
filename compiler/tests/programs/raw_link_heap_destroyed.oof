@@ -8,7 +8,7 @@ struct Node(i32 v)
 struct Holder(?&Node link)
 u8 main() {
     mut n := new Node(7)
-    mut h := new Holder(none)
+    h := new Holder(none)
     #Node p = &*n as #Node
     unsafe { h.link = some(&*p) }
     n = new Node(8)

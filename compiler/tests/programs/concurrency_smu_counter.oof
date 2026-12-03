@@ -6,7 +6,7 @@ use std.io
 smu i64 hits = 0
 
 u0 count(&smu i64 c, i64 n) {
-    for i in 0..n {
+    for _ in 0..n {
         lock *c as mut v { v += 1 }
         lock hits as mut h { h += 1 }
     }
@@ -16,7 +16,7 @@ u8 main() {
     smu i64 counter = 0
     a := context { count(&counter, 1000) }
     b := context { count(&counter, 1000) }
-    c := context { for i in 0..1000 { lock counter as mut v { v += 1 } } }
+    c := context { for _ in 0..1000 { lock counter as mut v { v += 1 } } }
     d := context { count(&counter, 1000) }
     Promise::join(a)
     Promise::join(b)

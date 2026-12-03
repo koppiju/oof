@@ -10,7 +10,7 @@ struct Cell(i64 v)
 i64 scale(&mut Cell c, i64 by) {
     mut i64 before = c.v                    // not inside the `lock` block, and no caller holds a view
     lock *c as mut x {
-        for i in 0..by { x.v += before }
+        for _ in 0..by { x.v += before }
         before = x.v
     }
     c.v + before
@@ -18,7 +18,7 @@ i64 scale(&mut Cell c, i64 by) {
 
 u8 main() {
     mut a := Cell(2)
-    mut b := new Cell(3)
+    b := new Cell(3)
     mut i64 total = 0
     for i in 0..3 {
         total += scale(&mut a, i)

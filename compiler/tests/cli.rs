@@ -355,3 +355,22 @@ fn stack_checks_need_no_setup_before_main() {
     let run = Command::new(&exe).output().expect("the program runs");
     assert_eq!(String::from_utf8_lossy(&run.stdout), "true true false\n");
 }
+
+/// Warnings do not fail a build, unless `--warnings=error` makes them errors (for CI).
+#[test]
+fn warnings_fail_the_build_only_with_warnings_error() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-warnings");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("unused.oof");
+    std::fs::write(&src, "u8 main() {\n    x := 1\n    0\n}\n").unwrap();
+    let check = |flag: Option<&str>| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oofc")).arg("check").arg(&src).args(flag).arg("--diagnostics=plain").output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (code, stderr) = check(None);
+    assert_eq!(code, Some(0));
+    assert!(stderr.contains("unused.oof:2:5: warning: the variable `x` is never used"), "{stderr}");
+    let (code, stderr) = check(Some("--warnings=error"));
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("`--warnings=error` makes them errors"), "{stderr}");
+}

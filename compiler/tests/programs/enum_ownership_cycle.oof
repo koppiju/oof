@@ -7,8 +7,8 @@ struct Tree(i32 v, Kid kid)
 u0 put(&mut Tree t, *Tree k) { t.kid = Kid::Node(k) }
 
 u8 main() {
-    mut a := new Tree(1, Kid::Empty)
-    mut b := new Tree(2, Kid::Empty)
+    a := new Tree(1, Kid::Empty)
+    b := new Tree(2, Kid::Empty)
     &mut Tree inner = &mut *b
     put(&mut *a, b)                     // a owns b
     put(inner, a)                       // b would own a

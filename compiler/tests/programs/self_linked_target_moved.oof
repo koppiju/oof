@@ -2,12 +2,11 @@
 // Moving the target out of an owner whose target links to itself (fuzzer finding 023): the moved value keeps the
 // link into the old storage, which is freed when the owner is destroyed. The lifetime check before the move sees the
 // link (D13).
-use std.io
 
 struct S(i32 v, [i32] items, ?&mut S me)
 
 u8 main() {
-    mut o := new S(1, new [i32], none)
+    o := new S(1, new [i32], none)
     o.me = some(&mut *o)
     S moved = *o
     if some(m) = moved.me {

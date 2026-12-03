@@ -16,7 +16,7 @@ u0 take(&mut Node view, *Node keep, u1 give) {
     view.v = 2
 }
 u8 main() {
-    mut n := new Node(1, some(new Leaf(1)), new [i32])
+    n := new Node(1, some(new Leaf(1)), new [i32])
     take(n, n, false)
     0
 }

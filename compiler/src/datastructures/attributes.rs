@@ -183,6 +183,20 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         doc: "the function never allocates heap memory, nor does anything it calls (checked; promised by an \
               `extern` function)",
     },
+    AttrSpec {
+        name: "allow",
+        targets: &[
+            AttrTarget::Fn,
+            AttrTarget::Struct,
+            AttrTarget::Enum,
+            AttrTarget::Global,
+            AttrTarget::Impl,
+            AttrTarget::Module,
+        ],
+        args: &["unused_variable", "unused_mut", "unused_import", "unused_item", "unreachable_code"],
+        optional_args: false,
+        doc: "silences the named warnings in the item (`docs/compiler-reference/src/warnings.md`)",
+    },
 ];
 
 /// The attribute named `name`, if the language has one.
@@ -205,7 +219,7 @@ mod tests {
     #[test]
     fn inner_attributes_are_the_module_ones() {
         let inner: Vec<&str> = attributes_for(AttrTarget::Module).map(|a| a.name).collect();
-        assert_eq!(inner, ["static", "strict"]);
+        assert_eq!(inner, ["static", "strict", "allow"]);
         assert_eq!(attribute("static").unwrap().targets_text(), "functions, `impl` blocks and modules (as `@!name`)");
         assert!(attribute("affine").is_none());
     }

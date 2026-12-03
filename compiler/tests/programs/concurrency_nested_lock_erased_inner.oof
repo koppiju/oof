@@ -9,8 +9,8 @@ smu i64 total = 0
 smu i64 log = 0
 
 u8 main() {
-    p := context { for i in 0..100 { lock total as mut t { t += 1 } } }
-    for i in 0..100 {
+    p := context { for _ in 0..100 { lock total as mut t { t += 1 } } }
+    for _ in 0..100 {
         lock total as t {
             lock log as mut l { l += t }
         }

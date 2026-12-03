@@ -7,13 +7,13 @@
 use std.io
 struct Node(i32 v, ?*mut Node next, ?&Node prev)
 ?*mut Node behead(?*mut Node t) {
-    mut ?*mut Node tt = t
-    mut n := tt?!
-    mut ?*mut Node rest = n.next
+    ?*mut Node tt = t
+    n := tt?!
+    ?*mut Node rest = n.next
     rest
 }
 u8 main() {
-    mut a := new Node(1, some(new Node(2, none, none)), none)
+    a := new Node(1, some(new Node(2, none, none)), none)
     if some(b) = &mut a.next { b.prev = some(&*a) }
     if some(r) = behead(some(a)) { io::println(f"{r.v}") }
     0

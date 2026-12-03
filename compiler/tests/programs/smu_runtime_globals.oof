@@ -35,7 +35,7 @@ u8 main() {
     io::println("main starts")
     mut sum := 0u32
     // one worker after the other, so that the output is deterministic
-    for i in 0..2 { sum += context { run_one() }->join() }
+    for _ in 0..2 { sum += context { run_one() }->join() }
     lock tasks as mut t { t.push(Task(7)) }
     lock done as d { io::println(f"ran {d} tasks, ids sum {sum}") }
     0

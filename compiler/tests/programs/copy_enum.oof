@@ -9,7 +9,7 @@ enum Shape(Dot, Line(*i32 len))
 
 u8 main() {
     c := Color::Rgb(1, 2, 3)
-    d := c
+    _d := c
     e := c
     match e {
         Color::Rgb(r, g, b) => io::println(f"{r} {g} {b}"),

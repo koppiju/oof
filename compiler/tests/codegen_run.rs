@@ -65,6 +65,7 @@ impl World {
             generic_of: Default::default(),
             cix: Default::default(),
             bodies: HashMap::new(),
+            moved_out: HashMap::new(),
             main: None,
             generic: Default::default(),
         };

@@ -7,7 +7,7 @@ use std.io
 struct Account(i64 balance, u32 transfers)
 
 u0 transfer(&smu Account from, &smu Account to, i64 amount, i32 times) {
-    for i in 0..times {
+    for _ in 0..times {
         lock *from as mut a, *to as mut b {
             a.balance -= amount
             b.balance += amount

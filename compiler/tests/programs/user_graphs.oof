@@ -52,7 +52,7 @@ impl MinHeap {
 impl Graph {
     Self with(usize n) {
         mut adj := new [[Edge]]
-        for i in 0..n { adj.push(new [Edge]) }
+        for _ in 0..n { adj.push(new [Edge]) }
         Graph(n, adj)
     }
 
@@ -63,7 +63,7 @@ impl Graph {
 
     [i64] .dijkstra(usize src) {
         mut dist := new [i64]
-        for i in 0..this.n { dist.push(-1) }
+        for _ in 0..this.n { dist.push(-1) }
         mut heap := MinHeap(new [HeapItem])
         dist[src] = 0
         heap.push(HeapItem(0, src))

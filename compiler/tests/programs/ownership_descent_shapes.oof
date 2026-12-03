@@ -20,7 +20,7 @@ struct Tree(
 
 // a tree that owns `depth` levels through every kind of place
 *mut Tree build(i32 v, i32 depth) {
-    mut t := leaf(v)
+    t := leaf(v)
     if depth > 0 {
         t.kid = Kid::Pair(build(v * 10 + 1, depth - 1), leaf(v * 10 + 2))
         t.fixed[1] = some(build(v * 10 + 3, depth - 1))
@@ -54,11 +54,11 @@ u0 put_slot(&mut Slot s, *Tree k) { s.held = some(k) }
 u0 put_pushed(&mut Tree t, *Tree k) { t.slots.push(Slot(0, some(k))) }
 
 u8 main() {
-    mut a := build(1, 2)
-    mut b := build(2, 2)
-    mut c := build(3, 1)
-    mut d := build(4, 1)
-    mut e := build(5, 2)
+    a := build(1, 2)
+    b := build(2, 2)
+    c := build(3, 1)
+    d := build(4, 1)
+    e := build(5, 2)
     io::println(f"{sum(&*a)} {sum(&*b)} {sum(&*c)} {sum(&*d)} {sum(&*e)}")
     put_kid(&mut *a, b)
     io::println(f"{sum(&*a)}")

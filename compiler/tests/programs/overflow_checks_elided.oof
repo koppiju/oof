@@ -15,7 +15,7 @@ i64 hash([]u8 w) {
 
 u64 lcg(usize n) {
     mut u64 seed = 7
-    for i in 0..n {
+    for _ in 0..n {
         seed = (seed * 1103515245 + 12345) % 2147483648
     }
     seed

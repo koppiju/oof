@@ -28,7 +28,7 @@ i64 sum(&Node n) {
 }
 
 u8 main() {
-    mut l := new List(some(new Node(1, none, new [*mut Node])))
+    l := new List(some(new Node(1, none, new [*mut Node])))
     if some(h) = &mut l.head {
         link(h, new Node(2, none, new [*mut Node]))
         for i in 0..6 { adopt(h, new Node(10 * i as i64, none, new [*mut Node])) }

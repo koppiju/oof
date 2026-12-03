@@ -6,6 +6,6 @@ u8 main() {
     n := new Node(1, some(new Node(2, none)))
     r := &n.next?!.v
     assume unlinked(n)
-    i32 k = *r
+    i32 _k = *r
     0
 }

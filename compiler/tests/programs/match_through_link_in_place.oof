@@ -26,7 +26,7 @@ u8 main() {
         Some(p) => p.print(),
         None => {}
     }
-    mut Option[Point] n = None
+    Option[Point] n = None
     show(&n)
     o->drop()
     n->drop()

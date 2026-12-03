@@ -179,19 +179,45 @@ fn type_errors_are_published_and_cleared_when_fixed() {
     client.shutdown();
 }
 
+/// Warnings arrive as warnings (severity 2), with their secondary locations and their fix as a quick fix.
+#[test]
+fn warnings_are_published_with_their_locations_and_fixes() {
+    let main = uri(&workspace("warnings").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, "u8 main() {\n    mut u32 x = 1\n    x = 2\n    0\n}\n");
+    let diagnostics = client.diagnostics(&main);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    let d = &diagnostics[0];
+    assert_eq!(d["severity"], json!(2), "warning");
+    assert!(d["message"].as_str().unwrap().starts_with("the variable `x` is assigned but never read"), "{d}");
+    assert_eq!(d["range"]["start"], json!({ "line": 1, "character": 12 }), "{d}");
+    let related: Vec<u64> = d["relatedInformation"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["location"]["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(related, vec![2, 1], "the assignment and the declaration");
+    let range = json!({ "start": { "line": 1, "character": 12 }, "end": { "line": 1, "character": 12 } });
+    let params = json!({ "textDocument": { "uri": main }, "range": range, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    assert!(actions[0]["title"].as_str().unwrap().contains("`_x`"), "{actions:#}");
+    client.shutdown();
+}
+
 #[test]
 fn remaining_runtime_checks_are_reported() {
     let main = uri(&workspace("runtime_check").join("main.oof"));
     let mut client = Client::start();
     let text =
-        "u8 main() {\n    a := [1, 2, 3]\n    mut i := 0usize\n    while i < 5 { x := a[i]; i += 1 }\n    0\n}\n";
+        "u8 main() {\n    a := [1, 2, 3]\n    mut i := 0usize\n    while i < 5 { _x := a[i]; i += 1 }\n    0\n}\n";
     client.open(&main, text);
     let diagnostics = client.diagnostics(&main);
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
     let d = &diagnostics[0];
     assert_eq!(d["severity"], json!(3), "information");
     assert_eq!(d["source"], json!("oof-hbc"));
-    assert_eq!(d["range"]["start"], json!({ "line": 3, "character": 23 }), "{d}");
+    assert_eq!(d["range"]["start"], json!({ "line": 3, "character": 24 }), "{d}");
     let message = d["message"].as_str().unwrap();
     let headline = "runtime check B0001 in `main`: index into `a`, and the compiler cannot prove that the index is \
                     smaller than the length";
@@ -309,7 +335,7 @@ fn the_capabilities_include_the_navigation_and_editing_requests() {
 fn hover_shows_types_signatures_docs_and_remaining_checks() {
     let main = uri(&workspace("hover").join("main.oof"));
     let text = "/// A point on the grid.\n@copy struct Point(i32 x, i32 y)\n\n/// Adds the coordinates.\ni32 sum(Point p) {\n    return p.x + p.y\n}\n\n\
-                u8 main() {\n    a := [1, 2, 3]\n    p := Point(1, 2)\n    mut i := 0usize\n    while i < 5 { x := a[i]; i += 1 }\n    return sum(p) as u8\n}\n";
+                u8 main() {\n    a := [1, 2, 3]\n    p := Point(1, 2)\n    mut i := 0usize\n    while i < 5 { _x := a[i]; i += 1 }\n    return sum(p) as u8\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     // the remaining runtime checks are known once the diagnostics are published
@@ -806,18 +832,18 @@ fn completion_offers_the_attributes_valid_at_the_position() {
         labels
     };
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@"), ["copy", "impl", "linear"]);
+    assert_eq!(labels(&mut client, text, "@"), ["allow", "copy", "impl", "linear"]);
     // D146: a type is either `@copy` or `@linear`
     let text = "@copy\n@\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@copy\n@"), ["impl"]);
+    assert_eq!(labels(&mut client, text, "@copy\n@"), ["allow", "impl"]);
     let text = "@\nmut i32 counter = 0\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@"), ["tls"]);
+    assert_eq!(labels(&mut client, text, "@"), ["allow", "tls"]);
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
-    let destructor = ["implicit", "implicit_discardable", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"];
+    let destructor = ["allow", "implicit", "implicit_discardable", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"];
     assert_eq!(labels(&mut client, text, "    @"), destructor);
     // a constructor's result is never discarded
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "    @"), ["implicit", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"]);
+    assert_eq!(labels(&mut client, text, "    @"), ["allow", "implicit", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"]);
     // capabilities (D170): on functions, and as qualifiers of function types (only those, and each once)
     let text = "@nowait\n@\nu0 handler() {}\nu8 main() { 0 }\n";
     let on_fn = labels(&mut client, text, "@nowait\n@");
@@ -830,7 +856,7 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "extern \"C\" {\n    @\n    i32 puts(#char s)\n}\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "    @").contains(&"noescape".to_string()));
     let text = "@!\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@!"), ["static", "static(bounds)", "strict"]);
+    assert_eq!(labels(&mut client, text, "@!"), ["allow", "static", "static(bounds)", "strict"]);
     let text = "u8 main() { 0 }\n@!\n";
     assert!(labels(&mut client, text, "@!").is_empty(), "inner attributes only at the start of a module");
     let text = "@impl(\nstruct P(i32 x)\nu8 main() { 0 }\n";
@@ -842,7 +868,7 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert_eq!(labels(&mut client, text, "@impl("), ["Eq", "Fmt", "Hash"]);
     // the arguments of `@impl` are a snippet, every item says what the attribute does
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@"), ["copy", "impl", "linear"]);
+    assert_eq!(labels(&mut client, text, "@"), ["allow", "copy", "impl", "linear"]);
     let offset = json!({ "line": 0, "character": 1 });
     let result = client.request("textDocument/completion", json!({ "textDocument": { "uri": main }, "position": offset }));
     let item = result.as_array().unwrap().iter().find(|i| i["label"] == "impl").expect("`impl`");
@@ -1159,7 +1185,7 @@ fn type_aliases_have_hover_completion_and_definitions() {
 fn ext_types_have_hover_and_definitions() {
     let main = uri(&workspace("exts").join("main.oof"));
     let text = "/// Lengths in meters.\next u64 as Meters\nimpl Meters { u1 .long() { *this > 1000 } }\n\n\
-                u8 main() {\n    Meters d = 5\n    x := d.long()\n    0\n}\n";
+                u8 main() {\n    Meters d = 5\n    _x := d.long()\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     assert!(client.diagnostics(&main).is_empty());

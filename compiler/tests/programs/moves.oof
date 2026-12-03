@@ -27,7 +27,7 @@ u8 main() {
     if i > 5 {
         consume(r)
     }
-    mut ?*Point o = some(new Point(5, 6))
+    ?*Point o = some(new Point(5, 6))
     ?*Point o2 = o
     if some(pp) = o2 {
         io::println(f"o2 {pp.x} {pp.y}")

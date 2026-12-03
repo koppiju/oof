@@ -14,7 +14,7 @@ i64 both(&mut Cell a, &mut Cell b) {
 }
 
 u8 main() {
-    mut p := new Cell(1)
+    p := new Cell(1)
     discard both(&mut *p, &mut *p)
     0
 }

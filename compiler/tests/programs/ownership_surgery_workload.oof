@@ -32,10 +32,10 @@ u0 insert(&mut ?*mut Tree slot, i64 key) {
 }
 
 u0 rotate_right(&mut ?*mut Tree slot) {
-    mut ?*mut Tree taken = *slot
-    if some(mut n) = taken {
-        mut ?*mut Tree lo = n.left
-        if some(mut l) = lo {
+    ?*mut Tree taken = *slot
+    if some(n) = taken {
+        ?*mut Tree lo = n.left
+        if some(l) = lo {
             n.left = l.right
             l.right = some(n)
             *slot = some(l)
@@ -46,10 +46,10 @@ u0 rotate_right(&mut ?*mut Tree slot) {
 }
 
 u0 rotate_left(&mut ?*mut Tree slot) {
-    mut ?*mut Tree taken = *slot
-    if some(mut n) = taken {
-        mut ?*mut Tree ro = n.right
-        if some(mut r) = ro {
+    ?*mut Tree taken = *slot
+    if some(n) = taken {
+        ?*mut Tree ro = n.right
+        if some(r) = ro {
             n.right = r.left
             r.left = some(n)
             *slot = some(r)
@@ -80,8 +80,8 @@ i64 hash(&?*mut Tree t, i64 depth) {
 
 // unlinks the node behind `p`
 u0 unlink_after(&mut Node p) {
-    mut ?*mut Node victim = p.next
-    if some(mut v) = victim {
+    ?*mut Node victim = p.next
+    if some(v) = victim {
         p.next = v.next
     }
 }
@@ -89,10 +89,10 @@ u0 unlink_after(&mut Node p) {
 u8 main() {
     mut rng := Rng(42)
     mut ?*mut Tree root = none
-    for i in 0..KEYS {
+    for _ in 0..KEYS {
         insert(&mut root, (rng.next() % 1000000) as i64)
     }
-    for i in 0..ROTATIONS {
+    for _ in 0..ROTATIONS {
         r := rng.next()
         rotate_at(&mut root, r / 16, (r % 12) as i64)
     }
@@ -104,7 +104,7 @@ u8 main() {
     }
     mut i64 kept = 0
     mut i64 sum = 0
-    for round in 0..3 {
+    for _ in 0..3 {
         mut ?&mut Node cur = head
         while some(n) = cur {
             unlink_after(n)
