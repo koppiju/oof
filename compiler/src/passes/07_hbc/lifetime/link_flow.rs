@@ -604,17 +604,18 @@ impl<'r> LinkFlow<'r> {
     /// Link values with the targets `tg` are stored into the tracked local `x` (`whole`: by an assignment of the
     /// whole local, which replaces what it contained).
     fn store_in(&self, s: &mut Pts, x: Local, tg: BTreeSet<Tgt>, whole: bool, ev: &mut dyn FnMut(Event)) {
-        let name = self.reference(&Place::local(x));
+        // named only where the links escape: naming a temporary searches the body
+        let name = || self.reference(&Place::local(x));
         if !self.tracks(x) {
             // by its type the local contains no link: the type is not known
-            return self.escape(s, &tg, Escape::Stored(name), ev);
+            return self.escape(s, &tg, Escape::Stored(name()), ev);
         }
         let heap: BTreeSet<Root> = tg.iter().filter(|t| t.in_heap()).filter_map(|t| t.root()).collect();
         if !heap.is_empty() {
             ev(Event::HeapLink(heap));
         }
         if s.get(&x).is_some_and(|t| t.contains(&Tgt::Exposed)) {
-            self.escape(s, &tg, Escape::Stored(format!("{name}, which other code may read")), ev);
+            self.escape(s, &tg, Escape::Stored(format!("{}, which other code may read", name())), ev);
             s.entry(x).or_default().extend(tg);
         } else if whole {
             s.insert(x, tg);
@@ -676,7 +677,11 @@ impl<'r> LinkFlow<'r> {
                         ev(Event::Mixes { from: tg.clone(), into: outside });
                         self.escape(s, &tg, Escape::IntoParam, ev);
                     } else {
-                        self.escape(s, &tg, into.outside.clone(), ev);
+                        let escape = match &into.outside {
+                            Outside::Escape(escape) => escape.clone(),
+                            Outside::Place(p) => Escape::Stored(self.reference(p)),
+                        };
+                        self.escape(s, &tg, escape, ev);
                     }
                 }
             }
@@ -716,7 +721,7 @@ impl<'r> LinkFlow<'r> {
         let into = Stored {
             whole: dest.whole_local().is_some(),
             owning: self.owns(dest),
-            outside: Escape::Stored(self.reference(dest)),
+            outside: Outside::Place(dest.clone()),
         };
         self.store(s, self.locate(s, dest), tg, &into, ev);
     }
@@ -771,7 +776,7 @@ impl<'r> LinkFlow<'r> {
             } else {
                 own.clone()
             };
-            let into = Stored { whole: false, owning: false, outside: kept.clone() };
+            let into = Stored { whole: false, owning: false, outside: Outside::Escape(kept.clone()) };
             self.store(s, Pos::At(self.behind(s, other, mix.reached)), stored, &into, ev);
         }
         if arg.link && sums.retains(f, i) == Some(true) {
@@ -826,7 +831,8 @@ impl<'r> LinkFlow<'r> {
             match lodge.behind.map(|j| given.get(j)) {
                 None => returned.extend(labels.iter().copied()),
                 Some(Some(arg)) => {
-                    let into = Stored { whole: false, owning: false, outside: Escape::Callee(Some(f)) };
+                    let outside = Outside::Escape(Escape::Callee(Some(f)));
+                    let into = Stored { whole: false, owning: false, outside };
                     self.store(s, Pos::At(self.behind(s, arg, lodge.reached)), labels.clone(), &into, ev);
                 }
                 Some(None) => {}
@@ -1051,7 +1057,7 @@ impl<'r> LinkFlow<'r> {
         let into = |p: &Place, what: &str| Stored {
             whole: false,
             owning: self.owns(p),
-            outside: Escape::Stored(format!("the argument of `{what}`")),
+            outside: Outside::Escape(Escape::Stored(format!("the argument of `{what}`"))),
         };
         match kind {
             Intrinsic::Push => {
@@ -1312,7 +1318,15 @@ struct Stored {
     /// as part of a value that owns heap storage
     owning: bool,
     /// the escape to report if the storage belongs to no local of the function
-    outside: Escape,
+    outside: Outside,
+}
+
+/// The escape of links stored into storage that belongs to no local of the function ([`Stored::outside`]).
+enum Outside {
+    Escape(Escape),
+    /// [`Escape::Stored`] into the place, which is named only when links do escape (naming a temporary searches the
+    /// body, and the analysis stores far more often than links escape)
+    Place(Place),
 }
 
 /// A point of a body for the region events, with its block.
