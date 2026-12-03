@@ -159,6 +159,12 @@ u0 bump([]mut i64 a, usize i) {
 }
 ```
 
+What the compiler knows about a length survives the operations that cannot change it (*preview*): a call does not
+change the length of a growable array in a variable that no link points into (`&mut v` was never taken), nor the
+length of a slice (it is part of the slice); `push` and `pop` change only the length of their own array (and, through
+a link, possibly of another array of the same type reached through a link). An unsigned remainder `x % n` is below
+`n`, so `v[i % v.len]` and `for i in 0..n { .. v[(i * 7 + 3) % n] .. }` with `n := v.len` need no check.
+
 A check inside a loop is not subsumed by itself in the previous iteration, and a check after a loop is not
 subsumed by a check in its body: the loop may run zero times. A check before the loop subsumes the checks in its
 body and after it. The report lists every subsumed check with the check that subsumes it (see

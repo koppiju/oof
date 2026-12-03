@@ -75,7 +75,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   report lists each such check as erased, with the check that subsumes it (JSON: `subsumed`). A function that
   updates several fields through a `&mut` parameter keeps two access checks instead of one per access. A bounds
   check (`B`) is erased where an earlier bounds check of the same index and length passed (`a[i] = a[i] + 1` has
-  one check), until the index variable, the array's length or the array variable may have changed.
+  one check), until the index variable, the array's length or the array variable may have changed. The length of a
+  growable array in a variable no link points into, and of a slice, is kept across calls; `push` and `pop` end only
+  what is known about their own array (and arrays of the same type reached through links); `x % n` (unsigned) is
+  known to be below `n`. 25 of the 155 remaining bounds checks of the benchmarks go away.
 
 ## 0.0.4 — 2026-11-26
 
