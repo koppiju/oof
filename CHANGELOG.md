@@ -85,6 +85,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   parameter index (`add the precondition \`src < verts.len\` to the parameter \`src\` of \`bfs\``, also as a quick fix
   in the editor), iterating over the length, binding a repeated index expression once, or testing an index read
   from data (or using `get`). Following these hints removes 55 of the 130 remaining bounds checks of the benchmarks.
+- The compiler proves more bounds checks and preconditions: the length of a growable array is known from the
+  pushes that built it (a literal, `k` pushes, `n` pushes in a loop over `0..n`); `lo + (hi - lo) / 2` lies between
+  `lo` and `hi`; the facts of every part of `a && b && c` reach a loop body; and callers' precondition checks use the
+  same rules for lengths as bounds checks (element writes and calls that cannot reach an array keep its length,
+  `x % n < n`, `&mut v` passed as a slice has `v.len`). Conditions read through a link argument print as written
+  (`ents.len`).
 
 ## 0.0.4 — 2026-11-26
 

@@ -241,3 +241,26 @@ fn callers_know_lengths_from_pushes() {
         "is not known to hold",
     );
 }
+
+/// A caller knows that `lo + (hi - lo) / 2` lies between `lo` and `hi` (merge sort's recursive calls).
+#[test]
+fn callers_know_midpoints() {
+    proven("u0 ms([]mut i64 a, usize lo, usize hi: hi <= a.len) { if hi - lo < 2 { return }\n \
+            mid := lo + (hi - lo) / 2\n ms(a, lo, mid)\n ms(a, mid, hi) }\nu8 main() { 0 }");
+    rejected(
+        "u0 ms([]mut i64 a, usize lo, usize hi: hi <= a.len) { if hi < lo + 2 { return }\n \
+         mid := (lo + hi) / 2 + 1\n ms(a, lo, mid) }\nu8 main() { 0 }",
+        "is not known to hold",
+    );
+}
+
+/// `w[..]` has the length of the growable array `w`, and a push to another local array (of the same type, with its
+/// address taken) keeps it.
+#[test]
+fn slices_of_arrays_have_their_length() {
+    proven(
+        "u0 r([]i64 a, usize i: i < a.len) { }\nu0 look(&[i64] v) { }\n\
+         u8 main() { mut w := new [i64]\n mut z := new [i64]\n for i in 0..10 { w.push(0)\n z.push(1) }\n \
+         s := w[..]\n r(s, 9)\n look(&w)\n look(&z)\n 0 }",
+    );
+}

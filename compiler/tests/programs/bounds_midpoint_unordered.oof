@@ -1,0 +1,9 @@
+//@ panic: runtime check B0001 in at_middle failed
+// `(lo + hi) / 2` lies between `lo` and `hi` only if `lo <= hi`: called with `lo > hi`, the access is checked, and
+// fails.
+i64 at_middle([]i64 a, usize lo, usize hi: hi < a.len) { a[(lo + hi) / 2] }
+
+u8 main() {
+    v := [1 as i64, 2, 3]
+    at_middle(v[..], 9, 1) as u8
+}

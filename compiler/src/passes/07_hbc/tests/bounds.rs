@@ -297,3 +297,33 @@ fn lengths_from_pushes_end_where_they_may_differ() {
         assert_eq!(o.reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{body}");
     }
 }
+
+/// A midpoint `lo + (hi - lo) / 2` lies between `lo` and `hi` (below `hi` where `lo < hi`); `(lo + hi) / 2` only where
+/// `lo <= hi` is known.
+#[test]
+fn midpoints_lie_between_their_ends() {
+    let o = run("i64 f([]i64 a, usize lo, usize hi: hi <= a.len) { if lo >= hi { return 0 }\n \
+                 mid := lo + (hi - lo) / 2\n m2 := (lo + hi) / 2\n a[mid] + a[m2] }\nu8 main() { 0 }");
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+    let o =
+        run("i64 f([]i64 a, usize lo, usize hi: hi < a.len) { mid := lo + (hi - lo) / 2\n a[mid] }\nu8 main() { 0 }");
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+    // without `lo <= hi`, `(lo + hi) / 2` may lie above `hi`
+    let o = run("i64 f([]i64 a, usize lo, usize hi: hi < a.len) { m := (lo + hi) / 2\n a[m] }\nu8 main() { 0 }");
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+    // `lo` changes between the difference and the midpoint: not a midpoint of anything
+    let o = run("i64 f([]i64 a, usize lo0, usize hi: hi < a.len) { mut lo := lo0\n t := hi - lo\n lo = lo + 5\n \
+                 mid := lo + t / 2\n a[mid] }\nu8 main() { 0 }");
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
+
+/// A push to a local array changes no other array, even of the same type and with their addresses taken.
+#[test]
+fn a_push_to_a_local_array_keeps_other_arrays_of_its_type() {
+    let o = run("u0 look(&[i64] v) { }\nu8 main() { mut a := new [i64]\n mut b := new [i64]\n \
+                 for i in 0..10 { a.push(0)\n b.push(1) }\n look(&a)\n look(&b)\n x := a[9]\n 0 }");
+    assert_eq!(o.reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "the call `look(&a)`");
+    let o = run("u0 look(&[i64] v) { }\nu8 main() { mut a := new [i64]\n mut b := new [i64]\n \
+                 for i in 0..10 { a.push(0)\n b.push(1) }\n x := a[9]\n look(&a)\n look(&b)\n 0 }");
+    assert!(o.all_proven("main", RtKind::BoundsCheck));
+}
