@@ -231,3 +231,41 @@ fn a_remainder_by_the_length_is_in_bounds() {
     let o = run("u64 f([]u64 a, usize x, usize m) { a[x % m] }\nu8 main() { 0 }");
     assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
 }
+
+/// The last part of `j > lo && j <= a.len && a[j - 1] > x` compares an element: the facts of the earlier parts
+/// still reach the body (`a[j - 1]` there is proven), and so in `while i < n && src[i] >= 48 && src[i] <= 57`.
+#[test]
+fn facts_of_earlier_parts_of_a_conjunction_reach_the_body() {
+    let o = run("u0 f([]mut i64 a, usize lo, usize i, i64 x) { mut j := i\n \
+                 while j > lo && j <= a.len && a[j - 1] > x { a[j - 1] = x\n j -= 1 } }\nu8 main() { 0 }");
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+    let o = run("u64 f([]u8 src) { mut i := 0usize\n n := src.len\n mut u64 v = 0\n \
+                 while i < n && src[i] >= 48 && src[i] <= 57 { v = v * 10 + (src[i] - 48) as u64\n i += 1 }\n v }\n\
+                 u8 main() { 0 }");
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+    // the `false` side of the conjunction learns nothing
+    let o = run("i64 f([]i64 a, usize j) { if j < a.len && a[j] > 0 { 0 } else { a[j] } }\nu8 main() { 0 }");
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
+
+/// The hints of the residual bounds checks of `f`.
+fn hints(o: &Out, f: &str) -> Vec<String> {
+    o.verdicts(f, RtKind::BoundsCheck)
+        .into_iter()
+        .filter_map(|v| match v {
+            Verdict::Residual(r) => r.into_iter().find_map(|r| r.remedy).map(|r| r.hint),
+            _ => None,
+        })
+        .collect()
+}
+
+/// "Test the bound before the index is used" helps only if nothing in the loop may change the length: with a call in
+/// the loop and an array whose address is taken, the hint is not given.
+#[test]
+fn a_bound_hint_needs_a_length_that_survives_the_loop() {
+    let o = run("i64 f([]i64 a) { n := 3usize\n mut i64 s = 0\n for i in 0..n { s += a[i] }\n s }\nu8 main() { 0 }");
+    assert!(hints(&o, "f").iter().any(|h| h.contains("is below `n`")), "{:?}", hints(&o, "f"));
+    let o = run("u0 g(&mut [i64] v) { }\nu0 f() { mut v := new [1 as i64, 2]\n n := v.len\n \
+                 for i in 0..n { g(&mut v)\n v[i] = 0 } }\nu8 main() { 0 }");
+    assert!(!hints(&o, "f").iter().any(|h| h.contains("is below")), "{:?}", hints(&o, "f"));
+}

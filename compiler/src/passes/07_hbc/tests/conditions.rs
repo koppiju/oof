@@ -204,3 +204,23 @@ fn conditions_through_link_arguments_read_as_written() {
         "the precondition `5 < ents.len` of `r`",
     );
 }
+
+/// The facts of every part of `a && b && c` reach the body of a `while` (whose condition is joined again in every
+/// round of the analysis), and the later parts see the earlier ones; the `else` side learns nothing.
+#[test]
+fn facts_of_all_parts_of_a_conjunction_reach_a_loop_body() {
+    let r = "u0 r([]mut i64 a, usize i: i < a.len) { a[i] = 0 }\n";
+    proven(&format!(
+        "{r}u0 f([]mut i64 a, usize lo, usize i, i64 x) {{ mut j := i\n \
+         while j > lo && j <= a.len && a[j - 1] > x {{ r(a, j - 1)\n j -= 1 }} }}\nu8 main() {{ 0 }}"
+    ));
+    proven(&format!(
+        "{r}u0 f([]mut i64 a, usize i) {{ mut j := i\n while j > 0 && j <= a.len {{ r(a, j - 1)\n j -= 1 }} }}\n\
+         u8 main() {{ 0 }}"
+    ));
+    rejected(
+        &format!("{r}u0 f([]mut i64 a, usize j) {{ if j > 0 && j <= a.len {{ }} else {{ r(a, j - 1) }} }}\n\
+                  u8 main() {{ 0 }}"),
+        "is not known to hold",
+    );
+}
