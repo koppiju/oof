@@ -193,6 +193,9 @@ pub(super) struct Checker<'p> {
     enum_items: BTreeMap<DefId, ItemOf<'p, ast::EnumItem>>,
     errset_items: BTreeMap<DefId, ItemOf<'p, ast::ErrsetItem>>,
     fn_items: BTreeMap<DefId, FnInfo<'p>>,
+    /// the methods of the inherent impls of built-in sequence types, which only `std` declares (`impl []char`,
+    /// D198); found by [`Checker::lookup_method`] through their self types
+    builtin_methods: Vec<DefId>,
     static_items: BTreeMap<DefId, ItemOf<'p, ast::StaticItem>>,
     /// the type aliases (`use <type> as Name`)
     alias_items: BTreeMap<DefId, ItemOf<'p, ast::NamedType>>,
@@ -275,6 +278,7 @@ impl<'p> Checker<'p> {
             enum_items: BTreeMap::new(),
             errset_items: BTreeMap::new(),
             fn_items: BTreeMap::new(),
+            builtin_methods: Vec::new(),
             static_items: BTreeMap::new(),
             static_conds: HashMap::new(),
             alias_items: BTreeMap::new(),
@@ -368,6 +372,7 @@ impl<'p> Checker<'p> {
             runtime_inits: self.runtime_inits,
             generic_of: HashMap::new(),
             cix: self.cix,
+            builtin_methods: self.builtin_methods,
             bodies: self.bodies,
             moved_out: self.moved_out,
             tests: self.tests,

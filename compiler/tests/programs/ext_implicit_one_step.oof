@@ -1,0 +1,11 @@
+//@ compile-fail: mismatched types: expected `?Name`, found `[]char`
+// Only one step through the representation of an `@implicit` ext type is taken (D198): `[]char` converts to `Name`,
+// but not on to `?Name`.
+@implicit ext []char as Name
+
+?Name first([]char s) { s }
+
+u8 main() {
+    discard first("x")
+    0
+}

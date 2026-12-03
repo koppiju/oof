@@ -777,8 +777,9 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use src.geo.\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
     let text = "use std.\nu8 main() { 0 }\n";
+    // `fs` twice: the module `std.fs` and the directory of its submodule `std.fs.path`
     let std = [
-        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "num", "path",
+        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "fs", "hash", "io", "math", "mem", "num",
         "prelude", "process", "random", "slice", "str", "string", "time",
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);
@@ -795,7 +796,10 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use std.io.\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "use std.io.").contains(&"::println".to_string()));
     let text = "use std::\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "use std::"), std.map(|m| format!(".{m}")));
+    // here every name once: `.fs` leads to the module and to the directory alike
+    let mut names: Vec<String> = std.iter().map(|m| format!(".{m}")).collect();
+    names.dedup();
+    assert_eq!(labels(&mut client, text, "use std::"), names);
     // accepting one writes the name and corrects the separator
     let edit = |client: &mut Client, text: &str, needle: &str, label: &str| -> (Value, Value) {
         client.change(&main, 2, text);

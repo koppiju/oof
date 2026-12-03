@@ -1,6 +1,7 @@
 //! `use` items whose names nothing uses. A name is used if code of the module (outside the `use` items) names what
 //! it imports under the imported name; a glob import is used if code of the module names any item of the imported
-//! module. `pub use` (a re-export) is never reported: other modules may use it.
+//! module. An import of a module that declares methods of built-in types (`std.str`, D198) is used by a call of one
+//! of them. `pub use` (a re-export) is never reported: other modules may use it.
 
 use std::collections::HashSet;
 
@@ -57,7 +58,10 @@ impl Lints<'_> {
             UseTree::Module { alias } => {
                 let name = alias.as_ref().or(decl.u.module.last()).map(|i| i.name.as_str()).unwrap_or_default();
                 let symbols: HashSet<SymbolId> = self.symbols.of(Entity::Module(decl.target)).into_iter().collect();
-                if !self.names_used(module, &symbols, Some(name), use_spans) {
+                let methods = self.builtin_methods(decl.target);
+                if !self.names_used(module, &symbols, Some(name), use_spans)
+                    && !self.names_used(module, &methods, None, use_spans)
+                {
                     let msg = format!("the module `{module_name}` is imported as `{name}` but `{name}` is never used");
                     self.diags.push(self.unused_use(module, decl.item, msg));
                 }
@@ -106,6 +110,13 @@ impl Lints<'_> {
             None => Vec::new(),
         };
         defs.into_iter().filter_map(|e| self.symbols.of(e)).collect()
+    }
+
+    /// The methods of built-in types that the module `target` declares (`impl []char` in `std.str`, D198): a call of
+    /// one uses the import of the module, as only programs that load the module have them.
+    fn builtin_methods(&self, target: ModuleId) -> HashSet<SymbolId> {
+        let declared = self.typed.builtin_methods.iter().filter(|f| self.program.def(**f).module == target);
+        declared.filter_map(|f| self.symbols.of(Entity::Def(*f))).collect()
     }
 
     /// The methods that calls find through the trait `name` of the module `target` (if it is a trait): its members

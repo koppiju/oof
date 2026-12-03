@@ -1,60 +1,101 @@
-// Building text: joining, replacing and repeating, into new growable arrays `[char]`. The byte-level helpers
-// (`copy`, `concat`, `split`, `to_upper`, ...) are in `std.str`; an f-string becomes text with `.to_str()`
-// (`f"x = {x}".to_str()`).
+// Building text: copying, concatenating, changing case, replacing, repeating and joining, as methods that return
+// new growable arrays `[char]` (`"ab".repeat(3)`, `parts.join(", ")`). Searching, trimming, splitting and parsing are
+// in `std.str`; an f-string becomes text with `.to_str()` (`f"x = {x}".to_str()`). The methods exist in a program
+// that uses this module (`use std.string`).
 
 use .mem
 
-// The `parts` with `sep` between each two of them (`join(["a", "b"], ", ")` is `"a, b"`).
-pub [char] join([][char] parts, []char sep) {
-    mut [char] out = new [char]
-    mut u1 first = true
-    for &p in parts {
-        if !first { mem::append(&mut out, sep) }
-        first = false
-        mem::append(&mut out, p[..])
-    }
-    out
-}
+impl []char {
+    // A copy of the text as a new growable array.
+    pub [char] .copy() { mem::to_array(*this) }
 
-// The same for slices: `join_slices(["a", "b"], "-")`.
-pub [char] join_slices([][]char parts, []char sep) {
-    mut [char] out = new [char]
-    mut u1 first = true
-    for p in parts {
-        if !first { mem::append(&mut out, sep) }
-        first = false
-        mem::append(&mut out, p)
+    // The text followed by `other`, as a new string.
+    pub [char] .concat([]char other) {
+        mut out := this.copy()
+        mem::append(&mut out, other)
+        out
     }
-    out
-}
 
-// `s` with every occurrence of `from` replaced by `to`, from left to right without overlaps; `s` unchanged if
-// `from` is empty.
-pub [char] replace([]char s, []char from, []char to) {
-    mut [char] out = new [char]
-    if from.len == 0 {
-        mem::append(&mut out, s)
-        return out
-    }
-    mut usize i = 0
-    while i < s.len {
-        mut u1 here = false
-        rest := s[i..]
-        if from.len <= rest.len { here = rest[..from.len] == from }
-        if here {
-            mem::append(&mut out, to)
-            i +|= from.len
-        } else {
-            if i < s.len { out.push(s[i]) }
-            i += 1
+    // A copy of the text with the ASCII letters in upper case.
+    pub [char] .to_upper() {
+        mut [char] out = new [char]
+        s := *this
+        for c in s {
+            if c >= 'a' && c <= 'z' { out.push((c as u8 -% 32) as char) } else { out.push(c) }
         }
+        out
     }
-    out
+
+    // A copy of the text with the ASCII letters in lower case.
+    pub [char] .to_lower() {
+        mut [char] out = new [char]
+        s := *this
+        for c in s {
+            if c >= 'A' && c <= 'Z' { out.push((c as u8 +% 32) as char) } else { out.push(c) }
+        }
+        out
+    }
+
+    // The text with every occurrence of `from` replaced by `to`, from left to right without overlaps; a copy if
+    // `from` is empty.
+    pub [char] .replace([]char from, []char to) {
+        s := *this
+        mut [char] out = new [char]
+        if from.len == 0 {
+            mem::append(&mut out, s)
+            return out
+        }
+        mut usize i = 0
+        while i < s.len {
+            mut u1 here = false
+            rest := s[i..]
+            if from.len <= rest.len { here = rest[..from.len] == from }
+            if here {
+                mem::append(&mut out, to)
+                i +|= from.len
+            } else {
+                if i < s.len { out.push(s[i]) }
+                i += 1
+            }
+        }
+        out
+    }
+
+    // The text repeated `n` times.
+    pub [char] .repeat(usize n) {
+        mut [char] out = new [char]
+        s := *this
+        for _ in 0..n { mem::append(&mut out, s) }
+        out
+    }
 }
 
-// `s` repeated `n` times.
-pub [char] repeat([]char s, usize n) {
-    mut [char] out = new [char]
-    for _ in 0..n { mem::append(&mut out, s) }
-    out
+impl [][char] {
+    // The parts with `sep` between each two of them (`["a", "b"]` joined by `", "` is `"a, b"`).
+    pub [char] .join([]char sep) {
+        mut [char] out = new [char]
+        mut u1 first = true
+        s := *this
+        for &p in s {
+            if !first { mem::append(&mut out, sep) }
+            first = false
+            mem::append(&mut out, p[..])
+        }
+        out
+    }
+}
+
+impl [][]char {
+    // The parts with `sep` between each two of them: `["a", "b"].join("-")` is `"a-b"`.
+    pub [char] .join([]char sep) {
+        mut [char] out = new [char]
+        mut u1 first = true
+        s := *this
+        for p in s {
+            if !first { mem::append(&mut out, sep) }
+            first = false
+            mem::append(&mut out, p)
+        }
+        out
+    }
 }

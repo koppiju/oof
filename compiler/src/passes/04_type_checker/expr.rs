@@ -38,6 +38,8 @@ use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::lexer::FloatSuffix;
 use crate::passes::resolver::Binding;
 
+pub(super) use memory::is_sequence;
+
 /// What the context expects of an expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Expect {

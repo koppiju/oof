@@ -20,8 +20,8 @@ functions are generic over `T: int` unless stated otherwise.
 `parse` accepts an optional sign (`-` only for signed types) followed by at least one digit and nothing else.
 It fails with `ParseErr::EMPTY` without a digit, `INVALID_DIGIT` for any other character, `OVERFLOW` for a number out
 of range and `INVALID_RADIX` for a base outside 2 to 36: `parse[i8]("-128")` is `-128`, `parse[u8]("256")` fails
-with `OVERFLOW`. The letters `a`–`z` (either case) are the digits from 10. `std.str::parse_u64` and `parse_i64`
-are `parse` for these two types.
+with `OVERFLOW`. The letters `a`–`z` (either case) are the digits from 10. The text methods `s.parse_u64()`
+and `s.parse_i64()` of `std.str` are `parse` for these two types.
 
 ```oof
 use std.io

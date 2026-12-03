@@ -379,6 +379,14 @@ own its components:
    implement its traits for such types (`std.collections` implements `Eq` for text, so that only the programs using
    collections compile that impl).
 3. An inherent impl is allowed only in the module declaring the type ([above](#rules-for-inherent-impls)).
+   *Since 0.0.9* (D198), the built-in sequence types (arrays, growable arrays and slices, such as `[]char`) are
+   treated as declared by the standard library: only the modules of `std` may write an inherent impl for them
+   (`impl []char { .. }` in `std.str` gives text its methods, `s.trim()`). Their methods exist in a program that
+   loads the module (by a `use` in any of its modules), and a `use` of the module counts as used by a call of one
+   of them. Such an impl in any other module is an error; a program adds methods to a built-in type through an
+   [`ext`](ext.md) type or a trait of its own. The methods of a slice type `[]T` also apply to arrays `[T; N]` and
+   growable arrays `[T]` (and string literals): a method call on them that finds no method of their own uses the
+   slice of their elements as the receiver.
 4. There is at most one impl of a trait for a type in the whole program. Two modules that both satisfy rule 1
    cannot both implement it.
 

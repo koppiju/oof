@@ -34,7 +34,7 @@ error: dependencies are not supported yet
 | [`std.process`](std.md#stdprocess) | `pid`, `exit`, `Command`, linear `Child`, exit statuses, pipes | preview, since 0.0.8 |
 | [`std.hash`](std.md#stdhash), [`std.collections`](std.md#stdcollections) | `Hash`, `Hasher`; `Map`, `Set`, `Deque`, `Heap` | preview, since 0.0.8 |
 | [`std.string`](std.md#stdstring) | `join`, `replace`, `repeat` | preview, since 0.0.8 |
-| [`std.str`](std.md#stdstr), [`std.path`](std.md#stdpath) | byte-string and path helpers | preview, since 0.0.8 |
+| [`std.str`](std.md#stdstr), [`std.fs.path`](std.md#stdfspath) | byte-string and path helpers (the path functions are re-exported by `std.fs`) | preview, since 0.0.8 |
 | [`sal.*`](sal.md) | `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync` | preview, since 0.0.8 |
 | [`cix.*`](cix.md) | compiler intrinsics: bit operations, overflow-aware arithmetic, math, atomics, volatile accesses, hints | preview, since 0.0.8 |
 | [`std.num`](num.md), [`std.bits`](bits.md), [`std.math`](math.md) | the numeric core: [numeric bounds](numeric-bounds.md), checked/wrapping/saturating arithmetic, parsing, bit operations, float functions | preview, since 0.0.8 |
@@ -47,7 +47,7 @@ check to the [instrumentation report](../hbc/report.md) of a program. Inside, th
 `unsafe` code to achieve this; where an API could not be proven, its shape was changed instead (the caller passes
 the buffer, a value is returned by copy). A library function may still count a link it creates, but only when a
 check *in the program's own code* needs that count, for example when the program keeps a slice returned by
-`str::trim` into one of its heap objects; a program whose own code is static has no runtime operation in the
+`s.trim()` into one of its heap objects; a program whose own code is static has no runtime operation in the
 library at all. Neither does library code panic: it contains no integer arithmetic that could overflow and no
 index or slice the compiler cannot prove in range (it uses the [wrapping and saturating
 operators](../expr/operators.md#wrapping-and-saturating-arithmetic), `cix.arith` and guards instead). The test suite

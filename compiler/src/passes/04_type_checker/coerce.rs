@@ -370,6 +370,9 @@ impl<'p> Checker<'p> {
         if self.ext_converts(from, to, false, commit) {
             return Some((mk(self, Coercion::Reinterpret, e), RANK_WIDEN));
         }
+        if let Some(r) = self.coerce_through_ext(e, to, commit) {
+            return Some(r);
+        }
         // `T` → `?T`; a new owner `*mut T` may be frozen on the way (`?*T x = new T(..)`)
         if let TyKind::Optional(inner) = tk
             && (self.eq_infer(from, inner, commit).is_some() || self.freezes(from, inner, commit))
@@ -377,6 +380,22 @@ impl<'p> Checker<'p> {
             return Some((mk(self, Coercion::WrapSome, e), RANK_WRAP));
         }
         None
+    }
+
+    /// The conversion of a value to an `@implicit` `ext` type `N` through its representation `S` (D198): a value
+    /// that converts implicitly to `S` (by a conversion of its own, not through another `ext` type) converts to `N`.
+    /// So a string literal and a growable array `[char]` convert to `@implicit ext []char as Path`, without a copy.
+    fn coerce_through_ext(&mut self, e: ExprId, to: TyId, commit: bool) -> Option<(ExprId, u8)> {
+        let repr = self.implicit_ext_repr(to)?;
+        if self.implicit_ext_repr(repr).is_some() {
+            return None;
+        }
+        let (value, rank) = self.coerce_impl(e, repr, commit)?;
+        let id = match commit {
+            true => self.add_derived_expr(ExprKind::Coerce { kind: Coercion::Reinterpret, expr: value }, to, e),
+            false => e,
+        };
+        Some((id, rank.max(RANK_WIDEN)))
     }
 
     /// Whether a pointer to a function of type `f` converts to `g` by its error set alone: the types are equal

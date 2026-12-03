@@ -252,6 +252,13 @@ impl<'p> Checker<'p> {
     // representations
     // --------------------------------------------------------------------------------------------
 
+    /// The representation of the `ext` type `ty` if it is declared `@implicit`, `None` for other types.
+    pub(super) fn implicit_ext_repr(&mut self, ty: TyId) -> Option<TyId> {
+        let TyKind::Ext { def, .. } = self.kind_of(ty) else { return None };
+        let implicit = self.exts.get(&def).is_some_and(|s| s.conversion == ExtConversion::Implicit);
+        if implicit { self.ext_repr(ty) } else { None }
+    }
+
     /// The representation of the `ext` type `ty` (one level, with its type arguments), `None` for other types.
     pub(super) fn ext_repr(&mut self, ty: TyId) -> Option<TyId> {
         let TyKind::Ext { def, args } = self.kind_of(ty) else { return None };

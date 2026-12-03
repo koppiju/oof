@@ -104,7 +104,7 @@ u8 status([]char method) {
 }
 
 u8 main() {
-    line := str::copy("POST")
+    line := "POST".copy()
     io::println(f"{status(line[..])}")
     0
 }

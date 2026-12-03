@@ -10,7 +10,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 
 /// Whether a value of this kind can be indexed and sliced.
-pub(super) fn is_sequence(k: &TyKind) -> bool {
+pub(crate) fn is_sequence(k: &TyKind) -> bool {
     matches!(k, TyKind::Array { .. } | TyKind::Buffer(_) | TyKind::Slice { .. })
 }
 
