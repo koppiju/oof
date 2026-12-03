@@ -117,6 +117,38 @@ pub fn with_parser_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     }
 }
 
+/// Runs `f` on every one of `inputs` at the same time, each on a thread of its own with a stack of `PARSER_STACK`
+/// bytes (see [`with_parser_stack`]), and waits for all of them. An input whose thread cannot be spawned is handled
+/// on the current thread afterwards; a panic of `f` is propagated.
+pub fn on_parser_threads<I: Sync>(inputs: &[I], f: impl Fn(&I) + Sync) {
+    let f = &f;
+    let left: Vec<&I> = std::thread::scope(|scope| {
+        let spawned: Vec<_> = inputs
+            .iter()
+            .map(|input| {
+                let thread = std::thread::Builder::new().name("oof-parser".into()).stack_size(PARSER_STACK);
+                let handle = thread.spawn_scoped(scope, move || {
+                    ON_PARSER_STACK.set(true);
+                    f(input)
+                });
+                (input, handle.ok())
+            })
+            .collect();
+        let mut left = Vec::new();
+        for (input, handle) in spawned {
+            match handle.map(|h| h.join()) {
+                Some(Ok(())) => {}
+                Some(Err(payload)) => std::panic::resume_unwind(payload),
+                None => left.push(input),
+            }
+        }
+        left
+    });
+    for input in left {
+        with_parser_stack(|| f(input));
+    }
+}
+
 /// Parses a single expression that must span the whole input (used by tests and tools).
 pub fn parse_expr(src: &str) -> (Option<ast::Expr>, Vec<ParseError>) {
     with_parser_stack(|| parse_expr_here(src))
