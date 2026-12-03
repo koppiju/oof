@@ -19,6 +19,9 @@
 //!   the same values, read into other temporaries, is proven and reported as subsumed by `by`; generated only where
 //!   the facts do not prove the check already; mechanized as `opt_abort_iff` / `opt_final_iff` of the bounds
 //!   subsumption model, whose `eq` / `isLen` facts are `Eq` / `LenOf` here),
+//! - `Le(0, d)` for a signed `d` that is not negative (a non-negative constant, a sum of such values, a cast that keeps
+//!   the value), and `d <= x` / `x <= d` for an integer cast `d = x as T` ([`signed`]: the order facts relate values as
+//!   mathematical integers, also across types, so a signed counter below `a.len as i32` proves `a[i as usize]`),
 //! - `False(c)`, `True(c)`: the boolean `c` is `false` / `true`,
 //! - `When(c, f)`: if the boolean `c` is `true`, `f` holds. The facts that hold where `c` is computed hold whenever it
 //!   is `true`, and a path on which `c` is `false` keeps them at a join: this is how the facts of the left operand of
@@ -54,6 +57,7 @@ use std::collections::{BTreeSet, HashMap};
 
 mod hints;
 mod order;
+mod signed;
 
 use self::hints::Hints;
 use self::order::Order;
@@ -243,9 +247,11 @@ impl<'r> Bounds<'r> {
         Bounds { rel, body, lengths: Lengths::new(rel, body), midpoints: Midpoints::new(rel, body) }
     }
 
-    fn val(op: &Operand) -> Option<Val> {
+    /// The operand as a value of the order facts: a whole local, or an integer constant that is not negative
+    /// ([`Self::int_const`]).
+    fn val(&self, op: &Operand) -> Option<Val> {
         match op {
-            Operand::Const(Const::Int { value, .. }) => Some(Val::C(*value)),
+            Operand::Const(c @ Const::Int { .. }) => self.int_const(c).map(Val::C),
             Operand::Copy(p) | Operand::Move(p) if p.global.is_none() && p.projection.is_empty() => {
                 Some(Val::L(p.local))
             }
@@ -316,13 +322,12 @@ impl<'r> Bounds<'r> {
                 };
                 // facts derived from the old value of `d` are computed before `d` is killed
                 let generated: Vec<Fact> = match rv {
-                    Rvalue::Use(Operand::Const(Const::Int { value, .. })) => {
-                        let mut out = vec![Fact::Const(d, *value)];
-                        if *value == 0 {
-                            out.extend(counted_from_zero(s, d));
-                        }
-                        out
-                    }
+                    // (a negative constant has no `Val` and gives no fact: see `signed`)
+                    Rvalue::Use(Operand::Const(c @ Const::Int { .. })) => match self.int_const(c) {
+                        Some(0) => [vec![Fact::Const(d, 0)], counted_from_zero(s, d)].concat(),
+                        Some(value) => vec![Fact::Const(d, value)],
+                        None => vec![],
+                    },
                     Rvalue::NewBuffer => vec![Fact::LenIs { seq: Place::local(d), base: None, k: 0 }],
                     Rvalue::Use(Operand::Copy(q) | Operand::Move(q))
                         if q.global.is_none() && q.projection.is_empty() && q.local != d =>
@@ -348,7 +353,7 @@ impl<'r> Bounds<'r> {
                     Rvalue::Binary(BinOp::Rem, _, b) | Rvalue::UncheckedBinary(BinOp::Rem, _, b)
                         if self.is_unsigned(d) =>
                     {
-                        match Self::val(b) {
+                        match self.val(b) {
                             Some(y) if y != Val::L(d) => vec![Fact::Lt(Val::L(d), y)],
                             _ => vec![],
                         }
@@ -356,7 +361,7 @@ impl<'r> Bounds<'r> {
                     Rvalue::Use(Operand::Const(Const::Bool(false))) => vec![Fact::False(d)],
                     Rvalue::Use(Operand::Const(Const::Bool(true))) => vec![Fact::True(d)],
                     Rvalue::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), a, b) => {
-                        match (Self::val(a), Self::val(b)) {
+                        match (self.val(a), self.val(b)) {
                             (Some(x), Some(y)) if x != Val::L(d) && y != Val::L(d) => {
                                 self.comparison(s, d, Fact::Cmp(d, *op, x, y))
                             }
@@ -385,8 +390,8 @@ impl<'r> Bounds<'r> {
                     Rvalue::Binary(BinOp::Sub, a, b) | Rvalue::UncheckedBinary(BinOp::Sub, a, b)
                         if self.is_unsigned(d) =>
                     {
-                        let positive = matches!(Self::val(b), Some(Val::C(c)) if c > 0);
-                        match Self::val(a) {
+                        let positive = matches!(self.val(b), Some(Val::C(c)) if c > 0);
+                        match self.val(a) {
                             Some(x) if x != Val::L(d) && positive => vec![Fact::Lt(Val::L(d), x)],
                             Some(x) if x != Val::L(d) => vec![Fact::Le(Val::L(d), x)],
                             _ => vec![],
@@ -394,7 +399,7 @@ impl<'r> Bounds<'r> {
                     }
                     // `a + 1` that did not overflow is at most every value above `a`
                     Rvalue::Binary(BinOp::Add, a, b) | Rvalue::UncheckedBinary(BinOp::Add, a, b) => {
-                        let x = match (Self::val(a), Self::val(b)) {
+                        let x = match (self.val(a), self.val(b)) {
                             (Some(x), Some(Val::C(1))) | (Some(Val::C(1)), Some(x)) if x != Val::L(d) => Some(x),
                             _ => None,
                         };
@@ -412,10 +417,12 @@ impl<'r> Bounds<'r> {
                 };
                 let counted = counted_up(s, d, rv);
                 let between = self.midpoint_facts(s, d, rv);
+                let signed = self.signed_facts(s, d, rv);
                 Self::kill_local(s, d);
                 s.extend(generated);
                 s.extend(counted);
                 s.extend(between);
+                s.extend(signed);
             }
             StatementKind::SetNone(p) => self.write(s, p),
             // a dead local keeps the value it had (facts about it stay true); it gets a new value only after
@@ -435,7 +442,7 @@ impl<'r> Bounds<'r> {
             // other threads may change shared-mutable storage while the thread does not hold its lock
             StatementKind::ReleaseLocks { .. } => self.kill_aliased(s),
             StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => self.kill_aliased(s),
-            StatementKind::Rt(op) => Self::passed(s, op),
+            StatementKind::Rt(op) => self.passed(s, op),
             StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::Nop => {}
@@ -444,9 +451,9 @@ impl<'r> Bounds<'r> {
 
     /// A bounds check that does not fail establishes `index < len` (check subsumption), unless the facts prove it
     /// already: a later check of the same values is then subsumed by this one.
-    fn passed(s: &mut State, op: &RtOp) {
+    fn passed(&self, s: &mut State, op: &RtOp) {
         if let RtOpKind::CheckBounds { index, len } = &op.kind
-            && let (Some(index), Some(len)) = (Self::val(index), Self::val(len))
+            && let (Some(index), Some(len)) = (self.val(index), self.val(len))
             && !Self::proves(s, &index, &len)
         {
             s.insert(Fact::Checked { index, len, by: op.id });
@@ -619,7 +626,7 @@ impl<'r> Bounds<'r> {
             let Some(mut s) = s else { continue };
             for (i, st) in self.body.blocks[b].statements.iter().enumerate() {
                 if let StatementKind::Assign(dest, Rvalue::Binary(op, x, y)) = &st.kind
-                    && let (Some(d), Some(x), Some(y)) = (dest.whole_local(), Self::val(x), Self::val(y))
+                    && let (Some(d), Some(x), Some(y)) = (dest.whole_local(), self.val(x), self.val(y))
                 {
                     let order = Order::new(&s);
                     let safe = match op {
@@ -642,7 +649,7 @@ impl<'r> Bounds<'r> {
     fn slice_proven(&self, s: &State, place: &Place, lo: &Operand, hi: Option<&Operand>) -> bool {
         let order = Order::new(s);
         let len = self.length(s, place);
-        let (Some(lo), hi) = (Self::val(lo), hi.map(Self::val)) else { return false };
+        let (Some(lo), hi) = (self.val(lo), hi.map(|h| self.val(h))) else { return false };
         let hi = match hi {
             Some(Some(h)) => Some(h),
             Some(None) => return false,
@@ -688,7 +695,7 @@ impl<'r> Bounds<'r> {
                 if let StatementKind::Rt(op) = &st.kind
                     && let RtOpKind::CheckBounds { index, len } = &op.kind
                 {
-                    let values = (Self::val(index), Self::val(len));
+                    let values = (self.val(index), self.val(len));
                     let proven = match &values {
                         (Some(i), Some(n)) => Self::proves(&s, i, n),
                         _ => false,
