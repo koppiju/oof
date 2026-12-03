@@ -19,8 +19,8 @@ pub(super) struct Signatures<'a> {
 }
 
 impl<'a> Signatures<'a> {
-    pub fn new(program: &'a Program, typed: &'a Typed) -> Signatures<'a> {
-        Signatures { program, typed, module: ModuleId::default() }
+    pub fn new(program: &'a Program, typed: &'a Typed, module: ModuleId) -> Signatures<'a> {
+        Signatures { program, typed, module }
     }
 
     /// `ty` in source syntax, under the names of the aliases visible in `self.module`.

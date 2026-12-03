@@ -27,6 +27,7 @@ use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::types::display::render_ty_aliased;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::SourceProvider;
+use crate::passes::type_checker::SymbolDocs;
 
 use super::analysis::ProgramAnalysis;
 use super::convert::ProgramFiles;
@@ -63,6 +64,22 @@ impl<'a> FileView<'a> {
         let program = &self.analysis.program;
         let alias_of = |t: TyId| typed.aliases.name_of(&typed.types, self.module, t);
         render_ty_aliased(ty, &mut |t| typed.types.kind(t).clone(), &|d| program.def(d).name.clone(), &alias_of)
+    }
+
+    /// The declaration of the symbol `id` in source syntax (see [`SymbolDocs::signature`]).
+    fn signature(&self, id: SymbolId) -> String {
+        self.symbol_docs().map(|docs| docs.signature(id)).unwrap_or_default()
+    }
+
+    /// The doc comment of the symbol `id`.
+    fn docs(&self, id: SymbolId) -> Option<String> {
+        self.symbol_docs()?.docs(id)
+    }
+
+    /// The renderer of the declarations of the symbols; `None` if the root module could not be read (then there are
+    /// no symbols).
+    fn symbol_docs(&self) -> Option<SymbolDocs<'a>> {
+        Some(SymbolDocs::new(&self.analysis.program, self.analysis.typed.as_ref()?, self.table()))
     }
 
     /// The symbol named at `position`, with the span of the name.

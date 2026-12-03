@@ -1,15 +1,35 @@
 //! The symbol table (`type_checker::symbols`): which declaration every name resolves to, and what hover shows.
 
-use crate::datastructures::symbols::{Symbol, SymbolKind, SymbolTable};
+use std::ops::Deref;
+
+use crate::datastructures::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
+use crate::datastructures::types::sigs::Typed;
 use crate::passes::resolver::{Program, load_source};
-use crate::passes::type_checker::{check_program, collect_symbols};
+use crate::passes::type_checker::{SymbolDocs, check_program, collect_symbols};
 use crate::utils::diag::Diags;
 
 /// A program (possibly with errors) with its symbol table.
 struct Symbols {
     src: String,
     program: Program,
+    typed: Typed,
     table: SymbolTable,
+}
+
+/// A symbol with its declaration and doc comment, as hover shows them.
+#[derive(Debug)]
+struct Found<'a> {
+    symbol: &'a Symbol,
+    signature: String,
+    docs: Option<String>,
+}
+
+impl Deref for Found<'_> {
+    type Target = Symbol;
+
+    fn deref(&self) -> &Symbol {
+        self.symbol
+    }
 }
 
 fn symbols(src: &str) -> Symbols {
@@ -17,7 +37,7 @@ fn symbols(src: &str) -> Symbols {
     let program = load_source(src, &mut diags);
     let typed = check_program(&program, &mut diags);
     let table = collect_symbols(&program, &typed);
-    Symbols { src: src.to_string(), program, table }
+    Symbols { src: src.to_string(), program, typed, table }
 }
 
 impl Symbols {
@@ -32,14 +52,19 @@ impl Symbols {
 
     /// The symbol named by the `n`-th occurrence of `needle` (at its first character).
     #[track_caller]
-    fn at(&self, needle: &str, n: usize) -> &Symbol {
+    fn at(&self, needle: &str, n: usize) -> Found<'_> {
         let (id, _) = self.table.at(self.program.root, self.offset(needle, n)).expect("no symbol there");
-        self.table.symbol(id)
+        self.found(id)
+    }
+
+    fn found(&self, id: SymbolId) -> Found<'_> {
+        let docs = SymbolDocs::new(&self.program, &self.typed, &self.table);
+        Found { symbol: self.table.symbol(id), signature: docs.signature(id), docs: docs.docs(id) }
     }
 
     /// Asserts that the `use_n`-th occurrence of `needle` refers to the declaration at its `decl_n`-th occurrence.
     #[track_caller]
-    fn resolves(&self, needle: &str, use_n: usize, decl_n: usize) -> &Symbol {
+    fn resolves(&self, needle: &str, use_n: usize, decl_n: usize) -> Found<'_> {
         let symbol = self.at(needle, use_n);
         assert_eq!(symbol.name_span.lo, self.offset(needle, decl_n), "`{needle}` #{use_n}: {symbol:?}");
         symbol

@@ -82,7 +82,7 @@ mod traits;
 mod types;
 
 pub use self::lints::{lint_modules, lint_program};
-pub use self::symbols::collect_symbols;
+pub use self::symbols::{SymbolDocs, collect_symbols};
 pub use self::types::is_primitive_type;
 
 #[cfg(test)]

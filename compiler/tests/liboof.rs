@@ -22,7 +22,7 @@ use oof::driver::{Checked, Options, check, compile, front_end};
 use oof::passes::mir_build;
 use oof::datastructures::library::LibraryFns;
 use oof::passes::resolver::{DiskSources, Layer, Library};
-use oof::passes::type_checker::lint_modules;
+use oof::passes::type_checker::{SymbolDocs, lint_modules};
 use oof::utils::diag::plain;
 use oof::utils::core_dumps::disable_core_dumps;
 
@@ -146,15 +146,16 @@ fn every_public_library_item_has_a_doc_comment() {
     let uses: String = Library::embedded().module_names().map(|m| format!("use {m}\n")).collect();
     std::fs::write(&file, format!("{uses}u8 main() {{ 0 }}\n")).unwrap();
     let front = front_end(&file, &DiskSources, LibraryFns::All);
+    let docs = SymbolDocs::new(&front.program, front.typed.as_ref().unwrap(), &front.symbols);
     let mut missing = Vec::new();
-    for (_, s) in front.symbols.symbols() {
+    for (id, s) in front.symbols.symbols() {
         let module = front.program.module(s.module);
-        if !module.is_library() || PORT_INTERNAL.contains(&module.name.as_str()) || s.docs.is_some() {
+        if !module.is_library() || PORT_INTERNAL.contains(&module.name.as_str()) || docs.docs(id).is_some() {
             continue;
         }
         if is_public_api(&front.symbols, s, &module.source) {
             let line = module.source[..s.span.lo].matches('\n').count() + 1;
-            missing.push(format!("{}:{line}: {}", module.name, s.signature));
+            missing.push(format!("{}:{line}: {}", module.name, docs.signature(id)));
         }
     }
     let api = Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof/sal-api");
