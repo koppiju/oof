@@ -1,0 +1,8 @@
+//@ compile-fail: `u32::parse` is a function, not a value
+// The functions of a primitive type are called (D202).
+use std.num
+
+u8 main() {
+    f := u32::parse
+    0
+}

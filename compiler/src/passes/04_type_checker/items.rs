@@ -7,7 +7,7 @@ use super::body::BodyCx;
 use super::consts::{ConstScan, InitDeps};
 use super::init_order::runtime_inits;
 use super::{Checker, FnInfo, ImplInfo};
-use super::expr::is_sequence;
+use super::expr::is_builtin_receiver;
 use crate::passes::resolver::Layer;
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::{ast, hir};
@@ -251,12 +251,12 @@ impl<'p> Checker<'p> {
 
     /// An inherent impl must be in the module that declares its struct or enum. Its type may be any instance of a
     /// generic one, also a concrete or partially concrete one (`impl Node[u32]`, `impl Pair[T, u8]`, D131). The
-    /// built-in sequence types (arrays, growable arrays, slices) get methods from the standard library only (D198):
-    /// `impl []char` in `std.str`.
+    /// built-in types (sequences, numbers, `char`, `u1`) get methods from the standard library only (D198, D202):
+    /// `impl []char` in `std.str`, `impl[T: int] T` in `std.num`.
     fn check_inherent_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId, self_def: Option<DefId>) -> bool {
         let Some(self_def) = self_def else {
-            if is_sequence(&self.kind_of(self_ty)) {
-                return self.check_builtin_impl(module, imp);
+            if is_builtin_receiver(&self.kind_of(self_ty)) {
+                return self.check_builtin_impl(module, imp, self_ty);
             }
             if !self.is_error_or_never(self_ty) {
                 self.error_because(
@@ -281,10 +281,22 @@ impl<'p> Checker<'p> {
         true
     }
 
-    /// Whether the module may declare an inherent impl of a built-in sequence type: only the modules of `std` may,
-    /// so that the methods of the built-in types are the same in every program (D198).
-    fn check_builtin_impl(&mut self, module: ModuleId, imp: &ast::ImplItem) -> bool {
+    /// Whether the module may declare an inherent impl of a built-in type: only the modules of `std` may, so that the
+    /// methods of the built-in types are the same in every program (D198). An impl for a type parameter must bound it
+    /// by a numeric marker trait (`impl[T: int] T`), so that its methods belong to the numbers only.
+    fn check_builtin_impl(&mut self, module: ModuleId, imp: &ast::ImplItem, self_ty: TyId) -> bool {
         if Layer::of_module(&self.program.module(module).name) == Some(Layer::Std) {
+            if let TyKind::Param { index, .. } = self.kind_of(self_ty)
+                && self.lang.num.strongest(&self.generics.params[index as usize].bounds).is_none()
+            {
+                self.error_because(
+                    imp.self_ty.span,
+                    "an impl for a type parameter needs a numeric bound",
+                    "the methods of such an impl belong to every type the bound admits",
+                    "bound the parameter by `num`, `int`, `signed`, `unsigned` or `float`",
+                );
+                return false;
+            }
             return true;
         }
         self.error_because(
@@ -387,6 +399,9 @@ impl<'p> Checker<'p> {
             let body = self.finish_body(value);
             self.check_condition_writes(&body);
             self.check_intrinsic_uses(&body);
+            if f.constant {
+                self.check_constant_value(&body, f.sig.span);
+            }
             self.bodies.insert(def, body);
         }
     }

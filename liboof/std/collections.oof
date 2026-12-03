@@ -216,7 +216,7 @@ impl Map[K: Hash + Eq + Copy, V] {
 /// The index slot where the search for `key` starts in a table of `n` slots.
 usize home[K: Hash](&K key, usize n) {
     if n == 0 { return 0 }
-    unsafe arith::rem_unchecked(hash::hash_of(key), n as u64) as usize
+    unsafe arith::rem_unchecked(key.hash_code(), n as u64) as usize
 }
 
 /// The slot after `i` in a probe sequence over `n` slots.

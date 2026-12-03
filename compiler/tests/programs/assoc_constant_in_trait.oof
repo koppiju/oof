@@ -1,0 +1,7 @@
+//@ compile-fail: a trait cannot declare constants or variables
+// Only impls declare associated constants (D201).
+trait Sized {
+    u32 SIZE = 4
+}
+
+u8 main() { 0 }

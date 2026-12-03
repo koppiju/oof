@@ -125,9 +125,10 @@ const_expr      = expression ;                                        // restric
 trait_decl      = "trait" identifier [ generic_params ] "{" { trait_member } "}" ;
 trait_member    = { attribute } [ "unsafe" ] type fn_name [ generic_params ]
                   "(" [ params ] ")" [ error_clause ] ( terminator | block ) ;
-impl_decl       = "impl" [ path "for" ] type "{" { impl_member } "}" ;   // parameters: see Generic impls
+impl_decl       = "impl" [ path "for" ] type [ ":" path { "+" path } ] "{" { impl_member } "}" ;   // parameters: see Generic impls
 impl_member     = { attribute } [ "pub" ] [ "override" ] [ "unsafe" ] type fn_name [ generic_params ]
-                  "(" [ params ] ")" [ error_clause ] block ;
+                  "(" [ params ] ")" [ error_clause ] block
+                | { attribute } [ "pub" ] type identifier "=" const_expr terminator ;   // associated constant, since 0.0.9
 fn_name         = identifier                                          // associated function
                 | "." identifier                                      // method
                 | "mut" "." identifier ;                              // mutating method

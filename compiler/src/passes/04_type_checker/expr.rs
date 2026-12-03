@@ -38,7 +38,7 @@ use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::lexer::FloatSuffix;
 use crate::passes::resolver::Binding;
 
-pub(super) use memory::is_sequence;
+pub(super) use memory::is_builtin_receiver;
 
 /// What the context expects of an expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -338,6 +338,15 @@ impl<'p> Checker<'p> {
             }
             Ok(None) => {}
         }
+        if let Some((ty, fs)) = self.primitive_assoc_fns(path) {
+            if fs.iter().all(|f| self.is_assoc_constant(*f)) {
+                return self.assoc_constant_value(path, &fs, Some(ty), ex, span, origin);
+            }
+            let d = self
+                .err(span, format!("`{name}` is a function, not a value"))
+                .hint(format!("call it: `{name}(..)`"));
+            return self.reject(d, origin);
+        }
         let Ok(found) = self.value_path(path, ex) else { return self.error_expr(span, origin) };
         match found {
             None => {
@@ -360,6 +369,9 @@ impl<'p> Checker<'p> {
                 self.reject(d, origin)
             }
             Some(Binding::Fns(fs)) if self.reject_ctor_path(path, &fs, span) => self.error_expr(span, origin),
+            Some(Binding::Fns(fs)) if fs.iter().all(|f| self.is_assoc_constant(*f)) => {
+                self.assoc_constant_value(path, &fs, None, ex, span, origin)
+            }
             Some(Binding::Fns(fs)) => self.fn_ref(&name, &fs, &explicit, ex, span, origin),
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Static => {

@@ -10,8 +10,14 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 
 /// Whether a value of this kind can be indexed and sliced.
-pub(crate) fn is_sequence(k: &TyKind) -> bool {
+pub(super) fn is_sequence(k: &TyKind) -> bool {
     matches!(k, TyKind::Array { .. } | TyKind::Buffer(_) | TyKind::Slice { .. })
+}
+
+/// Whether the standard library may give the type of kind `k` methods (D198, D202): the sequence types, the numbers,
+/// `char` and `u1`, and a type parameter, which stands for every type its bounds admit (`impl[T: int] T`).
+pub(crate) fn is_builtin_receiver(k: &TyKind) -> bool {
+    is_sequence(k) || matches!(k, TyKind::Int(_) | TyKind::Float(_) | TyKind::Char | TyKind::Bool | TyKind::Param { .. })
 }
 
 impl<'p> Checker<'p> {

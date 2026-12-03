@@ -123,8 +123,8 @@ imported name with the same name hides it. If two wildcard imports provide diffe
 name is ambiguous. Using an ambiguous name is a compile error. Merely importing it is not.
 
 ```oof
-use std.math::*           // sqrt, sin, cos, PI, ...
-f64 sin(f64 x) { x }      // hides math's sin in this module; math::sin is still reachable
+use std.math::*           // PI, TAU, E, SQRT_2, ...
+f64 E = 2.7               // hides math's E in this module; math::E is still reachable
 ```
 
 ### Type aliases
@@ -198,7 +198,7 @@ pub use std.math           // re-exports the module binding `math`
 
 // src/main.oof
 use src.geo::{ Point, math }
-r := math::sqrt(2.0)
+r := math::PI
 ```
 
 A re-exported name refers to the original item. `geo::Point` and `point::Point` are the same type. Only public

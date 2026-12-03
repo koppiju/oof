@@ -3,14 +3,14 @@
 // error paths of parsing.
 use std.cmp
 use std.mem
+use std.num
 use std.io
-use std.fs.path
 use std.fs.path::{ Path }
 use std.str
 use std.string
 
 u0 show_parse([]char s) {
-    v := s.parse_i64() catch e {
+    v := i64::parse(s) catch e {
         io::println(f"parse '{s}': {e}")
         return
     }
@@ -41,25 +41,25 @@ u8 main() {
     show_parse("9223372036854775808")
     show_parse("")
     show_parse("12x")
-    u := "18446744073709551615".parse_u64() catch { 0 }
+    u := u64::parse("18446744073709551615") catch { 0 }
     io::println(f"u64 max {u}")
-    io::println(f"{path::join("a/b", "c.txt")} {path::join("a/", "c")} {path::join("a", "/abs")} {path::join("", "c")}")
-    show(path::file_name("dir/file.tar.gz"))
-    show(path::file_name("dir/sub/"))
-    show(path::file_name("/"))
-    show(path::parent("a/b/c"))
-    show(path::parent("/a"))
-    show(path::parent("a"))
-    show(path::parent(""))
-    show(path::extension("dir/file.tar.gz"))
-    show(path::extension("dir/.profile"))
-    show(path::extension("noext"))
-    io::println(f"{path::is_absolute("/x")} {path::is_absolute("x")}")
+    io::println(f"{("a/b" as Path).join("c.txt")} {("a/" as Path).join("c")} {("a" as Path).join("/abs")} {("" as Path).join("c")}")
+    show(("dir/file.tar.gz" as Path).file_name())
+    show(("dir/sub/" as Path).file_name())
+    show(("/" as Path).file_name())
+    show(("a/b/c" as Path).parent())
+    show(("/a" as Path).parent())
+    show(("a" as Path).parent())
+    show(("" as Path).parent())
+    show(("dir/file.tar.gz" as Path).extension())
+    show(("dir/.profile" as Path).extension())
+    show(("noext" as Path).extension())
+    io::println(f"{("/x" as Path).is_absolute()} {("x" as Path).is_absolute()}")
     io::println(f"{3 in [1, 2, 3]} {'z' in "abc"} {cmp::max(2, 7)}")
     mut [u8; 3] dst = [0; 3]
-    n := mem::copy(&mut dst, [7u8, 8, 9, 10][..])
-    mut v := mem::to_array("ab")
-    mem::append(&mut v, "cd")
+    n := dst.copy_from([7u8, 8, 9, 10][..])
+    mut v := "ab".to_array()
+    v.append("cd")
     io::println(f"{n} {dst[2]} {v}")
     0
 }

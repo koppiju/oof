@@ -1,29 +1,37 @@
 # std.slice
 
-Algorithms on slices: searching, counting, reversing and sorting in place.
+Algorithms on slices: searching, counting, reversing and sorting in place, as methods of the slice types
+(`s.index_of(&x)`, `a.sort()`).
 
 ```oof
 use std.slice
 ```
 
-The functions take any slice; an array or growable array `a` is passed as `&a` (`&mut a` where a `[]mut T` is
-needed). Nothing here allocates, fails or panics, and the elements are only linked, never moved.
+The methods are declared for `[]T` (and `[]mut T` where they change the elements), with the bounds each needs:
+`impl []T: Eq`, `impl []T: Ord`, `impl []mut T: Ord + Copy`, ... Arrays and growable arrays have them too: a method
+call on an array or growable array that finds no method of its own uses the slice of its elements. The methods
+that change the elements need a receiver that may be changed (`mut a`). Nothing here allocates, fails or panics;
+the elements are only linked, never moved.
 
-## Functions
+Text (`[]char`) has these methods as well: `"hello".starts_with("he")`, `line.ends_with("\n")`. The text methods of
+[`std.str`](str.md) add what is specific to text.
 
-| Function | Description |
+## Methods
+
+| Method | Description |
 |---|---|
-| `pub ?usize index_of[T: Eq]([]T s, &T x)` | The index of the first element equal to `x`, or `none`. |
-| `pub ?usize last_index_of[T: Eq]([]T s, &T x)` | The index of the last element equal to `x`, or `none`. |
-| `pub u1 contains[T: Eq]([]T s, &T x)` | Whether an element equals `x` (the same as `*x in s`). |
-| `pub u1 starts_with[T: Eq]([]T s, []T prefix)` | Whether `s` begins with the elements of `prefix`; true for an empty `prefix`. |
-| `pub usize count[T: Eq]([]T s, &T x)` | The number of elements equal to `x`. |
-| `pub u0 reverse[T: Copy]([]mut T s)` | Reverses the order of the elements, in place. |
-| `pub u1 is_sorted[T: Ord]([]T s)` | Whether the elements are in ascending order. |
-| `pub u0 sort[T: Ord + Copy]([]mut T s)` | Sorts the elements in ascending order, in place. Insertion sort: stable and without allocation, but quadratic, so meant for short or nearly sorted slices. |
-| `pub ?usize binary_search[T: Ord]([]T s, &T x)` | The index of an element equal to `x` in the ascending slice `s`, or `none`; if several are equal, any of their indices. On an unsorted slice the result is unspecified (but no error). |
-| `pub ?T min[T: Ord + Copy]([]T s)` | A copy of the smallest element, `none` for an empty slice. |
-| `pub ?T max[T: Ord + Copy]([]T s)` | A copy of the largest element, `none` for an empty slice. |
+| `pub ?usize .index_of(&T x)` | The index of the first element equal to `x`, or `none`. Needs `T: Eq`. |
+| `pub ?usize .last_index_of(&T x)` | The index of the last element equal to `x`, or `none`. Needs `T: Eq`. |
+| `pub u1 .contains(&T x)` | Whether an element equals `x` (the same as `*x in s`). Needs `T: Eq`. |
+| `pub u1 .starts_with([]T prefix)` | Whether the slice begins with the elements of `prefix`; true for an empty `prefix`. Needs `T: Eq`. |
+| `pub u1 .ends_with([]T suffix)` | Whether the slice ends with the elements of `suffix`; true for an empty `suffix`. Needs `T: Eq`. |
+| `pub usize .count(&T x)` | The number of elements equal to `x`. Needs `T: Eq`. |
+| `pub u1 .is_sorted()` | Whether the elements are in ascending order. Needs `T: Ord`. |
+| `pub ?usize .binary_search(&T x)` | The index of an element equal to `x` in the ascending slice, or `none`; of several equal elements, any. On an unsorted slice the result is unspecified. Needs `T: Ord`. |
+| `pub ?T .min()` | A copy of the smallest element, `none` for an empty slice. Needs `T: Ord + Copy`. |
+| `pub ?T .max()` | A copy of the largest element, `none` for an empty slice. Needs `T: Ord + Copy`. |
+| `pub u0 mut.reverse()` | Reverses the order of the elements: `a.reverse()`. Needs `[]mut T`, `T: Copy`. |
+| `pub u0 mut.sort()` | Sorts the elements in ascending order: insertion sort, stable and without allocation, but quadratic, so meant for short or nearly sorted slices. Needs `[]mut T`, `T: Ord + Copy`. |
 
 ## Example
 
@@ -33,21 +41,21 @@ use std.slice
 
 u8 main() {
     mut [i32; 8] a = [5, -2, 9, 1, 7, 1, 0, 3]
-    io::println(f"{slice::index_of(&a, &1) ?? 99} {slice::last_index_of(&a, &1) ?? 99} {slice::count(&a, &1)}")
-    io::println(f"{slice::min(&a) ?? 0} {slice::max(&a) ?? 0} {slice::is_sorted(&a)}")
-    slice::sort(&mut a)
-    io::println(f"{a[0]} {a[7]} {slice::is_sorted(&a)} {slice::binary_search(&a, &7) ?? 99}")
-    slice::reverse(&mut a)
-    io::println(f"{a[0]} {a[7]} {slice::starts_with(&a, &[9, 7])}")
+    io::println(f"{a.index_of(&1) ?? 99} {a.last_index_of(&1) ?? 99} {a.count(&1)} {a.contains(&9)}")
+    io::println(f"{a.min() ?? 0} {a.max() ?? 0} {a.is_sorted()} {a.starts_with(&[5, -2])} {a.ends_with(&[0, 3])}")
+    a.sort()
+    io::println(f"{a[0]} {a[7]} {a.is_sorted()} {a.binary_search(&7) ?? 99}")
+    a.reverse()
+    io::println(f"{a[0]} {a[7]}")
     0
 }
 ```
 
 ```text
-3 5 2
--2 9 false
+3 5 2 true
+-2 9 false true true
 -2 9 true 6
-9 -2 true
+9 -2
 ```
 
 ## Planned

@@ -300,8 +300,10 @@ impl<'a> Walker<'a, '_> {
         }
         let bindings = self.resolve(path);
         if bindings.len() < path.segments.len() {
-            // not in the namespaces: an error id looked up in the error set of the function (`oof::E`)
-            let def = self.body.as_ref().and_then(|scope| scope.find(node, named_def))?;
+            // not in the namespaces: an error id looked up in the error set of the function (`oof::E`), or a function or
+            // constant of a built-in type (`u32::parse(..)`, `u32::MAX`), found through the call it makes
+            let scope = self.body.as_ref()?;
+            let def = scope.find(node, named_def).or_else(|| scope.find(call.unwrap_or(node), called))?;
             self.record_def(path.segments.last()?.span, def);
             return Some(def);
         }

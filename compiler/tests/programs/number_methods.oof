@@ -1,0 +1,48 @@
+//@ run
+// The constants, functions and methods that `std.num`, `std.bits` and `std.math` declare for the number types
+// (D202), on literals, variables and type parameters.
+use std.io
+use std.num
+use std.bits
+use std.math
+
+u0 limits[T: num::int]() {
+    io::println(f"{T::MIN} {T::MAX} {T::BITS} {T::SIGNED}")
+}
+
+u8 main() {
+    limits[u8]()
+    limits[i8]()
+    limits[u16]()
+    limits[i16]()
+    limits[u32]()
+    limits[i32]()
+    limits[u64]()
+    limits[i64]()
+    limits[usize]()
+    limits[isize]()
+    io::println(f"{f32::MAX} {f64::MIN_POSITIVE > 0.0} {f32::EPSILON} {f64::EPSILON}")
+    io::println(f"{f64::INFINITY} {f64::NEG_INFINITY} {f64::NAN.is_nan()} {f64::MIN == -f64::MAX}")
+    ok := u16::parse("65535") catch { 0 }
+    over := u16::parse("65536") catch e {
+        io::println(f"u16: {e}")
+        0
+    }
+    neg := u8::parse("-1") catch e {
+        io::println(f"u8: {e}")
+        0
+    }
+    radix := i32::parse_radix("-z", 36) catch { 0 }
+    bad_radix := i32::parse_radix("1", 37) catch e {
+        io::println(f"radix: {e}")
+        0
+    }
+    empty := i64::parse("") catch e {
+        io::println(f"empty: {e}")
+        0
+    }
+    io::println(f"{ok} {over} {neg} {radix} {bad_radix} {empty}")
+    x := 0x0fu8
+    io::println(f"{x.count_ones()} {x.checked_mul(20) ?? 0} {x.wrapping_mul(20)} {x.rotate_right(4)} {2.25.sqrt()}")
+    0
+}

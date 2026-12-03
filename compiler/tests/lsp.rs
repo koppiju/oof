@@ -368,13 +368,14 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
 }
 
 /// Hover over a library item shows its `///` doc comment, also when it has several lines (a function of `std.io`,
-/// a method of text, an error id, an item whose comment is above its attributes).
+/// a method of text, a method, a constant and a function of a number type, an error id, an item whose comment is
+/// above its attributes).
 #[test]
 fn hover_shows_the_doc_comments_of_library_items() {
     let main = uri(&workspace("hover_library").join("main.oof"));
     let text = "use std.io\nuse std.str\nuse std.num\n\nu8 main() {\n    line := io::read_line()!! ?? \"\".to_str()\n    \
-                io::println(line.trim())\n    io::println(num::checked_add(1u8, 2u8) ?? 0)\n    \
-                n := num::parse[u8](\"x\") catch e {\n        if e == num::ParseErr::EMPTY { 1 } else { 2 }\n    }\n    n\n}\n";
+                io::println(line.trim())\n    io::println(1u8.checked_add(2) ?? 0)\n    io::println(u8::MAX)\n    \
+                n := u8::parse(\"x\") catch e {\n        if e == num::ParseErr::EMPTY { 1 } else { 2 }\n    }\n    n\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     client.diagnostics(&main);
@@ -386,6 +387,10 @@ fn hover_shows_the_doc_comments_of_library_items() {
     assert!(trim.contains("without leading and trailing white space"), "{trim}");
     let checked = client.hover(&main, text, "checked_add", 0).unwrap();
     assert!(checked.contains("or `none` if the sum is out of range"), "{checked}");
+    let max = client.hover(&main, text, "MAX", 0).unwrap();
+    assert!(max.contains("The largest value of the type"), "{max}");
+    let parse = client.hover(&main, text, "parse", 0).unwrap();
+    assert!(parse.contains("The decimal number written in `text`"), "{parse}");
     let empty = client.hover(&main, text, "EMPTY", 0).unwrap();
     assert!(empty.contains("The text has no digit"), "{empty}");
     client.shutdown();
@@ -708,6 +713,35 @@ fn completion_offers_members_and_path_items_in_half_written_code() {
     let text = format!("{COMPLETION_PROGRAM}    o := Point::or\n}}\n");
     client.change(&main, 4, &text);
     assert_eq!(client.completions_after(&main, &text, "Point::or", 0), vec!["origin: Point origin()"]);
+    client.shutdown();
+}
+
+/// D202: after `.`, the methods the standard library declares for built-in types are offered (numbers, text, the
+/// slice methods of arrays and growable arrays), and those of an `ext` type with the ones it inherits.
+#[test]
+fn completion_offers_the_methods_of_built_in_and_ext_types() {
+    let main = uri(&workspace("completion_builtin").join("main.oof"));
+    let mut client = Client::start();
+    let program = "use std.num\nuse std.str\nuse std.slice\nuse std.fs::{ Path }\n\
+                   u8 main() {\n    x := 5u32\n    mut [i32; 3] a = [3, 1, 2]\n    Path p = \"a/b\"\n";
+    let labels = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
+        let items = client.completions_after(&main, text, needle, 0);
+        items.iter().map(|i| i.split(": ").next().unwrap().to_string()).collect()
+    };
+    let text = format!("{program}    y := x.\n}}\n");
+    client.open(&main, &text);
+    let items = labels(&mut client, &text, "x.");
+    assert!(items.contains(&"checked_add".to_string()) && !items.contains(&"trim".to_string()), "{items:?}");
+    let text = format!("{program}    a.\n}}\n");
+    client.change(&main, 2, &text);
+    let items = labels(&mut client, &text, "a.");
+    assert!(items.contains(&"len".to_string()) && items.contains(&"sort".to_string()), "{items:?}");
+    assert!(items.contains(&"index_of".to_string()) && !items.contains(&"checked_add".to_string()), "{items:?}");
+    let text = format!("{program}    p.\n}}\n");
+    client.change(&main, 3, &text);
+    let items = labels(&mut client, &text, "p.");
+    assert!(items.contains(&"parent".to_string()) && items.contains(&"read_text".to_string()), "{items:?}");
+    assert!(items.contains(&"trim".to_string()), "inherited from `[]char`: {items:?}");
     client.shutdown();
 }
 

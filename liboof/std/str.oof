@@ -1,38 +1,23 @@
-// Text (`[char]` and the view `[]char`): searching, trimming, splitting and parsing, as methods of `[]char`
+// Text (`[char]` and the view `[]char`): searching, trimming and splitting, as methods of `[]char`
 // (`s.trim()`, `"a,b".split(',')`). They work on string literals, slices and growable arrays alike, since an array
 // or growable array has the methods of the slice of its elements. Compare text with `==` and `<`. Characters are
-// bytes; Unicode belongs to `std.utf` (planned). Nothing here allocates except `split` and `lines`, which return
-// new growable arrays; building text is `std.string`. The methods exist in a program that uses this module
-// (`use std.str`).
+// bytes; Unicode belongs to `std.utf` (planned); numbers are parsed with `u32::parse(s)` of `std.num`. Nothing here
+// allocates except `split` and `lines`, which return new growable arrays; building text is `std.string`. The methods
+// exist in a program that uses this module (`use std.str`).
 
-/// Why `parse_u64` and `parse_i64` rejected their text (`std.num::ParseErr`, which parses every integer type).
-pub use std.num::{ParseErr}
-use std.num
+// `starts_with` and `ends_with` of text are those of every slice
+use std.slice
 
 /// The text methods of `std.str`. They apply to string literals, slices and growable arrays alike: `"a,b".split(',')`,
 /// `line.trim()`.
 impl []char {
-    /// Whether the text starts with `prefix`; true for an empty `prefix`.
-    pub u1 .starts_with([]char prefix) {
-        s := *this
-        if prefix.len > s.len { return false }
-        s[..prefix.len] == prefix
-    }
-
-    /// Whether the text ends with `suffix`; true for an empty `suffix`.
-    pub u1 .ends_with([]char suffix) {
-        s := *this
-        if suffix.len > s.len { return false }
-        s[s.len - suffix.len..] == suffix
-    }
-
     /// The first index at which `needle` occurs, or `none`; an empty `needle` occurs at 0.
     pub ?usize .find([]char needle) {
         s := *this
         for i in 0..s.len {
             rest := s[i..]
             if rest.len < needle.len { return none }
-            if rest[..needle.len] == needle { return i }
+            if rest.starts_with(needle) { return i }
         }
         if needle.len == 0 { 0 } else { none }
     }
@@ -114,23 +99,13 @@ impl []char {
         if last < out.len && out[last].len == 0 { discard out.pop() }
         out
     }
-
-    /// The decimal number the text is: digits with an optional `+`, nothing else (no spaces; trim first).
-    ///
-    /// Errors: `EMPTY` without a digit, `INVALID_DIGIT` for any other character, `OVERFLOW` above the range of `u64`.
-    pub u64 .parse_u64() !ParseErr { num::parse[u64](*this)! }
-
-    /// The decimal number the text is, with an optional sign (`-12`, `+7`, `42`).
-    ///
-    /// Errors: `EMPTY`, `INVALID_DIGIT`, `OVERFLOW` (see `parse_u64`).
-    pub i64 .parse_i64() !ParseErr { num::parse[i64](*this)! }
 }
 
 /// Whether `c` is a space, tab, line feed, carriage return, vertical tab or form feed.
-pub u1 is_space(char c) { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c' }
+u1 is_space(char c) { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c' }
 
 /// Whether `c` is an ASCII digit `0`-`9`.
-pub u1 is_digit(char c) { c >= '0' && c <= '9' }
+u1 is_digit(char c) { c >= '0' && c <= '9' }
 
 /// `line` without a carriage return at its end.
 [char] without_cr([char] line) {
@@ -138,4 +113,13 @@ pub u1 is_digit(char c) { c >= '0' && c <= '9' }
     last := l.len -% 1
     if last < l.len && l[last] == '\r' { discard l.pop() }
     l
+}
+
+/// The classes of characters.
+impl char {
+    /// Whether the character is a space, tab, line feed, carriage return, vertical tab or form feed.
+    pub u1 .is_space() { is_space(*this) }
+
+    /// Whether the character is an ASCII digit `0`-`9`.
+    pub u1 .is_digit() { is_digit(*this) }
 }

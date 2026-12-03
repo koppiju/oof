@@ -1,8 +1,8 @@
-// Files and directories, built on `sal.fs`. Paths are byte strings (`[]char`); the functions of `std.fs.path`
-// (`join`, `parent`, ...), re-exported here, join and split them.
+// Files and directories, built on `sal.fs`: opening files and reading and writing them whole. Paths are values of
+// the type `Path` of `std.fs.path`, re-exported here, whose methods do everything else with a path
+// (`p.read_text()`, `p.exists()`, `p.parent()`, ...).
 //
-// A `File` is linear: every file must be closed with `f->close()`, which can fail. The whole-file functions
-// (`read_all`, `write_all`, ...) open and close the file themselves.
+// A `File` is linear: every file must be closed with `f->close()`, which can fail.
 
 use sal.fs
 use .mem
@@ -13,9 +13,9 @@ use sal.fs::{ OpenFlags }
 /// names (`File`, `Dir`, `Symlink` or `Other`).
 pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind }
 
-/// The path type and functions of `std.fs.path` (`use std.fs.path` imports the module itself). The import binds the
-/// module name `path` in this module, so the parameters here are named `p`.
-pub use .fs.path::{ Path, SEPARATOR, is_absolute, join, file_name, parent, extension }
+/// The path type of `std.fs.path` and its separator. The import binds the module name `path` in this module, so the
+/// parameters here are named `p`.
+pub use .fs.path::{ Path, SEPARATOR }
 
 /// Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`.
 ///
@@ -45,7 +45,7 @@ pub u0 read_to_end(&mut File f, &mut [u8] out) !FsErr {
     loop {
         n := f.read(&mut buf)!
         if n == 0 || n > buf.len { return }
-        if n <= buf.len { mem::append(out, buf[..n]) }
+        if n <= buf.len { out.append(buf[..n]) }
     }
 }
 
@@ -55,36 +55,8 @@ pub u0 read_to_end(&mut File f, &mut [char] out) !FsErr {
     loop {
         n := f.read(&mut buf)!
         if n == 0 || n > buf.len { return }
-        if n <= buf.len { mem::append(out, buf[..n]) }
+        if n <= buf.len { out.append(buf[..n]) }
     }
-}
-
-/// The whole contents of the file `p`. Opens and closes the file itself, also when reading fails. Errors: those of
-/// `open` and of reading.
-pub [u8] read_all(Path p) !FsErr {
-    mut f := open(p)!
-    mut out := new [u8]
-    read_to_end(&mut f, &mut out) catch e {
-        f->close() catch {}
-        oof e
-    }
-    f->close()!
-    out
-}
-
-/// The whole contents of the file `p` as text (not checked to be UTF-8). Opens and closes the file itself, also when
-/// reading fails.
-///
-///     text := fs::read_text("notes.txt") catch e { .. }
-pub [char] read_text(Path p) !FsErr {
-    mut f := open(p)!
-    mut out := new [char]
-    read_to_end(&mut f, &mut out) catch e {
-        f->close() catch {}
-        oof e
-    }
-    f->close()!
-    out
 }
 
 /// Writes all of `bytes` to `f`, repeating partial writes. `f` stays open. Errors: `NO_SPACE`, `INTERRUPTED`, `OTHER`.
@@ -101,75 +73,5 @@ pub u0 write_all(&mut File f, []char text) !FsErr {
     mut usize done = 0
     while done < text.len {
         done +|= f.write(text[done..])!
-    }
-}
-
-/// Replaces the contents of the file `p` (created if missing) by `bytes`. Opens and closes the file itself, also when
-/// writing fails.
-pub u0 write_file(Path p, []u8 bytes) !FsErr {
-    mut f := create(p)!
-    write_all(&mut f, bytes) catch e {
-        f->close() catch {}
-        oof e
-    }
-    f->close()!
-}
-
-/// Replaces the contents of the file `p` (created if missing) by `text`. Opens and closes the file itself, also when
-/// writing fails.
-///
-///     fs::write_file("out.txt", "hello\n")!
-pub u0 write_file(Path p, []char text) !FsErr {
-    mut f := create(p)!
-    write_all(&mut f, text) catch e {
-        f->close() catch {}
-        oof e
-    }
-    f->close()!
-}
-
-/// Whether `p` names an existing file, directory or other entry, following symbolic links: `false` for a dangling link
-/// and also when the path cannot be examined.
-pub u1 exists(Path p) {
-    discard fs::metadata(p) catch { return false }
-    true
-}
-
-/// The size, kind and modification time of `p`, following symbolic links. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`,
-/// `INVALID`, `OTHER`.
-pub Metadata metadata(Path p) !FsErr { fs::metadata(p)! }
-
-/// Removes the file `p`. A directory is an error (`IS_DIR`, `DENIED` on macOS): use `remove_dir`.
-pub u0 remove(Path p) !FsErr { fs::remove_file(p)! }
-
-/// Removes the empty directory `p`; `NOT_EMPTY` if it has entries.
-pub u0 remove_dir(Path p) !FsErr { fs::remove_dir(p)! }
-
-/// Renames `from` to `to`, replacing a file `to` if it exists. Both must be on the same file system.
-pub u0 rename(Path from, Path to) !FsErr { fs::rename(from, to)! }
-
-/// Creates the directory `p`. Its parent must exist (`NOT_FOUND` otherwise); `EXISTS` if `p` exists.
-pub u0 create_dir(Path p) !FsErr { fs::create_dir(p)! }
-
-/// The names of the entries of the directory `p` (without `.` and `..`), in the order the system lists them (not
-/// sorted). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `OTHER`.
-pub [[char]] read_dir(Path p) !FsErr {
-    mut d := fs::open_dir(p)!
-    mut names := new [[char]]
-    read_names(&mut d, &mut names) catch e {
-        d->close() catch {}
-        oof e
-    }
-    d->close()!
-    names
-}
-
-/// Appends the names of the remaining entries of `d` to `names`.
-u0 read_names(&mut fs::Dir d, &mut [[char]] names) !FsErr {
-    mut [char; 256] buf = ['\0'; 256]
-    loop {
-        e := d.next(&mut buf)! ?? return
-        n := e.name_len
-        if n <= buf.len { names.push(mem::to_array(buf[..n])) }
     }
 }

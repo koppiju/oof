@@ -6,45 +6,131 @@ use cix.bits
 use cix.num
 use cix.arith
 
+/// The bit operations of every integer type: `x.count_ones()`, `x.rotate_left(3)`, `u32::from_be(x)`.
+impl T: int {
+    /// The number of one bits.
+    @nowait @nopanic @noalloc
+    pub u32 .count_ones() { count_ones(*this) }
+
+    /// The number of zero bits.
+    @nowait @nopanic @noalloc
+    pub u32 .count_zeros() { count_zeros(*this) }
+
+    /// The number of zero bits above the highest one bit; the width for zero.
+    @nowait @nopanic @noalloc
+    pub u32 .leading_zeros() { leading_zeros(*this) }
+
+    /// The number of zero bits below the lowest one bit; the width for zero.
+    @nowait @nopanic @noalloc
+    pub u32 .trailing_zeros() { trailing_zeros(*this) }
+
+    /// The number of one bits above the highest zero bit.
+    @nowait @nopanic @noalloc
+    pub u32 .leading_ones() { leading_ones(*this) }
+
+    /// The number of one bits below the lowest zero bit.
+    @nowait @nopanic @noalloc
+    pub u32 .trailing_ones() { trailing_ones(*this) }
+
+    /// `this` rotated left by `n` bits (modulo the width).
+    @nowait @nopanic @noalloc
+    pub T .rotate_left(u32 n) { rotate_left(*this, n) }
+
+    /// `this` rotated right by `n` bits (modulo the width).
+    @nowait @nopanic @noalloc
+    pub T .rotate_right(u32 n) { rotate_right(*this, n) }
+
+    /// The bits of `this` in reverse order.
+    @nowait @nopanic @noalloc
+    pub T .reverse_bits() { reverse_bits(*this) }
+
+    /// The bytes of `this` in reverse order.
+    @nowait @nopanic @noalloc
+    pub T .swap_bytes() { swap_bytes(*this) }
+
+    /// `this` in big-endian byte order: its bytes swapped on a little-endian target.
+    @nowait @nopanic @noalloc
+    pub T .to_be() { to_be(*this) }
+
+    /// `this` in little-endian byte order: its bytes swapped on a big-endian target.
+    @nowait @nopanic @noalloc
+    pub T .to_le() { to_le(*this) }
+
+    /// The number whose big-endian representation is `x`.
+    @nowait @nopanic @noalloc
+    pub T from_be(T x) { from_be[T](x) }
+
+    /// The number whose little-endian representation is `x`.
+    @nowait @nopanic @noalloc
+    pub T from_le(T x) { from_le[T](x) }
+
+    /// Whether bit `i` of `this` is set (`false` for `i` beyond the width).
+    @nowait @nopanic @noalloc
+    pub u1 .bit(u32 i) { test(*this, i) }
+
+    /// `this` with bit `i` set (`this` itself for `i` beyond the width).
+    @nowait @nopanic @noalloc
+    pub T .with_bit(u32 i) { set(*this, i) }
+
+    /// `this` with bit `i` cleared (`this` itself for `i` beyond the width).
+    @nowait @nopanic @noalloc
+    pub T .without_bit(u32 i) { clear(*this, i) }
+
+    /// `this` with bit `i` flipped (`this` itself for `i` beyond the width).
+    @nowait @nopanic @noalloc
+    pub T .with_bit_flipped(u32 i) { toggle(*this, i) }
+}
+
+/// The powers of two of the unsigned integer types.
+impl T: unsigned {
+    /// Whether `this` is a power of two (exactly one bit is set).
+    @nowait @nopanic @noalloc
+    pub u1 .is_power_of_two() { is_power_of_two(*this) }
+
+    /// The smallest power of two that is at least `this` (1 for 0), or `none` if it is out of range.
+    @nowait @nopanic @noalloc
+    pub ?T .next_power_of_two() { next_power_of_two(*this) }
+}
+
 /// The number of one bits.
 @nowait @nopanic @noalloc
-pub u32 count_ones[T: int](T x) { bits::popcount(x) as u32 }
+u32 count_ones[T: int](T x) { bits::popcount(x) as u32 }
 /// The number of zero bits.
 @nowait @nopanic @noalloc
-pub u32 count_zeros[T: int](T x) { bits::popcount(~x) as u32 }
+u32 count_zeros[T: int](T x) { bits::popcount(~x) as u32 }
 /// The number of zero bits above the highest one bit; the width for zero.
 @nowait @nopanic @noalloc
-pub u32 leading_zeros[T: int](T x) { bits::leading_zeros(x) as u32 }
+u32 leading_zeros[T: int](T x) { bits::leading_zeros(x) as u32 }
 /// The number of zero bits below the lowest one bit; the width for zero.
 @nowait @nopanic @noalloc
-pub u32 trailing_zeros[T: int](T x) { bits::trailing_zeros(x) as u32 }
+u32 trailing_zeros[T: int](T x) { bits::trailing_zeros(x) as u32 }
 /// The number of one bits above the highest zero bit.
 @nowait @nopanic @noalloc
-pub u32 leading_ones[T: int](T x) { bits::leading_zeros(~x) as u32 }
+u32 leading_ones[T: int](T x) { bits::leading_zeros(~x) as u32 }
 /// The number of one bits below the lowest zero bit.
 @nowait @nopanic @noalloc
-pub u32 trailing_ones[T: int](T x) { bits::trailing_zeros(~x) as u32 }
+u32 trailing_ones[T: int](T x) { bits::trailing_zeros(~x) as u32 }
 
 /// `x` rotated left by `n` bits (modulo the width).
 @nowait @nopanic @noalloc
-pub T rotate_left[T: int](T x, u32 n) { bits::funnel_shl(x, x, amount(n)) }
+T rotate_left[T: int](T x, u32 n) { bits::funnel_shl(x, x, amount(n)) }
 /// `x` rotated right by `n` bits (modulo the width).
 @nowait @nopanic @noalloc
-pub T rotate_right[T: int](T x, u32 n) { bits::funnel_shr(x, x, amount(n)) }
+T rotate_right[T: int](T x, u32 n) { bits::funnel_shr(x, x, amount(n)) }
 /// The bits of `x` in reverse order.
 @nowait @nopanic @noalloc
-pub T reverse_bits[T: int](T x) { bits::bit_reverse(x) }
+T reverse_bits[T: int](T x) { bits::bit_reverse(x) }
 /// The bytes of `x` in reverse order.
 @nowait @nopanic @noalloc
-pub T swap_bytes[T: int](T x) { bits::byte_swap(x) }
+T swap_bytes[T: int](T x) { bits::byte_swap(x) }
 
 /// Whether `x` is a power of two (exactly one bit is set).
 @nowait @nopanic @noalloc
-pub u1 is_power_of_two[T: unsigned](T x) { bits::popcount(x) == 1 }
+u1 is_power_of_two[T: unsigned](T x) { bits::popcount(x) == 1 }
 
 /// The smallest power of two that is at least `x` (1 for 0), or `none` if it is out of range.
 @nowait @nopanic @noalloc
-pub ?T next_power_of_two[T: unsigned](T x) {
+?T next_power_of_two[T: unsigned](T x) {
     if x <= 1 { return 1 as T }
     // the highest bit of `x - 1`, shifted one further
     shift := arith::sub_wrap(num::bits[T](), bits::leading_zeros(arith::sub_wrap(x, 1)) as u32)
@@ -57,16 +143,16 @@ pub ?T next_power_of_two[T: unsigned](T x) {
 
 /// `x` in big-endian byte order: its bytes swapped on a little-endian target.
 @nowait @nopanic @noalloc
-pub T to_be[T: int](T x) { if bits::little_endian() { bits::byte_swap(x) } else { x } }
+T to_be[T: int](T x) { if bits::little_endian() { bits::byte_swap(x) } else { x } }
 /// `x` in little-endian byte order: its bytes swapped on a big-endian target.
 @nowait @nopanic @noalloc
-pub T to_le[T: int](T x) { if bits::little_endian() { x } else { bits::byte_swap(x) } }
+T to_le[T: int](T x) { if bits::little_endian() { x } else { bits::byte_swap(x) } }
 /// The number whose big-endian representation is `x`.
 @nowait @nopanic @noalloc
-pub T from_be[T: int](T x) { to_be(x) }
+T from_be[T: int](T x) { to_be(x) }
 /// The number whose little-endian representation is `x`.
 @nowait @nopanic @noalloc
-pub T from_le[T: int](T x) { to_le(x) }
+T from_le[T: int](T x) { to_le(x) }
 
 // -------------------------------------------------------------------------------------------------
 // single bits: an integer as a set of bit positions
@@ -74,16 +160,16 @@ pub T from_le[T: int](T x) { to_le(x) }
 
 /// Whether bit `i` of `x` is set (`false` for `i` beyond the width).
 @nowait @nopanic @noalloc
-pub u1 test[T: int](T x, u32 i) { i < num::bits[T]() && arith::shr_wrap(x, i) & 1 == 1 }
+u1 test[T: int](T x, u32 i) { i < num::bits[T]() && arith::shr_wrap(x, i) & 1 == 1 }
 /// `x` with bit `i` set (`x` itself for `i` beyond the width).
 @nowait @nopanic @noalloc
-pub T set[T: int](T x, u32 i) { x | single(i) }
+T set[T: int](T x, u32 i) { x | single(i) }
 /// `x` with bit `i` cleared (`x` itself for `i` beyond the width).
 @nowait @nopanic @noalloc
-pub T clear[T: int](T x, u32 i) { x & ~single(i) }
+T clear[T: int](T x, u32 i) { x & ~single(i) }
 /// `x` with bit `i` flipped (`x` itself for `i` beyond the width).
 @nowait @nopanic @noalloc
-pub T toggle[T: int](T x, u32 i) { x ^ single(i) }
+T toggle[T: int](T x, u32 i) { x ^ single(i) }
 
 // -------------------------------------------------------------------------------------------------
 

@@ -56,14 +56,15 @@ impl Hasher {
 pub trait Hash {
     /// Feeds the parts of the value to `h`, in an order that equal values share.
     u0 .hash(&mut Hasher h)
+
+    /// The hash of the value, from a hasher in its initial state: `key.hash_code()`. `this` is only borrowed.
+    u64 .hash_code() {
+        mut h := Hasher()
+        this.hash(&mut h)
+        h.finish()
+    }
 }
 
-/// The hash of `x`, from a hasher in its initial state. `x` is only borrowed.
-pub u64 hash_of[T: Hash](&T x) {
-    mut h := Hasher()
-    x.hash(&mut h)
-    h.finish()
-}
 
 impl Hash for u8 { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }
 impl Hash for u16 { u0 .hash(&mut Hasher h) { h.write_u64(*this as u64) } }

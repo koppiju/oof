@@ -91,6 +91,33 @@ File::close(f)         // f is moved into close
 Associated functions are never called with method syntax: `f.close()` is an error when `close` is an
 associated function.
 
+### Associated constants
+
+*Since 0.0.9 (D201).* A member `T NAME = value` without parameters is an *associated constant*: a constant of the
+type, named through it without parentheses, `Point::ORIGIN`, and as `Self::NAME` inside the impl. Its value must
+be a constant expression: literals, operators and casts of constants, immutable globals, other associated
+constants, constructors of structs and variants, and the type queries of [`cix.num`](../stdlib/cix.md)
+(`num::bits[T]()`), which are constants once the type arguments are known. The value is computed where the
+constant is used, so a constant of a generic impl has the value of the instance it is named through (`u8::MAX` is
+255, `u16::MAX` 65535).
+
+```oof
+struct Point(i32 x, i32 y)
+
+impl Point {
+    pub i32 LIMIT = 100
+    pub Point ORIGIN = Point(0, 0)
+    pub i32 TWICE = Self::LIMIT * 2
+
+    pub u1 .inside() { this.x < Self::LIMIT && this.y < Self::LIMIT }
+}
+
+io::println(Point::TWICE)      // 200
+```
+
+Writing `Point::LIMIT()` is an error (a constant is not a function), and so is a constant in a trait or an
+`extern` block, or one declared `mut` or `smu`.
+
 ### Special members
 
 | Member | Declared as | Described in |
@@ -110,7 +137,9 @@ overloaded. A struct or enum without `@copy` and without a written `drop` gets a
    impls of the same type. Their members form one scope.
 2. `T` must be a struct, an enum, or a type created by [`ext`](ext.md) in this module. Inherent impls of
    primitive types and built-in type constructors (`&T`, `?T`, `[T; N]`, ...) are not allowed. Use
-   [`ext`](ext.md) to create a local type first.
+   [`ext`](ext.md) to create a local type first. The standard library is the exception (D198, D202): its modules
+   declare the methods, associated functions and constants of the built-in types (see
+   [the orphan rule](#the-orphan-rule)).
 3. Members are private unless marked `pub`. Overloading follows [Functions](functions.md#overloading).
 
 ## Traits
@@ -379,9 +408,14 @@ own its components:
    implement its traits for such types (`std.collections` implements `Eq` for text, so that only the programs using
    collections compile that impl).
 3. An inherent impl is allowed only in the module declaring the type ([above](#rules-for-inherent-impls)).
-   *Since 0.0.9* (D198), the built-in sequence types (arrays, growable arrays and slices, such as `[]char`) are
-   treated as declared by the standard library: only the modules of `std` may write an inherent impl for them
-   (`impl []char { .. }` in `std.str` gives text its methods, `s.trim()`). Their methods exist in a program that
+   *Since 0.0.9* (D198, D202), the built-in types (arrays, growable arrays and slices, the numbers, `char` and
+   `u1`) are treated as declared by the standard library: only the modules of `std` may write an inherent impl for
+   them (`impl []char { .. }` in `std.str` gives text its methods, `s.trim()`). Such an impl may be generic: the
+   bounds of a parameter are written at its name, also when it is the element type (`impl []T: Eq`,
+   `impl [T: Copy]`) or the whole self type, which must then have a numeric bound (`impl T: int` in `std.num` gives
+   every integer type `T::MAX`, `T::parse(..)` and `x.checked_add(y)`). The functions and constants of a built-in
+   type are named through it, `u32::parse("42")`, `u32::MAX`, also through a type parameter whose bounds admit the
+   impl (`T::MAX` for `T: int`). Their methods exist in a program that
    loads the module (by a `use` in any of its modules), and a `use` of the module counts as used by a call of one
    of them. Such an impl in any other module is an error; a program adds methods to a built-in type through an
    [`ext`](ext.md) type or a trait of its own. The methods of a slice type `[]T` also apply to arrays `[T; N]` and

@@ -11,6 +11,7 @@
 //! A constructor call `T(..)` chooses among the user-defined constructors `Self init(..)` of `T` (`ctors.rs`) and
 //! its field-wise constructor; `Self(..)` in an impl of `T` is always the field-wise constructor (D71).
 
+use super::memory::is_builtin_receiver;
 use super::overloads::{Cand, ResolvedCall, accepts_args, arg_count_msg};
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
@@ -112,6 +113,13 @@ impl<'p> Checker<'p> {
         {
             return Some(self.call_promise_fn(f, args, span, origin));
         }
+        if let Some((ty, fs)) = self.primitive_assoc_fns(path) {
+            if self.reject_constant_call(path, &fs, callee.span) {
+                return Some(self.reject_call(args, span, origin));
+            }
+            let known = fs.first().and_then(|f| self.impl_args_for(*f, ty)).unwrap_or_default();
+            return Some(self.call_fns(&path_str(path), &fs, &known, args, ex, span, origin));
+        }
         if let [m, f] = path.segments.as_slice()
             && m.name == "context"
         {
@@ -123,7 +131,9 @@ impl<'p> Checker<'p> {
         let name = path_str(path);
         let Ok(found) = self.value_path(path, ex) else { return Some(self.reject_call(args, span, origin)) };
         let call = match found {
-            Some(Binding::Fns(fs)) if self.reject_ctor_path(path, &fs, callee.span) => {
+            Some(Binding::Fns(fs))
+                if self.reject_ctor_path(path, &fs, callee.span) || self.reject_constant_call(path, &fs, callee.span) =>
+            {
                 self.reject_call(args, span, origin)
             }
             Some(Binding::Fns(fs)) => {
@@ -192,6 +202,56 @@ impl<'p> Checker<'p> {
             },
         };
         Some(call)
+    }
+
+    /// `p::f` for a primitive type or a type parameter `p` (or `Self` in an impl of a built-in type) and an
+    /// associated function or constant `f` that the standard library declares for it (`u32::parse`, `u32::MAX`,
+    /// `T::BITS`, D202): the type and the functions. `None` for other paths and if there is no such function.
+    pub(super) fn primitive_assoc_fns(&mut self, path: &ast::Path) -> Option<(TyId, Vec<DefId>)> {
+        let [ty, f] = path.segments.as_slice() else { return None };
+        let ty = match (ty.name.as_str(), self.self_ty) {
+            ("Self", Some(st)) if is_builtin_receiver(&self.kind_of(st)) => st,
+            (name, _) => match primitive(name) {
+                Some(kind) => self.types.intern(kind),
+                // a type parameter, whose bounds admit the impl: `T::MAX` for `T: int`
+                None => self.lookup_param(name)?,
+            },
+        };
+        let fs = self.builtin_fns_named(ty, &f.name, false);
+        (!fs.is_empty()).then_some((ty, fs))
+    }
+
+    /// Reports a call of the associated constant `path` (`u32::MAX()`): a constant is named without parentheses.
+    fn reject_constant_call(&mut self, path: &ast::Path, fs: &[DefId], span: Span) -> bool {
+        let Some(&c) = fs.iter().find(|f| self.is_assoc_constant(**f)) else { return false };
+        let name = path_str(path);
+        let label = self.def_label(c, format!("`{name}` is declared here as a constant"));
+        let d = self
+            .err(span, format!("`{name}` is a constant, not a function"))
+            .with_label(label)
+            .hint(format!("name the constant without parentheses: `{name}`"));
+        self.emit(d);
+        true
+    }
+
+    /// The value of the associated constant `path` (D201): its function called without arguments, for the type of
+    /// the path (`Pair[u8]::ZERO`, `Self::ZERO` in a generic impl, `u32::MAX` with the type `ty` of a built-in
+    /// type).
+    pub(super) fn assoc_constant_value(
+        &mut self,
+        path: &ast::Path,
+        fs: &[DefId],
+        ty: Option<TyId>,
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let known = match (ty, path.segments[0].name.as_str(), self.self_ty) {
+            (Some(t), _, _) => fs.first().and_then(|f| self.impl_args_for(*f, t)).unwrap_or_default(),
+            (None, "Self", Some(st)) => self.type_args_of(st),
+            _ => vec![],
+        };
+        self.call_fns(&path_str(path), fs, &known, &[], ex, span, origin)
     }
 
     /// `T::f` for a type `T` (a type parameter, `Self`, or a non-generic struct or enum) and a function `f` of a

@@ -8,6 +8,16 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Associated constants (D201): `pub T NAME = value` in an impl, named `Type::NAME` and `Self::NAME`; the value is a
+  constant expression.
+- The standard library declares methods, associated functions and constants of the built-in types (D198, D202):
+  text (`s.trim()`, `parts.join(", ")`), slices and arrays (`a.sort()`, `s.index_of(&x)`, `dst.copy_from(src)`),
+  numbers (`u32::MAX`, `u32::parse("42")`, `x.checked_add(y)`, `x.count_ones()`, `x.sqrt()`, `f64::EPSILON`) and
+  `char` (`c.is_digit()`). The free functions they replace are gone.
+- `std.path` moved into `std.fs` as `std.fs.path`, with the borrowed path type `Path` (`@implicit ext []char`):
+  `p.read_text()`, `p.exists()`, `p.parent()`, `p.join("x")`. String literals and `[char]` convert to `Path`
+  (a value converts to an `@implicit` ext type through its representation).
+
 ## 0.0.4 — 2026-11-26
 
 Editor support and readable diagnostics: a language server shows errors and every remaining runtime check while

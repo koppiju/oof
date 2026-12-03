@@ -1,10 +1,64 @@
-// Algorithms on slices (`docs/stdlib-reference/src/slice.md`): searching, reversing and sorting in
-// place. Nothing allocates and nothing fails.
+// Algorithms on slices (`docs/stdlib-reference/src/slice.md`): searching, reversing and sorting in place, as methods
+// of the slice types (`s.index_of(&x)`, `a.sort()`), which arrays and growable arrays have too. Nothing allocates
+// and nothing fails. The methods exist in a program that uses this module (`use std.slice`).
 
 use cix.arith
 
+/// Searching and comparing: the elements are compared with `==`.
+impl []T: Eq {
+    /// The index of the first element equal to `x`, or `none`.
+    pub ?usize .index_of(&T x) { index_of(*this, x) }
+
+    /// The index of the last element equal to `x`, or `none`.
+    pub ?usize .last_index_of(&T x) { last_index_of(*this, x) }
+
+    /// Whether an element equals `x` (the same as `*x in s`).
+    pub u1 .contains(&T x) { contains(*this, x) }
+
+    /// Whether the slice begins with the elements of `prefix`; true for an empty `prefix`.
+    pub u1 .starts_with([]T prefix) { starts_with(*this, prefix) }
+
+    /// Whether the slice ends with the elements of `suffix`; true for an empty `suffix`.
+    pub u1 .ends_with([]T suffix) { ends_with(*this, suffix) }
+
+    /// The number of elements equal to `x`.
+    pub usize .count(&T x) { count(*this, x) }
+}
+
+/// Order: the elements are compared with `<`.
+impl []T: Ord {
+    /// Whether the elements are in ascending order.
+    pub u1 .is_sorted() { is_sorted(*this) }
+
+    /// The index of an element equal to `x` in the ascending slice, or `none`; of several equal elements, any. On an
+    /// unsorted slice the result is unspecified.
+    pub ?usize .binary_search(&T x) { binary_search(*this, x) }
+}
+
+/// The extremes, as copies.
+impl []T: Ord + Copy {
+    /// A copy of the smallest element, `none` for an empty slice.
+    pub ?T .min() { min(*this) }
+
+    /// A copy of the largest element, `none` for an empty slice.
+    pub ?T .max() { max(*this) }
+}
+
+/// Rearranging the elements in place.
+impl []mut T: Copy {
+    /// Reverses the order of the elements: `a.reverse()`.
+    pub u0 mut.reverse() { reverse(*this) }
+}
+
+/// Sorting in place.
+impl []mut T: Ord + Copy {
+    /// Sorts the elements in ascending order: insertion sort, stable and without allocation, but quadratic, so meant
+    /// for short or nearly sorted slices.
+    pub u0 mut.sort() { sort(*this) }
+}
+
 /// The index of the first element equal to `x`, or `none`.
-pub ?usize index_of[T: Eq]([]T s, &T x) {
+?usize index_of[T: Eq]([]T s, &T x) {
     for i in 0..s.len {
         if s[i] == *x { return i }
     }
@@ -12,7 +66,7 @@ pub ?usize index_of[T: Eq]([]T s, &T x) {
 }
 
 /// The index of the last element equal to `x`, or `none`.
-pub ?usize last_index_of[T: Eq]([]T s, &T x) {
+?usize last_index_of[T: Eq]([]T s, &T x) {
     mut ?usize found = none
     for i in 0..s.len {
         if s[i] == *x { found = i }
@@ -21,10 +75,10 @@ pub ?usize last_index_of[T: Eq]([]T s, &T x) {
 }
 
 /// Whether an element equals `x`.
-pub u1 contains[T: Eq]([]T s, &T x) { *x in s }
+u1 contains[T: Eq]([]T s, &T x) { *x in s }
 
 /// Whether `s` begins with the elements of `prefix`.
-pub u1 starts_with[T: Eq]([]T s, []T prefix) {
+u1 starts_with[T: Eq]([]T s, []T prefix) {
     for i in 0..prefix.len {
         if i < s.len {
             if s[i] != prefix[i] { return false }
@@ -35,8 +89,23 @@ pub u1 starts_with[T: Eq]([]T s, []T prefix) {
     true
 }
 
+/// Whether `s` ends with the elements of `suffix`.
+u1 ends_with[T: Eq]([]T s, []T suffix) {
+    if suffix.len > s.len { return false }
+    start := s.len - suffix.len
+    for i in 0..suffix.len {
+        k := arith::add_wrap(start, i)
+        if k < s.len {
+            if s[k] != suffix[i] { return false }
+        } else {
+            return false
+        }
+    }
+    true
+}
+
 /// The number of elements equal to `x`.
-pub usize count[T: Eq]([]T s, &T x) {
+usize count[T: Eq]([]T s, &T x) {
     mut usize n = 0
     for i in 0..s.len {
         // at most `s.len` elements are counted, so this never wraps
@@ -46,14 +115,14 @@ pub usize count[T: Eq]([]T s, &T x) {
 }
 
 /// Reverses the order of the elements.
-pub u0 reverse[T: Copy]([]mut T s) {
+u0 reverse[T: Copy]([]mut T s) {
     for lo in 0..s.len / 2 {
         swap_at(s, lo, arith::sub_wrap(arith::sub_wrap(s.len, lo), 1))
     }
 }
 
 /// Whether the elements are in ascending order.
-pub u1 is_sorted[T: Ord]([]T s) {
+u1 is_sorted[T: Ord]([]T s) {
     for i in 1..s.len {
         k := arith::sub_wrap(i, 1)
         if less_at(s, i, k) { return false }
@@ -63,7 +132,7 @@ pub u1 is_sorted[T: Ord]([]T s) {
 
 /// Sorts the elements in ascending order, in place: insertion sort, stable, no allocation. Quadratic: meant for short
 /// or nearly sorted slices. Pass an array or growable array as `&mut a`.
-pub u0 sort[T: Ord + Copy]([]mut T s) {
+u0 sort[T: Ord + Copy]([]mut T s) {
     for i in 1..s.len {
         // moves `s[i]` down while it is smaller than its left neighbour
         mut usize j = i
@@ -78,7 +147,7 @@ pub u0 sort[T: Ord + Copy]([]mut T s) {
 
 /// The index of an element equal to `x` in the ascending slice `s`, or `none`. If several elements are equal, any of
 /// their indices. An unsorted `s` gives an unspecified result.
-pub ?usize binary_search[T: Ord]([]T s, &T x) {
+?usize binary_search[T: Ord]([]T s, &T x) {
     mut usize lo = 0
     mut usize hi = s.len
     while lo < hi {
@@ -100,7 +169,7 @@ pub ?usize binary_search[T: Ord]([]T s, &T x) {
 }
 
 /// The minimum element, or `none` for an empty slice.
-pub ?T min[T: Ord + Copy]([]T s) {
+?T min[T: Ord + Copy]([]T s) {
     mut ?T m = none
     for x in s {
         m = match m {
@@ -112,7 +181,7 @@ pub ?T min[T: Ord + Copy]([]T s) {
 }
 
 /// The maximum element, or `none` for an empty slice.
-pub ?T max[T: Ord + Copy]([]T s) {
+?T max[T: Ord + Copy]([]T s) {
     mut ?T m = none
     for x in s {
         m = match m {

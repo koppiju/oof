@@ -1,0 +1,19 @@
+//@ run
+// Associated constants (D201): declared in an impl, named `Type::NAME` and `Self::NAME`, also in other constants.
+use std.io
+
+struct Point(i32 x, i32 y)
+
+impl Point {
+    pub i32 LIMIT = 100
+    pub Point ORIGIN = Point(0, 0)
+    pub i32 TWICE = Self::LIMIT * 2
+
+    pub u1 .inside() { this.x < Self::LIMIT && this.y < Point::LIMIT }
+}
+
+u8 main() {
+    p := Point(3, 4)
+    io::println(f"{Point::LIMIT} {Point::TWICE} {Point::ORIGIN.x} {p.inside()}")
+    0
+}

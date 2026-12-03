@@ -1,6 +1,6 @@
 # std.str
 
-Text: searching, trimming, splitting and parsing. Characters are bytes (`char`); text is a growable `[char]` or a
+Text: searching, trimming and splitting. Characters are bytes (`char`); text is a growable `[char]` or a
 view `[]char`.
 
 ```oof
@@ -29,35 +29,31 @@ impl []char { .. }
 
 | Method | Description |
 |---|---|
-| `pub u1 .starts_with([]char prefix)` | Whether the text starts with `prefix`; true for an empty `prefix`. |
-| `pub u1 .ends_with([]char suffix)` | Whether the text ends with `suffix`; true for an empty `suffix`. |
 | `pub ?usize .find([]char needle)` | The first index at which `needle` occurs, or `none`; an empty `needle` occurs at 0. |
 | `pub ?usize .find_char(char c)` | The first index of the byte `c`, or `none`. |
 | `pub ?usize .rfind_char(char c)` | The last index of the byte `c`, or `none`. |
 | `pub u1 .contains([]char needle)` | Whether `needle` occurs in the text. |
-| `pub []char .trim_start()` | The text without leading white space (see `is_space`): a slice of it. |
-| `pub []char .trim_end()` | The text without trailing white space: a slice of it. |
-| `pub []char .trim()` | The text without leading and trailing white space: a slice of it, nothing is copied. |
+| `pub []char .trim_start()` | The text without leading white space (see `is_space`). A slice of the text: it lives as long as the text. |
+| `pub []char .trim_end()` | The text without trailing white space. A slice of the text. |
+| `pub []char .trim()` | The text without leading and trailing white space. A slice of the text, nothing is copied: `"  a b ".trim()` is `"a b"`. |
 | `pub [[char]] .split(char sep)` | The parts between the occurrences of the byte `sep`, as new strings: `"a,,b"` gives `"a"`, `""`, `"b"`; `""` gives one empty part. |
-| `pub [[char]] .lines()` | The lines without their line breaks (`\n` or `\r\n`), as new strings; a line break at the end starts no further line, and `""` has no lines. |
-| `pub u64 .parse_u64() !ParseErr` | The decimal number the text is: digits with an optional `+`, nothing else (no spaces). `std.num::parse[u64]`. |
-| `pub i64 .parse_i64() !ParseErr` | The decimal number the text is, with an optional sign (`-12`, `+7`, `42`). `std.num::parse[i64]`. |
+| `pub [[char]] .lines()` | The lines without their line breaks (`\n` or `\r\n`), as new strings. A line break at the end starts no further line; `""` has no lines. |
 
-The parse methods fail with `ParseErr` (re-exported from [`std.num`](num.md#digits-and-parsing):
-`pub use std.num::{ParseErr}`): `EMPTY` without a digit, `INVALID_DIGIT` for any other character, `OVERFLOW` for a
-number out of range. Trim the text first if it may have spaces around it.
+`starts_with` and `ends_with` of text are those of every slice ([`std.slice`](slice.md)), which this module loads.
+Numbers are parsed with `u32::parse(s)` of [`std.num`](num.md).
 
-## Functions
+## Methods of `char`
 
-| Function | Description |
+| Method | Description |
 |---|---|
-| `pub u1 is_space(char c)` | Whether `c` is a space, tab, line feed, carriage return, vertical tab or form feed. |
-| `pub u1 is_digit(char c)` | Whether `c` is an ASCII digit `0`–`9`. |
+| `pub u1 .is_space()` | Whether the character is a space, tab, line feed, carriage return, vertical tab or form feed. |
+| `pub u1 .is_digit()` | Whether the character is an ASCII digit `0`-`9`. |
 
 ## Example
 
 ```oof
 use std.io
+use std.num
 use std.str
 
 u8 main() {
@@ -68,12 +64,8 @@ u8 main() {
     io::println("")
     for l in "one\r\ntwo\n\nthree\n".lines() { io::print(f"<{l}>") }
     io::println("")
-    n := " 42 ".trim().parse_i64() catch { 0 }
-    bad := "4x2".parse_u64() catch e {
-        io::println(f"error: {e}")
-        0
-    }
-    io::println(f"{n} {bad} {str::is_digit('7')} {"abc" < "abd"}")
+    n := i64::parse(" 42 ".trim()) catch { 0 }
+    io::println(f"{n} {'7'.is_digit()} {' '.is_space()} {"abc" < "abd"}")
     0
 }
 ```
@@ -82,6 +74,5 @@ u8 main() {
 [name = Ada Lovelace] true 5 true
 <a><><b>
 <one><two><><three>
-error: INVALID_DIGIT
-42 0 true true
+42 true true true
 ```

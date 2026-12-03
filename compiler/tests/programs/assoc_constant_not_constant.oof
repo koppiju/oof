@@ -1,0 +1,11 @@
+//@ compile-fail: the value of an associated constant must be a constant expression
+// The value of an associated constant is a constant expression (D201): no calls of ordinary functions.
+struct Counter(u32 n)
+
+u32 start() { 1 }
+
+impl Counter {
+    pub u32 FIRST = start()
+}
+
+u8 main() { 0 }

@@ -1,0 +1,9 @@
+//@ compile-fail: cannot find value `u32::LARGEST` in this scope
+// A primitive type has the constants and functions that the standard library declares for it (D202), here those of
+// `std.num`; other names are errors.
+use std.num
+
+u8 main() {
+    x := u32::LARGEST
+    0
+}

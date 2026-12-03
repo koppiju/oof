@@ -188,6 +188,9 @@ pub struct FnItem {
     pub sig: FnSig,
     /// `None` for trait-required functions and extern declarations
     pub body: Option<Block>,
+    /// an associated constant `T NAME = value` of an impl (D201): a function without parameters whose body is the
+    /// value; it is named without a call (`Type::NAME`)
+    pub constant: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

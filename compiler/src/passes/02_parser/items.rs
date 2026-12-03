@@ -139,7 +139,7 @@ impl Parser {
         let pub_span = self.span();
         let is_pub = self.eat_kw(Keyword::Pub);
         let kind = match self.peek() {
-            _ if ctx == Ctx::Member => ItemKind::Fn(self.fn_item()?),
+            _ if ctx == Ctx::Member => self.fn_or_global_item()?,
             TokenKind::Keyword(Keyword::Use) => self.use_item()?,
             TokenKind::Keyword(Keyword::Ext) => {
                 self.bump();
@@ -215,19 +215,11 @@ impl Parser {
     // Functions
     // --------------------------------------------------------------------------------------------
 
-    /// `[override] [unsafe] R [mut] [.] name [generics] ( params ) [!E {| E}] ( block | ; )`
+    /// The part of a function `[override] [unsafe] R [mut] [.] name [generics] ( params ) [!E {| E}] ( block | ; )`
+    /// after its return type (see [`Self::fn_or_global_item`]).
     ///
     /// A leading `unsafe` is always the function modifier; `unsafe fn R (..) f()` declares an unsafe function
     /// returning a safe function pointer, and `unsafe unsafe fn R (..) f()` one returning an unsafe pointer.
-    fn fn_item(&mut self) -> PResult<FnItem> {
-        let lo = self.span().lo;
-        let is_override = self.eat_kw(Keyword::Override);
-        let is_unsafe = self.eat_kw(Keyword::Unsafe);
-        let ret = self.ty()?;
-        self.fn_item_after_ret(lo, is_override, is_unsafe, ret)
-    }
-
-    /// The part of a function after its return type.
     fn fn_item_after_ret(&mut self, lo: usize, is_override: bool, is_unsafe: bool, ret: Type) -> PResult<FnItem> {
         let receiver = if self.eat_kw(Keyword::Mut) {
             self.expect(Punct::Dot)?;
@@ -248,7 +240,7 @@ impl Parser {
             self.end_stmt()?;
             None
         };
-        Ok(FnItem { sig, body })
+        Ok(FnItem { sig, body, constant: false })
     }
 
     /// `( [ [mut] T name [: cond] {, [mut] T name [: cond]} [,] ] )`
@@ -639,6 +631,7 @@ impl Parser {
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
         let items = self.members()?;
+        self.reject_constants(&items, "a trait");
         Ok(TraitItem { name, generics, items })
     }
 
@@ -651,6 +644,7 @@ impl Parser {
         let legacy = if self.at(Punct::LBracket)
             && matches!(self.peek_at(1), TokenKind::Ident(_))
             && (self.nth_is(2, Punct::Comma) || self.nth_is(2, Punct::RBracket) || self.nth_is(2, Punct::Colon))
+            && !self.brackets_end_header()
         {
             let lo = self.span().lo;
             let params = self.generic_params()?;
@@ -669,14 +663,74 @@ impl Parser {
             }
             None => vec![],
         };
-        let items = self.members()?;
+        let items = self.members()?.into_iter().map(|item| self.associated_constant(item)).collect();
         Ok(ImplItem { provided: false, generics, header_bounds, trait_, self_ty, items })
+    }
+
+    /// An impl member `T NAME = value` as an associated constant (D201): a function without parameters returning
+    /// the value, marked `constant`. Other members are returned unchanged; a mutable one (`mut`, `smu`) or one with
+    /// a condition is an error.
+    fn associated_constant(&mut self, item: Item) -> Item {
+        let Item { id, attrs, is_pub, kind: ItemKind::Static(s), span } = item else { return item };
+        if s.modifier != DeclModifier::None || s.cond.is_some() {
+            self.error_hint(
+                "an associated constant cannot be `mut` or `smu` or have a condition",
+                span,
+                "declare a constant `T NAME = value`, or a global variable outside the impl",
+            );
+        }
+        let sig = FnSig {
+            is_override: false,
+            is_unsafe: false,
+            ret: s.ty,
+            receiver: None,
+            name: s.name,
+            generics: vec![],
+            params: vec![],
+            errset: vec![],
+            span,
+        };
+        let body = Block { id: DUMMY_ID, stmts: vec![], span: s.value.span, tail: Some(Box::new(s.value)) };
+        Item { id, attrs, is_pub, kind: ItemKind::Fn(FnItem { sig, body: Some(body), constant: true }), span }
+    }
+
+    /// Reports the members of `what` (a trait or an extern block) that are constants: only impls declare them.
+    fn reject_constants(&mut self, items: &[Item], what: &str) {
+        for item in items.iter().filter(|i| matches!(i.kind, ItemKind::Static(_))) {
+            self.error_hint(
+                format!("{what} cannot declare constants or variables"),
+                item.span,
+                "declare an associated constant in an `impl` block, or a global variable outside",
+            );
+        }
+    }
+
+    /// Whether the brackets at the current token are followed by the `{` of the impl's members, so that they are
+    /// the self type (a growable array `impl [T] {`), not a removed parameter list (`impl[T] Stack[T] {`).
+    fn brackets_end_header(&self) -> bool {
+        let mut depth = 0usize;
+        for offset in 0.. {
+            match self.peek_at(offset) {
+                TokenKind::Punct(Punct::LBracket) => depth += 1,
+                TokenKind::Punct(Punct::RBracket) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self.nth_is(offset + 1, Punct::LBrace);
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// `[Trait for] Type` of an impl header.
     fn impl_header(&mut self) -> PResult<(Option<Path>, Type)> {
         let first = self.ty()?;
         if !self.eat_kw(Keyword::For) {
+            // a type parameter as the whole self type, with its bounds: `impl T: int` (D202)
+            self.element_bound(&first)?;
             return Ok((None, first));
         }
         let self_ty = self.ty()?;
@@ -741,6 +795,7 @@ impl Parser {
         };
         self.bump();
         let items = self.members()?;
+        self.reject_constants(&items, "an `extern` block");
         Ok(ExternItem { abi, items })
     }
 
