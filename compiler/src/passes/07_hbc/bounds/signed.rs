@@ -58,7 +58,7 @@ impl Bounds<'_> {
     }
 
     /// The integer type of an operand (a place or a constant), if it is an integer.
-    fn operand_int_ty(&self, op: &Operand) -> Option<IntTy> {
+    pub(super) fn operand_int_ty(&self, op: &Operand) -> Option<IntTy> {
         match op {
             Operand::Const(Const::Int { ty, .. }) => self.int_of(*ty),
             _ => self.int_of(self.rel.place_ty(&self.body.locals, op.place()?)?),

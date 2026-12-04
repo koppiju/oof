@@ -20,6 +20,9 @@
 //! - *implied intervals*: what holds whenever a boolean has a certain value, for the conditions `a && b` and
 //!   `a || b`, whose value is computed on two paths.
 //!
+//! A boolean `d = !c` holds the negation of what `c` holds: its comparison negated, its constant flipped, and its
+//! implied intervals with the other value (`if !(x < 100 && y < 100) { return }`).
+//!
 //! *Soundness.* Only locals that can change by nothing but an assignment to the whole local are tracked: integer
 //! locals that are not shared-mutable and that no `mut` link or raw address is taken of
 //! ([`Body::writable_through_links`]: a shared link cannot write its target; this is more
@@ -254,6 +257,32 @@ impl Cmp {
 
     fn mentions(&self, l: Local) -> bool {
         self.a == Val::Local(l) || self.b == Val::Local(l)
+    }
+}
+
+/// What a boolean `d = !c` holds, taken from the facts about `c`.
+struct Negation {
+    /// the comparison `d` holds
+    cmp: Option<Cmp>,
+    /// the constant value of `d`
+    value: Option<bool>,
+    /// `(v, intervals)`: whenever `d` holds `v`, the locals are in these intervals
+    implied: Vec<(bool, LocalRanges)>,
+}
+
+impl Negation {
+    /// Records the facts for `d`, which has just been assigned (its old facts are forgotten). Facts about `d`
+    /// itself cannot be among them: `c` is another local and `d` is a boolean, which no interval is about.
+    fn apply(self, s: &mut State, d: Local) {
+        if let Some(cmp) = self.cmp {
+            s.cmps.insert(d, cmp);
+        }
+        if let Some(v) = self.value {
+            s.bools.insert(d, v);
+        }
+        for (v, ranges) in self.implied {
+            s.implied.insert((d, v), ranges);
+        }
     }
 }
 
@@ -526,6 +555,19 @@ impl<'r> Ranges<'r> {
         Cmp::new(op, x, y)
     }
 
+    /// What the stable boolean `d = !c` holds (computed before `d` is assigned): the negation of the comparison of `c`,
+    /// the other constant, and the intervals `c` implies with the other value, so that the edges of
+    /// `if !(x < 100 && y < 100) { return }` refine like those of `if x >= 100 || y >= 100 { return }`.
+    fn negation(&self, s: &State, d: Local, rv: &Rvalue) -> Option<Negation> {
+        let Rvalue::Unary(UnOp::Not, o) = rv else { return None };
+        let c = o.place().and_then(Place::whole_local).filter(|c| *c != d && self.stable[c.0 as usize])?;
+        self.stable[d.0 as usize].then_some(())?;
+        let cmp = s.cmps.get(&c).map(|cmp| cmp.negated());
+        let value = s.bools.get(&c).map(|v| !v);
+        let implied = [false, true].into_iter().filter_map(|v| Some((!v, s.implied.get(&(c, v))?.clone()))).collect();
+        Some(Negation { cmp, value, implied })
+    }
+
     fn statement(&self, s: &mut State, st: &StatementKind) {
         match st {
             StatementKind::Assign(dest, rv) => {
@@ -536,12 +578,16 @@ impl<'r> Ranges<'r> {
                     Rvalue::Binary(op, a, b) => self.comparison(s, d, *op, a, b).filter(|c| !c.mentions(d)),
                     _ => None,
                 };
+                let negation = self.negation(s, d, rv);
                 match self.tracked[d.0 as usize] {
                     Some(int) => Self::assign(s, d, int, range),
                     None => Self::forget(s, d),
                 }
                 if let Some(cmp) = cmp {
                     s.cmps.insert(d, cmp);
+                }
+                if let Some(negation) = negation {
+                    negation.apply(s, d);
                 }
                 if let Rvalue::Use(o) = rv
                     && let Some((source, _)) = o.place().and_then(|p| self.tracked_local(p))

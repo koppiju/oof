@@ -1,9 +1,10 @@
 //! The join of the bounds analysis, and with it the inference of loop invariants.
 //!
 //! A fact of the joined state must hold on both paths. The facts both states contain are kept as they are (and the
-//! implications that hold vacuously on the other path, see the module documentation of [`super`]). A fact of the
-//! state reached first that the other state lacks is not simply dropped: it is a *candidate*, and so are its
-//! weakenings,
+//! implications that hold vacuously on the other path, see the module documentation of [`super`]); a fact of one
+//! state becomes an implication of a condition that the other state decides ([`decided`]: the facts of the path of
+//! the right operand of `a || b`). A fact of the state reached first that the other state lacks is not simply
+//! dropped: it is a *candidate*, and so are its weakenings,
 //!
 //! - an order fact `x < y` / `x <= y` (also of a passed check): itself, and `x <= y` for `x < y`,
 //! - an equality `x = y` or a constant `x = c`: the order facts between `x` (and `y`) and the values the first state
@@ -32,10 +33,13 @@
 //! bounds model's `LoopInvariants`).
 //!
 //! *Termination.* A join removes facts or replaces an equality, a constant, a length or a passed check by order
-//! facts; it never adds one of those four, so each state changes finitely often.
+//! facts; it never adds one of those four, so each state changes finitely often. The implications of [`decided`] are
+//! formed only outside loop heads, from the facts of the two joined states and a condition that one of them decides
+//! (`True` / `False`, which no join adds): the in-states of loop heads change finitely often, hence so do the states
+//! that reach the other blocks, and an in-state that is not a loop head changes finitely often for each of them.
 
 use super::order::Order;
-use super::{Fact, State, Val};
+use super::{Fact, State, Val, is_plain, mentions_local};
 use crate::datastructures::ir::mir::Local;
 
 /// The largest number of locals with a lost equality or constant for which a join looks for the orders that
@@ -50,12 +54,16 @@ const MAX_RENAMED: usize = 8;
 const MAX_CANDIDATES: usize = 24;
 
 /// Joins the state `new` of another path into `acc` (see the module documentation); whether `acc` changed.
-/// `unsigned`: whether a local is an unsigned integer.
-pub(super) fn join(acc: &mut State, new: &State, unsigned: &dyn Fn(Local) -> bool) -> bool {
-    let lost: Vec<Fact> = acc.iter().filter(|f| !new.contains(f) && !vacuous(f, new)).cloned().collect();
+/// `head`: whether the block is a loop head (where no facts become implications, see [`decided`]); `unsigned`:
+/// whether a local is an unsigned integer.
+pub(super) fn join(acc: &mut State, new: &State, head: bool, unsigned: &dyn Fn(Local) -> bool) -> bool {
+    let lost: Vec<Fact> = acc.iter().filter(|f| !new.contains(f) && !holds_in(f, new)).cloned().collect();
     let mut gained: Vec<Fact> = new.iter().filter(|f| !acc.contains(f) && vacuous(f, acc)).cloned().collect();
     if lost.is_empty() && gained.is_empty() {
         return false;
+    }
+    if !head {
+        gained.extend(decided(acc, new).into_iter().chain(decided(new, acc)).filter(|f| !acc.contains(f)));
     }
     gained.extend(invariants(acc, new, &lost, unsigned));
     // (a lost fact that the other state entails is among the gained ones: it stays)
@@ -76,6 +84,45 @@ fn vacuous(f: &Fact, other: &State) -> bool {
         Fact::Unless(c, _) => other.contains(&Fact::True(*c)),
         _ => false,
     }
+}
+
+/// Whether the fact `f` of the joined state, which `other` lacks, holds in `other` anyway: an implication that holds
+/// vacuously, or whose implied fact `other` has (the implications formed at the first join after `a || b` from the
+/// facts of the right operand's path, [`decided`], are kept when that path arrives again in a later round of a loop).
+fn holds_in(f: &Fact, other: &State) -> bool {
+    vacuous(f, other) || matches!(f, Fact::When(_, g) | Fact::Unless(_, g) if other.contains(g))
+}
+
+/// The facts of `own` that `other` lacks, as implications of a condition that `other` decides: `Unless(c, f)` where
+/// `other` has `True(c)`, `When(c, f)` where it has `False(c)`. They hold on the path of `other` vacuously and on the
+/// path of `own` because `f` does. This is how the facts of the right operand's path survive the join of `a || b`
+/// (`a` is `true` on the other path), so that `if i >= s.len || j >= t.len { return } s[i] + t[j]` is proven; the
+/// conditions are those that `own` does not decide (on its path the value of the operator is computed: a comparison,
+/// a call). Such a join happens where the two paths of `a || b` (or `a && b`) meet, which is no loop head; at loop
+/// heads the implications are not formed, so that the in-states of loop heads only lose facts or weaken them to
+/// orders (see *Termination*), and the other in-states follow theirs.
+fn decided(own: &State, other: &State) -> Vec<Fact> {
+    let conditions: Vec<(Local, bool)> = other
+        .iter()
+        .filter_map(|f| match f {
+            Fact::True(c) => Some((*c, true)),
+            Fact::False(c) => Some((*c, false)),
+            _ => None,
+        })
+        .filter(|(c, _)| !own.contains(&Fact::True(*c)) && !own.contains(&Fact::False(*c)))
+        .collect();
+    if conditions.is_empty() {
+        return Vec::new();
+    }
+    let plain = own.iter().filter(|f| is_plain(f) && !other.contains(f));
+    plain
+        .flat_map(|f| {
+            conditions.iter().filter(|(c, _)| !mentions_local(f, *c)).map(|(c, decided)| match decided {
+                true => Fact::Unless(*c, Box::new(f.clone())),
+                false => Fact::When(*c, Box::new(f.clone())),
+            })
+        })
+        .collect()
 }
 
 /// The candidates for the facts `lost` of `acc` (those `new` lacks) that both states entail.

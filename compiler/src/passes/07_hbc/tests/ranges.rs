@@ -356,3 +356,17 @@ fn ranges_shifts_by_amounts_out_of_range_keep_their_check() {
     assert_eq!(shifts("i32 f(i32 x, i32 n) { if n < 32 { return x >> n }\n 0 }"), vec![true]);
     assert_eq!(shifts("u64 f(u64 x) { mut u64 s = 0\n for i in 0..=64u64 { s += x >> i }\n s }"), vec![true]);
 }
+
+/// `!c` holds the negation of what `c` holds, also of the intervals the value of `a && b` implies; and a length known
+/// not to be 0 (order facts of the bounds analysis) can be decremented.
+#[test]
+fn ranges_negated_conditions() {
+    assert!(proven("u8 f(u8 x) { if !(x < 100) { return 0 }\n x + 2 }"));
+    assert!(proven("u8 f(u8 x, u8 y) { if !(x < 100 && y < 100) { return 0 }\n x + y }"));
+    assert!(proven("u8 f(u8 x, u8 y) { if x >= 100 || y >= 100 { return 0 }\n x + y }"));
+    // (the bounds analysis runs where there is a bounds check)
+    assert!(proven("i64 f([]i64 a) { if a.len == 0 { return 0 }\n a[a.len - 1] }"));
+    assert!(proven("usize f(usize n) { if !(n != 0) { return 0 }\n n - 1 }"));
+    assert_eq!(checked("u8 f(u8 x) { if !(x >= 10 && any()) { return x + 1 }\n 0 }"), vec![Add]);
+    assert_eq!(checked("usize f(usize n) { if n == 0 || any() { return n - 1 }\n 0 }"), vec![Sub]);
+}

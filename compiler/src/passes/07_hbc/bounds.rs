@@ -17,8 +17,8 @@
 //!   its counter keeps `len = i` (mechanized as the loop invariant `push_loop_len` of the bounds model),
 //! - for a midpoint `mid = lo + (hi - lo) / 2` (or `(lo + hi) / 2` where `lo <= hi` is known) of unsigned values
 //!   (`midpoint`): `lo <= mid <= hi`, and `mid < hi` where `lo < hi` is known,
-//! - `Cmp(c, op, x, y)`: the boolean `c` holds `x op y` for a comparison `op` (`<`, `<=`, `>`, `>=`), or its negation
-//!   (`c = !d` of such a `d`),
+//! - `Cmp(c, op, x, y)`: the boolean `c` holds `x op y` for a comparison `op` of integers (`<`, `<=`, `>`, `>=`, `==`,
+//!   `!=`), or its negation (`c = !d` of such a `d`),
 //! - `Lt(x, y)`, `Le(x, y)`: `x < y` / `x <= y` holds: on the edges of a branch on a compared boolean (the `false`
 //!   edge of `x < y` gives `y <= x`), between the result of exact arithmetic and its operands (`d <= a` after an
 //!   unsigned `d = a - b`, which panics instead of wrapping), and for the new value of an updated local the bounds
@@ -34,7 +34,13 @@
 //! - `When(c, f)`: if the boolean `c` is `true`, `f` holds. The facts that hold where `c` is computed hold whenever it
 //!   is `true`, and a path on which `c` is `false` keeps them at a join: this is how the facts of the left operand of
 //!   `a && b` survive the join of the two paths of `&&`, so that `if i < s.len && i < t.len { s[i] = t[i] }` is proven,
-//! - `Unless(c, f)`: if `c` is `false`, `f` holds (`c = !d` of a `d` with `When(d, f)`: `if !ok { return }`).
+//! - `Unless(c, f)`: if `c` is `false`, `f` holds (`c = !d` of a `d` with `When(d, f)`: `if !ok { return }`). A
+//!   comparison `c` gives both: `When(c, x < n)` and `Unless(c, n <= x)`, and a join where the other path has
+//!   `True(c)` turns the facts of a path into `Unless(c, f)`: the facts of both operands of `a || b` hold on its
+//!   `false` edge ([`join`]),
+//! - for `x == y` the orders `x <= y` and `y <= x`, and for `x != y` the strict order `x < y` where `x <= y` is known
+//!   (`0 < n` from `n != 0` for an unsigned `n`; `i < a.len` from `i <= a.len` and `i != a.len`), on the edges of a
+//!   branch and as implications of the compared boolean.
 //!
 //! A check `index < len` is proven if `index` is a constant smaller than a constant `len` (constant indices into
 //! arrays, whose length is part of the type), or if `index < len` follows from the order facts, where lengths of
@@ -79,7 +85,7 @@ mod updates;
 use self::hints::Hints;
 use self::join::join;
 use self::order::Order;
-use super::dataflow::forward;
+use super::dataflow::{forward_at, loop_heads};
 use super::lengths::{Lengths, Overwrite, Resize, replaces};
 use super::midpoint::{Form, Midpoints};
 use super::summaries::{destroyed_places, runs_destructors};
@@ -115,7 +121,7 @@ enum Fact {
     LenIs { seq: Place, base: Option<Local>, k: u128 },
     /// `x <= len(seq)`, or `x < len(seq)` if `strict`
     BelowLen { x: Val, seq: Place, strict: bool },
-    /// `c` holds `x op y` (`op` is `Lt`, `Le`, `Gt` or `Ge`)
+    /// `c` holds `x op y` (`op` is `Lt`, `Le`, `Gt`, `Ge`, or `Eq` / `Ne` of integers)
     Cmp(Local, BinOp, Val, Val),
     Lt(Val, Val),
     Le(Val, Val),
@@ -148,6 +154,12 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
         Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => v(x) || v(y),
         Fact::When(c, f) | Fact::Unless(c, f) => *c == l || mentions_local(f, l),
     }
+}
+
+/// Whether the fact is about integers and sequences only, not about booleans (a comparison, a constant boolean or an
+/// implication): the facts that may become implications.
+fn is_plain(f: &Fact) -> bool {
+    !matches!(f, Fact::When(..) | Fact::Unless(..) | Fact::Cmp(..) | Fact::False(_) | Fact::True(_))
 }
 
 /// The length fact in `f` (also inside an implication).
@@ -246,7 +258,8 @@ fn len_holders(f: &Fact) -> Vec<Local> {
     }
 }
 
-/// The order `x op y` of a comparison `op` as an `Lt` or `Le` fact; `negated`: of `!(x op y)`.
+/// The order `x op y` of a comparison `op` (`<`, `<=`, `>`, `>=`) as an `Lt` or `Le` fact; `negated`: of
+/// `!(x op y)`.
 fn order_fact(op: BinOp, x: &Val, y: &Val, negated: bool) -> Option<Fact> {
     let (x, y) = (x.clone(), y.clone());
     Some(match (op, negated) {
@@ -276,7 +289,9 @@ fn negated(op: BinOp) -> BinOp {
         BinOp::Lt => BinOp::Ge,
         BinOp::Le => BinOp::Gt,
         BinOp::Gt => BinOp::Le,
-        _ => BinOp::Lt,
+        BinOp::Ge => BinOp::Lt,
+        BinOp::Eq => BinOp::Ne,
+        _ => BinOp::Eq,
     }
 }
 
@@ -427,7 +442,10 @@ impl<'r> Bounds<'r> {
                     },
                     Rvalue::Use(Operand::Const(Const::Bool(false))) => vec![Fact::False(d)],
                     Rvalue::Use(Operand::Const(Const::Bool(true))) => vec![Fact::True(d)],
-                    Rvalue::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), a, b) => {
+                    // a comparison of integers (floats are not ordered where one is NaN: `!(x < y)` is not `y <= x`)
+                    Rvalue::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne), a, b)
+                        if self.operand_int_ty(a).is_some() && self.operand_int_ty(b).is_some() =>
+                    {
                         match (self.val(a), self.val(b)) {
                             (Some(x), Some(y)) if x != Val::L(d) && y != Val::L(d) => {
                                 self.comparison(s, d, Fact::Cmp(d, *op, x, y))
@@ -535,26 +553,43 @@ impl<'r> Bounds<'r> {
         out
     }
 
-    /// The facts of a boolean `d` that holds the comparison `cmp`: the comparison, and the facts that hold now, which
-    /// hold whenever `d` is `true` (computed before `d` is assigned).
+    /// The facts of a boolean `d` that holds the comparison `cmp`: the comparison, the facts that hold now, which
+    /// hold whenever `d` is `true` (computed before `d` is assigned), and the orders that hold whenever `d` is `true`
+    /// and whenever it is `false`. The latter survive the join after `a || x < n`, whose `false` edge needs `n <= x`.
     fn comparison(&self, s: &State, d: Local, cmp: Fact) -> Vec<Fact> {
         let mut out = self.facts_when_true(s, d);
-        if let Fact::Cmp(_, op, x, y) = &cmp
-            && let Some(f) = order_fact(*op, x, y, false)
-        {
-            out.push(Fact::When(d, Box::new(f)));
+        if let Fact::Cmp(_, op, x, y) = &cmp {
+            out.extend(self.compared(s, *op, x, y, true).into_iter().map(|f| Fact::When(d, Box::new(f))));
+            out.extend(self.compared(s, *op, x, y, false).into_iter().map(|f| Fact::Unless(d, Box::new(f))));
         }
         out.push(cmp);
         out
     }
 
+    /// The order facts that hold where the comparison `x op y` evaluates to `holds`, given the facts `s`: an order
+    /// (`n <= x` where `x < n` is `false`), both orders of an equality, and for a disequality `x != y` the strict
+    /// order `x < y` where `x <= y` is known (an unsigned value is at least 0: `n != 0` gives `0 < n`).
+    fn compared(&self, s: &State, op: BinOp, x: &Val, y: &Val, holds: bool) -> Vec<Fact> {
+        match (op, holds) {
+            (BinOp::Eq, true) | (BinOp::Ne, false) => {
+                vec![Fact::Le(x.clone(), y.clone()), Fact::Le(y.clone(), x.clone())]
+            }
+            (BinOp::Eq, false) | (BinOp::Ne, true) => {
+                let order = Order::new(s);
+                let at_most = |a: &Val, b: &Val| {
+                    order.holds(a, b, false) || *a == Val::C(0) && matches!(b, Val::L(l) if self.is_unsigned(*l))
+                };
+                let strict = [(x, y), (y, x)].into_iter().filter(|(a, b)| at_most(a, b));
+                strict.map(|(a, b)| Fact::Lt(a.clone(), b.clone())).collect()
+            }
+            _ => order_fact(op, x, y, !holds).into_iter().collect(),
+        }
+    }
+
     /// The facts that hold now as implications of the boolean `d`, which is assigned now (they hold whenever it is
     /// `true`).
     fn facts_when_true(&self, s: &State, d: Local) -> Vec<Fact> {
-        let plain = |f: &&Fact| {
-            !matches!(f, Fact::When(..) | Fact::Unless(..) | Fact::Cmp(..) | Fact::False(_) | Fact::True(_))
-        };
-        let now = s.iter().filter(plain).filter(|f| !mentions_local(f, d));
+        let now = s.iter().filter(|f| is_plain(f)).filter(|f| !mentions_local(f, d));
         now.map(|f| Fact::When(d, Box::new(f.clone()))).collect()
     }
 
@@ -607,8 +642,8 @@ impl<'r> Bounds<'r> {
                 for f in &s {
                     match f {
                         Fact::Cmp(x, op, a, b) if *x == c.local => {
-                            t.extend(order_fact(*op, a, b, false));
-                            e.extend(order_fact(*op, a, b, true));
+                            t.extend(self.compared(&s, *op, a, b, true));
+                            e.extend(self.compared(&s, *op, a, b, false));
                         }
                         Fact::When(x, f) if *x == c.local => {
                             t.insert((**f).clone());
@@ -619,7 +654,11 @@ impl<'r> Bounds<'r> {
                         _ => {}
                     }
                 }
-                vec![(*then, Some(t)), (*else_, Some(e))]
+                // an edge the facts show not to be taken is not reached: a state for it would make the joins after
+                // it lose what the other paths know (the path of the call in `a || f()` reaches the join of `||`
+                // after the path of `a`, whose edges are then followed with `True` alone)
+                let taken = |value: bool| !s.contains(&if value { Fact::False(c.local) } else { Fact::True(c.local) });
+                vec![(*then, taken(true).then_some(t)), (*else_, taken(false).then_some(e))]
             }
             k => crate::passes::mir_build::successors(k).into_iter().map(|x| (x, Some(s.clone()))).collect(),
         }
@@ -663,7 +702,8 @@ impl<'r> Bounds<'r> {
     fn block_states(&self) -> Vec<Option<State>> {
         let transfer = |b: usize, s: &State| self.edges(b, s);
         let unsigned = |l: Local| self.is_unsigned(l);
-        forward(self.body, State::new(), &|acc, new| join(acc, new, &unsigned), &transfer)
+        let heads = loop_heads(self.body);
+        forward_at(self.body, State::new(), &|b, acc, new| join(acc, new, heads[b], &unsigned), &transfer)
     }
 
     /// Whether the body assigns a value `wanted` (the analysis need not run for a body without one).
