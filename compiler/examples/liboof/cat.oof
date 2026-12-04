@@ -2,7 +2,7 @@
 //
 //     oofc build cat.oof -o cat && ./cat notes.txt
 use std.env
-use std.fs::{ Path }
+use std.fs::{ File, FsErr, Path }
 use std.io
 
 // Copies standard input to standard output.
@@ -13,6 +13,14 @@ u0 copy_stdin() !io::ConsoleErr {
         if n == 0 || n > buf.len { return }
         io::stdout().write(buf[..n])!
     }
+}
+
+// The whole contents of the file `p`.
+[u8] read_file(Path p) !FsErr {
+    mut f := File::open(p)!
+    bytes := f.try_read_bytes()!
+    f->close()!
+    bytes
 }
 
 u8 main() {
@@ -27,7 +35,7 @@ u8 main() {
     for i in 1..env::arg_count() {
         name := env::arg(i) ?? continue
         Path path = name
-        text := path.read_bytes() catch e {
+        text := read_file(path) catch e {
             io::eprintln(f"cat: {path}: {e}")
             status = 1
             continue

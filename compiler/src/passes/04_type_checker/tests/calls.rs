@@ -396,7 +396,23 @@ fn module_functions_that_are_members_of_a_type_name_the_type() {
     assert!(fixed.contains("f := fs::File::open(\"a\")"), "{fixed}");
     let src = call("use std.fs\nuse std.fs::{ File }\n", "fs::append(\"a\")");
     assert_eq!(error_with(&src, "fs::append").hints(), vec!["call it through its type: `File::append(..)`"]);
-    let src = call("use std.fs\n", "fs::read_text(\"a\")");
-    let hint = "call it on a `Path`: `x.read_text(..)` instead of `fs::read_text(x, ..)`";
-    assert_eq!(error_with(&src, "fs::read_text").hints(), vec![hint]);
+    let src = call("use std.fs\n", "fs::read_link(\"a\")");
+    let hint = "call it on a `Path`: `x.read_link(..)` instead of `fs::read_link(x, ..)`";
+    assert_eq!(error_with(&src, "fs::read_link").hints(), vec![hint]);
+}
+
+/// A method that the receiver lacks but a type made from it has names that type and how to make one (D219: a
+/// `Path` reads no contents, a `File` opened from it does).
+#[test]
+fn methods_of_a_type_made_from_the_receiver_name_that_type() {
+    let src = "use std.fs::{ Path }\nu8 main() {\n Path p = \"a\"\n t := p.read_text()\n 0\n}\n";
+    let d = error_with(src, "no method `read_text`");
+    let hint = "make a `File` first, with `mut f := File::open(x)!` (or `File::create`, `File::append`), then call \
+                `f.read_text(..)`, and close it afterwards: `f->close()`";
+    assert_eq!(d.hints(), vec![hint]);
+    assert!(d.labels.iter().any(|l| l.msg == "`read_text` is declared here, as a method of `File`"), "{d:#?}");
+    assert!(d.notes.iter().any(|n| n.ends_with("a `File` is made from a `Path`")), "{d:#?}");
+    // a method that no type made from the receiver has keeps the general hint
+    let src = src.replace("read_text", "read_texts");
+    assert!(error_with(&src, "no method `read_texts`").hints()[0].starts_with("check the spelling"));
 }

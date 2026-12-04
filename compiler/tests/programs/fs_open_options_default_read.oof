@@ -1,11 +1,13 @@
 //@ run
 // Options that ask for no access open the file for reading (Q99a): reading works, writing fails.
-use std.fs::{ FsErr, OpenOptions, Path }
+use std.fs::{ File, FsErr, OpenOptions, Path }
 use std.io
 
 u8 main() {
     Path p = "fs_open_options_default_read.txt"
-    p.write_text("abc")!!
+    mut w := File::create(p)!!
+    w.write_text("abc")
+    w->close()!!
     mut f := OpenOptions().open(p)!!
     mut [u8; 8] buf = [0; 8]
     n := f.read(&mut buf)!!

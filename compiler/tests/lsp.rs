@@ -876,7 +876,7 @@ fn completion_offers_the_methods_of_built_in_and_ext_types() {
     let text = format!("{program}    p.\n}}\n");
     client.change(&main, 3, &text);
     let items = labels(&mut client, &text, "p.");
-    assert!(items.contains(&"parent".to_string()) && items.contains(&"read_text".to_string()), "{items:?}");
+    assert!(items.contains(&"parent".to_string()) && items.contains(&"read_dir".to_string()), "{items:?}");
     assert!(items.contains(&"trim".to_string()), "inherited from `[]char`: {items:?}");
     client.shutdown();
 }
@@ -940,7 +940,7 @@ fn completion_offers_every_method_of_every_receiver() {
         ("    q := nums.", &["len", "to_str", "binary_search"]),
         ("    q := text.", &["len", "push", "pop", "to_str", "clone", "trim", "append"]),
         ("    q := grow.", &["len", "push", "swap_remove", "to_str", "sort", "clear"]),
-        ("    q := p.", &["parent", "read_text", "trim", "to_str"]),
+        ("    q := p.", &["parent", "read_dir", "trim", "to_str"]),
         ("    q := d.", &["as_millis", "to_str", "eq"]),
         ("    q := pp.", &["n", "get", "name", "clone"]),
         ("    q := e.", &["is_a", "to_str", "eq", "clone"]),

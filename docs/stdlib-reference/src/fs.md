@@ -1,8 +1,10 @@
 # std.fs and std.fs.path
 
-Files, directories and paths. `std.fs` opens files, `File::open(p)`, built on [`sal.fs`](sal.md#salfs); its submodule
-`std.fs.path` declares the path type `Path`, whose methods do everything else with a path: `p.read_text()`,
-`p.exists()`, `p.copy(to)`, `p.create_dir_all()`, `p.parent()`, `p.join("x")`. `std.fs` re-exports `Path`:
+Files, directories and paths. `std.fs` opens files, `File::open(p)`, and reads and writes their contents,
+`f.read_text()`, built on [`sal.fs`](sal.md#salfs); its submodule `std.fs.path` declares the path type `Path`,
+whose methods do everything else with a path: `p.exists()`, `p.copy(to)`, `p.create_dir_all()`, `p.read_dir()`,
+`p.parent()`, `p.join("x")`. A path never reads or writes the contents of a file: a file is opened for that
+(D219). `std.fs` re-exports `Path`:
 
 ```oof
 use std.fs                   // fs::OpenOptions, fs::Kind, fs::FsErr, ...
@@ -19,9 +21,9 @@ with `as`: `("a/b" as Path).parent()`. The error for `"a/b".parent()` says so.
 
 A `File` is *linear*: every file a program opens must be closed with `f->close()`, which consumes it. A program
 that can lose a file (forgets to close it, or returns early on some path) does not compile. Closing can fail, and
-the error is reported, because a failed close may mean that written data is lost. The whole-file methods of
-`Path` (`read_bytes`, `read_text`, `write_bytes`, `write_text`, `read_dir`, `copy`, `remove_dir_all`) open and
-close their files and directories themselves, on every path, also when reading or writing fails.
+the error is reported, because a failed close may mean that written data is lost. The methods of `Path` that
+open files or directories (`read_dir`, `copy`, `remove_dir_all`) close them themselves, on every path, also when
+reading or writing fails.
 
 An error that leaves a function closes its files (*since 0.0.9*): `File`, the directory handles and the sockets of
 `std.net` have an [error-path destructor](../../language-reference/book/errors.html#error-path-destructors),
@@ -48,7 +50,7 @@ pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek }
 
 | Item | Description |
 |---|---|
-| `File` | An open file or pipe end (linear); its methods are listed below. Implements [`std.io`](io.md)'s `Read` and `Write`: `f.read_to_end(&mut out)`, `f.read_text_to_end(&mut text)`, `f.read_exact(buf)`, `f.write_all(bytes)`, `f.write_text(text)` (errors `IoErr`). |
+| `File` | An open file or pipe end (linear); its methods are listed below. Implements [`std.io`](io.md)'s `Read` and `Write`: `f.read_to_end(&mut out)`, `f.read_text_to_end(&mut text)`, `f.read_exact(buf)`, `f.write_all(bytes)`, `f.write_line(text)` (errors `IoErr`); its own `read_text`, `write_text`, ... ([below](#whole-contents)) take the place of the trait methods of the same names. |
 | `FsErr` | Why a file system operation failed (above). |
 | `Metadata` | `@copy struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)`: the size in bytes, the kind, the permissions (*since 0.0.9*) and the time of the last modification (seconds and nanoseconds since 1970-01-01 00:00 UTC). |
 | `Permissions` | Who may read, write and execute a file (*since 0.0.9*, see [Permissions](#permissions)). |
@@ -107,7 +109,51 @@ mut f := fs::OpenOptions().read().write().create_new().mode(Permissions::from_mo
 | `pub OpenOptions .mode(Permissions p)` | With `p` as the permissions of a created file (e.g. `Permissions::from_mode(0o600)`), minus the umask. An existing file keeps its permissions. A bare `u32` is an error whose fix wraps it in `Permissions::from_mode`. |
 | `pub File .open(Path p) !FsErr` | Opens the file `p` with these options. Errors: `NOT_FOUND`, `DENIED`, `EXISTS` (`create_new`), `IS_DIR`, `NOT_DIR`, `TOO_MANY`, `NO_SPACE`, `INVALID`, `OTHER`. |
 
-A file open for reading or writing is read and written through its own methods (`f.read`, `f.write`, partial) and
+### Whole contents
+
+*Since 0.0.9* (D219), the contents of a file are read and written through the open file, never through a path
+(the methods `read_text`, `read_bytes`, `write_text` and `write_bytes` of `Path` are gone; calling one is an error
+whose hint opens a `File`). Reading or writing a file that is open rarely fails, so each method comes in two forms
+(D218): the plain one returns a plain value and panics if the system reports an error, naming the error and the
+call; the `try_` form returns the error. Opening, which often fails, has only its error set.
+
+```oof
+use std.fs::{ File, Path }
+use std.io
+
+u8 main() {
+    Path p = "contents.txt"
+    mut w := File::create(p)!!
+    w.write_text("one\ntwo\n")
+    w->close()!!
+    mut r := File::open(p)!!
+    text := r.read_text()
+    r->close()!!
+    io::print(text)
+    p.remove_file()!!
+    0
+}
+```
+
+```text
+one
+two
+```
+
+| Method | Description |
+|---|---|
+| `pub [char] mut.read_text()` | The rest of the file, from its position to its end, as text (not checked to be UTF-8); the position is at the end afterwards. Panics if reading fails. |
+| `pub [u8] mut.read_bytes()` | The rest of the file, from its position to its end. Panics if reading fails. |
+| `pub u0 mut.write_text([]char text)` | Writes all of `text` at the position (at the end in append mode), repeating partial writes. Panics if writing fails. |
+| `pub u0 mut.write_bytes([]u8 bytes)` | Writes all of `bytes`, like `write_text`. Panics if writing fails. |
+| `pub [char] mut.try_read_text() !FsErr` | Like `read_text`, returning the error (`IS_DIR`, `INVALID` for a file not open for reading, `OTHER`); the text read before it is lost. |
+| `pub [u8] mut.try_read_bytes() !FsErr` | Like `read_bytes`, returning the error. |
+| `pub u0 mut.try_write_text([]char text) !FsErr` | Like `write_text`, returning the error (`NO_SPACE`, `INVALID` for a file not open for writing, `OTHER`); an unknown part has been written then. |
+| `pub u0 mut.try_write_bytes([]u8 bytes) !FsErr` | Like `write_bytes`, returning the error. |
+
+### Streams
+
+A file open for reading or writing is also read and written through its own methods (`f.read`, `f.write`, partial) and
 those of the traits `std.io::Read` and `Write` (*since 0.0.9*; they replace the functions `fs::read_to_end(&mut f,
 out)` and `fs::write_all(&mut f, bytes)` of earlier versions):
 
@@ -155,12 +201,14 @@ setters and applied with `set_permissions` of a `File` or a `Path`; `Metadata::p
 | `pub u0 mut.set_readable(Who who, u1 on)`, `set_writable`, `set_executable` | Grant or take away one permission. |
 
 ```oof
-use std.fs::{ Path, Permissions, Who }
+use std.fs::{ File, Path, Permissions, Who }
 use std.io
 
 u8 main() {
     Path p = "permissions.txt"
-    p.write_text("secret")!!
+    mut f := File::create(p)!!
+    f.write_text("secret")
+    f->close()!!
     p.set_permissions(Permissions::from_mode(0o600))!!
     mut perm := p.metadata()!!.permissions
     io::println(f"others may read: {perm.readable(Who::Others)}")
@@ -212,10 +260,6 @@ part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 | `pub u0 .symlink_to(Path target) !FsErr` | Creates a symbolic link at this path pointing to `target`, stored as given (a relative target is resolved from the link's directory). *Since 0.0.9.* |
 | `pub u0 .hard_link_to(Path target) !FsErr` | Creates a hard link at this path to the existing file `target`: a second name for the same file, whose contents stay until every name is removed. A symbolic link `target` is linked itself; a directory cannot be linked (`DENIED`); `OTHER` for another file system. *Since 0.0.9.* |
 | `pub [char] .read_link() !FsErr` | The target of the symbolic link as it was stored; `INVALID` if the path is no link. *Since 0.0.9.* |
-| `pub [u8] .read_bytes() !FsErr` | The whole contents of the file. Opens and closes the file itself, also when reading fails. Errors: those of `File::open` and of reading. |
-| `pub [char] .read_text() !FsErr` | The whole contents of the file as text (not checked to be UTF-8). Opens and closes the file itself, also when reading fails. text := notes.read_text() catch e { .. } |
-| `pub u0 .write_bytes([]u8 bytes) !FsErr` | Replaces the contents of the file (created if missing) by `bytes`. Opens and closes the file itself, also when writing fails. |
-| `pub u0 .write_text([]char text) !FsErr` | Replaces the contents of the file (created if missing) by `text`. Opens and closes the file itself, also when writing fails. |
 | `pub u0 .remove_file() !FsErr` | Removes the file. A directory is an error (`IS_DIR`, `DENIED` on macOS): use `remove_dir`. |
 | `pub u0 .remove_dir() !FsErr` | Removes the empty directory; `NOT_EMPTY` if it has entries. |
 | `pub u0 .rename(Path to) !FsErr` | Renames the file or directory to `to`, replacing a file `to` if it exists. Both must be on the same file system. |
@@ -251,6 +295,14 @@ use std.fs
 use std.fs::{ File, Path }
 use std.io
 
+// The length of the text of the file `p`.
+usize text_len(Path p) !fs::FsErr {
+    mut f := File::open(p)!
+    n := f.read_text().len
+    f->close()!
+    n
+}
+
 u8 main() {
     Path dir = "example-dir/notes"
     dir.create_dir_all() catch e {
@@ -259,26 +311,30 @@ u8 main() {
     }
     name := dir.join("notes.txt")
     Path file = name
-    file.write_text("first line\n")!!
+    mut w := File::create(file)!!
+    w.write_text("first line\n")
+    w->close()!!
     mut f := File::append(file)!!
-    f.write_text("second line\n") catch e {
+    f.try_write_text("second line\n") catch e {
         f->drop()                   // gives the file up: closes it, ignoring a failure
         io::eprintln(f"cannot append: {e}")
         return 1
     }
     f->close()!!
-    io::print(file.read_text()!!)
+    mut r := File::open(file)!!
+    io::print(r.read_text())
+    r->close()!!
     m := file.metadata()!!
     io::println(f"{m.size} bytes, a file: {m.kind == fs::Kind::File}")
     io::println(f"{file.file_name() ?? ""} in {file.parent() ?? ""}, extension {file.extension() ?? ""}")
     backup := dir.join("notes.bak")
     io::println(f"copied {file.copy(backup)!!} bytes")
     Path missing = "no-such-file"
-    text := missing.read_text() catch e {
+    n := text_len(missing) catch e {
         io::println(f"error: {e}")
-        "".to_str()
+        0
     }
-    io::println(text.len)
+    io::println(n)
     Path top = "example-dir"
     top.remove_dir_all()!!
     io::println(top.exists())

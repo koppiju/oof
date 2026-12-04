@@ -342,6 +342,11 @@ impl Program {
 
     /// Associated functions and methods named `name` in inherent impls whose self type names `ty`.
     pub fn assoc_fns(&self, ty: DefId, name: &str) -> Vec<DefId> {
+        self.inherent_fns(ty).into_iter().filter(|f| self.def(*f).name == name).collect()
+    }
+
+    /// All associated functions and methods in inherent impls whose self type names `ty`, by declaration order.
+    pub fn inherent_fns(&self, ty: DefId) -> Vec<DefId> {
         let mut out = Vec::new();
         for imp in &self.impls {
             if imp.trait_.is_some() {
@@ -350,7 +355,7 @@ impl Program {
             if let ast::TypeKind::Path { path, .. } = &imp.self_ty.kind
                 && self.resolve_path(imp.module, path) == Some(Binding::Def(ty))
             {
-                out.extend(imp.fns.iter().copied().filter(|f| self.def(*f).name == name));
+                out.extend(imp.fns.iter().copied());
             }
         }
         out

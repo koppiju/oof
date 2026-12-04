@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- File contents are read and written through an open file, never through a path (D219): `Path` loses
+  `read_text`, `read_bytes`, `write_text` and `write_bytes`, and `File` gains them, as `mut f := File::open(p)!`,
+  `text := f.read_text()`, `f->close()!`. Reading or writing an open file rarely fails, so these methods return
+  plain values and panic with a message naming the error and the call; `try_read_text`, `try_read_bytes`,
+  `try_write_text` and `try_write_bytes` return `FsErr` instead (D218). A method call that the receiver's type
+  lacks but a type made from it has (`p.read_text()` on a `Path`) is an error that names that type, labels the
+  method and hints how to make one (`mut f := File::open(x)!`) and to close it afterwards.
 - A by-value `match` on a linear enum consumes it in every arm that names a variant, whatever the types of the
   payload fields: `A(id, _) =>` with a copied `id` unpacks the enum like an arm that moves a field out, and its
   copied links are released. Before, only arms moving out a field of a move type consumed it, so a linear enum
@@ -91,10 +98,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Files are opened through their type: `File::open(p)`, `File::create(p)` and `File::append(p)` replace
   `fs::open`, `fs::create` and `fs::append`. A module of `std` may declare inherent impls of a `sal` type that it
   re-exports (`std.fs` for `File` of `sal.fs`). A call of a function that a module does not have, but one of its
-  types does, names the member: `fs::open(p)` suggests `File::open(..)` (the fix), `fs::read_text(p)` the method
-  `p.read_text()`.
+  types does, names the member: `fs::open(p)` suggests `File::open(..)` (the fix), `fs::read_link(p)` the method
+  `p.read_link()`.
 - `std.path` moved into `std.fs` as `std.fs.path`, with the borrowed path type `Path` (`@implicit ext []char`):
-  `p.read_text()`, `p.exists()`, `p.parent()`, `p.join("x")`. String literals and `[char]` convert to `Path`
+  `p.exists()`, `p.parent()`, `p.join("x")`. String literals and `[char]` convert to `Path`
   (a value converts to an `@implicit` ext type through its representation).
 - Text and arrays convert implicitly to growable arrays where one is expected: a string literal or another link to
   an array of copy elements `&[T; N]` and an array `[T; N]` (its elements are moved, or copied) become a new `[T]`,
