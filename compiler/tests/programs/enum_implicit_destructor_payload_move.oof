@@ -1,0 +1,29 @@
+//@ compile-fail: cannot move the field `l` of `E::A` out of the enum: the `@implicit` destructor of `E` would not run
+// Moving a payload out of an enum consumes the enum as a whole, without its destructor. For a type with an
+// `@implicit` destructor that would skip the destructor silently, so it is a compile error (review finding: the
+// destructor of `E` never ran); `enum_implicit_destructor_match_link.oof` matches a link instead.
+use std.io
+
+@affine struct Leaf(i32 id)
+
+@affine enum E(A(*Leaf l), B)
+
+impl E {
+    @implicit pub u0 drop(Self self) {
+        match &self {
+            E::A(l) => io::println("drop E::A with leaf %", l.id),
+            E::B => io::println("drop E::B"),
+        }
+    }
+}
+
+u0 sink(*Leaf l) { io::println("sink %", l.id) }
+
+u8 main() {
+    e := E::A(new Leaf(7))
+    match e {
+        E::A(l) => sink(l),
+        E::B => io::println("b"),
+    }
+    0
+}

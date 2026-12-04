@@ -77,7 +77,9 @@ selected — that is, after its guard has succeeded:
   leaves it moved-out (as a whole), and the payload fields of the matched variant that are not moved out are
   destroyed when the bindings are established. If no binding moves, the scrutinee is unchanged. A payload can be
   moved only out of an enum held by a variable, a field of one, or an object owned by one, not out of an enum
-  nested in another payload.
+  nested in another payload. Because the moved-out enum is consumed as a whole, its destructor does not run; so no
+  payload can be moved out of an enum with an `@implicit` destructor (*since 0.0.6*, a compile error naming the
+  destructor): match a link to it (`match &e { .. }`) instead, or declare the payload field optional and take it.
 - This holds for an optional place reached through a link as well (`*l`, `l.f`): moving out of it leaves `none`,
   which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
 - If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without
