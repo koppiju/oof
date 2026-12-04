@@ -14,8 +14,10 @@ argument (`--report=json`, not `--report json`), except `-o <output>`.
 | `--static` | build, check | static mode for the whole program: every remaining runtime check is an error, except bounds checks; *since 0.0.6* the checks of `assume` statements too | off |
 | `--static=bounds` | build, check | as `--static`, and remaining bounds checks are errors too | off |
 | `--no-cycle-checks` | build, check | remove the ownership cycle checks (`O`) and the bookkeeping only they need. Ownership cycles are then not detected: objects in a cycle are never destroyed (a leak, and their destructors never run). The report and its summary state how many checks were disabled | off: cycle checks are on |
-| `--ownership-repr=parent` | build | each object stores its ownership parent: moving an owner is O(1) | ✓ |
-| `--ownership-repr=label` | build | ownership is tracked by labels of the ownership forest (an alternative representation, for experiments) | |
+| `--ownership-repr=parent` | build, check | each object stores its ownership parent: moving an owner is O(1), an ownership check walks the parents of the destination | ✓ |
+| `--ownership-repr=label` | build, check | each object stores the root of its ownership tree: a check is one comparison, moving an owner relabels the moved subtree (for experiments) | |
+| `--ownership-repr=descent` | build, check | *since 0.0.6*: nothing is stored; an ownership check visits the objects the moved value owns, and the ownership bookkeeping disappears (also from the report) | |
+| `--ownership-repr=interleaved` | build, check | *since 0.0.6*: ownership parents, and a check runs the parent walk and the descent in turn | |
 | `--diagnostics=pretty` | build, check | errors, warnings and the text report with source excerpts | ✓ |
 | `--diagnostics=plain` | build, check | one line per location (`file:line:col: error: message`), stable for scripts | |
 | `--color=auto` | build, check | colours if the output is a terminal and `NO_COLOR` is not set | ✓ |

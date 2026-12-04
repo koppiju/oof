@@ -81,7 +81,7 @@ the ownership forest, the thread's lock count), and the result is `false` where 
 read that metadata, the compiler keeps maintaining it where a predicate may observe it. Where the analysis proves
 the check, the predicate is the constant `true` (for `owns`: `false`) and costs nothing.
 
-`owns` is answered by walking the objects the value at `p` owns, in both representations of the ownership forest
+`owns` is answered by walking the objects the value at `p` owns, in every lowering of the ownership check
 (O(size of the value)); it changes nothing.
 
 ### Facts from predicates

@@ -9,7 +9,7 @@
 //!   ownership ancestor of `h`;
 //! - `oof_relabel_N` (label representation only): every object owned by the value, *transitively* (through owners),
 //!   gets the ownership root `h`;
-//! - `oof_owns_N`: the test of `owns` (D104), in both representations — no object or element storage owned by the
+//! - `oof_owns_N`: the test of `owns` (D104), in every lowering — no object or element storage owned by the
 //!   value, transitively, may be `h` (a descent through the owned objects: O(size of the value), and it changes
 //!   nothing, unlike the `O` check of the label representation).
 //!

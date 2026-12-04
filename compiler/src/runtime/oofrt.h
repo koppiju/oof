@@ -316,8 +316,8 @@ static inline oofrt_header *oofrt_untag_storage(oofrt_header *p) {
 /* Measurement hooks of the ownership forest, no-ops unless defined before this header is included (the benchmark
  * tooling counts with them): OOFRT_OWNERSHIP_CHECK once per executed ownership check (`O`; the generated code calls
  * it), OOFRT_OWNERSHIP_STEP once per step of its walk (per ancestor visited with ownership parents, per object
- * relabelled with root labels), OOFRT_OWNERSHIP_UPDATE once per object whose parent or root label a bookkeeping
- * operation (`o`) writes. */
+ * relabelled with root labels, per root visited by a descent), OOFRT_OWNERSHIP_UPDATE once per object whose parent
+ * or root label a bookkeeping operation (`o`) writes. */
 #ifndef OOFRT_OWNERSHIP_CHECK
 #define OOFRT_OWNERSHIP_CHECK() ((void)0)
 #endif

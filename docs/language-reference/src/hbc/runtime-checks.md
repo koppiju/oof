@@ -45,7 +45,7 @@ Since 0.0.6 its emptiness is a static obligation (D100): an array not proven emp
 |---|---|---|---|
 | `l` | increment / decrement of a link count | link count of the target root | `L`, `R` |
 | `a` | registration of a held view (of a `lock` block, or of a context for as long as it runs) | access state of the root | `A` |
-| `o` | update of the ownership parent (or root, see [the ownership forest](ownership-forest.md#representations)) | ownership parent (root) of a heap object | `O` |
+| `o` | update of the ownership parent (or root, see [the ownership forest](ownership-forest.md#representations)) | ownership parent (root) of a heap object | `O` (not with `--ownership-repr=descent`, *since 0.0.6*) |
 
 ## Metadata
 
@@ -53,7 +53,8 @@ The metadata is stored in a header in front of the storage root:
 
 - a link count (one machine word),
 - an access state (one machine word; number of held shared views, or a marker for a held exclusive view),
-- the ownership parent or, with `--ownership-repr=label`, the ownership root (one pointer, heap objects only).
+- the ownership parent or, with `--ownership-repr=label`, the ownership root (one pointer, heap objects only; since
+  0.0.6 not used by checks lowered as a [descent](ownership-forest.md#descent)).
 
 Until 0.0.5 the header had a fourth field, an availability mask of the fields moved out through links, maintained by
 the bookkeeping `i`. Since 0.0.6 no field can be moved out through a link unless it is optional, and the field and
@@ -77,9 +78,10 @@ knowing the type of the root.
   - the **link count**: a lifetime or relocation check that inspects such a root, if a counted link may point into
     roots of the type (otherwise the count is known to be zero);
   - the **access state**: a view registration, access check or lock acquisition on a place in such a root;
-  - the **ownership parent**: an ownership check or parent update on an object that can be in the same ownership tree
-    as such a root (the ownership forest is walked across objects, so the types that can own one another keep or lose
-    the field together).
+  - the **ownership parent**: an ownership check (unless it is lowered as a [descent](ownership-forest.md#descent),
+    which reads no header) or parent update on an object that can be in the same ownership tree as such a root (the
+    ownership forest is walked across objects, so the types that can own one another keep or lose the field
+    together).
 
   Link counting alone does not keep a header: a count that no check reads is not maintained.
 
