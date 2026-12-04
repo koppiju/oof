@@ -74,7 +74,9 @@ impl Socket {
 4. A struct or enum declared without `copy`, without `@affine` and without a written destructor gets the *provided*
    destructor `u0 drop(Self self) {}`: explicit, private and field-wise. Its fields must be affine in the declaring
    module. Moving the fields out of a value of such a type (unpacking it) consumes the value as well: the provided
-   destructor has nothing left to do (see [Structs](../items/structs.md#linear-structs)).
+   destructor has nothing left to do (see [Structs](../items/structs.md#linear-structs)). *Since 0.0.6* unpacking
+   consumes a value of any type without running its destructor, written or provided (see
+   [Unpacking](../expr/blocks.md#unpacking)): the code that unpacks it disposes of the fields.
 5. `@affine` promises implicit destruction everywhere: without a written destructor, the compiler provides an
    implicit, public, field-wise one (every field must be affine everywhere); a written one must be
    `@implicit pub` (see [Structs](../items/structs.md#affine-structs)).
