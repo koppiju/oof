@@ -376,11 +376,11 @@ fn library_checks_are_reported_at_the_calls_of_the_program() {
     assert!(!summary.contains("hbc:"), "{summary}");
 
     let (stdout, summary) = check_output("report_library_check_at_call.oof", &["--report=json"]);
-    assert!(summary.contains("hbc: 2 checks (1 relocation, 1 stack)"), "{summary}");
+    assert!(summary.contains("hbc: 1 check (1 relocation)"), "{summary}");
     let json: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
-    assert_eq!(json["summary"]["by_category"], serde_json::json!({ "relocation": 1, "stack": 1 }));
+    assert_eq!(json["summary"]["by_category"], serde_json::json!({ "relocation": 1 }));
     let s = &json["summary"];
-    assert_eq!(s["instrumented"].as_u64().unwrap() - s["eliminated"].as_u64().unwrap(), 2, "{s}");
+    assert_eq!(s["instrumented"].as_u64().unwrap() - s["eliminated"].as_u64().unwrap(), 1, "{s}");
     let items = json["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "{items:#?}");
     assert_eq!(items[0]["item"], "fib");

@@ -1,23 +1,3 @@
-Advice: runtime check P0001 in `fib`: `fib` calls itself, and the compiler cannot bound how deep the recursion goes
-    ╭─[ tests/programs/report_library_check_at_call.oof:14:7 ]
-    │
- 14 │ usize fib(usize n: n <= 300) {
-    │       ─┬─  
-    │        ╰─── stack check
-    │
-    ├─[ tests/programs/report_library_check_at_call.oof:17:17 ]
-    │
- 17 │     else { r := fib(n - 1) + fib(n - 2); discard m.insert(n, r); r }
-    │                 ─────┬────  
-    │                      ╰────── calls itself here
-    │ 
-    │ Note 1: What is checked: when the function is entered, the program checks at run time that enough stack remains for everything that runs before the next such check. If not, the program panics instead of overflowing the stack.
-    │ 
-    │ Note 2: Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has one, and no parameter of the function gets smaller in every recursive call below a known bound.
-    │ 
-    │ Note 3: How to remove it: bound the depth with a parameter: an unsigned integer with a precondition (`u32 depth: depth <= 64`) that every recursive call passes as `depth - 1`; or replace the recursion by a loop with an explicit work list.
-────╯
-
 Advice: runtime check R0001 in `collections::Map[usize, usize]::insert` (called from `fib`): `push` onto `this.entries` may relocate its buffer, and the compiler cannot prove that no link or slice points into its elements
     ╭─[ tests/programs/report_library_check_at_call.oof:17:50 ]
     │
@@ -46,4 +26,4 @@ Advice: runtime check R0001 in `collections::Map[usize, usize]::insert` (called 
     │ Note 4: How to remove it: call `m.get_copy(&n)` instead of `m.get(&n)`: it returns a copy of the value instead of a link into the elements. The check disappears once your code takes no links into them.
 ────╯
 
-2 checks (1 relocation, 1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 44 of 46 runtime operations eliminated statically
+1 check (1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 45 of 46 runtime operations eliminated statically

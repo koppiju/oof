@@ -1,9 +1,4 @@
 fib (report_library_check_at_call.oof:14)
-  P0001  check           stack           report_library_check_at_call.oof:14:7
-         `fib` calls itself, and the compiler cannot bound how deep the recursion goes
-         What is checked: when the function is entered, the program checks at run time that enough stack remains for everything that runs before the next such check. If not, the program panics instead of overflowing the stack.
-         Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has one, and no parameter of the function gets smaller in every recursive call below a known bound.
-         How to remove it: bound the depth with a parameter: an unsigned integer with a precondition (`u32 depth: depth <= 64`) that every recursive call passes as `depth - 1`; or replace the recursion by a loop with an explicit work list.
   R0001  check           relocation      report_library_check_at_call.oof:17:50
          `push` onto `this.entries` may relocate its buffer, and the compiler cannot prove that no link or slice points into its elements
          What is checked: before the elements of the growable array may move, the program checks at run time that no link or slice points into them; if one does, it stops with a panic instead of leaving a dangling link.
@@ -14,4 +9,4 @@ fib (report_library_check_at_call.oof:14)
          Called at: report_library_check_at_call.oof:17:50 `m.insert(n, r)`
          Link from: report_library_check_at_call.oof:16:23 `m.get(&n)`: returns a link that may point into the elements (R0001)
 
-2 checks (1 relocation, 1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 44 of 46 runtime operations eliminated statically
+1 check (1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 45 of 46 runtime operations eliminated statically

@@ -1,5 +1,5 @@
 //@ run
-//@ report: 2 checks (1 relocation, 1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 44 of 46 runtime operations eliminated statically
+//@ report: 1 check (1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 45 of 46 runtime operations eliminated statically
 //@ report: R0001  check           relocation      report_library_check_at_call.oof:17:50
 //@ report: Inside: `collections::Map[usize, usize]::insert` at <std.collections>:
 //@ report: Link from: report_library_check_at_call.oof:16:23 `m.get(&n)`: returns a link that may point into the elements (R0001)
