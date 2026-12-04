@@ -228,3 +228,40 @@ impl Dir {
     /// Closes the directory: `d->close()`. Consumes the handle, which is released also when closing fails.
     pub u0 close(Self d) !FsErr
 }
+
+/// An open directory by which its entries are listed, opened and removed: names given to its methods are resolved in
+/// this directory, whatever happens to the path it was opened by. A name is a single entry: not empty, not `.` or `..`,
+/// without `/` (`INVALID` otherwise), so a handle never reaches outside its directory, and symbolic links are never
+/// followed. For walking a tree that another process may change at the same time (`Path::remove_dir_all`). Linear: it
+/// must be closed with `h->close()`.
+@linear
+pub struct DirHandle
+
+/// Opens the directory `path` as a handle, not through a symbolic link at its last component (links on the way to it
+/// are followed). The caller owns the returned handle and must close it. Errors: `NOT_DIR` (also for a symbolic link),
+/// `NOT_FOUND`, `DENIED`, `TOO_MANY`, `INVALID`, `OTHER`.
+pub DirHandle open_dir_handle([]char path) !FsErr
+
+impl DirHandle {
+    /// Opens the subdirectory `name` of this directory as a handle, not following a symbolic link: `NOT_DIR` if the
+    /// entry is no directory, also when it is a link to one. The caller owns the returned handle. Errors: `NOT_DIR`,
+    /// `NOT_FOUND`, `DENIED`, `TOO_MANY`, `INVALID` (no single entry name), `OTHER`.
+    pub DirHandle .open_subdir([]char name) !FsErr
+
+    /// A stream over the entries of this directory, from the first one, which the caller owns and must close. It reads
+    /// through a duplicate of the handle's descriptor, so the handle stays usable while and after it is read. Errors:
+    /// `TOO_MANY`, `OTHER`.
+    pub Dir .entries() !FsErr
+
+    /// Removes the entry `name` of this directory that is no directory: a file, or a symbolic link itself, never its
+    /// target. Errors: `IS_DIR` for a directory, `NOT_FOUND`, `DENIED`, `BUSY`, `INVALID` (no single entry name),
+    /// `OTHER`.
+    pub u0 mut.remove_file([]char name) !FsErr
+
+    /// Removes the empty subdirectory `name` of this directory. Errors: `NOT_EMPTY`, `NOT_DIR` (also for a symbolic
+    /// link), `NOT_FOUND`, `DENIED`, `BUSY`, `INVALID` (no single entry name), `OTHER`.
+    pub u0 mut.remove_dir([]char name) !FsErr
+
+    /// Closes the handle: `h->close()`. Consumes it, which is released also when closing fails.
+    pub u0 close(Self h) !FsErr
+}

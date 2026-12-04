@@ -112,8 +112,9 @@ impl Path {
 
     /// Removes the directory with everything in it (`rm -r`). Symbolic links inside are removed, not followed; the
     /// path itself may be a symbolic link, which is removed alone. `NOT_DIR` for a file. Stops at the first error,
-    /// leaving what was not removed yet. Not meant for directories that another process changes at the same time:
-    /// it might then follow a link that replaced a directory after it was examined.
+    /// leaving what was not removed yet. Safe when another process changes the tree at the same time: a directory
+    /// replaced by a symbolic link while it is removed is removed as a link, nothing outside the tree is touched.
+    /// Holds one open descriptor per directory level (`TOO_MANY` where the depth exceeds the limit of open files).
     pub u0 .remove_dir_all() !FsErr { remove_dir_all(*this)! }
 
     /// Copies the contents and the permission bits of the file to `to`, replacing a file `to` if it exists. Returns
@@ -386,36 +387,119 @@ u0 create_dir_unless_there([]char p) !FsErr {
 }
 
 /// Removes the directory `p` with its contents, or `p` alone if it is a symbolic link; `NOT_DIR` for anything else.
+///
+/// The walk is safe against other processes changing the tree at the same time (the race of CVE-2022-21658, where a
+/// directory examined by its path is replaced by a symbolic link before it is entered): every directory is opened
+/// relative to the handle of its parent without following links (`DirHandle::open_subdir`), and every entry is
+/// removed relative to the handle of its directory (`unlinkat`), which removes a link itself and never its target. A
+/// directory swapped for a link after it was listed is therefore found to be no directory and removed as a link; the
+/// walk never resolves a path through the tree, so nothing outside it is ever reached. Only `p` itself is resolved as
+/// a path, opened without following a link at its last component, and removed by path at the end (`rmdir` removes
+/// no link and no directory with entries).
 u0 remove_dir_all(Path p) !FsErr {
-    m := sal_fs::symlink_metadata(p)!
-    if m.kind == FileKind::Symlink {
+    root := sal_fs::open_dir_handle(p) catch e {
+        if e != FsErr::NOT_DIR { oof e }
+        // a symbolic link (removed alone) or no directory
+        m := sal_fs::symlink_metadata(p)!
+        if m.kind != FileKind::Symlink { oof FsErr::NOT_DIR }
         sal_fs::remove_file(p)!
-    } else if m.kind == FileKind::Dir {
-        remove_tree(p)!
-    } else {
-        oof FsErr::NOT_DIR
+        return
+    }
+    empty(root)!
+    sal_fs::remove_dir(p)!
+}
+
+/// Empties the directory `root` and closes its handle, also on an error.
+u0 empty(sal_fs::DirHandle root) !FsErr {
+    mut dirs := new [sal_fs::DirHandle]
+    empty_tree(root, &mut dirs) catch e {
+        // the handles are only read, never written: closing them loses nothing, so a failure to close is ignored
+        while some(dir) = dirs.pop() { dir->close() catch {} }
+        oof e
+    }
+    while some(dir) = dirs.pop() { dir->close() catch {} }
+}
+
+/// A directory of the walk of `empty_tree` besides its handle: its name in its parent and those of its
+/// subdirectories that are still to be emptied and removed.
+struct Pending([char] name, [[char]] subdirs)
+
+/// Empties the directory `root` (closing its handle), depth first and without recursion: `dirs` holds the handles of
+/// the open directories from `root` down to the one being emptied, so the stack needed does not grow with the depth
+/// of the tree, but one descriptor stays open per level (`TOO_MANY` where the depth exceeds the process's limit of
+/// open files). Every handle the walk still holds is in `dirs` when it returns, also on an error, for the caller to
+/// close.
+u0 empty_tree(sal_fs::DirHandle root, &mut [sal_fs::DirHandle] dirs) !FsErr {
+    // `frames[i]` belongs to `dirs[i]`
+    mut frames := new [Pending]
+    descend(root, new [char], dirs, &mut frames)!
+    loop {
+        mut frame := frames.pop() ?? return
+        mut dir := dirs.pop() ?? return
+        if some(name) = frame.subdirs.pop() {
+            opened := open_or_remove(&mut dir, name) catch e {
+                dirs.push(dir)
+                oof e
+            }
+            dirs.push(dir)
+            frames.push(frame)
+            if some(child) = opened { descend(child, name, dirs, &mut frames)! }
+        } else {
+            // emptied: close it and remove it from its parent (the root is removed by the caller)
+            dir->close()!
+            mut up := dirs.pop() ?? return
+            up.remove_dir(frame.name) catch e {
+                dirs.push(up)
+                oof e
+            }
+            dirs.push(up)
+        }
     }
 }
 
-/// Removes the directory `root` with its contents: files and links by `remove_file`, then the directories, the deepest
-/// first. Iterative, so the stack needed does not grow with the depth of the tree.
-u0 remove_tree([]char root) !FsErr {
-    mut [[char]] pending = new [[char]]
-    pending.push(root.to_array())
-    // the directories in the order they were emptied: a directory comes after its parent
-    mut [[char]] emptied = new [[char]]
-    loop {
-        dir := pending.pop() ?? break
-        for name in read_dir(dir)! {
-            entry := join(dir, name)
-            m := sal_fs::symlink_metadata(entry)!
-            if m.kind == FileKind::Dir { pending.push(entry) } else { sal_fs::remove_file(entry)! }
-        }
-        emptied.push(dir)
+/// Removes the entries of the directory `dir` (named `name` in its parent) that are no directories, then pushes it
+/// onto the walk: its handle onto `dirs`, its remaining subdirectories onto `frames`. On an error, the handle is
+/// pushed alone.
+u0 descend(sal_fs::DirHandle dir, [char] name, &mut [sal_fs::DirHandle] dirs, &mut [Pending] frames) !FsErr {
+    mut d := dir
+    mut subdirs := new [[char]]
+    remove_files(&mut d, &mut subdirs) catch e {
+        dirs.push(d)
+        oof e
     }
-    loop {
-        dir := emptied.pop() ?? return
-        sal_fs::remove_dir(dir)!
+    dirs.push(d)
+    frames.push(Pending(name, subdirs))
+}
+
+/// Opens the subdirectory `name` of `dir`, or removes the entry and returns `none` if it is no directory (any more,
+/// e.g. replaced by a symbolic link since it was listed).
+?sal_fs::DirHandle open_or_remove(&mut sal_fs::DirHandle dir, []char name) !FsErr {
+    child := dir.open_subdir(name) catch e {
+        if e != FsErr::NOT_DIR { oof e }
+        dir.remove_file(name)!
+        return none
+    }
+    child
+}
+
+/// Removes the entries of `dir` that are no directories and appends the names of the others to `subdirs`. The names
+/// are read completely before the first removal: removing entries while a listing is read may make it skip others
+/// (macOS). Every entry is first removed as a file: a directory refuses (`IS_DIR`), which needs no kind from the
+/// listing (some file systems report none) and no second look at the entry that another process could change in
+/// between.
+u0 remove_files(&mut sal_fs::DirHandle dir, &mut [[char]] subdirs) !FsErr {
+    mut stream := dir.entries()!
+    mut names := new [[char]]
+    read_names(&mut stream, &mut names) catch e {
+        stream->close() catch {}
+        oof e
+    }
+    stream->close()!
+    for name in names {
+        dir.remove_file(name) catch e {
+            if e != FsErr::IS_DIR { oof e }
+            subdirs.push(name)
+        }
     }
 }
 

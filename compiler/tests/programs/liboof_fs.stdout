@@ -24,6 +24,8 @@ create_dir_all through a file: true
 canonical: absolute true, same name true
 remove_dir_all on a file: NOT_DIR
 tree removed: true, link inside not followed: true
+root link removed alone: true, tree intact true
+tree with links removed: true, outside kept: keep, 1 entry
 read missing: NOT_FOUND
 write into a missing directory: NOT_FOUND
 list missing: NOT_FOUND

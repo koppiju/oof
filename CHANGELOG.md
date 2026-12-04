@@ -128,6 +128,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   permission bits of the file (`permissions`, after `kind`); new `File` methods `read_at`, `write_at`, `position`,
   `set_len`, `sync_data`, `metadata` and `set_permissions`, and functions `set_permissions`, `real_path`, `symlink`
   and `read_link`.
+- `p.remove_dir_all()` is safe when another process changes the tree at the same time (the symbolic link race of
+  CVE-2022-21658): it walks the tree by directory handles, opening each directory relative to its parent without
+  following links and removing each entry relative to its directory, so a directory replaced by a link while the
+  tree is removed is removed as a link and nothing outside the tree is reached. It holds one open descriptor per
+  directory level. `sal.fs` has the handle for this, `DirHandle` (`open_dir_handle`, `h.open_subdir(name)`,
+  `h.entries()`, `h.remove_file(name)`, `h.remove_dir(name)`, `h->close()`).
 
 ## 0.0.4 — 2026-11-26
 

@@ -81,6 +81,80 @@ u0 directories() !fs::FsErr {
     fs::remove_dir(dir) catch e { io::println(f"remove twice: {e}") }
 }
 
+// The number of entries the stream `d` lists; closes it.
+usize count_entries(fs::Dir d) !fs::FsErr {
+    mut stream := d
+    mut [char; 256] name = ['\0'; 256]
+    mut usize n = 0
+    loop {
+        e := stream.next(&mut name) catch e {
+            stream->close() catch {}
+            oof e
+        }
+        if e == none { break }
+        n += 1
+    }
+    stream->close()!
+    n
+}
+
+// Prints the error of `open_subdir(name)` on `h`, which must fail.
+u0 refused_subdir(&fs::DirHandle h, []char name) {
+    sub := h.open_subdir(name) catch e {
+        io::println(f"open_subdir {name}: {e}")
+        return
+    }
+    io::println("unexpected: opened")
+    sub->close() catch {}
+}
+
+// The operations of the directory handle `h` on `dir`, which holds the directory `sub` and the file `file`.
+// `outside` is a directory with the file `kept` that no operation may reach.
+u0 handle_operations(&mut fs::DirHandle h, []char dir, []char outside) !fs::FsErr {
+    io::println(f"entries {count_entries(h.entries()!)!}, listed again {count_entries(h.entries()!)!}")
+    h.open_subdir("sub")!->close()!
+    refused_subdir(h, "file")
+    refused_subdir(h, "..")
+    refused_subdir(h, "sub/x")
+    refused_subdir(h, "")
+    h.remove_file("sub") catch e { io::println(f"remove_file of a directory: {e}") }
+    // another process replaces the listed directory by a link to `outside`: the handle never follows it
+    fs::remove_dir(f"{dir}/sub")!
+    fs::symlink(outside, f"{dir}/sub")!
+    refused_subdir(h, "sub")
+    h.remove_dir("sub") catch e { io::println(f"remove_dir of a link: {e}") }
+    h.remove_file("sub")!
+    h.remove_file("file")!
+    [char] kept = f"{outside}/kept"
+    io::println(f"outside kept: {fs::metadata(kept)!.kind}, entries left {count_entries(h.entries()!)!}")
+}
+
+// Directory handles: entries listed, opened and removed relative to an open directory, symbolic links never followed.
+u0 directory_handles() !fs::FsErr {
+    dir := temp_path("handles")
+    outside := temp_path("outside")
+    fs::create_dir(dir)!
+    fs::create_dir(outside)!
+    fs::open(f"{outside}/kept", fs::OpenFlags(false, true, true, false, false, false, 0o666))!->close()!
+    fs::create_dir(f"{dir}/sub")!
+    fs::open(f"{dir}/file", fs::OpenFlags(false, true, true, false, false, false, 0o666))!->close()!
+    fs::symlink(dir, f"{outside}/link")!
+    discard fs::open_dir_handle(f"{outside}/link") catch e {
+        io::println(f"open_dir_handle of a link: {e}")
+        fs::open_dir_handle(dir)!
+    }->close()!
+    mut h := fs::open_dir_handle(dir)!
+    handle_operations(&mut h, dir, outside) catch e {
+        h->close() catch {}
+        oof e
+    }
+    h->close()!
+    fs::remove_dir(dir)!
+    fs::remove_file(f"{outside}/link")!
+    fs::remove_file(f"{outside}/kept")!
+    fs::remove_dir(outside)!
+}
+
 // The metadata of `path`, or the error printed.
 u0 show_missing([]char path) {
     m := fs::metadata(path) catch e {
@@ -104,6 +178,7 @@ u8 main() {
     discard console::write_out("console out\n")!!
     files()!!
     directories()!!
+    directory_handles()!!
     show_missing("/no/such/file")
     open_missing("/no/such/dir/file")
     t := time::monotonic_ns()
