@@ -16,6 +16,10 @@
 //!
 //! A computation of two constants is a constant too (`N / 2` of a constant global `N`).
 //!
+//! *Overflow.* The same rules exclude the overflow of the unsigned `x = i * y` and `e = x + j` they bound: the result
+//! is at most `p`, a value of the same type that exists ([`Bounds::bounded_by_product`]): after `p = n * n` the index
+//! `i * n + j` (`i, j < n`) is computed unchecked.
+//!
 //! (The rules hold for the values as mathematical integers, which is what the order facts relate: see `signed`.)
 
 use super::order::Order;
@@ -67,6 +71,25 @@ impl Bounds<'_> {
             }
         }
         out
+    }
+
+    /// Whether the unsigned `d = a op b` (`*` or `+`) cannot overflow by the product rules: its result is at most a
+    /// product `p` of the type of `d` computed before (see the module documentation).
+    pub(super) fn bounded_by_product(&self, s: &State, order: &Order, d: Local, op: BinOp, a: &Val, b: &Val) -> bool {
+        if !self.is_unsigned(d) {
+            return false;
+        }
+        let ty = self.body.local(d).ty;
+        let of_type = |p: &Val| matches!(p, Val::L(p) if self.body.local(*p).ty == ty);
+        let bounds = match op {
+            BinOp::Mul => products(s, order, &Val::L(d), a, b),
+            BinOp::Add => sums(s, order, &Val::L(d), a, b),
+            _ => return false,
+        };
+        bounds.iter().any(|f| match f {
+            Fact::Lt(_, p) | Fact::Le(_, p) | Fact::SumAtMost { bound: p, .. } => of_type(p),
+            _ => false,
+        })
     }
 
     /// `Eq(d, e)` for the earlier results `e` of `a op b` (of the type of `d`) that still hold.

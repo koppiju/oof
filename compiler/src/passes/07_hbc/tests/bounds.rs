@@ -1,6 +1,7 @@
 //! Bounds checks (`B`).
 
 use super::*;
+use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Rvalue, StatementKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -616,6 +617,29 @@ fn bounds_constant_globals_are_constants() {
     assert!(run(&src("usize N = 10", "g()")).all_proven("f", RtKind::BoundsCheck));
     let changed = src("@tls mut usize N = 10", "N = 100");
     assert_eq!(run(&changed).reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
+
+/// The product rule also excludes the overflow of what it bounds: `i * n` and `i * n + j` are at most `n * n`, which
+/// was computed (checked) before, so only that product keeps its overflow check.
+#[test]
+fn products_below_a_computed_product_cannot_overflow() {
+    let src = |rows: &str| {
+        format!(
+            "u0 f(usize n) {{ mut c := new [i64]\n for _ in 0..(n * n) {{ c.push(0) }}\n \
+             for i in 0..{rows} {{ for j in 0..n {{ c[i * n + j] = 1 }} }}\n}}\nu8 main() {{ 0 }}"
+        )
+    };
+    let checked = |o: &Out| -> Vec<BinOp> {
+        let statements = o.mir.bodies[&o.def("f")].blocks.iter().flat_map(|bb| &bb.statements);
+        let ops = statements.filter_map(|st| match &st.kind {
+            StatementKind::Assign(_, Rvalue::Binary(op @ (BinOp::Add | BinOp::Mul), ..)) => Some(*op),
+            _ => None,
+        });
+        ops.collect()
+    };
+    assert_eq!(checked(&run(&src("n"))), vec![BinOp::Mul]);
+    // a row past the last: `i * n` may exceed `n * n`
+    assert_eq!(checked(&run(&src("(n + 1)"))).iter().filter(|op| **op == BinOp::Mul).count(), 2);
 }
 
 /// A row-major index `i * n + j` with `i < n` and `j < n` is below the product `n * n` (the length of the array of
