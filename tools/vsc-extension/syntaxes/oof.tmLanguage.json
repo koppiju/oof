@@ -146,25 +146,28 @@
       ]
     },
     "fstrings": {
-      "name": "string.quoted.double.format.oof",
       "begin": "\\bf\"",
       "beginCaptures": {
         "0": {
-          "name": "punctuation.definition.string.begin.oof"
+          "name": "string.quoted.double.format.oof punctuation.definition.string.begin.oof"
         }
       },
       "end": "\"|$",
       "endCaptures": {
         "0": {
-          "name": "punctuation.definition.string.end.oof"
+          "name": "string.quoted.double.format.oof punctuation.definition.string.end.oof"
         }
       },
       "patterns": [
         {
+          "name": "string.quoted.double.format.oof",
+          "match": "[^{}\"\\\\]+"
+        },
+        {
           "include": "#escapes"
         },
         {
-          "name": "constant.character.escape.brace.oof",
+          "name": "string.quoted.double.format.oof constant.character.escape.brace.oof",
           "match": "\\{\\{|\\}\\}"
         },
         {
@@ -188,6 +191,10 @@
           "patterns": [
             {
               "include": "$self"
+            },
+            {
+              "name": "variable.other.readwrite.oof",
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
             }
           ]
         }

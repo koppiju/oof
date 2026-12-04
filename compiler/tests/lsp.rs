@@ -713,6 +713,14 @@ fn semantic_tokens_colour_as_own_and_unsafe_and_f_string_holes() {
     assert_eq!(kinds("unsafe"), vec!["keyword"], "{tokens:?}");
     // `discard` has the colour of control flow too
     assert_eq!(kinds("discard"), vec!["keyword"], "{tokens:?}");
+    // names in the holes are classified like everywhere else
+    assert_eq!(kinds("x").len(), 5, "{tokens:?}");
+    assert!(kinds("x").iter().all(|k| k == "variable"), "{tokens:?}");
+    let text = "use std.io\nu8 main() {\n    for i in 0 .. 3usize {\n        io::println(f\"factorial({i})\")\n    }\n    0\n}\n";
+    client.change(&main, 2, text);
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let hole: Vec<_> = tokens.iter().filter(|(t, _, _)| t == "i").map(|(_, ty, _)| ty.as_str()).collect();
+    assert_eq!(hole, ["variable", "variable"], "{tokens:?}");
     client.shutdown();
 }
 
@@ -1023,6 +1031,12 @@ fn completion_offers_re_exported_items() {
     let items = labels(&mut client, text, "use std.fs::");
     assert!(expected.iter().all(|e| items.iter().any(|i| i == e)), "{items:?}");
     assert!(!items.iter().any(|i| i == "FileKind" || i == "OpenFlags"), "{items:?}");
+    // after `use std.fs.` the same items are offered as `::File` (accepting one corrects the separator), next to
+    // the submodule `path`
+    let text = "use std.fs.\nu8 main() { 0 }\n";
+    let items = labels(&mut client, text, "use std.fs.");
+    assert!(expected.iter().all(|e| items.iter().any(|i| *i == format!("::{e}"))), "{items:?}");
+    assert!(items.iter().any(|i| i == "path"), "{items:?}");
     // `std.fs` is loaded
     let text = "use std.fs\nuse std.fs::{ \nu8 main() { 0 }\n";
     let items = labels(&mut client, text, "std.fs::{ ");
