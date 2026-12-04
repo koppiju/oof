@@ -103,6 +103,99 @@ fn ownership_put_back_through_reassigned_link_stays() {
     assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
 }
 
+/// A tree node type used by the tests of the ancestor and sibling rules.
+const TREE: &str = "@affine struct Tree(i32 v, ?*Tree left, ?*Tree right)\n";
+
+/// The ancestor rule: an owner taken from below the destination can be installed there (unlinking a list node).
+#[test]
+fn ownership_install_above_the_place_of_origin() {
+    let o = run(&format!(
+        "{NODE}u0 unlink(&mut Node p) {{ mut ?*Node victim = p.next\n\
+         if some(mut v) = victim {{ p.next = v.next }} }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(o.all_proven("unlink", RtKind::OwnershipCheck));
+    assert!(o.all_proven("unlink", RtKind::ParentUpdate));
+}
+
+/// A rotation through a cursor link: every install is above or beside the place its value was taken from.
+#[test]
+fn ownership_rotation_through_a_cursor_link() {
+    let o = run(&format!(
+        "{TREE}u0 rotate(&mut ?*Tree slot) {{ mut ?*Tree taken = *slot\n\
+         if some(mut n) = taken {{ mut ?*Tree lo = n.left\n\
+         if some(mut l) = lo {{ n.left = l.right\n l.right = some(n)\n *slot = some(l) }}\n\
+         else {{ *slot = some(n) }} }} }}\n\
+         u8 main() {{ 0 }}"
+    ));
+    assert!(o.all_proven("rotate", RtKind::OwnershipCheck));
+}
+
+/// `take the left subtree of t, then install it below the right child` with the statements of `body`.
+fn swing(body: &str) -> String {
+    format!("{TREE}u0 swing(&mut Tree t, &mut Tree other) {{ {body} }}\nu8 main() {{ 0 }}")
+}
+
+/// The sibling rule: an owner taken from below one field of an object can be installed below another field,
+/// also through a link derived from the object.
+#[test]
+fn ownership_install_beside_the_place_of_origin() {
+    let o = run(&swing("mut ?*Tree l = t.left\n if some(x) = l { if some(r) = &mut t.right { r.left = some(x) } }"));
+    assert!(o.all_proven("swing", RtKind::OwnershipCheck));
+}
+
+/// A link derived from the base says nothing once an owner may have been moved out from between the two: here
+/// the destination lies inside the moved value itself.
+#[test]
+fn ownership_derived_link_is_forgotten_when_owners_are_moved_out() {
+    let o = run(&swing("if some(r) = &mut t.right { mut ?*Tree x = t.right\n if some(y) = x { r.left = some(y) } }"));
+    assert!(!o.reasons("swing", RtKind::OwnershipCheck).is_empty());
+}
+
+/// An owner taken from below another object says nothing about the destination.
+#[test]
+fn ownership_install_below_an_unrelated_base_stays() {
+    let o = run(&swing(
+        "mut ?*Tree l = other.left\n if some(x) = l { if some(r) = &mut t.right { r.left = some(x) } }",
+    ));
+    assert!(!o.reasons("swing", RtKind::OwnershipCheck).is_empty());
+}
+
+/// A value that received owners of unknown origin in between may own the destination.
+#[test]
+fn ownership_install_beside_after_foreign_install_stays() {
+    let o = run(&swing(
+        "mut ?*Tree l = t.left\n if some(mut x) = l { x.left = other.left\n \
+         if some(r) = &mut t.right { r.left = some(x) } }",
+    ));
+    assert!(!o.reasons("swing", RtKind::OwnershipCheck).is_empty());
+    // owners that come from below the same base keep the fact
+    let o = run(&swing(
+        "mut ?*Tree l = t.left\n if some(mut x) = l { x.left = t.right\n t.right = some(x) }",
+    ));
+    assert!(o.all_proven("swing", RtKind::OwnershipCheck));
+}
+
+/// A destination behind a stored link is not below the base: the link may lead anywhere, also into the moved value.
+#[test]
+fn ownership_destination_behind_a_stored_link_stays() {
+    let o = run(
+        "@affine struct Tree(i32 v, ?*Tree left, ?&mut Tree other)\n\
+         u0 f(&mut Tree t) { mut ?*Tree l = t.left\n\
+         if some(x) = l { t.other?!.left = some(x) } }\nu8 main() { 0 }",
+    );
+    assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
+}
+
+/// The base must not be reassignable through a link to it.
+#[test]
+fn ownership_addressed_base_stays() {
+    let o = run(&format!(
+        "{TREE}u0 f(&mut Tree a, &mut Tree b) {{ mut &mut Tree c = a\n &mut &mut Tree cc = &mut c\n\
+         mut ?*Tree l = c.left\n *cc = b\n if some(x) = l {{ c.right = some(x) }} }}\nu8 main() {{ 0 }}"
+    ));
+    assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
+}
+
 /// An owner installed through a link into an element of a growable array: the destination root is the element
 /// storage, which records the holder of the handle; an object that can own the holder needs a check.
 #[test]

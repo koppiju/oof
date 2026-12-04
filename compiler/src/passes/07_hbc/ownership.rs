@@ -16,11 +16,15 @@
 //!    is dereferenced), and `x` is held by a different local. Distinct locals are distinct ownership roots, so
 //!    their subtrees are disjoint (forest invariant) and `X`, being the root of its own tree, is no ancestor of
 //!    `Y`, which lies in the tree of `z`.
-//! 4. **Place of origin.** `x` was moved out of a heap place whose container is the target of the local `b`, `d`'s
-//!    container is the target of `b` as well, and since the move no edge can have been added to the ownership forest
-//!    (no install into a heap object, no call). Before the move, the container held the owner of `X`, so it is not
-//!    in `X`'s subtree, and removing edges cannot change that (sub-module `origins`, with the full argument). This
-//!    covers "take, inspect, put back" code such as `l = n.next; if some(mut x) = l { x.v += 1; n.next = some(x) }`.
+//! 4. **Place of origin.** `x` was moved out of a place below the target of a local `b` (a link or an owner), and
+//!    `d` is reached through owners only from the target of `b`, or from a link derived from `b` by owner
+//!    projections. The moved objects lay strictly below the root `b` points into, so they do not own it, and
+//!    nothing installed into their subtrees since could have changed that; the destination lies in that root or
+//!    below it, and the moved objects are ownership roots, so they cannot own it (sub-module `origins`, with the
+//!    facts, their transfer and the full argument). This covers "take, inspect, put back"
+//!    (`l = n.next; if some(mut x) = l { x.v += 1; n.next = some(x) }`), installing a value above the place it was
+//!    taken from (unlinking a list node, lifting a child, rotations through a cursor link: the *ancestor rule*) and
+//!    installing it beside that place (the *sibling rule*).
 //!
 //! *Soundness of erasing `o`.* An `O` check reads the ownership parents along the chain from its destination root
 //! upwards. Every object on that chain has a root type that can (transitively) own a possible root type of the
@@ -47,7 +51,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
-use origins::{OriginFlow, Origins, container_base};
+use origins::{OriginFlow, Provenance};
 
 /// Fresh locals with the holders of links into their subtrees.
 type Fresh = BTreeMap<Local, BTreeSet<Local>>;
@@ -328,7 +332,7 @@ impl<'r> Ownership<'r> {
         }
     }
 
-    fn classify(&self, s: &Fresh, origins: &Origins, owner: &Place, dest: &Place) -> Verdict {
+    fn classify(&self, s: &Fresh, origins: &Provenance, owner: &Place, dest: &Place) -> Verdict {
         let rel = self.rel;
         let Some(roots) = dest_roots(rel, self.body, dest) else { return Verdict::Proven };
         // 1. type-level reachability
@@ -361,10 +365,7 @@ impl<'r> Ownership<'r> {
         }
         // 4. place of origin
         if let Some(t) = owner_local
-            && let Some(origin) = origins.get(&t)
-            && let Some(b) = container_base(dest)
-            && container_base(origin) == Some(b)
-            && !self.addressed.contains(&b)
+            && origins.installs_below_origin(rel, self.body, t, dest, &self.addressed)
         {
             return Verdict::Proven;
         }
@@ -420,7 +421,7 @@ impl<'r> Ownership<'r> {
             same_on_all_edges(self.body, b, Some(s))
         };
         let ins = forward(self.body, Fresh::new(), &join, &transfer);
-        let origin_flow = OriginFlow { rel: self.rel, body: self.body };
+        let origin_flow = OriginFlow { rel: self.rel, body: self.body, addressed: &self.addressed };
         let origin_ins = origin_flow.run();
         let mut out = HashMap::new();
         for (b, (s, o)) in ins.into_iter().zip(origin_ins).enumerate() {

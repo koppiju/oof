@@ -250,8 +250,9 @@ pub fn hints(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
         RtKind::OwnershipCheck => {
             if has(ReasonKind::StoredLink) || has(ReasonKind::Parameter) {
                 out.push(
-                    "install owners through local owner variables instead of links, or install freshly allocated \
-                     objects (`new`)"
+                    "install owners through local owner variables instead of links, install freshly allocated \
+                     objects (`new`), or take the owner from below the destination in the same function (through \
+                     the same link, without a call in between)"
                         .to_string(),
                 );
             } else {
