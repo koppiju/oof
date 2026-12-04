@@ -119,7 +119,7 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 
-use self::lifetime::{LinkFlow, LiveLinks, LocalLinks, MustLinks, Retains};
+use self::lifetime::{LinkCreations, LinkFlow, LiveLinks, LocalLinks, MustLinks, Retains};
 use self::types::{TySet, TypeRel};
 
 /// Result of hybrid borrow checking.
@@ -484,11 +484,11 @@ impl Hbc<'_, '_> {
         }
         // heap roots whose count may be non-zero: linked by some link creation *and* targeted by a counted retain
         let retains = Retains::classify(rel, &mir.bodies, &links);
-        let linkable = lifetime::linkable_roots(rel, defs.iter().map(|d| &mir.bodies[d]));
-        let counted = linkable.intersection(&retains.counted_heap);
+        let creations = LinkCreations::of(rel, defs.iter().map(|d| &mir.bodies[d]));
+        let counted = creations.roots().intersection(&retains.counted_heap);
         let mut obligations = Vec::new();
         for d in &defs {
-            let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, &regions);
+            let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, &regions, &creations);
             obligations.extend(live.into_iter().map(|l| (*d, l)));
         }
         self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);

@@ -31,4 +31,4 @@ next_free (bounds_hints.oof:20)
          Why it can't be proven: the index is computed at run time and not known to be smaller than the length.
          How to remove it: read `p.free` into a variable, then test it before indexing (`k := p.free`, `if k < p.nodes.len { .. p.nodes[k] .. }`), or use `p.nodes.get(p.free)`, which returns `none` instead of panicking.
 
-5 checks (with 0 bookkeeping operations), 0 unsafe in 4 functions
+5 checks (5 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 4 functions; 5 of 10 runtime operations eliminated statically

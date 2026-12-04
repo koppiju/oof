@@ -1,0 +1,19 @@
+//@ run
+//@ report: 2 checks (1 relocation, 1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 44 of 46 runtime operations eliminated statically
+//@ report: R0001  check           relocation      report_library_check_at_call.oof:17:50
+//@ report: Inside: `collections::Map[usize, usize]::insert` at <std.collections>:
+//@ report: Link from: report_library_check_at_call.oof:16:23 `m.get(&n)`: returns a link that may point into the elements (R0001)
+//@ report: call `m.get_copy(&n)` instead of `m.get(&n)`
+// A check inside a library function is reported at the program's call that reaches it (`m.insert(n, r)`), and the
+// relocation check names where the links into the elements come from in the program (`m.get(&n)`). The summary
+// counts the stack check among the runtime operations like the others. (`fib(100)` would overflow `usize`.)
+use std.io
+use std.collections::Map
+@tls
+mut Map[usize, usize] m = Map()
+usize fib(usize n: n <= 300) {
+    if n <= 2 { 1 }
+    else if some(r) = m.get(&n) { *r }
+    else { r := fib(n - 1) + fib(n - 2); discard m.insert(n, r); r }
+}
+u8 main() { f := fib(90); io::println(f"result = {f}"); 0 }

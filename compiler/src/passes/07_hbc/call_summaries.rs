@@ -75,17 +75,22 @@ pub(crate) fn summarize<K: Ord + Copy>(
 
 /// The functions the body calls by name (or runs as destructors), with the span of the call.
 pub(crate) fn known_calls(rel: &TypeRel, body: &Body) -> Vec<(Span, DefId)> {
+    calls_and_destructions(rel, body).into_iter().map(|(span, f, _)| (span, f)).collect()
+}
+
+/// Like [`known_calls`], each call with whether it is a destruction that runs the function as a destructor.
+pub(crate) fn calls_and_destructions(rel: &TypeRel, body: &Body) -> Vec<(Span, DefId, bool)> {
     let mut out = Vec::new();
     for bb in &body.blocks {
         for st in &bb.statements {
             let Some((places, _)) = destroyed_places(&st.kind) else { continue };
             for p in places {
                 let destructors = rel.place_ty(&body.locals, p).map(|t| rel.destructors(t)).unwrap_or_default();
-                out.extend(destructors.into_iter().map(|d| (st.origin.span, d)));
+                out.extend(destructors.into_iter().map(|d| (st.origin.span, d, true)));
             }
         }
         if let TerminatorKind::Call { callee: Callee::Fn(f), .. } = &bb.terminator.kind {
-            out.push((bb.terminator.origin.span, *f));
+            out.push((bb.terminator.origin.span, *f, false));
         }
     }
     out

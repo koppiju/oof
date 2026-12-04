@@ -28,7 +28,7 @@ pub fn groups(report: &Report) -> Vec<Group<'_>> {
     let all_heads: HashSet<(&str, &str)> = report
         .items
         .iter()
-        .flat_map(|item| item.entries.iter().filter(|e| is_head(e)).map(|e| (item.item.as_str(), e.id.as_str())))
+        .flat_map(|item| item.entries.iter().filter(|e| is_head(e)).map(|e| e.key(&item.item)))
         .collect();
     let present = |c: &CheckRef| all_heads.contains(&(c.item.as_str(), c.check.as_str()));
     // the index of each head's group in `out`
@@ -41,7 +41,7 @@ pub fn groups(report: &Report) -> Vec<Group<'_>> {
                 continue;
             }
             if is_head(e) {
-                heads.insert((item.item.as_str(), e.id.as_str()), out.len());
+                heads.insert(e.key(&item.item), out.len());
             }
             out.push(Group { item: &item.item, head: e, bookkeeping: Vec::new() });
         }
@@ -81,6 +81,9 @@ mod tests {
             site: (ModuleId(0), Span::default()),
             related: vec![],
             fixes: Vec::new(),
+            inside: None,
+            called_at: Vec::new(),
+            links_from: Vec::new(),
         }
     }
 

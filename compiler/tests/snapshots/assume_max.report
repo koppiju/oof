@@ -7,4 +7,4 @@ main (main.oof:6)
          Needs: l0001 in `max` main.oof:3:19   counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)`
          Needs: l0002 in `max` main.oof:4:11   counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)`
 
-1 check (1 assumed, with 2 bookkeeping operations), 0 unsafe in 2 functions
+1 check (1 lifetime; 1 assumed), 2 bookkeeping operations, 0 unsafe contexts, in 2 functions; 4 of 8 runtime operations eliminated statically

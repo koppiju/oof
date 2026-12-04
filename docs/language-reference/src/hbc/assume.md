@@ -204,7 +204,8 @@ main (workers.oof:12)
          reason:  the program assumes `workers.len == 0`
 ```
 
-That summary counts these checks among all checks: `3 checks (1 assumed, with 0 bookkeeping operations), 0 unsafe`.
+That summary counts these checks among all checks: `3 checks (2 lifetime, 1 condition; 1 assumed), 0 bookkeeping
+operations, ...`.
 An `assume a && b` has one entry per conjunct. Every runtime check of a program is therefore either inserted by the
 compiler (and reported with the reason why it could not be proven) or written in the source as an `assume` (and
 listed on request).

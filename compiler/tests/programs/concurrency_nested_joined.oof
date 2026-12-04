@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks (with 0 bookkeeping operations)
+//@ report: 0 checks, 0 bookkeeping operations
 // Nested contexts (D149): the inner context uses `q`, a local of the outer one, by link and is joined there; the
 // outer one uses `p` and is joined by `main`. Both joins are visible, so no view or link is checked at run time.
 use std.io

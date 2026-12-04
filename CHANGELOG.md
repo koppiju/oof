@@ -8,6 +8,16 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The instrumentation report lists a runtime check inside a library function at the program's own call that
+  reaches it (`m.insert(n, r)` for the relocation check of `Map::insert`), with the library location as a secondary
+  location; the JSON form has the fields `inside`, `called_at` and `links_from`. A relocation check labels where the
+  links into the elements come from in the program (`m.get(&n)`), says when it fails (only while such a link is
+  still in use: code that does not keep one is fine as written) and suggests a call that returns a copy where the
+  library has one (`m.get_copy(&n)`) instead of telling to avoid links. The summary counts the checks by category and
+  includes the stack checks in "N of M runtime operations eliminated statically", so the numbers add up
+  (`2 checks (1 relocation, 1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 44 of 46 runtime
+  operations eliminated statically`), and it is printed once: the `hbc:` line on standard error is left out when
+  the text report, which ends with it, is printed.
 - An `as` that directly follows the right operand of `??` converts the whole expression (D221): `a ?? b as T` is
   `(a ?? b) as T`, also in chains (`a ?? b ?? c as T`), so `unsafe grow(p, n) ?? { oof::OUT_OF_MEMORY!! } as #mut T`
   (with `grow` returning `?#mut u8`) needs no parentheses. Converting only the fallback is written

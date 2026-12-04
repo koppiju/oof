@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::datastructures::instrumentation::{EntryKind, Reason, ReasonKind, ReportEntry, ViewHolder};
+use crate::datastructures::instrumentation::{EntryKind, Reason, ReasonKind, ReportEntry, SourceSite, ViewHolder};
 use crate::datastructures::ir::mir::RtKind;
 
 /// The note of a check that states an invariant of the program's data structure (D187).
@@ -355,6 +355,62 @@ fn file_line(location: &str) -> (&str, &str) {
     (parts.next().unwrap_or(""), line)
 }
 
+/// Words the relocation check `e` after where the links that may point into its elements come from in the
+/// program's own code (`e.links_from`, not empty): why it can't be proven, when it fails, and how to remove it. The
+/// check is the run-time test of the count of links into the elements; it fails only if such a link is still in use
+/// when the elements move, so code that does not keep one is fine as written. `copy`: a link source that calls a
+/// library function for which one returning a copy exists, with the names of both functions.
+pub fn relocation_links(e: &mut ReportEntry, copy: Option<(SourceSite, (String, String))>) {
+    let sources: Vec<String> = e.links_from.iter().map(|s| format!("`{}` ({})", s.code, s.location)).collect();
+    let links = match sources.as_slice() {
+        [one] => format!("the link from {one}"),
+        _ => format!("the links from {}", list(&sources)),
+    };
+    let codes: Vec<String> = e.links_from.iter().map(|s| format!("`{}`", s.code)).collect();
+    let short = format!("a link from {}", or_list(&codes.iter().map(String::as_str).collect::<Vec<_>>()));
+    let moves = match e.called_at.first() {
+        Some(c) => format!("when `{}` makes the array grow", c.code),
+        None => "when the array grows here".to_string(),
+    };
+    let checked = e.explanation.first().cloned();
+    e.explanation = checked.into_iter().collect();
+    e.explanation.push(format!(
+        "Why it can't be proven: {links} may point into these elements. Links into the elements of a growable array are \
+         counted at run time, and this check tests that count: the compiler does not follow a link after the call \
+         that returns it, so it cannot see whether the link is still in use here."
+    ));
+    e.explanation.push(format!(
+        "When it fails: only if {short} is still in use {moves}. Otherwise it passes, at the cost of testing a \
+         counter: code that does not keep such a link across the call is fine as written."
+    ));
+    let hint = match copy {
+        Some((site, (copy, name))) => {
+            let call = match site.code.matches(&format!(".{name}(")).count() {
+                1 => format!("`{}`", site.code.replacen(&format!(".{name}("), &format!(".{copy}("), 1)),
+                _ => format!("`{copy}`"),
+            };
+            format!(
+                "call {call} instead of `{}`: it returns a copy of the value instead of a link into the elements. \
+                 The check disappears once your code takes no links into them.",
+                site.code
+            )
+        }
+        None => "the check disappears once your code takes no links into the elements: use a function that returns \
+                 a copy of the value, or keep the key or an index instead of the link."
+            .to_string(),
+    };
+    e.hints = vec![hint];
+}
+
+/// "a, b and c"
+fn list(names: &[String]) -> String {
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// The hint `h` of an entry as the last note of its explanation.
 pub fn how_to_remove(h: &str) -> String {
     format!("How to remove it: {h}")
@@ -396,7 +452,10 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
             }
         }
         RtKind::RelocationCheck => {
-            out.push("do not keep links into a growable array while it may grow; use indices instead.")
+            out.push(
+                "the check disappears once no link into the elements of such an array is returned or stored: keep an \
+                 index or a copy of the value instead of such a link.",
+            )
         }
         RtKind::AccessCheck => return access_hints(reasons, bindings),
         RtKind::OwnershipCheck => {

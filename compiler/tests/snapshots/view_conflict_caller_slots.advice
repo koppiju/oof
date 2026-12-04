@@ -26,4 +26,4 @@ Advice: runtime check B0001 in `clear`: index into `*slots`, and the compiler ca
    │ Note 3: How to remove it: test `0 < slots.len` before indexing (`if 0 < slots.len { .. }`), or use `slots.get(0)`, which returns `none` instead of panicking.
 ───╯
 
-2 checks (with 0 bookkeeping operations), 0 unsafe in 1 function
+2 checks (1 access, 1 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 11 of 13 runtime operations eliminated statically

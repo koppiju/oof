@@ -1,6 +1,6 @@
 //@ run
-//@ report-all: 1 check (1 assumed, with 0 bookkeeping operations), 0 unsafe in 1 function
-//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe in 0 functions
+//@ report-all: 1 check (1 lifetime; 1 assumed), 0 bookkeeping operations, 0 unsafe contexts, in 1 function
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
 // `assume unlinked(x)` checks once that nothing links into `x` and proves the lifetime check of destroying `x`
 // later (D104): the destruction of `a` and `b` at the end of `main` needs no check of its own (the test is listed
 // only with `--report=all`, D157). The link stored in `a.peer` is never counted: it is cleared again before anything

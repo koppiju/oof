@@ -2,9 +2,11 @@
 //!
 //! Built from the classified instrumentation table of hybrid borrow checking (every operation that is not
 //! erased becomes an entry), from the stack checks it left (`P`, [`stack`]) and from the `unsafe` contexts of the
-//! program (entries of kind *unsafe*, `U`). Rendered as
+//! program (entries of kind *unsafe*, `U`). The entries of library functions that the program's own code reaches are
+//! listed at the calls that reach them ([`attribution`]). Rendered as
 //! source excerpts ([`pretty`]), text ([`text`]) or JSON ([`json`]); [`summary_line`] is printed after every build.
 
+mod attribution;
 pub mod capabilities;
 pub mod groups;
 mod held_views;
@@ -17,15 +19,16 @@ pub mod wording;
 
 use std::collections::{BTreeMap, HashMap};
 
+use self::attribution::{Call, CallGraph};
 use self::held_views::Registrations;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::{
-    CheckRef, Classified, EntryKind, HbcMode, InstrTable, Insertion, ItemReport, LockBlock, Reason, ReasonKind, Report,
-    ReportEntry, ReportErrorRelease, ReportLock, ReportLockTarget, ReportSummary, SiteRole, SubsumedCheck, Verdict,
-    needed_by,
+    CheckRef, Classified, EntryKind, HbcMode, InstrTable, Insertion, ItemReport, LibrarySite, LockBlock, Reason,
+    ReasonKind, Report, ReportEntry, ReportErrorRelease, ReportLock, ReportLockTarget, ReportSummary, SiteRole,
+    SubsumedCheck, Verdict, needed_by,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
-use crate::datastructures::ir::mir::{ErrorRelease, InstrId, RtKind};
+use crate::datastructures::ir::mir::{Body, ErrorRelease, InstrId, RtKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
@@ -59,8 +62,17 @@ struct SourceEntry {
 }
 
 /// Builds the report of a program from the classified operations `table` and the stack checks of `stack_plan`; the
-/// operations the program writes explicitly (D141, D157) only with `explicit`.
-pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &StackPlan, explicit: bool) -> Report {
+/// operations the program writes explicitly (D141, D157) only with `explicit`. `bodies` are the bodies after hybrid
+/// borrow checking (their calls attribute the operations of library functions to the program's calls).
+pub fn build(
+    program: &Program,
+    typed: &Typed,
+    table: &InstrTable,
+    stack_plan: &StackPlan,
+    bodies: &HashMap<DefId, Body>,
+    explicit: bool,
+) -> Report {
+    let graph = CallGraph::new(program, typed, bodies);
     // (item) -> entries with their sort key
     let mut items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>> = BTreeMap::new();
     let mut summary = ReportSummary {
@@ -131,8 +143,16 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
         }
         let operation = operation_text(&e.info.description);
         let views = registrations.of(&reasons, true);
+        let id = instr_id(&e.info.id);
+        let links_from = match kind {
+            RtKind::RelocationCheck => {
+                let origins: Vec<_> = reasons.iter().flat_map(|r| r.origins.iter().cloned()).collect();
+                graph.link_sources(&origins, &id)
+            }
+            _ => Vec::new(),
+        };
         let entry = ReportEntry {
-            id: instr_id(&e.info.id),
+            id,
             kind: entry_kind,
             category: e.info.category.to_string(),
             location: format!("{file}:{line}:{col}"),
@@ -151,6 +171,9 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
             site: (module, e.info.origin.span),
             related: [e.info.related.clone(), views.labels].concat(),
             fixes: insertions(&reasons),
+            inside: None,
+            called_at: Vec::new(),
+            links_from,
         };
         let key = (e.info.origin.span.lo, kind.code() as u8, e.info.id.ordinal);
         items.entry(e.info.id.item).or_default().push((key, entry));
@@ -168,6 +191,19 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
         summary.checks += 1;
         summary.stack_checks += 1;
         items.entry(item).or_default().push(((position, stack::CODE as u8, 0), entry));
+    }
+    // a function's stack check is a runtime operation like the others: a recursion proven bounded eliminates it
+    summary.instrumented += stack_plan.checks.len() + stack_plan.bounded.len();
+    summary.eliminated += stack_plan.bounded.len();
+    attribute_library_entries(&graph, &mut items);
+    for e in items.values_mut().flatten().map(|(_, e)| e) {
+        if matches!(e.kind, EntryKind::Check | EntryKind::AssumedCheck | EntryKind::InvariantCheck) {
+            *summary.by_category.entry(e.category.clone()).or_default() += 1;
+        }
+        if !e.links_from.is_empty() {
+            let copy = e.links_from.iter().find_map(|s| Some((s.clone(), graph.copy_alternative(s)?)));
+            wording::relocation_links(e, copy);
+        }
     }
     let mut out: Vec<(DefId, ItemReport)> = items
         .into_iter()
@@ -194,6 +230,47 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
     let subsumed = subsumed_checks(program, table);
     summary.subsumed = subsumed.len();
     Report { items, summary, stack: None, locks: lock_blocks(program, table), subsumed, error_releases: Vec::new() }
+}
+
+/// Lists the entries of library functions that the program's own code reaches (except bookkeeping, which is shown
+/// with the checks that need it) at the outermost calls from the program's code that reach them: in the function
+/// with the first such call, at that call, with the library location as `inside` (see [`attribution`]).
+fn attribute_library_entries(graph: &CallGraph, items: &mut BTreeMap<DefId, Vec<(SortKey, ReportEntry)>>) {
+    let library: Vec<DefId> = items.keys().copied().filter(|f| graph.is_library(*f)).collect();
+    for f in library {
+        let mut kept = Vec::new();
+        for (key, e) in items.remove(&f).unwrap_or_default() {
+            let calls = if e.kind == EntryKind::Bookkeeping { Vec::new() } else { graph.reaching(f) };
+            match calls.first() {
+                Some(first) => {
+                    let key = (first.span.lo, key.1, key.2);
+                    items.entry(first.caller).or_default().push((key, at_calls(graph, f, e, &calls)));
+                }
+                None => kept.push((key, e)),
+            }
+        }
+        if !kept.is_empty() {
+            items.insert(f, kept);
+        }
+    }
+}
+
+/// The entry `e` of the library function `f`, listed at the program's `calls` that reach it (at least one).
+fn at_calls(graph: &CallGraph, f: DefId, mut e: ReportEntry, calls: &[Call]) -> ReportEntry {
+    let library = graph.item(f);
+    let what = format!("{} {}", what_entry(&e), e.id);
+    let label = |c: &Call| match (c.destroys, c.callee == f) {
+        (true, _) => format!("destroys a value whose destructor `{}` runs the {what}", graph.item(c.callee)),
+        (false, true) => format!("calls `{library}`, which runs the {what}"),
+        (false, false) => format!("calls `{}`, which reaches the {what} in `{library}`", graph.item(c.callee)),
+    };
+    e.called_at = calls.iter().map(|c| graph.site(c.caller, c.span, label(c))).collect();
+    e.inside = Some(LibrarySite { item: library, location: e.location.clone(), site: e.site });
+    e.location = e.called_at[0].location.clone();
+    e.site = e.called_at[0].site;
+    // the quick fixes would edit the library
+    e.fixes.clear();
+    e
 }
 
 /// The checks erased by subsumption, each with the check that subsumes it, in source order.
@@ -332,13 +409,22 @@ pub fn residual_diags(report: &Report) -> Vec<Diag> {
     groups.iter().filter(|g| g.head.kind != EntryKind::Unsafe).map(group_note).collect()
 }
 
-/// The note on the group `g`: its head entry with its explanation, the related locations of the operation and one
-/// label per bookkeeping operation the check needs.
+/// The note on the group `g`: its head entry with its explanation, the related locations of the operation, one
+/// label per bookkeeping operation the check needs and, for an operation of a library function listed at the
+/// program's calls, the further calls and the operation in the library; for a relocation check, where the links that
+/// may point into the elements come from.
 pub(super) fn group_note(g: &groups::Group) -> Diag {
     let e = g.head;
     let (module, span) = e.site;
     let d = Diag::new(Severity::Note, module, span, headline(e, g.item)).with_primary_first();
-    let d = e.related.iter().fold(d, |d, (s, m)| d.label(module, *s, m.clone()));
+    let d = e.called_at.iter().skip(1).fold(d, |d, c| d.label(c.site.0, c.site.1, c.what.clone()));
+    let d = e.links_from.iter().fold(d, |d, c| d.label(c.site.0, c.site.1, c.what.clone()));
+    // the related locations are in the module of the operation itself
+    let (operation_module, d) = match &e.inside {
+        Some(l) => (l.site.0, d.label(l.site.0, l.site.1, format!("the {}: {}", what_entry(e), e.operation))),
+        None => (module, d),
+    };
+    let d = e.related.iter().fold(d, |d, (s, m)| d.label(operation_module, *s, m.clone()));
     let label = |item: &str, b: &ReportEntry| format!("{} ({})", wording::purpose(b, e), entry_ref(item, g.item, b));
     let d = g.bookkeeping.iter().fold(d, |d, (item, b)| d.label(b.site.0, b.site.1, label(item, b)));
     let d = e.explanation.iter().fold(d, |d, n| d.note(n.clone()));
@@ -366,12 +452,40 @@ pub(super) fn headline(e: &ReportEntry, item: &str) -> String {
         EntryKind::Blocking => "blocking operation",
         EntryKind::Unsafe => "unsafe context",
     };
-    format!("{what} {} in `{item}`: {}", e.id, e.message)
+    match &e.inside {
+        Some(l) => format!("{what} {} in `{}` (called from {}): {}", e.id, l.item, callers(e), e.message),
+        None => format!("{what} {} in `{item}`: {}", e.id, e.message),
+    }
+}
+
+/// "`fib`", "`fib` and `main`": the functions of the program whose calls reach the entry `e` of a library function.
+fn callers(e: &ReportEntry) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for c in &e.called_at {
+        let name = format!("`{}`", c.item);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
 }
 
 /// The id of the entry `e` of `item` as seen from an entry of `from`: `l0001`, or `l0001 in `f`` in another item.
 pub(super) fn entry_ref(item: &str, from: &str, e: &ReportEntry) -> String {
     if item == from { e.id.clone() } else { format!("{} in `{item}`", e.id) }
+}
+
+/// The label of the entry `e` at its site: what [`what_entry`] says, and for an operation of a library function
+/// listed at a call, that it is inside that function ("relocation check inside `Map::insert`").
+pub(super) fn site_label(e: &ReportEntry) -> String {
+    match &e.inside {
+        Some(l) => format!("{} inside `{}`", what_entry(e), l.item),
+        None => what_entry(e),
+    }
 }
 
 /// "lifetime check", "access bookkeeping", "blocking operation": the category and kind of the entry `e`.
@@ -462,6 +576,9 @@ fn add_source_entries(
             site: (module, a.span),
             related: Vec::new(),
             fixes: Vec::new(),
+            inside: None,
+            called_at: Vec::new(),
+            links_from: Vec::new(),
         };
         items.entry(a.item).or_default().push(((a.span.lo, what.code as u8, *n), entry));
     }
@@ -505,29 +622,8 @@ fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<SourceEntry> {
     out
 }
 
-/// One-line summary printed after every build.
+/// The summary of the report as one line (the [summary](text::summary) of the text report): printed after every
+/// build unless the text report, which ends with it, is printed.
 pub fn summary_line(report: &Report) -> String {
-    let s = &report.summary;
-    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let mode = if s.mode == "full" { " [full instrumentation]" } else { "" };
-    let assumed = text::kinds_of_checks(s);
-    let tests = match s.tests {
-        0 => String::new(),
-        n => format!(", {}", plural(n, "test", "tests")),
-    };
-    let blocking = match s.blocking {
-        0 => String::new(),
-        n => format!(", {}", plural(n, "blocking operation", "blocking operations")),
-    };
-    format!(
-        "hbc: {} ({assumed}with {}), {}{blocking}{tests} in {}; {} of {} runtime operations eliminated \
-         statically{mode}{}",
-        plural(s.checks, "check", "checks"),
-        plural(s.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
-        plural(s.unsafe_contexts, "unsafe context", "unsafe contexts"),
-        plural(s.functions, "function", "functions"),
-        s.eliminated,
-        s.instrumented,
-        text::disabled_note(s) + &text::locks_note(s),
-    )
+    format!("hbc: {}", text::summary(&report.summary).trim_end())
 }

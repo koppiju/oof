@@ -1,0 +1,17 @@
+fib (report_library_check_at_call.oof:14)
+  P0001  check           stack           report_library_check_at_call.oof:14:7
+         `fib` calls itself, and the compiler cannot bound how deep the recursion goes
+         What is checked: when the function is entered, the program checks at run time that enough stack remains for everything that runs before the next such check. If not, the program panics instead of overflowing the stack.
+         Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has one, and no parameter of the function gets smaller in every recursive call below a known bound.
+         How to remove it: bound the depth with a parameter: an unsigned integer with a precondition (`u32 depth: depth <= 64`) that every recursive call passes as `depth - 1`; or replace the recursion by a loop with an explicit work list.
+  R0001  check           relocation      report_library_check_at_call.oof:17:50
+         `push` onto `this.entries` may relocate its buffer, and the compiler cannot prove that no link or slice points into its elements
+         What is checked: before the elements of the growable array may move, the program checks at run time that no link or slice points into them; if one does, it stops with a panic instead of leaving a dangling link.
+         Why it can't be proven: the link from `m.get(&n)` (report_library_check_at_call.oof:16:23) may point into these elements. Links into the elements of a growable array are counted at run time, and this check tests that count: the compiler does not follow a link after the call that returns it, so it cannot see whether the link is still in use here.
+         When it fails: only if a link from `m.get(&n)` is still in use when `m.insert(n, r)` makes the array grow. Otherwise it passes, at the cost of testing a counter: code that does not keep such a link across the call is fine as written.
+         How to remove it: call `m.get_copy(&n)` instead of `m.get(&n)`: it returns a copy of the value instead of a link into the elements. The check disappears once your code takes no links into them.
+         Inside: `collections::Map[usize, usize]::insert` at <std.collections>:83:9
+         Called at: report_library_check_at_call.oof:17:50 `m.insert(n, r)`
+         Link from: report_library_check_at_call.oof:16:23 `m.get(&n)`: returns a link that may point into the elements (R0001)
+
+2 checks (1 relocation, 1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 44 of 46 runtime operations eliminated statically

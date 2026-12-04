@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts
 // A `for` loop whose body has a value collects the values (D65): into an array `[T; N]` when the number of
 // iterations is known at compile time (constant range bounds, an array iterand), built in place without checks.
 use std.io

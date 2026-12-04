@@ -89,40 +89,59 @@ fn entry(s: &mut String, e: &ReportEntry) {
     for h in &e.hints {
         let _ = writeln!(s, "         {}", wording::how_to_remove(h));
     }
+    if let Some(l) = &e.inside {
+        let _ = writeln!(s, "         Inside: `{}` at {}", l.item, l.location);
+    }
+    for c in &e.called_at {
+        let _ = writeln!(s, "         Called at: {} `{}`", c.location, c.code);
+    }
+    for c in &e.links_from {
+        let _ = writeln!(s, "         Link from: {} `{}`: {}", c.location, c.code, c.what);
+    }
 }
 
-/// `1 check (with 3 bookkeeping operations), 0 unsafe in 1 function`, ending with a newline.
+/// The summary of the report, ending with a newline: the remaining operations by kind (the checks by category), the
+/// functions they are listed in, and how many of all runtime operations the analysis eliminated (one sentence for
+/// every kind, so the numbers add up: the operations that remain are the listed checks, bookkeeping operations,
+/// tests and blocking operations):
+/// `2 checks (1 relocation, 1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 44 of 46 runtime
+/// operations eliminated statically`.
 pub fn summary(sum: &ReportSummary) -> String {
-    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let assumed = kinds_of_checks(sum);
     let optional = |n: usize, one: &str, many: &str| if n == 0 { String::new() } else { format!(", {}", plural(n, one, many)) };
+    let mode = if sum.mode == "full" { " [full instrumentation]" } else { "" };
     format!(
-        "{} ({assumed}with {}), {} unsafe{}{} in {}{}\n",
+        "{}{}, {}, {}{}{}, in {}; {} of {} runtime operations eliminated statically{mode}{}\n",
         plural(sum.checks, "check", "checks"),
+        breakdown(sum),
         plural(sum.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
-        sum.unsafe_contexts,
-        optional(sum.blocking, "blocking", "blocking"),
+        plural(sum.unsafe_contexts, "unsafe context", "unsafe contexts"),
+        optional(sum.blocking, "blocking operation", "blocking operations"),
         optional(sum.tests, "test", "tests"),
         plural(sum.functions, "function", "functions"),
+        sum.eliminated,
+        sum.instrumented,
         disabled_note(sum) + &locks_note(sum),
     )
 }
 
-/// `1 assumed, 2 invariants, ` (the checks of `assume` statements and those that state an invariant of a data
-/// structure, D187), or empty: the start of the parenthesis after the number of checks in both summaries.
-pub fn kinds_of_checks(sum: &ReportSummary) -> String {
-    let mut out = String::new();
+/// `1 check`, `2 checks`.
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// ` (2 lifetime, 1 stack; 1 assumed, 1 invariant)`: the checks by category, then how many are checks of `assume`
+/// statements and checks that state an invariant of a data structure (D187); empty without checks.
+fn breakdown(sum: &ReportSummary) -> String {
+    let categories: Vec<String> = sum.by_category.iter().map(|(c, n)| format!("{n} {c}")).collect();
+    let mut kinds = Vec::new();
     if sum.assumed > 0 {
-        let _ = write!(out, "{} assumed, ", sum.assumed);
+        kinds.push(format!("{} assumed", sum.assumed));
     }
-    match sum.invariant {
-        0 => {}
-        1 => out.push_str("1 invariant, "),
-        n => {
-            let _ = write!(out, "{n} invariants, ");
-        }
+    if sum.invariant > 0 {
+        kinds.push(plural(sum.invariant, "invariant", "invariants"));
     }
-    out
+    let parts: Vec<String> = [categories.join(", "), kinds.join(", ")].into_iter().filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() { String::new() } else { format!(" ({})", parts.join("; ")) }
 }
 
 /// `; locks: 3 `lock` blocks: 2 never contended (no lock), 1 atomic, 0 acquire a lock` if the report covers the
@@ -141,8 +160,8 @@ pub fn locks_note(sum: &ReportSummary) -> String {
     }
 }
 
-/// `; N ownership cycle checks disabled ...` if `--no-cycle-checks` removed checks, else empty: appended to both
-/// summaries, because the removed checks are neither proven nor reported as entries.
+/// `; N ownership cycle checks disabled ...` if `--no-cycle-checks` removed checks, else empty: appended to the
+/// summary, because the removed checks are neither proven nor reported as entries.
 pub fn disabled_note(sum: &ReportSummary) -> String {
     match sum.disabled_cycle_checks {
         0 => String::new(),

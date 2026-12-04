@@ -1,6 +1,6 @@
 //@ run
-//@ report-all: 1 check (1 assumed, with 1 bookkeeping operation), 0 unsafe in 2 functions
-//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe in 0 functions
+//@ report-all: 1 check (1 lifetime; 1 assumed), 1 bookkeeping operation, 0 unsafe contexts, in 2 functions
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
 // `assume unlinked(b)` proves the lifetime check of overwriting `b`: the overwrite moves the old value into a
 // temporary that it destroys, and the fact moves along with the value.
 use std.io

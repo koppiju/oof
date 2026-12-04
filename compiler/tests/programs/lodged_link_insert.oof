@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe in 0 functions
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
 // "Link first, then move in": `join` links the new person while it is still a local and moves it into the ring
 // afterwards. The link is lodged: for the callers it is a link into the ring, stored in the ring, exactly as if the
 // person had been moved in first. The constructor returns a ring whose links point into its own storage; it

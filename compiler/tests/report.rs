@@ -100,11 +100,12 @@ fn assume_and_its_bookkeeping_are_reported_only_on_request() {
     let compiled =
         compile(&root.join("tests/programs/assume_max/main.oof"), None, Options::default()).expect("compiles");
     assert!(compiled.report.items.is_empty(), "{}", report::text::render(&compiled.report));
-    let (advice, summary) = check_output("assume_max/main.oof", &["--report"]);
-    assert_eq!(advice.matches("Advice:").count(), 0, "{advice}");
-    assert!(summary.contains("0 checks (with 0 bookkeeping operations)"), "{summary}");
+    // the text report ends with the summary
+    let (summary, _) = check_output("assume_max/main.oof", &["--report"]);
+    assert_eq!(summary.matches("Advice:").count(), 0, "{summary}");
+    assert!(summary.contains("0 checks, 0 bookkeeping operations"), "{summary}");
     assert!(summary.contains("4 of 4 runtime operations eliminated statically"), "{summary}");
-    let (_, all) = check_output("assume_max/main.oof", &["--report=all"]);
+    let (all, _) = check_output("assume_max/main.oof", &["--report=all"]);
     assert!(all.contains("4 of 8 runtime operations eliminated statically"), "{all}");
 }
 
@@ -334,9 +335,9 @@ fn invariant_checks_are_marked() {
     let text = report::text::render(&compiled.report);
     assert!(text.contains("check (invariant) lifetime"), "{text}");
     assert!(text.contains("What kind of check: an invariant of your data structure"), "{text}");
-    assert!(text.contains("check (1 invariant, with"), "{text}");
-    let (_, summary) = check_output("user_game.oof", &["--report"]);
-    assert!(summary.contains("(1 invariant, with"), "{summary}");
+    assert!(text.contains("; 1 invariant), "), "{text}");
+    let (summary, _) = check_output("user_game.oof", &["--report"]);
+    assert!(summary.contains("; 1 invariant), "), "{summary}");
 }
 
 /// `--report=waits`, `--report=panics` and `--report=allocs` list the sites that break a capability (D170), one line
@@ -361,4 +362,59 @@ fn site_report_lists_implicit_conversions_to_growable_arrays() {
     let conversion = "the implicit conversion to a growable array `[char]` allocates a new buffer";
     assert!(allocs.contains(&format!("implicit_growable.oof:34:25: in `main`: {conversion}")), "{allocs}");
     assert!(allocs.contains("in `bytes`: the implicit conversion to a growable array `[u8]`"), "{allocs}");
+}
+
+/// A check inside a library function is listed at the program's call that reaches it, with the library location as
+/// a secondary location; a relocation check also labels where the links into the elements come from in the
+/// program (`m.get(&n)`), says when it fails and names the call returning a copy that removes it.
+#[test]
+fn library_checks_are_reported_at_the_calls_of_the_program() {
+    snapshot("report_library_check_at_call.oof", "report_library_check_at_call.report", HbcMode::Optimized);
+    let (advice, summary) = check_output("report_library_check_at_call.oof", &["--report"]);
+    compare("report_library_check_at_call.advice", &advice);
+    // the text report ends with the summary: it is not printed again
+    assert!(!summary.contains("hbc:"), "{summary}");
+
+    let (stdout, summary) = check_output("report_library_check_at_call.oof", &["--report=json"]);
+    assert!(summary.contains("hbc: 2 checks (1 relocation, 1 stack)"), "{summary}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
+    assert_eq!(json["summary"]["by_category"], serde_json::json!({ "relocation": 1, "stack": 1 }));
+    let s = &json["summary"];
+    assert_eq!(s["instrumented"].as_u64().unwrap() - s["eliminated"].as_u64().unwrap(), 2, "{s}");
+    let items = json["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{items:#?}");
+    assert_eq!(items[0]["item"], "fib");
+    let check = items[0]["entries"].as_array().unwrap().iter().find(|e| e["id"] == "R0001").expect("R0001");
+    assert_eq!(check["location"], "report_library_check_at_call.oof:17:50");
+    assert_eq!(check["inside"]["item"], "collections::Map[usize, usize]::insert");
+    assert_eq!(check["called_at"][0]["code"], "m.insert(n, r)");
+    assert_eq!(check["links_from"][0]["code"], "m.get(&n)");
+    assert_eq!(check["links_from"][0]["location"], "report_library_check_at_call.oof:16:23");
+
+    // the editor shows the advice in the program's file, at the call, with the link source and the library location
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let compiled = compile(&root.join("tests/programs/report_library_check_at_call.oof"), None, Options::default())
+        .expect("compiles");
+    let diags = report::residual_diags(&compiled.report);
+    let advice = diags.iter().find(|d| d.msg.contains("R0001")).expect("an advice for R0001");
+    let entry = &compiled.report.items[0].entries.iter().find(|e| e.id == "R0001").expect("R0001");
+    assert_eq!((advice.module, advice.span), entry.called_at[0].site);
+    assert!(advice.labels.iter().any(|l| (l.module, l.span) == entry.links_from[0].site), "{advice:#?}");
+    let inside = entry.inside.as_ref().expect("inside");
+    assert!(advice.labels.iter().any(|l| (l.module, l.span) == inside.site && l.module != advice.module), "{advice:#?}");
+    assert!(advice.notes.iter().any(|n| n.starts_with("When it fails: ")), "{advice:#?}");
+}
+
+/// The summary counts every kind of runtime operation alike: the operations that remain, M - N of "N of M runtime
+/// operations eliminated", are the listed checks (stack checks included) and bookkeeping operations.
+#[test]
+fn summary_counts_add_up() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for program in ["dlist.oof", "report_library_check_at_call.oof", "append_stops_early.oof", "bounds_hints.oof"] {
+        let compiled = compile(&root.join("tests/programs").join(program), None, Options::default()).expect("compiles");
+        let s = &compiled.report.summary;
+        let remaining = s.checks + s.bookkeeping + s.tests + s.blocking;
+        assert_eq!(s.instrumented - s.eliminated - s.disabled_cycle_checks, remaining, "{program}: {s:?}");
+        assert_eq!(s.by_category.values().sum::<usize>(), s.checks, "{program}: {s:?}");
+    }
 }

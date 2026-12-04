@@ -21,4 +21,4 @@ Advice: runtime check S0001 in `main`: the program assumes `unlinked(a)`, and ch
     │ Note 3: How to remove it: establish the condition by a test that the compiler sees (`if`, `while`), and remove the `assume` once the compiler proves it.
 ────╯
 
-1 check (1 assumed, with 2 bookkeeping operations), 0 unsafe in 2 functions
+1 check (1 lifetime; 1 assumed), 2 bookkeeping operations, 0 unsafe contexts, in 2 functions; 4 of 8 runtime operations eliminated statically
