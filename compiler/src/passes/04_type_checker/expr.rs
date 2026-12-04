@@ -21,6 +21,7 @@ mod methods;
 mod move_calls;
 mod no_method;
 mod operators;
+mod optionals;
 pub(super) mod overloads;
 mod patterns;
 mod predicates;
@@ -177,6 +178,8 @@ impl<'p> Checker<'p> {
             K::Abort(call) => self.check_abort(call, span, origin),
             K::Catch { expr, binding, handler } => self.check_catch(expr, binding.as_ref(), handler, ex, span, origin),
             K::Forward(call) => self.check_forward(call, span, origin),
+            K::OptChain(inner) => self.check_opt_chain(inner, ex, span, origin),
+            K::OptBind(_) => self.chain_payload(e.id, span, origin),
             K::Oof { error, abort } => self.check_oof(error, *abort, span, origin),
             K::If { cond, then, else_ } => self.check_if(cond, then, else_.as_deref(), ex, span, origin),
             K::While { cond, body } => self.check_while(cond, body, span, origin),

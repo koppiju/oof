@@ -444,6 +444,8 @@ const repository = {
 
     operators: {
         patterns: [
+            // optional chaining (D222): `?.` (not before a second `.`: `e?..b` is a range) and `?->`
+            { name: 'keyword.operator.optional.chain.oof', match: '\\?\\.(?!\\.)|\\?->' },
             { name: 'keyword.operator.move.oof', match: '->' },
             { name: 'keyword.operator.arrow.oof', match: '=>' },
             // wrapping and saturating arithmetic (D168): `+% -% *% +| -|` and their compound assignments

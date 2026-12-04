@@ -185,6 +185,8 @@ fn sx(e: &Expr) -> String {
         ExprKind::Unwrap(e) => format!("(unwrap {})", sx(e)),
         ExprKind::Abort(e) => format!("(abort {})", sx(e)),
         ExprKind::Forward(e) => format!("(fwd {})", sx(e)),
+        ExprKind::OptChain(e) => format!("(chain {})", sx(e)),
+        ExprKind::OptBind(e) => format!("(bind {})", sx(e)),
         ExprKind::Catch { expr, binding, handler } => format!(
             "(catch {}{} {})",
             sx(expr),
@@ -548,6 +550,54 @@ fn casts_in_arithmetic_keep_their_binding() {
     assert_eq!(e("a else b + c as T"), "(else a (+ b (as c T)))");
     assert_eq!(e("a else b as T == c"), "(else a (== (as b T) c))");
     assert_eq!(e("a + f() catch { 0 } as T"), "(+ a (as (catch (call f) {tail 0}) T))");
+}
+
+/// D222: `?.` and `?->` start an optional chain over the following postfix operators; `?!` ends it and unwraps the
+/// whole chain.
+#[test]
+fn optional_chains() {
+    assert_eq!(e("a?.b"), "(chain (. (bind a) b))");
+    assert_eq!(e("a?.b.c()"), "(chain (mcall (. (bind a) b) c))");
+    assert_eq!(e("a?->into()"), "(chain (mvcall (bind a) into))");
+    assert_eq!(e("a?.items[i]"), "(chain (idx (. (bind a) items) i))");
+    assert_eq!(e("a?.b?.c"), "(chain (. (bind (. (bind a) b)) c))");
+    // `!`, `!!` and `catch` stay in the chain, `?!` applies to the chain
+    assert_eq!(e("a?.f()!"), "(chain (fwd (mcall (bind a) f)))");
+    assert_eq!(e("a?.f() catch { 0 }"), "(chain (catch (mcall (bind a) f) {tail 0}))");
+    assert_eq!(e("a?.b?!.c"), "(. (unwrap (chain (. (bind a) b))) c)");
+    // the error operators before `?.` belong to its operand
+    assert_eq!(e("f()!?.m"), "(chain (. (bind (fwd (call f))) m))");
+    assert_eq!(e("f()!!?.m()"), "(chain (mcall (bind (abort (call f))) m))");
+    // binary operators, prefix operators and `as` take the whole chain
+    assert_eq!(e("a?.b else 0"), "(else (chain (. (bind a) b)) 0)");
+    assert_eq!(e("-a?.b"), "(neg (chain (. (bind a) b)))");
+    assert_eq!(e("a?.b as T"), "(as (chain (. (bind a) b)) T)");
+    assert_eq!(e("(a?.b).c"), "(. (paren (chain (. (bind a) b))) c)");
+    // `?.` continues on the next line
+    assert_eq!(body("x := a\n    ?.b"), "{(local None := x (chain (. (bind a) b)))}");
+    assert_eq!(body("x := a\n    ?->f()"), "{(local None := x (chain (mvcall (bind a) f)))}");
+    assert_eq!(body("a?.b = 1"), "{tail (= (chain (. (bind a) b)) 1)}");
+}
+
+/// The tokens around `?` (D222): `?.` and `?->` are tokens of their own, but not before a range; any other `?` after
+/// an operand is no operator: it is reported with a hint to `else return none` (a fix at the end of a statement), and
+/// a `?` at the start of a line begins a type.
+#[test]
+fn question_mark_tokens() {
+    let src = "u0 f(?u32 a) { x := a? }";
+    let (_, errors) = parse_module(src);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].msg, "a `?` after an expression is not an operator: write `e else return none`, or `e?.m` to chain");
+    assert_eq!(errors[0].fixes[0].apply(src), "u0 f(?u32 a) { x := a else return none }");
+    let src = "u0 f(?Bag a) { x := a? .count() }";
+    let (_, errors) = parse_module(src);
+    assert!(errors[0].fixes.is_empty() && errors[0].notes.iter().any(|n| n.contains("`e?.m`")), "{errors:?}");
+    assert_eq!(expr_errors("a?..b")[0].1, "?");
+    assert_eq!(body("x := a\n?u32 y = x"), "{(local None := x a); (local None ?u32 y x)}");
+    assert_eq!(e("a?!"), "(unwrap a)");
+    let src = "u0 f() { x := a?. }";
+    let errors = module_errors(src);
+    assert_eq!(errors[0].0, "expected the name of a field or method after `?.`, found `}`");
 }
 
 #[test]

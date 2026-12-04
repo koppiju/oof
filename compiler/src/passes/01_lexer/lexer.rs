@@ -171,6 +171,8 @@ pub enum Punct {
     BangBang,   // !!
     QuestionQuestion, // ??
     QuestionBang, // ?! (unwrap an optional)
+    QuestionDot,   // ?. (optional chaining, D222)
+    QuestionArrow, // ?-> (optional chaining of a move call, D222)
     // one character
     Plus,
     Minus,
@@ -210,6 +212,7 @@ const PUNCTUATION: &[(&str, Punct)] = &[
     ("<<=", Punct::ShlEq),
     (">>=", Punct::ShrEq),
     ("..=", Punct::DotDotEq),
+    ("?->", Punct::QuestionArrow),
     ("+%", Punct::PlusPercent),
     ("-%", Punct::MinusPercent),
     ("*%", Punct::StarPercent),
@@ -239,6 +242,7 @@ const PUNCTUATION: &[(&str, Punct)] = &[
     ("!!", Punct::BangBang),
     ("??", Punct::QuestionQuestion),
     ("?!", Punct::QuestionBang),
+    ("?.", Punct::QuestionDot),
     ("+", Punct::Plus),
     ("-", Punct::Minus),
     ("*", Punct::Star),
@@ -443,7 +447,9 @@ impl<'a> Lexer<'a> {
     fn punctuation(&self, c: u8) -> Option<&'static (&'static str, Punct)> {
         let rest = &self.src[self.pos..];
         let candidates = punctuation_starting_with(c).iter().map(|i| &PUNCTUATION[*i]);
-        candidates.into_iter().find(|(text, _)| rest.starts_with(text.as_bytes()))
+        // `e?..b` is a range from `e?`: `?.` is no token before a second `.`
+        let chain_before_range = |text: &str| text == "?." && rest.starts_with(b"?..");
+        candidates.into_iter().find(|(text, _)| rest.starts_with(text.as_bytes()) && !chain_before_range(text))
     }
 
     /// `f"..."`: text with the escapes of strings, `{{` and `}}` for braces, and holes `{expr}` / `{expr:spec}`.
@@ -1072,7 +1078,7 @@ mod tests {
     #[test]
     fn longest_match_punctuation() {
         assert_eq!(
-            kinds("a!!b ?? c?! <<= ..= .. :: => ->"),
+            kinds("a!!b ?? c?! <<= ..= .. :: => -> ?. ?-> ?.."),
             vec![
                 TokenKind::Ident("a".into()),
                 TokenKind::Punct(Punct::BangBang),
@@ -1086,6 +1092,10 @@ mod tests {
                 TokenKind::Punct(Punct::ColonColon),
                 TokenKind::Punct(Punct::FatArrow),
                 TokenKind::Punct(Punct::Arrow),
+                TokenKind::Punct(Punct::QuestionDot),
+                TokenKind::Punct(Punct::QuestionArrow),
+                TokenKind::Punct(Punct::Question),
+                TokenKind::Punct(Punct::DotDot),
             ]
         );
     }

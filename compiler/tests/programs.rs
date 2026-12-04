@@ -397,8 +397,25 @@ fn concurrent_programs_are_race_free() {
 fn fstring_temporaries_are_leak_free() {
     let files = run_programs_where(|p, _| p.file_stem().is_some_and(|s| s.to_string_lossy().starts_with("implicit_fstring")));
     assert!(!files.is_empty(), "no `implicit_fstring_*` program to run");
+    assert_leak_free(&files);
+}
+
+/// The payloads bound by `e else return none` and by optional chains (D222) are destroyed, also when the function
+/// returns early or the chain is skipped or consumes the payload: the programs run without leak reports in both
+/// modes, like the f-string temporaries above.
+#[test]
+fn optional_operators_are_leak_free() {
+    let names = ["optional_chaining", "optional_else_return"];
+    let files = run_programs_where(|p, _| p.file_stem().is_some_and(|s| names.contains(&s.to_string_lossy().as_ref())));
+    assert_eq!(files.len(), names.len(), "the programs {names:?} must exist");
+    assert_leak_free(&files);
+}
+
+/// Builds the programs `files` with AddressSanitizer and leak detection in both modes of hybrid borrow checking and
+/// asserts that they run without reports. Does nothing if the C compiler cannot build with AddressSanitizer.
+fn assert_leak_free(files: &[PathBuf]) {
     let env = [("ASAN_OPTIONS", if cfg!(target_os = "macos") { "" } else { "detect_leaks=1" })];
-    if let Some(failures) = sanitized_failures(&files, "-fsanitize=address -g", "Sanitizer", &env) {
+    if let Some(failures) = sanitized_failures(files, "-fsanitize=address -g", "Sanitizer", &env) {
         assert!(failures.is_empty(), "leaks or failures:\n{}", failures.join("\n"));
     }
 }

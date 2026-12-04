@@ -20,7 +20,7 @@ impl FileView<'_> {
     /// what an error exit there gives up.
     pub fn hover(&self, position: Position) -> Option<Hover> {
         let offset = self.offset(position)?;
-        let symbol = self.table().at(self.module, offset);
+        let symbol = self.table().at(self.module, offset).filter(|(_, name)| !self.operator_after(*name, offset));
         let residual: Vec<&Diag> = self.analysis.residual.iter().filter(|d| self.covers(d, offset)).collect();
         let element = if symbol.is_none() { self.tuple_element_at(offset) } else { None };
         let syntax = self.syntax_at(offset, symbol.map(|(_, span)| span));
@@ -37,6 +37,13 @@ impl FileView<'_> {
         let span = span.or_else(|| residual.first().map(|d| d.span)).or(release.map(|(_, span)| span))?;
         let contents = MarkupContent { kind: MarkupKind::Markdown, value: sections.join("\n\n---\n\n") };
         Some(Hover { contents: HoverContents::Markup(contents), range: self.range(span) })
+    }
+
+    /// Whether `offset` is at the end of the `name` (where the symbol table still finds it) and at the start of an
+    /// operator with an explanation of its own: `?.` in `b?.m`, `?!` in `o?!`. The position is then on the operator.
+    fn operator_after(&self, name: Span, offset: usize) -> bool {
+        let source = &self.analysis.program.module(self.module).source;
+        name.hi == offset && syntax::syntax_at(source, offset).is_some_and(|(_, span)| span.lo == offset)
     }
 
     /// The explanation of the keyword, attribute or sigil at `offset` (see [`syntax::syntax_at`]), with its span;

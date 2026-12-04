@@ -621,6 +621,12 @@ pub enum ExprKind {
     Abort(Box<Expr>),
     /// `e!` — forward an error
     Forward(Box<Expr>),
+    /// an optional chain `a?.b.c()` (D222): the expression, whose left spine holds one or more [`ExprKind::OptBind`]s,
+    /// is skipped and the chain is `none` if one of them is `none`; otherwise it is the expression's value (made
+    /// optional unless it is already)
+    OptChain(Box<Expr>),
+    /// the operand `e` of `e?.m` / `e?->m(..)` inside an [`ExprKind::OptChain`]: the payload of the optional `e`
+    OptBind(Box<Expr>),
     /// `e catch [name] { .. }`
     Catch { expr: Box<Expr>, binding: Option<Ident>, handler: Block },
 

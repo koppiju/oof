@@ -375,17 +375,28 @@ impl Parser {
         Ok(mk(ExprKind::New(Box::new(operand)), self.span_from(lo)))
     }
 
+    /// The postfix operators after the operand `e`.
+    ///
+    /// An optional chain (D222) starts at the first `?.` or `?->`, whose operand becomes an [`ExprKind::OptBind`]. It
+    /// covers the following postfix operators, further `?.`, `!`, `!!` and `catch` included, and ends before `?!`
+    /// (which unwraps the whole chain, whose value is optional) and after the last postfix operator; the chain is
+    /// then wrapped into an [`ExprKind::OptChain`]. A `?` that starts none of `?.`, `?->`, `?!` is reported (see
+    /// [`Self::report_postfix_question`]).
     fn postfix_ops(&mut self, mut e: Expr) -> PResult<Expr> {
         let lo = e.span.lo;
-        loop {
-            if !self.at_postfix_op() {
-                return Ok(e);
-            }
-            // `(`, `[` and `!` start an expression on a new line instead of continuing this one
-            if self.at_line_break() && (self.at(Punct::LParen) || self.at(Punct::LBracket) || self.at(Punct::Bang)) {
-                return Ok(e);
+        // whether `e` has an `OptBind` that is not wrapped into its `OptChain` yet
+        let mut chain = false;
+        while self.at_postfix_op() {
+            // `(`, `[` and `!` start an expression on a new line instead of continuing this one, `?` a type (`?u32 x`)
+            let starts_expr_or_type = [Punct::LParen, Punct::LBracket, Punct::Bang, Punct::Question];
+            if self.at_line_break() && starts_expr_or_type.into_iter().any(|p| self.at(p)) {
+                break;
             }
             self.deepen()?;
+            if chain && self.at(Punct::QuestionBang) {
+                e = close_chain(e);
+                chain = false;
+            }
             let kind = match self.peek() {
                 TokenKind::Punct(Punct::LParen) => {
                     let args = self.call_args()?;
@@ -401,53 +412,26 @@ impl Parser {
                 }
                 TokenKind::Punct(Punct::Dot) => {
                     let dot = self.bump();
-                    if self.at_item_after_unclosed_block() {
-                        // half-written `x.` before the next item: the item's return type is not a field name
-                        let msg = "expected a field or method name after `.`, found the next item";
-                        self.error_hint(msg, dot, "write the name of a field or method after `.`");
-                        return Err(Fatal);
-                    }
-                    if self.missing_member_name() {
-                        // half-written `x.`: the receiver is kept, so that it is checked (and its members can be
-                        // completed)
-                        let found = if self.at_ident() { "the next statement".into() } else { describe(self.peek()) };
-                        let notes = vec![
-                            "`.` accesses a field or calls a method of the value before it".into(),
-                            "hint: write the name of a field or method after `.`, or remove the `.`".into(),
-                        ];
-                        let msg = format!("expected the name of a field or method after `.`, found {found}");
-                        self.push_error(ParseError { notes, ..ParseError::new(msg, dot) });
-                        continue;
-                    }
-                    let name = self.member_name()?;
-                    self.reject_turbofish();
-                    // `x.m[T](..)` calls a method with type arguments, `x.f[i]` indexes a field
-                    let brackets = if self.at(Punct::LBracket) && !self.at_line_break() {
-                        Some(self.bracket_args()?)
-                    } else {
-                        None
-                    };
-                    // `(` on the next line starts a statement of its own (`(u8, u1) p = ..`, D153)
-                    if self.at(Punct::LParen) && !self.at_line_break() {
-                        let type_args = match brackets {
-                            Some(args) => self.type_args_of(args),
-                            None => vec![],
-                        };
-                        let args = self.call_args()?;
-                        let op = CallOp { moves: false, span: dot };
-                        ExprKind::MethodCall { receiver: Box::new(e), op, name, type_args, args }
-                    } else {
-                        let field = mk(ExprKind::Field { base: Box::new(e), name }, self.span_from(lo));
-                        match brackets {
-                            Some(args) => self.apply_bracket(field, args),
-                            None => {
-                                e = field;
-                                continue;
-                            }
-                        }
-                    }
+                    e = self.member_access(e, lo, dot, ".")?;
+                    continue;
                 }
-                TokenKind::Punct(Punct::Arrow) => self.move_call(e)?,
+                TokenKind::Punct(Punct::QuestionDot) => {
+                    let op = self.bump();
+                    chain = true;
+                    let bind = mk(ExprKind::OptBind(Box::new(e)), Span::new(lo, op.lo + 1));
+                    e = self.member_access(bind, lo, op, "?.")?;
+                    continue;
+                }
+                TokenKind::Punct(Punct::Arrow) => {
+                    let arrow = self.bump();
+                    self.move_call(e, arrow, "->")?
+                }
+                TokenKind::Punct(Punct::QuestionArrow) => {
+                    let op = self.bump();
+                    chain = true;
+                    let bind = mk(ExprKind::OptBind(Box::new(e)), Span::new(lo, op.lo + 1));
+                    self.move_call(bind, op, "?->")?
+                }
                 TokenKind::Punct(Punct::Bang) => {
                     self.bump();
                     ExprKind::Forward(Box::new(e))
@@ -460,6 +444,10 @@ impl Parser {
                     self.bump();
                     ExprKind::Unwrap(Box::new(e))
                 }
+                TokenKind::Punct(Punct::Question) => {
+                    self.report_postfix_question();
+                    continue;
+                }
                 TokenKind::Keyword(Keyword::Catch) => {
                     self.bump();
                     let binding = if self.at_ident() && self.nth_is(1, Punct::LBrace) {
@@ -470,10 +458,78 @@ impl Parser {
                     let handler = self.block()?;
                     ExprKind::Catch { expr: Box::new(e), binding, handler }
                 }
-                _ => return Ok(e),
+                _ => break,
             };
             e = mk(kind, self.span_from(lo));
         }
+        Ok(if chain { close_chain(e) } else { e })
+    }
+
+    /// The field access or method call after `receiver` and the `.` or `?.` (`op`) at `dot`; the expression starts
+    /// at `lo`.
+    fn member_access(&mut self, receiver: Expr, lo: usize, dot: Span, op: &str) -> PResult<Expr> {
+        if self.at_item_after_unclosed_block() {
+            // half-written `x.` before the next item: the item's return type is not a field name
+            let msg = format!("expected a field or method name after `{op}`, found the next item");
+            self.error_hint(msg, dot, &format!("write the name of a field or method after `{op}`"));
+            return Err(Fatal);
+        }
+        if self.missing_member_name() {
+            // half-written `x.`: the receiver is kept, so that it is checked (and its members can be completed)
+            let found = if self.at_ident() { "the next statement".into() } else { describe(self.peek()) };
+            let notes = vec![
+                format!("`{op}` accesses a field or calls a method of the value before it"),
+                format!("hint: write the name of a field or method after `{op}`, or remove the `{op}`"),
+            ];
+            let msg = format!("expected the name of a field or method after `{op}`, found {found}");
+            self.push_error(ParseError { notes, ..ParseError::new(msg, dot) });
+            return Ok(receiver);
+        }
+        let name = self.member_name()?;
+        self.reject_turbofish();
+        // `x.m[T](..)` calls a method with type arguments, `x.f[i]` indexes a field
+        let brackets = match self.at(Punct::LBracket) && !self.at_line_break() {
+            true => Some(self.bracket_args()?),
+            false => None,
+        };
+        // `(` on the next line starts a statement of its own (`(u8, u1) p = ..`, D153)
+        if self.at(Punct::LParen) && !self.at_line_break() {
+            let type_args = match brackets {
+                Some(args) => self.type_args_of(args),
+                None => vec![],
+            };
+            let args = self.call_args()?;
+            let op = CallOp { moves: false, span: dot };
+            let call = ExprKind::MethodCall { receiver: Box::new(receiver), op, name, type_args, args };
+            return Ok(mk(call, self.span_from(lo)));
+        }
+        let field = mk(ExprKind::Field { base: Box::new(receiver), name }, self.span_from(lo));
+        Ok(match brackets {
+            Some(args) => {
+                let kind = self.apply_bracket(field, args);
+                mk(kind, self.span_from(lo))
+            }
+            None => field,
+        })
+    }
+
+    /// A `?` after an operand that starts none of `?.`, `?->`, `?!` (D222): oof has no postfix `?` (`e? .m` and
+    /// `e?.m` would be told apart only by the space). Reported and skipped.
+    fn report_postfix_question(&mut self) {
+        let question = self.bump();
+        // at the end of a statement, `else return none` can replace the `?`
+        let at_end = self.at_line_break()
+            || matches!(self.peek(), TokenKind::Punct(Punct::Semi | Punct::RBrace) | TokenKind::Eof);
+        let mut notes = vec!["a `?` after an expression only starts `?.` (optional chaining), `?->` or `?!` (unwrap)".into()];
+        let fixes = match at_end {
+            true => vec![Fix::replace("give `none` back to the caller: `else return none`", question, " else return none")],
+            false => {
+                notes.push("hint: give `none` back to the caller with `e else return none`, or chain with `e?.m`".into());
+                vec![]
+            }
+        };
+        let msg = "a `?` after an expression is not an operator: write `e else return none`, or `e?.m` to chain";
+        self.push_error(ParseError { notes, fixes, ..ParseError::new(msg, question) });
     }
 
     fn at_postfix_op(&self) -> bool {
@@ -487,21 +543,24 @@ impl Parser {
                 Punct::LParen
                     | Punct::LBracket
                     | Punct::Dot
+                    | Punct::QuestionDot
                     | Punct::Arrow
+                    | Punct::QuestionArrow
                     | Punct::Bang
                     | Punct::BangBang
                     | Punct::QuestionBang
+                    | Punct::Question
             ) | TokenKind::Keyword(Keyword::Catch)
         )
     }
 
-    /// `receiver->name[T](args)` after `receiver`: a call of an associated function that takes the receiver
-    /// itself as its first parameter (D101). Unlike `.`, `->` is always followed by a call.
-    fn move_call(&mut self, receiver: Expr) -> PResult<ExprKind> {
-        let arrow = self.bump();
+    /// `receiver->name[T](args)` after `receiver` and the `->` or `?->` (`op`) at `arrow`: a call of an associated
+    /// function that takes the receiver itself as its first parameter (D101). Unlike `.`, `->` is always followed by
+    /// a call.
+    fn move_call(&mut self, receiver: Expr, arrow: Span, op: &str) -> PResult<ExprKind> {
         if !self.at_ident() {
-            let msg = format!("expected the name of a function after `->`, found {}", describe(self.peek()));
-            self.error_hint(msg, arrow, "`->` moves the value into a function: write `x->f(..)`");
+            let msg = format!("expected the name of a function after `{op}`, found {}", describe(self.peek()));
+            self.error_hint(msg, arrow, &format!("`{op}` moves the value into a function: write `x{op}f(..)`"));
             return Err(Fatal);
         }
         let name = self.expect_ident()?;
@@ -513,8 +572,8 @@ impl Parser {
             false => vec![],
         };
         if !self.at(Punct::LParen) {
-            let msg = format!("expected the arguments of `{}` after `->{}`", name.name, name.name);
-            let hint = format!("`->` calls a function and has no field access: write `x->{}(..)`", name.name);
+            let msg = format!("expected the arguments of `{}` after `{op}{}`", name.name, name.name);
+            let hint = format!("`{op}` calls a function and has no field access: write `x{op}{}(..)`", name.name);
             self.error_hint(msg, name.span, &hint);
             return Err(Fatal);
         }
@@ -1197,6 +1256,13 @@ fn coalesce(lhs: Expr, rhs: Expr) -> ExprKind {
             ExprKind::Binary { op: BinOp::Coalesce, lhs: Box::new(lhs), rhs: Box::new(rhs) }
         }
     }
+}
+
+/// The optional chain `e` (an expression with an [`ExprKind::OptBind`] on its left spine) as one expression: `none` if
+/// one of its binds is.
+fn close_chain(e: Expr) -> Expr {
+    let span = e.span;
+    mk(ExprKind::OptChain(Box::new(e)), span)
 }
 
 /// Removes the `!!` that ends at `end` from the right spine of `e` (for `oof e!!`). Returns whether it was found.

@@ -198,7 +198,7 @@ impl Declarations<'_> {
         let parent = self.table.of(Entity::Def(owner));
         let module = self.program.def(owner).module;
         for (i, l) in body.locals.iter().enumerate() {
-            if l.name.starts_with('<') || l.name == "_" {
+            if !l.has_source_name() || l.name == "_" {
                 continue;
             }
             let kind = match l.kind {

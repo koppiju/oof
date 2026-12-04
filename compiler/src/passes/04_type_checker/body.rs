@@ -89,6 +89,17 @@ pub(super) struct BodyCx {
     pub string_patterns: Vec<StringPattern>,
     /// the bindings that hold a value a pattern moved out of a place (the span of the matched place, D173)
     pub moved_out_bindings: Vec<(LocalId, Span)>,
+    /// what the `OptBind` nodes of the optional chains being checked stand for (`expr/optionals.rs`)
+    pub chain_payloads: HashMap<NodeId, ChainPayload>,
+}
+
+/// What the operand of a `?.` / `?->` in an optional chain stands for while the rest of the chain is checked.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ChainPayload {
+    /// the hidden binding of the payload
+    Bound(LocalId),
+    /// the operand itself, checked already: it was not an optional (reported), so the chain goes on with its value
+    Operand(ExprId),
 }
 
 /// A string literal pattern (or `|` of them): the hidden binding of the matched `[]char` part and the texts it may

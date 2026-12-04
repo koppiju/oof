@@ -59,6 +59,11 @@ impl<'p> Checker<'p> {
     /// - an enum place reached through a link binds owner payloads as links.
     pub(super) fn check_scrutinee(&mut self, e: &ast::Expr) -> (ExprId, PatCtx, TyId) {
         let s = self.check_expr(e, Expect::None);
+        self.scrutinee_of(s, e.span)
+    }
+
+    /// The scrutinee `s` (checked already, written at `span`) prepared for matching, as [`Self::check_scrutinee`].
+    pub(super) fn scrutinee_of(&mut self, s: ExprId, span: Span) -> (ExprId, PatCtx, TyId) {
         // the values of an `ext` type are matched as values of its representation (D150)
         let s = self.representation(s);
         let t = self.ety_default(s);
@@ -81,7 +86,7 @@ impl<'p> Checker<'p> {
         }
         let through_link = self.through_link(s);
         let place_mut = self.place_mut(s);
-        let place = place_mut.is_some().then_some(e.span);
+        let place = place_mut.is_some().then_some(span);
         let optional = matches!(self.kind_of(t), TyKind::Optional(_));
         let mutable = place_mut == Some(PlaceMut::Mutable);
         let immovable = match place_mut {

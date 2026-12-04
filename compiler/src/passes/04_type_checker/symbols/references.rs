@@ -448,6 +448,8 @@ impl<'a> Walker<'a, '_> {
             | K::Unwrap(x)
             | K::Abort(x)
             | K::Forward(x)
+            | K::OptChain(x)
+            | K::OptBind(x)
             | K::Typeof(x) => self.expr(x),
             K::List(xs) | K::Tuple(xs) => self.exprs(xs),
             K::Repeat { elem, count } => self.exprs([&**elem, &**count]),

@@ -35,6 +35,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (also `if some(..) = e` and `else if`) always belongs to the `if`. `??` is no longer an operator: old code gets an
   error whose fix rewrites it to `else`. The library, the examples and the editor grammars use the new form.
   `x := e else return none` is the idiom for giving `none` back to the caller (there is no postfix `?` for it).
+- Optional chaining with `e?.f`, `e?.m(..)` and `e?->f(..)` (D222): if the optional `e` is `none`, the rest of the
+  postfix chain is skipped (its arguments are not evaluated) and the chain is `none`; otherwise it goes on with the
+  payload. The chain covers fields, calls, indexing (`a?.items[i]`), further `?.` and the error operators
+  `!`, `!!`, `catch`; a `?!` after it unwraps the whole chain (`a?.b?!`), and `f()!?.m` is `(f()!)?.m`. Results
+  flatten (`?U` members give `?U`), a chain without a value is a statement (`a?.clear()`), and `a?.f = v` assigns
+  only if `a` is `some`. A chain is the pattern condition it abbreviates, so it adds no runtime check: a reading
+  chain on a place links it for reading only, a mutating one needs a mutable place, and `?->` moves the payload out.
+  `?.` and `?->` are tokens (not before a range: `e?..b`); any other `?` after an operand is an error that suggests
+  `e else return none` or `?.`. The reports name the payload as written (`b?.items`).
 - An `as` that directly follows the right operand of `??` converts the whole expression (D221): `a ?? b as T` is
   `(a ?? b) as T`, also in chains (`a ?? b ?? c as T`), so `unsafe grow(p, n) ?? { oof::OUT_OF_MEMORY!! } as #mut T`
   (with `grow` returning `?#mut u8`) needs no parentheses. Converting only the fallback is written

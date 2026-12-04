@@ -229,6 +229,8 @@ impl Renumber {
             | ExprKind::Unwrap(e)
             | ExprKind::Abort(e)
             | ExprKind::Forward(e)
+            | ExprKind::OptChain(e)
+            | ExprKind::OptBind(e)
             | ExprKind::Typeof(e) => self.expr(e),
             ExprKind::List(elems) | ExprKind::Tuple(elems) => {
                 for e in elems {

@@ -140,8 +140,12 @@ fn punct_key(tokens: &[Token], i: usize, p: Punct, next: Option<&TokenKind>) -> 
     let binary = after_operand(tokens, i);
     let name_follows = tokens.get(i + 1).is_some_and(|n| !n.newline_before && matches!(n.kind, TokenKind::Ident(_)));
     Some(match p {
+        // after an operand, `?` is an error (D222); elsewhere it starts an optional type
+        P::Question if binary => return None,
         P::Question => ("?", false),
         P::QuestionBang => ("?!", false),
+        P::QuestionDot => ("?.", false),
+        P::QuestionArrow => ("?->", false),
         P::BangBang => ("!!", false),
         P::Arrow => ("->", false),
         P::ColonEq => (":=", false),
@@ -243,6 +247,14 @@ mod tests {
         assert_eq!(key(src, "else", 2).as_deref(), Some("e else f"));
     }
 
+    /// D222: the optional chaining tokens have entries of their own.
+    #[test]
+    fn optional_chaining_tokens() {
+        let src = "u0 f(?Bag b) {\n    n := b?.count() else 0\n    s := b?->into_name()\n}";
+        assert_eq!(key_at(src, "?.", 0), Some(("?.".into(), "?.")));
+        assert_eq!(key_at(src, "?->", 0), Some(("?->".into(), "?->")));
+    }
+
     #[test]
     fn operators_are_told_apart_by_their_neighbours() {
         let src = "u32 f() !MathErr {\n    x := a * b & c\n    y := g()!\n    z := h()!!\n    w := o?! else 0\n    \
@@ -254,6 +266,9 @@ mod tests {
         assert_eq!(key(src, "!\n", 0).as_deref(), Some("!"));
         assert_eq!(key(src, "!!", 0).as_deref(), Some("!!"));
         assert_eq!(key(src, "?!", 0).as_deref(), Some("?!"));
+        // a `?` after an operand is no operator (D222): no entry; before a type it is the optional
+        assert_eq!(key("?u32 f(?u32 o) { x := o?\n    x }", "?", 2), None);
+        assert_eq!(key("?u32 f(?u32 o) { x := o?\n    x }", "?", 1).as_deref(), Some("?"));
         assert_eq!(key(src, "else", 0).as_deref(), Some("e else f"));
         assert_eq!(key(src, "[i]", 0).as_deref(), Some("[index"));
         assert_eq!(key(src, "+%", 0).as_deref(), Some("+%"));

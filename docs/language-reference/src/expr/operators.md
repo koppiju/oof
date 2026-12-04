@@ -7,7 +7,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | Level | Operators | Kind | Associativity |
 |---|---|---|---|
 | 1 | `::` | path separator | — |
-| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
+| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e?.f`  `e?.m(..)`  `e?->f(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
 | 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `discard` | prefix | right to left |
 | 4 | `as` | conversion (after the right operand of `else`: level 15, see [`as`](#as)) | left to right |
 | 5 | `*`  `/`  `%`  `*%` | multiplicative | left to right |
@@ -50,7 +50,8 @@ prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) pre
              | "unsafe" expression                        // covers the whole following expression
              | "new" "[" type "]"                         // empty growable array, see below
              | postfix ;
-postfix      = primary_expr { call_args | "[" expression "]" | "." identifier [ "::" type_args ] [ call_args ]
+postfix      = primary_expr { call_args | "[" expression "]" | ( "." | "?." ) identifier [ "::" type_args ] [ call_args ]
+                            | ( "->" | "?->" ) identifier call_args
                             | "!" | "!!" | "?!" | "catch" [ identifier ] block } ;
 call_args    = "(" [ argument { "," argument } [ "," ] ] ")" ;
 argument     = [ identifier ":" ] expression ;
@@ -322,7 +323,8 @@ start of a line continues the expression of the previous line.
 
 The idiom for giving `none` back to the caller is `x := e else return none`: `return` diverges, so the fallback
 fits every type, and the early return destroys the variables like any `return`. A block works too
-(`e else { log("missing"); return none }`). oof has no postfix operator for it.
+(`e else { log("missing"); return none }`). oof has no postfix operator for it: a `?` after an operand is an error unless it starts
+`?.`, `?->` or `?!`.
 
 `??` is no longer an operator: code that still writes `a ?? b` gets an error whose fix rewrites it to `a else b`.
 The operators for optionals mirror those for errors:
@@ -332,6 +334,52 @@ The operators for optionals mirror those for errors:
 | forward to the caller | `e!` | `e else return none` (no operator of its own) |
 | panic | `e!!` | `e?!` |
 | handle, fall back | `e catch { .. }` | `e else ..` |
+| continue the chain | — | `e?.m`, `e?->m(..)` (see [Optional chaining](#optional-chaining)) |
+
+## Optional chaining
+
+`e?.f`, `e?.m(..)` and `e?->f(..)` (*since 0.0.9*, D222): `e` has type `?T` (or is a link to one, `&?T`). If `e` is
+`none`, the rest of the *chain* is skipped, its arguments included, and the chain is `none`; otherwise the chain goes
+on with the payload of `e`. The chain is the sequence of postfix operators after the first `?.` or `?->`: fields,
+method and move calls, indexing, further `?.` and `?->`, and the error operators `!`, `!!` and `catch` (which handle
+an error of a call in the chain). It ends before `?!`, which unwraps the whole chain, and before every binary
+operator, `as` and `else`:
+
+```oof
+len := user?.address?.city.len else 0     // `none` at the first missing optional, then the fallback
+user?.address?.visits.push(today)         // no value: a statement, nothing happens for `none`
+name := entry?->into_name()               // consumes the payload; `entry` becomes `none`
+total := order?.price(qty)!               // `!` forwards an error of `price`, inside the chain
+n := cache?.get(key) else return none     // gives `none` of the whole chain back to the caller
+first := list?.items[0]                   // indexing continues the chain (and is skipped for `none`)
+u32 v = cache?.get(key)?!                 // `?!` unwraps the whole chain
+```
+
+The value of a chain is *flattened*: if the last operation gives `U`, the chain has type `?U`; if it gives an
+optional `?U` already (a field or method of optional type, or a further chain), the chain has type `?U`, never
+`??U`. A chain whose last operation has type `u0` (a method without a value) has type `u0` and is a statement. A
+chain can also be assigned to: `user?.address?.city = c` assigns (and evaluates `c`) only if both optionals are
+`some`; it has type `u0`.
+
+A chain abbreviates the [pattern condition](control-flow.md#conditions) that binds the payload, so it follows the
+same rules for links into the payload ([Optionals](../types/optionals.md#optional-owners-and-links),
+[Links into a payload beyond the arm](match.md#links-into-a-payload-beyond-the-arm)) and adds no runtime check that
+the written condition would not have:
+
+| written | means |
+|---|---|
+| `a?.m()` (`a` a place of type `?T`, `T` a move type, or `m` a `mut.` method) | `if some(x) = &a { x.m() }` (`&mut a` if the chain changes the payload) |
+| `a?.m()` (`a` a place, `T` a copy type, nothing changed) | `if some(x) = a { x.m() }` (a copy) |
+| `f()?.m()` (a temporary) | `if some(x) = f() { x.m() }` (the payload is destroyed after the chain) |
+| `r?.m()` (`r` of type `&?T` or `&mut ?T`) | `if some(x) = r { x.m() }` (matched through the link) |
+| `a?->f()` | `if some(x) = a { x->f() }` (moves the payload out; `a` becomes `none`) |
+
+So a chain that only reads the payload of a place holds a shared link to it, and one that calls a mutating method or
+assigns needs a mutable place (else an error names the method and the declaration to make `mut`).
+
+Tokens: `?.` and `?->` are single tokens (no space inside); a `?` that starts neither (nor `?!`) is an error, so
+`e? .m` with a space is rejected rather than read differently from `e?.m`. Before a second `.` there is no `?.` token.
+A `?.` or `?->` at the start of a line continues the expression of the previous line, like `.`.
 
 ## Ranges
 

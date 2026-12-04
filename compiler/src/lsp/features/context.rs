@@ -212,7 +212,7 @@ impl<'a> BodyAt<'a> {
         let mut by_name: HashMap<&str, LocalId> = HashMap::new();
         for (i, l) in self.body.locals.iter().enumerate() {
             let id = LocalId(i as u32);
-            let named = !l.name.starts_with('<') && l.name != "_";
+            let named = l.has_source_name() && l.name != "_";
             if named && self.visible(id, offset) {
                 let entry = by_name.entry(l.name.as_str()).or_insert(id);
                 if self.body.local(*entry).span.lo < l.span.lo {

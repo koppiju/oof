@@ -35,7 +35,9 @@ u32 d = div(x, y)                   // error: unhandled errors of `MathErr` from
 ```
 
 A function can return both an optional and an error: `?Record find([]char key) !IoErr`. The error is handled
-first, and the result is a `?Record`.
+first, and the result is a `?Record`. The operators for `none` mirror those for errors (*since 0.0.9*):
+`find(k)! else return none` forwards the error and gives `none` back, `find(k)!!?!` panics on both, and
+`find(k)! else default` handles `none` with a fallback.
 
 This requirement applies to every kind of call to a fallible function: calls of functions, methods, associated
 functions, and calls through [function pointers](#function-pointers).

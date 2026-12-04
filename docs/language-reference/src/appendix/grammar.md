@@ -54,7 +54,7 @@ Punctuation tokens (longest match):
 +   -   *   /   %   &   |   ^   ~   !   =   <   >   .   ,   ;   :   @   #   ?
 (   )   [   ]   {   }
 ==  !=  <=  >=  &&  ||  <<  >>  +=  -=  *=  /=  %=  &=  |=  ^=  <<= >>=
-::  :=  ..  ..= =>  !!  ??  ?!                // `??` only to report the removed operator
+::  :=  ..  ..= =>  !!  ??  ?!  ?.  ?->        // `??` only to report the removed operator
 ```
 
 A `terminator` that is a line break is subject to the rules in
@@ -192,6 +192,8 @@ postfix         = primary_expr { call_args
                                | "." int_literal                       // tuple element (since 0.0.9)
                                | "." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]
                                | "->" identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] call_args  // move call (since 0.0.6)
+                               | "?." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]  // optional chaining (since 0.0.9)
+                               | "?->" identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] call_args  // optional chaining (since 0.0.9)
                                | "!"                                  // forward error
                                | "!!"                                 // panic on error
                                | "?!"                                 // unwrap or panic (since 0.0.2)

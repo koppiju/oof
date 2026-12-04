@@ -1,0 +1,16 @@
+2 2 2 1
+0 0 0
+evaluated 3
+3 true
+105 0
+3 0
+drop t1
+2 0
+drop f1
+2 0
+2 77
+drop g
+10 0
+1
+drop inner
+b true gone
