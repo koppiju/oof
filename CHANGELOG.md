@@ -22,6 +22,14 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `swap`, or a call given `&mut` access to it is a compile error naming the write and the link; functions returning
   such links pass the duty on to their callers. No runtime checks are added. Overwriting a place at or below the
   target of a link (through a link an accessor returned) no longer counts as destroying that target.
+- Buffered streams (Q98): `BufWriter::finish` returns `W !IoErr`; on a failed flush the writer is given up by its
+  new error-path destructor, which gives up the destination too (a file is closed), and `into_inner` is gone.
+  `BufReader` is linear exactly when its source is, through the new declaration `@linear(R)` (a struct or enum that
+  is linear for the instances whose argument for `R` is linear and affine for the others), so a reader of
+  standard input needs no `into_inner`. `read_line` stays on `BufReader`: calling it on a plain stream is an error
+  whose hint wraps the stream in a `BufReader` (a generic wrapper of the loaded modules that has the method and
+  takes the value in its constructor). A generic type whose error-path destructor cannot give up a field of an
+  instance (`BufWriter` of a linear type without one) is reported at that destructor, naming the field's type.
 - `Read` and `Write` of `std.io` are in the prelude (Q97): `f.read_to_end(&mut out)` and `w.write_line(text)` need
   no `use`, and explicit imports stay valid. Every program now loads `std.io` (and through it `sal.console`,
   `sal.fs` and `sal.net`), which costs check time only: the generated code of a program that does not use them is

@@ -297,10 +297,12 @@ impl<'p> Checker<'p> {
     pub(super) fn add_implicit_bounds(&mut self) {
         let defs: Vec<DefId> = self.struct_items.keys().chain(self.enum_items.keys()).copied().collect();
         for def in defs {
+            let conditional = self.linearity_params(def);
             if let Some(bound) = self.implicit_param_bound(def)
                 && let Some(g) = self.item_generics.get_mut(&def)
             {
-                for p in &mut g.params {
+                // the parameters of `@linear(R)` stay unbounded: they decide whether an instance is linear
+                for (_, p) in g.params.iter_mut().enumerate().filter(|(i, _)| !conditional.contains(i)) {
                     if !p.bounds.contains(&bound) {
                         p.bounds.push(bound);
                     }
@@ -351,7 +353,9 @@ impl<'p> Checker<'p> {
                 if let Some(Binding::Def(d)) = self.program.resolve_path(module, path)
                     && let Some(bound) = self.implicit_param_bound(d)
                 {
-                    out.extend(args.iter().filter_map(plain_type_name).map(|n| (n, bound)));
+                    let conditional = self.linearity_params(d);
+                    let bounded = args.iter().enumerate().filter(|(i, _)| !conditional.contains(i));
+                    out.extend(bounded.filter_map(|(_, a)| plain_type_name(a)).map(|n| (n, bound)));
                 }
                 for a in args {
                     self.bounded_args(module, a, out);

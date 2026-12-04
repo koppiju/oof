@@ -37,6 +37,8 @@ impl Checker<'_> {
             self.import_trait_hint(d, tr, &name.name, &ts)
         } else if let Some(tr) = self.unloaded_trait_with_method(ty, &name.name) {
             self.import_unloaded_trait_hint(d, &tr, &ts)
+        } else if let Some(wrapper) = self.wrapper_with_method(ty, &name.name) {
+            self.wrap_hint(d, wrapper, &name.name, &ts)
         } else if is_builtin_receiver(&kind) {
             d.note(format!(
                 "the methods of `{ts}` are those the standard library declares for it (in `std.str`, `std.string`, \
@@ -139,6 +141,46 @@ impl Checker<'_> {
             quoted.join(" and ")
         };
         Some((names(&bounds), names(&unmet)))
+    }
+
+    /// A generic struct of a loaded module that wraps values like the receiver and has the method `name`: its
+    /// constructor `init` takes one value of its type parameter, and `ty` satisfies that parameter's bounds
+    /// (`BufReader[R: Read]` has `read_line`, which a `File` lacks). The first by declaration order.
+    fn wrapper_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
+        let ty = self.trait_hint_receiver(ty)?;
+        let mut structs: Vec<DefId> = self.structs.keys().copied().collect();
+        structs.sort();
+        structs.into_iter().find(|s| {
+            let has_method = self.program.assoc_fns(*s, name).iter().any(|f| self.fns.get(f).is_some_and(|f| f.receiver.is_some()));
+            has_method && self.wrapped_param(*s).is_some_and(|bounds| bounds.iter().all(|b| self.implements(ty, *b)))
+        })
+    }
+
+    /// The bounds of the type parameter of the generic struct `s` whose value its constructor `init` takes as its
+    /// only parameter, if it has such a constructor.
+    fn wrapped_param(&self, s: DefId) -> Option<Vec<DefId>> {
+        let generics = self.item_generics.get(&s)?;
+        let init = self.program.assoc_fns(s, super::super::ctors::CTOR_NAME);
+        init.iter().find_map(|f| {
+            let sig = self.fns.get(f)?;
+            let [param] = sig.params.as_slice() else { return None };
+            let TyKind::Param { index, .. } = self.types.kind(param.ty) else { return None };
+            Some(generics.params.get(*index as usize)?.bounds.clone())
+        })
+    }
+
+    /// The note and hint of the method `name` of the wrapper struct `wrapper`, which the receiver (of type `ts`) lacks:
+    /// wrap the receiver first.
+    fn wrap_hint(&mut self, d: Diag, wrapper: DefId, name: &str, ts: &str) -> Diag {
+        let w = self.program.def(wrapper).name.clone();
+        let module = self.program.module(self.program.def(wrapper).module).display_name().to_string();
+        let back = match self.program.assoc_fns(wrapper, "into_inner").is_empty() {
+            true => String::new(),
+            false => "; `r->into_inner()` gives the value back".to_string(),
+        };
+        d.with_label(self.def_label(wrapper, format!("`{w}` is declared here")))
+            .note(format!("`{name}` is a method of `{w}` of the module `{module}`, which can wrap a `{ts}`"))
+            .hint(format!("wrap the value first: `mut r := {w}(x)`, then call `r.{name}(..)`{back}"))
     }
 
     /// Whether `ty` is text: an array, slice or growable array of `char`.

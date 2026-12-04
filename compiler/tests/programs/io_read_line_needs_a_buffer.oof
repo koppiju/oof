@@ -1,0 +1,13 @@
+//@ compile-fail: wrap the value first: `mut r := BufReader(x)`, then call `r.read_line(..)`
+// `read_line` belongs to `BufReader` only (Q98c): reading line by line from an unbuffered stream would cost one
+// system call per byte.
+use std.fs::{ File, Path }
+
+u8 main() {
+    Path p = "never-read.txt"
+    mut f := File::open(p)!!
+    mut line := new [char]
+    discard f.read_line(&mut line)!!
+    f->close()!!
+    0
+}

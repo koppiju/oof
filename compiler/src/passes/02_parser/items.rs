@@ -348,7 +348,8 @@ impl Parser {
     /// The struct or enum `kind` with the kind its attributes `@copy` / `@linear` give it (D146); both together are an
     /// error labelling both.
     fn type_kind_attrs(&mut self, mut kind: ItemKind, attrs: &[Attribute]) -> ItemKind {
-        let find = |name: &str| attrs.iter().find(|a| a.name.name == name).map(|a| a.span);
+        let find = |name: &str| attrs.iter().find(|a| a.name.name == name && a.args.is_empty()).map(|a| a.span);
+        // `@linear(R)` makes a type linear only through its type parameter `R`: it is declared affine
         let (copy, linear) = (find("copy"), find("linear"));
         let (item_copy, item_linear) = match &mut kind {
             ItemKind::Struct(s) => (&mut s.copy, &mut s.linear),

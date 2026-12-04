@@ -1,0 +1,41 @@
+//@ run
+// `BufWriter::finish` returns the destination or fails (Q98a): on a failed flush the writer is given up by its
+// error-path destructor, which closes the file, so no descriptor is lost (counted in `/proc/self/fd`, Linux).
+use std.fs::{ File, Path }
+use std.io
+use std.io::{ BufWriter, IoErr }
+
+// Writes through a buffer into a file opened only for reading: the write fails when the buffer is flushed.
+u0 write_buffered(Path p) !IoErr {
+    mut w := BufWriter(File::open(p)!)
+    w.write_text("never written")!
+    f := w->finish()!          // fails: the writer and the file are given up
+    f->close()!
+}
+
+// Writes through a buffer into a file opened for writing: `finish` returns the file, which is closed.
+u0 write_ok(Path p) !IoErr {
+    mut w := BufWriter(File::create(p)!)
+    w.write_line("written")!
+    f := w->finish()!
+    f->close()!
+}
+
+usize open_descriptors() {
+    Path fds = "/proc/self/fd"
+    fds.read_dir()!!.len
+}
+
+u8 main() {
+    Path p = "io_bufwriter_finish_error_closes.txt"
+    write_ok(p)!!
+    io::print(p.read_text()!!)
+    before := open_descriptors()
+    mut failures := 0
+    for _ in 0..20 {
+        write_buffered(p) catch { failures += 1 }
+    }
+    io::println(f"{failures} failures, descriptors lost: {open_descriptors() - before}")
+    p.remove_file()!!
+    0
+}
