@@ -1,9 +1,10 @@
 //@ run
-//@ report-all: 1 check (1 assumed, with 1 bookkeeping operation), 0 unsafe in 1 function
+//@ report-all: 1 check (1 assumed, with 0 bookkeeping operations), 0 unsafe in 1 function
 //@ report: 0 checks (with 0 bookkeeping operations), 0 unsafe in 0 functions
 // `assume unlinked(x)` checks once that nothing links into `x` and proves the lifetime check of destroying `x`
-// later (D104): the destruction of `a` and `b` at the end of `main` needs no check of its own (the link count of
-// `Node` objects stays, the test reads it; both are listed only with `--report=all`, D157). Nothing links into `a`: that is proven without an assumption.
+// later (D104): the destruction of `a` and `b` at the end of `main` needs no check of its own (the test is listed
+// only with `--report=all`, D157). The link stored in `a.peer` is never counted: it is cleared again before anything
+// reads the count of `b` (count fusion). Nothing links into `a`: that is proven without an assumption.
 use std.io
 
 struct Node(i32 v, ?&Node peer)

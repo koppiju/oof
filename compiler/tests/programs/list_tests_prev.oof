@@ -1,5 +1,5 @@
 //@ run
-//@ report: 2 checks (with 6 bookkeeping operations), 0 unsafe in 2 functions
+//@ report: 2 checks (with 5 bookkeeping operations), 0 unsafe in 2 functions
 //@ report: overwriting `prev.next` destroys
 //@ report: overwriting `this.head` destroys
 // `list_compares_addresses.oof` with a `pop` that tests the tail's back link instead of comparing addresses

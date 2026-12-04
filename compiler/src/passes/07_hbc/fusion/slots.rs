@@ -1,0 +1,343 @@
+//! Slots: the places whose link values count fusion follows, and which writes may change them.
+//!
+//! A *slot* is a place that holds exactly one link as a single machine word: its type is a link or an optional
+//! link. Slots are written with explicit dereferences and without the trailing `Payload` of an optional link (the
+//! optional and its payload are the same word), so that equal slots are equal places.
+//!
+//! - A **local slot** lies in a local variable: fields and payloads of structs and optionals, no dereference.
+//! - A **memory slot** is reached through links, owners or growable arrays (it contains a `Deref`). A slot behind
+//!   two or more dereferences is *deep*: where it lies depends on pointers stored in memory.
+//!
+//! Places through raw pointers, shared-mutable storage, enum variants, inline arrays and globals are no slots: the
+//! analysis does not follow the links stored there.
+
+use std::collections::HashSet;
+
+use crate::datastructures::ir::mir::{Body, Local, Operand, Place, Projection, Rvalue, StatementKind};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::hbc::types::TypeRel;
+use crate::passes::mir_build::{PTy, effect_of, mentions_of_terminator};
+
+/// A normalized place holding one link (see the module documentation).
+pub(crate) type Slot = Place;
+
+/// The link paths of a value: the projections (fields and payloads) leading to each link stored in it.
+pub(crate) type LinkPaths = Vec<Vec<Projection>>;
+
+/// What a write stores, as far as the slots it may change are concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stored {
+    /// a number, a boolean, a character: no slot changes
+    Scalar,
+    /// a link to a value of the type (`None`: of an unknown type)
+    Link(Option<TyId>),
+    /// another pointer (an owner, a growable-array handle): it may redirect deep slots
+    Pointer,
+    /// anything else: it may contain links and pointers
+    Aggregate,
+}
+
+/// The slots of one body.
+pub(crate) struct Slots<'a> {
+    pub rel: &'a TypeRel<'a>,
+    pub body: &'a Body,
+    /// the locals some link, slice or raw pointer of the body points into: they may change through memory
+    addressed: HashSet<Local>,
+    /// the addressed locals whose address may be known outside the body's own statements: callees may change them
+    escaped: HashSet<Local>,
+}
+
+impl<'a> Slots<'a> {
+    pub fn new(rel: &'a TypeRel<'a>, body: &'a Body) -> Slots<'a> {
+        let pointers = pointers_into_locals(rel, body);
+        let addressed: HashSet<Local> = pointers.iter().map(|(_, target)| *target).collect();
+        let escaped = pointers.iter().filter(|(holder, _)| !confined(rel, body, *holder)).map(|(_, target)| *target);
+        Slots { rel, body, escaped: escaped.collect(), addressed }
+    }
+
+    pub fn ty(&self, place: &Place) -> Option<TyId> {
+        self.rel.place_ty(&self.body.locals, place)
+    }
+
+    /// The type a link type or optional link type points to; `None` for every other type.
+    pub fn thin_link(&self, ty: TyId) -> Option<TyId> {
+        let inner = match self.rel.kind(ty) {
+            TyKind::Optional(inner) => *inner,
+            _ => ty,
+        };
+        match self.rel.kind(inner) {
+            TyKind::Link { target, .. } => Some(*target),
+            _ => None,
+        }
+    }
+
+    /// The slot of `place`, if it is one.
+    pub fn slot(&self, place: &Place) -> Option<Slot> {
+        if place.global.is_some() {
+            return None;
+        }
+        self.thin_link(self.ty(place)?)?;
+        let mut slot = self.rel.tcx.explicit_derefs(&self.body.locals, place);
+        while slot.projection.last() == Some(&Projection::Payload) {
+            slot.projection.pop();
+        }
+        // a `Payload` that is not that of an optional link (the success value of a fallible call) stays a place of
+        // its own, which is not followed
+        (self.thin_link(self.ty(&slot)?).is_some() && self.followed(&slot)).then_some(slot)
+    }
+
+    /// Whether every projection of the (explicitly dereferenced) place is one the analysis follows.
+    fn followed(&self, place: &Place) -> bool {
+        let tcx = self.rel.tcx;
+        let mut t = PTy::Ty(tcx.base_ty(&self.body.locals, place));
+        for p in &place.projection {
+            let ok = match (p, t) {
+                (Projection::Field(_), PTy::Ty(ty)) => matches!(self.rel.kind(ty), TyKind::Struct { .. }),
+                (Projection::Payload, PTy::Ty(ty)) => matches!(self.rel.kind(ty), TyKind::Optional(_)),
+                (Projection::Deref, PTy::Ty(ty)) => {
+                    let pointer = match self.rel.kind(ty) {
+                        TyKind::Optional(inner) => *inner,
+                        _ => ty,
+                    };
+                    matches!(
+                        self.rel.kind(pointer),
+                        TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Buffer(_)
+                    )
+                }
+                (Projection::Index(_) | Projection::ConstIndex(_), PTy::Unsized { .. }) => true,
+                _ => false,
+            };
+            if !ok {
+                return false;
+            }
+            t = tcx.project_ty(t, p);
+            // the storage of shared-mutable values may change under other threads
+            if matches!(t, PTy::Ty(ty) if matches!(self.rel.kind(ty), TyKind::Smu(_))) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The link paths of a value of type `ty`; `None` if it stores a link no path of fields and payloads leads to
+    /// (in an enum variant, an array element, a slice).
+    pub fn link_paths(&self, ty: TyId) -> Option<LinkPaths> {
+        if self.thin_link(ty).is_some() {
+            return Some(vec![Vec::new()]);
+        }
+        if !self.rel.tcx.has_link(ty) {
+            return Some(Vec::new());
+        }
+        let (step, parts): (fn(u32) -> Projection, Vec<TyId>) = match self.rel.kind(ty) {
+            TyKind::Struct { .. } => (Projection::Field, self.rel.tcx.struct_fields(ty)),
+            TyKind::Optional(inner) => (|_| Projection::Payload, vec![*inner]),
+            _ => return None,
+        };
+        let mut out = Vec::new();
+        for (i, part) in parts.into_iter().enumerate() {
+            for mut path in self.link_paths(part)? {
+                path.insert(0, step(i as u32));
+                out.push(path);
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether the slot is reached through memory.
+    pub fn in_memory(slot: &Slot) -> bool {
+        slot.has_deref()
+    }
+
+    /// Whether the slot may change without a statement naming it: through a link, or in a callee.
+    pub fn exposed(&self, slot: &Slot) -> bool {
+        Self::in_memory(slot) || self.addressed.contains(&slot.local)
+    }
+
+    /// Whether code outside the body (a callee, a destructor) may change the slot.
+    pub fn reachable_from_outside(&self, slot: &Slot) -> bool {
+        Self::in_memory(slot) || self.escaped.contains(&slot.local)
+    }
+
+    fn deep(slot: &Slot) -> bool {
+        slot.projection.iter().filter(|p| matches!(p, Projection::Deref)).count() > 1
+    }
+
+    /// The part of the place that lies in its base local: the projections before the first dereference.
+    fn in_local(place: &Place) -> Place {
+        let end = place.projection.iter().position(|p| matches!(p, Projection::Deref));
+        Place { local: place.local, projection: place.projection[..end.unwrap_or(place.projection.len())].to_vec(), global: None }
+    }
+
+    /// Whether the slot is the local `l`, lies in it, or is found through it (as a pointer or an index).
+    pub fn depends_on(slot: &Slot, l: Local) -> bool {
+        slot.local == l || slot.projection.contains(&Projection::Index(l))
+    }
+
+    /// Whether the slot is part of the storage of the (explicitly dereferenced) place: it is the place or a field
+    /// or payload in it. A slot reached *through* a pointer stored in the place is not: it stays where it is when
+    /// the pointer is moved or its variable ends, and keeps its name until that variable is written again.
+    pub fn lies_in(slot: &Slot, place: &Place) -> bool {
+        slot.starts_with(place) && !slot.projection[place.projection.len()..].contains(&Projection::Deref)
+    }
+
+    /// The type of the object the place lies in after its last dereference, and the projections from there.
+    fn object<'p>(&self, place: &'p Place) -> Option<(TyId, &'p [Projection])> {
+        let last = place.projection.iter().rposition(|p| matches!(p, Projection::Deref))?;
+        let pointer = Place { local: place.local, projection: place.projection[..=last].to_vec(), global: place.global };
+        let mut rest = &place.projection[last + 1..];
+        match self.rel.tcx.place_ty(&self.body.locals, &pointer) {
+            PTy::Ty(t) => Some((t, rest)),
+            // element storage: the object is the element
+            PTy::Unsized { elem } => {
+                if matches!(rest.first(), Some(Projection::Index(_) | Projection::ConstIndex(_))) {
+                    rest = &rest[1..];
+                }
+                Some((elem, rest))
+            }
+            PTy::Variant { .. } => None,
+        }
+    }
+
+    /// Whether two (explicitly dereferenced) places reached through memory may overlap, by their types: they lie in
+    /// objects of which one may contain the other, and their paths in the same object do not part at a field.
+    fn memory_overlap(&self, a: &Place, b: &Place) -> bool {
+        let (Some((ta, pa)), Some((tb, pb))) = (self.object(a), self.object(b)) else { return true };
+        if ta != tb {
+            return self.rel.inline_in(ta, tb) || self.rel.inline_in(tb, ta);
+        }
+        pa.iter().zip(pb).all(|(x, y)| !matches!((x, y), (Projection::Field(i), Projection::Field(j)) if i != j))
+    }
+
+    /// Whether the (explicitly dereferenced) place and the slot may share storage.
+    pub fn may_alias(&self, place: &Place, slot: &Slot) -> bool {
+        // a local is reached through memory only by a link to it or to a part of it
+        let reaches = |memory: &Place, local: Local| {
+            self.addressed.contains(&local)
+                && self.object(memory).is_none_or(|(t, _)| {
+                    let ty = self.body.local(local).ty;
+                    t == ty || self.rel.inline_in(t, ty)
+                })
+        };
+        match (place.has_deref(), Self::in_memory(slot)) {
+            (false, false) => place.global.is_none() && place.may_overlap(slot),
+            (true, false) => reaches(place, slot.local),
+            (false, true) => place.global.is_some() || reaches(slot, place.local),
+            (true, true) => self.memory_overlap(place, slot),
+        }
+    }
+
+    fn stored(&self, ty: Option<TyId>) -> Stored {
+        let Some(ty) = ty else { return Stored::Aggregate };
+        if self.thin_link(ty).is_some() {
+            return Stored::Link(self.thin_link(ty).filter(|t| !matches!(self.rel.kind(*t), TyKind::Param { .. })));
+        }
+        let inner = match self.rel.kind(ty) {
+            TyKind::Optional(inner) => *inner,
+            _ => ty,
+        };
+        match self.rel.kind(inner) {
+            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) if inner == ty => Stored::Scalar,
+            TyKind::Owner { .. } | TyKind::Fn(_) => Stored::Pointer,
+            _ => Stored::Aggregate,
+        }
+    }
+
+    /// The test "may a write to `dest` change the slot?": the link it holds, or where it lies.
+    pub fn changed_by_write(&self, dest: &Place) -> impl Fn(&Slot) -> bool + '_ {
+        let written = self.rel.tcx.explicit_derefs(&self.body.locals, dest);
+        let stored = self.stored(self.ty(dest));
+        let direct = written.global.is_none() && !written.has_deref();
+        // the write may change storage that other places name too
+        let in_memory = !direct || self.addressed.contains(&written.local);
+        // a write to a global, through a raw pointer or to a place of unknown shape may hit anything exposed
+        let wild = written.global.is_some()
+            || (written.has_deref() && (self.object(&written).is_none() || self.through_raw(&written)));
+        move |slot: &Slot| {
+            // the slot lies in the written local, or is found through it
+            let found_through = direct
+                && (slot.local == written.local && Self::in_local(slot).may_overlap(&written)
+                    || slot.projection.contains(&Projection::Index(written.local)));
+            let redirected = in_memory && Self::deep(slot);
+            found_through
+                || match stored {
+                    Stored::Scalar => false,
+                    _ if wild => self.exposed(slot),
+                    Stored::Link(target) => {
+                        let same_target = match (target, self.ty(slot).and_then(|t| self.thin_link(t))) {
+                            (Some(a), Some(b)) => a == b,
+                            _ => true,
+                        };
+                        redirected || (in_memory && same_target && self.may_alias(&written, slot))
+                    }
+                    Stored::Pointer => redirected,
+                    Stored::Aggregate => in_memory && self.exposed(slot),
+                }
+        }
+    }
+
+    /// Whether the place dereferences a raw pointer.
+    fn through_raw(&self, place: &Place) -> bool {
+        let tcx = self.rel.tcx;
+        let mut t = PTy::Ty(tcx.base_ty(&self.body.locals, place));
+        for p in &place.projection {
+            if matches!((p, t), (Projection::Deref, PTy::Ty(ty)) if matches!(self.rel.kind(ty), TyKind::Raw { .. })) {
+                return true;
+            }
+            t = tcx.project_ty(t, p);
+        }
+        false
+    }
+}
+
+/// The pointers the body creates into its own locals: `(holder, target)` for every `holder = &target..` (a link, a
+/// slice or a raw address of a place in the storage of the local `target`). `None` as holder: the pointer is not
+/// stored into a whole local.
+fn pointers_into_locals(rel: &TypeRel, body: &Body) -> Vec<(Option<Local>, Local)> {
+    // a pointer to a place behind another pointer does not point into the local holding that pointer
+    let in_local = |place: &Place| place.global.is_none() && !rel.tcx.explicit_derefs(&body.locals, place).has_deref();
+    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+    statements
+        .filter_map(|st| match &st.kind {
+            StatementKind::Assign(
+                holder,
+                Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. },
+            ) if in_local(place) => Some((holder.whole_local(), place.local)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the pointer held by the local `holder` stays in the body: the local is only ever dereferenced in place
+/// (to read or write its target), assigned, destroyed and ended. It is never copied, moved, passed to a call,
+/// reborrowed or named by a runtime operation, so no other code learns the address it holds.
+fn confined(rel: &TypeRel, body: &Body, holder: Option<Local>) -> bool {
+    let Some(holder) = holder else { return false };
+    let through = |place: &Place| {
+        place.local != holder
+            || place.global.is_some()
+            || rel.tcx.explicit_derefs(&body.locals, place).projection.first() == Some(&Projection::Deref)
+    };
+    let operand = |op: &Operand| op.place().is_none_or(through);
+    let statement = |st: &StatementKind| match st {
+        StatementKind::Assign(dest, rv) => {
+            let reads = match rv {
+                Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. } => {
+                    place.local != holder || place.global.is_some()
+                }
+                _ => rv.place().is_none_or(through),
+            };
+            (dest.whole_local() == Some(holder) || through(dest)) && reads && rv.operands().into_iter().all(operand)
+        }
+        StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => true,
+        StatementKind::DestroyGroup { places, partial, .. } => {
+            partial.is_empty() && places.iter().all(|p| p.whole_local() == Some(holder) || through(p))
+        }
+        other => {
+            let (used, defined) = effect_of(other);
+            !used.contains(&holder) && !defined.contains(&holder)
+        }
+    };
+    body.blocks.iter().all(|bb| {
+        bb.statements.iter().all(|st| statement(&st.kind)) && !mentions_of_terminator(&bb.terminator).contains(&holder)
+    })
+}

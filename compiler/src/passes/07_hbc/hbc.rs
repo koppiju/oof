@@ -43,6 +43,7 @@
 //! | [`call_summaries`] | transitive summaries over the call graph, with the chains that explain them |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
+//! | [`fusion`] | link-count updates (`l`) that are undone before any check can observe them (count fusion) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
@@ -53,7 +54,8 @@
 //! serves checks); then the lifetime analysis runs on what remains (it needs to know which runtime operations
 //! still read the metadata of a local; its type-level filter uses the result of the uncounted-holder analysis,
 //! which does not depend on `L`/`R` verdicts), then link counts (`l`) are erased where no remaining
-//! lifetime, relocation or isolation check can observe them, and the checks of `assume` statements are classified. Finally
+//! lifetime, relocation or isolation check can observe them, the count updates that are undone before a check can
+//! run are fused away, and the checks of `assume` statements are classified. Finally
 //! the arithmetic proven not to overflow loses its overflow check, and loops whose index arithmetic grows with the
 //! loop counter are versioned. Header elision looks at the final bodies.
 //!
@@ -77,6 +79,7 @@ pub(crate) mod emptiness;
 pub(crate) mod erase;
 pub(crate) mod facts;
 pub(crate) mod feasibility;
+pub(crate) mod fusion;
 pub(crate) mod headers;
 pub(crate) mod in_place;
 pub(crate) mod global_writes;
@@ -143,6 +146,9 @@ pub struct Settings {
     pub atomic_locks: bool,
     /// where the metadata of roots lives at run time
     pub metadata: Metadata,
+    /// whether the link-count updates that no check can observe are removed ([`fusion`]; `--no-count-fusion`
+    /// turns it off)
+    pub count_fusion: bool,
 }
 
 impl Default for Settings {
@@ -153,6 +159,7 @@ impl Default for Settings {
             ownership_repr: OwnershipRepr::default(),
             atomic_locks: true,
             metadata: Metadata::default(),
+            count_fusion: true,
         }
     }
 }
@@ -484,6 +491,12 @@ impl Hbc<'_, '_> {
         // 4. link counts
         self.link_counts(mir, &retains);
         self.erase(mir);
+        if settings.count_fusion {
+            for id in fusion::fuse(rel, &mut mir.bodies) {
+                self.verdicts.insert(id, Verdict::Proven);
+                self.observers.remove(&id);
+            }
+        }
 
         // 5. assumptions (after the tests of memory predicates they may use have been decided)
         let (verdicts, warnings) = assumptions::classify(self.program, &mir.bodies);

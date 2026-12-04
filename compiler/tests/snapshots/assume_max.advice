@@ -14,10 +14,6 @@ Advice: runtime check S0001 in `main`: the program assumes `unlinked(a)`, and ch
     │           ┬  
     │           ╰── counts the link returned by `max` so that the `assume` in line 13 can test `unlinked(a)` (l0002 in `max`)
     │ 
- 12 │         r = max(&a, &b)
-    │                 ─┬  
-    │                  ╰── counts the link `&a` passed to `max` so that the `assume` in line 13 can test `unlinked(a)` (l0001)
-    │ 
     │ Note 1: What is checked: the program checks the condition of the `assume` statement at run time; if it does not hold, the program stops with a panic.
     │ 
     │ Note 2: Why it can't be proven: the program assumes `unlinked(a)` instead of establishing it.
@@ -25,4 +21,4 @@ Advice: runtime check S0001 in `main`: the program assumes `unlinked(a)`, and ch
     │ Note 3: How to remove it: establish the condition by a test that the compiler sees (`if`, `while`), and remove the `assume` once the compiler proves it.
 ────╯
 
-1 check (1 assumed, with 3 bookkeeping operations), 0 unsafe in 2 functions
+1 check (1 assumed, with 2 bookkeeping operations), 0 unsafe in 2 functions

@@ -10,6 +10,7 @@ mod descent;
 mod emptiness;
 mod facts;
 mod full_mode;
+mod fusion;
 mod function_summaries;
 mod headers;
 mod invariants;

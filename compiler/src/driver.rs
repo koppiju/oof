@@ -44,6 +44,9 @@ pub struct Options {
     /// instead of lowering them to atomic accesses (the default, D186; the option is an escape hatch for one
     /// version)
     pub no_atomic_locks: bool,
+    /// `--no-count-fusion`: keep the link-count updates that are undone before any check can observe them
+    /// (`hbc::fusion`); for measuring what fusion removes
+    pub no_count_fusion: bool,
     /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
     /// `lock` blocks, D141; the checks of `assume` statements, D157)
     pub report_explicit: bool,
@@ -201,6 +204,7 @@ pub fn back_end(
         ownership_repr: options.ownership_repr,
         atomic_locks: !options.no_atomic_locks,
         metadata: options.metadata,
+        count_fusion: !options.no_count_fusion,
     };
     let mut hbc = hbc::run(program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
@@ -319,10 +323,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
+                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] \
                      [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] \
                      [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -406,6 +410,7 @@ impl Job {
             "--static-stack" => self.options.static_stack = true,
             "--warnings=error" => self.deny_warnings = true,
             "--warnings=warn" => self.deny_warnings = false,
+            "--no-count-fusion" => self.options.no_count_fusion = true,
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
                     format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")
@@ -622,6 +627,7 @@ mod tests {
             "--static=bounds",
             "--no-cycle-checks",
             "--no-atomic-locks",
+            "--no-count-fusion",
             "--diagnostics=plain",
             "--warnings=error",
         ];
@@ -633,6 +639,7 @@ mod tests {
         assert_eq!(job.options.static_mode, StaticMode::ChecksAndBounds);
         assert!(job.options.no_cycle_checks);
         assert!(job.options.no_atomic_locks);
+        assert!(job.options.no_count_fusion);
         assert_eq!(job.style, DiagStyle::Plain);
         assert!(job.deny_warnings);
         assert_eq!(job.apply_flag("main.oof"), Ok(false));
