@@ -170,7 +170,7 @@ fn ranges_end_at_assignments() {
     );
 }
 
-/// A local whose address is taken may change through the link: nothing is known about it.
+/// A local that a `mut` link is taken of may change through the link: nothing is known about it.
 #[test]
 fn ranges_of_linked_locals_are_unknown() {
     let through_call = "u0 bump(&mut usize p) { *p = 18446744073709551615 }\n\
@@ -181,6 +181,13 @@ fn ranges_of_linked_locals_are_unknown() {
     let by_destructor = "struct Bumper(&mut u8 p)\nimpl Bumper { @implicit pub u0 drop(Self self) { *self.p = 255 } }\n\
                          u0 f() { mut u8 i = 0\n if i < 10 { { b := Bumper(&mut i) }\n i += 1 } }";
     assert_eq!(checked(by_destructor), vec![Add]);
+}
+
+/// A shared link cannot write its target: the range of a local survives a call it is passed to by a shared link.
+#[test]
+fn ranges_of_locals_behind_shared_links_are_kept() {
+    let src = "usize peek(&usize p) { *p }\nu0 f(usize n) { mut i := 0usize\n if i < n { discard peek(&i)\n i += 1 } }";
+    assert_eq!(checked(src), Vec::new());
 }
 
 /// A cast to a narrower type wraps: the value is not the source's.

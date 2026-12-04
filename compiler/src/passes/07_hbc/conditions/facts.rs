@@ -9,7 +9,8 @@
 //! | `Points(l, P)` | `l = &P` (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through |
 //!
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
-//! reached through a dereference, is a global or is a local whose address is taken — by a write through a
+//! reached through a dereference, is a global or is a local that a `mut` link or raw address is taken of
+//! ([`Body::writable_through_links`]; shared links cannot write) — by a write through a
 //! dereference, a call (other than printing or `len`), a destruction that runs a user destructor, and the
 //! acquisition or release of locks (other threads; shared-mutable storage changes only while its lock is held).
 //! Values reached through index projections are not tracked. Lengths follow the rules the bounds analysis uses
@@ -179,7 +180,7 @@ pub(crate) fn cmp_of(op: BinOp) -> Option<CmpOp> {
 pub(crate) struct Facts<'r> {
     pub rel: &'r TypeRel<'r>,
     pub body: &'r Body,
-    /// locals whose address is taken: they may change through links
+    /// locals that a `mut` link or raw address is taken of: they may change through links
     addressed: HashSet<Local>,
     /// what may change the lengths of the body's sequences (the rules of the bounds analysis)
     lengths: Lengths<'r>,
@@ -195,7 +196,7 @@ impl<'r> Facts<'r> {
         Facts {
             rel,
             body,
-            addressed: body.addressed_locals(),
+            addressed: body.writable_through_links(),
             lengths: Lengths::new(rel, body),
             midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
