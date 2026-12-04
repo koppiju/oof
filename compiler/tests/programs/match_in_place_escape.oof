@@ -1,21 +1,20 @@
-//@ compile-fail: a link into the payload bound in place by `p` outlives its arm
-// D121: links into a payload bound in place must not outlive the arm: afterwards the value may change its variant.
+//@ compile-fail: a link into the payload bound in place by `p` is kept where its variant cannot be guarded: it is stored into storage a parameter gives access to
+// D121 with the frozen-variant duty: a link into a payload bound in place may outlive its arm in variables of the
+// function and as a returned link, but not stored behind a parameter, where the callers could not see it.
 struct P(i32 x)
 enum Opt(Some(P v), Nothing)
+struct Keeper(?&P kept)
 
-&P keep(&Opt o) {
+u0 fill(&mut Keeper k, &Opt o) {
     match o {
-        Some(p) => &p,
-        Nothing => &P(0),
+        Some(p) => { k.kept = some(&p) },
+        Nothing => {}
     }
 }
 
 u8 main() {
-    mut ?&P saved = none
+    mut k := Keeper(none)
     o := Opt::Some(P(1))
-    match &o {
-        Some(p) => { saved = some(&p) },
-        Nothing => {}
-    }
+    fill(&mut k, &o)
     0
 }

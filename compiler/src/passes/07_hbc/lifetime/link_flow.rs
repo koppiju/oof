@@ -63,10 +63,10 @@ use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     BasicBlock, Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind,
-    Rvalue, StatementKind, Terminator, TerminatorKind,
+    Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::promises::{Promises, Step};
 use crate::passes::hbc::summaries::{Returned, Summaries, destroyed_places};
@@ -99,7 +99,7 @@ pub(crate) enum Tgt {
 impl Tgt {
     /// The target of a link to storage owned by the storage this target names (one or more owners or growable
     /// arrays further down).
-    pub(super) fn owned(self) -> Tgt {
+    pub(crate) fn owned(self) -> Tgt {
         match self {
             Tgt::Local(x) | Tgt::Owned(x) => Tgt::Owned(x),
             Tgt::Param(i) | Tgt::ParamOwned(i) => Tgt::ParamOwned(i),
@@ -350,6 +350,19 @@ pub(crate) struct CallSite {
     pub holders: Vec<(Local, Root)>,
 }
 
+/// Per function: for each parameter, the enum (and optional) types whose variant a link in the result may depend
+/// on, inside the storage the parameter points into: the link points into an inline payload of such a value, so
+/// the value must keep its variant while the link lives (`passes::hbc::in_place`).
+pub(crate) type PinnedResults = std::collections::HashMap<DefId, Vec<BTreeSet<TyId>>>;
+
+/// A point of a body that [`LinkFlow::before_each`] visits.
+#[derive(Clone, Copy)]
+pub(crate) enum Point<'b> {
+    Statement(&'b Statement),
+    /// a terminator that calls a function
+    Call(&'b Terminator),
+}
+
 /// The link-flow analysis of one body.
 pub(crate) struct LinkFlow<'r> {
     pub rel: &'r TypeRel<'r>,
@@ -360,6 +373,9 @@ pub(crate) struct LinkFlow<'r> {
     /// (`Tgt::Local` of the binding), for the escape check of `passes::hbc::in_place`; other analyses track them like
     /// any link into the matched value
     pub pin_in_place: bool,
+    /// in [`Self::pin_in_place`] mode: the functions whose results may link into inline payloads of their link
+    /// arguments ([`PinnedResults`]); such a result is tracked as a link into the call's destination itself
+    pinned_results: Option<&'r PinnedResults>,
     /// the promise holders of the body, which hold the links given to contexts until their promises are joined
     promises: Promises<'r>,
     /// the raw pointers of the body whose values give no access to their targets ([`contained_pointers`])
@@ -415,7 +431,8 @@ impl<'r> LinkFlow<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> LinkFlow<'r> {
         let (promises, contained) = (Promises::new(rel, body), contained_pointers(rel, body));
         let lodging = summaries.settles(body.owner);
-        LinkFlow { rel, body, summaries, pin_in_place: false, promises, contained, lodging, sealing: None }
+        let (pin_in_place, pinned_results, sealing) = (false, None, None);
+        LinkFlow { rel, body, summaries, pin_in_place, pinned_results, promises, contained, lodging, sealing }
     }
 
     /// The analysis with the labels of the links that sealing callees store (see [`Self::sealed_stores`]).
@@ -423,9 +440,14 @@ impl<'r> LinkFlow<'r> {
         LinkFlow { sealing: Some(sealing), ..self }
     }
 
-    /// The analysis in [`Self::pin_in_place`] mode.
-    pub fn pinning_in_place(self) -> LinkFlow<'r> {
-        LinkFlow { pin_in_place: true, ..self }
+    /// The analysis in [`Self::pin_in_place`] mode, with the pinned results of the callees known so far.
+    pub fn pinning_in_place(self, pinned_results: &'r PinnedResults) -> LinkFlow<'r> {
+        LinkFlow { pin_in_place: true, pinned_results: Some(pinned_results), ..self }
+    }
+
+    /// Whether the result of a call of `f` may link into an inline payload of an argument ([`PinnedResults`]).
+    pub fn pins_result(&self, f: DefId) -> bool {
+        self.pinned_results.and_then(|p| p.get(&f)).is_some_and(|v| v.iter().any(|e| !e.is_empty()))
     }
 
     /// Whether `p` lies in the part an in-place binding denotes (in [`Self::pin_in_place`] mode): it is reached
@@ -440,13 +462,18 @@ impl<'r> LinkFlow<'r> {
             && self.rel.crossings(&self.body.locals, p).iter().all(|(k, _)| *k == 0)
     }
 
-    /// Calls `f` with the state before every statement of the converged solution.
-    pub fn before_statements(&self, f: &mut dyn FnMut(&Pts, &StatementKind)) {
+    /// Calls `f` with the state before every statement and before every call terminator of the converged
+    /// solution.
+    pub fn before_each(&self, f: &mut dyn FnMut(&Pts, Point)) {
         for (b, s) in self.solve().into_iter().enumerate() {
             let Some(mut s) = s else { continue };
-            for st in &self.body.blocks[b].statements {
-                f(&s, &st.kind);
+            let block = &self.body.blocks[b];
+            for st in &block.statements {
+                f(&s, Point::Statement(st));
                 self.statement(&mut s, &st.kind, &mut |_| {});
+            }
+            if matches!(block.terminator.kind, TerminatorKind::Call { .. }) {
+                f(&s, Point::Call(&block.terminator));
             }
         }
     }
@@ -1217,6 +1244,13 @@ impl<'r> LinkFlow<'r> {
             && let Some(links) = self.returns_fresh(*f)
         {
             result = if links { [Tgt::Owned(d)].into() } else { BTreeSet::new() };
+        }
+        // a result that may link into an inline payload is a source of links of its own (pin mode)
+        if let (Callee::Fn(f), Some(d)) = (callee, destination.whole_local())
+            && self.pins_result(*f)
+        {
+            result.retain(|t| *t == Tgt::Other);
+            result.insert(Tgt::Local(d));
         }
         let carries = self.rel.place_ty(&self.body.locals, destination).is_some_and(|t| self.rel.carries_links(t));
         self.assign(s, destination, if carries { result } else { BTreeSet::new() }, ev);

@@ -1,6 +1,6 @@
-//@ compile-fail: a link into the payload bound in place by `p` outlives its arm: it is kept in `k`, which outlives the arm
-// D121: a callee that stores a link it is given behind another argument (`k`) keeps a link into the payload beyond
-// the arm.
+//@ compile-fail: overwriting `o` may change the variant of an enum while `k` links into its payload
+// D121 with the frozen-variant duty: a callee that stores the link it is given behind another argument (`k`) keeps
+// a link into the payload beyond the arm; the value must keep its variant while `k` may still hold the link.
 struct P(i32 x)
 enum Opt(Some(P v), Nothing)
 struct Keeper(?&P kept)
@@ -9,10 +9,12 @@ u0 keep(&mut Keeper k, &P p) { k.kept = some(p) }
 
 u8 main() {
     mut k := Keeper(none)
-    o := Opt::Some(P(1))
+    mut o := Opt::Some(P(1))
     match &o {
         Some(p) => keep(&mut k, &p),
         Nothing => {}
     }
+    o = Opt::Nothing
+    if some(p) = k.kept { return p.x as u8 }
     0
 }

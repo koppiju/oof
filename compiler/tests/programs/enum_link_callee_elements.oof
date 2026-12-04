@@ -1,0 +1,18 @@
+//@ compile-fail: calling `clear_second` with `&mut slots` may change the variant of an enum while `v` links into its payload
+// A callee given `&mut` to a growable array can write its elements in place: the enums stored in the element
+// storage are frozen too.
+use std.io
+struct E(i64 a, i64 b)
+?&mut E inner(&mut ?E o) {
+    if some(e) = &mut *o { return some(&mut e) }
+    none
+}
+u0 clear_second(&mut [?E] s) { s[1] = none }
+
+u8 main() {
+    mut [?E] slots = new [some(E(1, 2)), some(E(3, 4))]
+    v := inner(&mut slots[1])?!
+    clear_second(&mut slots)
+    io::println(f"{v.a}")
+    0
+}

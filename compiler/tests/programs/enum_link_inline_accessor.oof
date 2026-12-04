@@ -1,0 +1,18 @@
+// An accessor returning a link into the inline payload of an optional; the caller writes through the link and
+// overwrites the optional after the link's last use.
+use std.io
+struct E(i64 a, i64 b)
+?&mut E inner(&mut ?E o) {
+    if some(e) = &mut *o { return some(&mut e) }
+    none
+}
+
+u8 main() {
+    mut ?E o = some(E(1, 2))
+    v := inner(&mut o)?!
+    v.a = 5
+    io::println(f"{v.a}")
+    o = none
+    io::println(f"{o == none}")
+    0
+}

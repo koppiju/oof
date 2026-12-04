@@ -1,0 +1,17 @@
+//@ compile-fail: overwriting `doc` may change the variant of an enum while `v` links into its payload
+// A link into the inline payload of an enum (the handle of `Arr`) returned by an accessor pins the variant: the
+// caller must not overwrite the enum while the link lives (frozen-variant duty).
+use std.io
+enum Json(Null, Num(i64), Str([]char), Arr([Json]))
+
+?&mut [Json] items_of(&mut Json j) {
+    if Arr(items) = &mut *j { return some(&mut items) }
+    none
+}
+u8 main() {
+    mut doc := Json::Arr(new [Json::Num(1), Json::Arr(new [Json::Num(2), Json::Num(5)])])
+    v := items_of(&mut doc)?!
+    doc = Json::Num(3)
+    io::println(f"{v.len}")
+    0
+}
