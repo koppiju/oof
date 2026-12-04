@@ -257,7 +257,8 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         let is_destructor = self_def.is_some() && !in_trait && !in_trait_impl && sig.name.name == DROP;
-        self.check_destructor_attrs(&item.attrs, is_destructor || sig.name.name == super::ctors::CTOR_NAME);
+        let is_ctor = self_def.is_some() && !in_trait && !in_trait_impl && sig.name.name == super::ctors::CTOR_NAME;
+        self.check_destructor_attrs(&item.attrs, is_destructor || is_ctor);
         if let (Some(sd), Some(st), true) = (self_def, self_ty, is_destructor) {
             let well_formed = receiver.is_none() && params.len() == 1 && params[0].ty == st && ret == self.common.unit;
             if self.check_destructor_sig(sig, well_formed, errset.is_some()) {
@@ -323,8 +324,8 @@ impl<'p> Checker<'p> {
     }
 
     /// Reports the removed attribute `@explicit` (destructors are explicit unless they are `@implicit`), and
-    /// `@implicit` on a function that is not a destructor (`may_be_implicit`: a destructor, or a constructor, whose
-    /// `@implicit` is checked by `check_ctor_sig`).
+    /// `@implicit` on a function that is neither a destructor nor a constructor (`may_be_implicit`; the `@implicit`
+    /// of a constructor is checked by `check_ctor_sig`).
     fn check_destructor_attrs(&mut self, attrs: &[ast::Attribute], may_be_implicit: bool) {
         if let Some(a) = attrs.iter().find(|a| a.name.name == "explicit") {
             let d = self
@@ -335,7 +336,9 @@ impl<'p> Checker<'p> {
         }
         if let Some(a) = attrs.iter().find(|a| a.name.name == "implicit").filter(|_| !may_be_implicit) {
             let d = self
-                .err(a.span, "`@implicit` can only be used on destructors (`u0 drop(Self self)`)")
+                .err(a.span, "`@implicit` can only be used on destructors and constructors of a type's inherent impl")
+                .note("`@implicit u0 drop(Self self)` runs a destructor implicitly, `@implicit Self init(P p)` \
+                       converts a `P` implicitly; a trait member named `init` or `drop` is an ordinary function")
                 .fix(self.removal("remove `@implicit`", a.span));
             self.emit(d);
         }

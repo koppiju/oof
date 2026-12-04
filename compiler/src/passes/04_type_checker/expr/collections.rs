@@ -1,98 +1,96 @@
-//! Collection literals (`docs/language-reference/src/types/arrays.md#collection-literals`): an array literal
-//! `[a, b, c]` where a library collection is expected initializes it, `Set[u8] s = [1, 2, 3]`.
+//! List literals for implicit constructors (`docs/language-reference/src/types/conversions.md#implicit-constructors`):
+//! a list literal `[a, b, c]` where a type with an `@implicit init` taking a sequence is expected initializes it,
+//! `Set[u8] s = [1, 2, 3]` (D224). The literal takes the parameter type directly: its elements are checked against
+//! the element type (so the implicit conversions apply to them: `"ju"` becomes a `[char]`), and for a growable array
+//! `[E]` they are moved into a new one, which is passed to the constructor.
 //!
-//! A collection takes part by declaring the associated function `Self from_elements([E] elements)` in an inherent
-//! impl (`Set[T]` with `E = T`, `Map[K, V]` with `E = (K, V)`). The literal's elements are checked against `E` (so
-//! the implicit conversions apply to them: `"ju"` becomes a `[char]`), moved into a new growable array, and passed to
-//! the function. Traits cannot have type parameters yet, so the protocol is a function name rather than a trait
-//! `FromElements[E]`; it can become one once generic traits exist.
+//! A collecting `for` expression is treated like a literal: where such a type is expected, it collects into the
+//! constructor's `[E]` directly (`Map[usize, [char]] m = for i in 0..10 { (i, f"{i}") }`). The branches of an
+//! `if`, `match` or block with an expected type are checked against it one by one, so a literal or `for` there
+//! converts as well.
 //!
 //! In a local variable declaration with an initializer, a generic type may be written without its type arguments
-//! (`Set s = [1, 2]`, `Map m = make()`): they are taken from the initializer, from the elements of a collection
-//! literal through `E`, or else from the initializer's type.
-//!
-//! The literal allocates: the call is wrapped in a [`Coercion::CollectionLiteral`] node, which names the
-//! allocation in the capability check and its reports.
+//! (`Set s = [1, 2]`, `Map m = make()`): they are taken from the initializer, from the elements of a list literal
+//! through the element type `E` of the type's implicit constructor taking an `[E]`, or else from the initializer's
+//! type.
 
+use super::for_loops::ForParts;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
+use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::passes::type_checker::Checker;
-
-/// The name of the associated function that builds a collection from the elements of a literal.
-const FROM_ELEMENTS: &str = "from_elements";
-
-/// The `from_elements` function of a collection type, instantiated for its type arguments.
-#[derive(Debug, Clone)]
-pub(super) struct CollectionCtor {
-    /// the function
-    func: DefId,
-    /// the type arguments of the call (those of the impl, from the collection's type)
-    ty_args: Vec<TyId>,
-    /// the element type `E`
-    elem: TyId,
-}
+use crate::passes::type_checker::implicit_inits::ImplicitInit;
 
 impl<'p> Checker<'p> {
-    /// The `from_elements` function of the generic struct `def`, with its parameter's element type `E` and the
-    /// collection type `Self`, both in terms of the function's type parameters.
-    fn collection_ctor_fn(&mut self, def: DefId) -> Option<(DefId, TyId, TyId)> {
-        self.program.assoc_fns(def, FROM_ELEMENTS).into_iter().find_map(|f| {
+    /// The only visible `@implicit` constructor of the generic struct `def` that takes a growable array `[E]`, with
+    /// `E` and the type `Self`, both in terms of the constructor's type parameters.
+    fn literal_init_fn(&mut self, def: DefId) -> Option<(DefId, TyId, TyId)> {
+        let fns = self.implicit_inits.get(&def).cloned().unwrap_or_default();
+        let mut found = fns.into_iter().filter_map(|f| {
+            if !self.implicit_init_visible(f) {
+                return None;
+            }
             let sig = self.fns.get(&f)?.clone();
-            let self_ty = sig.self_ty?;
-            let [param] = sig.params.as_slice() else { return None };
-            let TyKind::Buffer(elem) = self.kind_of(param.ty) else { return None };
-            (sig.receiver.is_none() && sig.ret == self_ty && sig.errset.is_none()).then_some((f, elem, self_ty))
-        })
+            let TyKind::Buffer(elem) = self.kind_of(sig.params.first()?.ty) else { return None };
+            Some((f, elem, sig.self_ty?))
+        });
+        let first = found.next();
+        first.filter(|_| found.next().is_none())
     }
 
-    /// The `from_elements` of the collection type `ty` (a struct with all its type arguments), if it has one.
-    pub(super) fn collection_ctor(&mut self, ty: TyId) -> Option<CollectionCtor> {
-        let TyKind::Struct { def, .. } = self.kind_of(ty) else { return None };
-        let (func, elem, self_ty) = self.collection_ctor_fn(def)?;
-        let mut subst = vec![None; self.generics_of(func).len()];
-        self.match_ty(self_ty, ty, &mut subst);
-        let elem = self.subst_known(elem, &subst)?;
-        let ty_args = subst.into_iter().collect::<Option<Vec<TyId>>>()?;
-        Some(CollectionCtor { func, ty_args, elem })
+    /// The only visible implicit constructor of `ty` whose parameter type is of a kind that `takes` accepts; `None`
+    /// if there is not exactly one (several are reported as ambiguous when the value is converted).
+    fn sole_implicit_init(&mut self, ty: TyId, takes: impl Fn(&TyKind) -> bool) -> Option<ImplicitInit> {
+        let inits = self.implicit_inits_of(ty);
+        let mut fitting = inits.into_iter().filter(|i| takes(&self.kind_of(i.param)));
+        let (init, None) = (fitting.next()?, fitting.next()) else { return None };
+        Some(init)
     }
 
-    /// `[a, b, ..]` where the collection type `ty` is expected: the elements are converted to its element type.
-    pub(super) fn check_collection_literal(
+    /// `[a, b, ..]` where the type `ty` with implicit constructors is expected: the literal checked as the argument
+    /// of the only visible one that takes a sequence (`[E]`, `[E; N]` or `[]E`), and passed to it; `None` if there is
+    /// not exactly one.
+    pub(super) fn check_list_for_implicit_init(
         &mut self,
         xs: &[ast::Expr],
-        fe: CollectionCtor,
         ty: TyId,
         span: Span,
         origin: ast::NodeId,
-    ) -> ExprId {
-        let ids: Vec<ExprId> = xs.iter().map(|x| self.check_expr(x, Expect::Coerce(fe.elem))).collect();
-        self.collection_literal(ids, fe, ty, span, origin)
+    ) -> Option<ExprId> {
+        let sequence = |k: &TyKind| matches!(k, TyKind::Buffer(_) | TyKind::Array { .. } | TyKind::Slice { .. });
+        let init = self.sole_implicit_init(ty, sequence)?;
+        let arg = match self.kind_of(init.param) {
+            TyKind::Buffer(elem) => self.growable_literal(xs, elem, span, origin),
+            _ => self.check_list(xs, Expect::Coerce(init.param), span, origin),
+        };
+        let arg = self.coerce(arg, init.param);
+        Some(self.implicit_init_call(&init, arg, ty))
     }
 
-    /// The collection of type `ty` built by `fe` from the checked elements `ids` (already of its element type): the
-    /// call of `from_elements` with them in a new growable array.
-    fn collection_literal(
+    /// A collecting `for` expression where the type `ty` with implicit constructors is expected: like a literal, it
+    /// collects into the growable array `[E]` of the only visible one taking such an array, and is passed to it
+    /// (`Set[u32] s = for x in xs { x * x }`); `None` if there is not exactly one.
+    pub(super) fn check_for_implicit_init(
         &mut self,
-        ids: Vec<ExprId>,
-        fe: CollectionCtor,
+        parts: ForParts,
         ty: TyId,
         span: Span,
         origin: ast::NodeId,
-    ) -> ExprId {
-        let array = self.types.intern(TyKind::Array { elem: fe.elem, len: ids.len() as u64 });
-        let list = self.add_expr(ExprKind::List(ids), array, span, origin);
-        let buffer = self.types.intern(TyKind::Buffer(fe.elem));
-        let elements = self.add_expr(ExprKind::New(list), buffer, span, origin);
-        let g = self.generics_of(fe.func);
-        self.require_bounds(fe.func, &g, &fe.ty_args, span);
-        let call = ExprKind::Call { callee: fe.func, ty_args: fe.ty_args, args: vec![elements] };
-        let call = self.add_expr(call, ty, span, origin);
-        self.add_expr(ExprKind::Coerce { kind: Coercion::CollectionLiteral, expr: call }, ty, span, origin)
+    ) -> Option<ExprId> {
+        let init = self.sole_implicit_init(ty, |k| matches!(k, TyKind::Buffer(_)))?;
+        let arg = self.check_for(parts, Expect::Coerce(init.param), span, origin);
+        let arg = self.coerce(arg, init.param);
+        Some(self.implicit_init_call(&init, arg, ty))
+    }
+
+    /// The list literal `xs` as a new growable array `[elem]`: its elements converted to `elem` and moved in.
+    fn growable_literal(&mut self, xs: &[ast::Expr], elem: TyId, span: Span, origin: ast::NodeId) -> ExprId {
+        let ids: Vec<ExprId> = xs.iter().map(|x| self.check_expr(x, Expect::Coerce(elem))).collect();
+        self.new_growable_literal(ids, elem, span, origin)
     }
 
     /// The generic struct or enum that the declared type `t` names without type arguments (`Set` for `Set[T]`), if
@@ -111,9 +109,9 @@ impl<'p> Checker<'p> {
     /// `t`): the type arguments are taken from it. Returns the checked initializer and the variable's type.
     pub(super) fn check_init_inferring_args(&mut self, def: DefId, t: &ast::Type, init: &ast::Expr) -> (ExprId, TyId) {
         if let ast::ExprKind::List(xs) = &unparen(init).kind
-            && let Some((func, elem, self_ty)) = self.collection_ctor_fn(def)
+            && let Some((func, elem, self_ty)) = self.literal_init_fn(def)
         {
-            return self.infer_collection_literal(def, (func, elem, self_ty), xs, t, init);
+            return self.infer_list_literal_args(def, (func, elem, self_ty), xs, t, init);
         }
         let id = self.check_expr(init, Expect::None);
         let found = self.resolve(self.ety(id));
@@ -128,7 +126,7 @@ impl<'p> Checker<'p> {
                     .local_label(init.span, format!("this has type `{fs}`"))
                     .note(format!(
                         "a generic type written without type arguments takes them from the initializer, which must be \
-                         a `{name}` or a collection literal"
+                         a `{name}` or a list literal for its implicit constructor"
                     ))
                     .hint(format!("give the type arguments: `{}`", self.generic_spelling(def)));
                 self.emit(d);
@@ -137,11 +135,11 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `C x = [a, b, ..]` for a collection `C` written without type arguments: the elements are checked on their
-    /// own, and the type arguments are those that make the element type `E` the type of the first element, with
-    /// text literals taken as owned text `[char]` (a collection owns its elements). The other elements are converted
-    /// to it.
-    fn infer_collection_literal(
+    /// `C x = [a, b, ..]` for a type `C` written without type arguments whose implicit constructor `func` takes an
+    /// `[E]`: the elements are checked on their own, and the type arguments are those that make the element type
+    /// `E` the type of the first element, with text literals taken as owned text `[char]` (a collection owns its
+    /// elements). The other elements are converted to it.
+    fn infer_list_literal_args(
         &mut self,
         def: DefId,
         (func, elem, self_ty): (DefId, TyId, TyId),
@@ -170,9 +168,13 @@ impl<'p> Checker<'p> {
             return (self.error_expr(init.span, init.id), error);
         };
         let ty = self.types.intern(TyKind::Struct { def, args });
-        let Some(fe) = self.collection_ctor(ty) else { return (self.error_expr(init.span, init.id), error) };
-        let ids = ids.into_iter().map(|id| self.coerce_element(id, fe.elem)).collect();
-        (self.collection_literal(ids, fe, ty, init.span, init.id), ty)
+        let Some(ii) = self.instantiate_implicit_init(func, ty) else {
+            return (self.error_expr(init.span, init.id), error);
+        };
+        let TyKind::Buffer(elem) = self.kind_of(ii.param) else { return (self.error_expr(init.span, init.id), error) };
+        let ids = ids.into_iter().map(|id| self.coerce_element(id, elem)).collect();
+        let arg = self.new_growable_literal(ids, elem, init.span, init.id);
+        (self.implicit_init_call(&ii, arg, ty), ty)
     }
 
     /// The type `ty` of an element with text literals (`&[char; N]`, also inside tuples) taken as owned text `[char]`.
@@ -194,19 +196,7 @@ impl<'p> Checker<'p> {
         matches!(self.kind_of(ty), TyKind::Array { elem, .. } if elem == self.common.char)
     }
 
-    /// Converts the checked element `e` to `to`; a tuple literal is converted element by element (`(0, "ju")` to
-    /// `(u32, [char])`).
-    fn coerce_element(&mut self, e: ExprId, to: TyId) -> ExprId {
-        if let (ExprKind::Tuple(parts), TyKind::Tuple(tys)) = (self.ex(e).kind.clone(), self.kind_of(to))
-            && parts.len() == tys.len()
-        {
-            let parts = parts.into_iter().zip(tys).map(|(p, t)| self.coerce_element(p, t)).collect();
-            return self.add_derived_expr(ExprKind::Tuple(parts), to, e);
-        }
-        self.coerce(e, to)
-    }
-
-    /// Reports a collection literal whose elements do not determine the type arguments of `def`.
+    /// Reports a list literal whose elements do not determine the type arguments of `def`.
     fn report_uninferable_literal(&mut self, def: DefId, t: &ast::Type, init: &ast::Expr, empty: bool) {
         let name = self.program.def(def).name.clone();
         let why = match empty {

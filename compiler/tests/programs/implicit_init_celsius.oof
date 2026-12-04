@@ -1,0 +1,44 @@
+//@ run
+// An `@implicit` constructor converts a value of its parameter type where the target type is known (D224, book:
+// `types/conversions.md#implicit-constructors`): declarations, assignments, arguments, returns, fields, elements.
+use std.io
+
+@copy struct Celsius(f64 degrees)
+impl Celsius {
+    @implicit pub Self init(f64 d) { Self(d) }
+}
+
+@copy struct Kelvin(f64 k)
+impl Kelvin {
+    @implicit pub Self init(Celsius c) { Self(c.degrees + 273.15) }
+}
+
+// a move type: the argument is moved into the constructor
+struct Label([char] text)
+impl Label {
+    @implicit pub Self init([char] text) { Self(text) }
+}
+
+struct Reading(Celsius at, Label place)
+
+f64 warmer(Celsius c) { c.degrees + 1.0 }
+Celsius normal() { 36.6 }
+Label named() { "attic" }
+
+u8 main() {
+    Celsius room = 21.5
+    mut Celsius out = 3
+    out = -2.5
+    [Celsius; 2] two = [10.0, 20.0]
+    r := Reading(18.0, "hall")
+    io::println(f"{room.degrees} {out.degrees} {two[1].degrees} {r.at.degrees} {r.place.text}")
+    io::println(f"{warmer(1.5)} {normal().degrees} {named().text}")
+    // one conversion from a `Celsius`; the explicit call works as well
+    Kelvin k = room
+    explicit := Celsius(5.0)
+    Celsius picked = if room.degrees > 20.0 { 30.0 } else { 15.0 }
+    [char] text = "moved"
+    Label l = text
+    io::println(f"{k.k} {explicit.degrees} {picked.degrees} {l.text}")
+    0
+}

@@ -78,10 +78,6 @@ fn malformed_constructors_are_reported() {
         "@copy struct P(i32 x)\nimpl P { override Self init(i32 a) { Self(a) } }\nu8 main() { 0 }",
         "`override` is only allowed in trait impls",
     );
-    err(
-        "@copy struct P(i32 x)\nimpl P { @implicit\n Self init(u8 a) { Self(1) } }\nu8 main() { 0 }",
-        "`@implicit` constructors are not supported yet",
-    );
     let src = "@copy struct P(i32 x)\nimpl P { @implicit_discardable\n Self init(u8 a) { Self(1) } }\nu8 main() { 0 }";
     err(src, "a constructor cannot be `@implicit_discardable` [a constructor's whole purpose is the value it returns");
     assert_eq!(fixed(src, "@implicit_discardable"), "@copy struct P(i32 x)\nimpl P { \n Self init(u8 a) { Self(1) } }\nu8 main() { 0 }");
@@ -205,7 +201,7 @@ fn destructors_are_called_explicitly_only_if_explicit() {
     );
     err(
         "@copy struct F(i32 fd)\nimpl F {\n @implicit\n u0 close(Self self) { }\n}\nu8 main() { 0 }",
-        "`@implicit` can only be used on destructors (`u0 drop(Self self)`) [hint: remove `@implicit`]",
+        "`@implicit` can only be used on destructors and constructors of a type's inherent impl [`@implicit u0 drop",
     );
     let explicit = "@linear struct F(i32 fd)\nimpl F {\n @explicit\n u0 drop(Self self) { }\n}\nu8 main() { 0 }";
     err(explicit, "the attribute `@explicit` does not exist [destructors are explicit by default now");

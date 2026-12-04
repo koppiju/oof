@@ -169,7 +169,7 @@ The same holds for methods of one type and for constructors. A call is resolved 
    2. `&mut T` → `&T`, owner → link, array/growable array → slice link,
    3. integer and floating point widening, typing of an untyped literal to a non-default type,
    4. `T` → `?T`, `none` → `?T`,
-   5. a user-defined `@implicit` constructor (planned).
+   5. a call of an `@implicit` constructor (*since 0.0.14*, see [Implicit constructors](../types/conversions.md#implicit-constructors)).
 4. A viable candidate is *better* than another if none of its argument conversions is worse and at least one is
    better. If there is exactly one viable candidate that is better than all others, it is called. Otherwise the call
    is ambiguous or has no match, and it is a compile error.

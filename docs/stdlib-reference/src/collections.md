@@ -20,9 +20,12 @@ struct or enum a key. The module implements `Eq` for `[char]`, `[]char`, `[u8]` 
 can be keys.
 
 An array literal initializes a collection where one is expected (a *collection literal*, D200): `Set[u8] s = [1, 2]`,
-`Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. The compiler calls the collection's associated function
-`from_elements` with the elements in a new growable array, so the literal allocates. A local variable may leave out
-the type arguments when its initializer gives them: `Set s = [1, 2]`. A map literal that gives the same constant key
+`Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. Every collection declares an implicit constructor taking a
+growable array of its elements (`@implicit pub Self init([T] elements)`, D224), which the literal converts by: its
+elements are moved into a new growable array, so the literal allocates. A collecting `for` expression converts the
+same way (`Set[u32] squares = for x in xs { x * x }`), and so does a growable array value (`Set[u8] s = bytes`);
+`Set[u8](a)` converts other values explicitly. A local variable may leave out the type arguments when its
+initializer gives them: `Set s = [1, 2]`. A map literal that gives the same constant key
 twice gets the warning `duplicate_key`.
 
 The hash function is FNV-1a: fast, but not suitable for keys chosen by an attacker who wants to make the table slow.
@@ -39,7 +42,7 @@ entry into the gap; an open-addressing index over them is at most half full. The
 | Method | Description |
 |---|---|
 | `pub Self init()` | An empty map: `Map[[char], u32]()`. |
-| `pub Self from_elements([(K, V)] entries)` | The map with the entries of a collection literal: `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. A later entry with the same key replaces an earlier one, as `insert` does. Called by the compiler. |
+| `@implicit pub Self init([(K, V)] entries)` | The map with the entries `entries`; a list literal converts implicitly: `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. A later entry with the same key replaces an earlier one, as `insert` does. |
 | `pub usize .len()` | The number of entries. |
 | `pub u1 .is_empty()` | Whether the map has no entries. |
 | `pub u1 .contains(&K key)` | Whether the map has an entry for `key`. |
@@ -64,7 +67,7 @@ A set of values: a `Map` without values. The methods need `T: Hash + Eq`.
 | Method | Description |
 |---|---|
 | `pub Self init()` | An empty set: `Set[u32]()`. |
-| `pub Self from_elements([T] elements)` | The set with the elements of a collection literal: `Set[u8] s = [1, 2, 3]`; repeated elements are kept once. Called by the compiler. |
+| `@implicit pub Self init([T] elements)` | The set with the elements `elements`; a list literal converts implicitly: `Set[u8] s = [1, 2, 3]`. Repeated elements are kept once. |
 | `pub usize .len()` | The number of elements. |
 | `pub u1 .is_empty()` | Whether the set has no elements. |
 | `pub u1 .contains(&T x)` | Whether `x` is an element. |
@@ -84,7 +87,7 @@ A double-ended queue in a ring buffer: adding and removing at both ends takes co
 | Method | Description |
 |---|---|
 | `pub Self init()` | An empty queue: `Deque[i32]()`. |
-| `pub Self from_elements([T] elements)` | The queue with the elements of a collection literal, the first in front: `Deque[u8] q = [1, 2]`. Called by the compiler. |
+| `@implicit pub Self init([T] elements)` | The queue with the elements `elements`, the first in front; a list literal converts implicitly: `Deque[u8] q = [1, 2]`. |
 | `pub usize .len()` | The number of elements. |
 | `pub u1 .is_empty()` | Whether the queue has no elements. |
 | `pub u0 mut.push_back(T x)` | Adds `x` at the back. |
@@ -108,7 +111,7 @@ A priority queue: a binary heap in a growable array, `pop` removes the largest e
 | Method | Description |
 |---|---|
 | `pub Self init()` | An empty heap: `Heap[u32]()`. |
-| `pub Self from_elements([T] elements)` | The heap with the elements of a collection literal: `Heap[u8] h = [3, 1, 2]`. Called by the compiler. |
+| `@implicit pub Self init([T] elements)` | The heap with the elements `elements`; a list literal converts implicitly: `Heap[u8] h = [3, 1, 2]`. |
 | `pub usize .len()` | The number of elements. |
 | `pub u1 .is_empty()` | Whether the heap has no elements. |
 | `pub u0 mut.push(T x)` | Adds `x`. |

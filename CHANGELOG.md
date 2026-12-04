@@ -8,6 +8,19 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Implicit constructors (D224): `@implicit pub Self init(P p)` lets a `P` convert to the struct where the target
+  type is known — a declaration with a type, an assignment, an argument, a return value, a field or element
+  initializer (`Celsius c = 21.5`). Never in `x := e`, for the operands of an operator or to infer type arguments,
+  and never chained, except that a number, string or list literal and a collecting `for` take the parameter type
+  directly (`Set[u8] s = [1, 2, 3]`, `Map[usize, [char]] m = for i in 0..10 { (i, f"{i}") }`). Several fitting
+  constructors, or one competing with a built-in conversion, are an error naming them with the fix `T(x)`; a
+  mismatch with a type that has implicit constructors lists the types it converts from. The constructor must be
+  visible (a private one converts in its module only), take one parameter other than `Self`, have no type
+  parameters of its own, no error set, no precondition and not be `unsafe`. Collection literals use the mechanism:
+  liboof's `Map`, `Set`, `Deque` and `Heap` declare `@implicit init([T] elements)` (`[(K, V)]` for `Map`), so a
+  growable array value converts as well (`Set[u8] s = bytes`); a fixed array value needs `Set[u8](a)`. A tuple
+  element that is an untyped number takes the hinted type at once, so `(i, f"{i}")` collects into
+  `[(usize, [char])]`.
 - The instrumentation report lists a runtime check inside a library function at the program's own call that
   reaches it (`m.insert(n, r)` for the relocation check of `Map::insert`), with the library location as a secondary
   location; the JSON form has the fields `inside`, `called_at` and `links_from`. A relocation check labels where the
@@ -201,11 +214,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   with `.to_str()`: `take(f"item {n}")`,
   `[char] label(u32 n) { f"item {n}" }`.
 - Collection literals (D200): an array literal initializes a library collection where one is expected,
-  `Set[u8] s = [1, 2]`, `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`, through the collection's associated
-  function `from_elements([E] elements)` (liboof's `Map`, `Set`, `Deque` and `Heap` have one). A local variable may
-  name a generic type without type arguments when it has an initializer, `Set s = [1, 2]`, `Map m = make()`; the
-  arguments are taken from the initializer. The literal allocates (`@noalloc`, `--report=allocs`). New warning
-  `duplicate_key` for a constant key given twice in a map literal.
+  `Set[u8] s = [1, 2]`, `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`, through the collection's implicit
+  constructor `@implicit init([E] elements)` (D224; liboof's `Map`, `Set`, `Deque` and `Heap` have one). A local
+  variable may name a generic type without type arguments when it has an initializer, `Set s = [1, 2]`,
+  `Map m = make()`; the arguments are taken from the initializer. The literal allocates (`@noalloc`,
+  `--report=allocs`). New warning `duplicate_key` for a constant key given twice in a map literal.
 - Arrays, slices and growable arrays of formattable elements implement `Fmt` (D203): `f"{v}"` writes `[1, 2, 3]`,
   nested sequences nest, `#` reaches the elements, and a `T: Fmt` bound accepts them. Text (`[char]`, `[]char`)
   still prints as text.

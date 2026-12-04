@@ -11,9 +11,9 @@ Advice: runtime check R0001 in `collections::Map[usize, usize]::insert` (called 
     │                       ────┬────  
     │                           ╰────── returns a link that may point into the elements (R0001)
     │
-    ├─[ <std.collections>:83:9 ]
+    ├─[ <std.collections>:84:9 ]
     │
- 83 │         this.entries.push(Entry(key, value))
+ 84 │         this.entries.push(Entry(key, value))
     │         ──────────────────┬─────────────────  
     │                           ╰─────────────────── the relocation check: `push` onto `this.entries` may relocate its buffer
     │ 

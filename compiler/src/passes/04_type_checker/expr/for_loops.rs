@@ -25,6 +25,7 @@ use crate::passes::type_checker::body::LoopCx;
 use crate::utils::diag::Fix;
 
 /// The parts of a `for` expression (`ast::ExprKind::For`).
+#[derive(Clone, Copy)]
 pub(super) struct ForParts<'a> {
     pub(super) binder: ast::ForBinder,
     pub(super) ty: Option<&'a ast::Type>,

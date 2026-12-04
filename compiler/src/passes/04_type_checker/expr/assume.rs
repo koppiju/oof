@@ -60,7 +60,7 @@ impl Checker<'_> {
                 self.impurity(*base, true).or_else(|| self.impurity(*index, false)).or_else(|| self.moved_value(e, place))
             }
             ExprKind::Unary { operand: x, .. } | ExprKind::Cast(x) | ExprKind::Some(x) => self.impurity(*x, false),
-            ExprKind::Coerce { kind: Coercion::ImplicitCtor(_), .. } => impure("calls an implicit constructor", HINT_CALL),
+            ExprKind::Coerce { kind: Coercion::ImplicitInit, .. } => impure("calls an implicit constructor", HINT_CALL),
             ExprKind::Coerce { expr, .. } => self.impurity(*expr, place),
             ExprKind::Binary { lhs, rhs, .. } => self.impurity(*lhs, false).or_else(|| self.impurity(*rhs, false)),
             ExprKind::Intrinsic { kind, args } if *kind == Intrinsic::Len || kind.is_memory_predicate() => {

@@ -291,9 +291,13 @@ impl<'p> Checker<'p> {
             .err(span, msg)
             .local_label(self.ex(l).span, format!("this operand has type `{ls}`"))
             .local_label(self.ex(r).span, format!("this operand has type `{rs}`"));
-        let d = match links {
-            true => d.note("links are not dereferenced automatically by operators").hint("dereference the link with `*`"),
-            false => d
+        let implicit = self.implicit_init_operand_note(l, r);
+        let d = match (links, implicit) {
+            (true, _) => {
+                d.note("links are not dereferenced automatically by operators").hint("dereference the link with `*`")
+            }
+            (false, Some(note)) => d.note(note),
+            (false, None) => d
                 .note("neither operand type converts implicitly to the other")
                 .hint("use `as` to convert one operand explicitly"),
         };

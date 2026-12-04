@@ -11,7 +11,7 @@ mod concurrency;
 mod control_flow;
 mod errors;
 mod exhaustiveness;
-mod for_loops;
+pub(super) mod for_loops;
 mod format;
 mod lambdas;
 mod membership;
@@ -186,6 +186,12 @@ impl<'p> Checker<'p> {
             K::Loop { body } => self.check_loop(body, ex, span, origin),
             K::For { binder, ty, binding, iter, body } => {
                 let parts = for_loops::ForParts { binder: *binder, ty: ty.as_ref(), binding, iter, body };
+                if let Expect::Coerce(t) = ex
+                    && let t = self.resolve(t)
+                    && let Some(id) = self.check_for_implicit_init(parts, t, span, origin)
+                {
+                    return id;
+                }
                 self.check_for(parts, ex, span, origin)
             }
             K::Match { scrutinee, arms } => self.check_match(scrutinee, arms, ex, span, origin),
@@ -565,12 +571,14 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// `[a, b, c]`: the elements have one common type, taken from the expected array type if there is one. Where a
-    /// library collection is expected, the literal initializes it (`collections.rs`).
+    /// type with an implicit constructor taking a sequence is the target, the literal is its argument
+    /// (`collections.rs`).
     fn check_list(&mut self, xs: &[ast::Expr], ex: Expect, span: Span, origin: ast::NodeId) -> ExprId {
-        if let Some(t) = ex.ty().map(|t| self.resolve(t))
-            && let Some(fe) = self.collection_ctor(t)
+        if let Expect::Coerce(t) = ex
+            && let t = self.resolve(t)
+            && let Some(id) = self.check_list_for_implicit_init(xs, t, span, origin)
         {
-            return self.check_collection_literal(xs, fe, t, span, origin);
+            return id;
         }
         let (ids, elem) = self.check_list_elements(xs, ex, span);
         let ty = self.types.intern(TyKind::Array { elem, len: xs.len() as u64 });

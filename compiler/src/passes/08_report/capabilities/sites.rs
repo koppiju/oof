@@ -10,7 +10,7 @@ use super::super::operation_text;
 use crate::datastructures::capabilities::Capability::{self, NoAlloc, NoPanic, NoWait};
 use crate::datastructures::instrumentation::{Classified, InstrTable, Verdict};
 use crate::datastructures::ir::ast::{BinOp, UnOp};
-use crate::datastructures::ir::hir::{self, Coercion, ExprKind, Intrinsic};
+use crate::datastructures::ir::hir::{Coercion, ExprKind, Intrinsic};
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Place, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
@@ -104,20 +104,28 @@ impl<'a> Sites<'a> {
     }
 
     /// The allocations the program does not write in the body of `f`: the implicit conversions to growable arrays
-    /// and the collection literals (`Coercion::ToGrowable`, `Coercion::CollectionLiteral`), by their span, with the
-    /// kind and the type they produce. The pushes that fill their new growable arrays have the same span.
+    /// and the list literals passed to implicit constructors (`Coercion::ToGrowable`, `Coercion::ImplicitInit`), by
+    /// their span, with the kind and the type they produce. The pushes that fill their new growable arrays have the
+    /// same span; where both share a span (a string literal converted to the `[char]` of an implicit constructor),
+    /// the conversion to the growable array is the allocation.
     fn implicit_allocations(&self, f: DefId) -> HashMap<Span, (Coercion, TyId)> {
         let typed = self.rel.tcx.typed;
         let Some(hir) = typed.bodies.get(&f).or_else(|| typed.statics.get(&f).map(|(_, b)| b)) else {
             return HashMap::new();
         };
-        let implicit = |e: &hir::Expr| match e.kind {
-            ExprKind::Coerce { kind: kind @ (Coercion::ToGrowable | Coercion::CollectionLiteral), .. } => {
-                Some((e.span, (kind, e.ty)))
+        let mut out = HashMap::new();
+        for e in &hir.exprs {
+            match e.kind {
+                ExprKind::Coerce { kind: Coercion::ToGrowable, .. } => {
+                    out.insert(e.span, (Coercion::ToGrowable, e.ty));
+                }
+                ExprKind::Coerce { kind: Coercion::ImplicitInit, .. } => {
+                    out.entry(e.span).or_insert((Coercion::ImplicitInit, e.ty));
+                }
+                _ => {}
             }
-            _ => None,
-        };
-        hir.exprs.iter().filter_map(implicit).collect()
+        }
+        out
     }
 
     /// What the implicit allocation `kind` producing a value of type `ty` does, with how to avoid it.
@@ -129,7 +137,9 @@ impl<'a> Sites<'a> {
                  take the value without a copy)",
                 self.rel.name(*elem)
             ),
-            _ => format!("the collection literal allocates a new `{name}` and a growable array with its elements"),
+            _ => format!(
+                "the list literal allocates a growable array with its elements for the implicit constructor of `{name}`"
+            ),
         }
     }
 

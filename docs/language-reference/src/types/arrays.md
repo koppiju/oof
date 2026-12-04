@@ -116,18 +116,22 @@ Set[u8] empty = []
 usize n = count([7, 8])                  // a parameter `Set[u8] s`
 ```
 
-- A type takes part by declaring the associated function `Self from_elements([E] elements)` in an inherent impl;
-  liboof's `Set[T]`, `Deque[T]` and `Heap[T]` do with `E = T`, `Map[K, V]` with `E = (K, V)`. The literal's elements
-  are checked against `E`, so the implicit conversions apply to them (`"ju"` becomes a `[char]`), moved into a new
-  growable array in order, and passed to `from_elements`. A map keeps the last entry of a key, like repeated
-  `insert`; a key given twice as a constant is a warning (`duplicate_key`, see the compiler reference).
+- A type takes part by declaring an [implicit constructor](conversions.md#implicit-constructors) that takes a
+  growable array, `@implicit pub Self init([E] elements)` (*since 0.0.14*, D224; before, the compiler called a
+  function named `from_elements`); liboof's `Set[T]`, `Deque[T]` and `Heap[T]` do with `E = T`, `Map[K, V]` with
+  `E = (K, V)`. The literal takes the parameter type directly: its elements are checked against `E`, so the implicit
+  conversions apply to them (`"ju"` becomes a `[char]`), moved into a new growable array in order, and passed to the
+  constructor. A map keeps the last entry of a key, like repeated `insert`; a key given twice as a constant is a
+  warning (`duplicate_key`, see the compiler reference). A collecting `for` expression converts the same way:
+  `Set[u32] s = for x in xs { x * x }`.
 - The literal applies wherever the collection type is expected: declarations, assignments, arguments, returns,
-  constructor fields, `push`. A fixed array *value* does not initialize a collection; only a literal does.
+  constructor fields, `push`. A growable array value `[E]` converts too (it is the constructor's argument), but a
+  fixed array *value* `[E; N]` does not: that would be two conversions; write `Set[u8](a)`.
 - In a local variable declaration the type arguments may be left out (`Set s = [..]`): they are taken from the
   elements, the first one deciding, with text literals taken as `[char]` and integer literals as `i32` unless the
   declaration names the type (`Set[u8] s = [1, 2]`). An empty literal needs the type arguments.
 - The literal allocates (the collection and the growable array with the elements): in a `@noalloc` function it is
   an error at the literal, and `--report=allocs` lists it.
 
-Traits cannot have type parameters yet, so the protocol is a function name rather than a trait `FromElements[E]`;
-it will become one with generic traits.
+The protocol is an ordinary language feature: a user type with an `@implicit init([E] elements)` takes literals in
+the same way.

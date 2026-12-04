@@ -22,7 +22,7 @@ impl Lints<'_> {
         let Some(map) = self.map_type() else { return };
         let module = self.program.def(def).module;
         for e in &body.exprs {
-            let ExprKind::Coerce { kind: Coercion::CollectionLiteral, expr } = e.kind else { continue };
+            let ExprKind::Coerce { kind: Coercion::ImplicitInit, expr } = e.kind else { continue };
             if !matches!(self.typed.types.kind(e.ty), TyKind::Struct { def, .. } if *def == map) {
                 continue;
             }
@@ -51,7 +51,8 @@ impl Lints<'_> {
     }
 }
 
-/// The entries of the collection literal whose `from_elements` call is `call`: the elements of its list.
+/// The entries of the map literal whose implicit constructor call is `call`: the elements of its list (none if the
+/// argument is not a list literal).
 fn entries(body: &hir::Body, call: ExprId) -> Vec<ExprId> {
     let ExprKind::Call { args, .. } = &body.expr(call).kind else { return vec![] };
     let Some(ExprKind::New(list)) = args.first().map(|a| &body.expr(*a).kind) else { return vec![] };
