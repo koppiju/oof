@@ -32,7 +32,9 @@
 //! lower is still not negative. When a carrier is released by a release that stays, overwritten, or moved to
 //! where the analysis does not follow it, the token is invalid. A release that settles a deficit may be the
 //! release of another slot of the class: then the carrier's link stays counted from here on and the other one
-//! goes uncounted, which is the same number.
+//! goes uncounted, which is the same number. It must be the release of a slot *of the class*, though: after a
+//! join the carriers of a token are those of all paths, and a carrier of one path may hold another link on the
+//! others, whose release has nothing to do with the token.
 //!
 //! **Across calls.** A link parameter *arrives without its count* if every caller passes a link whose deficit it
 //! hands over, and the function settles the deficit it starts with ([`state::Item::Param`]). A function *returns

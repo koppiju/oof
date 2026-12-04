@@ -118,6 +118,10 @@ impl State {
     /// hold the same link on both sides; a token stays if both sides have one for that link, or if the link is
     /// `none` on the other side (where no count was left out, because `none` has none). Returns the state and the
     /// tokens of either side that did not stay.
+    ///
+    /// The carriers of a token that stays are those of both sides: a carrier of one side need not hold the
+    /// token's link on the paths of the other, where it may hold any link. The slots of the class hold the link
+    /// on every path. So only the release of a slot of the class can settle a deficit (`Walker::release`).
     pub fn meet(&self, other: &State) -> (State, Vec<Token>) {
         let mut out = State::default();
         let (mut used_a, mut used_b) = (vec![false; self.classes.len()], vec![false; other.classes.len()]);

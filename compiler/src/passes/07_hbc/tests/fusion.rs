@@ -137,3 +137,24 @@ fn a_link_that_is_stored_on_one_path_stays_counted_on_all() {
     ));
     assert!(o.verdicts("maybe", RtKind::LinkCount).iter().any(|v| *v != Verdict::Proven));
 }
+
+/// The copy of `a.parent` is held by `c1` on one path and by `c2` on the other; `main` destroys a `Node` behind an
+/// owner, so links to a `Node` are counted.
+const TWO_HOLDERS: &str = "struct Node(i64 key, ?*mut Node left, ?&mut Node parent)\n\
+    i64 keys(&mut Node a, &mut Node b, u1 first) { mut ?&mut Node c1 = none\n mut ?&mut Node c2 = b.parent\n \
+    if first { c1 = a.parent } else { c2 = a.parent }\n mut i64 k = 0\n \
+    if some(c) = &mut c1 { k += c.key }\n if some(c) = &mut c2 { k += c.key }\n k }\n\
+    u8 main() { p := new Node(1, none, none)\n mut a := new Node(3, none, none)\n \
+    mut b := new Node(4, none, none)\n a.parent = some(&mut *p)\n b.parent = some(&mut *p)\n \
+    k := keys(&mut *a, &mut *b, true)\n a.parent = none\n b.parent = none\n \
+    mut ?*mut Node pp = some(p)\n pp = none\n 0 }";
+
+#[test]
+fn a_carrier_of_one_path_does_not_settle_the_count_of_the_other() {
+    // after the join the link whose count was left out is in `c1` or in `c2`, and each of them holds another link
+    // on the other path: the release of neither can make up for the retain that was left out, so all three copies
+    // (the first value of `c2` and the two copies of `a.parent`) keep their counts
+    let o = run(TWO_HOLDERS);
+    let counted = o.verdicts("keys", RtKind::LinkCount).into_iter().filter(|v| *v != Verdict::Proven).count();
+    assert_eq!(counted, 3);
+}
