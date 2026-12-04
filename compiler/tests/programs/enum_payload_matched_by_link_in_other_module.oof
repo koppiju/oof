@@ -1,0 +1,13 @@
+//@ run
+// Matching a link to an enum of another module is allowed: the enum stays, and its destructor runs.
+use std.io
+use src.modules.lease::{ Lease, Token }
+
+u8 main() {
+    l := Lease::Active(new Token(1))
+    match &l {
+        Lease::Active(t) => io::println("active %", t.id),
+        Lease::Expired => {},
+    }
+    0
+}

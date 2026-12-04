@@ -80,7 +80,10 @@ selected — that is, after its guard has succeeded:
   nested in another payload. An arm whose pattern binds payload fields by value *unpacks* the enum as a whole (like an
   [unpacking](blocks.md#unpacking) of a struct): the enum is consumed and its destructor, implicit or explicit, does
   not run; the arm owns the payload fields it binds, and the ones it does not bind are destroyed right away. To keep
-  the enum and run its destructor later, match a link to it (`match &e { .. }`).
+  the enum and run its destructor later, match a link to it (`match &e { .. }`). Since this skips the destructor,
+  the payload of an enum with a destructor of its own (a written one, or the private one of a linear enum) can be
+  bound by value only in the module that declares the enum (*since 0.0.6*); elsewhere match a link to it, or use the
+  enum's functions.
 - This holds for an optional place reached through a link as well (`*l`, `l.f`): moving out of it leaves `none`,
   which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
 - If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without

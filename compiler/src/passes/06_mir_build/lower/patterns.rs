@@ -6,6 +6,7 @@ use crate::datastructures::ir::hir::{BindingMode, LocalId, PatId, PatKind};
 use crate::datastructures::ir::mir::{BlockId, Const, Local, Operand, Origin, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
+use crate::utils::diag::Diag;
 
 /// A variable bound by a pattern: bound after all tests of the pattern (and its guard, see `guards`) succeeded.
 pub(super) struct Bind {
@@ -171,6 +172,7 @@ impl Builder<'_, '_> {
             if let Some((e, vi)) = self.moved_payload(b)
                 && !consumed.iter().any(|(c, _, _)| *c == e)
             {
+                self.check_unpackable_here(&e, b.local);
                 let t = self.unpacked_temp(e.clone(), self.place_ty_id(&e));
                 consumed.push((e, vi, t));
             }
@@ -181,6 +183,36 @@ impl Builder<'_, '_> {
             }
         }
         consumed.into_iter().map(|(_, vi, t)| (Place::local(t).project(Projection::Downcast(vi)), t)).collect()
+    }
+
+    /// Reports the by-value binding `binding` of a payload field of the enum at `e` if the enum is declared in another
+    /// module and has a destructor of its own (written, or the private one of a linear type): binding its payload by
+    /// value unpacks the enum and skips the destructor, which only the declaring module may do (an `extend` of the
+    /// type elsewhere does not count).
+    fn check_unpackable_here(&mut self, e: &Place, binding: LocalId) {
+        let Some(TyKind::Enum { def, .. }) = self.place_kind(e) else { return };
+        let def = *def;
+        let Some(dtor) = self.tcx.typed.destructor(def).filter(|d| !(d.provided && d.implicit)) else { return };
+        let decl = self.tcx.program.def(def);
+        if decl.module == self.tcx.def_module(self.owner) {
+            return;
+        }
+        let dtor_decl = self.tcx.program.def(dtor.def);
+        let span = self.hir.local(binding).span;
+        let d = Diag::error(
+            self.tcx.def_module(self.owner),
+            span,
+            format!("the payload of a `{}` cannot be bound by value here: it is declared in another module", decl.name),
+        )
+        .label(decl.module, decl.span, format!("`{}` is declared here", decl.name))
+        .label(dtor_decl.module, dtor_decl.span, format!("the destructor of `{}` is declared here", decl.name))
+        .note(format!(
+            "binding a payload by value unpacks the enum and skips its destructor, which only the module declaring \
+             `{}` may do",
+            decl.name
+        ))
+        .hint(format!("match a link to the value (`match &e {{ .. }}`), or use the functions of `{}`", decl.name));
+        self.emit(d);
     }
 
     /// Destroys the payload fields of `variant` (a consumed enum viewed as its variant) that are not `taken`.
