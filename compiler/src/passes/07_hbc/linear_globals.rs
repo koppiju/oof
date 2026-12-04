@@ -15,11 +15,18 @@
 //! (conditional facts).
 //!
 //! **Invalidation.** Every statement and call that may write the global (`global_writes`: direct writes, mutable
-//! links to it, `push`, calls of functions that may write it, also through destructors and function pointers) ends
-//! its facts. A context that may write the global keeps running after its start, until it is joined, which the
-//! analysis does not follow: after such a start (directly, or through a call of a function that may start one) only
-//! `assume` establishes the fact — the program then states that the writers have been joined, and the assumption
-//! checks the condition at run time.
+//! links to it, `push`, calls of functions that may write it, also through destructors, started contexts and
+//! function pointers) ends its facts. A context runs concurrently from its start until it is joined, so every
+//! operation that may join a context — `Promise::join`, `Promise::cancel`, and calls of functions that may join one,
+//! also through destructors and function pointers — counts as a write of every global that some context may write.
+//!
+//! *Soundness of the end of `main`.* A context writes a global only between its start and its join. Promises are
+//! linear (they must be joined or cancelled) and are held only along the spawn tree (no global and no shared-mutable
+//! storage holds one), so every context started by `main`, by a function it calls or by another context has been
+//! joined, by a join that `main` executes or calls, before `main` ends — a context joins the contexts it starts before
+//! it ends itself. After the last operation that may join, no context runs; a fact established there survives to
+//! the end of `main` unless `main` itself writes the global. The same holds for an `assume`: it checks the condition
+//! at run time, and the fact is ended by the next possible join like any other.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -30,7 +37,7 @@ use super::summaries::destroyed_places;
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Const, Local, Operand, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind,
+    Body, Callee, Const, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::span::Span;
@@ -84,16 +91,19 @@ impl Fact {
     }
 }
 
+/// A site that may have refilled a global: its span, and whether it is a join (of a context that may have written
+/// the global).
+type Refill = (usize, usize, bool);
+
 /// The state at a point: facts, `Empty` facts that hold if a `bool` local is `true`, the `bool` locals known to be
-/// `false`, and — may information — the globals whose writers may run, and the sites that may have refilled a
-/// global since it was last emptied (for the error).
+/// `false`, and — may information — the sites that may have refilled a global since it was last emptied (for the
+/// error).
 #[derive(Debug, Clone, Default, PartialEq)]
 struct State {
     facts: HashSet<Fact>,
     cond: HashSet<(Local, DefId)>,
     falses: HashSet<Local>,
-    tainted: BTreeMap<DefId, BTreeSet<(usize, usize)>>,
-    refills: BTreeMap<DefId, BTreeSet<(usize, usize)>>,
+    refills: BTreeMap<DefId, BTreeSet<Refill>>,
 }
 
 impl State {
@@ -109,19 +119,17 @@ impl State {
         self.falses.remove(&l);
     }
 
-    /// The global `g` may change at `span`.
-    fn refill(&mut self, g: DefId, span: Span) {
+    /// The global `g` may change at `span` (`joined`: a context that may write it may have run until there).
+    fn refill(&mut self, g: DefId, span: Span, joined: bool) {
         self.facts.retain(|f| f.global() != Some(g) || matches!(f, Fact::Alias(..)));
         self.cond.retain(|(_, h)| *h != g);
-        self.refills.insert(g, BTreeSet::from([(span.lo, span.hi)]));
+        self.refills.insert(g, BTreeSet::from([(span.lo, span.hi, joined)]));
     }
 
-    /// The global `g` is empty, unless writers of it may run (`assumed`: the program states it with `assume`).
-    fn empty(&mut self, g: DefId, assumed: bool) {
-        if assumed || !self.tainted.contains_key(&g) {
-            self.facts.insert(Fact::Empty(g));
-            self.refills.remove(&g);
-        }
+    /// The global `g` is empty.
+    fn empty(&mut self, g: DefId) {
+        self.facts.insert(Fact::Empty(g));
+        self.refills.remove(&g);
     }
 }
 
@@ -143,9 +151,6 @@ fn join(a: &State, b: &State) -> State {
     }
     out.cond = candidates.into_iter().filter(|(t, g)| a.implies(*t, *g) && b.implies(*t, *g)).collect();
     for s in [a, b] {
-        for (g, sites) in &s.tainted {
-            out.tainted.entry(*g).or_default().extend(sites);
-        }
         for (g, sites) in &s.refills {
             out.refills.entry(*g).or_default().extend(sites);
         }
@@ -289,13 +294,13 @@ impl Obligations<'_> {
 
     fn statement(&self, s: &mut State, st: &StatementKind, span: Span) {
         for g in written_global(st) {
-            s.refill(g, span);
+            s.refill(g, span, false);
         }
         match st {
             StatementKind::Assign(dest, rv) => self.assign(s, dest, rv, span),
             StatementKind::SetNone(p) => {
                 if let Some(g) = self.global_of(s, p) {
-                    s.empty(g, false);
+                    s.empty(g);
                 } else if p.global.is_none() {
                     s.write_local(p.local);
                 }
@@ -328,7 +333,7 @@ impl Obligations<'_> {
         };
         if dest_global.is_some() || dest.has_deref() {
             if let Some(g) = dest_global {
-                s.refill(g, span);
+                s.refill(g, span, false);
             }
         } else {
             s.write_local(dest.local);
@@ -336,7 +341,7 @@ impl Obligations<'_> {
         if let Some(g) = dest_global
             && matches!(rv, Rvalue::Use(Operand::Const(Const::None { .. })) | Rvalue::NewBuffer)
         {
-            s.empty(g, false);
+            s.empty(g);
         }
         if let Some(c) = dest.whole_local()
             && matches!(rv, Rvalue::Use(Operand::Const(Const::Bool(false))))
@@ -355,21 +360,20 @@ impl Obligations<'_> {
             }
             let destructors = self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.destructors(t));
             for d in destructors.unwrap_or_default() {
-                self.call_effects(s, &self.writes.writes_of(d), &self.writes.starts_of(d), span);
+                self.call_effects(s, &self.writes.writes_of(d), self.writes.may_join(d), span);
             }
         }
     }
 
-    /// The effect of a call that may write the globals `writes` and start writers of `starts`.
-    fn call_effects(&self, s: &mut State, writes: &Globals, starts: &Globals, span: Span) {
+    /// The effect of a call that may write the globals `writes` and, if `joins`, join a context (after which every
+    /// global that a context may write may have been written).
+    fn call_effects(&self, s: &mut State, writes: &Globals, joins: bool, span: Span) {
         let all: Vec<DefId> = self.rel.tcx.typed.linear_globals.iter().copied().collect();
         for g in all {
-            if writes.contains(g) {
-                s.refill(g, span);
-            }
-            if starts.contains(g) {
-                s.tainted.entry(g).or_default().insert((span.lo, span.hi));
-                s.facts.remove(&Fact::Empty(g));
+            if joins && self.writes.by_contexts().contains(g) {
+                s.refill(g, span, true);
+            } else if writes.contains(g) {
+                s.refill(g, span, false);
             }
         }
     }
@@ -389,21 +393,21 @@ impl Obligations<'_> {
         let mut emptied = None;
         let mut popped = None;
         match callee {
-            Callee::Fn(f) => self.call_effects(s, &self.writes.writes_of(*f), &self.writes.starts_of(*f), span),
+            Callee::Fn(f) => self.call_effects(s, &self.writes.writes_of(*f), self.writes.may_join(*f), span),
             Callee::Spawn(sp) => {
                 let w = self.writes.writes_of(sp.func).shared(&self.rel.tcx.typed.tls_statics);
-                self.call_effects(s, &w, &w, span);
+                self.call_effects(s, &w, false, span);
             }
-            Callee::Indirect(_) => {
-                let all = Globals { all: true, set: BTreeSet::new() };
-                self.call_effects(s, &all, &all, span);
+            Callee::Indirect(_) => self.call_effects(s, &Globals { all: true, set: BTreeSet::new() }, true, span),
+            Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => {
+                self.call_effects(s, &Globals::default(), true, span)
             }
             Callee::Intrinsic { kind, .. } => {
                 let target = arg_global(0, s);
                 if let Some(g) = target
                     && matches!(kind, Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap)
                 {
-                    s.refill(g, span);
+                    s.refill(g, span, false);
                     if *kind == Intrinsic::Replace && matches!(args.get(1), Some(Operand::Const(Const::None { .. }))) {
                         emptied = Some(g);
                     }
@@ -414,7 +418,7 @@ impl Obligations<'_> {
                 if *kind == Intrinsic::Swap
                     && let Some(g) = arg_global(1, s)
                 {
-                    s.refill(g, span);
+                    s.refill(g, span, false);
                 }
             }
         }
@@ -422,7 +426,7 @@ impl Obligations<'_> {
             s.write_local(destination.local);
         }
         if let Some(g) = emptied {
-            s.empty(g, false);
+            s.empty(g);
         }
         if let (Some(g), Some(o)) = (popped, destination.whole_local()) {
             s.facts.insert(Fact::PopOf(o, g));
@@ -458,24 +462,17 @@ impl Obligations<'_> {
         if let TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), then, else_ } = &bb.terminator.kind
             && let Some(c) = c.whole_local()
         {
-            let assumed = self.is_assumption(else_.0 as usize);
             let (yes_empty, no_empty) = Self::tested(&s, c);
             let then_state = (!s.falses.contains(&c)).then(|| {
                 let mut yes = s.clone();
-                yes_empty.iter().for_each(|g| yes.empty(*g, assumed));
+                yes_empty.iter().for_each(|g| yes.empty(*g));
                 yes
             });
             let mut no = s.clone();
-            no_empty.iter().for_each(|g| no.empty(*g, false));
+            no_empty.iter().for_each(|g| no.empty(*g));
             return vec![(*then, then_state), (*else_, Some(no))];
         }
         successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
-    }
-
-    /// Whether block `b` fails an assumption (the `false` branch of an `assume`).
-    fn is_assumption(&self, b: usize) -> bool {
-        let first = self.body.blocks[b].statements.first().map(|st| &st.kind);
-        matches!(first, Some(StatementKind::Rt(op)) if matches!(op.kind, RtOpKind::FailAssumption { .. }))
     }
 
     /// The error for the global `g` at the end of the body.
@@ -495,23 +492,36 @@ impl Obligations<'_> {
         let mut d = Diag::error(module, at, msg)
             .label(decl.module, decl.span, format!("`{}` is declared here with type `{ts}`", decl.name))
             .local_label(at, format!("`{}` must be empty at {place}", decl.name));
-        for (lo, hi) in end.refills.get(&g).into_iter().flatten() {
-            d = d.local_label(Span::new(*lo, *hi), format!("`{}` may be refilled here", decl.name));
+        let refills = end.refills.get(&g).into_iter().flatten();
+        let mut joins = false;
+        for (lo, hi, joined) in refills {
+            let label = match joined {
+                true => format!("a context may be joined here, which may have written `{}` until then", decl.name),
+                false => format!("`{}` may be refilled here", decl.name),
+            };
+            joins |= *joined;
+            d = d.local_label(Span::new(*lo, *hi), label);
         }
-        if let Some(sites) = end.tainted.get(&g) {
-            for (lo, hi) in sites {
-                let label = format!("a context that may write `{}` is started here", decl.name);
-                d = d.local_label(Span::new(*lo, *hi), label);
-            }
+        if joins {
             d = d.note(format!(
-                "a context that may write `{}` may still run where it is emptied: the compiler does not follow the \
-                 joins, so after the contexts have been joined, `assume` states that it is empty",
+                "a context may write `{}` at any time until it is joined, so it must be emptied after the last \
+                 operation that may join a context",
                 decl.name
             ));
         }
-        let smu = self.rel.tcx.typed.smu_statics.contains(&g);
+        let typed = self.rel.tcx.typed;
+        let (smu, tls) = (typed.smu_statics.contains(&g), typed.tls_statics.contains(&g));
         let name = &decl.name;
         let (take, assume) = match (self.rel.tcx.kind(ty), smu) {
+            _ if !smu && !tls => {
+                let d = d.note(format!("the immutable global `{name}` keeps the value of its initializer")).note(
+                    "linear values cannot be destroyed implicitly, but a global is destroyed when its thread ends",
+                );
+                return d.hint(format!(
+                    "an immutable global cannot be emptied: initialize `{name}` with `none` (or `new [T]`), or \
+                     declare it `@tls mut` or `smu` and empty it before {place}"
+                ));
+            }
             (TyKind::Buffer(_), false) => {
                 (format!("`while some(x) = {name}.pop() {{ .. }}`"), format!("`assume {name}.len == 0`"))
             }

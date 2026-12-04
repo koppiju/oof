@@ -1,21 +1,26 @@
-//! The global variables a function may write, and those that the contexts it may start may write (book:
-//! `items/globals.md`, "Linear globals"): transitive effects over the call graph, used by the obligations of linear
-//! globals (`linear_globals`).
+//! The global variables a function may write, whether it may join a context, and the globals contexts may write
+//! (book: `items/globals.md`, "Linear globals"): transitive effects over the call graph, used by the obligations of
+//! linear globals (`linear_globals`).
 //!
 //! A body writes a global *directly* by assigning to (a part of) it, emptying or destroying a place in it, creating
 //! a mutable link (or slice, or raw address) into it — a `lock g as mut v` block does so — or acquiring its lock for
 //! writing. A function *may write* a global if it writes it directly or calls, starts as a context, or destroys a
 //! value whose destructor is, a function that may write it; a call through a function pointer may write every
-//! global. A function *may start a writer* of a global if a context it starts (directly or through the functions it
-//! calls) may write it: such a context may still run after the function returns. A context writes its own
-//! instances of the `@tls` globals, so its writes of them are not the starting function's. Both are least fixpoints
-//! over the call graph, path-insensitive like the deadlock rule's "may wait".
+//! global. A context writes its own instances of the `@tls` globals, so its writes of them are not the starting
+//! function's. The effect is a least fixpoint over the call graph, path-insensitive like the deadlock rule's
+//! "may wait".
+//!
+//! A function *may join* a context if it calls `Promise::join` or `Promise::cancel`, calls through a function
+//! pointer, or calls (or runs as a destructor) a function that may join. The globals that *contexts may write* are
+//! those that any context body may write, transitively (its `@tls` instances aside): until it is joined, a context
+//! may have written them at any time.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::sorted_defs;
 use super::summaries::destroyed_places;
 use super::types::TypeRel;
+use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, RtOpKind, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 
@@ -38,7 +43,7 @@ impl Globals {
 
     /// The globals without the thread-local ones: what a context writes on its own thread does not concern the
     /// instances of the thread that started it.
-    pub fn shared(&self, tls: &std::collections::HashSet<DefId>) -> Globals {
+    pub fn shared(&self, tls: &HashSet<DefId>) -> Globals {
         Globals { all: self.all, set: self.set.iter().copied().filter(|g| !tls.contains(g)).collect() }
     }
 }
@@ -47,7 +52,8 @@ impl Globals {
 #[derive(Debug, Default)]
 pub(crate) struct GlobalWrites {
     writes: HashMap<DefId, Globals>,
-    starts: HashMap<DefId, Globals>,
+    joins: HashSet<DefId>,
+    by_contexts: Globals,
 }
 
 /// What a body calls: functions (and destructors) it runs, functions it starts as contexts, and whether it calls
@@ -57,6 +63,8 @@ struct Calls {
     runs: Vec<DefId>,
     spawns: Vec<DefId>,
     indirect: bool,
+    /// `Promise::join` or `Promise::cancel`
+    joins: bool,
 }
 
 impl GlobalWrites {
@@ -67,33 +75,52 @@ impl GlobalWrites {
         let mut out = GlobalWrites::default();
         for d in &defs {
             let direct = Globals { all: calls[d].indirect, set: direct_writes(&bodies[d]) };
-            let starts = Globals { all: calls[d].indirect, set: BTreeSet::new() };
             out.writes.insert(*d, direct);
-            out.starts.insert(*d, starts);
         }
         loop {
             let mut changed = false;
             for d in &defs {
                 let c = &calls[d];
-                let (mut writes, mut starts) = (out.writes[d].clone(), out.starts[d].clone());
+                let mut writes = out.writes[d].clone();
                 for f in &c.runs {
                     writes.extend(&out.writes_of(*f));
-                    starts.extend(&out.starts_of(*f));
                 }
                 for f in &c.spawns {
-                    let spawned = out.writes_of(*f).shared(&rel.tcx.typed.tls_statics);
-                    writes.extend(&spawned);
-                    starts.extend(&spawned);
-                    starts.extend(&out.starts_of(*f));
+                    writes.extend(&out.writes_of(*f).shared(&rel.tcx.typed.tls_statics));
                 }
-                changed |= writes != out.writes[d] || starts != out.starts[d];
+                changed |= writes != out.writes[d];
                 out.writes.insert(*d, writes);
-                out.starts.insert(*d, starts);
             }
             if !changed {
-                return out;
+                break;
             }
         }
+        out.joins = defs.iter().copied().filter(|d| calls[d].joins || calls[d].indirect).collect();
+        loop {
+            let found: Vec<DefId> = defs
+                .iter()
+                .copied()
+                .filter(|d| !out.joins.contains(d) && calls[d].runs.iter().any(|f| out.joins.contains(f)))
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            out.joins.extend(found);
+        }
+        for c in rel.tcx.typed.contexts.keys() {
+            out.by_contexts.extend(&out.writes_of(*c).shared(&rel.tcx.typed.tls_statics));
+        }
+        out
+    }
+
+    /// Whether the function `f` may join a context.
+    pub fn may_join(&self, f: DefId) -> bool {
+        self.joins.contains(&f)
+    }
+
+    /// The globals that contexts may write (see the module documentation).
+    pub fn by_contexts(&self) -> &Globals {
+        &self.by_contexts
     }
 
     /// The globals the function `f` may write. A function without body (an `extern` function) writes none: foreign
@@ -102,10 +129,6 @@ impl GlobalWrites {
         self.writes.get(&f).cloned().unwrap_or_default()
     }
 
-    /// The globals that the contexts `f` may start may write.
-    pub fn starts_of(&self, f: DefId) -> Globals {
-        self.starts.get(&f).cloned().unwrap_or_default()
-    }
 }
 
 /// The globals the statement writes directly (see the module documentation).
@@ -164,6 +187,9 @@ fn calls(rel: &TypeRel, body: &Body) -> Calls {
             TerminatorKind::Call { callee: Callee::Fn(f), .. } => out.runs.push(*f),
             TerminatorKind::Call { callee: Callee::Spawn(s), .. } => out.spawns.push(s.func),
             TerminatorKind::Call { callee: Callee::Indirect(_), .. } => out.indirect = true,
+            TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. }, .. } => {
+                out.joins = true
+            }
             _ => {}
         }
     }

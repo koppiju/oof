@@ -177,9 +177,14 @@ emptiness of [arrays of linear elements](../ownership/lifecycle.md#arrays-of-lin
   its initializer is `none` or `new [T]`.
 - The fact survives only while nothing may write the global: an assignment, a mutable link to it (a `lock g as mut`
   block), `push`, and every call of a function that **may write** it — directly, through the functions it calls, the
-  destructors it runs or the contexts it starts; a call through a function pointer may write every global. A
-  context that may write the global may still run after it is started; the compiler does not follow the joins, so
-  after such a start only an `assume` (after the joins) establishes the fact.
+  destructors it runs or the contexts it starts; a call through a function pointer may write every global.
+- A context runs concurrently from its start until it is joined, so every operation that may join a context —
+  `Promise::join`, `Promise::cancel`, a call of a function that may join one (also through destructors and function
+  pointers) — counts as a write of every global that some context may write. The global must therefore be emptied
+  (or tested, or assumed empty) after the last join. This is sound without a runtime check: promises are linear and
+  held only along the spawn tree, so every context has been joined before `main` ends, and after the last possible
+  join no context runs.
+- An immutable linear global keeps the value of its initializer: it must be initialized empty.
 - No destructor of another global may write it: those run after `main`, when nothing can empty it any more.
 - Assigning a linear global destroys its old value implicitly, which is an error: `replace` exchanges the value and
   returns the old one.

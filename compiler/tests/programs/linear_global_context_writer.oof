@@ -1,6 +1,8 @@
-//@ compile-fail: a context that may write `pool` may still run where it is emptied
-// A context that may write the global may still run while `main` empties it: the compiler does not follow the
-// joins, so emptiness proven after the start of such a context is not trusted (see `linear_global_context_assume.oof`).
+//@ run
+// A context may write a linear global until it is joined; after the last join no context runs any more (promises
+// are linear and held along the spawn tree), so emptiness proven there holds until `main` ends.
+use std.io
+
 struct Conn(i32 id)
 
 smu [Conn] pool = new [Conn]
@@ -9,7 +11,10 @@ u8 main() {
     p := context { lock pool as mut v { v.push(Conn(1)) } }
     Promise::join(p)
     lock pool as mut v {
-        while some(c) = v.pop() { Conn::drop(c) }
+        while some(c) = v.pop() {
+            io::println("conn %", c.id)
+            Conn::drop(c)
+        }
     }
     0
 }
