@@ -9,7 +9,7 @@ use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
 use crate::datastructures::ir::hir::ExprKind;
 use crate::datastructures::span::Span;
-use crate::datastructures::symbols::{SymbolId, SymbolKind};
+use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::utils::diag::Diag;
 
 use super::FileView;
@@ -26,7 +26,7 @@ impl FileView<'_> {
         let syntax = self.syntax_at(offset, symbol.map(|(_, span)| span));
         let release = self.error_release_at(offset);
         let mut sections: Vec<String> = syntax.iter().map(|(text, _)| text.clone()).collect();
-        sections.extend(symbol.iter().map(|(id, _)| self.symbol_text(*id)));
+        sections.extend(symbol.iter().map(|(id, span)| self.symbol_text(*id, *span)));
         sections.extend(element.iter().map(|(text, _)| text.clone()));
         sections.extend(residual.iter().map(|d| residual_text(d)));
         sections.extend(release.iter().map(|(text, _)| text.clone()));
@@ -66,14 +66,23 @@ impl FileView<'_> {
         })
     }
 
-    /// The hover text of the symbol `id`: its declaration as code, what it is and where it is declared, its doc
-    /// comment.
-    fn symbol_text(&self, id: SymbolId) -> String {
+    /// The hover text of the symbol `id` named at `name`: its declaration as code, what it is and where it is
+    /// declared, its doc comment. An associated constant is shown for the type it is named through there.
+    fn symbol_text(&self, id: SymbolId, name: Span) -> String {
         let symbol = self.table().symbol(id);
-        let mut text = format!("```oof\n{}\n```\n\n*{}*", self.signature(id), kind_name(symbol.kind));
-        if let Some(parent) = symbol.parent {
-            text.push_str(&format!(" in `{}`", self.table().symbol(parent).name));
-        }
+        let mut text = match (symbol.kind, self.table().entity(id)) {
+            (SymbolKind::AssocConst, Entity::Def(def)) => {
+                let view = self.constant_use_view(id, def, name).unwrap_or_else(|| self.constant_view(id, def, None));
+                format!("```oof\n{}\n```\n\n{}", view.declaration, view.kind_text())
+            }
+            _ => {
+                let mut text = format!("```oof\n{}\n```\n\n*{}*", self.signature(id), kind_name(symbol.kind));
+                if let Some(parent) = symbol.parent {
+                    text.push_str(&format!(" in `{}`", self.table().symbol(parent).name));
+                }
+                text
+            }
+        };
         if let Some(docs) = self.docs(id) {
             text.push_str("\n\n");
             text.push_str(&docs);
@@ -105,6 +114,7 @@ fn kind_name(kind: SymbolKind) -> &'static str {
         SymbolKind::Function => "function",
         SymbolKind::Method => "method",
         SymbolKind::AssocFn => "associated function",
+        SymbolKind::AssocConst => "associated constant",
         SymbolKind::Global => "global variable",
         SymbolKind::Trait => "trait",
         SymbolKind::Impl => "impl",

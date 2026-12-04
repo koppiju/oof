@@ -31,6 +31,8 @@ pub enum SymbolKind {
     Method,
     /// a function of an `impl` or `trait` without a receiver
     AssocFn,
+    /// an associated constant of an `impl` (`pub T MAX = ..`, D201)
+    AssocConst,
     Global,
     Trait,
     Impl,

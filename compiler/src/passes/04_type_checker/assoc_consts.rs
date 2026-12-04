@@ -34,7 +34,7 @@ pub(super) enum ConstValue {
 impl ConstValue {
     /// The value as a HIR literal of a value of type `ty` (integers in two's complement, as the type checker
     /// stores literals).
-    fn literal(self, ty: &TyKind) -> hir::Lit {
+    pub(super) fn literal(self, ty: &TyKind) -> hir::Lit {
         match (self, ty) {
             (ConstValue::Int(v), TyKind::Char) => hir::Lit::Char(v as u8),
             (ConstValue::Int(v), _) => hir::Lit::Int(v as u128),
@@ -96,7 +96,7 @@ impl Checker<'_> {
     }
 
     /// The type arguments of the impl of the constant `f` for the type `ty`, if the impl covers it.
-    fn constant_impl_args(&mut self, f: DefId, ty: TyId) -> Option<Vec<TyId>> {
+    pub(super) fn constant_impl_args(&mut self, f: DefId, ty: TyId) -> Option<Vec<TyId>> {
         let pattern = self.fn_items.get(&f)?.self_ty?;
         let args: Vec<TyId> = self.types.instance_args(pattern, ty)?.into_iter().collect::<Option<_>>()?;
         let generics = self.generics_of(f);

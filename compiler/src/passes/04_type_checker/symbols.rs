@@ -144,6 +144,7 @@ impl Declarations<'_> {
             }
             ItemKind::Fn(f) => {
                 let kind = match (parent, f.sig.receiver) {
+                    (Some(_), None) if f.constant => SymbolKind::AssocConst,
                     (None, _) => SymbolKind::Function,
                     (Some(_), Some(_)) => SymbolKind::Method,
                     (Some(_), None) => SymbolKind::AssocFn,

@@ -83,7 +83,9 @@ mod traits;
 mod types;
 
 pub use self::lints::{lint_modules, lint_program};
-pub use self::queries::{QueryReceiver, QueryScope, primitive_assoc_fns, receiver_methods};
+pub use self::queries::{
+    ConstantInstance, QueryReceiver, QueryScope, assoc_constant_instance, primitive_assoc_fns, receiver_methods,
+};
 pub use self::symbols::{SymbolDocs, collect_symbols};
 pub use self::types::is_primitive_type;
 

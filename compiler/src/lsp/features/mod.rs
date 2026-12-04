@@ -3,6 +3,7 @@
 //!
 //! - [`hover`]: the declarations of symbols and what keywords, attributes and sigils mean
 //! - [`navigation`]: go to definition, find references and document symbols
+//! - [`constants`]: associated constants as named through a type (hover, completion)
 //! - [`completion`]: names in scope, members after `.` and path items after `::` ([`context`]: what surrounds the
 //!   position in half-written code)
 //! - [`signature_help`]: the parameters of the call at the position
@@ -13,6 +14,7 @@
 
 mod code_actions;
 mod completion;
+mod constants;
 mod context;
 mod error_releases;
 mod hover;

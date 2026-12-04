@@ -101,6 +101,13 @@ impl<'a> Signatures<'a> {
         format!("{unsafe_}{} {receiver}{}{generics}({}){errset}", self.ty(sig.ret), f.name.name, params.join(", "))
     }
 
+    /// `T MAX = max_value[T]()`: the associated constant `def` named `name` with its value `value` (D201).
+    pub fn constant(&self, def: DefId, name: &str, value: &str) -> String {
+        let sig = self.typed.fns.get(&def).or_else(|| self.typed.generic.fns.get(&def));
+        let ty = sig.map(|s| self.ty(s.ret)).unwrap_or_else(|| "?".into());
+        format!("{ty} {name} = {value}")
+    }
+
     /// `mut u32 COUNT`.
     pub fn global(&self, def: DefId, s: &ast::StaticItem) -> String {
         let ty = self.typed.statics.get(&def).map(|(t, _)| self.ty(*t)).unwrap_or_else(|| "?".into());
