@@ -158,7 +158,10 @@ impl Cx<'_> {
                 let o = self.place(f, owner);
                 let dest = self.root_of(f, destination);
                 let Some(ty) = self.place_ty(&o) else { return String::new() };
-                self.owner_walk(OwnerWalk::NoAncestor, ty, &format!("&{}", o.expr), &dest, &format!("&{site}"))
+                let (value, site) = (format!("&{}", o.expr), format!("&{site}"));
+                let walk = self.owner_walk(OwnerWalk::NoAncestor, ty, &value, &dest, &site);
+                // the measurement hook of the runtime counts the executed checks
+                if walk.is_empty() { walk } else { format!("OOFRT_OWNERSHIP_CHECK(); {walk}") }
             }
             RtOpKind::CheckBounds { index, len } => {
                 let i = self.operand(f, index, None);

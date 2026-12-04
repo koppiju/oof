@@ -313,6 +313,21 @@ static inline oofrt_header *oofrt_untag_storage(oofrt_header *p) {
     return (oofrt_header *)((uintptr_t)p & ~OOFRT_STORAGE_TAG);
 }
 
+/* Measurement hooks of the ownership forest, no-ops unless defined before this header is included (the benchmark
+ * tooling counts with them): OOFRT_OWNERSHIP_CHECK once per executed ownership check (`O`; the generated code calls
+ * it), OOFRT_OWNERSHIP_STEP once per step of its walk (per ancestor visited with ownership parents, per object
+ * relabelled with root labels), OOFRT_OWNERSHIP_UPDATE once per object whose parent or root label a bookkeeping
+ * operation (`o`) writes. */
+#ifndef OOFRT_OWNERSHIP_CHECK
+#define OOFRT_OWNERSHIP_CHECK() ((void)0)
+#endif
+#ifndef OOFRT_OWNERSHIP_STEP
+#define OOFRT_OWNERSHIP_STEP() ((void)0)
+#endif
+#ifndef OOFRT_OWNERSHIP_UPDATE
+#define OOFRT_OWNERSHIP_UPDATE() ((void)0)
+#endif
+
 /* The ownership parent an owner stored in the root `container` gets: none for frames and globals (NULL or a frame
  * header), the holder for element storage, the container itself otherwise. */
 static inline oofrt_header *oofrt_owning_root(oofrt_header *container) {
@@ -326,12 +341,14 @@ static inline oofrt_header *oofrt_owning_root(oofrt_header *container) {
  * without a header; frame headers are mapped to NULL as well, element storage to its holder) */
 static inline void oofrt_set_parent(oofrt_header *child, oofrt_header *parent) {
     if (child) {
+        OOFRT_OWNERSHIP_UPDATE();
         oofrt_set_owner(child, oofrt_owning_root(parent));
     }
 }
 
 /* o for the element storage `storage` of an array whose handle has been stored into the root `container` */
 static inline void oofrt_set_storage_parent(oofrt_header *storage, oofrt_header *container) {
+    OOFRT_OWNERSHIP_UPDATE();
     oofrt_set_owner(storage, oofrt_tag_storage(oofrt_owning_root(container)));
 }
 
@@ -358,6 +375,7 @@ static inline oofrt_header *oofrt_container_root(oofrt_header *container) {
 
 /* o for the element storage `storage` of an array whose handle has been stored into the root `container` */
 static inline void oofrt_set_storage_root(oofrt_header *storage, oofrt_header *container) {
+    OOFRT_OWNERSHIP_UPDATE();
     oofrt_set_owner(storage, oofrt_tag_storage(oofrt_container_root(container)));
 }
 
@@ -365,6 +383,7 @@ static inline void oofrt_set_storage_root(oofrt_header *storage, oofrt_header *c
  * the label of `child` and returns the root its descendants must be relabelled with, or NULL if the root of the moved
  * subtree did not change (then the descendants' labels are still valid). */
 static inline oofrt_header *oofrt_set_root(oofrt_header *child, oofrt_header *container) {
+    OOFRT_OWNERSHIP_UPDATE();
     oofrt_header *root = oofrt_container_root(container);
     oofrt_header *target = root ? root : child;
     if (oofrt_root_of(child) == target) {
@@ -388,13 +407,6 @@ static inline void oofrt_check_not_same(oofrt_header *owned, oofrt_header *h, co
         oofrt_fail(site, "the value owns the destination");
     }
 }
-
-/* Measurement hook, executed once per step of an ownership walk: per ancestor visited by `O` (parent representation)
- * and per object relabelled (label representation). A no-op unless defined before this header is included (the
- * benchmark tooling counts the steps with it). */
-#ifndef OOFRT_OWNERSHIP_STEP
-#define OOFRT_OWNERSHIP_STEP() ((void)0)
-#endif
 
 /* B */
 static inline void oofrt_check_bounds(uint64_t index, uint64_t len, const oofrt_site *site) {

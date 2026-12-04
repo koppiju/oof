@@ -177,3 +177,37 @@ fn no_cycle_checks_removes_and_reports_the_ownership_checks() {
     let run = Command::new(&exe).output().expect("failed to run the program");
     assert_eq!(String::from_utf8_lossy(&run.stdout), std::fs::read_to_string("tests/programs/header_layout_parent.stdout").unwrap());
 }
+
+/// The measurement hooks of the runtime (`OOFRT_OWNERSHIP_CHECK`, `_STEP`, `_UPDATE`) count the executed ownership
+/// checks, their walk steps and the ownership bookkeeping when a header defining them is force-included.
+#[test]
+fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
+    let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-hooks");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let counts = out_dir.join("counts.h");
+    std::fs::write(
+        &counts,
+        "#include <stdio.h>\n\
+         __attribute__((weak)) unsigned long long oof_counts[3];\n\
+         __attribute__((weak, destructor)) void oof_counts_report(void) {\n\
+         static int done; if (!done) { done = 1; \
+         fprintf(stderr, \"counts %llu %llu %llu\\n\", oof_counts[0], oof_counts[1], oof_counts[2]); } }\n\
+         #define OOFRT_OWNERSHIP_CHECK() ((void)oof_counts[0]++)\n\
+         #define OOFRT_OWNERSHIP_STEP() ((void)oof_counts[1]++)\n\
+         #define OOFRT_OWNERSHIP_UPDATE() ((void)oof_counts[2]++)\n",
+    )
+    .unwrap();
+    let exe = out_dir.join("ownership_labels");
+    let build = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .args(["build", "tests/programs/ownership_labels.oof", "-o"])
+        .arg(&exe)
+        .env("OOFC_CFLAGS", format!("-include {}", counts.display()))
+        .output()
+        .expect("failed to run the compiler");
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new(&exe).output().expect("failed to run the program");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    let line = stderr.lines().find_map(|l| l.strip_prefix("counts ")).expect("the counts are printed");
+    let counts: Vec<u64> = line.split(' ').map(|n| n.parse().unwrap()).collect();
+    assert!(counts.iter().all(|n| *n > 0), "checks, steps and updates: {counts:?}");
+}
