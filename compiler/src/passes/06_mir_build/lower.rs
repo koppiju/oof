@@ -34,7 +34,9 @@
 //! - `predicates.rs`: the memory predicates (`unlinked(p)`, ...) as tests of checks,
 //! - `access.rs`: access checks (`A`) for held views (a pass over the lowered body),
 //! - `receiver_moves.rs`: the rule that fields a user destructor reads are never moved out (the destructor also runs
-//!   on partially moved objects).
+//!   on partially moved objects),
+//! - `receiver_unpacking.rs`: the rule that a destructor unpacks its receiver only if values of its type cannot be
+//!   linked.
 
 mod access;
 mod assume;
@@ -54,6 +56,7 @@ mod patterns;
 mod places;
 mod predicates;
 mod receiver_moves;
+mod receiver_unpacking;
 mod rvalues;
 mod scopes;
 mod statements;
@@ -72,6 +75,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
 pub(crate) use self::receiver_moves::moved_fields_read_by_destructors;
+pub(crate) use self::receiver_unpacking::unpacked_linked_receivers;
 
 /// Types of places on which views may be held or that are shared-mutable storage ("held-type sets").
 #[derive(Debug, Default)]

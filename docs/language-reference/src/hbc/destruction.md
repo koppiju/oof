@@ -21,7 +21,9 @@ to a group.
    specified order (variables in reverse declaration order; each object before the objects it owns; owned fields in
    declaration order; elements in index order). All storage of the group remains valid during this phase, so
    destructors may follow links to other members. Destructors may update links, but the ownership structure of the
-   group is frozen: moving an owner into, out of or within the group panics (or is rejected statically).
+   group is frozen: moving an owner into, out of or within the group panics (or is rejected statically). The one
+   exception is a destructor that [unpacks its receiver](#partially-moved-objects): it takes its own value out of
+   the group, under the rule given there.
 2. **Release.** All links stored inside the group (in fields of members, and local link variables leaving the scope) are
    released.
 3. **Check.** Every storage root of the group must now have a link count of zero — any remaining link comes from
@@ -109,6 +111,20 @@ destructor uses `self` in place — it reads its fields and links to it (`match 
 entirely by [unpacking](../expr/blocks.md#unpacking) it (`l, t := self`, or `match self { E::A(l) => .. }`): it then
 owns every field and disposes of each itself (also a non-optional linear field), and the destruction finds the
 destroyed value consumed, so nothing is destroyed twice and the destructor does not run again (*since 0.0.6*).
+
+Unpacking takes the value out of the destruction group while the other destructors of the group still run and may
+follow links into the group. Two rules keep that safe, both without a new runtime check:
+
+- **The value's storage is unreachable.** A destructor may unpack `self` only if no link of the program can point
+  into the storage of a value of its type: no link is created whose target lies in a storage root that can hold
+  such a value and overlaps it (a link to the value, to a part of it, or to something containing it). Otherwise the
+  unpacking is a compile error (``the destructor of `Holder` cannot unpack `self`: values of `Holder` may be
+  linked``), labelling a link that could reach it; the hint proposes taking optional fields instead, or an explicit
+  destructor. So the emptied value is never observed.
+- **The objects it owns keep their checks.** The objects the value owns (through owners) live on in the
+  destructor's bindings, which destroy them, each with its lifetime check, when they end. A link into such an object
+  from another member of the group makes that check fail (a reported runtime check, or a compile error where the
+  analysis proves it), exactly as for any other destruction of a linked object.
 
 An owner whose target has been moved out (completely or in part) still owns the allocation. It joins the group as
 a *shell*: the remaining initialized parts of the target are members as usual, and the shell contributes only the

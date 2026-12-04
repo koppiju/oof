@@ -17,7 +17,8 @@
 //!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
 //!    operations (`l`, `O`, `o`, `B`, `R`, `a`, `A`) are inserted with provisional ids.
 //! 2. over all bodies: the moves out of fields that a user destructor reads are errors
-//!    ([`lower::moved_fields_read_by_destructors`]);
+//!    ([`lower::moved_fields_read_by_destructors`]), and so is the unpacking of the receiver of a destructor whose
+//!    values may be linked ([`lower::unpacked_linked_receivers`]);
 //! 3. per body, drop elaboration ([`elaborate`]): definite-initialization analysis (maybe-init / maybe-uninit /
 //!    maybe-moved per move path), diagnostics for uses of uninitialized or moved places, and the elaboration of
 //!    drops: drops of definitely uninitialized places are removed, drops of maybe-initialized places get drop
@@ -144,6 +145,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     }
     // phase 2: over all bodies
     out.diags.extend(lower::moved_fields_read_by_destructors(&tcx, lowered.iter().map(|(m, body, _)| (*m, body))));
+    out.diags.extend(lower::unpacked_linked_receivers(&tcx, lowered.iter().map(|(m, body, _)| (*m, body))));
     // phases 3-4 per body
     for (module, mut body, mut sites) in lowered {
         out.diags.extend(elaborate::elaborate(&tcx, &mut body, &mut sites, module));

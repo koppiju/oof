@@ -121,7 +121,8 @@ moved out of a value of the type: such a move is a compile error (see
 [Partially moved objects](../hbc/destruction.md#partially-moved-objects)).
 
 During this phase, the ownership structure of the objects being destroyed is frozen: destructors cannot move owners
-into or out of them. Links between them stay valid until all destructors have run. The details are described in
+into or out of them (except a destructor that unpacks its own receiver, see
+[Partially moved objects](../hbc/destruction.md#partially-moved-objects)). Links between them stay valid until all destructors have run. The details are described in
 [Destruction](../hbc/destruction.md).
 
 ### Arrays of linear elements
