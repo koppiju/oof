@@ -5,13 +5,15 @@
 pub usize MAX_ALIGN = 16
 
 /// A new uninitialized block of `size` bytes aligned to `align` (a power of two, at most `MAX_ALIGN`), or `none` if no
-/// memory is left or the alignment is too large. The caller owns the block and must give it back with `free`.
-pub unsafe ?#mut u8 alloc(usize size, usize align)
+/// memory is left or the alignment is too large. The caller owns the block (`#own`, linear): it must give it back
+/// with `free` (or hand it on), the compiler rejects a block that is forgotten.
+pub unsafe ?#own u8 alloc(usize size, usize align)
 
-/// The block `p` (from `alloc` or `realloc`) resized to `size` bytes, keeping its contents up to the smaller size; the
-/// block may move, and `p` must not be used afterwards. `none` if no memory is left; then `p` is unchanged and still
-/// owned by the caller.
-pub unsafe ?#mut u8 realloc(#mut u8 p, usize size)
+/// The block `p` (from `alloc` or `realloc`) resized to `size` bytes, keeping its contents up to the smaller size, and
+/// `true`; the block may move, so only the returned one is used afterwards. If no memory is left, the result is `p`
+/// itself, unchanged, and `false`: either way the caller owns exactly the returned block.
+pub unsafe (#own u8, u1) realloc(#own u8 p, usize size)
 
-/// Releases the block `p`, which came from `alloc` or `realloc`. It must not be used or freed again.
-pub unsafe u0 free(#mut u8 p)
+/// Releases the block `p`, which came from `alloc` or `realloc`, and consumes it. Addresses derived from it must not be
+/// used afterwards.
+pub unsafe u0 free(#own u8 p)

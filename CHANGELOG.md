@@ -13,6 +13,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   panics. Code that must tell an empty line from the end, such as a loop over a piped file, uses
   `while some(line) = io::try_readln()!! { .. }`; the earlier `while some(line) = io::readln()` is a type error
   whose fix calls `io::try_readln()!!`.
+- `sal.heap` hands out owning raw pointers (D128): `alloc` returns `?#own u8`, `free` takes `#own u8`, and
+  `realloc(#own u8 p, usize size)` returns `(#own u8, u1)`, the resized block and `true`, or `p` itself and `false`
+  when no memory is left, so the caller owns exactly one block on both outcomes (before, it returned `?#mut u8` and
+  the old block was only owned by documentation). A block that is never freed is now the linear-value error, and the
+  message and hint of that error for `#own T` name the freeing functions that are visible (`heap::free(p)`, an
+  `extern "C"` `free`) instead of a generic `free(p)`.
 - `T x := e` is a typed declaration: the same as `T x = e`, with an empty condition, for every form of type
   (`u32 n := 4`, `?#mut u8 r := unsafe heap::alloc(16, 4)`, `mut (u32, u1) t := (1, true)`, `Pair[u32] p := ..`)
   and for global variables (`u32 LIMIT := 10`). Before, `:=` only declared variables of an inferred type, and a

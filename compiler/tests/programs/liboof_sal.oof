@@ -243,10 +243,12 @@ u8 main() {
     mut u1 nonzero = false
     for b in bytes { nonzero = nonzero || b != 0 }
     io::println(f"random bytes: {nonzero}")
-    p := unsafe heap::alloc(64, 8) ?? return 1
+    ?#own u8 block := unsafe heap::alloc(64, 8)
+    p := block ?? return 1
     unsafe { *p = 7u8 }
-    io::println(f"heap byte {unsafe *p}")
-    unsafe heap::free(p)
+    q, grown := unsafe heap::realloc(p, 4096)
+    io::println(f"heap byte {unsafe *q}, grown {grown}")
+    unsafe heap::free(q)
     io::println(f"pid positive: {process::pid() > 0}")
     thread::yield_now()
     mut u32 word = 1

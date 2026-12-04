@@ -527,15 +527,52 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     fn how_to_consume(&self, rule: &Rule) -> String {
         let s = match rule {
             Rule::Promise => return "call `Promise::join` or `Promise::cancel`".to_string(),
-            Rule::OwnRaw => return "pass it on (to the function that frees it) or give it up with `ignore(p)`".into(),
+            Rule::OwnRaw => {
+                let free = alternatives(&self.raw_freers()).unwrap_or_else(|| "the function that frees it".into());
+                return format!("pass it on (to {free}) or give it up with `ignore(p)`");
+            }
             Rule::Explicit(s) | Rule::Private(s) => *s,
         };
-        let quoted: Vec<String> = self.consumers(s).iter().map(|c| format!("`{}`", c.name)).collect();
-        match quoted.split_last() {
-            Some((last, [])) => format!("call {last}"),
-            Some((last, rest)) => format!("call {} or {last}", rest.join(", ")),
+        let names: Vec<String> = self.consumers(s).into_iter().map(|c| c.name).collect();
+        match alternatives(&names) {
+            Some(calls) => format!("call {calls}"),
             None => "pass it on, since no function that consumes it can be called here".to_string(),
         }
+    }
+
+    /// The functions visible here that free the memory of an owning raw pointer, sorted by name: the free functions
+    /// (`sal.heap`'s `free`, an `extern "C"` `free`, ..) that take one `#own T` and return `u0`, are public or declared
+    /// in this module. Those of another module are named as they are called after importing it (`heap::free`).
+    fn raw_freers(&self) -> Vec<String> {
+        let tcx = self.tcx;
+        let mut freers: Vec<String> = tcx
+            .typed
+            .fns
+            .iter()
+            .filter(|(f, sig)| {
+                let d = tcx.program.def(**f);
+                sig.self_ty.is_none()
+                    && sig.receiver.is_none()
+                    && sig.errset.is_none()
+                    && matches!(tcx.kind(sig.ret), TyKind::Unit)
+                    && matches!(sig.params.as_slice(), [p] if matches!(tcx.kind(p.ty), TyKind::Raw { own: true, .. }))
+                    && (d.is_pub || d.module == self.module)
+            })
+            .map(|(f, _)| {
+                let d = tcx.program.def(*f);
+                let short = d.name.rsplit("::").next().unwrap_or(&d.name);
+                match d.module == self.module {
+                    true => short.to_string(),
+                    false => {
+                        let module = tcx.program.module(d.module).display_name();
+                        format!("{}::{short}", module.rsplit('.').next().unwrap_or(module))
+                    }
+                }
+            })
+            .collect();
+        freers.sort();
+        freers.dedup();
+        freers
     }
 
     /// The functions visible here that consume a value of the struct or enum `s` (take it by value): its associated
@@ -633,9 +670,12 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             }
             Rule::OwnRaw => {
                 let p = named.unwrap_or("p");
+                let calls: Vec<String> = self.raw_freers().iter().map(|f| format!("{f}({p})")).collect();
+                let free = alternatives(&calls)
+                    .unwrap_or_else(|| format!("the function that frees the memory (e.g. `free({p})`)"));
                 return format!(
-                    "hint: pass `{p}` to the function that frees the memory (e.g. `free({p})`), return or store it, or \
-                     leak the memory deliberately with `ignore({p})`"
+                    "hint: free the memory with {free}, return or store `{p}`, or leak the memory deliberately with \
+                     `ignore({p})`"
                 );
             }
             Rule::Explicit(s) | Rule::Private(s) => *s,
@@ -725,4 +765,14 @@ impl Consumer {
         let short = self.name.rsplit("::").next().unwrap_or(&self.name);
         format!("{v}->{short}({})", if self.args { ".." } else { "" })
     }
+}
+
+/// The quoted `items` as alternatives (`` `a` ``, `` `a` or `b` ``, `` `a`, `b` or `c` ``); `None` if there are none.
+fn alternatives(items: &[String]) -> Option<String> {
+    let quoted: Vec<String> = items.iter().map(|i| format!("`{i}`")).collect();
+    let (last, rest) = quoted.split_last()?;
+    Some(match rest {
+        [] => last.clone(),
+        _ => format!("{} or {last}", rest.join(", ")),
+    })
 }

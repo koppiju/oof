@@ -168,7 +168,11 @@ conversions to other types (`p as usize`, `p as #u8`) work on a copy of its addr
 
 A struct or enum with a field of type `#own T` is linear unless it declares a destructor that consumes the field:
 the compiler-provided field-wise destructor cannot free the memory. `extern "C"` functions may take and return
-`#own T` (`#own u8 malloc(usize n)`, `u0 free(#own u8 p)`); it is a plain C pointer there.
+`#own T` (`#own u8 malloc(usize n)`, `u0 free(#own u8 p)`); it is a plain C pointer there. The heap of the system
+abstraction layer hands out its blocks this way (*since 0.0.9*): `sal.heap`'s `alloc` returns `?#own u8`, `free`
+takes `#own u8`, and `realloc(#own u8 p, usize size)` returns `(#own u8, u1)`, the resized block and `true`, or `p`
+itself and `false` if no memory is left, so the caller owns exactly one block either way. A block that is not
+consumed is an error whose hint names the visible functions that free one (`heap::free(p)`).
 
 ```oof
 extern "C" {
