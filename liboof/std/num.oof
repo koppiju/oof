@@ -1,6 +1,6 @@
 // Numbers (`docs/stdlib-reference/src/num.md`): the numeric bounds, the limits of each type, arithmetic that
 // reports overflow instead of panicking (checked: `none`; wrapping; saturating; overflowing: the wrapped value and a
-// flag), integer powers and roots, and conversion between numbers and their decimal digits.
+// flag), integer powers and roots, and conversion between numbers (integers and floats) and their decimal digits.
 //
 // Nothing in this module panics or needs a runtime check: overflow is part of every result.
 
@@ -10,9 +10,10 @@ pub use cix.arith::{Overflowing}
 
 /// Why `parse` or `parse_radix` rejected its text. `std.str` re-exports it.
 pub errset ParseErr (
-    /// The text has no digit (`""`, `"-"`).
+    /// The text has no digit (`""`, `"-"`; for a float also `"."`).
     EMPTY,
-    /// A character is not a digit of the base, or a sign the type cannot have (`-` for an unsigned type).
+    /// A character is not a digit of the base, or a sign the type cannot have (`-` for an unsigned type); for a float
+    /// also a character out of place (a second `.`, `e` before any digit) or an exponent without digits (`"1e"`).
     INVALID_DIGIT,
     /// The number is out of the range of the type.
     OVERFLOW,
@@ -157,6 +158,23 @@ impl T: int {
     /// The decimal number written in `text`: `i32::parse("-42")!`. See `parse_radix` for the syntax and the errors.
     @nowait @nopanic @noalloc
     pub T parse([]char text) !ParseErr { parse[T](text)! }
+}
+
+/// The parsing function of the floating point types: `f64::parse("2.5")`.
+impl T: float {
+    /// The number written in `text`, rounded to the nearest `T` (ties to even), so every decimal reads back exactly
+    /// as the literal of the same text would: `f64::parse("-2.5e-3")!`, `f32::parse("0.1")!`.
+    ///
+    /// The syntax is an optional sign (`+` or `-`), decimal digits with at most one `.` and at least one digit
+    /// (`"1"`, `"1.5"`, `".5"`, `"5."`), and an optional exponent: `e` or `E`, an optional sign and at least one
+    /// digit (`"1e-7"`). `inf`, `infinity` and `nan` in any case, after an optional sign, are the special values.
+    /// Nothing else is accepted: no spaces, no `_`, no hexadecimal floats. Like Rust, a value beyond the range of
+    /// `T` is infinite (`"1e400"` is `f64::INFINITY`) and a value too small for it is zero with its sign, not an
+    /// error; subnormal values are rounded exactly.
+    ///
+    /// Errors: `EMPTY` (no digit), `INVALID_DIGIT` (any other text that is not a number).
+    @nowait @nopanic @noalloc
+    pub T parse([]char text) !ParseErr { parse_float[T](text)! }
 }
 
 /// The methods of the unsigned integer types.
@@ -423,6 +441,82 @@ T parse_radix[T: int]([]char text, u32 radix) !ParseErr {
 /// The decimal number written in `text`: `i32::parse("-42")!`. See `parse_radix` for the syntax and the errors.
 @nowait @nopanic @noalloc
 T parse[T: int]([]char text) !ParseErr { parse_radix[T](text, 10)! }
+
+extern "C" {
+    // the nearest double or float to a decimal number checked by `check_decimal` (strtod and strtof, compiler/src/
+    // runtime/oofrt.c); they read any number of digits without allocating
+    @nowait @nopanic @noalloc @noescape f64 oofrt_parse_f64(#char text, usize len)
+    @nowait @nopanic @noalloc @noescape f32 oofrt_parse_f32(#char text, usize len)
+}
+
+/// The floating point number written in `text`, rounded to the nearest `T`. See `T::parse` (`impl T: float`) for
+/// the syntax, the range and the errors.
+@nowait @nopanic @noalloc
+T parse_float[T: float]([]char text) !ParseErr {
+    if text.len == 0 { oof::EMPTY }
+    minus := text[0] == '-'
+    body := if minus || text[0] == '+' { text[1..] } else { text }
+    if is_word(body, "inf") || is_word(body, "infinity") {
+        return if minus { -1.0 / 0.0 } else { 1.0 / 0.0 }
+    }
+    if is_word(body, "nan") {
+        T nan = 0.0 / 0.0
+        return if minus { -nan } else { nan }
+    }
+    check_decimal(body)!
+    // the C library reads the text: both strtod and strtof round correctly, once
+    if bits[T]() == 32 {
+        unsafe oofrt_parse_f32(text as #char, text.len) as T
+    } else {
+        unsafe oofrt_parse_f64(text as #char, text.len) as T
+    }
+}
+
+/// Checks that `text` is a decimal number without a sign: digits with at most one `.` and at least one digit, then
+/// an optional exponent (`e` or `E`, an optional sign and at least one digit).
+///
+/// Errors: `EMPTY` if there is no digit before the exponent (`""`, `"."`), `INVALID_DIGIT` for a character out of
+/// place or an exponent without digits.
+@nowait @nopanic @noalloc
+u0 check_decimal([]char text) !ParseErr {
+    mut u1 digit = false
+    mut u1 point = false
+    mut u1 exponent = false
+    mut u1 exponent_digit = false
+    mut u1 after_e = false
+    for c in text {
+        sign_allowed := after_e
+        after_e = false
+        if c >= '0' && c <= '9' {
+            if exponent { exponent_digit = true } else { digit = true }
+        } else if c == '.' && !point && !exponent {
+            point = true
+        } else if (c == 'e' || c == 'E') && digit && !exponent {
+            exponent = true
+            after_e = true
+        } else if !(sign_allowed && (c == '+' || c == '-')) {
+            oof::INVALID_DIGIT
+        }
+    }
+    if !digit { oof::EMPTY }
+    if exponent && !exponent_digit { oof::INVALID_DIGIT }
+}
+
+/// Whether `text` is `word` (written in lowercase) in any mix of cases: `"NaN"` is `"nan"`.
+@nowait @nopanic @noalloc
+u1 is_word([]char text, []char word) {
+    if text.len != word.len { return false }
+    mut usize i = 0
+    for c in word {
+        if i >= text.len || ascii_lower(text[i]) != c { return false }
+        i = arith::add_wrap(i, 1)
+    }
+    true
+}
+
+/// The lowercase form of the ASCII letter `c`; any other character as it is.
+@nowait @nopanic @noalloc
+char ascii_lower(char c) { if c >= 'A' && c <= 'Z' { arith::add_wrap(c as u8, 32) as char } else { c } }
 
 // -------------------------------------------------------------------------------------------------
 

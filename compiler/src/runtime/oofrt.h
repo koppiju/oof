@@ -877,6 +877,7 @@ void oofrt_out(void *sink, const char *bytes, size_t len);
 void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec);
 void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec);
 void oofrt_fmt_f64(void *sink, double v, const oofrt_spec *spec);
+void oofrt_fmt_f32(void *sink, float v, const oofrt_spec *spec);
 void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec);
 void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec);
 void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec);
@@ -888,6 +889,10 @@ void *oofrt_text_new(void);
 size_t oofrt_text_len(void *text);
 const char *oofrt_text_data(void *text);
 void oofrt_text_free(void *text);
+
+/* the nearest double or float to a validated decimal number (`f64::parse`, `f32::parse` of `std.num`) */
+double oofrt_parse_f64(const char *text, size_t len);
+float oofrt_parse_f32(const char *text, size_t len);
 
 /* ---- SAL port `posix` ---------------------------------------------------------------------- */
 

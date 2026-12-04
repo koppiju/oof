@@ -18,6 +18,17 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`2 checks (1 relocation, 1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 44 of 46 runtime
   operations eliminated statically`), and it is printed once: the `hbc:` line on standard error is left out when
   the text report, which ends with it, is printed.
+- `f32::parse(text)` and `f64::parse(text)` (`std.num`, `impl T: float`) read a floating point number with the
+  same style and errors as the integer `parse`: an optional sign, digits with an optional `.`, an optional exponent
+  (`e`/`E`), and `inf`, `infinity`, `nan` in any case; no spaces, `_` or hexadecimal floats (`EMPTY` without a
+  digit, `INVALID_DIGIT` otherwise). The result is correctly rounded (ties to even) for every input, subnormals and
+  arbitrarily long significands included; as in Rust, numbers beyond the range give infinity and numbers below it
+  zero, not an error. The conversion uses the C library's `strtod`/`strtof` through the runtime, without
+  allocating (`@nowait @nopanic @noalloc`).
+- Floating point numbers are formatted with as many significant digits as needed to read back as the same value
+  (at least 6, as before): `{0.1 + 0.2}` prints `0.30000000000000004` and `{math::PI}` `3.141592653589793`
+  instead of `0.3` and `3.14159`, and an `f32` is formatted as an `f32` (`{0.1f32}` is `0.1`). So
+  `T::parse(x.to_str())` is `x` for every finite `x`. Output with an explicit precision (`{x:.2}`) is unchanged.
 - An `as` that directly follows the right operand of `??` converts the whole expression (D221): `a ?? b as T` is
   `(a ?? b) as T`, also in chains (`a ?? b ?? c as T`), so `unsafe grow(p, n) ?? { oof::OUT_OF_MEMORY!! } as #mut T`
   (with `grow` returning `?#mut u8`) needs no parentheses. Converting only the fallback is written

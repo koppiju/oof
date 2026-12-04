@@ -88,6 +88,15 @@ u0 parsed[T: num::int]([]char text, u32 radix) {
     io::println(v)
 }
 
+// The floating point number `text`, or why it is not one.
+u0 parsed_float[T: num::float]([]char text) {
+    v := T::parse(text) catch e {
+        io::println(f"error {e}")
+        return
+    }
+    io::println(v)
+}
+
 u8 main() {
     atomics()
     numbers(100u8, 7u8)
@@ -114,6 +123,11 @@ u8 main() {
     parsed[u32]("ff", 16)
     parsed[i64]("-Z", 36)
     parsed[i64]("1", 37)
+    parsed_float[f64]("-1.5e3")
+    parsed_float[f32]("0.1")
+    parsed_float[f64]("-inf")
+    parsed_float[f32]("")
+    parsed_float[f64]("1e")
     io::println(f"{('7').digit_value(10) ?? 99} {('f').digit_value(16) ?? 99} {('g').digit_value(16) == none}")
     io::println(f"{math::PI} {math::E} {math::TAU} {math::SQRT_2} {math::LN_2} {math::LN_10}")
     slices()

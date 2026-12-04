@@ -1,0 +1,54 @@
+//@ run
+// Every finite float written with `{x}` (or `.to_str()`) reads back as exactly the same value with `parse`: the
+// formatting writes as many digits as needed (and at least 6), the parsing rounds correctly. Random bit patterns
+// (xorshift, a fixed seed) cover normal and subnormal values of both signs.
+use std.io
+
+f64 from_bits64(u64 bits) {
+    p := &bits as #u64
+    unsafe *(p as #f64)
+}
+
+f32 from_bits32(u32 bits) {
+    p := &bits as #u32
+    unsafe *(p as #f32)
+}
+
+/// The next state of the xorshift64 generator.
+u64 next(u64 s) {
+    a := s ^ (s << 13)
+    b := a ^ (a >> 7)
+    b ^ (b << 17)
+}
+
+u8 main() {
+    mut u64 state = 0x9e3779b97f4a7c15
+    mut u32 checked64 = 0
+    mut u32 checked32 = 0
+    mut u32 failed = 0
+    for _ in 0..10000 {
+        state = next(state)
+        x := from_bits64(state)
+        if x.is_finite() {
+            back := f64::parse(x.to_str()) catch { 0.0 }
+            // compare -0 and 0 by their text, everything else by value
+            if back != x || f"{back}".to_str() != x.to_str() {
+                io::println(f"f64 mismatch: {x} read back as {back}")
+                failed += 1
+            }
+            checked64 += 1
+        }
+        y := from_bits32((state >> 32) as u32)
+        if y.is_finite() {
+            back := f32::parse(f"{y}".to_str()) catch { 0.0 }
+            if back != y || back.to_str() != y.to_str() {
+                io::println(f"f32 mismatch: {y} read back as {back}")
+                failed += 1
+            }
+            checked32 += 1
+        }
+    }
+    io::println(f"{checked64 > 9000} {checked32 > 9000} {failed} failed")
+    io::println(f"{0.1 + 0.2} {1.0 / 3.0} {1e15} {123456789.0} {100.0} {-0.0} {2.5f32} {16777217.0f32} {0.1f32 + 0.2f32}")
+    0
+}

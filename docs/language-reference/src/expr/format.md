@@ -53,7 +53,7 @@ the writes of the text before them. Its value must be *formattable*:
 | type | written as |
 |---|---|
 | integers | decimal digits (`-` for negative values) |
-| `f32`, `f64` | the shortest of `%g`, e.g. `0.1`, `1e+20` |
+| `f32`, `f64` | the `%g` form with the fewest significant digits (at least 6) that reads back as exactly the same value, e.g. `0.1`, `0.30000000000000004`, `1e+20`, `inf`; so `f64::parse(x.to_str())` is `x` for every finite `x` (*since 0.0.9*, before always 6 digits) |
 | `u1` | `true`, `false` |
 | `char` | the byte |
 | `[]char`, `[char; N]` (string literals `&[char; N]` are links to one), `[char]` | the bytes of the string |
