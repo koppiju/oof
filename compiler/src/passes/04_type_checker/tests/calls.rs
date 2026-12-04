@@ -363,3 +363,13 @@ fn sequences_of_formattable_elements_are_formattable() {
     err(&main("[P] v = new [P(1)]\nio::println(f\"{v}\")"), "a sequence is formatted (`[a, b]`) when its element type");
     err(&main("[u8; 2] a = [1, 2]\nio::println(f\"{a:x}\")"), "does not apply to a value of type `[u8; 2]`");
 }
+
+/// A function called through a module that has no such function but a type of the module with that member names the
+/// member: a method is called on a value (`fs::read_text(p)` is `p.read_text()`).
+#[test]
+fn module_functions_that_are_members_of_a_type_name_the_type() {
+    let call = |imports: &str, call: &str| format!("{imports}u8 main() {{\n f := {call} catch {{ return 1 }}\n 0\n}}\n");
+    let src = call("use std.fs\n", "fs::read_text(\"a\")");
+    let hint = "call it on a `Path`: `x.read_text(..)` instead of `fs::read_text(x, ..)`";
+    assert_eq!(error_with(&src, "fs::read_text").hints(), vec![hint]);
+}

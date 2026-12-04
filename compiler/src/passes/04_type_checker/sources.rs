@@ -1,6 +1,7 @@
 //! Where things come from, for diagnostics: labels at declarations ("`x` is declared here"), spelling suggestions
-//! for unknown names, and the sources of expected types (the declared type of a variable, the parameter an argument
-//! is passed to, the return type), which a type mismatch names next to the mismatched expression.
+//! and the members of types for unknown names, and the sources of expected types (the declared type of a variable,
+//! the parameter an argument is passed to, the return type), which a type mismatch names next to the mismatched
+//! expression.
 //!
 //! A source is registered for the span of the expression that must have the expected type
 //! ([`Checker::check_coerce_because`], [`Checker::coerce_because`]); a mismatch of an expression with exactly that
@@ -11,8 +12,9 @@ use super::expr::overloads::Cand;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::TyId;
+use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Fix, Label};
 use crate::utils::suggest::closest;
 
@@ -25,6 +27,9 @@ fn renamed_bool(d: Diag) -> Diag {
     d.note(why)
         .fix(Fix::replace("write `u1`", span, "u1"))
 }
+
+/// A member of a type that a module exports: the function, the type and the name the module exports the type under.
+pub(super) type TypeMember = (DefId, DefId, String);
 
 impl<'p> Checker<'p> {
     /// A label at the declaration of `def`.
@@ -126,6 +131,55 @@ impl<'p> Checker<'p> {
         let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(String::as_str));
         let names: Vec<&str> = locals.chain(self.program.visible_names(self.module)).collect();
         self.suggestion_hint(d, name, names, otherwise)
+    }
+
+    /// The public associated function or method `m::T::f` for the unknown function `m::f` (`fs::open`), where `m` is
+    /// a module and `T` a struct, enum or `ext` type it exports: the function, the type and the name the module
+    /// exports it under. Functions of the standard library that have a subject are members of its type (D202), and
+    /// this finds the place of a call written the old way.
+    pub(super) fn type_member_of_module(&self, path: &ast::Path) -> Option<TypeMember> {
+        let [prefix @ .., last] = path.segments.as_slice() else { return None };
+        if prefix.is_empty() {
+            return None;
+        }
+        let module_path = ast::Path { segments: prefix.to_vec(), span: path.span };
+        let Some(Binding::Module(m)) = self.program.resolve_path(self.module, &module_path) else { return None };
+        let is_type = |d: DefId| {
+            matches!(self.program.def(d).kind, DefKind::Struct | DefKind::Enum | DefKind::Extension)
+        };
+        let mut types: Vec<(&String, DefId)> = (self.program.module(m).names.iter())
+            .filter(|(name, b)| self.program.is_exported(m, name, b))
+            .filter_map(|(name, b)| match b {
+                Binding::Def(d) if is_type(*d) => Some((name, *d)),
+                _ => None,
+            })
+            .collect();
+        types.sort();
+        types.into_iter().find_map(|(ty_name, ty)| {
+            let fns = self.program.assoc_fns(ty, &last.name);
+            fns.into_iter().find(|f| self.program.def(*f).is_pub).map(|f| (f, ty, ty_name.clone()))
+        })
+    }
+
+    /// `d`, an error about the unknown function `m::f` at `span`, explaining that `f` is the member `m::T::f` of the
+    /// type `T`, exported as `ty_name` (from [`Self::type_member_of_module`]): an associated function is called as
+    /// `T::f(..)` (the fix), a method on a value of `T`.
+    pub(super) fn type_member_hint(&self, d: Diag, path: &ast::Path, span: Span, member: TypeMember) -> Diag {
+        let (f, ty, ty_name) = member;
+        let name = self.program.def(f).name.clone();
+        let is_method = self.fn_items.get(&f).is_some_and(|info| info.f.sig.receiver.is_some());
+        let kind = if is_method { "a method" } else { "an associated function" };
+        let d = d
+            .with_label(self.def_label(f, format!("`{name}` is declared here, as {kind} of `{ty_name}`")))
+            .note(format!("`{name}` belongs to the type `{ty_name}`, not to the module itself"));
+        let prefix: String = path.segments[..path.segments.len() - 1].iter().map(|s| format!("{}::", s.name)).collect();
+        if is_method {
+            return d.hint(format!("call it on a `{ty_name}`: `x.{name}(..)` instead of `{prefix}{name}(x, ..)`"));
+        }
+        // the type's own name where it is visible here (`use std.fs::{ File }`), else through the module
+        let visible = self.program.lookup(self.module, &ty_name) == Some(Binding::Def(ty));
+        let callee = if visible { format!("{ty_name}::{name}") } else { format!("{prefix}{ty_name}::{name}") };
+        d.fix(Fix::replace(format!("call it through its type: `{callee}(..)`"), span, callee))
     }
 
     /// `d` with a hint naming the candidate closest to `name` (`did you mean ..?`), else `otherwise`.
