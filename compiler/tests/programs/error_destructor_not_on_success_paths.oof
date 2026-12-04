@@ -1,0 +1,22 @@
+//@ compile-fail: value of linear type `Res` must be consumed: call `Res::close` or `Res::drop`
+// An error-path destructor runs only where an error exit gives a value up: a path that returns normally, also from a
+// `catch` block that handles the error, must still consume the value.
+errset E(BAD)
+
+@linear
+struct Res(i32 id)
+
+impl Res {
+    u0 close(Self r) !E { _, .. := r }
+    @implicit(on_error) u0 drop(Self self) { _, .. := self }
+}
+
+u0 may_fail() !E { oof::BAD }
+
+u0 work() !E {
+    r := Res(1)
+    may_fail() catch { return }
+    r->close()!
+}
+
+u8 main() { work() catch {}; 0 }

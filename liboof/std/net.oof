@@ -685,11 +685,9 @@ impl TcpStream {
         sock->close()!
     }
 
-    // Closes the stream, ignoring errors; used where a stream is given up.
-    u0 drop(Self self) {
-        sock, .. := self
-        sock->close() catch {}
-    }
+    /// Gives the stream up: closes it and ignores a failure. Runs by itself where an error leaves a function that
+    /// still holds the stream (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
+    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for TcpStream {
@@ -709,10 +707,7 @@ impl Write for TcpStream {
 // `nonblocking` stream returns while the connection may still be in progress.
 TcpStream connected(SocketAddr addr, i64 timeout_ns, u1 nonblocking) !NetErr {
     mut s := net::open(domain(addr), net::Kind::Stream, nonblocking)!
-    discard s.connect(to_sal(addr), timeout_ns) catch e {
-        s->close() catch {}
-        oof e
-    }
+    discard s.connect(to_sal(addr), timeout_ns)!
     TcpStream(s)
 }
 
@@ -731,10 +726,7 @@ impl TcpListener {
     /// Listens at `addr`, letting at most `backlog` connections wait to be accepted (the system may lower it).
     pub TcpListener bind(SocketAddr addr, u32 backlog) !NetErr {
         mut s := net::open(domain(addr), net::Kind::Stream, false)!
-        listen_at(&mut s, addr, backlog) catch e {
-            s->close() catch {}
-            oof e
-        }
+        listen_at(&mut s, addr, backlog)!
         TcpListener(s)
     }
 
@@ -771,11 +763,9 @@ impl TcpListener {
         sock->close()!
     }
 
-    // Closes the listener, ignoring errors; used where a listener is given up.
-    u0 drop(Self self) {
-        sock, .. := self
-        sock->close() catch {}
-    }
+    /// Gives the listener up: closes it and ignores a failure. Runs by itself where an error leaves a function that
+    /// still holds the listener (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
+    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for TcpListener {
@@ -804,10 +794,7 @@ impl UdpSocket {
     /// A socket bound to `addr` (port 0: a free port the system picks; `0.0.0.0` or `::`: every interface).
     pub UdpSocket bind(SocketAddr addr) !NetErr {
         mut s := net::open(domain(addr), net::Kind::Datagram, false)!
-        s.bind(to_sal(addr)) catch e {
-            s->close() catch {}
-            oof e
-        }
+        s.bind(to_sal(addr))!
         UdpSocket(s)
     }
 
@@ -927,11 +914,9 @@ impl UdpSocket {
         sock->close()!
     }
 
-    // Closes the socket, ignoring errors; used where a socket is given up.
-    u0 drop(Self self) {
-        sock, .. := self
-        sock->close() catch {}
-    }
+    /// Gives the socket up: closes it and ignores a failure. Runs by itself where an error leaves a function that
+    /// still holds the socket (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
+    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for UdpSocket {
@@ -954,10 +939,7 @@ impl UnixStream {
     /// none, `REFUSED` if nobody listens there.
     pub UnixStream connect([]char path) !NetErr {
         mut s := net::open(net::Domain::Unix, net::Kind::Stream, false)!
-        s.connect_unix(path) catch e {
-            s->close() catch {}
-            oof e
-        }
+        s.connect_unix(path)!
         UnixStream(s)
     }
 
@@ -1004,11 +986,9 @@ impl UnixStream {
         sock->close()!
     }
 
-    // Closes the stream, ignoring errors; used where a stream is given up.
-    u0 drop(Self self) {
-        sock, .. := self
-        sock->close() catch {}
-    }
+    /// Gives the stream up: closes it and ignores a failure. Runs by itself where an error leaves a function that
+    /// still holds the stream (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
+    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for UnixStream {
@@ -1034,10 +1014,7 @@ impl UnixListener {
     /// file of an earlier run: remove it first).
     pub UnixListener bind([]char path) !NetErr {
         mut s := net::open(net::Domain::Unix, net::Kind::Stream, false)!
-        listen_unix(&mut s, path) catch e {
-            s->close() catch {}
-            oof e
-        }
+        listen_unix(&mut s, path)!
         UnixListener(s)
     }
 
@@ -1067,11 +1044,9 @@ impl UnixListener {
         sock->close()!
     }
 
-    // Closes the listener, ignoring errors; used where a listener is given up.
-    u0 drop(Self self) {
-        sock, .. := self
-        sock->close() catch {}
-    }
+    /// Gives the listener up: closes it and ignores a failure. Runs by itself where an error leaves a function that
+    /// still holds the listener (`@implicit(on_error)`); call it as `x->drop()` to give one up on purpose.
+    @implicit(on_error) pub u0 drop(Self self) {}
 }
 
 impl AsFd for UnixListener {

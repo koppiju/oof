@@ -7,7 +7,8 @@
 //! 1. [`analyse`] runs the front end (loading through type checking and the symbol table) of every program;
 //!    navigation and editing requests are answered from it;
 //! 2. a [`BackEndJob`] runs the passes after the front end, through hybrid borrow checking, on a copy of each
-//!    program the front end accepted; the runtime operations that remain become `oof-hbc` diagnostics. The server
+//!    program the front end accepted; the runtime operations that remain become `oof-hbc` diagnostics, and the
+//!    values given up at error exits by error-path destructors become inlay hints. The server
 //!    runs the job in the background and publishes the diagnostics when it is done.
 //!
 //! Every open document is checked as the root of a program unless a program checked before already contains it. A
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::{Diagnostic, Url};
 
+use crate::datastructures::ir::mir::ErrorRelease;
 use crate::datastructures::library::LibraryFns;
 use crate::datastructures::symbols::SymbolTable;
 use crate::datastructures::types::def::ModuleId;
@@ -49,6 +51,8 @@ pub struct ProgramAnalysis {
     /// one note per runtime operation that remains, at its site (none for a rejected program and until the back end
     /// ran)
     pub residual: Vec<Diag>,
+    /// the values given up by error-path destructors at error exits (none until the back end ran)
+    pub error_releases: Vec<ErrorRelease>,
     /// the front end accepted the program and its back end has not been started yet
     back_end_pending: bool,
 }
@@ -57,7 +61,8 @@ impl ProgramAnalysis {
     fn new(front: FrontEnd) -> Self {
         let back_end_pending = !front.has_errors() && front.typed.is_some();
         let FrontEnd { program, typed, symbols, diags } = front;
-        ProgramAnalysis { program, typed, symbols, diags, residual: Vec::new(), back_end_pending }
+        let (residual, error_releases) = (Vec::new(), Vec::new());
+        ProgramAnalysis { program, typed, symbols, diags, residual, error_releases, back_end_pending }
     }
 
     /// The module of the program whose file is `path` (for a library module: its copy, see [`document_path`]).
@@ -139,6 +144,7 @@ impl Analysis {
             let program = &mut self.programs[result.index];
             program.diags = result.diags;
             program.residual = result.residual;
+            program.error_releases = result.error_releases;
         }
     }
 
@@ -182,6 +188,8 @@ struct BackEndResult {
     diags: Vec<Diag>,
     /// one note per runtime operation that remains
     residual: Vec<Diag>,
+    /// the values given up by error-path destructors at error exits
+    error_releases: Vec<ErrorRelease>,
 }
 
 /// The results of a [`BackEndJob`], for [`Analysis::apply`].
@@ -201,11 +209,11 @@ impl BackEndInput {
     fn run(self) -> BackEndResult {
         let BackEndInput { index, mut program, typed, diags } = self;
         match driver::back_end(&mut program, typed, diags, Options::default()) {
-            Ok(BackEnd { typed, hbc, warnings, .. }) => {
+            Ok(BackEnd { typed, mir, hbc, warnings }) => {
                 let residual = report::residual_diags(&report::build(&program, &typed, &hbc.table, &hbc.stack, false));
-                BackEndResult { index, diags: warnings, residual }
+                BackEndResult { index, diags: warnings, residual, error_releases: mir.error_releases }
             }
-            Err(diags) => BackEndResult { index, diags, residual: Vec::new() },
+            Err(diags) => BackEndResult { index, diags, residual: Vec::new(), error_releases: Vec::new() },
         }
     }
 }

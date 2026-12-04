@@ -22,6 +22,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `swap`, or a call given `&mut` access to it is a compile error naming the write and the link; functions returning
   such links pass the duty on to their callers. No runtime checks are added. Overwriting a place at or below the
   target of a link (through a link an accessor returned) no longer counts as destroying that target.
+- Error-path destructors (Q96): a destructor of a linear type marked `@implicit(on_error)` runs where an error
+  exit (`f()!`, `oof`) gives a value up, and nowhere else; on every other path the type stays linear, so a
+  function that succeeds must still close its handles (`f->close()!`). Tuples and optionals are given up part by
+  part, and an empty `@implicit(on_error) pub u0 drop(Self self) {}` gives up the fields (how `TcpStream` gets one
+  from `net::Socket`). The destructor stays callable: `f->drop()` gives a handle up on purpose and replaces
+  `f->close() catch {}`. `File`, `Dir`, `DirHandle`, the sockets of `std.net` and `sal.net` and `Lookup` have one,
+  so `catch e { f->close() catch {}; oof e }` is gone from the library. The editor shows an inlay hint after
+  each exit that gives something up, and `--report=json` lists them under `error_releases`. A linear value of the
+  program's own type lost on an error exit gets the hint to add such a destructor.
 - Preconditions may compute with integers (Q101): `+`, `-`, `*`, `/` and `%` of parameters, their fields and
   lengths, globals and literals, as in `u0 fill([]mut f64 m: n * n <= m.len, usize n)`. The arithmetic must be
   defined — a precondition holds only if every result fits into its type and no divisor is zero — so the function

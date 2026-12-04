@@ -1,0 +1,32 @@
+//@ run
+// The error-path destructor of `File` closes a file where an error leaves a function: after many failures the
+// process has as many open descriptors as before (counted in `/proc/self/fd`, Linux).
+use std.fs::{ File, FsErr, Path }
+use std.io
+
+u0 open_and_fail(Path p) !FsErr {
+    mut f := File::open(p)!
+    mut [u8; 4] buf = [0; 4]
+    discard f.read(&mut buf)!
+    oof::INVALID                // gives up `f`: `File::drop` closes it
+}
+
+usize open_descriptors() {
+    Path fds = "/proc/self/fd"
+    fds.read_dir()!!.len
+}
+
+u8 main() {
+    Path p = "error_destructor_closes_files.txt"
+    p.write_text("data")!!
+    before := open_descriptors()
+    mut failures := 0
+    for _ in 0..100 {
+        open_and_fail(p) catch e {
+            if e == FsErr::INVALID { failures += 1 }
+        }
+    }
+    p.remove_file()!!
+    io::println(f"{failures} failures, descriptors lost: {open_descriptors() - before}")
+    0
+}

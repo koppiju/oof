@@ -916,7 +916,7 @@ fn destroy_group_with_mutual_links() {
                     FieldSig { def: f1, name: "other".into(), ty: opt_link, is_pub: true },
                 ],
                 is_copy: false,
-                destructor: Some(Destructor { def: dtor, implicit: true, provided: false }),
+                destructor: Some(Destructor { def: dtor, implicit: true, on_error: false, provided: false }),
                 is_tuple: false,
             },
         );

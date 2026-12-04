@@ -97,12 +97,13 @@ fn linear_errors_suggest_only_visible_consumers() {
     let file = std::path::Path::new("tests/programs/linear_library_handle_forgotten.oof");
     let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
     assert_eq!(code, Some(1));
-    assert!(stderr.contains("error: value of linear type `File` must be consumed: call `File::close`\n"), "{stderr}");
+    // `File::drop` is the public error-path destructor: it may be called to give a file up
+    let msg = "error: value of linear type `File` must be consumed: call `File::close` or `File::drop`\n";
+    assert!(stderr.contains(msg), "{stderr}");
     assert!(stderr.contains("note: `File::close` consumes values of `File`\n"), "{stderr}");
-    let private = "the destructor `File::drop` is private to module `sal.fs` and cannot be called here";
-    assert!(stderr.contains(private), "{stderr}");
+    assert!(stderr.contains("the destructor of `File` is `@implicit(on_error)`: it runs implicitly only where"), "{stderr}");
     assert!(stderr.contains("  note: hint: consume `f` with `f->close()`\n"), "{stderr}");
-    assert!(!stderr.contains("calling `File::drop`") && !stderr.contains("@linear` from"), "{stderr}");
+    assert!(!stderr.contains("@linear` from") && !stderr.contains("error-path destructor,"), "{stderr}");
 
     let file = std::path::Path::new("tests/programs/linear_private_drop_other_module_forgotten.oof");
     let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);

@@ -66,6 +66,32 @@ fn check_output(program: &str, args: &[&str]) -> (String, String) {
     (text(&out.stdout), text(&out.stderr))
 }
 
+/// The values given up by error-path destructors are listed in the JSON report (and are no entries of the text
+/// report: they are no runtime checks).
+#[test]
+fn json_lists_the_values_given_up_at_error_exits() {
+    let (stdout, _) = check_output("error_destructor_runs_on_error_exits.oof", &["--report=json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout[stdout.find('{').expect("JSON")..]).expect("JSON");
+    let releases = json["error_releases"].as_array().expect("a list of error releases");
+    // every exit of `work` gives up what is still live there, the latest declaration first
+    let work: Vec<&serde_json::Value> = releases.iter().filter(|r| r["item"] == "work").collect();
+    assert_eq!(work.len(), 11, "{releases:#?}");
+    assert_eq!(
+        work[0],
+        &serde_json::json!({
+            "item": "work",
+            "location": "error_destructor_runs_on_error_exits.oof:39:5",
+            "value": "`t.0`",
+            "destructor": "Res::drop",
+        })
+    );
+    assert!(releases.iter().any(|r| r["item"] == "rethrow" && r["value"] == "`r`"), "{releases:#?}");
+    // the empty error-path destructor of `Pair` gives up its field in error mode
+    assert!(releases.iter().any(|r| r["item"] == "Pair::drop" && r["value"] == "`self.a`"), "{releases:#?}");
+    let (text, _) = check_output("error_destructor_runs_on_error_exits.oof", &["--report"]);
+    assert!(!text.contains("Res::drop"), "{text}");
+}
+
 /// D157: an `assume` is written by the program, so neither its check nor the link counts only its test reads are
 /// reported or counted, unless asked for with `--report=all`.
 #[test]

@@ -113,12 +113,12 @@ u0 collect_both(fs::File a, fs::File b, &mut [u8] out, &mut [u8] err) {
         // if waiting fails (a signal), both are read, which blocks at most until the program writes or ends
         ready := fs::wait_readable(&fa, &fb) catch { 3 }
         if ready & 1 != 0 && !read_some(&mut fa, out) {
-            fa->close() catch {}
+            fa->drop()
             drain(fb, err)
             return
         }
         if ready & 2 != 0 && !read_some(&mut fb, err) {
-            fb->close() catch {}
+            fb->drop()
             drain(fa, out)
             return
         }
@@ -138,7 +138,7 @@ u1 read_some(&mut fs::File f, &mut [u8] out) {
 u0 drain(fs::File f, &mut [u8] out) {
     mut g := f
     g.read_to_end(out) catch {}
-    g->close() catch {}
+    g->drop()
 }
 
 /// What `Command::output` collected: how the program ended and the bytes it wrote to standard output and standard

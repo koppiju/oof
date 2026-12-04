@@ -8,10 +8,12 @@
 //! - [`rename`]: renaming a name in the whole program
 //! - [`code_actions`]: the mechanical fixes of the diagnostics
 //! - [`semantic_tokens`]: the classification of the names, keywords and attributes
+//! - [`error_releases`]: the values given up by error-path destructors at error exits (inlay hints and hover)
 
 mod code_actions;
 mod completion;
 mod context;
+mod error_releases;
 mod navigation;
 mod rename;
 mod semantic_tokens;

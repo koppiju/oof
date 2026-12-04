@@ -1,0 +1,9 @@
+//@ compile-fail: `@implicit` and `@implicit(on_error)` exclude each other
+@linear
+struct Res(i32 id)
+
+impl Res {
+    @implicit @implicit(on_error) u0 drop(Self self) { _, .. := self }
+}
+
+u8 main() { 0 }

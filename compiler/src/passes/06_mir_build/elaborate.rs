@@ -40,7 +40,7 @@ use self::rewrite::Rewriter;
 use super::{Sites, TyCx, reachable};
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::mir::{
-    BasicBlock, Body, Const, Local, LocalDecl, Operand, Origin, Place, RETURN_PLACE, Rvalue, Statement, StatementKind,
+    BasicBlock, Body, Const, ErrorRelease, Local, LocalDecl, Operand, Origin, Place, RETURN_PLACE, Rvalue, Statement, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::def::ModuleId;
@@ -52,8 +52,16 @@ fn assigns_failure(st: &StatementKind) -> bool {
     matches!(st, StatementKind::Assign(p, Rvalue::Failure(_)) if p.whole_local() == Some(RETURN_PLACE))
 }
 
-/// Elaborates the drops of a lowered body; returns the diagnostics of the definite-initialization analysis.
-pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: ModuleId) -> Vec<Diag> {
+/// What drop elaboration found in a body besides the elaborated drops.
+pub(crate) struct Elaborated {
+    /// the diagnostics of the definite-initialization analysis and of the linearity check
+    pub diags: Vec<Diag>,
+    /// the values given up by error-path destructors at error exits
+    pub releases: Vec<ErrorRelease>,
+}
+
+/// Elaborates the drops of a lowered body.
+pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: ModuleId) -> Elaborated {
     let (paths, frame_links) = Paths::of_body(tcx, body);
     let explicit_destructor_of = linearity::explicit_destructor_of(tcx, body.owner);
     let cx = Analysis { tcx, paths, frame_links, arg_count: body.arg_count, explicit_destructor_of };
@@ -100,6 +108,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
     }
     let mut diags = checker.diags;
     diags.extend(linearity.diags);
+    let releases = linearity.releases;
 
     // drop flags
     let bool_ty = tcx.typed.common.bool;
@@ -140,5 +149,5 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
     out[0].statements.splice(0..0, init);
     body.blocks = out;
     body.locals = rw.locals;
-    diags
+    Elaborated { diags, releases }
 }

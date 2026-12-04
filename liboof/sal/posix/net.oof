@@ -216,8 +216,7 @@ impl Socket {
     /// Gives up the socket without closing it: the caller owns the returned descriptor.
     @nowait @nopanic @noalloc
     pub i32 into_fd(Self s) {
-        fd := s.fd
-        Socket::drop(s)
+        fd, .. := s
         fd
     }
 
@@ -356,9 +355,16 @@ impl Socket {
     /// Closes the socket. The handle is released also when closing fails.
     @nowait @nopanic @noalloc
     pub u0 close(Self s) !NetErr {
-        fd := s.fd
-        Socket::drop(s)
+        fd, .. := s
         discard checked(unsafe sys::oofsal_net_close(fd))!
+    }
+
+    /// Gives the socket up: closes it and ignores a failure. Runs by itself where an error leaves a function that
+    /// still holds the socket (`@implicit(on_error)`); call it as `s->drop()` to give one up on purpose.
+    @nowait @nopanic @noalloc
+    @implicit(on_error) pub u0 drop(Self self) {
+        fd, .. := self
+        discard unsafe sys::oofsal_net_close(fd)
     }
 }
 
@@ -417,8 +423,15 @@ impl Lookup {
     /// Releases the list.
     @nowait @nopanic @noalloc
     pub u0 close(Self l) {
-        list := l.list
-        Lookup::drop(l)
+        list, .. := l
+        discard unsafe sys::oofsal_net_resolve_free(list)
+    }
+
+    /// Releases the list like `close`; runs by itself where an error leaves a function that still holds the
+    /// lookup (`@implicit(on_error)`).
+    @nowait @nopanic @noalloc
+    @implicit(on_error) pub u0 drop(Self self) {
+        list, .. := self
         discard unsafe sys::oofsal_net_resolve_free(list)
     }
 }

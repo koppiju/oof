@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability,
     CompletionOptions, CompletionParams, CompletionResponse, DocumentSymbolParams, DocumentSymbolResponse,
-    GotoDefinitionParams, GotoDefinitionResponse, HoverParams, HoverProviderCapability, Location, OneOf,
+    GotoDefinitionParams, GotoDefinitionResponse, HoverParams, HoverProviderCapability, InlayHintParams, Location, OneOf,
     ReferenceParams, RenameOptions, RenameParams, SaveOptions, SemanticTokensParams, SemanticTokensResult,
     SemanticTokensServerCapabilities, ServerCapabilities, SignatureHelpOptions, SignatureHelpParams,
     TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
@@ -20,7 +20,7 @@ use crate::passes::resolver::Overlay;
 use super::features::{self, FileView};
 
 /// The requests about a document that the server answers (besides the lifecycle requests).
-const DOCUMENT_REQUESTS: [&str; 10] = [
+const DOCUMENT_REQUESTS: [&str; 11] = [
     "textDocument/hover",
     "textDocument/definition",
     "textDocument/references",
@@ -31,6 +31,7 @@ const DOCUMENT_REQUESTS: [&str; 10] = [
     "textDocument/signatureHelp",
     "textDocument/prepareRename",
     "textDocument/rename",
+    "textDocument/inlayHint",
 ];
 
 /// Why a document request has no result.
@@ -76,6 +77,7 @@ pub fn capabilities() -> ServerCapabilities {
             work_done_progress_options: WorkDoneProgressOptions::default(),
         })),
         code_action_provider: Some(CodeActionProviderCapability::Options(code_actions)),
+        inlay_hint_provider: Some(OneOf::Left(true)),
         semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
             features::semantic_tokens_legend(),
         )),
@@ -156,6 +158,10 @@ impl Documents<'_> {
                 let at = p.text_document_position;
                 let edit = self.with_file(&at.text_document.uri, |file| file.rename(at.position, &p.new_name));
                 to_value(edit.transpose().map_err(RequestError::Failed)?.map(|e| self.client_edit(e)))
+            }
+            "textDocument/inlayHint" => {
+                let p: InlayHintParams = request_params(params)?;
+                to_value(self.with_file(&p.text_document.uri, |file| file.inlay_hints(p.range)))
             }
             _ => unreachable!("`{method}` is not a document request"),
         };

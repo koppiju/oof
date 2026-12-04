@@ -284,6 +284,7 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
     let mut report = report::build(program, typed, &hbc.table, &hbc.stack, options.report_explicit);
+    report.error_releases = report::error_releases(program, &mir.error_releases);
     if let Some(out) = out {
         let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
         let c = codegen::emit_c_with_stack_checks(program, typed, &mir.bodies, ownership, headers, mirrors, &hbc.stack);

@@ -92,10 +92,11 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "implicit",
         targets: &[AttrTarget::Fn, AttrTarget::ExtEntry],
-        args: &[],
-        optional_args: false,
+        args: &["on_error"],
+        optional_args: true,
         doc: "on a destructor `u0 drop(Self self)`: it runs implicitly where a value goes out of scope (destructors \
-              are explicit otherwise); on an `ext` entry: the conversion is implicit",
+              are explicit otherwise); with `on_error`: only where an error exit (`!`, `oof`) gives a value up, the \
+              type stays linear on every other path; on an `ext` entry: the conversion is implicit",
     },
     AttrSpec {
         name: "implicit_discardable",
