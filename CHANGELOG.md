@@ -115,6 +115,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Reading a line of standard input is a method of the console reader, `io::stdin().read_line(&mut line)`, which
   fills a reused buffer and returns `false` at the end; it replaces the function `io::read_line()`.
 - `v.clear()` empties a growable array of any element type, dropping the elements and keeping the buffer.
+- `sal.fs`: `OpenFlags` has the permission bits of a created file (`mode`, a new last field), `Metadata` the
+  permission bits of the file (`permissions`, after `kind`); new `File` methods `read_at`, `write_at`, `position`,
+  `set_len`, `sync_data`, `metadata` and `set_permissions`, and functions `set_permissions`, `real_path`, `symlink`
+  and `read_link`.
 
 ## 0.0.4 — 2026-11-26
 

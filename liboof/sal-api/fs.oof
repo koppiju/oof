@@ -32,11 +32,25 @@ pub errset FsErr (
     OTHER,
 )
 
-/// How `open` opens a file. `read` and `write` select the access; `create` creates a missing file, `create_new`
-/// requires that it does not exist yet (`EXISTS` otherwise), `truncate` empties an existing file, `append` makes every
-/// write go to the end. `std.fs::open`, `create` and `append` choose the usual combinations.
+/// How `open` opens a file. `std.fs::open`, `create` and `append` choose the usual combinations.
 @copy
-pub struct OpenFlags(pub u1 read, pub u1 write, pub u1 create, pub u1 create_new, pub u1 truncate, pub u1 append)
+pub struct OpenFlags(
+    /// Open for reading.
+    pub u1 read,
+    /// Open for writing.
+    pub u1 write,
+    /// Create the file if it is missing.
+    pub u1 create,
+    /// Create the file, `EXISTS` if it exists already; checking and creating are one step.
+    pub u1 create_new,
+    /// Empty an existing file.
+    pub u1 truncate,
+    /// Open for writing, every write going to the end.
+    pub u1 append,
+    /// The permission bits of a file that `open` creates (usually `0o666`, at most `0o7777`), minus those of the
+    /// process's umask.
+    pub u32 mode,
+)
 
 /// A position for `File::seek`: an offset from the start, from the current position or from the end.
 @copy
@@ -63,11 +77,13 @@ pub enum FileKind(
     Other,
 )
 
-/// The metadata of a file: its size in bytes, its kind and the time of its last modification (`modified_s` seconds and
-/// `modified_ns` nanoseconds since 1970-01-01 00:00 UTC). A copy: it does not change when the file does.
+/// The metadata of a file: its size in bytes, its kind, its permission bits (the POSIX mode without the kind, e.g.
+/// `0o644`: read and write for the owner, read for everyone else) and the time of its last modification
+/// (`modified_s` seconds and `modified_ns` nanoseconds since 1970-01-01 00:00 UTC). A copy: it does not change when
+/// the file does.
 @copy
 @impl(Fmt)
-pub struct Metadata(pub u64 size, pub FileKind kind, pub i64 modified_s, pub u32 modified_ns)
+pub struct Metadata(pub u64 size, pub FileKind kind, pub u32 permissions, pub i64 modified_s, pub u32 modified_ns)
 
 /// An open file, or one end of a pipe. Linear: every `File` must be closed with `f->close()`; a program that loses one
 /// does not compile. Only one handle owns the descriptor, so a `File` cannot be copied.
@@ -94,18 +110,53 @@ impl File {
     pub usize mut.read([]mut char buf) !FsErr
 
     /// Writes `bytes` at the current position (at the end in append mode). Returns the number of bytes written, which
-    /// may be smaller than `bytes.len`: `std.fs::write_all` repeats until everything is written.
+    /// may be smaller than `bytes.len`: `write_all` of `std.io::Write` repeats until everything is written.
     pub usize mut.write([]u8 bytes) !FsErr
 
     /// Writes `text`, like `write([]u8)`. Returns the number of bytes written, which may be smaller than `text.len`.
     pub usize mut.write([]char text) !FsErr
 
+    /// Reads into the start of `buf` from the byte `offset` of the file, without moving the position for `read` and
+    /// `write`. Returns the number of bytes read, 0 at or after the end of the file; it may be fewer than `buf.len`
+    /// even before the end. Pipes have no offsets (`OTHER` or `INVALID`); `INVALID` for an offset beyond `i64::MAX`.
+    pub usize .read_at([]mut u8 buf, u64 offset) !FsErr
+    /// Reads text into the start of `buf` from the byte `offset`, like `read_at([]mut u8, u64)`. The bytes are not
+    /// checked to be UTF-8.
+    pub usize .read_at([]mut char buf, u64 offset) !FsErr
+
+    /// Writes `bytes` at the byte `offset` of the file, without moving the position for `read` and `write`; a gap
+    /// after the end reads as zeros. Returns the number of bytes written, which may be smaller than `bytes.len`. In
+    /// append mode, Linux writes at the end instead. Pipes have no offsets (`OTHER` or `INVALID`).
+    pub usize mut.write_at([]u8 bytes, u64 offset) !FsErr
+    /// Writes `text` at the byte `offset`, like `write_at([]u8, u64)`.
+    pub usize mut.write_at([]char text, u64 offset) !FsErr
+
     /// Moves the position for the next read or write. Returns the new position, counted from the start. `INVALID` for a
     /// position before the start; pipes cannot seek (`OTHER` or `INVALID`).
     pub u64 mut.seek(Seek to) !FsErr
 
-    /// Writes the file's data and metadata through to the storage device (`fsync`).
+    /// The position for the next read or write, counted from the start. Pipes have none (`OTHER` or `INVALID`).
+    pub u64 .position() !FsErr
+
+    /// Truncates the file to `len` bytes, or extends it with zeros. The position does not change, also when it lies
+    /// beyond the new end. Errors: `INVALID` (not open for writing, or `len` beyond `i64::MAX`), `NO_SPACE`, `OTHER`.
+    pub u0 mut.set_len(u64 len) !FsErr
+
+    /// Writes the file's data and metadata through to the storage device and waits until it is there, also out of the
+    /// drive's own cache where the system can ask for that (macOS).
     pub u0 mut.sync() !FsErr
+
+    /// Writes the file's data through to the storage device, like `sync`, but its metadata only as far as needed to
+    /// read the data back (the size, not the modification time). Faster than `sync` where the system distinguishes
+    /// the two (Linux; macOS does not).
+    pub u0 mut.sync_data() !FsErr
+
+    /// The size, kind, permissions and modification time of the open file. Errors: `OTHER`.
+    pub Metadata .metadata() !FsErr
+
+    /// Sets the permission bits of the open file to `mode` (e.g. `0o600`; bits above `0o7777` are ignored). Errors:
+    /// `DENIED` (not the owner), `OTHER`.
+    pub u0 mut.set_permissions(u32 mode) !FsErr
 
     /// Closes the file: `f->close()`. Consumes the handle, which is released also when closing fails; an error then
     /// means that written data may be lost.
@@ -122,6 +173,25 @@ pub Metadata metadata([]char path) !FsErr
 
 /// The metadata of `path` itself: for a symbolic link, the link (`kind` is `Symlink`), not its target.
 pub Metadata symlink_metadata([]char path) !FsErr
+
+/// Sets the permission bits of `path`, following symbolic links, to `mode` (e.g. `0o644`; bits above `0o7777` are
+/// ignored). Errors: `NOT_FOUND`, `DENIED` (not the owner), `NOT_DIR`, `INVALID`, `OTHER`.
+pub u0 set_permissions([]char path, u32 mode) !FsErr
+
+/// Writes the absolute form of `path` without symbolic links, `.` and `..` components to the start of `buf` and
+/// returns its length; `INVALID` if it does not fit (4096 bytes always suffice). The path must exist. Errors:
+/// `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+pub usize real_path([]char path, []mut char buf) !FsErr
+
+/// Creates the symbolic link `link` pointing to `target`. The target is stored as given: a relative target is
+/// resolved from the directory of the link when the link is followed, and it need not exist. Errors: `EXISTS`,
+/// `NOT_FOUND` (missing directory of `link`), `DENIED`, `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`, `OTHER`.
+pub u0 symlink([]char target, []char link) !FsErr
+
+/// Writes the target of the symbolic link `path`, as it was stored, to the start of `buf` and returns its length;
+/// `INVALID` if `path` is no symbolic link or the target does not fit (4096 bytes always suffice). Errors:
+/// `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+pub usize read_link([]char path, []mut char buf) !FsErr
 
 /// Removes the file `path`. `IS_DIR` (or `DENIED` on some systems) for a directory: use `remove_dir`.
 pub u0 remove_file([]char path) !FsErr

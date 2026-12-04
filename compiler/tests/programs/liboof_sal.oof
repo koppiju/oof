@@ -23,18 +23,29 @@ use std.io
     p
 }
 
-// Writes to `f`, seeks back and reads.
+// Writes to `f`, seeks back and reads; then the positional reads and writes, the length and the metadata of the open
+// file (created with the permissions 0o600).
 u0 write_and_read(&mut fs::File f) !fs::FsErr {
     discard f.write("hello sal\n")!
     io::println(f"position {f.seek(fs::Seek::Start(6))!}")
     mut [char; 16] buf = ['\0'; 16]
     n := f.read(&mut buf)!
-    io::println(f"read {n} bytes, first '{buf[0]}'")
+    io::println(f"read {n} bytes, first '{buf[0]}', now at {f.position()!}")
+    discard f.write_at("J", 0)!
+    m := f.read_at(&mut buf, 0)!
+    io::println(f"read_at 0: {m} bytes, first '{buf[0]}', still at {f.position()!}")
+    f.set_len(5)!
+    f.sync_data()!
+    f.sync()!
+    meta := f.metadata()!
+    io::println(f"after set_len: size {meta.size}, kind {meta.kind}, owner only {meta.permissions == 0o600}")
+    f.set_permissions(0o640)!
+    io::println(f"permissions set: {f.metadata()!.permissions == 0o640}")
 }
 
 u0 files() !fs::FsErr {
     path := temp_path("data.txt")
-    mut f := fs::open(path, fs::OpenFlags(true, true, true, true, false, false))!
+    mut f := fs::open(path, fs::OpenFlags(true, true, true, true, false, false, 0o600))!
     write_and_read(&mut f) catch e {
         f->close() catch {}
         oof e
@@ -42,7 +53,12 @@ u0 files() !fs::FsErr {
     f->close()!
     m := fs::metadata(path)!
     io::println(f"size {m.size}, kind {m.kind}")
-    fs::open(path, fs::OpenFlags(true, false, false, true, false, false)) catch e {
+    fs::set_permissions(path, 0o600)!
+    io::println(f"permissions by path: {fs::metadata(path)!.permissions == 0o600}")
+    mut [char; 4096] real = ['\0'; 4096]
+    n := fs::real_path(path, &mut real)!
+    io::println(f"real path absolute: {n > 0 && real[0] == '/'}")
+    fs::open(path, fs::OpenFlags(true, false, false, true, false, false, 0o666)) catch e {
         io::println(f"create_new on an existing file: {e}")
         fs::remove_file(path)!
         return
@@ -76,7 +92,7 @@ u0 show_missing([]char path) {
 
 // Opens `path`, which does not exist.
 u0 open_missing([]char path) {
-    f := fs::open(path, fs::OpenFlags(true, false, false, false, false, false)) catch e {
+    f := fs::open(path, fs::OpenFlags(true, false, false, false, false, false, 0)) catch e {
         io::println(f"open missing: {e}")
         return
     }
