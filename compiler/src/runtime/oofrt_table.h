@@ -360,6 +360,19 @@ static inline __attribute__((always_inline)) bool oofrt_pinned(const void *addr,
     return false;
 }
 
+/* Gives the root `h`, which was just entered (its count is zero and no other thread knows it yet), the count
+ * `count`: that of the root it replaces. Any value is possible — a count nothing reads may have wrapped around below
+ * zero, by releases whose retains were removed —, so it is stored, not counted up to. */
+static inline void oofrt_count_set(oofrt_header *h, uint64_t count) {
+    uint8_t *cell = oofrt_count_cell(h);
+    if (count < OOFRT_COUNT_WIDE) {
+        *cell = (uint8_t)(*cell | count);
+    } else {
+        *oofrt_wide_count(h) = count;
+        *cell |= OOFRT_COUNT_WIDE;
+    }
+}
+
 static inline void oofrt_count_up(oofrt_header *h) { oofrt_count_change(h, 1); }
 static inline void oofrt_count_down(oofrt_header *h) { oofrt_count_change(h, -1); }
 static inline void oofrt_count_up_atomic(oofrt_header *h) { oofrt_count_change_atomic(h, 1); }

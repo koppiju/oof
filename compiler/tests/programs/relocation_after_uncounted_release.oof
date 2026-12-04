@@ -1,0 +1,23 @@
+//@ run
+// A link into the elements of an array is held over a context: its count is never taken (no check reads it), but
+// its end still gives the count back, which wraps around below zero. A later `push` that relocates the array
+// carries the count over to the new storage as it is (it used to count up to it, without end).
+use std.io
+@tls
+mut [i32] seen = new [i32]
+u0 fill(&mut [i32] items, i32 n) {
+    for i in 0..n { items.push(i) }
+}
+u8 main() {
+    mut items := new [i32]
+    fill(&mut items, 4)
+    r := &items[1]
+    p := context {
+        seen.len as i32
+    }
+    x := p->join()
+    io::println(f"{*r} {x}")
+    fill(&mut items, 1)
+    io::println(f"{items.len}")
+    0
+}
