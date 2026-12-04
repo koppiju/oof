@@ -16,7 +16,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   constructors, or one competing with a built-in conversion, are an error naming them with the fix `T(x)`; a
   mismatch with a type that has implicit constructors lists the types it converts from. The constructor must be
   visible (a private one converts in its module only), take one parameter other than `Self`, have no type
-  parameters of its own, no error set, no precondition and not be `unsafe`. Collection literals use the mechanism:
+  parameters of its own, no error set, no precondition and not be `unsafe`. The language server shows each implicit
+  call as an inlay hint around the value (`Celsius(` … `)`) and on hover. Collection literals use the mechanism:
   liboof's `Map`, `Set`, `Deque` and `Heap` declare `@implicit init([T] elements)` (`[(K, V)]` for `Map`), so a
   growable array value converts as well (`Set[u8] s = bytes`); a fixed array value needs `Set[u8](a)`. A tuple
   element that is an untyped number takes the hinted type at once, so `(i, f"{i}")` collects into

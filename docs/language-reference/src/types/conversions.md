@@ -168,7 +168,9 @@ Rules:
 6. The value is passed as the argument of a written call would be: moved, or copied if it is a copy value. In
    overload resolution an implicit constructor ranks after every built-in conversion
    ([Overload resolution](../expr/calls.md#overload-resolution)).
-7. The explicit call `T(x)` keeps working and is the way to convert where the rules above do not apply.
+7. The explicit call `T(x)` keeps working and is the way to convert where the rules above do not apply. The
+   language server shows every implicit call as an inlay hint around the converted value (`Celsius(` … `)`) and on
+   hover.
 
 A type mismatch with a type that has implicit constructors lists the types it converts from and, if a constructor
 accepts the value as the argument of an explicit call (with the conversions of a call), offers `T(x)` as the fix:

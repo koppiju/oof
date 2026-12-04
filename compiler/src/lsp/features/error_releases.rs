@@ -13,7 +13,7 @@ use super::FileView;
 impl FileView<'_> {
     /// The inlay hints of the error exits of this file that lie in `range`: `on error: drops f, s` after the exit,
     /// with the destructors as the tooltip.
-    pub fn inlay_hints(&self, range: Range) -> Vec<InlayHint> {
+    pub(super) fn error_release_hints(&self, range: Range) -> Vec<InlayHint> {
         self.exits()
             .into_iter()
             .filter_map(|(span, releases)| {
