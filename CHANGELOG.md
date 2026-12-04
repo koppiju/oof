@@ -13,6 +13,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   panics. Code that must tell an empty line from the end, such as a loop over a piped file, uses
   `while some(line) = io::try_readln()!! { .. }`; the earlier `while some(line) = io::readln()` is a type error
   whose fix calls `io::try_readln()!!`.
+- `T x := e` is a typed declaration: the same as `T x = e`, with an empty condition, for every form of type
+  (`u32 n := 4`, `?#mut u8 r := unsafe heap::alloc(16, 4)`, `mut (u32, u1) t := (1, true)`, `Pair[u32] p := ..`)
+  and for global variables (`u32 LIMIT := 10`). Before, `:=` only declared variables of an inferred type, and a
+  type before it was an error. `T x = e` stays valid; after a condition only `=` follows (`T x: cond := e` is an
+  error that labels the condition and shows the form with `=`).
 - The other operations whose failure is rare follow D218 too: the console's `Writer` (`write`, `write_line`,
   `flush`) and `Reader` (`read`, `read_line`), `env::current_dir`, `random::fill`, `random::u64_value`,
   `Rng::from_entropy` and `Child::wait` of `std.process` return plain values and panic with the error and the

@@ -935,6 +935,49 @@ fn typed_declarations() {
     assert_eq!(body("mut &mut ?*Tree slot = root;"), "{(local Mut &mut ?*Tree slot root)}");
 }
 
+/// `T x := e` is a typed declaration with an empty condition: the same as `T x = e`, for every form of type.
+#[test]
+fn typed_walrus_declarations() {
+    for (src, expected) in [
+        ("u32 n := 4;", "{(local None u32 n 4)}"),
+        ("u32 n := 4\nn", "{(local None u32 n 4); tail n}"),
+        ("mut u8 y := 42;", "{(local Mut u8 y 42)}"),
+        ("smu u32 x := 3;", "{(local Smu u32 x 3)}"),
+        ("?#mut u8 r := unsafe heap::alloc(16, 4);", "{(local None ?#mut u8 r (unsafe (call heap::alloc 16 4)))}"),
+        ("?*Node n := none;", "{(local None ?*Node n none)}"),
+        ("#own u8 p := q;", "{(local None #own u8 p q)}"),
+        ("#u8 p := s as #u8;", "{(local None #u8 p (as s #u8))}"),
+        ("&mut Node t := &mut *node;", "{(local None &mut Node t (&mut (deref node)))}"),
+        ("&&u32 r := &&x;", "{(local None &&u32 r (& (& x)))}"),
+        ("[u32; 3] a := [1, 2, 3];", "{(local None [u32; 3] a [1, 2, 3])}"),
+        ("[char] s := f();", "{(local None [char] s (call f))}"),
+        ("[]u8 b := s[..];", "{(local None []u8 b (idx s (.. _ _)))}"),
+        ("*mut Node o := new Node();", "{(local None *mut Node o (new (call Node)))}"),
+        ("(u32, u1) t := (1, true);", "{(local None (u32, u1) t (tuple 1 true))}"),
+        ("Pair[u32, u1] p := Pair(1, true);", "{(local None Pair[u32, u1] p (call Pair 1 true))}"),
+        ("geo::Point p := geo::origin();", "{(local None geo::Point p (call geo::origin))}"),
+        ("fn u0 () hello := () => {};", "{(local None fn u0 () hello (lambda () {}))}"),
+        ("mut &mut ?*Tree slot := root;", "{(local Mut &mut ?*Tree slot root)}"),
+    ] {
+        assert_eq!(body(src), expected, "in {src:?}");
+        // the same as the declaration with `=`
+        let with_eq = src.replacen(":=", "=", 1);
+        assert_eq!(body(&with_eq), expected, "in {with_eq:?}");
+    }
+}
+
+/// `:=` is an empty condition, so it cannot follow a condition.
+#[test]
+fn typed_walrus_after_a_condition() {
+    let src = "u0 f() { u32 x: x > 0 := 4; }";
+    let (_, errors) = parse_module(src);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].msg, "`:=` after the condition of a declaration");
+    assert_eq!(&src[errors[0].span.lo..errors[0].span.hi], ":=");
+    assert_eq!(&src[errors[0].labels[0].0.lo..errors[0].labels[0].0.hi], "x > 0");
+    assert!(errors[0].notes.iter().any(|n| n.starts_with("hint: write `T x: cond = e`")));
+}
+
 #[test]
 fn walrus_declarations() {
     assert_eq!(body("x := 3;"), "{(local None := x 3)}");
@@ -1231,10 +1274,15 @@ fn globals() {
     assert_eq!(ty_str(&s.ty), "i32");
     let ItemKind::Static(s) = only_item("&smu Node n = x").kind else { panic!() };
     assert_eq!((s.modifier, ty_str(&s.ty)), (DeclModifier::None, "&smu Node".to_string()));
+    // `T name := value` is `T name = value`
+    let ItemKind::Static(s) = only_item("mut ?#own u8 block := none;").kind else { panic!() };
+    assert_eq!((s.modifier, ty_str(&s.ty), sx(&s.value)), (DeclModifier::Mut, "?#own u8".to_string(), "none".into()));
+    let ItemKind::Static(s) = only_item("u32 MAX := 10").kind else { panic!() };
+    assert_eq!((ty_str(&s.ty), s.name.name.as_str()), ("u32".to_string(), "MAX"));
     // the token after the name tells a global from a function
-    let module = m("pub u32 MAX = 10\nu32 max() { MAX }\nT id[T](T x) { x }\nfn i32 (i32) F = g");
+    let module = m("pub u32 MAX = 10\nu32 max() { MAX }\nT id[T](T x) { x }\nfn i32 (i32) F = g\n[u8] B := f()");
     let kinds: Vec<_> = module.items.iter().map(|i| matches!(i.kind, ItemKind::Static(_))).collect();
-    assert_eq!(kinds, vec![true, false, false, true]);
+    assert_eq!(kinds, vec![true, false, false, true, true]);
     assert!(module.items[0].is_pub);
     let errs = module_errors("static u32 MAX = 10");
     assert_eq!(errs, vec![("global variables are declared without `static`: write `u32 MAX = 10`".into(), "static".into())]);

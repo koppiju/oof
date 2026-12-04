@@ -1,6 +1,6 @@
 //! Blocks and statements (`expr/blocks.md`, `expr/index.md#statements`).
 
-use super::{Fatal, PResult, Parser, DUMMY_ID};
+use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::{Block, DeclModifier, Expr, Stmt, StmtKind, UnpackTarget};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 
@@ -93,9 +93,9 @@ impl Parser {
         Ok(Element::Stmt(stmt(self, StmtKind::Expr { expr: e, semi })))
     }
 
-    /// Type-first declaration `T x = e` / `T x`: true if a type followed by a name on the same line and then `=`,
-    /// `;`, `}`, a line break or the end of input can be parsed at the current position (the position is not
-    /// changed).
+    /// Type-first declaration `T x = e` / `T x := e` / `T x`: true if a type followed by a name on the same line and
+    /// then `=`, `:=`, `:`, `;`, `}`, a line break or the end of input can be parsed at the current position (the
+    /// position is not changed).
     fn at_typed_decl(&mut self) -> bool {
         let snap = self.snapshot();
         let is_decl = self.ty().is_ok()
@@ -103,6 +103,7 @@ impl Parser {
             && self.at_ident()
             && !self.token(0).newline_before
             && (self.nth_is(1, Punct::Eq)
+                || self.nth_is(1, Punct::ColonEq)
                 || self.nth_is(1, Punct::Colon)
                 || self.nth_is(1, Punct::Semi)
                 || self.nth_is(1, Punct::RBrace)
@@ -141,7 +142,8 @@ impl Parser {
         modifier
     }
 
-    /// `[mut|smu] T name [: cond] [= init] ;`, `[mut|smu] name := init ;` or `[mut|smu] name: cond = init ;`
+    /// `[mut|smu] T name [: cond] [= init] ;`, `[mut|smu] T name := init ;` (the same as `T name = init`),
+    /// `[mut|smu] name := init ;` or `[mut|smu] name: cond = init ;`
     fn declaration(&mut self) -> PResult<StmtKind> {
         let modifier = self.eat_decl_modifier();
         if self.at_ident() && self.nth_is(1, Punct::ColonEq) {
@@ -162,9 +164,32 @@ impl Parser {
         let ty = self.ty()?;
         let name = self.expect_ident()?;
         let cond = self.condition()?;
-        let init = if self.eat(Punct::Eq) { Some(self.expr()?) } else { None };
+        let init = if self.eat_typed_init(cond.as_deref()) { Some(self.expr()?) } else { None };
         self.end_stmt()?;
         Ok(StmtKind::Local { modifier, ty: Some(ty), name, cond, init })
+    }
+
+    /// Eats the `=` or `:=` before the initializer of a typed declaration (`T x = e`, `T x := e`) or global; false if
+    /// neither follows. `T x := e` is `T x = e` with an empty condition, so after a condition (`T x: cond`) only `=`
+    /// is accepted: `T x: cond := e` is reported (and parsed as `T x: cond = e`).
+    pub(super) fn eat_typed_init(&mut self, cond: Option<&Expr>) -> bool {
+        if self.eat(Punct::Eq) {
+            return true;
+        }
+        if !self.at(Punct::ColonEq) {
+            return false;
+        }
+        let span = self.bump();
+        if let Some(cond) = cond {
+            let mut error = ParseError::new("`:=` after the condition of a declaration", span);
+            error.labels.push((cond.span, "the condition of the declared variable".into()));
+            error.notes.push(
+                "`:=` stands for an empty condition (`T x := e` is `T x = e`), so it cannot follow a condition".into(),
+            );
+            error.notes.push("hint: write `T x: cond = e`".into());
+            self.push_error(error);
+        }
+        true
     }
 
     /// True at an unpacking declaration: a first target (`_`, `..`, `[mut|smu] name`) followed by `,`.

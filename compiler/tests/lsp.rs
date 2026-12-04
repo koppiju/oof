@@ -393,6 +393,22 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
     client.shutdown();
 }
 
+/// A typed declaration written with `:=` (`T x := e`) is the same as `T x = e`: no diagnostic, and hover shows the
+/// declared type.
+#[test]
+fn hover_over_a_typed_walrus_declaration() {
+    let main = uri(&workspace("hover_typed_walrus").join("main.oof"));
+    let text = "u8 main() {\n    ?u32 n := some(4u32)\n    mut (u32, u1) t := (1, true)\n    t.0 = n ?? 0\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert!(client.diagnostics(&main).is_empty());
+    let n = client.hover(&main, text, "n :=", 0).unwrap();
+    assert!(n.contains("?u32 n") && n.contains("*local variable* in `main`"), "{n}");
+    let t = client.hover(&main, text, "t :=", 0).unwrap();
+    assert!(t.contains("mut (u32, u1) t"), "{t}");
+    client.shutdown();
+}
+
 /// Hover over a library item shows its `///` doc comment, also when it has several lines (a function of `std.io`,
 /// a method of text, a method, a constant and a function of a number type, an error id, an item whose comment is
 /// above its attributes).

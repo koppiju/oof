@@ -1,7 +1,7 @@
 # Global variables
 
 ```text
-global_decl = [ "mut" | "smu" ] type identifier "=" expr terminator ;
+global_decl = [ "mut" | "smu" ] type identifier ( "=" | ":=" ) expr terminator ;
 ```
 
 A global variable is declared at module level like a local variable with an explicit type, without a keyword
@@ -20,10 +20,11 @@ mut u64 request_count = 0
 
 ## Rules
 
-1. A module-level item that starts with a type is a global variable if the name is followed by `=`, and a function
+1. A module-level item that starts with a type is a global variable if the name is followed by `=` or `:=`
+   (`T name := e` is the same as `T name = e`, *since 0.0.9*), and a function
    if it is followed by `(` or by type parameters `[`. `static` is a reserved word; writing it in front of a global
    variable is an error that suggests removing it.
-2. The type must be written explicitly. The shorthand `name := e` is not allowed. The type must not be `u0`.
+2. The type must be written explicitly. The shorthand `name := e` without a type is not allowed. The type must not be `u0`.
 3. Every global variable has an initializer. If it is a [constant expression](#constant-expressions), the compiler
    computes it; otherwise it runs when the program (for `@tls`: the thread) starts (see
    [Run-time initializers](#run-time-initializers); *since 0.0.6*, before that only constant expressions were

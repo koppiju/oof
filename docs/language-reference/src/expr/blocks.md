@@ -141,7 +141,7 @@ io::println(f"{ref.x}")
 ## Variable declarations
 
 ```text
-declaration = [ modifier ] type identifier [ "=" expression ]     // explicit type
+declaration = [ modifier ] type identifier [ ( "=" | ":=" ) expression ]   // explicit type
             | [ modifier ] identifier ":=" expression ;            // shorthand, inferred type
 modifier    = "mut" | "smu" ;
 ```
@@ -150,6 +150,10 @@ Like every statement, a declaration ends with a `terminator` (`;` or a line brea
 
 - `T x = e` declares a variable of type `T` and initializes it with `e`, which must have type `T` or be
   implicitly convertible to `T` (see [Conversions](../types/conversions.md)).
+- `T x := e` is the same as `T x = e` (*since 0.0.9*): `:=` is `=` with an empty
+  [condition](../conditions.md), so a typed declaration may be written either way, for every form of type
+  (`u32 n := 4`, `?*Node head := none`, `mut (u32, u1) t := (1, true)`). With a condition only
+  `=` follows it (`u32 n: n > 0 = 4`); `T x: cond := e` is an error.
 - `x := e` declares a variable whose type is the type of `e`. Untyped literals take their default type
   (`n := 7` declares an `i32`).
 - `T x` declares a variable without initializing it. It must be assigned before it is used
@@ -161,7 +165,7 @@ Like every statement, a declaration ends with a `terminator` (`;` or a line brea
 
 ```oof
 u8 x = 42
-mut u8 y = 42
+mut u8 y := 42             // the same as `mut u8 y = 42`
 y = 67
 x = 1                      // error: x is not mutable
 p := new Point(1, 2)       // *Point (p is immutable, so its point is too)

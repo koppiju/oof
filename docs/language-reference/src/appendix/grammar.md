@@ -119,7 +119,8 @@ generic_params  = "[" generic_param { "," generic_param } [ "," ] "]" ;
 generic_param   = identifier [ ":" path { "+" path } ] ;
 
 // globals                                                    (Global variables)
-global_decl     = [ "mut" | "smu" ] type identifier [ condition ] "=" const_expr terminator ;   // since 0.0.2
+global_decl     = [ "mut" | "smu" ] type identifier [ condition ] "=" const_expr terminator   // since 0.0.2
+                | [ "mut" | "smu" ] type identifier ":=" const_expr terminator ;          // since 0.0.9
 const_expr      = expression ;                                        // restricted, see Constant expressions
 
 // traits and impls                                           (Traits and implementations)
@@ -149,6 +150,7 @@ statement       = declaration
                 | unpacking
                 | expression ;
 declaration     = [ modifier ] type identifier [ condition ] [ "=" expression ]    // explicit type
+                | [ modifier ] type identifier ":=" expression        // explicit type, = `T x = e` (since 0.0.9)
                 | [ modifier ] identifier ":=" expression             // shorthand, inferred type
                 | [ modifier ] identifier condition "=" expression ;  // inferred type, condition (since 0.0.8)
 modifier        = "mut" | "smu" ;
