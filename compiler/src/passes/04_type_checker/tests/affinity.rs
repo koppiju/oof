@@ -6,13 +6,14 @@ use super::*;
 /// A struct or enum declared `@linear` gets an explicit, private, field-wise destructor.
 #[test]
 fn linear_types_get_a_provided_explicit_destructor() {
-    let t = ok("@linear struct H(i32 fd, *i32 buf)\n@linear enum M(A, B(*i32))\nu8 main() { H::drop(H(1, new 2)); M::drop(M::A); 0 }");
-    let provided: Vec<_> = t.structs.values().filter_map(|s| s.destructor).collect();
-    assert!(provided.iter().all(|d| d.provided && !d.implicit), "{provided:?}");
+    let (t, own) =
+        ok_own("@linear struct H(i32 fd, *i32 buf)\n@linear enum M(A, B(*i32))\nu8 main() { H::drop(H(1, new 2)); M::drop(M::A); 0 }");
+    let provided: Vec<_> = t.structs.iter().filter(|(d, _)| own.contains(d)).filter_map(|(_, s)| s.destructor).collect();
+    assert!(!provided.is_empty() && provided.iter().all(|d| d.provided && !d.implicit), "{provided:?}");
     assert!(t.enums.values().filter_map(|e| e.destructor).any(|d| d.provided && !d.implicit));
     // a written destructor replaces the provided one
-    let t = ok("@linear struct H(i32 fd)\nimpl H { u0 drop(Self self) {} }\nu8 main() { H::drop(H(1)); 0 }");
-    assert!(t.structs.values().filter_map(|s| s.destructor).all(|d| !d.provided));
+    let (t, own) = ok_own("@linear struct H(i32 fd)\nimpl H { u0 drop(Self self) {} }\nu8 main() { H::drop(H(1)); 0 }");
+    assert!(t.structs.iter().filter(|(d, _)| own.contains(d)).filter_map(|(_, s)| s.destructor).all(|d| !d.provided));
     // generic linear types: no implicit bound on their type parameters
     ok("@linear struct Box[T](T v)\nu8 main() { Box::drop(Box(context { 1 })); 0 }");
 }

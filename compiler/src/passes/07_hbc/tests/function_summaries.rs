@@ -19,7 +19,10 @@ fn summaries_detect_retained_parameters() {
     let rel = TypeRel::new(&tcx);
     let s = summaries::compute(&rel, &mir.bodies);
     let by_name: HashMap<&str, DefId> =
-        program.defs.iter().filter(|(_, d)| d.kind == DefKind::Fn).map(|(id, d)| (d.name.as_str(), id)).collect();
+        (program.defs.iter())
+            .filter(|(_, d)| d.kind == DefKind::Fn && d.module == program.root)
+            .map(|(id, d)| (d.name.as_str(), id))
+            .collect();
     use summaries::Mix;
     let mixes = |f: &str, j: usize| s.mixes(by_name[f], j).into_iter().collect::<Vec<_>>();
     assert_eq!(s.retains(by_name["keep"], 0), Some(false), "the link stays behind `h`, which the caller follows");

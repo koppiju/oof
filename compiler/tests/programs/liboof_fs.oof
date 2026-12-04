@@ -5,7 +5,6 @@ use std.env
 use std.fs
 use std.fs::{ File, Path, Permissions }
 use std.io
-use std.io::{ Write }
 use std.process
 
 // A directory in the temporary directory that no other run of this program uses.
