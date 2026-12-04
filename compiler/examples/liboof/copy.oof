@@ -2,12 +2,12 @@
 //
 //     oofc build copy.oof -o copy && ./copy from.bin to.bin
 use std.env
-use std.fs
+use std.fs::{ File }
 use std.io
 use std.io::{ Write }
 
 // Copies the rest of `from` to `to`; returns the number of bytes copied.
-u64 pump(&mut fs::File from, &mut fs::File to) !io::IoErr {
+u64 pump(&mut File from, &mut File to) !io::IoErr {
     mut [u8; 65536] buf = [0; 65536]
     mut u64 total = 0
     loop {
@@ -25,11 +25,11 @@ u8 main() {
     }
     source := env::arg(1) ?? return 2
     target := env::arg(2) ?? return 2
-    mut from := fs::open(source) catch e {
+    mut from := File::open(source) catch e {
         io::eprintln(f"copy: {source}: {e}")
         return 1
     }
-    mut to := fs::create(target) catch e {
+    mut to := File::create(target) catch e {
         io::eprintln(f"copy: {target}: {e}")
         from->close() catch {}
         return 1

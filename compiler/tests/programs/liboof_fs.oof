@@ -3,7 +3,7 @@
 // open options, copying, permissions, directory trees, and the errors of missing files and directories.
 use std.env
 use std.fs
-use std.fs::{ Path }
+use std.fs::{ File, Path }
 use std.io
 use std.io::{ Write }
 use std.process
@@ -20,7 +20,7 @@ u0 run(Path dir) !fs::FsErr {
     a_name := dir.join("a.txt")
     Path a = a_name
     a.write_text("first line\n")!
-    mut f := fs::append(a)!
+    mut f := File::append(a)!
     f.write_text("second line\n") catch e {
         f->close() catch {}
         io::println(f"append failed: {e}")

@@ -3,7 +3,6 @@
 // `\r\n` line breaks and a last line without one, reads larger than the buffer, `finish` returning the file for
 // closing, and `into_inner` of a buffered console writer.
 use std.env
-use std.fs
 use std.fs::{ File, Path }
 use std.io
 use std.io::{ BufReader, BufWriter, IoErr, Read, Write }
@@ -11,7 +10,7 @@ use std.process
 
 // Writes 3000 numbered lines (more than the buffer holds), the last ones with `\r\n` and without a line break.
 u0 write_lines(Path path) !IoErr {
-    mut w := BufWriter(fs::create(path)!)
+    mut w := BufWriter(File::create(path)!)
     mut i := 0
     mut ?IoErr failed = none
     while i < 3000 && failed == none {
@@ -66,9 +65,9 @@ u0 run(Path dir) !IoErr {
     name := dir.join("lines.txt")
     Path path = name
     write_lines(path)!
-    read_lines(fs::open(path)!)->close()!
-    io::println(f"bytes in chunks of 7: {read_bytes(fs::open(path)!, 7)!}")
-    io::println(f"bytes in chunks of 10000: {read_bytes(fs::open(path)!, 10000)!}")
+    read_lines(File::open(path)!)->close()!
+    io::println(f"bytes in chunks of 7: {read_bytes(File::open(path)!, 7)!}")
+    io::println(f"bytes in chunks of 10000: {read_bytes(File::open(path)!, 10000)!}")
     path.remove_file()!
     dir.remove_dir()!
 }

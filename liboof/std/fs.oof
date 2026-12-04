@@ -1,6 +1,6 @@
-// Files and directories, built on `sal.fs`: opening files (`fs::open`, `create`, `append` and `OpenOptions` for any
-// other combination). Paths are values of the type `Path` of `std.fs.path`, re-exported here, whose methods do
-// everything else with a path (`p.read_text()`, `p.exists()`, `p.copy(to)`, `p.parent()`, ...).
+// Files and directories, built on `sal.fs`: opening files (`File::open`, `File::create`, `File::append` and
+// `OpenOptions` for any other combination). Paths are values of the type `Path` of `std.fs.path`, re-exported here,
+// whose methods do everything else with a path (`p.read_text()`, `p.exists()`, `p.copy(to)`, `p.parent()`, ...).
 //
 // A `File` is linear: every file must be closed with `f->close()`, which can fail. It implements `std.io`'s `Read`
 // and `Write` (`f.read_to_end(&mut out)`, `f.write_all(bytes)`).
@@ -22,22 +22,29 @@ pub use .fs.path::{ Path, SEPARATOR, DirEntry }
 /// the process's umask (usually `0o644` then).
 u32 DEFAULT_MODE = 0o666
 
-/// Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`.
-///
-/// Errors: `NOT_FOUND`, `DENIED`, `IS_DIR`, `TOO_MANY`, `INVALID`, `OTHER`.
-pub File open(Path p) !FsErr { OpenOptions().read().open(p)! }
+/// The usual ways to open a file: `File::open(p)` to read, `File::create(p)` to write a new or emptied file,
+/// `File::append(p)` to add to its end; `OpenOptions` for any other combination. `File` is a type of `sal.fs`;
+/// these functions are declared here because they take a `Path` (`docs/language-reference/src/items/traits.md`).
+impl File {
+    /// Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`.
+    ///
+    /// Errors: `NOT_FOUND`, `DENIED`, `IS_DIR`, `TOO_MANY`, `INVALID`, `OTHER`.
+    pub File open(Path p) !FsErr { OpenOptions().read().open(p)! }
 
-/// Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must close it
-/// with `f->close()`.
-///
-/// Errors: `NOT_FOUND` (missing parent directory), `DENIED`, `IS_DIR`, `NO_SPACE`, `OTHER`.
-pub File create(Path p) !FsErr { OpenOptions().write().create().truncate().open(p)! }
+    /// Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must
+    /// close it with `f->close()`.
+    ///
+    /// Errors: `NOT_FOUND` (missing parent directory), `DENIED`, `IS_DIR`, `NO_SPACE`, `OTHER`.
+    pub File create(Path p) !FsErr { OpenOptions().write().create().truncate().open(p)! }
 
-/// Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller must
-/// close it with `f->close()`.
-pub File append(Path p) !FsErr { OpenOptions().append().create().open(p)! }
+    /// Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller
+    /// must close it with `f->close()`.
+    ///
+    /// Errors: those of `create`.
+    pub File append(Path p) !FsErr { OpenOptions().append().create().open(p)! }
+}
 
-/// How to open a file, for the combinations that `open`, `create` and `append` do not cover. Start from
+/// How to open a file, for the combinations that `File::open`, `File::create` and `File::append` do not cover. Start from
 /// `OpenOptions()`, which asks for nothing, add what is needed and call `open`:
 ///
 ///     mut f := fs::OpenOptions().read().write().create_new().mode(0o600).open(p)!

@@ -15,6 +15,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   text (`s.trim()`, `parts.join(", ")`), slices and arrays (`a.sort()`, `s.index_of(&x)`, `dst.copy_from(src)`),
   numbers (`u32::MAX`, `u32::parse("42")`, `x.checked_add(y)`, `x.count_ones()`, `x.sqrt()`, `f64::EPSILON`) and
   `char` (`c.is_digit()`). The free functions they replace are gone.
+- Files are opened through their type: `File::open(p)`, `File::create(p)` and `File::append(p)` replace
+  `fs::open`, `fs::create` and `fs::append`. A module of `std` may declare inherent impls of a `sal` type that it
+  re-exports (`std.fs` for `File` of `sal.fs`). A call of a function that a module does not have, but one of its
+  types does, names the member: `fs::open(p)` suggests `File::open(..)` (the fix), `fs::read_text(p)` the method
+  `p.read_text()`.
 - `std.path` moved into `std.fs` as `std.fs.path`, with the borrowed path type `Path` (`@implicit ext []char`):
   `p.read_text()`, `p.exists()`, `p.parent()`, `p.join("x")`. String literals and `[char]` convert to `Path`
   (a value converts to an `@implicit` ext type through its representation).

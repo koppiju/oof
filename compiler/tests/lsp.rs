@@ -1077,8 +1077,8 @@ fn completion_offers_modules_and_their_items_in_use_items() {
 }
 
 /// The names a module re-exports (`pub use sal.fs::{ File, FileKind as Kind }` in `std.fs`) are offered under the
-/// name they are bound to, in `use` items (module loaded or not) and after `fs::` in expressions; hover and go to
-/// definition lead to the original declaration.
+/// name they are bound to, in `use` items (module loaded or not) and after `fs::` in expressions, with the functions
+/// `std.fs` adds to `File` after `File::`; hover and go to definition lead to the original declaration.
 #[test]
 fn completion_offers_re_exported_items() {
     let main = uri(&workspace("completion_re_exports").join("main.oof"));
@@ -1110,6 +1110,15 @@ fn completion_offers_re_exported_items() {
     let text = "use std.fs\nu8 main() {\n    k := fs::\n    0\n}\n";
     let items = labels(&mut client, text, "fs::");
     assert!(expected.iter().all(|e| items.iter().any(|i| i == e)), "{items:?}");
+    // the associated functions that `std.fs` declares for `File` of `sal.fs`, next to those of `sal.fs`
+    for (text, needle) in [
+        ("use std.fs::{ File }\nu8 main() {\n    f := File::\n    0\n}\n", "File::"),
+        ("use std.fs\nu8 main() {\n    f := fs::File::\n    0\n}\n", "fs::File::"),
+    ] {
+        let items = labels(&mut client, text, needle);
+        let opening = ["open", "create", "append", "from_fd"];
+        assert!(opening.iter().all(|e| items.iter().any(|i| i == e)), "{items:?}");
+    }
     // hover and go to definition of a re-exported name lead to `sal.fs`
     let text = "use std.fs::{ Kind }\nu8 main() {\n    Kind k = Kind::Dir\n    0\n}\n";
     client.change(&main, 3, text);
