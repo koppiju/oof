@@ -6,12 +6,13 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::datastructures::ir::hir::Intrinsic;
 
 use super::PRELUDE;
 use super::layers::{DEFAULT_PORT, module_name};
+use super::prelude_index::PreludeIndex;
 
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/liboof.rs"));
@@ -82,6 +83,17 @@ impl Library {
     pub fn module_names(&self) -> impl Iterator<Item = &str> {
         self.modules.keys().map(String::as_str)
     }
+
+    /// Which modules the prelude imports are loaded only when a program needs them, and what makes a program need
+    /// them. The build script builds the index of the embedded library (`$OUT_DIR/prelude_index.txt`).
+    pub(super) fn prelude_index(&self) -> Arc<PreludeIndex> {
+        if std::ptr::eq(self, Library::embedded()) {
+            static EMBEDDED: OnceLock<Arc<PreludeIndex>> = OnceLock::new();
+            let text = include_str!(concat!(env!("OUT_DIR"), "/prelude_index.txt"));
+            return Arc::clone(EMBEDDED.get_or_init(|| Arc::new(PreludeIndex::from_text(text))));
+        }
+        Arc::new(PreludeIndex::build(PRELUDE, &|name| self.source(name), []))
+    }
 }
 
 /// The files of the library embedded in the compiler: their paths relative to `liboof/` (`/`-separated) and their
@@ -150,6 +162,21 @@ mod tests {
         for name in [PRELUDE, "std.cmp", "std.fmt", "std.io"] {
             assert!(library.source(name).is_some(), "{name} is missing");
         }
+    }
+
+    /// The index the build script built is the one of the embedded library.
+    #[test]
+    fn the_prelude_index_is_built_from_the_embedded_library() {
+        let library = Library::embedded();
+        let built = PreludeIndex::build(PRELUDE, &|name| library.source(name), library.module_names());
+        assert_eq!(*library.prelude_index(), built);
+        let deferrable: Vec<&str> = built.deferrable().collect();
+        assert!(deferrable.contains(&"std.io") && deferrable.contains(&"std.str"), "{deferrable:?}");
+        assert!(!deferrable.iter().any(|m| ["std.cmp", "std.fmt"].contains(m)), "{deferrable:?}");
+        let user = |src: &str| built.needed_by("src.main", src);
+        assert_eq!(user("u0 f(File f, [u8] b) { f.read_to_end(&mut b)!! }\n"), ["std.io"]);
+        assert!(user("u0 f() { s := \" a\".trim() }\n").contains(&"std.str".to_string()));
+        assert!(user("u8 main() { 0 }\n").is_empty());
     }
 
     #[test]

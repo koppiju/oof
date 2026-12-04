@@ -11,8 +11,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Checking is faster again for programs that do not use everything the prelude offers: a module the prelude
   imports (`std.io` for `Read` and `Write`, the modules with the methods of the built-in types) is loaded only if
   the program uses one of its names or methods, together with the modules it builds on. `oofc check` of a program
-  without input and output takes about 5 ms instead of 14 ms, since it no longer loads `std.io`, `sal.fs` and
-  `sal.net`. A rejected program is checked again with the whole prelude, so its diagnostics do not change; the
+  without input and output takes about 2 ms instead of 10 ms, since it no longer loads `std.io`, `sal.fs` and
+  `sal.net`; the build of the compiler indexes what each of these modules provides. A rejected program is checked again with the whole prelude, so its diagnostics do not change; the
   language server always loads the whole prelude, so completion offers all of its methods.
 - The hole of an f-string is ordinary code on its line: string and char literals in it are written as usual
   (`f"{u32::parse("17")!!}"`), and may contain braces and quotes; inside a hole, `\"` also stands for `"`, so the
