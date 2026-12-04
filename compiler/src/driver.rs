@@ -12,7 +12,7 @@ use crate::datastructures::ir::ast::ItemKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::instrumentation::{HbcMode, InstrTable, OwnershipRepr, Report, StaticMode};
-use crate::datastructures::layout::Metadata;
+use crate::datastructures::layout::{Metadata, MirrorTier};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
 use crate::passes::hbc::{self, HbcOutput};
@@ -47,6 +47,8 @@ pub struct Options {
     /// `--no-count-fusion`: keep the link-count updates that are undone before any check can observe them
     /// (`hbc::fusion`); for measuring what fusion removes
     pub no_count_fusion: bool,
+    /// `--mirror-tier`: how much back links are found through their mirrors (`hbc::mirrors`)
+    pub mirror_tier: MirrorTier,
     /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
     /// `lock` blocks, D141; the checks of `assume` statements, D157)
     pub report_explicit: bool,
@@ -205,6 +207,7 @@ pub fn back_end(
         atomic_locks: !options.no_atomic_locks,
         metadata: options.metadata,
         count_fusion: !options.no_count_fusion,
+        mirror_tier: options.mirror_tier,
     };
     let mut hbc = hbc::run(program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
@@ -278,7 +281,8 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
     let Checked { program, typed, mir, hbc, .. } = checked;
     let mut report = report::build(program, typed, &hbc.table, &hbc.stack, options.report_explicit);
     if let Some(out) = out {
-        let c = codegen::emit_c_with_stack_checks(program, typed, &mir.bodies, &hbc.ownership, &hbc.headers, &hbc.stack);
+        let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
+        let c = codegen::emit_c_with_stack_checks(program, typed, &mir.bodies, ownership, headers, mirrors, &hbc.stack);
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let layout_flags = hbc.headers.metadata().cflags().iter().copied();
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
@@ -319,14 +323,18 @@ fn dump_mir(checked: &Checked) {
     for (t, layout) in hbc.headers.buffer_elems() {
         eprintln!("header {}: storage of [{}]", layout.name(), tcx.ty_str(t));
     }
+    for link in hbc.mirrors.all() {
+        let (holder, target) = (tcx.ty_str(link.holder), tcx.ty_str(link.target));
+        eprintln!("mirror: {holder}.{} -> {target}, mirrored by the fields {:?}", link.field, link.mirrors);
+    }
 }
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] \
+                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--mirror-tier=off|walk] \
                      [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--mirror-tier=off|walk] \
                      [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -426,6 +434,12 @@ impl Job {
                     let names: Vec<String> = OwnershipRepr::names().map(|n| format!("`{n}`")).collect();
                     let names = names.join(", ");
                     format!("error: unknown ownership representation in `{flag}` (expected one of {names})")
+                })?;
+            }
+            _ if let Some(name) = flag.strip_prefix("--mirror-tier=") => {
+                self.options.mirror_tier = MirrorTier::from_name(name).ok_or_else(|| {
+                    let names: Vec<String> = MirrorTier::names().map(|n| format!("`{n}`")).collect();
+                    format!("error: unknown mirror tier in `{flag}` (expected one of {})", names.join(", "))
                 })?;
             }
             _ if let Some(name) = flag.strip_prefix("--metadata=") => {

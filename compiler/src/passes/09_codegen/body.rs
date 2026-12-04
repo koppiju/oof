@@ -14,6 +14,7 @@ mod arith;
 mod cix;
 mod concurrency;
 mod intrinsics;
+mod mirrors;
 mod operands;
 mod places;
 mod rvalues;
@@ -88,11 +89,21 @@ struct FnCx<'b> {
     /// the binding of the atomically lowered `lock` block whose update is open: the code is inside its
     /// compare-and-swap loop (`Cx::atomic_access`)
     update: Option<Local>,
+    /// the statement being generated
+    at: mirrors::Position,
 }
 
 impl<'b> FnCx<'b> {
     fn new(body: &'b Body, module: ModuleId) -> FnCx<'b> {
-        FnCx { body, module, headered: HashSet::new(), out: String::new(), last_r_site: None, update: None }
+        FnCx {
+            body,
+            module,
+            headered: HashSet::new(),
+            out: String::new(),
+            last_r_site: None,
+            update: None,
+            at: (0, 0),
+        }
     }
 }
 
@@ -138,6 +149,7 @@ impl Cx<'_> {
         }
         for (i, block) in body.blocks.iter().enumerate() {
             f.last_r_site = None;
+            f.at = (i, 0);
             let _ = writeln!(f.out, "bb{i}: ;");
             self.gen_block(&mut f, block);
         }
@@ -215,11 +227,14 @@ impl Cx<'_> {
     }
 
     fn gen_block(&mut self, f: &mut FnCx, block: &BasicBlock) {
-        for (k, stmt) in block.statements.iter().enumerate() {
+        for (i, stmt) in block.statements.iter().enumerate() {
             let origin = stmt.origin;
+            f.at.1 = i;
             match &stmt.kind {
                 StatementKind::Assign(place, rv) => {
-                    let code = match self.atomic_access(f, place, rv, origin, &block.statements[k + 1..]) {
+                    let write = self.assign_write(f, f.at, place, rv).unwrap_or_default();
+                    f.out.push_str(&write.before);
+                    let code = match self.atomic_access(f, place, rv, origin, &block.statements[i + 1..]) {
                         Some(code) => code,
                         None => self.assign(f, place, rv, origin),
                     };
@@ -229,6 +244,7 @@ impl Cx<'_> {
                     if let Some(consumed) = self.receiver_unpacked(f, rv) {
                         let _ = writeln!(f.out, "    {consumed}");
                     }
+                    f.out.push_str(&write.after);
                 }
                 StatementKind::StorageLive(l) => {
                     if f.headered.contains(l) {

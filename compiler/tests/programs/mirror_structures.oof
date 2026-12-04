@@ -1,0 +1,212 @@
+//@ run
+// Links that a field of their target mirrors (`hbc/runtime-checks.md`, "Mirrored links"): a pair of links, a
+// symmetric partner, back links of one and of two owner fields. The mirrors are built, broken (half-set pairs,
+// copied and stale links, owners moved without their back link) and repaired, and every object is destroyed only
+// after the links to it are gone, so the program runs to the end with and without the ownership walk along
+// mirrored back links.
+use std.io
+struct FmE(i32 v, ?&mut FmE newer, ?&mut FmE older)
+struct FmP(i32 v, ?&mut FmP mate)
+struct FmN(i32 v, ?*mut FmN next, ?&mut FmN prev, ?&mut FmN peer)
+struct FmT(i32 key, ?*mut FmT left, ?*mut FmT right, ?&mut FmT parent)
+u0 fm_pair(&mut FmE a, &mut FmE b) {
+    a.newer = some(b)
+    b.older = some(a)
+}
+u0 fm_half(&mut FmE a, &mut FmE b) { a.newer = some(b) }
+u0 fm_steal(&mut FmE a, &mut FmE b) { a.newer = b.newer }
+u0 fm_unlink(&mut FmE e) {
+    if some(o) = e.older { o.newer = e.newer }
+    if some(n) = e.newer { n.older = e.older }
+    e.newer = none
+    e.older = none
+}
+u0 fm_clear(&mut FmE e) {
+    e.newer = none
+    e.older = none
+}
+i32 fm_sum(&FmE e) {
+    mut i32 s = e.v
+    if some(n) = e.newer { s = (s + n.v * 3) % 1000 }
+    if some(o) = e.older { s = (s + o.v * 7) % 1000 }
+    s
+}
+u0 fm_mate(&mut FmP a, &mut FmP b) {
+    a.mate = some(b)
+    b.mate = some(a)
+}
+u0 fm_crush(&mut FmP a, &mut FmP b) { a.mate = some(b) }
+u0 fm_part(&mut FmP a) {
+    if some(m) = a.mate { m.mate = none }
+    a.mate = none
+}
+u0 fm_push(&mut FmN h, i32 v) {
+    n := new FmN(v, none, none, none)
+    ?*mut FmN rest = h.next
+    if some(r) = rest {
+        r.prev = some(&mut *n)
+        n.next = some(r)
+    }
+    n.prev = some(h)
+    h.next = some(n)
+}
+u0 fm_push_stale(&mut FmN h, i32 v) {
+    n := new FmN(v, none, none, none)
+    ?*mut FmN rest = h.next
+    if some(r) = rest { n.next = some(r) }
+    h.next = some(n)
+}
+u0 fm_drop_tail(&mut FmN h) { h.next = none }
+u0 fm_skip(&mut FmN h, u1 fix) {
+    ?*mut FmN victim = h.next
+    if some(x) = victim {
+        ?*mut FmN rest = x.next
+        if some(r) = rest {
+            if fix { r.prev = some(h) }
+            h.next = some(r)
+        }
+    }
+}
+u0 fm_peer(&mut FmN a, &mut FmN b) { a.peer = some(b) }
+u0 fm_unpeer(&mut FmN a) {
+    a.peer = none
+    if some(n) = &mut a.next { n.peer = none }
+}
+&mut FmN fm_last(&mut FmN h) {
+    mut &mut FmN t = h
+    mut i32 steps = 0
+    mut u1 more = true
+    while more {
+        more = false
+        if some(n) = &mut t.next {
+            if steps < 50 {
+                t = &mut *n
+                steps += 1
+                more = true
+            }
+        }
+    }
+    t
+}
+u0 fm_append(&mut FmN h, *mut FmN chain, u1 fix) {
+    t := fm_last(h)
+    if fix { chain.prev = some(t) }
+    t.next = some(chain)
+}
+i32 fm_len(&FmN h) {
+    mut i32 n = 1
+    mut ?&FmN cur = h.next
+    while some(c) = cur {
+        n += 1
+        if some(p) = c.prev { n += p.v % 3 }
+        cur = c.next
+    }
+    n
+}
+u0 fm_adopt(&mut FmT n) {
+    mut ?&mut FmT l = n.left
+    if some(c) = &mut l { c.parent = some(n) }
+    mut ?&mut FmT r = n.right
+    if some(c) = &mut r { c.parent = some(n) }
+}
+*mut FmT fm_rot(*mut FmT x) {
+    ?*mut FmT yo = x.left
+    if some(y) = yo {
+        x.left = y.right
+        fm_adopt(&mut *x)
+        y.parent = x.parent
+        x.parent = some(&mut *y)
+        y.right = some(x)
+        return y
+    }
+    x
+}
+*mut FmT fm_insert(?*mut FmT t, i32 key, u1 adopt) {
+    ?*mut FmT tt = t
+    if some(mut n) = tt {
+        if key < n.key {
+            n.left = some(fm_insert(n.left, key, adopt))
+        } else {
+            n.right = some(fm_insert(n.right, key, adopt))
+        }
+        if adopt { fm_adopt(&mut *n) }
+        if key % 3 == 0 { n = fm_rot(n) }
+        return n
+    }
+    new FmT(key, none, none, none)
+}
+?*mut FmT fm_remove(?*mut FmT t, i32 key, u1 clear) {
+    ?*mut FmT tt = t
+    if some(n) = tt {
+        if key < n.key {
+            n.left = fm_remove(n.left, key, clear)
+            return some(n)
+        }
+        if key > n.key {
+            n.right = fm_remove(n.right, key, clear)
+            return some(n)
+        }
+        mut ?*mut FmT child = n.left
+        if some(r) = n.right {
+            if clear { r.parent = none }
+            ?*mut FmT rest = child
+            child = some(r)
+            if some(l) = rest {
+                if clear { l.parent = none }
+                // the left subtree is dropped: its nodes link only to each other and to n
+            }
+        } else {
+            mut ?&mut FmT c = child
+            if clear { if some(cc) = &mut c { cc.parent = none } }
+        }
+        return child
+    }
+    none
+}
+i32 fm_depth(&?*mut FmT t) {
+    if some(n) = &*t {
+        mut i32 d = 1 + fm_depth(&n.left) + fm_depth(&n.right)
+        if some(p) = n.parent { d += p.key % 2 }
+        return d
+    }
+    0
+}
+u8 main() {
+    mut i32 cs = 0
+    mut es := new [*mut FmE]
+    for i in 0..4 { es.push(new FmE(i, none, none)) }
+    fm_pair(&mut *es[0], &mut *es[1])
+    fm_pair(&mut *es[1], &mut *es[2])
+    fm_unlink(&mut *es[1])
+    cs = (cs + fm_sum(&*es[0])) % 1000
+    fm_half(&mut *es[2], &mut *es[3])
+    fm_steal(&mut *es[0], &mut *es[2])
+    fm_clear(&mut *es[0])
+    fm_clear(&mut *es[2])
+    es[3] = new FmE(9, none, none)
+    mut ps := new [*mut FmP]
+    for i in 0..3 { ps.push(new FmP(i, none)) }
+    fm_mate(&mut *ps[0], &mut *ps[1])
+    fm_crush(&mut *ps[2], &mut *ps[2])
+    fm_part(&mut *ps[0])
+    fm_part(&mut *ps[2])
+    discard ps.pop()
+    mut ns := new [*mut FmN]
+    for i in 0..3 { ns.push(new FmN(i, none, none, none)) }
+    fm_push(&mut *ns[0], 5)
+    fm_push(&mut *ns[0], 6)
+    fm_push_stale(&mut *ns[1], 7)
+    fm_skip(&mut *ns[0], true)
+    fm_peer(&mut *ns[1], &mut *ns[2])
+    fm_unpeer(&mut *ns[1])
+    cs = (cs + fm_len(&*ns[0])) % 1000
+    if some(h) = ns.pop() { fm_append(&mut *ns[0], h, true) }
+    fm_drop_tail(&mut *ns[1])
+    mut ?*mut FmT root = none
+    for k in 0..12 { root = some(fm_insert(root, (k * 7) % 12, true)) }
+    cs = (cs + fm_depth(&root)) % 1000
+    for k in 0..6 { root = fm_remove(root, (k * 5) % 12, true) }
+    cs = (cs + fm_depth(&root)) % 1000
+    io::println(f"mirror {cs}")
+    0
+}

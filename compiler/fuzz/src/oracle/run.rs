@@ -9,7 +9,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
-use oof::datastructures::layout::Metadata;
+use oof::datastructures::layout::{Metadata, MirrorTier};
 use oof::driver::{Options, compile};
 
 use super::{Config, Outcome, Run};
@@ -45,20 +45,25 @@ impl Config {
             ownership_repr: self.repr,
             metadata: self.metadata,
             no_count_fusion: !self.fusion,
+            mirror_tier: self.mirrors,
             ..Options::default()
         }
     }
 
-    fn args(self) -> [&'static str; 4] {
+    fn args(self) -> [&'static str; 5] {
         [
             if self.hbc == HbcMode::Full { "full" } else { "optimized" },
             if self.repr == OwnershipRepr::Parent { "parent" } else { "label" },
             if self.metadata == Metadata::Table { "table" } else { "header" },
             if self.fusion { "fused" } else { "unfused" },
+            match self.mirrors {
+                MirrorTier::Off => "off",
+                MirrorTier::Walk => "walk",
+            },
         ]
     }
 
-    fn from_args(hbc: &str, repr: &str, metadata: &str, fusion: &str) -> Option<Config> {
+    fn from_args(hbc: &str, repr: &str, metadata: &str, fusion: &str, mirrors: &str) -> Option<Config> {
         let hbc = match hbc {
             "full" => HbcMode::Full,
             "optimized" => HbcMode::Optimized,
@@ -69,21 +74,25 @@ impl Config {
             "unfused" => false,
             _ => return None,
         };
-        Some(Config { hbc, repr: OwnershipRepr::from_name(repr)?, metadata: Metadata::from_name(metadata)?, fusion })
+        let (repr, metadata) = (OwnershipRepr::from_name(repr)?, Metadata::from_name(metadata)?);
+        Some(Config { hbc, repr, metadata, fusion, mirrors: MirrorTier::from_name(mirrors)? })
     }
 }
 
 /// Entry point of the `compile-worker` subcommand:
-/// `<file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused>`. Prints the
+/// `<file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused> <off|walk>`. Prints the
 /// diagnostics to stderr and exits with 0 (compiled), [`EXIT_REJECTED`] or [`EXIT_CC_FAILED`]; a compiler panic exits
 /// with Rust's panic status.
 pub fn compile_worker(args: &[String]) -> i32 {
-    let [file, exe, hbc, repr, metadata, fusion] = args else {
-        eprintln!("usage: compile-worker <file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused>");
+    let [file, exe, hbc, repr, metadata, fusion, mirrors] = args else {
+        eprintln!(
+            "usage: compile-worker <file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused> \
+             <off|walk>"
+        );
         return 2;
     };
-    let Some(config) = Config::from_args(hbc, repr, metadata, fusion) else {
-        eprintln!("unknown configuration `{hbc} {repr} {metadata} {fusion}`");
+    let Some(config) = Config::from_args(hbc, repr, metadata, fusion, mirrors) else {
+        eprintln!("unknown configuration `{hbc} {repr} {metadata} {fusion} {mirrors}`");
         return 2;
     };
     match compile(Path::new(file), Some(Path::new(exe)), config.options()) {
@@ -99,12 +108,12 @@ impl Runner {
     /// Compiles `source` in `config` and runs the result. `tag` distinguishes concurrent programs of one job.
     pub fn outcome(&self, source: &Path, config: Config, tag: &str) -> Outcome {
         let source = &source.canonicalize().unwrap_or_else(|_| source.to_path_buf());
-        let [hbc, repr, metadata, fusion] = config.args();
-        let name = format!("{tag}-{hbc}-{repr}-{metadata}-{fusion}");
+        let args = config.args();
+        let name = format!("{tag}-{}", args.join("-"));
         let exe = self.work_dir.join(&name);
         let log = self.work_dir.join(format!("{name}.compile"));
         let mut cmd = Command::new(std::env::current_exe().expect("own executable"));
-        cmd.arg("compile-worker").arg(source).arg(&exe).args([hbc, repr, metadata, fusion]);
+        cmd.arg("compile-worker").arg(source).arg(&exe).args(args);
         cmd.env("OOFC_CFLAGS", SANITIZER_CFLAGS).env("RUST_BACKTRACE", "0").env("LC_ALL", "C");
         let Some((status, _, stderr)) = run_with_timeout(cmd, &log, self.compile_timeout) else {
             return Outcome::CompilerTimeout;

@@ -7,7 +7,8 @@
 //! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors,
 //! [`exchange`] `replace` and `swap`, [`concurrency`] context blocks and shared-mutable storage, [`tuples`]
 //! tuples (D153), [`graphs`] graph and callback scenarios, [`inserts`] linked structures built by insert
-//! functions and constructors, and [`lending`] links lent by match arms and `lock` blocks to helpers (D193).
+//! functions and constructors, [`lending`] links lent by match arms and `lock` blocks to helpers (D193), and
+//! [`mirrors`] structures whose links can be mirrored.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -23,6 +24,7 @@ mod indexing;
 mod inserts;
 mod items;
 mod lending;
+mod mirrors;
 mod scope;
 mod stmt;
 mod tuples;
@@ -49,6 +51,8 @@ pub struct Limits {
     pub insert_percent: usize,
     /// the percentage of programs with lending scenarios ([`lending`])
     pub lend_percent: usize,
+    /// the percentage of programs with mirror scenarios ([`mirrors`])
+    pub mirror_percent: usize,
 }
 
 impl Default for Limits {
@@ -60,6 +64,7 @@ impl Default for Limits {
             graph_percent: 30,
             insert_percent: 30,
             lend_percent: 20,
+            mirror_percent: 30,
         }
     }
 }

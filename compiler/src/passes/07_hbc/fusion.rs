@@ -151,6 +151,16 @@ fn direct_callees(body: &Body) -> impl Iterator<Item = DefId> + '_ {
     })
 }
 
+/// The parameters and the result of the function `def` and of the functions it calls directly: the items through
+/// which the body of `def` takes part in the fusion of other bodies.
+fn interface(bodies: &HashMap<DefId, Body>, def: DefId) -> impl Iterator<Item = Item> + '_ {
+    let signature = move |f: DefId| {
+        let params = bodies.get(&f).map_or(0, |b| b.arg_count as u32);
+        (0..params).map(move |i| Item::Param(f, i)).chain([Item::Result(f)])
+    };
+    signature(def).chain(direct_callees(&bodies[&def]).flat_map(signature))
+}
+
 /// The items whose count updates are left out: the greatest set in which no component is invalid.
 fn fused_items(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<Item> {
     let observers = Observers::compute(rel, bodies);
@@ -170,12 +180,7 @@ fn fused_items(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<Item> {
     // the bodies with something to fuse: a retain, or a parameter or result of their own or of a callee
     let involved = |d: &DefId| {
         let body = &bodies[d];
-        let own = (0..body.arg_count as u32).map(|i| Item::Param(*d, i)).chain([Item::Result(*d)]);
-        let of_callees = direct_callees(body).flat_map(|f| {
-            let params = bodies.get(&f).map_or(0, |b| b.arg_count as u32);
-            (0..params).map(move |i| Item::Param(f, i)).chain([Item::Result(f)])
-        });
-        retain_sites(body).next().is_some() || own.chain(of_callees).any(|item| eligible.contains(&item))
+        retain_sites(body).next().is_some() || interface(bodies, *d).any(|item| eligible.contains(&item))
     };
     let mut barred: HashSet<Item> = HashSet::new();
     let mut events: BTreeMap<DefId, Vec<Event>> = BTreeMap::new();
@@ -287,13 +292,7 @@ fn analyze(program: &Program, def: DefId) -> Vec<Event> {
 
 /// The events of a body the analysis gave up on: nothing is fused in it, and nothing with its callers and callees.
 fn given_up(program: &Program, def: DefId) -> Vec<Event> {
-    let body = &program.bodies[&def];
-    let of = |f: DefId| {
-        let params = program.bodies.get(&f).map_or(0, |b| b.arg_count as u32);
-        (0..params).map(move |i| Item::Param(f, i)).chain([Item::Result(f)])
-    };
-    let items = of(def).chain(direct_callees(body).flat_map(of));
-    vec![Event::Invalid(items.collect())]
+    vec![Event::Invalid(interface(program.bodies, def).collect())]
 }
 
 /// Removes the count updates of the fused items from a body: retain statements, and the members of destruction

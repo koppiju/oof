@@ -16,6 +16,7 @@ mod headers;
 mod invariants;
 mod lifetime;
 mod lock_order;
+mod mirrors;
 mod ownership;
 mod ranges;
 mod regions;

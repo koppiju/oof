@@ -52,6 +52,7 @@
 //! - `descent.rs`: the glue of the ownership checks lowered as a descent of the moved value,
 //! - `link_glue.rs`: retain glue for copies of values whose links depend on the variant held (enum payloads),
 //! - `link_repr.rs`: the decision which link types are thin (plain pointers) and the C code of link values,
+//! - `mirrors.rs`: mirrored back links: the ownership walk along them,
 //! - `concurrency.rs`: atomic bookkeeping (shared types), context environments, isolation glue,
 //! - `globals.rs`: global variables, their initialization and destruction, the C `main`,
 //! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
@@ -69,6 +70,7 @@ mod glue;
 mod headers;
 mod link_glue;
 mod link_repr;
+mod mirrors;
 mod ownership;
 pub mod stack_usage;
 mod symbols;
@@ -79,7 +81,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::datastructures::ir::mir::{self, InstrId};
-use crate::datastructures::layout::{DescentScope, OwnershipPlan, RootHeaders};
+use crate::datastructures::layout::{DescentScope, MirrorPlan, OwnershipPlan, RootHeaders};
 use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -92,16 +94,17 @@ use crate::passes::resolver::Program;
 pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_stack_bounds};
 pub(crate) use self::symbols::c_str;
 
-/// Generates one C11 translation unit for the program, with the ownership checks lowered as `ownership` says and
-/// the heap roots laid out as `headers` says.
+/// Generates one C11 translation unit for the program, with the ownership checks lowered as `ownership` says,
+/// the heap roots laid out as `headers` says and the back links of `mirrors` found through their mirrors.
 pub fn emit_c(
     program: &Program,
     typed: &Typed,
     bodies: &HashMap<DefId, mir::Body>,
     ownership: &OwnershipPlan,
     headers: &RootHeaders,
+    mirrors: &MirrorPlan,
 ) -> String {
-    emit_c_with_stack_checks(program, typed, bodies, ownership, headers, &StackPlan::default())
+    emit_c_with_stack_checks(program, typed, bodies, ownership, headers, mirrors, &StackPlan::default())
 }
 
 /// Like [`emit_c`]; the functions `stack` names check the stack when they are entered.
@@ -111,10 +114,11 @@ pub fn emit_c_with_stack_checks(
     bodies: &HashMap<DefId, mir::Body>,
     ownership: &OwnershipPlan,
     headers: &RootHeaders,
+    mirrors: &MirrorPlan,
     stack: &StackPlan,
 ) -> String {
-    let link_repr = link_repr::decide(&mut Cx::new(program, typed, bodies, ownership, headers));
-    let mut cx = Cx::new(program, typed, bodies, ownership, headers);
+    let link_repr = link_repr::decide(&mut Cx::new(program, typed, bodies, ownership, headers, mirrors));
+    let mut cx = Cx::new(program, typed, bodies, ownership, headers, mirrors);
     cx.link_repr = link_repr;
     cx.stack_checks = stack.checks.iter().map(|c| (c.func, c.span)).collect();
     cx.run()
@@ -140,6 +144,10 @@ pub(crate) struct Cx<'a> {
     pub(crate) ownership: &'a OwnershipPlan,
     /// header layouts of the heap root types (`headers.rs`)
     pub(crate) headers: &'a RootHeaders,
+    /// the back links found through their mirrors (`mirrors.rs`)
+    pub(crate) mirrors: &'a MirrorPlan,
+    /// the names of the mirror functions emitted so far (`mirrors.rs`)
+    pub(crate) mirror_fns: HashSet<String>,
     /// which links are counted and how links are represented (`link_repr.rs`)
     pub(crate) link_repr: link_repr::LinkRepr,
     /// whether the program converts links to raw pointers in code that remains (`RtOpKind::Expose`): only then
@@ -224,6 +232,7 @@ impl<'a> Cx<'a> {
         bodies: &'a HashMap<DefId, mir::Body>,
         ownership: &'a OwnershipPlan,
         headers: &'a RootHeaders,
+        mirrors: &'a MirrorPlan,
     ) -> Cx<'a> {
         Cx {
             program,
@@ -231,6 +240,8 @@ impl<'a> Cx<'a> {
             bodies,
             ownership,
             headers,
+            mirrors,
+            mirror_fns: HashSet::new(),
             link_repr: link_repr::LinkRepr::all_counted(headers.metadata()),
             exposes: bodies.values().any(exposes),
             uses_mklink: false,

@@ -8,13 +8,14 @@
 //! Every program is tested with every lowering of the ownership checks (`--ownership-repr`): the test `programs`
 //! uses ownership parents, `programs_label_repr` root labels, `programs_descent_repr` the descent of the moved value
 //! and `programs_interleaved_repr` the interleaved walk. These keep the metadata of roots in the table of the runtime;
-//! `programs_header_metadata` runs every program with the metadata in headers (`--metadata=header`).
+//! `programs_header_metadata` runs every program with the metadata in headers (`--metadata=header`), and
+//! `programs_without_mirrors` without following mirrored back links (`--mirror-tier=off`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
-use oof::datastructures::layout::Metadata;
+use oof::datastructures::layout::{Metadata, MirrorTier};
 use oof::driver::{compile, Options};
 use oof::passes::report;
 use oof::utils::core_dumps::disable_core_dumps;
@@ -79,18 +80,25 @@ fn build_and_run(path: &Path, exe: &Path, options: Options) -> Result<std::proce
     Command::new(exe).output().map_err(|e| format!("cannot run {}: {e}", exe.display()))
 }
 
-fn run_program(path: &Path, repr: OwnershipRepr, metadata: Metadata) -> Result<(), String> {
+fn run_program(path: &Path, repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) -> Result<(), String> {
     // expected panics abort: no core dumps for them
     disable_core_dumps();
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let d = directives(&src);
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("programs-{repr:?}-{metadata:?}"));
+    let out_dir =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("programs-{repr:?}-{metadata:?}-{mirrors:?}"));
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let exe = out_dir.join(&name);
     let mode = if d.hbc_full { HbcMode::Full } else { HbcMode::Optimized };
 
-    let base = Options { ownership_repr: repr, metadata, no_atomic_locks: d.no_atomic_locks, ..Options::default() };
+    let base = Options {
+        ownership_repr: repr,
+        metadata,
+        mirror_tier: mirrors,
+        no_atomic_locks: d.no_atomic_locks,
+        ..Options::default()
+    };
     let options = Options { hbc: mode, ..base };
     let result = compile(path, Some(&exe), options);
     if let Some(text) = &d.compile_fail {
@@ -175,9 +183,9 @@ fn check_warnings(expected: &[String], warnings: &[String]) -> Result<(), String
     }
 }
 
-/// Runs every program (or those whose name contains `$OOF_PROGRAM`) with the given ownership representation and
-/// location of the metadata.
-fn run_all(repr: OwnershipRepr, metadata: Metadata) {
+/// Runs every program (or those whose name contains `$OOF_PROGRAM`) with the given ownership representation,
+/// location of the metadata and use of mirrors.
+fn run_all(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .expect("tests/programs")
@@ -193,12 +201,13 @@ fn run_all(repr: OwnershipRepr, metadata: Metadata) {
         if filter.as_ref().is_some_and(|flt| !name.contains(flt.as_str())) {
             continue;
         }
-        match run_program(f, repr, metadata) {
+        match run_program(f, repr, metadata, mirrors) {
             Ok(()) => passed += 1,
             Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
-    eprintln!("{passed} programs passed, {} failed ({repr:?} representation, {metadata:?} metadata)", failures.len());
+    let lowering = format!("{repr:?} representation, {metadata:?} metadata, mirror tier {mirrors:?}");
+    eprintln!("{passed} programs passed, {} failed ({lowering})", failures.len());
     if !failures.is_empty() {
         panic!("{} program(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
     }
@@ -206,27 +215,32 @@ fn run_all(repr: OwnershipRepr, metadata: Metadata) {
 
 #[test]
 fn programs() {
-    run_all(OwnershipRepr::Parent, Metadata::Table);
+    run_all(OwnershipRepr::Parent, Metadata::Table, MirrorTier::default());
 }
 
 #[test]
 fn programs_header_metadata() {
-    run_all(OwnershipRepr::Parent, Metadata::Header);
+    run_all(OwnershipRepr::Parent, Metadata::Header, MirrorTier::default());
+}
+
+#[test]
+fn programs_without_mirrors() {
+    run_all(OwnershipRepr::Parent, Metadata::Table, MirrorTier::Off);
 }
 
 #[test]
 fn programs_label_repr() {
-    run_all(OwnershipRepr::Label, Metadata::Table);
+    run_all(OwnershipRepr::Label, Metadata::Table, MirrorTier::default());
 }
 
 #[test]
 fn programs_descent_repr() {
-    run_all(OwnershipRepr::Descent, Metadata::Table);
+    run_all(OwnershipRepr::Descent, Metadata::Table, MirrorTier::default());
 }
 
 #[test]
 fn programs_interleaved_repr() {
-    run_all(OwnershipRepr::Interleaved, Metadata::Table);
+    run_all(OwnershipRepr::Interleaved, Metadata::Table, MirrorTier::default());
 }
 
 /// The programs to run (`//@ run`) whose source satisfies `select`, sorted.

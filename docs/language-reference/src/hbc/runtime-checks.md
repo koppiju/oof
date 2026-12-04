@@ -272,6 +272,29 @@ first and counts nothing if they are the same.
 Counting that is removed this way disappears from the instrumentation report. Links into storage that several
 threads can reach at the same time (shared-mutable storage and the variables contexts use) are always counted.
 
+### Mirrored links
+
+Some links can be found from their target. A link stored in a field, `x.f = n`, is *mirrored* while an owner field
+of `n` owns `x`: it is the back link of an owner field, like `prev` of `next` or `parent` of `left` and `right`.
+Which fields can be mirrored is decided by the types of the fields alone; nothing is declared and nothing has to
+hold. A link whose mirror is missing — a stale parent link, a half-built list — is an ordinary link.
+
+With ownership parents and the metadata in the table, ownership checks use mirrors (`--mirror-tier=walk`, the
+default; compiler reference): if an owner field of `n` owns `x`, then `n` is the ownership parent of `x`. An
+ownership check follows mirrored back links from the destination and reads the stored ownership parent only where
+a mirror is missing. The check decides the same; a step costs two loads in the objects themselves instead of three
+in the table. An owner field that mirrors a back link reads `none` as soon as its owner has been moved out, so a
+mirror never names an owner that is gone.
+
+```oof
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+
+u0 append(&mut Node last, *mut Node chain) {
+    chain.prev = some(last)
+    last.next = some(chain)     // O: walks `last.prev`, `last.prev.prev`, ... while `p.next` owns the node below
+}
+```
+
 ## Failure
 
 A failed check panics. The panic message names the check's identifier from the instrumentation report, its source

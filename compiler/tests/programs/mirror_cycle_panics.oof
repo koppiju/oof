@@ -1,0 +1,40 @@
+//@ panic: failed: moving the owner here would make the object own itself
+// A chain is appended to its own last node: the ownership check walks the mirrored back links from the last node
+// to the head of the chain.
+struct Node(i64 v, ?*mut Node next, ?&mut Node prev)
+
+u0 push(&mut Node h, i64 v) {
+    n := new Node(v, none, none)
+    ?*mut Node rest = h.next
+    if some(r) = rest {
+        r.prev = some(&mut *n)
+        n.next = some(r)
+    }
+    n.prev = some(h)
+    h.next = some(n)
+}
+
+&mut Node last(&mut Node h) {
+    mut &mut Node t = h
+    mut u1 more = true
+    while more {
+        more = false
+        if some(n) = &mut t.next {
+            t = &mut *n
+            more = true
+        }
+    }
+    t
+}
+
+u8 main() {
+    mut xs := new [*mut Node]
+    xs.push(new Node(0, none, none))
+    push(&mut *xs[0], 2)
+    push(&mut *xs[0], 1)
+    if some(h) = xs.pop() {
+        t := last(&mut *h)
+        t.next = some(h)
+    }
+    0
+}

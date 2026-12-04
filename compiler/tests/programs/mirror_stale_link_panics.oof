@@ -1,0 +1,32 @@
+//@ panic: L0001 in drop_second failed: the object is destroyed or relocated while links to it still exist
+// The second node of a chain is destroyed while the third still links back to it: the link is not mirrored any
+// more (the second node no longer owns the third), and it is counted like every mirrored link.
+struct Node(i64 v, ?*mut Node next, ?&mut Node prev)
+
+u0 push(&mut Node h, i64 v) {
+    n := new Node(v, none, none)
+    ?*mut Node rest = h.next
+    if some(r) = rest {
+        r.prev = some(&mut *n)
+        n.next = some(r)
+    }
+    n.prev = some(h)
+    h.next = some(n)
+}
+
+u0 drop_second(&mut Node h) {
+    ?*mut Node second = h.next
+    if some(x) = second {
+        ?*mut Node third = x.next
+        if some(r) = third { h.next = some(r) }
+    }
+}
+
+u8 main() {
+    mut xs := new [*mut Node]
+    xs.push(new Node(0, none, none))
+    push(&mut *xs[0], 2)
+    push(&mut *xs[0], 1)
+    drop_second(&mut *xs[0])
+    0
+}
