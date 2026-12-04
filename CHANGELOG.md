@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The hole of an f-string is ordinary code on its line: string and char literals in it are written as usual
+  (`f"{u32::parse("17")!!}"`), and may contain braces and quotes; inside a hole, `\"` also stands for `"`, so the
+  spelling with escaped quotes (`f"{u32::parse(\"17\")!!}"`) is accepted too. Before, the escaped spelling let the
+  hole run on past the end of its line and the parser fail with "expected `}`, found end of input" at the end of
+  the file. A malformed f-string (a hole without `}`, a string in a hole without its closing quote, a single `}`)
+  is now reported at its hole or brace with the start of the f-string marked, and parsing continues after it on
+  the same line. The editor grammars colour strings with escaped quotes in holes as strings.
 - Preconditions may compute with integers (Q101): `+`, `-`, `*`, `/` and `%` of parameters, their fields and
   lengths, globals and literals, as in `u0 fill([]mut f64 m: n * n <= m.len, usize n)`. The arithmetic must be
   defined — a precondition holds only if every result fits into its type and no divisor is zero — so the function

@@ -1,0 +1,12 @@
+//@ run
+// A hole of an f-string holds ordinary code: string and char literals are written with plain quotes (or with
+// escaped ones, `\"`, as in the f-string's text), and may contain braces; holes may hold f-strings and blocks.
+use std.io
+
+u8 main() {
+    io::println(f"{u32::parse("17")!! + 1} {u32::parse(\"18\")!!:>4}|")
+    s := "a}b{c"
+    io::println(f"{s.len} {f"<{s}>".to_str()} {"}{"} {\"{{\"} {'"'} {{lit}}")
+    io::println(f"{if s.len > 3 { "long" } else { "short" }} {(1, "x}").1}")
+    0
+}

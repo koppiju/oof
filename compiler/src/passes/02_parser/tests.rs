@@ -1303,6 +1303,39 @@ fn f_strings() {
 }
 
 #[test]
+fn f_string_holes_hold_ordinary_literals() {
+    // the owner's spelling with escaped quotes and the plain one parse alike
+    assert_eq!(e(r#"f"{u32::parse("17")!!}""#), "(f {(abort (call u32::parse \"17\"))})");
+    assert_eq!(e(r#"f"{u32::parse(\"17\")!!}""#), "(f {(abort (call u32::parse \"17\"))})");
+    assert_eq!(e(r#"f"{m.get("k")?!}""#), e(r#"f"{m.get(\"k\")?!}""#));
+    assert_eq!(e(r#"f"{a("}") + "{"}""#), "(f {(+ (call a \"}\") \"{\")})");
+    assert_eq!(e(r#"f"<{f"{x}"}>""#), "(f \"<\" {(f {x})} \">\")");
+    assert_eq!(e(r#"f"{if c { "a" } else { "b" }:>3}""#), e(r#"f"{if c { \"a\" } else { \"b\" }:>3}""#));
+}
+
+#[test]
+fn malformed_f_strings_are_reported_at_the_f_string() {
+    // never as an unclosed delimiter at the end of the input: the f-string ends on its line
+    for (src, msg) in [
+        ("u0 f() {\n p(f\"{x\")\n q()\n}\n", "unterminated hole in an f-string"),
+        ("u0 f() {\n p(f\"{g(\"a)}\")\n q()\n}\n", "unterminated hole in an f-string"),
+        ("u0 f() {\n p(f\"{a(\\\"x)}\")\n q()\n}\n", "unterminated string literal in a hole of an f-string"),
+        ("u0 f() {\n p(f\"a}\")\n q()\n}\n", "a single `}` in an f-string must be doubled"),
+        ("u0 f() {\n p(f\"{x\n q()\n}\n", "unterminated hole in an f-string"),
+    ] {
+        let (module, errors) = parse_module(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+        assert_eq!(errors[0].msg, msg);
+        let at = &src[errors[0].span.lo..errors[0].span.hi];
+        let in_fstring = errors[0].span.lo > 13 && ["{", "}", "\\\""].contains(&at);
+        assert!(in_fstring, "{src}: the error is in the f-string, at {at}");
+        assert_eq!(&src[errors[0].labels[0].0.lo..errors[0].labels[0].0.hi], "f\"");
+        let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+        assert!(block_sx(f.body.as_ref().unwrap()).contains("(call q)"), "{src}: parsing resumes on the next line");
+    }
+}
+
+#[test]
 fn owning_raw_pointer_types() {
     assert_eq!(t("#own u8"), "#own u8");
     assert_eq!(t("#own"), "#own");    // a raw pointer to a type named `own`
