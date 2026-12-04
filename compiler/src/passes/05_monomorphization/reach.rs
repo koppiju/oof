@@ -1,5 +1,6 @@
-//! The items of the library that the program reaches. Every program loads the modules that declare the methods of
-//! the built-in types (the prelude uses them), but it calls only a few of their functions. A concrete function or a
+//! The items of the library that the program reaches. A program loads the modules that declare the methods of the
+//! built-in types as soon as it calls one of them (they come with the prelude), but it calls only a few of their
+//! functions. A concrete function or a
 //! global variable of a library module is therefore kept only once a reached body names it (a call, a function
 //! pointer, a read or write of the global); the others are dropped, so the later passes (MIR construction, hybrid
 //! borrow checking, the report, code generation) never see them, and the initializers of the library's unused
