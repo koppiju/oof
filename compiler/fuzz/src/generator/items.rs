@@ -31,7 +31,15 @@ impl Gen {
         let inserts = super::inserts::scenarios(self.seed, self.limits.insert_percent);
         let lendings = super::lending::scenarios(self.seed, self.limits.lend_percent);
         let mirrors = self.mirror_scenarios(self.limits.mirror_percent);
-        let main = self.main_body(scenarios, inserts.len(), lendings.len(), mirrors.len());
+        let payloads = super::payloads::scenarios(self.seed, self.limits.payload_percent);
+        let runs = [
+            ("fg_run", scenarios),
+            ("fl_run", inserts.len()),
+            ("ld_run", lendings.len()),
+            ("fm_run", mirrors.len()),
+            ("pl_run", payloads.len()),
+        ];
+        let main = self.main_body(&runs);
 
         let mut out = vec!["use std.io".to_string(), "errset Err ( BAD, WORSE )".to_string()];
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
@@ -54,6 +62,10 @@ impl Gen {
         if !mirrors.is_empty() {
             out.extend(self.mirror_items());
             out.extend(mirrors.into_iter().flatten());
+        }
+        if !payloads.is_empty() {
+            out.extend(super::payloads::PAYLOAD_HELPERS.iter().map(|s| s.to_string()));
+            out.extend(payloads.into_iter().flatten());
         }
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
@@ -285,25 +297,18 @@ impl Gen {
         }
     }
 
-    /// The body of `main`; it first runs the graph scenarios `fg_run1..=fg_run<scenarios>`, the insert scenarios
-    /// `fl_run1..=fl_run<inserts>`, the lending scenarios `ld_run1..=ld_run<lendings>` and the mirror scenarios
-    /// `fm_run1..=fm_run<mirrors>`.
-    fn main_body(&mut self, scenarios: usize, inserts: usize, lendings: usize, mirrors: usize) -> Vec<String> {
+    /// The body of `main`; it first runs the scenario functions: for each `(prefix, count)` of `runs`, the
+    /// functions `<prefix>1..=<prefix><count>` (graphs `fg_run`, inserts `fl_run`, lendings `ld_run`, mirrors
+    /// `fm_run`, payloads `pl_run`).
+    fn main_body(&mut self, runs: &[(&str, usize)]) -> Vec<String> {
         let callable = self.fns.len();
         self.begin_fn(FnCtx { callable, is_main: true, ..FnCtx::default() }, 0);
         self.line("mut i32 cs = 0");
         self.scope.declare("cs".to_string(), Ty::Int, true);
-        for n in 1..=scenarios {
-            self.line(format!("cs = (cs + fg_run{n}()) % 1000"));
-        }
-        for n in 1..=inserts {
-            self.line(format!("cs = (cs + fl_run{n}()) % 1000"));
-        }
-        for n in 1..=lendings {
-            self.line(format!("cs = (cs + ld_run{n}()) % 1000"));
-        }
-        for n in 1..=mirrors {
-            self.line(format!("cs = (cs + fm_run{n}()) % 1000"));
+        for (prefix, count) in runs {
+            for n in 1..=*count {
+                self.line(format!("cs = (cs + {prefix}{n}()) % 1000"));
+            }
         }
         let n = self.limits.statements.saturating_sub(self.emitted).max(6);
         self.limits.statements = self.emitted + n;

@@ -7,8 +7,9 @@
 //! respected; [`indexing`] adds reads with variable indices that may change through links, calls and destructors,
 //! [`exchange`] `replace` and `swap`, [`concurrency`] context blocks and shared-mutable storage, [`tuples`]
 //! tuples (D153), [`graphs`] graph and callback scenarios, [`inserts`] linked structures built by insert
-//! functions and constructors, [`lending`] links lent by match arms and `lock` blocks to helpers (D193), and
-//! [`mirrors`] structures whose links can be mirrored.
+//! functions and constructors, [`lending`] links lent by match arms and `lock` blocks to helpers (D193),
+//! [`mirrors`] structures whose links can be mirrored, and [`payloads`] links into enum payloads that leave their
+//! match arm.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -25,6 +26,7 @@ mod inserts;
 mod items;
 mod lending;
 mod mirrors;
+mod payloads;
 mod scope;
 mod script;
 mod stmt;
@@ -54,6 +56,8 @@ pub struct Limits {
     pub lend_percent: usize,
     /// the percentage of programs with mirror scenarios ([`mirrors`])
     pub mirror_percent: usize,
+    /// the percentage of programs with scenarios of links into enum payloads ([`payloads`])
+    pub payload_percent: usize,
 }
 
 impl Default for Limits {
@@ -66,6 +70,7 @@ impl Default for Limits {
             insert_percent: 30,
             lend_percent: 20,
             mirror_percent: 30,
+            payload_percent: 20,
         }
     }
 }
@@ -240,12 +245,18 @@ mod tests {
             ":= fl_make(",
             "= fl_pick(&mut ",
             "fl_found(&mut ",
+            "= pl_val(&mut t)",
+            "if some(h1) = pl_many(&mut t) {",
+            "pl_child(&mut t, ",
+            "pl_opt(&mut o)",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }
     }
 
-    /// The generator aims at type-correct programs: nearly all must pass the front end and the analysis.
+    /// The generator aims at type-correct programs: nearly all must pass the front end and the analysis. The
+    /// breakers of the [`payloads`] scenarios are probes of the frozen-variant duty: the compiler rejects them on
+    /// purpose while a link into the payload may still be used, so those rejections do not count.
     #[test]
     fn programs_type_check() {
         let dir = std::env::temp_dir().join(format!("oof-fuzz-test-{}", std::process::id()));
@@ -256,7 +267,9 @@ mod tests {
         for seed in 0..total {
             std::fs::write(&file, generate(seed, Limits::default())).unwrap();
             // full instrumentation: the optimized analysis may legitimately refute a check
-            if let Err(errs) = compile(&file, None, Options { hbc: HbcMode::Full, ..Options::default() }) {
+            if let Err(errs) = compile(&file, None, Options { hbc: HbcMode::Full, ..Options::default() })
+                && !errs[0].contains("may change the variant of an enum while")
+            {
                 rejected.push(format!("seed {seed}: {}", errs[0]));
             }
         }
