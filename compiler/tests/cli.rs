@@ -215,11 +215,32 @@ fn ownership_counts(repr: &str) -> [u64; 3] {
 }
 
 /// The measurement hooks see every executed check, step and parent update; the descent executes the same checks
-/// as the parent walk.
+/// as the parent walk and no parent update.
 #[test]
 fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
     let parent = ownership_counts("parent");
     assert!(parent.iter().all(|n| *n > 0), "checks, steps and updates: {parent:?}");
     let descent = ownership_counts("descent");
     assert_eq!(descent[0], parent[0], "{descent:?}");
+    assert_eq!(descent[2], 0, "{descent:?}");
+}
+
+/// The lowering of the ownership checks decides which bookkeeping the report lists: with the descent no ownership
+/// parent is maintained, so the report has the same checks and no `o` entry.
+#[test]
+fn the_descent_removes_the_ownership_bookkeeping_from_the_report() {
+    let report = |repr: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            .args(["check", "tests/programs/ownership_labels.oof", "--report=json"])
+            .arg(format!("--ownership-repr={repr}"))
+            .output()
+            .expect("failed to run the compiler");
+        assert!(out.status.success(), "{repr}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let count = |json: &str, prefix: &str| json.matches(&format!("\"id\": \"{prefix}")).count();
+    let (parent, descent) = (report("parent"), report("descent"));
+    assert!(count(&parent, "O") > 0 && count(&parent, "o") > 0, "{parent}");
+    assert_eq!(count(&descent, "O"), count(&parent, "O"));
+    assert_eq!(count(&descent, "o"), 0, "{descent}");
 }

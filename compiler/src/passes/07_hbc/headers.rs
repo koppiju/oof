@@ -33,9 +33,10 @@
 //!   without looking;
 //! - **views**: view registrations, access checks and locks (`a`, `A`, `K` and the release of locks) on the roots
 //!   containing the place ([`place_roots`]);
-//! - **parent**: the ownership operations (`o`, `O`) on the objects owned by the moved value
-//!   (`TypeRel::parented_roots`) and the roots containing the destination. These operations also follow the
-//!   ownership forest (ancestor walks, the holder recorded in element storage, relabelling of subtrees), so the
+//! - **parent**: the ownership operations (`o`, and the `O` checks that read ownership parents or root labels:
+//!   all of them unless the check is lowered as a descent alone, `ownership::descent`) on the objects owned by
+//!   the moved value (`TypeRel::parented_roots`) and the roots containing the destination. These operations also
+//!   follow the ownership forest (ancestor walks, the holder recorded in element storage, relabelling of subtrees), so the
 //!   set is closed under "may own" in both directions ([`HeaderUses::close_ownership`]): if one type takes part in
 //!   the ownership forest, so does every type that can be in the same ownership tree.
 //!
@@ -82,15 +83,20 @@ use super::lifetime::{buffer_roots, destruction_roots};
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
-use crate::datastructures::layout::{HeaderLayout, RootHeaders};
+use crate::datastructures::layout::{HeaderLayout, OwnershipPlan, RootHeaders};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// The header layouts of the heap root types in the program consisting of `bodies` (the bodies after erasure, as
-/// code generation will translate them); `counted` are the counted heap root types of the lifetime analysis. See
-/// the module documentation.
-pub(crate) fn root_headers(rel: &TypeRel, bodies: &HashMap<DefId, Body>, counted: &TySet) -> RootHeaders {
-    let mut uses = HeaderUses::new(rel, counted);
+/// code generation will translate them); `counted` are the counted heap root types of the lifetime analysis,
+/// `plan` says which ownership checks read the ownership parents. See the module documentation.
+pub(crate) fn root_headers(
+    rel: &TypeRel,
+    bodies: &HashMap<DefId, Body>,
+    counted: &TySet,
+    plan: &OwnershipPlan,
+) -> RootHeaders {
+    let mut uses = HeaderUses::new(rel, counted, plan);
     for body in bodies.values() {
         uses.add_body(body);
     }
@@ -152,6 +158,8 @@ struct HeaderUses<'a> {
     rel: &'a TypeRel<'a>,
     /// the heap root types whose link count may be non-zero
     counted: &'a TySet,
+    /// the lowering of the ownership checks
+    plan: &'a OwnershipPlan,
     /// roots whose link count a lifetime or relocation check reads
     count: TySet,
     /// roots whose view state an operation reads or writes
@@ -164,10 +172,10 @@ struct HeaderUses<'a> {
 }
 
 impl<'a> HeaderUses<'a> {
-    fn new(rel: &'a TypeRel<'a>, counted: &'a TySet) -> Self {
+    fn new(rel: &'a TypeRel<'a>, counted: &'a TySet, plan: &'a OwnershipPlan) -> Self {
         let none = TySet::default;
         let (count, views, ownership) = (none(), none(), none());
-        HeaderUses { rel, counted, count, views, ownership, contexts: false }
+        HeaderUses { rel, counted, plan, count, views, ownership, contexts: false }
     }
 
     fn add_body(&mut self, body: &Body) {
@@ -182,6 +190,9 @@ impl<'a> HeaderUses<'a> {
     fn add_statement(&mut self, body: &Body, kind: &StatementKind) {
         match kind {
             StatementKind::DestroyGroup { places, check: Some(_), .. } => self.add_lifetime_check(body, places),
+            // a check that only descends the moved value reads no header
+            StatementKind::Rt(op)
+                if matches!(op.kind, RtOpKind::CheckNotAncestor { .. }) && !self.plan.reads_forest_words(op.id) => {}
             StatementKind::Rt(op) => self.add_rt_op(body, &op.kind),
             StatementKind::ReleaseLocks { targets } => {
                 let roots = self.roots_of(body, targets.iter().map(|(p, _)| p));

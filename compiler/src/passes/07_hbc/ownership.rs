@@ -460,7 +460,11 @@ pub(crate) fn needed_parents(rel: &TypeRel, dest_roots: &TySet) -> TySet {
 }
 
 impl Hbc<'_, '_> {
-    /// `o`: kept iff some remaining ownership check may read the parent of objects of the owner's pointee type.
+    /// `o`: kept iff some remaining ownership check that reads the ownership forest words (a parent walk, a label
+    /// comparison) may read the word of objects of the owner's pointee type. A check lowered as a descent alone
+    /// reads none ([`OwnershipPlan::reads_forest_words`]).
+    ///
+    /// [`OwnershipPlan::reads_forest_words`]: crate::datastructures::layout::OwnershipPlan::reads_forest_words
     pub(super) fn parent_updates(&mut self, mir: &MirOutput) {
         let rel = self.rel;
         let mut checks: Vec<(InstrId, TySet)> = Vec::new();
@@ -471,7 +475,7 @@ impl Hbc<'_, '_> {
                 for st in &bb.statements {
                     let StatementKind::Rt(op) = &st.kind else { continue };
                     match &op.kind {
-                        RtOpKind::CheckNotAncestor { destination, .. } => {
+                        RtOpKind::CheckNotAncestor { destination, .. } if self.plan.reads_forest_words(op.id) => {
                             let roots = dest_roots(rel, body, destination).unwrap_or_default();
                             checks.push((op.id, needed_parents(rel, &roots)));
                         }

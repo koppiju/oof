@@ -1,9 +1,9 @@
-//! The lowering of the ownership checks as a descent (`ownership::descent`): which checks descend and what their
-//! descent visits.
+//! The lowering of the ownership checks as a descent (`ownership::descent`): which checks descend, what their
+//! descent visits, and which bookkeeping and header fields stay.
 
 use super::*;
 use crate::datastructures::instrumentation::OwnershipRepr;
-use crate::datastructures::layout::DescentScope;
+use crate::datastructures::layout::{DescentScope, HeaderLayout};
 use crate::passes::hbc::Settings;
 
 /// An install through a link that no rule proves.
@@ -20,6 +20,31 @@ fn scopes(o: &Out, f: &str) -> Vec<Option<DescentScope>> {
     let d = o.def(f);
     let checks = o.hbc.table.entries.iter().filter(|e| e.info.id.item == d && e.info.id.kind == RtKind::OwnershipCheck);
     checks.map(|e| o.hbc.ownership.descent(e.info.id).cloned()).collect()
+}
+
+/// The header of heap objects of the struct `name`.
+fn object_layout(o: &Out, name: &str) -> HeaderLayout {
+    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    let listed = o.hbc.headers.objects().find(|(t, _)| tcx.ty_str(*t) == name);
+    listed.map_or(HeaderLayout::Full, |(_, l)| l)
+}
+
+#[test]
+fn a_descent_needs_no_parent_updates_and_no_parent_word() {
+    let o = run_repr(&link_program(), HbcMode::Optimized, OwnershipRepr::Descent);
+    assert!(o.reasons("link", RtKind::OwnershipCheck).contains(&ReasonKind::Parameter), "the check stays");
+    assert!(o.all_proven("link", RtKind::ParentUpdate));
+    assert_eq!(o.remaining_ops("link"), [RtKind::OwnershipCheck]);
+    assert_eq!(object_layout(&o, "Node"), HeaderLayout::None);
+}
+
+#[test]
+fn the_parent_walk_keeps_the_parent_updates_and_the_parent_word() {
+    for repr in [OwnershipRepr::Parent, OwnershipRepr::Label] {
+        let o = run_repr(&link_program(), HbcMode::Optimized, repr);
+        assert!(o.verdicts("link", RtKind::ParentUpdate).iter().any(|v| *v != Verdict::Proven), "{repr:?}");
+        assert_eq!(object_layout(&o, "Node"), HeaderLayout::Full, "{repr:?}");
+    }
 }
 
 #[test]
@@ -56,18 +81,20 @@ fn the_scope_of_a_descent_is_pruned_by_type() {
 }
 
 /// A descent never reads shared-mutable storage: a check whose descent would have to enter it keeps the parent
-/// walk.
+/// walk, and the parent updates that walk observes stay.
 #[test]
 fn a_descent_through_shared_mutable_storage_falls_back_to_the_parent_walk() {
     let src = "@affine struct Inner(?*Outer back)\n@affine struct Outer(*smu Inner shared)\n\
                u0 put(&smu Inner i, *Outer o) { lock *i as mut v { v.back = some(o) } }\nu8 main() { 0 }";
     let o = run_repr(src, HbcMode::Optimized, OwnershipRepr::Descent);
     assert_eq!(scopes(&o, "put"), [None]);
+    assert!(o.verdicts("put", RtKind::ParentUpdate).iter().any(|v| *v != Verdict::Proven));
     // shared-mutable storage that owns nothing the descent looks for does not matter
     let src = "@affine struct Node(i32 v, ?*Node next, *smu i64 hits)\n\
                u0 link(&mut Node from, *Node to) { from.next = some(to) }\nu8 main() { 0 }";
     let o = run_repr(src, HbcMode::Optimized, OwnershipRepr::Descent);
     assert!(scopes(&o, "link")[0].is_some());
+    assert!(o.all_proven("link", RtKind::ParentUpdate));
 }
 
 /// The test of `owns` compares the moved value's objects with the destination root by identity and keeps that

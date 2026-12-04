@@ -142,9 +142,9 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut disabled = HashSet::new();
     let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);
     if settings.mode == HbcMode::Optimized {
-        let mut hbc = Hbc { program, rel: &rel, verdicts: &mut verdicts, diags: &mut diags };
+        let mut hbc = Hbc { program, rel: &rel, plan: &plan, verdicts: &mut verdicts, diags: &mut diags };
         let counted = hbc.optimize(mir, &failure_free, settings.cycle_checks, &mut disabled);
-        root_headers = headers::root_headers(&rel, &mir.bodies, &counted);
+        root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
     } else if !settings.cycle_checks {
         disabled = cycle_checks(mir);
         for body in mir.bodies.values_mut() {
@@ -194,6 +194,8 @@ fn cycle_checks(mir: &MirOutput) -> HashSet<InstrId> {
 struct Hbc<'h, 'r> {
     program: &'h Program,
     rel: &'r TypeRel<'r>,
+    /// the lowering of the ownership checks
+    plan: &'h OwnershipPlan,
     verdicts: &'h mut HashMap<InstrId, Verdict>,
     diags: &'h mut Vec<Diag>,
 }
