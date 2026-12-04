@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- String literals with escaped quotes in the holes of f-strings (`f"{u32::parse(\"17\")!!}"`, as accepted by the
+  compiler since 0.0.9) are coloured as strings and end at their closing `\"`; before, the string ran on to the end
+  of the f-string.
 - Names in the holes of f-strings (`f"fib({i})"`) are coloured as code, not as the string around them: the string
   scope covers only the text, the quotes and the escapes of an f-string.
 - The copies of the library sources that go to definition opens (`<cache>/oof/liboof-*/`) are read-only in the

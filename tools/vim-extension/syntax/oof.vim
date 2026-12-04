@@ -88,6 +88,10 @@ syn region oofFString   matchgroup=oofString start='\<f"' skip='\\\\\|\\"' end='
 syn match  oofFBrace    display contained '{{\|}}'
 " the format specification after `:` ends the hole together with the `}`
 syn region oofFHole     matchgroup=oofFormat start='{\%({\)\@!' end=':\%(:\)\@![^}"]*}\|}' contained contains=TOP
+" in a hole, a string literal may be written with escaped quotes `\"..\"`; a plain `"` ends the f-string
+" (`\"` inside it ends it, so its escapes are those of strings without `\"`)
+syn region oofFHoleString matchgroup=oofFHoleString start='\\"' end='\\"\|"\@=\|$' contained containedin=oofFHole contains=oofFHoleEscape,oofBadEscape
+syn match  oofFHoleEscape display contained '\\\%([nrt0\\']\|x\x\x\)'
 " oof has no loop labels: `'outer` is an error
 syn match  oofLabel     display "'\h\w*\>'\@!"
 
@@ -128,6 +132,8 @@ hi def link oofFBrace       SpecialChar
 hi def link oofFString      String
 hi def link oofCharacter    Character
 hi def link oofString       String
+hi def link oofFHoleString  String
+hi def link oofFHoleEscape  SpecialChar
 hi def link oofTodo         Todo
 hi def link oofLineComment  Comment
 hi def link oofDocComment   SpecialComment
