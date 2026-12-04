@@ -97,8 +97,10 @@ that are destroyed completely.
 The receiver of an `@implicit` destructor is a copy of the destroyed value, whose fields are destroyed after the
 destructor returns. The destructor may therefore take only optional fields out of `self` (*since 0.0.5*): a second
 hidden argument, the address of the destroyed value, lets the taken field be set to `none` there too, so that it is
-not destroyed a second time. Moving a non-optional field out of `self`, or declaring the receiver `mut`, is a
-compile error (an explicit destructor consumes its receiver and has neither restriction).
+not destroyed a second time. Moving a non-optional field out of `self`, moving `self` as a whole (*since 0.0.6*:
+its parts would be destroyed twice, or the destructor would run again on the moved value), or declaring the receiver
+`mut`, is a compile error (an explicit destructor consumes its receiver and has none of these restrictions). The
+destructor uses `self` in place: it reads its fields and links to it (`match &self { .. }`).
 
 An owner whose target has been moved out (completely or in part) still owns the allocation. It joins the group as
 a *shell*: the remaining initialized parts of the target are members as usual, and the shell contributes only the

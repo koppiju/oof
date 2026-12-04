@@ -1,0 +1,20 @@
+//@ compile-fail: cannot move the value of the move type `H` out of `self`: it is the receiver of an `@implicit` destructor
+// The receiver of an `@implicit` destructor is destroyed field by field after the destructor returns; moving it as a
+// whole would destroy its parts twice or, as here, run the destructor again when the moved value is destroyed
+// (review finding: endless recursion; `match self` on an enum destroyed its payload twice).
+use std.io
+
+@affine struct Leaf(i32 id)
+
+@affine struct H(*Leaf l)
+
+u0 keep(H h) { io::println("kept %", h.l.id) }
+
+impl H {
+    @implicit pub u0 drop(Self self) { keep(self) }
+}
+
+u8 main() {
+    h := H(new Leaf(7))
+    0
+}

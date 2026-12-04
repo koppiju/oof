@@ -9,9 +9,9 @@
 //!   is taken;
 //! - elements cannot be moved out by indexing (unless they are optionals, which are taken), and globals are never
 //!   moved out (book: `items/globals.md`);
-//! - only optional fields are moved (taken) out of the receiver `self` of an `@implicit` destructor: the destructor
-//!   runs on a copy of the destroyed value, whose fields the destruction protocol destroys after it returns, so a
-//!   taken field is also set to `none` in the destroyed value (by code generation);
+//! - the receiver `self` of an `@implicit` destructor is never moved as a whole, and only optional fields are moved
+//!   (taken) out of it: the destructor runs on a copy of the destroyed value, whose fields the destruction protocol
+//!   destroys after it returns, so a taken field is also set to `none` in the destroyed value (by code generation);
 //! - a payload field is moved out of an enum only if the enum itself is tracked (it is then consumed as a whole,
 //!   see `patterns::bind`), not out of an enum nested in another payload.
 //!
@@ -72,6 +72,11 @@ const WHY_RECEIVER: &str = "the destructor runs on the destroyed value, whose re
                             returns";
 const HINT_RECEIVER: &str = "declare the field optional (`?T`) to take its value in the destructor (leaving `none`), \
                              or remove `@implicit` to make the destructor explicit (it consumes `self`)";
+const WHY_WHOLE_RECEIVER: &str = "the destruction that runs the destructor destroys the fields of the value after it \
+                                  returns: moving the value elsewhere would destroy its parts twice, or run the \
+                                  destructor again";
+const HINT_WHOLE_RECEIVER: &str = "use `self` in place: read its fields, link to it (`&self`, `match &self { .. }`), \
+                                   or take its optional fields";
 const WHY_GLOBAL: &str = "a global variable lives for the whole program and always holds a value";
 const HINT_GLOBAL: &str = "empty an optional global with `replace`";
 
@@ -154,6 +159,10 @@ impl Builder<'_, '_> {
         let optional = matches!(self.kind(ty), TyKind::Optional(_));
         if optional || matches!(p.projection.last(), Some(Projection::Payload)) {
             return Ok(MoveOut::Take);
+        }
+        if link.is_none() && p.local == Local(1) && p.projection.is_empty() && self.is_implicit_destructor() {
+            let msg = format!("{}: it is the receiver of an `@implicit` destructor", what());
+            return Err(Forbidden::new(msg, WHY_WHOLE_RECEIVER, HINT_WHOLE_RECEIVER));
         }
         if link.is_none() && p.local == Local(1) && !p.projection.is_empty() && self.is_implicit_destructor() {
             let msg = format!(
