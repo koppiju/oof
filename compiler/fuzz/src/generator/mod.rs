@@ -8,8 +8,9 @@
 //! [`exchange`] `replace` and `swap`, [`concurrency`] context blocks and shared-mutable storage, [`tuples`]
 //! tuples (D153), [`graphs`] graph and callback scenarios, [`inserts`] linked structures built by insert
 //! functions and constructors, [`lending`] links lent by match arms and `lock` blocks to helpers (D193),
-//! [`mirrors`] structures whose links can be mirrored, and [`payloads`] links into enum payloads that leave their
-//! match arm.
+//! [`mirrors`] structures whose links can be mirrored, [`payloads`] links into enum payloads that leave their
+//! match arm, and [`destructors`] explicit and error-path destructors run by named calls, error exits and function
+//! pointers.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -18,6 +19,7 @@
 
 mod concurrency;
 mod conditions;
+mod destructors;
 mod exchange;
 mod expr;
 mod graphs;
@@ -58,6 +60,8 @@ pub struct Limits {
     pub mirror_percent: usize,
     /// the percentage of programs with scenarios of links into enum payloads ([`payloads`])
     pub payload_percent: usize,
+    /// the percentage of programs with destructor scenarios ([`destructors`])
+    pub destructor_percent: usize,
 }
 
 impl Default for Limits {
@@ -71,6 +75,7 @@ impl Default for Limits {
             lend_percent: 20,
             mirror_percent: 30,
             payload_percent: 20,
+            destructor_percent: 20,
         }
     }
 }
@@ -249,6 +254,9 @@ mod tests {
             "if some(h1) = pl_many(&mut t) {",
             "pl_child(&mut t, ",
             "pl_opt(&mut o)",
+            "->finish()!",
+            ":= dt_pick(x + ",
+            "DtPlain::drop(",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }

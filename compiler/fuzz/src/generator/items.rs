@@ -32,7 +32,10 @@ impl Gen {
         let lendings = super::lending::scenarios(self.seed, self.limits.lend_percent);
         let mirrors = self.mirror_scenarios(self.limits.mirror_percent);
         let payloads = super::payloads::scenarios(self.seed, self.limits.payload_percent);
+        let destructors = super::destructors::scenarios(self.seed, self.limits.destructor_percent);
+        // the destructor scenarios first: they rarely fail a check, the others often do
         let runs = [
+            ("dt_run", destructors.len()),
             ("fg_run", scenarios),
             ("fl_run", inserts.len()),
             ("ld_run", lendings.len()),
@@ -66,6 +69,10 @@ impl Gen {
         if !payloads.is_empty() {
             out.extend(super::payloads::PAYLOAD_HELPERS.iter().map(|s| s.to_string()));
             out.extend(payloads.into_iter().flatten());
+        }
+        if !destructors.is_empty() {
+            out.extend(super::destructors::DESTRUCTOR_HELPERS.iter().map(|s| s.to_string()));
+            out.extend(destructors.into_iter().flatten());
         }
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
