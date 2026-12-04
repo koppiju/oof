@@ -77,9 +77,10 @@ selected — that is, after its guard has succeeded:
   leaves it moved-out (as a whole), and the payload fields of the matched variant that are not moved out are
   destroyed when the bindings are established. If no binding moves, the scrutinee is unchanged. A payload can be
   moved only out of an enum held by a variable, a field of one, or an object owned by one, not out of an enum
-  nested in another payload. Because the moved-out enum is consumed as a whole, its destructor does not run; so no
-  payload can be moved out of an enum with an `@implicit` destructor (*since 0.0.6*, a compile error naming the
-  destructor): match a link to it (`match &e { .. }`) instead, or declare the payload field optional and take it.
+  nested in another payload. An arm whose pattern binds payload fields by value *unpacks* the enum as a whole (like an
+  [unpacking](blocks.md#unpacking) of a struct): the enum is consumed and its destructor, implicit or explicit, does
+  not run; the arm owns the payload fields it binds, and the ones it does not bind are destroyed right away. To keep
+  the enum and run its destructor later, match a link to it (`match &e { .. }`).
 - This holds for an optional place reached through a link as well (`*l`, `l.f`): moving out of it leaves `none`,
   which requires the place to be mutable (a `&mut` link); through an immutable link only copy types can be bound.
 - If the scrutinee is a *link to an optional* (`&?T` or `&mut ?T`), the optional it links to is matched without

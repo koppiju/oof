@@ -303,8 +303,9 @@ impl<'p> Checker<'p> {
         hir::Stmt::Unpack { targets: out, value: v }
     }
 
-    /// The fields of the unpacked value of type `t`, which must be a struct without a written destructor (a provided
-    /// one only destroys the fields) whose fields are all visible; `None` after an error.
+    /// The fields of the unpacked value of type `t`, which must be a struct whose fields are all visible; `None` after
+    /// an error. Unpacking takes the value apart as a whole: its destructor (if any) does not run, and the code that
+    /// unpacks it becomes responsible for every field.
     fn unpacked_fields(&mut self, t: TyId, span: Span) -> Option<Vec<FieldSig>> {
         match self.kind_of(t) {
             TyKind::Struct { def, args } => {
@@ -312,16 +313,20 @@ impl<'p> Checker<'p> {
                 for f in &mut sig.fields {
                     f.ty = self.types.subst(f.ty, &args);
                 }
-                if let Some(d) = sig.destructor.filter(|d| !d.provided) {
-                    let (n, decl) = (&self.program.def(def).name, self.program.def(d.def));
-                    let diag = Diag::error(self.module, span, format!("`{n}` has a destructor and cannot be unpacked"))
-                        .label(decl.module, decl.span, "the destructor is declared here")
-                        .note("unpacking moves every field out, so the destructor could not run on the value")
-                        .note("hint: access the fields one by one instead");
+                let private = sig.fields.iter().find(|f| !f.is_pub);
+                if let Some(f) = private
+                    && self.program.def(def).module != self.module
+                {
+                    let (n, decl) = (&self.program.def(def).name, self.program.def(f.def));
+                    let msg = format!("`{n}` cannot be unpacked here: its field `{}` is private", f.name);
+                    let diag = Diag::error(self.module, span, msg)
+                        .label(decl.module, decl.span, format!("`{n}.{}` is declared here without `pub`", f.name))
+                        .note(format!(
+                            "unpacking takes every field out of the value and skips its destructor, which only the \
+                             module declaring `{n}` may do"
+                        ))
+                        .hint(format!("use the functions of `{n}` that take its values apart"));
                     self.diags.push(diag);
-                }
-                for f in &sig.fields {
-                    self.check_field_visible(def, &f.name, f.is_pub, span);
                 }
                 Some(sig.fields)
             }

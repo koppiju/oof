@@ -13,8 +13,8 @@
 //!   (taken) out of it: the destructor runs on a copy of the destroyed value, whose fields the destruction protocol
 //!   destroys after it returns, so a taken field is also set to `none` in the destroyed value (by code generation);
 //! - a payload field is moved out of an enum only if the enum itself is tracked (it is then consumed as a whole,
-//!   see `patterns::bind`), not out of an enum nested in another payload, and not out of an enum with an
-//!   `@implicit` destructor (consuming it as a whole would skip the destructor).
+//!   see `patterns::bind`), not out of an enum nested in another payload. Consuming an enum this way, like
+//!   unpacking a struct (`a, b := s`), skips its destructor: the code taking it apart owns the fields.
 //!
 //! Places reached from a local through fields and owners only are tracked by drop elaboration, which reports uses
 //! of moved-out places. A tracked place cannot be moved out of inside a `lock` block locking it (or a part of it);
@@ -42,13 +42,11 @@ struct Forbidden {
     why: &'static str,
     hint: &'static str,
     field: Option<(DefId, u32)>,
-    /// a declaration to label, with the label's text
-    decl: Option<(DefId, String)>,
 }
 
 impl Forbidden {
     fn new(msg: String, why: &'static str, hint: &'static str) -> Forbidden {
-        Forbidden { msg, why, hint, field: None, decl: None }
+        Forbidden { msg, why, hint, field: None }
     }
 }
 
@@ -69,10 +67,6 @@ const HINT_INDEX: &str = "exchange the element with `replace(&mut a[i], new_valu
 const WHY_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object \
                            owned by one (the enum is consumed as a whole)";
 const HINT_PAYLOAD: &str = "bind the outer payload first and match it on its own";
-const WHY_DESTRUCTOR: &str = "moving a payload out consumes the enum as a whole, without running its destructor; a \
-                              type with an `@implicit` destructor relies on it running when the value is destroyed";
-const HINT_DESTRUCTOR: &str = "match a link to the value (`match &e { .. }`) and copy or link the parts you need, or \
-                               declare the payload field optional and take it (which leaves `none`)";
 const WHY_LOCKED: &str = "the lock binding links to the locked place until the end of the `lock` block";
 const HINT_LOCKED: &str = "move the value after the block";
 const WHY_RECEIVER: &str = "the destructor runs on the destroyed value, whose remaining fields are destroyed after it \
@@ -100,18 +94,11 @@ impl Builder<'_, '_> {
         }
         self.check_guard_access(&p, GuardAccess::Move);
         match self.move_kind(&p, ty) {
-            Err(Forbidden { msg, why, hint, field, decl }) => {
+            Err(Forbidden { msg, why, hint, field }) => {
                 let d = self.error_here(msg).note(why).hint(hint);
                 let d = self.with_local_declaration(d, p.local);
                 let d = match field {
                     Some(field) => self.with_field_declaration(d, field),
-                    None => d,
-                };
-                let d = match decl {
-                    Some((def, text)) => {
-                        let decl = self.tcx.program.def(def);
-                        d.label(decl.module, decl.span, text)
-                    }
                     None => d,
                 };
                 self.emit(d);
@@ -193,7 +180,7 @@ impl Builder<'_, '_> {
             return Err(match self.tcx.struct_field_of(locals, p) {
                 Some(field) => {
                     let msg = format!("{}: the field is reached through a link and is not optional", what());
-                    Forbidden { msg, why: WHY_FIELD, hint: HINT_FIELD, field: Some(field), decl: None }
+                    Forbidden { msg, why: WHY_FIELD, hint: HINT_FIELD, field: Some(field) }
                 }
                 None => Forbidden::new(format!("{}: it is reached through a link", what()), WHY_REPLACE, HINT_REPLACE),
             });
@@ -207,23 +194,18 @@ impl Builder<'_, '_> {
                 let msg = format!("{}: the enum holding it is nested in another value's payload", what());
                 return Err(Forbidden::new(msg, WHY_PAYLOAD, HINT_PAYLOAD));
             }
-            if let Some(TyKind::Enum { def, .. }) = self.tcx.place_kind(locals, &e)
-                && let Some(dtor) = self.tcx.typed.implicit_destructor(*def)
-            {
-                let name = &self.tcx.program.def(*def).name;
-                // `e.Variant.field`: the payload field, named after the enum's variant
-                let (whole, part) = (self.desc(&e), self.desc(p));
-                let path = part.strip_prefix(whole.as_str()).unwrap_or(&part).trim_start_matches('.');
-                let (variant, field) = path.split_once('.').unwrap_or((path, ""));
-                let msg = format!(
-                    "cannot move the field `{field}` of `{name}::{variant}` out of the enum: the `@implicit` destructor \
-                     of `{name}` would not run"
-                );
-                let decl = Some((dtor, format!("the `@implicit` destructor of `{name}` is declared here")));
-                return Err(Forbidden { msg, why: WHY_DESTRUCTOR, hint: HINT_DESTRUCTOR, field: None, decl });
-            }
         }
         Ok(MoveOut::Plain)
+    }
+
+    /// Moves the value at `whole`, of the move type `ty`, into a new temporary that the unpacking of the value takes
+    /// apart (see `Body::unpacked`).
+    pub(super) fn unpacked_temp(&mut self, whole: Place, ty: TyId) -> Local {
+        let op = self.move_or_copy(whole, ty);
+        let t = self.temp_unscoped(ty);
+        self.assign(Place::local(t), Rvalue::Use(op));
+        self.body.unpacked.insert(t);
+        t
     }
 
     /// Whether the body is an `@implicit` destructor (whose receiver `self` is `Local(1)`).

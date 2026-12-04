@@ -171,9 +171,20 @@ unpack_target = [ modifier ] identifier | "_" | ".." ;
 - Ignored fields are destroyed at the end of the statement, in declaration order. They are subject to the usual
   rules on destruction; a field whose type cannot be destroyed implicitly here (a linear type, see
   [Destructors](../ownership/lifecycle.md#destructors)) cannot be ignored.
-- `S` must not have a written destructor, because unpacking would bypass it. The destructor the compiler provides
-  for a linear struct only destroys the fields, so unpacking consumes a value of such a struct.
-- Every field of `S` must be visible where it is unpacked (`pub`, or unpacking in the module declaring `S`).
+- Unpacking takes the value apart **as a whole**: the value is consumed, and its destructor — written or provided,
+  implicit or explicit — does **not** run (*since 0.0.6*; until 0.0.5 a struct with a written destructor could not
+  be unpacked). Each bound field is a value of its own with its own obligations: a linear field must be consumed, an
+  affine one is destroyed at the end of its variable's scope. The code that unpacks the value is responsible for
+  all of its fields; this is the way to take apart a value whose destructor forbids moving single fields out (see
+  [Partially moved objects](../hbc/destruction.md#partially-moved-objects)).
+- Every field of `S` must be visible where it is unpacked (`pub`, or unpacking in the module declaring `S`), since
+  unpacking skips the destructor; elsewhere the type's own functions take its values apart:
+
+  ```text
+  error: `Ticket` cannot be unpacked here: its field `id` is private
+  note: unpacking takes every field out of the value and skips its destructor, which only the module declaring
+        `Ticket` may do
+  ```
 - Patterns cannot be nested: each target is a single name.
 
 ```oof

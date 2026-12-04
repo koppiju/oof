@@ -107,7 +107,11 @@ fn field_moves(tcx: &TyCx, module: ModuleId, body: &Body) -> Vec<FieldMove> {
             _ => vec![],
         };
         for (o, span) in stmts.chain(term) {
+            // moving the fields out of an unpacked value consumes it as a whole
             let Operand::Move(p) = o else { continue };
+            if body.unpacked.contains(&p.local) {
+                continue;
+            }
             // taking an optional (or its payload) leaves `none`, which is available
             let taken = matches!(tcx.place_kind(&body.locals, p), Some(TyKind::Optional(_)))
                 || matches!(p.projection.last(), Some(Projection::Payload));

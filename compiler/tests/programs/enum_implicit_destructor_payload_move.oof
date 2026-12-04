@@ -1,10 +1,13 @@
-//@ compile-fail: cannot move the field `l` of `E::A` out of the enum: the `@implicit` destructor of `E` would not run
-// Moving a payload out of an enum consumes the enum as a whole, without its destructor. For a type with an
-// `@implicit` destructor that would skip the destructor silently, so it is a compile error (review finding: the
-// destructor of `E` never ran); `enum_implicit_destructor_match_link.oof` matches a link instead.
+//@ run
+// A `match` arm that binds the payload of a variant by value unpacks the enum as a whole: its destructor does not
+// run, and the arm owns the payload (`sink` destroys the leaf). An enum that is not unpacked runs its destructor.
 use std.io
 
 @affine struct Leaf(i32 id)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) { io::println("drop leaf %", self.id) }
+}
 
 @affine enum E(A(*Leaf l), B)
 
@@ -25,5 +28,7 @@ u8 main() {
         E::A(l) => sink(l),
         E::B => io::println("b"),
     }
+    kept := E::A(new Leaf(8))
+    io::println("end")
     0
 }

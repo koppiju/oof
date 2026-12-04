@@ -38,6 +38,10 @@ pub struct Body {
     /// Link holders (locals of link type) whose links are not counted (decided by hybrid borrow checking,
     /// `passes::hbc::uncounted`): their retains are erased, and destroying or overwriting them releases nothing.
     pub uncounted_links: std::collections::BTreeSet<Local>,
+    /// Temporaries that receive a value *unpacked* as a whole (an unpacking statement, or a `match` arm binding an
+    /// enum's payload by value): every field is moved out of them, which consumes the value without running its
+    /// destructor; moves of their fields are never partial moves.
+    pub unpacked: std::collections::BTreeSet<Local>,
 }
 
 impl Body {

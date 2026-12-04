@@ -1,0 +1,5 @@
+sink 7
+drop leaf 7
+end
+drop E::A with leaf 8
+drop leaf 8

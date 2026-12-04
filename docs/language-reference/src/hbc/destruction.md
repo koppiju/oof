@@ -74,6 +74,10 @@ reads that field is a compile error** (*since 0.0.6*; until 0.0.5 the destructor
 initialization check `I`). Using the receiver as a whole (for example linking to `self`, as a method call does)
 counts as reading every field. Optional fields are exempt: taking one leaves `none`, an available value.
 
+A value can always be taken apart **entirely** instead: an [unpacking](../expr/blocks.md#unpacking)
+(`id, a := g`) or a `match` arm binding the payload of an enum by value moves every field out at once. The value is
+consumed without its destructor, and the code that unpacks it is responsible for every field (*since 0.0.6*).
+
 ```oof
 @affine struct Guarded(i32 id, Leaf a)
 

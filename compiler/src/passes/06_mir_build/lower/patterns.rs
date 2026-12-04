@@ -171,8 +171,7 @@ impl Builder<'_, '_> {
             if let Some((e, vi)) = self.moved_payload(b)
                 && !consumed.iter().any(|(c, _, _)| *c == e)
             {
-                let t = self.temp_unscoped(self.place_ty_id(&e));
-                self.assign(Place::local(t), Rvalue::Use(Operand::Move(e.clone())));
+                let t = self.unpacked_temp(e.clone(), self.place_ty_id(&e));
                 consumed.push((e, vi, t));
             }
         }

@@ -176,6 +176,7 @@ pub(crate) fn lower_body(
         span,
         uncounted_roots: Default::default(),
         uncounted_links: Default::default(),
+            unpacked: Default::default(),
     };
     let mut b = Builder {
         tcx,

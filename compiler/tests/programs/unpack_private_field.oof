@@ -1,0 +1,9 @@
+//@ compile-fail: `Ticket` cannot be unpacked here: its field `id` is private
+// Unpacking takes a value apart and skips its destructor, which only the module declaring the type may do.
+use src.modules.ticket::Ticket
+
+u8 main() {
+    t := Ticket::issue(3)
+    id, .. := t
+    0
+}
