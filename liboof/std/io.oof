@@ -397,3 +397,96 @@ u0 strip_cr(&mut [char] line) {
     last := line.len -% 1
     if last < line.len && line[last] == '\r' { discard line.pop() }
 }
+
+// -------------------------------------------------------------------------------------------------
+// Reading standard input line by line or all at once
+// -------------------------------------------------------------------------------------------------
+
+/// The next line of standard input as text, without its line break (`\n` or `\r\n`); a last line without a line
+/// break is read too. `none` at the end of the input. Panics if reading fails (`try_readln` returns the error
+/// instead). The bytes are taken as text, not checked to be UTF-8.
+///
+///     while some(line) = io::readln() { io::println(f"> {line}") }
+///
+/// Standard input is read ahead into a buffer that `readln`, `read` and their `try_` forms share (one per thread),
+/// so many calls cost few system calls. The reads of `stdin()` bypass that buffer: do not mix them.
+pub ?[char] readln() { try_readln()!! }
+
+/// The rest of standard input as text, to its end (empty at the end of the input). Panics if reading fails
+/// (`try_read` returns the error instead). Shares its buffer with `readln`.
+///
+///     text := io::read()
+pub [char] read() { try_read()!! }
+
+/// Like `readln`: the next line of standard input without its line break, `none` at the end of the input. Errors:
+/// `IoErr` (those of the console, `ConsoleErr`); the part of the line read before the error is lost.
+pub ?[char] try_readln() !IoErr { STDIN_AHEAD.line()! }
+
+/// Like `read`: the rest of standard input to its end, empty at the end of the input. Errors: `IoErr` (those of
+/// the console, `ConsoleErr`); the text read before the error is lost.
+pub [char] try_read() !IoErr { STDIN_AHEAD.rest()! }
+
+/// The bytes of standard input that `readln` and `read` have read ahead but not handed out yet. One buffer per
+/// thread: a program reads standard input from one thread (or each thread gets the chunks it reads itself).
+@tls
+mut Ahead STDIN_AHEAD = Ahead([0; BUFFER_SIZE], 0, 0)
+
+/// Bytes read ahead from standard input: `bytes[pos..len]` are not handed out yet. A fixed array, so that
+/// refilling it moves nothing that a link could point into.
+struct Ahead([u8; BUFFER_SIZE] bytes, usize pos, usize len)
+
+impl Ahead {
+    /// The next line without its line break, `none` at the end of the input.
+    ?[char] mut.line() !ConsoleErr {
+        mut line := new [char]
+        mut u1 any = false
+        while this.fill()! {
+            any = true
+            mut usize i = this.pos
+            len := this.len
+            []u8 buf = this.bytes[..]
+            while i < len && i < buf.len {
+                b := buf[i]
+                i += 1
+                if b == '\n' as u8 {
+                    this.pos = i
+                    strip_cr(&mut line)
+                    return line
+                }
+                line.push(b as char)
+            }
+            this.pos = i
+        }
+        if !any { return none }
+        strip_cr(&mut line)
+        line
+    }
+
+    /// The buffered bytes and the rest of the input as text.
+    [char] mut.rest() !ConsoleErr {
+        mut text := new [char]
+        while this.fill()! {
+            mut usize i = this.pos
+            len := this.len
+            []u8 buf = this.bytes[..]
+            while i < len && i < buf.len {
+                text.push(buf[i] as char)
+                i += 1
+            }
+            this.pos = i
+        }
+        text
+    }
+
+    /// Reads the next chunk of the input if every buffered byte is handed out; whether bytes are buffered (`false`
+    /// at the end of the input).
+    u1 mut.fill() !ConsoleErr {
+        if this.pos < this.len { return true }
+        this.pos = 0
+        this.len = 0
+        n := console::read(this.bytes[..])!
+        // a read returns at most the bytes it was given
+        this.len = n.min(BUFFER_SIZE)
+        this.len > 0
+    }
+}

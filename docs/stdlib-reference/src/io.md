@@ -88,6 +88,45 @@ their targets). Output errors are ignored.
 
 The `%` form of 0.0.1 to 0.0.6 (`io::println("x = %", x)`) is an error whose fix writes the f-string.
 
+## Reading standard input
+
+*Since 0.0.9.* The simplest way to read input: `io::readln()` returns the next line as text, without its line break,
+and `none` at the end of the input; `io::read()` returns the rest of the input at once. Reading standard input
+rarely fails, so both panic if it does; `io::try_readln()` and `io::try_read()` return the error instead.
+
+| Function | Description |
+|---|---|
+| `pub ?[char] readln()` | The next line of standard input without its line break (`\n` or `\r\n`); a last line without a line break is read too; `none` at the end of the input. Panics if reading fails. |
+| `pub [char] read()` | The rest of standard input to its end, as text; empty at the end of the input. Panics if reading fails. |
+| `pub ?[char] try_readln() !IoErr` | Like `readln`, failing with the error of the console instead of panicking. |
+| `pub [char] try_read() !IoErr` | Like `read`, failing with the error of the console instead of panicking. |
+
+The four share one buffer: standard input is read in chunks of `BUFFER_SIZE` bytes, so many lines cost few system
+calls. The buffer is per thread (a thread-local fixed array, so the functions need no lock and no runtime check): a
+program reads standard input from one thread. The methods of `stdin()` read past that buffer: a program uses either
+these functions or a `Reader`, not both. The bytes are taken as text (not checked to be UTF-8).
+
+```oof
+use std.io
+
+// Greets every name of standard input, then counts them.
+u8 main() {
+    mut n := 0
+    while some(name) = io::readln() {
+        io::println(f"hello, {name}!")
+        n += 1
+    }
+    io::println(f"{n} names")
+    0
+}
+```
+
+```text
+hello, Ada!
+hello, Alan!
+2 names
+```
+
 ## Writers and readers
 
 | Item | Description |

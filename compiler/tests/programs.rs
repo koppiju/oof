@@ -41,6 +41,8 @@ struct Directives {
     no_atomic_locks: bool,
     /// substrings of the expected warnings: each warning must contain one of them, and each must be found
     warnings: Vec<String>,
+    /// the standard input of the program (`//@ stdin: TEXT`, with the escapes `\n`, `\r` and `\\`); empty by default
+    stdin: String,
 }
 
 fn directives(src: &str) -> Directives {
@@ -61,6 +63,7 @@ fn directives(src: &str) -> Directives {
             "report-header" => d.report_header.push(val),
             "report-all" => d.report_all.push(val),
             "warning" => d.warnings.push(val),
+            "stdin" => d.stdin.push_str(&unescape(&val)),
             "no-atomic-locks" => d.no_atomic_locks = true,
             "hbc" => match val.as_str() {
                 "full" => d.hbc_full = true,
@@ -73,11 +76,46 @@ fn directives(src: &str) -> Directives {
     d
 }
 
-/// Compiles `path` with the given options into `exe` and runs it.
-fn build_and_run(path: &Path, exe: &Path, options: Options) -> Result<std::process::Output, String> {
+/// `text` with the escapes `\n`, `\r` and `\\` replaced by the characters they stand for.
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Runs `exe` with `stdin` as its standard input and collects its output.
+fn run_exe(exe: &Path, stdin: &str) -> Result<std::process::Output, String> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let cannot = |e: std::io::Error| format!("cannot run {}: {e}", exe.display());
+    let mut child = (Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .spawn()
+        .map_err(cannot)?;
+    // a program that does not read its input may end before it is written
+    match child.stdin.take().expect("piped").write_all(stdin.as_bytes()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(cannot(e)),
+        _ => {}
+    }
+    child.wait_with_output().map_err(cannot)
+}
+
+/// Compiles `path` with the given options into `exe` and runs it with the standard input `stdin`.
+fn build_and_run(path: &Path, exe: &Path, options: Options, stdin: &str) -> Result<std::process::Output, String> {
     disable_core_dumps();
     compile(path, Some(exe), options).map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
-    Command::new(exe).output().map_err(|e| format!("cannot run {}: {e}", exe.display()))
+    run_exe(exe, stdin)
 }
 
 fn run_program(path: &Path, repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) -> Result<(), String> {
@@ -124,14 +162,14 @@ fn run_program(path: &Path, repr: OwnershipRepr, metadata: Metadata, mirrors: Mi
             return Err(format!("expected the report with `--report=all` to contain `{r}`, report:\n{text}"));
         }
     }
-    let output = Command::new(&exe).output().map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
+    let output = run_exe(&exe, &d.stdin)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     // differential: the fully instrumented program behaves identically
     if !d.hbc_full && !d.hbc_optimized {
         let full_exe = out_dir.join(format!("{name}.full"));
-        let full = build_and_run(path, &full_exe, Options { hbc: HbcMode::Full, ..base })?;
+        let full = build_and_run(path, &full_exe, Options { hbc: HbcMode::Full, ..base }, &d.stdin)?;
         if full.stdout != output.stdout || full.status.code() != output.status.code() {
             return Err(format!(
                 "optimized and full instrumentation differ\n--- optimized ({:?})\n{stdout}{stderr}--- full ({:?})\n{}{}",
