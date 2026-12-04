@@ -3,7 +3,8 @@
 //! An f-string `f"x = {x:>8}"` is not a value of its own: it is written to a `std.fmt::Formatter` where it is
 //! used, as the argument of `io::print` / `io::println` (standard output), of `out.write(..)` in an implementation
 //! of `Fmt` (the formatter `out` is linked to), or as the receiver of `.to_str()` (a text buffer, then a `[char]`),
-//! which is implied where text `[char]` or `[]char` is expected.
+//! which is implied where text is expected ([`TextConversion`]: also behind a slice or link, as a temporary) and for
+//! the receiver of other methods and of fields (`f"x{i}".len`).
 //! A single value is written like an f-string with one hole. The writes become a block:
 //!
 //! ```text
@@ -43,6 +44,17 @@ enum Target {
     Text,
     /// the formatter place (of type `Formatter`) of `out.write(..)`
     Formatter(ExprId),
+}
+
+/// How an f-string converts to an expected text type ([`Checker::text_conversion`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TextConversion {
+    /// into the new `[char]` itself (or an `@implicit` `ext` type of it)
+    Owned,
+    /// into a slice `[]char` of the new text, a temporary
+    Slice,
+    /// into a link `&[char]` / `&[]char` to the new text (or its slice), a temporary
+    Link,
 }
 
 /// How a value of a hole is written.
@@ -145,8 +157,9 @@ impl<'p> Checker<'p> {
         self.write_parts(Target::Text, fstring_parts(parts), false, span, origin)
     }
 
-    /// An f-string used as a value: where text is expected (`[char]`, or a slice `[]char` of the temporary text), it
-    /// becomes a new `[char]` as with `.to_str()`; elsewhere it can only be written or converted.
+    /// An f-string used as a value: where text is expected (see [`TextConversion`]) its text becomes a new
+    /// `[char]` as with `.to_str()`, a temporary if only a slice or a link of it is taken. Elsewhere it is an error:
+    /// an f-string can only be written or converted.
     pub(super) fn check_fstring_value(
         &mut self,
         parts: &[ast::FStrPart],
@@ -154,27 +167,119 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        if !ex.ty().is_some_and(|t| self.expects_text(t)) {
-            let d = self
-                .err(span, "an f-string is not a value: it can only be printed, written to a formatter or converted")
-                .note("an f-string is formatted where it is used: `io::println(f\"..\")`, `out.write(f\"..\")`, or where \
-                       text `[char]` is expected")
-                .fix(Fix::replace("convert it to a string with `.to_str()`", Span::new(span.hi, span.hi), ".to_str()"));
-            self.emit(d);
+        // the holes are checked in any case
+        let text = self.fstring_to_str(parts, span, origin);
+        let Some(ty) = ex.ty() else {
+            self.report_fstring_without_text_type(span);
+            return self.error_expr(span, origin);
+        };
+        match self.text_conversion(ty) {
+            Some(conversion) => {
+                if conversion != TextConversion::Owned && self.expects_return_value(span) {
+                    self.report_returned_text_temporary(ty, span);
+                }
+                self.convert_text(text, ty)
+            }
+            None => {
+                self.report_fstring_mismatch(ty, span);
+                self.error_expr(span, origin)
+            }
         }
-        // checked as if converted, so that the holes are checked
-        self.fstring_to_str(parts, span, origin)
     }
 
-    /// Whether `ty` is a text type an f-string converts to: `[char]`, `[]char`, or an `@implicit` `ext` type of
-    /// them (`Path`), which the text then converts to.
-    fn expects_text(&mut self, ty: TyId) -> bool {
-        let ty = self.implicit_ext_repr(ty).unwrap_or(ty);
-        let elem = match self.kind_of(ty) {
-            TyKind::Buffer(elem) | TyKind::Slice { mutable: false, elem } => elem,
-            _ => return false,
+    /// The checked receiver or base `e` of a method call or field access: an f-string becomes its text, a temporary
+    /// `[char]` (`f"x{i}".len`), any other expression is checked without expectation.
+    pub(super) fn check_receiver(&mut self, e: &ast::Expr) -> ExprId {
+        match &super::unparen(e).kind {
+            ast::ExprKind::FStr(parts) => self.fstring_to_str(parts, e.span, e.id),
+            _ => self.check_expr(e, Expect::None),
+        }
+    }
+
+    /// How an f-string converts to `ty`, if `ty` is a text type: `[char]`, `[]char`, a read-only link `&[char]` or
+    /// `&[]char`, or an `@implicit` `ext` type of `[char]` or `[]char` (`Path`). Inference variables and type
+    /// arguments are resolved first, so `&K` of a `Map[[]char, V]` is `&[]char`.
+    pub(super) fn text_conversion(&mut self, ty: TyId) -> Option<TextConversion> {
+        let (ty, link) = match self.kind_of(ty) {
+            TyKind::Link { mutable: false, target } => (target, true),
+            _ => (ty, false),
         };
-        self.kind_of(elem) == TyKind::Char
+        let ty = if link { ty } else { self.implicit_ext_repr(ty).unwrap_or(ty) };
+        let (elem, owned) = match self.kind_of(ty) {
+            TyKind::Buffer(elem) => (elem, true),
+            TyKind::Slice { mutable: false, elem } => (elem, false),
+            _ => return None,
+        };
+        if self.kind_of(elem) != TyKind::Char {
+            return None;
+        }
+        Some(match (link, owned) {
+            (false, true) => TextConversion::Owned,
+            (false, false) => TextConversion::Slice,
+            (true, _) => TextConversion::Link,
+        })
+    }
+
+    /// The text `text` (a `[char]`, the value of an f-string) converted to the text type `ty` (see
+    /// [`Checker::text_conversion`]): a link links to the converted text, which is stored in a temporary like any
+    /// value that is linked; the other conversions are the usual implicit ones.
+    pub(super) fn convert_text(&mut self, text: ExprId, ty: TyId) -> ExprId {
+        match self.kind_of(ty) {
+            TyKind::Link { mutable: false, target } => {
+                let value = self.coerce(text, target);
+                self.add_derived_expr(ExprKind::Link { mutable: false, place: value }, ty, text)
+            }
+            _ => self.coerce(text, ty),
+        }
+    }
+
+    /// Reports an f-string where no type is expected (`s := f".."`).
+    fn report_fstring_without_text_type(&mut self, span: Span) {
+        let d = self
+            .err(span, "an f-string is not a value on its own: nothing here says which text type it becomes")
+            .note(
+                "an f-string is formatted where it is used: printed (`io::println(f\"..\")`), written to a formatter \
+                 (`out.write(f\"..\")`), or turned into text where `[char]`, `[]char`, `&[char]` or `&[]char` is \
+                 expected",
+            )
+            .fix(Fix::replace("convert it to a string with `.to_str()`", Span::new(span.hi, span.hi), ".to_str()"));
+        self.emit(d);
+    }
+
+    /// Reports an f-string where a type `ty` that is not text is expected.
+    fn report_fstring_mismatch(&mut self, ty: TyId, span: Span) {
+        let ts = self.ty_str(ty);
+        let label = self.expectation_source(span);
+        let d = self
+            .err(span, format!("an f-string does not convert to `{ts}`: it converts only to text"))
+            .with_label_opt(label)
+            .note(
+                "an f-string becomes text where `[char]`, `[]char`, `&[char]` or `&[]char` is expected, also through a \
+                 type argument (`m.get(f\"..\")` of a `Map[[]char, V]`)",
+            );
+        let d = match self.kind_of(ty) {
+            TyKind::Param { name, .. } => d
+                .note(format!("the type parameter `{name}` may be any type, so the f-string has no text type to become"))
+                .fix(Fix::replace("convert it to a string with `.to_str()`", Span::new(span.hi, span.hi), ".to_str()")),
+            _ => d.hint(format!("pass a value of type `{ts}`, or format the text with `.to_str()` where text is wanted")),
+        };
+        self.emit(d);
+    }
+
+    /// Reports an f-string returned as a slice or link from a function returning `ty`: its text would be a
+    /// temporary destroyed when the function returns.
+    fn report_returned_text_temporary(&mut self, ty: TyId, span: Span) {
+        let ts = self.ty_str(ty);
+        let label = self.expectation_source(span);
+        let d = self
+            .err(span, format!("the text of this f-string cannot be returned as `{ts}`"))
+            .with_label_opt(label)
+            .note(format!(
+                "the text is a new `[char]` stored in a temporary of this function; a `{ts}` would only borrow it, \
+                 and the temporary is destroyed when the function returns"
+            ))
+            .hint("return the text itself: declare the return type as `[char]`");
+        self.emit(d);
     }
 
     /// Writes the argument `arg` (an f-string or a single value) to `target`.

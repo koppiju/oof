@@ -14,6 +14,16 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `a ?? (b as T)`; casts in arithmetic keep their binding (`a as f64 / b as f64`, `a ?? x as f64 / y`). After
   `catch { .. }`, `!`, `!!` and `?!` an `as` already converted the handled result. Code that wrote `a ?? b as T`
   meaning `a ?? (b as T)` now converts the result instead.
+- An f-string becomes text wherever text is expected, without `.to_str()`: also where a slice or link is
+  expected, `&[char]` and `&[]char` included, and where a type parameter becomes one of them, so
+  `unsafe console::write_out(f"vec[{i}] = {x}\n")!!` (an overload taking `[]char` is selected over one taking
+  `[]u8`), `view(f"..")` for `view(&[]char s)`, `m.get(f"k{i}")` of a `Map[[]char, V]` and `[]char s = f"x{i}"`
+  work. The text is a temporary `[char]` destroyed at the end of the statement (or with the variable it
+  initializes). An f-string is also the receiver of text methods and fields, `f"x{i}".len`. Printing and
+  formatter writes keep their direct path without a temporary. The remaining errors say why (no type expected,
+  a type that is not text, a type parameter the call does not fix), and returning the text of an f-string as a
+  slice or link, which would borrow a temporary of the function, is an error that asks for the return type
+  `[char]`.
 - `io::readln()` returns `[char]` instead of `?[char]`: the line without its line end, and empty text at the end of
   the input (an empty line gives empty text too), so `name := io::readln()` needs no unwrapping. An I/O error still
   panics. Code that must tell an empty line from the end, such as a loop over a piped file, uses

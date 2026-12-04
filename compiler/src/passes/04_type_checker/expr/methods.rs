@@ -99,7 +99,7 @@ impl<'p> Checker<'p> {
         {
             return self.fstring_to_str(parts, span, origin);
         }
-        let place = self.check_expr(call.receiver, Expect::None);
+        let place = self.check_receiver(call.receiver);
         self.method_call_on(place, call, ex, span, origin)
     }
 

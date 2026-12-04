@@ -68,6 +68,13 @@ impl<'p> Checker<'p> {
         self.b.expected_because.iter().rev().find(|(at, _)| *at == span).map(|(_, l)| l.clone())
     }
 
+    /// Whether the expression at `span` is the returned value of the function being checked (its final expression or
+    /// the operand of `return`): the return type is the registered source of its expected type.
+    pub(super) fn expects_return_value(&mut self, span: Span) -> bool {
+        let (Some(source), Some(ret)) = (self.expectation_source(span), self.return_type_label()) else { return false };
+        (source.module, source.span) == (ret.module, ret.span)
+    }
+
     /// A label at the declaration of parameter `k` of the call candidate `cand` (a function parameter, a field of a
     /// field-wise constructor, or the variant of a variant constructor).
     pub(super) fn param_label(&mut self, cand: &Cand, k: usize) -> Option<Label> {
