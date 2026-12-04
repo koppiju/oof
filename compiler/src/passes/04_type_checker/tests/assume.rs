@@ -57,3 +57,9 @@ fn memory_predicates_take_places() {
     err("u8 main() { x := 1\n bool b = unlocked(x)\n 0 }", "`unlocked` takes 0 positional place arguments");
     err("u8 main() { f := unlinked\n 0 }", "the memory predicate `unlinked` needs its arguments");
 }
+
+#[test]
+fn assume_may_compare_optionals_with_none() {
+    ok("@affine struct N(i32 v)\nu8 main() { mut ?*N o = none\n ?*N p = none\n assume o == none && p != none\n 0 }");
+    err("u8 main() { n := 1\n assume match n { 1 => true, _ => false }\n 0 }", "but it contains control flow");
+}

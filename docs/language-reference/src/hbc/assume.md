@@ -34,7 +34,8 @@ where it holds, and handles the other case; `assume c` establishes it for the re
 
 ### The condition
 
-The condition may read variables, fields, elements (`a[i]`) and lengths (`a.len`), compare and combine values with
+The condition may read variables, fields, elements (`a[i]`) and lengths (`a.len`), test optionals (`o == none`,
+`o != none`), compare and combine values with
 the operators (`&&`, `||`, `!`, comparisons, arithmetic) and use the [memory predicates](#memory-predicates). It
 must not
 

@@ -8,7 +8,7 @@
 
 use super::Checker;
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic};
+use crate::datastructures::ir::hir::{Arm, Coercion, ExprId, ExprKind, Intrinsic, Lit, PatKind};
 use crate::datastructures::span::Span;
 
 /// Why a part of a condition is not allowed: its span, what it does and how to avoid it.
@@ -70,6 +70,8 @@ impl Checker<'_> {
             ExprKind::Call { .. } | ExprKind::CallIndirect { .. } | ExprKind::Handle { .. } => {
                 impure("calls a function, which may have side effects", HINT_CALL)
             }
+            // `e == none` / `e != none` is checked as a `match` of `e` in place (`operators`)
+            ExprKind::Match { scrutinee, arms } if self.is_none_test(arms) => self.impurity(*scrutinee, true),
             ExprKind::Assign { .. } => impure("assigns a value", HINT_OTHER),
             ExprKind::Link { .. } => impure("creates a link", HINT_MOVE),
             ExprKind::New(_) | ExprKind::NewBuffer => impure("allocates", HINT_OTHER),
@@ -85,6 +87,15 @@ impl Checker<'_> {
             ExprKind::Error => None,
             _ => impure("may have side effects", HINT_OTHER),
         }
+    }
+
+    /// Whether the arms are those of a test `e == none` or `e != none`: `none` and `_`, each yielding a `bool`
+    /// literal.
+    fn is_none_test(&self, arms: &[Arm]) -> bool {
+        let pats: Vec<&PatKind> = arms.iter().map(|a| &self.b.pat(a.pat).kind).collect();
+        let literal = |a: &Arm| a.guard.is_none() && matches!(self.ex(a.body).kind, ExprKind::Lit(Lit::Bool(_)));
+        let literal_bodies = arms.iter().all(literal);
+        literal_bodies && matches!(pats[..], [PatKind::None, PatKind::Wild])
     }
 
     /// The error for the place expression `e` used as a value if that moves it (its type is not a copy type).
