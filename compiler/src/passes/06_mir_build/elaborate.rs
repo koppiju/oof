@@ -54,8 +54,10 @@ fn assigns_failure(st: &StatementKind) -> bool {
 
 /// What drop elaboration found in a body besides the elaborated drops.
 pub(crate) struct Elaborated {
-    /// the diagnostics of the definite-initialization analysis and of the linearity check
+    /// the diagnostics of the definite-initialization analysis
     pub diags: Vec<Diag>,
+    /// the errors of the linearity check
+    pub linearity: Vec<Diag>,
     /// the values given up by error-path destructors at error exits
     pub releases: Vec<ErrorRelease>,
 }
@@ -106,8 +108,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
             completions.insert((b, bb.statements.len()), completed);
         }
     }
-    let mut diags = checker.diags;
-    diags.extend(linearity.diags);
+    let (diags, linearity_diags) = (checker.diags, linearity.diags);
     let releases = linearity.releases;
 
     // drop flags
@@ -149,5 +150,5 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
     out[0].statements.splice(0..0, init);
     body.blocks = out;
     body.locals = rw.locals;
-    Elaborated { diags, releases }
+    Elaborated { diags, linearity: linearity_diags, releases }
 }

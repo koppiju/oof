@@ -170,6 +170,15 @@ impl GenericItems {
 }
 
 impl Types {
+    /// The types `Param 0 .. Param n` of the generics `g` (the identity substitution).
+    pub fn identity_args(&mut self, g: &Generics) -> Vec<TyId> {
+        g.params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| self.intern(TyKind::Param { index: i as u32, name: p.name.clone() }))
+            .collect()
+    }
+
     /// Replaces every type parameter `Param { index: i }` in `ty` by `args[i]` (simultaneously). Parameters without
     /// an argument are kept.
     pub fn subst(&mut self, ty: TyId, args: &[TyId]) -> TyId {

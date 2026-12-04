@@ -24,6 +24,9 @@ impl Mono<'_> {
     /// The function implementing the member `member` of the trait `tr` for the concrete type `self_ty`. The type
     /// checker guarantees that `self_ty` implements the trait.
     pub(super) fn resolve_member(&mut self, tr: DefId, member: DefId, self_ty: TyId) -> DefId {
+        if self.check_only.is_some() && self.typed.types.has_params(self_ty) {
+            return self.abstract_member(member, self_ty);
+        }
         for i in 0..self.generic.impls.len() {
             let imp = &self.generic.impls[i];
             if imp.trait_ != tr {
@@ -53,6 +56,20 @@ impl Mono<'_> {
         } else {
             self.intrinsic_impl(member, self_ty)
         }
+    }
+
+    /// For check instances: the member `member` of a trait for a `Self` type that contains type parameters, as a
+    /// function with the substituted signature and no body (which function implements it depends on the instance).
+    fn abstract_member(&mut self, member: DefId, self_ty: TyId) -> DefId {
+        if let Some(d) = self.fn_instances.get(&(member, vec![self_ty])) {
+            return *d;
+        }
+        let Some(sig) = self.generic.fns.get(&member).cloned() else { return member };
+        let sig = self.concrete_sig(&sig, &[self_ty]);
+        let name = self.instance_name(member, Some(self_ty), &[]);
+        let inst = self.add_fn(member, name, sig);
+        self.fn_instances.insert((member, vec![self_ty]), inst);
+        inst
     }
 
     /// Matches the self type `pattern` of an impl (in terms of the impl's type parameters) against a concrete type,

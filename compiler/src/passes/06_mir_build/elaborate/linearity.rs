@@ -358,20 +358,65 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         let (tcx, Found { ty, linear }) = (self.tcx, found);
         let rule = rule(tcx, tcx.kind(linear), self.module).expect("a linear type");
         let (n, m) = (&tcx.program.def(def).name, tcx.program.def(member));
-        let what = match tcx.typed.structs.contains_key(&def) {
+        let is_struct = tcx.typed.structs.contains_key(&def);
+        let what = match is_struct {
             true => format!("field `{}`", m.name),
             false => format!("the payload of variant `{}`", m.name),
         };
-        let msg = format!("the destructor of `{n}` must consume {what}, which has the linear type `{}`", tcx.ty_str(ty));
+        let (ts, ls) = (tcx.ty_str(ty), tcx.ty_str(linear));
+        let msg = format!("the destructor of `{n}` must consume {what}, which has the linear type `{ts}`");
+        let declared = match linear == ty {
+            true => format!("{what} has the linear type `{ts}`"),
+            false => format!("{what} has type `{ts}`, which stores a value of the linear type `{ls}`"),
+        };
         let dtor = tcx.program.def(tcx.typed.destructor(def).expect("a destructor").def);
-        let mut d = Diag::error(dtor.module, dtor.span, msg)
-            .label(m.module, m.span, format!("{what} is declared here"))
+        let d = Diag::error(dtor.module, dtor.span, msg)
+            .label(m.module, m.span, declared)
             .label(self.module, origin.span, format!("{what} would be destroyed implicitly after the destructor returns"))
-            .note("the fields left at the end of an `@implicit` destructor are destroyed implicitly");
-        if linear != ty {
-            d = d.note(format!("`{}` stores a value of type `{}`", tcx.ty_str(ty), tcx.ty_str(linear)));
+            .note("the fields left at the end of an `@implicit` destructor are destroyed implicitly")
+            .note(self.why(&rule));
+        let hint = match is_struct {
+            true => self.field_hint(def, &m.name, ty, linear == ty, &rule),
+            false => format!(
+                "hint: take `self` apart with `match self {{ .. }}`, binding the payload by value, and consume it: {}",
+                self.how_to_consume(&rule)
+            ),
+        };
+        d.note(hint)
+    }
+
+    /// How the `@implicit` destructor of the struct `def` consumes its field `field` of type `ty`, which is (`direct`)
+    /// or stores a value of the linear type of `rule`: an optional field is taken out of `self`, any other field by
+    /// unpacking `self` (the destructor runs on the destroyed value and cannot move a field out of it otherwise).
+    fn field_hint(&self, def: DefId, field: &str, ty: TyId, direct: bool, rule: &Rule) -> String {
+        let optional = matches!(self.tcx.kind(ty), TyKind::Optional(_));
+        let x = if optional { "x" } else { field };
+        let consume = match rule {
+            Rule::OwnRaw if direct || optional => {
+                let pointer = match self.tcx.kind(ty) {
+                    TyKind::Optional(inner) => *inner,
+                    _ => ty,
+                };
+                let free = match self.raw_freers().first() {
+                    Some(f) => format!("free the memory with `{}`", f.call(self.tcx, x, pointer)),
+                    None => format!("pass `{x}` to the function that frees the memory"),
+                };
+                format!("{free}, or pass `{x}` on to a function that takes it; `ignore({x})` leaks the memory deliberately")
+            }
+            _ => self.how_to_consume(rule),
+        };
+        match optional {
+            true => format!("hint: take the value out of the field and consume it, `if some(x) = self.{field} {{ .. }}`: {consume}"),
+            false => {
+                // the other fields are destroyed implicitly where the unpacking leaves them unbound
+                let names: Vec<&str> = self.tcx.typed.structs[&def]
+                    .fields
+                    .iter()
+                    .map(|f| if f.name == field { field } else { "_" })
+                    .collect();
+                format!("hint: unpack `self` (`{} := self`) and consume `{field}`: {consume}", names.join(", "))
+            }
         }
-        d.note(self.why(&rule)).note(format!("hint: consume it in the destructor: {}", self.how_to_consume(&rule)))
     }
 
     /// The error for the implicit destruction of the value at `place` at the drop site `exit`.
@@ -528,7 +573,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         let s = match rule {
             Rule::Promise => return "call `Promise::join` or `Promise::cancel`".to_string(),
             Rule::OwnRaw => {
-                let free = alternatives(&self.raw_freers()).unwrap_or_else(|| "the function that frees it".into());
+                let names: Vec<String> = self.raw_freers().into_iter().map(|f| f.name).collect();
+                let free = alternatives(&names).unwrap_or_else(|| "the function that frees it".into());
                 return format!("pass it on (to {free}) or give it up with `ignore(p)`");
             }
             Rule::Explicit(s) | Rule::Private(s) => *s,
@@ -543,9 +589,9 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// The functions visible here that free the memory of an owning raw pointer, sorted by name: the free functions
     /// (`sal.heap`'s `free`, an `extern "C"` `free`, ..) that take one `#own T` and return `u0`, are public or declared
     /// in this module. Those of another module are named as they are called after importing it (`heap::free`).
-    fn raw_freers(&self) -> Vec<String> {
+    fn raw_freers(&self) -> Vec<Freer> {
         let tcx = self.tcx;
-        let mut freers: Vec<String> = tcx
+        let mut freers: Vec<Freer> = tcx
             .typed
             .fns
             .iter()
@@ -558,20 +604,21 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                     && matches!(sig.params.as_slice(), [p] if matches!(tcx.kind(p.ty), TyKind::Raw { own: true, .. }))
                     && (d.is_pub || d.module == self.module)
             })
-            .map(|(f, _)| {
+            .map(|(f, sig)| {
                 let d = tcx.program.def(*f);
                 let short = d.name.rsplit("::").next().unwrap_or(&d.name);
-                match d.module == self.module {
+                let name = match d.module == self.module {
                     true => short.to_string(),
                     false => {
                         let module = tcx.program.module(d.module).display_name();
                         format!("{}::{short}", module.rsplit('.').next().unwrap_or(module))
                     }
-                }
+                };
+                Freer { name, param: sig.params[0].ty, is_unsafe: sig.is_unsafe }
             })
             .collect();
-        freers.sort();
-        freers.dedup();
+        freers.sort_by(|a, b| a.name.cmp(&b.name));
+        freers.dedup_by(|a, b| a.name == b.name);
         freers
     }
 
@@ -670,7 +717,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             }
             Rule::OwnRaw => {
                 let p = named.unwrap_or("p");
-                let calls: Vec<String> = self.raw_freers().iter().map(|f| format!("{f}({p})")).collect();
+                let calls: Vec<String> = self.raw_freers().iter().map(|f| format!("{}({p})", f.name)).collect();
                 let free = alternatives(&calls)
                     .unwrap_or_else(|| format!("the function that frees the memory (e.g. `free({p})`)"));
                 return format!(
@@ -745,6 +792,28 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                  destroyed implicitly"
             ),
         }
+    }
+}
+
+/// A function visible at an error that frees the memory of an owning raw pointer (takes one `#own T`).
+struct Freer {
+    /// the name in messages: `free`, or `heap::free` for a function of another module
+    name: String,
+    /// the type of its parameter
+    param: TyId,
+    is_unsafe: bool,
+}
+
+impl Freer {
+    /// The call freeing the owning raw pointer `x` of type `pointer`, converted to the parameter's type if needed
+    /// (the conversion `as #own K` consumes the pointer).
+    fn call(&self, tcx: &TyCx, x: &str, pointer: TyId) -> String {
+        let unsafe_ = if self.is_unsafe { "unsafe " } else { "" };
+        let arg = match pointer == self.param {
+            true => x.to_string(),
+            false => format!("{x} as {}", tcx.ty_str(self.param)),
+        };
+        format!("{unsafe_}{}({arg})", self.name)
     }
 }
 

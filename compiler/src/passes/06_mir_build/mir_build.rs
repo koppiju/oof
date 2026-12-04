@@ -167,6 +167,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     for (module, mut body, mut sites) in lowered {
         let elaborated = elaborate::elaborate(&tcx, &mut body, &mut sites, module);
         out.diags.extend(elaborated.diags);
+        out.diags.extend(elaborated.linearity);
         for r in elaborated.releases {
             // the instances of a generic function release the same values
             if !out.error_releases.iter().any(|o| (o.module, o.span, &o.value) == (r.module, r.span, &r.value)) {
@@ -179,6 +180,25 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     }
     out.instrs.sort_by_key(|i| i.id);
     out
+}
+
+/// The errors of the linearity check of the check instances of generic items (`typed` from
+/// [`monomorphization::check_instances`](crate::passes::monomorphization::check_instances)): the implicit
+/// destruction of values whose types are linear for every type argument. The other diagnostics of these bodies are
+/// left to the instances, since they may depend on the type arguments (a value of type `T` is copied if `T` is a
+/// copy type).
+pub fn check_linearity(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
+    lift(program, typed);
+    let tcx = TyCx { program, typed };
+    let held = lower::held_types(&tcx);
+    let mut diags = Vec::new();
+    for (def, hir_body, ret) in items(typed) {
+        let module = tcx.def_module(def);
+        let mut sites = Sites::default();
+        let (mut body, _) = lower::lower_body(&tcx, def, hir_body, ret, &held, &mut sites);
+        diags.extend(elaborate::elaborate(&tcx, &mut body, &mut sites, module).linearity);
+    }
+    diags
 }
 
 /// The bodies to lower, sorted by item: functions (with the type of their result, `Fallible` for fallible

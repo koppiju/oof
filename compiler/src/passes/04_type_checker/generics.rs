@@ -76,11 +76,7 @@ impl<'p> Checker<'p> {
 
     /// The types `Param 0 .. Param n` of the generics `g` (the identity substitution).
     pub(super) fn identity_args(&mut self, g: &Generics) -> Vec<TyId> {
-        g.params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| self.types.intern(TyKind::Param { index: i as u32, name: p.name.clone() }))
-            .collect()
+        self.types.identity_args(g)
     }
 
     /// The type parameter named `name` in scope.
