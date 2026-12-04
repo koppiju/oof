@@ -8,6 +8,16 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Preconditions may compute with integers (Q101): `+`, `-`, `*`, `/` and `%` of parameters, their fields and
+  lengths, globals and literals, as in `u0 fill([]mut f64 m: n * n <= m.len, usize n)`. The arithmetic must be
+  defined — a precondition holds only if every result fits into its type and no divisor is zero — so the function
+  computes it without checks; arithmetic of literals that is not defined is an error. At a call the compiler knows
+  such a term as a constant, as an offset of a known value (`i + 1`) or as the same value computed before (a test
+  `if n * n <= m.len`, an `assume`, the caller's own precondition); otherwise the call is the usual error with the
+  fixes `if` and `assume`. There is no solver. In the function, the bounds analysis bounds `m[i * n + j]` for
+  `i, j < n` by the product, so neither its bounds check nor the overflow checks of `i * n` and `i * n + j` remain
+  (the product rule now also removes the overflow checks of the unsigned products and sums it bounds). Conditions
+  of variables still compare values only.
 - Associated constants (D201): `pub T NAME = value` in an impl, named `Type::NAME` and `Self::NAME`; the value is a
   constant expression. A constant of a number type, `char` or `u1` is folded to its value like a constant global,
   so it may appear in array lengths (`[u8; u16::BITS]`) and in the initializers of constant globals.

@@ -25,7 +25,8 @@ often known to hold (the caller tested the value already), and to name the remai
 ```text
 condition  = comparison | term | "!" condition | condition "&&" condition | condition "||" condition | "(" condition ")" ;
 comparison = term ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) term ;
-term       = literal | name { "." field } [ ".len" ] | "*" term ;
+term       = literal | name { "." field } [ ".len" ] | "*" term
+           | term ( "+" | "-" | "*" | "/" | "%" ) term | "(" term ")" ;   // arithmetic: preconditions only, since 0.0.9
 ```
 
 A condition compares *terms*: literals and the values of places — a name, followed by fields, dereferences (links
@@ -34,9 +35,46 @@ of a comparison have the same primitive type (an integer type, a float type, `u1
 type of the other operand (an integer literal also converts to a float type if it is exact there). `u1` terms are
 conditions themselves. Ordering comparisons of `u1` values are errors.
 
-Everything else — calls, arithmetic, indexing, memory predicates — is outside the fragment and an error with a
-hint: such a value can be computed before the call and passed as a parameter, or tested inside the function. A
-condition is therefore free of side effects by construction.
+Everything else — calls, indexing, memory predicates, bit operations, wrapping and saturating arithmetic, and any
+arithmetic in the condition of a variable — is outside the fragment and an error with a hint: such a value can be
+computed before the call and passed as a parameter, or tested inside the function. A condition is therefore free of
+side effects by construction.
+
+### Arithmetic in preconditions
+
+*Since 0.0.9* (Q101). The terms of a precondition (also of a function type's) may compute with integers: `+`, `-`,
+`*`, `/` and `%` with the usual precedence. Both operands have the same integer type, which is the type of the result
+(a literal takes the type of the other operand); floats, `u1` and `char` have no arithmetic in conditions. The
+motivating case is a flat matrix:
+
+```oof
+u0 fill([]mut f64 m: n * n <= m.len, usize n) {
+    for i in 0..n {
+        for j in 0..n { m[i * n + j] = 0.0 }     // no bounds check and no overflow check
+    }
+}
+```
+
+**The arithmetic must be defined.** A precondition with arithmetic holds only if every operation in it has a result
+that fits into its type and divides by no zero — evaluated like checked arithmetic, a precondition that would panic
+does not hold — *and* the comparison holds. `n * n <= m.len` therefore also says that `n * n` fits into `usize`.
+In return the function computes its preconditions' arithmetic without checks (it learns them as facts at its start,
+see below), and arithmetic of literals that is not defined (`a < 200 * 2` for a `u8 a`, `a < 1 / 0`) is an error
+where it is written.
+
+At a call, the compiler knows the value of an arithmetic term
+
+- as a constant, if its operands are known constants (`fill(&m, 3)` with an array of 9 elements);
+- as an offset of a known value, `x + 1` or `x - 1` (with constants), if the result is shown to fit into the type:
+  `i + 1 < xs.len` follows from a test `if i + 1 < xs.len` and from `i < xs.len - 1`; for `usize n`, `n - 1 < 10`
+  needs `n > 0` as well;
+- as a value computed before on every path to the call: a test `if n * n <= m.len { .. }`, an
+  `assume n * n <= m.len` or the caller's own precondition computed `n * n` with operands that are the same values
+  (also through copies). Checked arithmetic panics instead of giving a wrong result, so that value is exact and fits.
+
+There is no solver: products of *other* values are not related (`(n - 1) * n <= m.len` does not follow from
+`n * n <= m.len`). A call whose arithmetic precondition is not known gets the usual error with the fixes `if` and
+`assume`; the `assume` is one runtime check per call, and the function's loops are then free of checks.
 
 Which names a condition may use depends on where it is written:
 
@@ -77,7 +115,10 @@ offered, since `assume` is a runtime check.
 
 Inside the function each precondition is a fact from its start. The analyses use it to remove checks: a bounds check
 of `xs[i]` with `i: i < xs.len`, the check of a division by `b` with `b: b != 0` (for signed integers also `-1` must
-be excluded, `b: b > 0`).
+be excluded, `b: b > 0`). The arithmetic of a precondition is computed once at the start, without checks; the
+bounds analysis recognizes later computations of the same value and bounds row-major indices by products: with
+`n * n <= m.len`, an unsigned `i * n + j` with `i < n` and `j < n` is below `n * n`, so `m[i * n + j]` needs no
+bounds check and neither `i * n` nor the sum can overflow.
 
 ### Function types
 
@@ -122,10 +163,12 @@ For the condition to be checked on every write, **every write must be visible**:
 The condition of a variable never reads through a link: the target of a link can change through other links,
 without a write to the variable.
 
-## Limits (0.0.8)
+## Limits (0.0.9)
 
-- The fragment has no arithmetic: `i + 1 < xs.len` is written as a condition on a parameter `j` passed as `i + 1`.
-- The facts know differences with constants only: `a - b > 0` cannot be shown from `a > b`.
+- Arithmetic is allowed in preconditions only, on integers, and is known at calls only as constants, offsets with
+  constants and values computed before (see above); conditions of variables compare values.
+- The facts know differences with constants only: `a - b > 0` cannot be shown from `a > b`, and `(n - 1) * n` is not
+  related to `n * n`.
 - Facts about values reached through index projections (`xs[i] > 0`) are not tracked.
 - In generic code, obligations are checked per instance (see above), and the trait's own conditions are not
   checked against calls in generic bodies separately.
