@@ -1,0 +1,35 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// A destructor whose address is taken is called through function pointers, by calls that do not name it: `call_it`
+// calls `Res::drop` that way while `k` links into the handle's object. The lifetime check in `Res::drop` stays and
+// catches it.
+use std.io
+@copy struct N(i32 v)
+@copy struct Keep(?&N l)
+u0 stored(&mut Keep k) {
+    n := new N(0)
+    k.l = some(&*n)
+    k.l = none
+}
+@linear
+struct Res(*mut N p)
+impl Res {
+    u0 drop(Self self) {
+        io::println(f"drop {self.p.v}")
+    }
+}
+u0 other(Res r) {
+    io::println("other")
+    Res::drop(r)
+}
+@copy struct Cb(fn u0 (Res) f)
+u0 call_it(Cb c, Res r) { (c.f)(r) }
+u8 main() {
+    k := new Keep(none)
+    stored(&mut *k)
+    cbs := [Cb(other), Cb(Res::drop)]
+    r := Res(new N(1))
+    k.l = some(&*r.p)
+    call_it(cbs[(k.l != none) as usize], r)
+    if some(l) = k.l { io::println(f"{l.v}") }
+    0
+}

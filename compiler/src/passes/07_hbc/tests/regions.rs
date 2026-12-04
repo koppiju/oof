@@ -217,3 +217,38 @@ fn isolation_of_storage_lent_to_quiet_contexts_is_proven() {
     assert_eq!(v[0], Verdict::Proven, "no context runs yet");
     assert!(matches!(v[1], Verdict::Residual(_)), "the first context may hold a slice: {v:?}");
 }
+
+/// A linear handle owning an `N` (with [`BOX`]): its error-path destructor destroys the `N`, a lifetime check on the
+/// region of its parameter.
+const RES: &str = "errset E(BAD)\n@linear struct Res(*mut N p)\nimpl Res { @implicit(on_error) pub u0 drop(Self self) {} }\n\
+                   u0 fail(u1 b) !E { if b { oof::BAD } }\n";
+
+#[test]
+fn explicit_destructors_have_only_known_callers() {
+    // called explicitly and at an error exit, each time with a closed region: the check in the destructor is proven
+    let o = run(&format!(
+        "{BOX}{RES}u0 work(u1 b) !E {{ r := Res(new N(1))\n fail(b)!\n r->drop() }}\n\
+         u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n work(true) catch {{}}\n 0 }}"
+    ));
+    assert!(o.all_proven("drop", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn error_exit_calls_of_destructors_are_judged() {
+    // the only call is the one the error exit makes, after a link into the region was stored
+    let o = run(&format!(
+        "{BOX}{RES}u0 work(&mut Keep k) !E {{ r := Res(new N(1))\n k.l = some(&*r.p)\n fail(true)!\n r->drop() }}\n\
+         u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n work(&mut *k) catch {{}}\n 0 }}"
+    ));
+    assert!(!o.all_proven("drop", RtKind::LifetimeCheck));
+}
+
+#[test]
+fn destructors_called_through_reinterpreted_memory_have_open_parameters() {
+    let o = run(&format!(
+        "{BOX}{RES}extern \"C\" {{ #mut u8 malloc(usize n) }}\n@copy struct Cb(fn u0 (Res) f)\n\
+         u0 any(Res r) {{ p := unsafe malloc(8) as #mut Cb\n g := unsafe (*p).f\n g(r) }}\n\
+         u8 main() {{ mut k := new Keep(none)\n stored(&mut *k)\n f := Res::drop\n f(Res(new N(1)))\n 0 }}"
+    ));
+    assert!(!o.all_proven("drop", RtKind::LifetimeCheck));
+}

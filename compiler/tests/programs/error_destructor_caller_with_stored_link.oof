@@ -1,0 +1,41 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// Explicit destructors have only known callers in the region analysis, and the calls that error exits make are among
+// them: `work` stores a link into the handle's object before it fails, so the error-path destructor of the wrapper
+// gives the handle up while the link exists. The lifetime check in `Res::drop` stays and catches it.
+use std.io
+errset E(BAD)
+@copy struct N(i32 v)
+@copy struct Keep(?&N l)
+u0 stored(&mut Keep k) {
+    n := new N(0)
+    k.l = some(&*n)
+    k.l = none
+}
+@linear
+struct Res(*mut N p)
+impl Res {
+    @implicit(on_error) pub u0 drop(Self self) {
+        io::println(f"drop {self.p.v}")
+    }
+}
+@linear
+struct Wrap[T](T inner, i32 n)
+impl Wrap[T] {
+    @implicit(on_error) pub u0 drop(Self self) {}
+}
+u0 fail(u1 b) !E { if b { oof::BAD } }
+u0 work(&mut Keep k, u1 keep) !E {
+    w := Wrap(Res(new N(1)), 2)
+    if keep { k.l = some(&*w.inner.p) }
+    fail(true)!
+    i, _ := w
+    Res::drop(i)
+}
+u8 main() {
+    k := new Keep(none)
+    stored(&mut *k)
+    work(&mut *k, false) catch {}
+    work(&mut *k, true) catch {}
+    if some(l) = k.l { io::println(f"{l.v}") }
+    0
+}
