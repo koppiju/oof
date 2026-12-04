@@ -1,0 +1,117 @@
+//@ run
+// The `surgery` benchmark at a small size: tree and list surgery through cursor links. A binary search tree is
+// built by insertion through a cursor (`&mut ?*Tree`), then rotated at random positions; a list is thinned by
+// unlinking nodes behind a cursor. Every install moves an owner above or beside the place it was taken from, so no
+// ownership check remains (without the rule, the parent walks of the degenerated tree dominate the run time).
+use std.io
+
+i64 KEYS = 2000
+i64 ROTATIONS = 20000
+i64 LIST = 20000
+i64 MOD = 1000000007
+
+@affine struct Tree(i64 key, ?*Tree left, ?*Tree right)
+@affine struct Node(i64 v, ?*Node next)
+
+copy struct Rng(u64 state)
+
+impl Rng {
+    u64 mut.next() {
+        this.state = (this.state * 1103515245 + 12345) % 2147483648
+        this.state >> 4
+    }
+}
+
+u0 insert(&mut ?*Tree slot, i64 key) {
+    if some(n) = &mut *slot {
+        if key < n.key { insert(&mut n.left, key) } else { insert(&mut n.right, key) }
+    } else {
+        *slot = some(new Tree(key, none, none))
+    }
+}
+
+u0 rotate_right(&mut ?*Tree slot) {
+    mut ?*Tree taken = *slot
+    if some(mut n) = taken {
+        mut ?*Tree lo = n.left
+        if some(mut l) = lo {
+            n.left = l.right
+            l.right = some(n)
+            *slot = some(l)
+        } else {
+            *slot = some(n)
+        }
+    }
+}
+
+u0 rotate_left(&mut ?*Tree slot) {
+    mut ?*Tree taken = *slot
+    if some(mut n) = taken {
+        mut ?*Tree ro = n.right
+        if some(mut r) = ro {
+            n.right = r.left
+            r.left = some(n)
+            *slot = some(r)
+        } else {
+            *slot = some(n)
+        }
+    }
+}
+
+// rotates at the node reached by following `path` bits for `depth` steps
+u0 rotate_at(&mut ?*Tree slot, u64 path, i64 depth) {
+    if depth > 0 {
+        if some(n) = &mut *slot {
+            if path % 2 == 0 { rotate_at(&mut n.left, path / 2, depth - 1) } else { rotate_at(&mut n.right, path / 2, depth - 1) }
+            return
+        }
+    }
+    if path % 2 == 0 { rotate_right(slot) } else { rotate_left(slot) }
+}
+
+i64 hash(&?*Tree t, i64 depth) {
+    if some(n) = &*t {
+        (hash(&n.left, depth + 1) * 31 + n.key * depth + hash(&n.right, depth + 1) * 17) % MOD
+    } else {
+        1
+    }
+}
+
+// unlinks the node behind `p`
+u0 unlink_after(&mut Node p) {
+    mut ?*Node victim = p.next
+    if some(mut v) = victim {
+        p.next = v.next
+    }
+}
+
+u8 main() {
+    mut rng := Rng(42)
+    mut ?*Tree root = none
+    for i in 0..KEYS {
+        insert(&mut root, (rng.next() % 1000000) as i64)
+    }
+    for i in 0..ROTATIONS {
+        r := rng.next()
+        rotate_at(&mut root, r / 16, (r % 12) as i64)
+    }
+    h := hash(&root, 1)
+
+    mut ?*Node head = none
+    for i in 0..LIST {
+        head = some(new Node(i, head))
+    }
+    mut i64 kept = 0
+    mut i64 sum = 0
+    for round in 0..3 {
+        mut ?&mut Node cur = head
+        while some(n) = cur {
+            unlink_after(n)
+            sum = (sum + n.v) % MOD
+            kept += 1
+            cur = n.next
+        }
+    }
+    io::println("surgery % % %", h, kept, sum)
+    0
+}

@@ -1,0 +1,20 @@
+//@ panic: runtime check O
+// A link derived from `t` points below `t` only as long as nothing between the two is moved out. Here the right
+// subtree is moved out after the link into it was made, and then installed through the link: into itself. The
+// static rule for installs beside the place of origin must not apply (the check stays and fails).
+@affine struct Tree(i32 v, ?*Tree left, ?*Tree right)
+
+u0 fold(&mut Tree t) {
+    if some(r) = &mut t.right {
+        mut ?*Tree x = t.right
+        if some(y) = x {
+            r.left = some(y)
+        }
+    }
+}
+
+u8 main() {
+    mut t := new Tree(1, none, some(new Tree(2, none, none)))
+    fold(&mut *t)
+    0
+}
