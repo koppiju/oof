@@ -22,6 +22,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `swap`, or a call given `&mut` access to it is a compile error naming the write and the link; functions returning
   such links pass the duty on to their callers. No runtime checks are added. Overwriting a place at or below the
   target of a link (through a link an accessor returned) no longer counts as destroying that target.
+- Permissions are a type (Q99c): `Permissions` of `std.fs` (from `sal.fs`) says who (`Who::Owner`, `Group`,
+  `Others`) may read, write and execute a file: `readonly()`, `readable(who)`, `set_writable(who, on)`, ... On POSIX
+  the bits stay accessible through `Permissions::from_mode(0o644)` and `p.mode()`; a port for another system maps
+  the type onto its own model. `OpenOptions::mode`, `File::set_permissions`, `Path::set_permissions` and
+  `Metadata::permissions` use it instead of a `u32`. A bare `u32` where a struct is expected that offers a
+  conversion `from_..` taking it is an error whose fix wraps the value: `Permissions::from_mode(0o644)`. Options
+  that ask for no access still open the file for reading (Q99a).
 - Error-path destructors (Q96): a destructor of a linear type marked `@implicit(on_error)` runs where an error
   exit (`f()!`, `oof`) gives a value up, and nowhere else; on every other path the type stays linear, so a
   function that succeeds must still close its handles (`f->close()!`). Tuples and optionals are given up part by

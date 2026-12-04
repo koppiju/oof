@@ -9,17 +9,19 @@ use sal.fs
 use sal.fs::{ OpenFlags }
 
 /// From `sal.fs`: `File`, an open file (`read`, `write`, `read_at`, `write_at`, `seek`, `position`, `set_len`,
-/// `sync`, `sync_data`, `metadata`, `set_permissions` and `close`); `FsErr`, why a file system operation failed;
-/// `Metadata`, the `size`, `kind`, `permissions`, `modified_s` and `modified_ns` of a file; `Kind`, what a path names
-/// (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position for `File::seek`.
-pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek }
+/// `sync`, `sync_data`, `metadata`, `set_permissions`, `close` and `drop`); `FsErr`, why a file system operation
+/// failed; `Metadata`, the `size`, `kind`, `permissions`, `modified_s` and `modified_ns` of a file; `Kind`, what a
+/// path names (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position for `File::seek`; `Permissions`, who may
+/// read, write and execute a file (`Permissions::from_mode(0o644)`, `p.readonly()`), with `Who`, the classes of
+/// users.
+pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek, Permissions, Who }
 
 /// The path type of `std.fs.path`, its separator and the entries of a directory listing. The import binds the module name `path` in this module, so the
 /// parameters here are named `p`.
 pub use .fs.path::{ Path, SEPARATOR, DirEntry }
 
-/// The permission bits a new file gets unless `OpenOptions::mode` says otherwise: read and write for everyone, minus
-/// the process's umask (usually `0o644` then).
+/// The POSIX permission bits a new file gets unless `OpenOptions::mode` says otherwise: read and write for everyone,
+/// minus the process's umask (usually `0o644` then).
 u32 DEFAULT_MODE = 0o666
 
 /// The usual ways to open a file: `File::open(p)` to read, `File::create(p)` to write a new or emptied file,
@@ -47,7 +49,7 @@ impl File {
 /// How to open a file, for the combinations that `File::open`, `File::create` and `File::append` do not cover. Start from
 /// `OpenOptions()`, which asks for nothing, add what is needed and call `open`:
 ///
-///     mut f := fs::OpenOptions().read().write().create_new().mode(0o600).open(p)!
+///     mut f := fs::OpenOptions().read().write().create_new().mode(Permissions::from_mode(0o600)).open(p)!
 ///
 /// A copy: each method returns new options and leaves its receiver as it was.
 @copy
@@ -56,7 +58,9 @@ pub struct OpenOptions(OpenFlags flags)
 impl OpenOptions {
     /// Options that ask for nothing yet: no access (`open` then opens for reading), no creation, new files with the
     /// permissions `0o666` minus the umask.
-    pub Self init() { Self(OpenFlags(false, false, false, false, false, false, DEFAULT_MODE)) }
+    pub Self init() {
+        Self(OpenFlags(false, false, false, false, false, false, Permissions::from_mode(DEFAULT_MODE)))
+    }
 
     /// The options, with reading allowed.
     pub OpenOptions .read() {
@@ -102,11 +106,11 @@ impl OpenOptions {
         OpenOptions(f)
     }
 
-    /// The options, with `mode` as the permission bits of a file that `open` creates (e.g. `0o600`: only the owner
-    /// may read and write it), minus the process's umask. An existing file keeps its permissions.
-    pub OpenOptions .mode(u32 mode) {
+    /// The options, with `p` as the permissions of a file that `open` creates (e.g. `Permissions::from_mode(0o600)`:
+    /// only the owner may read and write it), minus the process's umask. An existing file keeps its permissions.
+    pub OpenOptions .mode(Permissions p) {
         mut f := this.flags
-        f.mode = mode
+        f.permissions = p
         OpenOptions(f)
     }
 

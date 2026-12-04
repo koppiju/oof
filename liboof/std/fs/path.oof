@@ -3,7 +3,7 @@
 // (`p.read_text()`, `p.create_dir_all()`). `std.fs` re-exports `Path`.
 
 use std.fs
-use sal.fs::{ File, Metadata, FsErr, FileKind }
+use sal.fs::{ File, Metadata, FsErr, FileKind, Permissions }
 use sal.fs as sal_fs
 
 /// The separator of path components, `/`.
@@ -58,9 +58,10 @@ impl Path {
     /// those of `metadata`.
     pub Metadata .symlink_metadata() !FsErr { sal_fs::symlink_metadata(*this)! }
 
-    /// Sets the permission bits of the file or directory, following symbolic links, to `mode` (e.g. `0o644`; bits
-    /// above `0o7777` are ignored). Errors: `NOT_FOUND`, `DENIED` (not the owner), `NOT_DIR`, `INVALID`, `OTHER`.
-    pub u0 .set_permissions(u32 mode) !FsErr { sal_fs::set_permissions(*this, mode)! }
+    /// Sets the permissions of the file or directory, following symbolic links, to `p`
+    /// (`Permissions::from_mode(0o644)`, or the `permissions` of its metadata, changed). Errors: `NOT_FOUND`, `DENIED`
+    /// (not the owner), `NOT_DIR`, `INVALID`, `OTHER`.
+    pub u0 .set_permissions(Permissions p) !FsErr { sal_fs::set_permissions(*this, p)! }
 
     /// The absolute form of the path, as a new string, with every symbolic link resolved and without `.` and `..`
     /// components. The path must exist. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
@@ -551,10 +552,10 @@ u64 copy(Path from, Path to) !FsErr {
     n
 }
 
-/// Copies `from` from its position to the end into `to`, then gives `to` the permission bits `permissions` (an
+/// Copies `from` from its position to the end into `to`, then gives `to` the permissions `permissions` (an
 /// existing file keeps its own when it is opened). Returns the number of bytes copied. Both files stay open. The
 /// system copies inside itself where it can (`copy_offloaded`), the rest goes through a buffer (`copy_buffered`).
-u64 copy_rest(&mut File from, &mut File to, u32 permissions) !FsErr {
+u64 copy_rest(&mut File from, &mut File to, Permissions permissions) !FsErr {
     mut total := copy_offloaded(from, to)!
     total +|= copy_buffered(from, to)!
     to.set_permissions(permissions)!

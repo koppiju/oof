@@ -1,0 +1,3 @@
+read 3 bytes
+writing fails: true
+written 0

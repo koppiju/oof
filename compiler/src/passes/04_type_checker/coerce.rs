@@ -7,6 +7,8 @@ use super::place::PlaceMut;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
 use super::numeric_notes::{inexact_int_literal_notes, numeric_mismatch_notes};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Fix};
 use crate::datastructures::types::ty::{ErrsetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
 use crate::datastructures::types::numeric::NumClass;
@@ -585,6 +587,10 @@ impl<'p> Checker<'p> {
             Ok(d) => return self.diags.push(d),
             Err(d) => d,
         };
+        if let Some(f) = self.conversion_function(e, to) {
+            let d = self.conversion_function_hint(d, e, f);
+            return self.diags.push(d);
+        }
         let source = self.expectation_source(span);
         let hinted = notes.iter().any(|n| n.starts_with("hint: "));
         d = notes.into_iter().fold(d, Diag::note);
@@ -600,6 +606,66 @@ impl<'p> Checker<'p> {
             });
         }
         self.diags.push(d);
+    }
+
+    /// A public associated function `from_..` of the struct or enum `to` that converts the value `e` into it: it takes
+    /// one parameter, to which `e` converts, and returns `to` (`Permissions::from_mode(0o644)` where a `Permissions`
+    /// is expected). The first by name if several do.
+    fn conversion_function(&mut self, e: ExprId, to: TyId) -> Option<DefId> {
+        let to = self.resolve(to);
+        if !matches!(self.kind_of(to), TyKind::Struct { .. } | TyKind::Enum { .. }) {
+            return None;
+        }
+        let mut candidates: Vec<(String, DefId)> = (self.fns.iter())
+            .filter(|(f, sig)| {
+                let decl = self.program.def(**f);
+                sig.self_ty == Some(to)
+                    && sig.receiver.is_none()
+                    && sig.errset.is_none()
+                    && sig.params.len() == 1
+                    && sig.ret == to
+                    && decl.name.starts_with("from_")
+                    && (decl.is_pub || decl.module == self.module)
+            })
+            .map(|(f, _)| (self.program.def(*f).name.clone(), *f))
+            .collect();
+        candidates.sort();
+        candidates.into_iter().map(|(_, f)| f).find(|f| {
+            let param = self.fns[f].params[0].ty;
+            self.coerce_rank(e, param).is_some()
+        })
+    }
+
+    /// The hint and fix of converting the value `e` with the function `f` (see [`Self::conversion_function`]): wrap it
+    /// in a call, after importing the type if its name is not visible here.
+    fn conversion_function_hint(&mut self, d: Diag, e: ExprId, f: DefId) -> Diag {
+        let ty = self.fns[&f].ret;
+        let (TyKind::Struct { def, .. } | TyKind::Enum { def, .. }) = self.kind_of(ty) else { return d };
+        let (tn, fname) = (self.program.def(def).name.clone(), self.program.def(f).name.clone());
+        let span = self.ex(e).span;
+        let text = self.program.module(self.module).source[span.lo..span.hi].to_string();
+        let call = format!("{tn}::{fname}({text})");
+        let d = d.note(format!("`{tn}` is a type of its own; `{tn}::{fname}` converts a value into one"));
+        if self.program.lookup(self.module, &tn) == Some(Binding::Def(def)) {
+            return d.fix(Fix::replace(format!("convert with `{call}`"), span, call));
+        }
+        let home = self.public_home(def);
+        d.hint(format!("convert with `{call}`, after importing the type: `use {home}::{{ {tn} }}`"))
+    }
+
+    /// The module to import the item `def` from: a loaded module of `std` that offers it under its name (a re-export
+    /// of an item of `sal`), else the module that declares it.
+    fn public_home(&self, def: DefId) -> String {
+        let name = &self.program.def(def).name;
+        let mut std_homes: Vec<&str> = (self.program.modules.iter())
+            .filter(|m| m.name.starts_with("std.") && self.program.lookup(m.id, name) == Some(Binding::Def(def)))
+            .map(|m| m.name.as_str())
+            .collect();
+        std_homes.sort();
+        match std_homes.first() {
+            Some(m) => m.to_string(),
+            None => self.program.module(self.program.def(def).module).name.clone(),
+        }
     }
 
     /// Brings the operands of a binary operator to a common type: equal types, or one operand implicitly
