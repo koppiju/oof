@@ -161,8 +161,9 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   (`@linear(R)`, like `BufReader`) over linear and affine values, optionals, tuples and `DtPair`. Workers store links
   into the handles' objects in `k`, fail at random points (`dt_fail(..)!`, `oof`, rethrows from `catch`, a failing
   `finish` or callee), and consume the handles on the success path by `close`, by naming the destructor
-  (`r->drop()`, `DtRes::drop(r)`), through function pointers (`dt_pick`) or by unpacking — so destructors are
-  reached by named calls, by the calls inserted at error exits and through pointers.
+  (`r->drop()`, `DtRes::drop(r)`), through function pointers (`dt_pick`) or by unpacking (link holders too, binding,
+  ignoring or skipping the link) — so destructors are reached by named calls, by the calls inserted at error exits
+  and through pointers.
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves

@@ -335,13 +335,31 @@ impl Scenario {
                     self.line(format!("{var}->drop()"));
                 }
             }
-            // not unpacked by the scenario: unpacking a linear value whose field holds a link leaks the link's count
-            // under full instrumentation (a spurious lifetime failure, see the note on destructor callers)
-            Kind::Lnk => match self.rng.below(3) {
+            Kind::Lnk => match self.rng.below(6) {
                 0 => self.line(format!("DtLnk::drop({var})")),
-                _ => self.line(format!("{var}->drop()")),
+                1 | 2 => self.line(format!("{var}->drop()")),
+                _ => self.unpack_link_holder(&var, &h),
             },
+            Kind::A if self.rng.chance(40) => self.unpack_link_holder(&var, &h),
             Kind::RdA | Kind::A => self.line(format!("discard {var}")),
+        }
+    }
+
+    /// Consumes the value in `var` holding an id and a link (`DtLnk`, `DtA`) by unpacking it, which skips its
+    /// destructor: the link is bound (`h`) and read, ignored, or skipped by `..`.
+    fn unpack_link_holder(&mut self, var: &str, h: &str) {
+        match self.rng.below(3) {
+            0 => {
+                let id = self.fresh("i");
+                self.line(format!("{id}, {h} := {var}"));
+                self.line(format!("cs = (cs + {id}) % 1000"));
+                self.line(format!("if some(z) = {h} {{ cs = (cs + z.v) % 1000 }}"));
+            }
+            1 => {
+                self.line(format!("{h}, _ := {var}"));
+                self.line(format!("cs = (cs + {h}) % 1000"));
+            }
+            _ => self.line(format!("_, .. := {var}")),
         }
     }
 
