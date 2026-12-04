@@ -259,10 +259,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--no-cycle-checks] [--ownership-repr=parent|label] [--diagnostics=pretty|plain] \
-                     [--color=auto|always|never]\n       \
-                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--no-cycle-checks] \
+                     [--strict|--static[=bounds]] [--no-cycle-checks] [--ownership-repr=parent|label|descent] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never]\n       \
+                     oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--no-cycle-checks] \
+                     [--ownership-repr=parent|label|descent] [--diagnostics=pretty|plain] [--color=auto|always|never]\n       \
                      oofc lsp";
 
 /// The form in which `oofc build` and `oofc check` print diagnostics and the text report (`--diagnostics=...`).
@@ -320,7 +320,8 @@ fn parse_build_args(args: &[String], check_only: bool) -> Result<BuildArgs, Stri
             }
             _ if let Some(name) = a.strip_prefix("--ownership-repr=") => {
                 parsed.options.ownership_repr = OwnershipRepr::from_name(name).ok_or_else(|| {
-                    format!("error: unknown ownership representation in `{a}` (expected `parent` or `label`)")
+                    let names: Vec<String> = OwnershipRepr::names().map(|n| format!("`{n}`")).collect();
+                    format!("error: unknown ownership representation in `{a}` (expected one of {})", names.join(", "))
                 })?;
             }
             _ if file.is_none() && !a.starts_with('-') => file = Some(PathBuf::from(a)),

@@ -1,0 +1,19 @@
+//@ panic: runtime check O
+// The destination lies deep inside the moved value: in an element of a growable array of an object that the moved
+// object owns through an enum payload. Every lowering of the ownership check finds it (the parent walk on the way
+// up from the element storage, the descent on the way down from the moved object).
+@affine enum Kid(One(*Tree), Empty)
+@affine struct Slot(i32 tag, ?*Tree held)
+@affine struct Tree(i32 v, Kid kid, [Slot] slots)
+
+u0 put(&mut Slot s, *Tree k) { s.held = some(k) }
+
+u8 main() {
+    mut inner := new Tree(2, Kid::Empty, new [Slot])
+    inner.slots.push(Slot(0, none))
+    inner.slots.push(Slot(1, none))
+    &mut Slot s = &mut inner.slots[1]
+    mut outer := new Tree(1, Kid::One(inner), new [Slot])
+    put(s, outer)                               // `outer` owns the storage `s` points into
+    0
+}

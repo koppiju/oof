@@ -355,6 +355,19 @@ static inline void oofrt_set_storage_parent(oofrt_header *storage, oofrt_header 
 /* O: `owned` must not be `destination` or one of its ownership ancestors */
 void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, const oofrt_site *site);
 
+/* Descent (`--ownership-repr=descent`). An `O` check lowered as a descent visits the heap roots the moved value owns,
+ * transitively, and fails if the destination lies inside one of them. It reads no header. The traversal is
+ * type-specific; the compiler generates it (`oof_within_S_N`) and calls this function per root: the address
+ * `destination` must not lie in the `size` bytes of storage at `storage` (size 0: a root whose type cannot contain
+ * the destination, visited for the roots it owns). */
+static inline void oofrt_check_outside(const void *storage, size_t size, uintptr_t destination,
+                                       const oofrt_site *site) {
+    OOFRT_OWNERSHIP_STEP();
+    if (destination - (uintptr_t)storage < size) {
+        oofrt_fail(site, "moving the owner here would make the object own itself");
+    }
+}
+
 /* Root labels (`--ownership-repr=label`). Invariant: the `root` field of every object whose label some remaining `O`
  * check may read is the header of the root of its ownership tree, or NULL if the object is a root itself. Relabelling
  * the objects below an object is type-specific; the compiler generates that traversal (`oof_relabel_N`). */

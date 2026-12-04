@@ -47,6 +47,7 @@
 //! - `destruction.rs`: destroy glue and the glue of the destruction-group phases,
 //! - `headers.rs`: header expressions and allocation functions of heap roots, by root type,
 //! - `ownership.rs`: ownership glue (`o`, `O`) for the ownership parents and root labels,
+//! - `descent.rs`: the glue of the ownership checks lowered as a descent of the moved value,
 //! - `link_glue.rs`: retain glue for copies of values whose links depend on the variant held (enum payloads),
 //! - `concurrency.rs`: atomic bookkeeping (shared types), context environments, isolation glue,
 //! - `globals.rs`: global variables, their initialization and destruction, the C `main`,
@@ -57,6 +58,7 @@
 mod body;
 mod c_compiler;
 mod concurrency;
+mod descent;
 mod destruction;
 mod globals;
 mod glue;
@@ -70,7 +72,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::datastructures::ir::mir::{self, InstrId};
-use crate::datastructures::layout::{OwnershipPlan, RootHeaders};
+use crate::datastructures::layout::{DescentScope, OwnershipPlan, RootHeaders};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
@@ -102,7 +104,7 @@ pub(crate) struct Cx<'a> {
     pub(crate) program: &'a Program,
     pub(crate) typed: &'a Typed,
     pub(crate) bodies: &'a HashMap<DefId, mir::Body>,
-    /// the lowering of the ownership checks (`ownership.rs`)
+    /// the lowering of the ownership checks (`ownership.rs`, `descent.rs`)
     pub(crate) ownership: &'a OwnershipPlan,
     /// header layouts of the heap root types (`headers.rs`)
     pub(crate) headers: &'a RootHeaders,
@@ -129,6 +131,10 @@ pub(crate) struct Cx<'a> {
     /// ownership glue (`ownership.rs`)
     pub(crate) owner_walk_names: HashMap<(ownership::OwnerWalk, TyId), String>,
     pub(crate) owner_walk_queue: Vec<(ownership::OwnerWalk, TyId)>,
+    /// descent glue (`descent.rs`) and the scopes it has been requested for
+    pub(crate) descent_scopes: Vec<DescentScope>,
+    pub(crate) descent_names: HashMap<descent::DescentGlue, String>,
+    pub(crate) descent_queue: Vec<descent::DescentGlue>,
     /// retain glue (`link_glue.rs`)
     retain_names: HashMap<TyId, String>,
     retain_queue: Vec<TyId>,
@@ -186,6 +192,9 @@ impl<'a> Cx<'a> {
             phase_queue: Vec::new(),
             owner_walk_names: HashMap::new(),
             owner_walk_queue: Vec::new(),
+            descent_scopes: Vec::new(),
+            descent_names: HashMap::new(),
+            descent_queue: Vec::new(),
             retain_names: HashMap::new(),
             retain_queue: Vec::new(),
             iso_names: HashMap::new(),
@@ -280,6 +289,10 @@ impl<'a> Cx<'a> {
             }
             if let Some((walk, ty)) = self.owner_walk_queue.pop() {
                 self.gen_owner_walk_glue(walk, ty);
+                continue;
+            }
+            if let Some(glue) = self.descent_queue.pop() {
+                self.gen_descent_glue(glue);
                 continue;
             }
             if let Some(ty) = self.retain_queue.pop() {

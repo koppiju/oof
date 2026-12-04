@@ -62,20 +62,25 @@ pub enum OwnershipRepr {
     /// every object stores its ownership root (`--ownership-repr=label`): a check compares one label, O(1); moving
     /// an owner relabels the moved subtree, O(size of the subtree), unless its root does not change
     Label,
-    /// nothing is stored: a check descends the subtree of the moved value and looks for the destination, O(size
-    /// of the moved subtree); moving an owner costs nothing. Checks that would have to read shared-mutable storage
-    /// fall back to ownership parents (`passes::hbc::ownership::descent`).
+    /// nothing is stored (`--ownership-repr=descent`): a check descends the subtree of the moved value and looks
+    /// for the destination, O(size of the moved subtree); moving an owner costs nothing. Checks that would have to
+    /// read shared-mutable storage fall back to ownership parents (`passes::hbc::ownership::descent`).
     Descent,
 }
 
 impl OwnershipRepr {
-    /// The representation named on the command line (`parent` or `label`).
+    /// The lowerings with their names on the command line.
+    const NAMED: [(&'static str, OwnershipRepr); 3] =
+        [("parent", OwnershipRepr::Parent), ("label", OwnershipRepr::Label), ("descent", OwnershipRepr::Descent)];
+
+    /// The names accepted on the command line (`--ownership-repr=<name>`).
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        Self::NAMED.iter().map(|(name, _)| *name)
+    }
+
+    /// The representation named on the command line (one of [`Self::names`]).
     pub fn from_name(name: &str) -> Option<OwnershipRepr> {
-        match name {
-            "parent" => Some(OwnershipRepr::Parent),
-            "label" => Some(OwnershipRepr::Label),
-            _ => None,
-        }
+        Self::NAMED.iter().find(|(n, _)| *n == name).map(|(_, repr)| *repr)
     }
 
     /// Whether the header word of the ownership forest holds the root label of the object (otherwise its parent).

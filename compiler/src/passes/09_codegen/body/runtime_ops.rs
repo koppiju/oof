@@ -13,6 +13,22 @@ use crate::passes::codegen::symbols::{AVAIL_PARAM, c_str};
 use crate::passes::codegen::ownership::OwnerWalk;
 
 impl Cx<'_> {
+    /// The ownership check `check` (`O`) of the owners in `owner` that are about to be installed into
+    /// `destination`, in the lowering the plan gives it: a descent of the moved value, or the walk over the
+    /// ownership parents (or the label comparison).
+    fn ownership_check(&mut self, f: &FnCx, check: InstrId, owner: &Place, destination: &Place, site: &str) -> String {
+        let o = self.place(f, owner);
+        let Some(ty) = self.place_ty(&o) else { return String::new() };
+        let (value, site) = (format!("&{}", o.expr), format!("&{site}"));
+        let dest = self.place(f, destination);
+        let walk = match self.ownership.descent(check) {
+            Some(scope) => self.descent_check(scope, ty, &value, &place_address(&dest), &site),
+            None => self.owner_walk(OwnerWalk::NoAncestor, ty, &value, &dest.root, &site),
+        };
+        // the measurement hook of the runtime counts the executed checks
+        if walk.is_empty() { walk } else { format!("OOFRT_OWNERSHIP_CHECK(); {walk}") }
+    }
+
     /// A destruction group (book: `hbc/destruction.md`, "The protocol"): each phase of the protocol on all members
     /// before the next phase starts; the lifetime check only if the group has a site (hybrid borrow checking may
     /// have proven it); uncounted link holders release nothing. Of a shell only the target's storage is checked
@@ -155,13 +171,7 @@ impl Cx<'_> {
                 }
             }
             RtOpKind::CheckNotAncestor { owner, destination } => {
-                let o = self.place(f, owner);
-                let dest = self.root_of(f, destination);
-                let Some(ty) = self.place_ty(&o) else { return String::new() };
-                let (value, site) = (format!("&{}", o.expr), format!("&{site}"));
-                let walk = self.owner_walk(OwnerWalk::NoAncestor, ty, &value, &dest, &site);
-                // the measurement hook of the runtime counts the executed checks
-                if walk.is_empty() { walk } else { format!("OOFRT_OWNERSHIP_CHECK(); {walk}") }
+                self.ownership_check(f, op.id, owner, destination, &site)
             }
             RtOpKind::CheckBounds { index, len } => {
                 let i = self.operand(f, index, None);
@@ -291,4 +301,14 @@ fn moved_conditions(f: &FnCx, fields: &[FieldAvailability]) -> Vec<Option<String
             }
         })
         .collect()
+}
+
+/// C expression (`uintptr_t`) of the address of a place: of its storage, or of the first element of an unsized
+/// slice or array target.
+fn place_address(pc: &PlaceC) -> String {
+    match &pc.ty {
+        PlaceTy::Ty(_) | PlaceTy::Variant { .. } => format!("(uintptr_t)&{}", pc.expr),
+        PlaceTy::SliceTarget { fat, .. } => format!("(uintptr_t)({fat}).ptr"),
+        PlaceTy::BufferTarget { buf, .. } => format!("(uintptr_t)({buf}).data"),
+    }
 }

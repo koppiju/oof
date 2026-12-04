@@ -21,6 +21,9 @@
 //! | `o` | set the parent: O(1) | set the root; if it changed, relabel the subtree: O(subtree) |
 //! | `O` | walk the parents from `h`: O(depth of `h`) | detach the object (see below), compare `h`'s root with it: O(1) |
 //!
+//! The checks lowered as a descent of the moved value do not come here (`descent.rs`); the checks a descent lowering
+//! keeps as walks over the ownership parents do.
+//!
 //! The label check relies on the object being an ownership root when it is installed. MIR construction moves the
 //! value into a temporary first in most cases (whose `o` already made it a root), but `push`, `replace` and `swap`
 //! may install an owner straight out of a heap place; the check then *detaches* the object first, i.e. relabels it as
@@ -163,7 +166,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The pointee type if `ty` is an owner or an optional owner represented as a nullable pointer.
-    fn owner_target(&self, ty: TyId) -> Option<TyId> {
+    pub(crate) fn owner_target(&self, ty: TyId) -> Option<TyId> {
         match self.kind(ty) {
             TyKind::Owner(t) => Some(*t),
             TyKind::Optional(i) if matches!(self.opt_repr(*i), OptRepr::Ptr) => match self.kind(*i) {

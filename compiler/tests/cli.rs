@@ -27,8 +27,9 @@ fn build_accepts_the_ownership_representations() {
             .expect("failed to run the compiler")
             .status
     };
-    assert!(build("parent").success());
-    assert!(build("label").success());
+    for repr in ["parent", "label", "descent"] {
+        assert!(build(repr).success(), "{repr}");
+    }
     assert_eq!(build("pointer").code(), Some(2));
 }
 
@@ -178,10 +179,10 @@ fn no_cycle_checks_removes_and_reports_the_ownership_checks() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), std::fs::read_to_string("tests/programs/header_layout_parent.stdout").unwrap());
 }
 
-/// The measurement hooks of the runtime (`OOFRT_OWNERSHIP_CHECK`, `_STEP`, `_UPDATE`) count the executed ownership
-/// checks, their walk steps and the ownership bookkeeping when a header defining them is force-included.
-#[test]
-fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
+/// The executed ownership checks, their walk steps and the ownership bookkeeping of `ownership_labels.oof` built
+/// with `--ownership-repr=<repr>`, counted by the measurement hooks of the runtime (`OOFRT_OWNERSHIP_CHECK`,
+/// `_STEP`, `_UPDATE`) in a header that is force-included.
+fn ownership_counts(repr: &str) -> [u64; 3] {
     let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-hooks");
     std::fs::create_dir_all(&out_dir).unwrap();
     let counts = out_dir.join("counts.h");
@@ -197,10 +198,11 @@ fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
          #define OOFRT_OWNERSHIP_UPDATE() ((void)oof_counts[2]++)\n",
     )
     .unwrap();
-    let exe = out_dir.join("ownership_labels");
+    let exe = out_dir.join(format!("ownership_labels_{repr}"));
     let build = Command::new(env!("CARGO_BIN_EXE_oofc"))
         .args(["build", "tests/programs/ownership_labels.oof", "-o"])
         .arg(&exe)
+        .arg(format!("--ownership-repr={repr}"))
         .env("OOFC_CFLAGS", format!("-include {}", counts.display()))
         .output()
         .expect("failed to run the compiler");
@@ -209,5 +211,15 @@ fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
     let stderr = String::from_utf8_lossy(&run.stderr);
     let line = stderr.lines().find_map(|l| l.strip_prefix("counts ")).expect("the counts are printed");
     let counts: Vec<u64> = line.split(' ').map(|n| n.parse().unwrap()).collect();
-    assert!(counts.iter().all(|n| *n > 0), "checks, steps and updates: {counts:?}");
+    counts.try_into().expect("three counts")
+}
+
+/// The measurement hooks see every executed check, step and parent update; the descent executes the same checks
+/// as the parent walk.
+#[test]
+fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
+    let parent = ownership_counts("parent");
+    assert!(parent.iter().all(|n| *n > 0), "checks, steps and updates: {parent:?}");
+    let descent = ownership_counts("descent");
+    assert_eq!(descent[0], parent[0], "{descent:?}");
 }
