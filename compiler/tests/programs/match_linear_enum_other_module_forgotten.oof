@@ -1,0 +1,16 @@
+//@ compile-fail: value of linear type `Tag` must be consumed: call `Tag::close`
+// Outside of its module, a by-value `match` does not unpack a linear enum even if its arms name every variant (D117):
+// that would skip its private destructor, so the value must still be consumed by one of its public functions.
+use src.modules.tag::Tag
+
+i32 number(Tag t) {
+    match t {
+        Tag::Num(id) => id,
+        Tag::Empty => 0,
+    }
+}
+
+u8 main() {
+    discard number(Tag::Num(3))
+    0
+}

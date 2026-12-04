@@ -1,0 +1,71 @@
+//@ run
+// A by-value `match` consumes a @linear enum in every arm that names a variant, whatever the types of its payload
+// fields (D117): an arm whose bindings only copy (`A(id, _)`, `A(id, l)`, `A(_, _)`, also inside a tuple) unpacks the enum like
+// one that moves a field out, and the copied fields holding links are destroyed with it, so the targets are
+// destroyed afterwards without a spurious lifetime failure, with full instrumentation as with the optimized one.
+// Matching through a link (`match t` on a `&Tag`, `match &t`) does not consume: the value is dropped afterwards.
+use std.io
+
+struct N(i32 v)
+
+@linear
+enum Tag(A(i32 id, ?&N l), B(&N l), C)
+
+impl Tag {
+    i32 ids(Self self) {
+        match self {
+            Tag::A(id, _) => id,
+            Tag::B(l) => l.v,
+            Tag::C => 0,
+        }
+    }
+    i32 links(Self self) {
+        match self {
+            Tag::A(id, l) => match l { some(x) => id + x.v, none => id },
+            Tag::B(_) => -1,
+            Tag::C => -2,
+        }
+    }
+    i32 skipped(Self self) {
+        match self {
+            Tag::A(_, _) => 1,
+            Tag::B(_) => 2,
+            Tag::C => 3,
+        }
+    }
+}
+
+i32 peek(&Tag t) {
+    match t {
+        Tag::A(id, _) => id,
+        _ => 0,
+    }
+}
+
+i32 both((Tag, Tag) p) {
+    match p {
+        (Tag::A(a, _), Tag::A(b, _)) => a + b,
+        (Tag::A(a, _), Tag::B(_)) => a,
+        (Tag::A(a, _), Tag::C) => a + 1,
+        (Tag::B(l), t) => l.v + t->ids(),
+        (Tag::C, t) => t->skipped(),
+    }
+}
+
+u8 main() {
+    n := new N(1)
+    m := new N(2)
+    io::println(f"{Tag::A(10, some(&*n))->ids()} {Tag::B(&*m)->ids()} {Tag::C->ids()}")
+    io::println(f"{Tag::A(20, some(&*n))->links()} {Tag::A(21, none)->links()} {Tag::B(&*m)->links()}")
+    io::println(f"{Tag::A(30, some(&*m))->skipped()} {Tag::B(&*n)->skipped()} {Tag::C->skipped()}")
+    t := Tag::A(40, some(&*n))
+    io::println(f"{peek(&t)}")
+    k := match &t {
+        Tag::A(id, _) => id + 1,
+        Tag::B(_) | Tag::C => 0,
+    }
+    io::println(f"{k}")
+    t->drop()
+    io::println(f"{both((Tag::A(50, some(&*n)), Tag::A(5, some(&*m))))} {both((Tag::B(&*m), Tag::A(6, none)))}")
+    0
+}

@@ -725,6 +725,34 @@ fn empty_variant_arms_consume_linear_enums() {
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
+/// D117: an arm naming a variant with payload unpacks a linear enum matched by value whatever the types of its payload
+/// fields, so it is consumed on that path even if every binding only copies (or there is none); its copied links are
+/// destroyed with it. An arm that does not unpack (`_`), a match through a link, a pattern condition and a linear enum
+/// with a written destructor (which unpacking would skip) leave it to be consumed otherwise; an affine enum whose
+/// payload is only copied stays usable.
+#[test]
+fn copied_payload_arms_consume_linear_enums() {
+    let tag = "struct N(i32 v)\n@linear enum Tag(A(i32 id, ?&N l), B(i32 x), C)\n";
+    let main = "\nu8 main() { 0 }";
+    let ok = build(&format!("{tag}i32 f(Tag t) {{ match t {{ Tag::A(id, _) => id, Tag::B(_) => 0, Tag::C => 1 }} }}{main}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    assert!(ok.pretty("f").contains("DestroyGroup(["), "{}", ok.pretty("f"));
+    let e = single_error(&format!("{tag}i32 f(Tag t) {{ match t {{ Tag::A(id, _) => id, _ => 0 }} }}{main}"));
+    assert!(e.contains("consumed on some paths only"), "{e}");
+    let e = single_error(&format!("{tag}i32 f(Tag t) {{ match &t {{ Tag::A(id, _) => id, _ => 0 }} }}{main}"));
+    assert!(e.contains("value of linear type `Tag` must be consumed") && !e.contains("some paths"), "{e}");
+    let ok = build(&format!("{tag}i32 f(Tag t) {{ k := match &t {{ Tag::A(id, _) => id, _ => 0 }}\n t->drop()\n k }}{main}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    let ok = build(&format!("{tag}i32 f(Tag t) {{ mut k := 0\n if Tag::A(id, _) = t {{ k = id }}\n t->drop()\n k }}{main}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+    let written = "@linear enum W(A(i32 id), B)\nimpl W {\n u0 drop(Self self) { }\n}\n";
+    let e = single_error(&format!("{written}i32 f(W w) {{ match w {{ W::A(id) => id, W::B => 0 }} }}{main}"));
+    assert!(e.contains("value of linear type `W` must be consumed"), "{e}");
+    let affine = "enum Af(A(i32 id), B(i32 x))\nu0 g(&Af a) { }\n";
+    let ok = build(&format!("{affine}i32 f(Af a) {{ k := match a {{ Af::A(id) => id, Af::B(x) => x }}\n g(&a)\n k }}{main}"));
+    assert!(ok.errors().is_empty(), "{:?}", ok.errors());
+}
+
 /// Growable arrays of linear elements may be destroyed: their destruction is preceded by an emptiness obligation
 /// (D100), which hybrid borrow checking proves or rejects.
 /// Optionals whose payload a pattern took out (or that are `none` on the failing branch) hold no linear value.

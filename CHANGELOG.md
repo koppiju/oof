@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A by-value `match` on a linear enum consumes it in every arm that names a variant, whatever the types of the
+  payload fields: `A(id, _) =>` with a copied `id` unpacks the enum like an arm that moves a field out, and its
+  copied links are released. Before, only arms moving out a field of a move type consumed it, so a linear enum
+  whose payload holds only copy types was reported as "consumed on some paths only". Matching through a link, in a
+  pattern condition or outside the enum's module still consumes nothing.
 - Unpacking a value of a move type (`id, l := v`, `id, _ := v`, `_, .. := v`) releases the links held in its fields
   of copy types (links, optional links, copy structs and tuples of links). With full instrumentation these counts
   were never released, so destroying a target the unpacked value had linked to failed its lifetime check although

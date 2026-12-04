@@ -143,10 +143,12 @@ impl Builder<'_, '_> {
     ///
     /// Moving a payload field out of an enum place consumes the whole enum (book: `expr/match.md`, "Bindings"):
     /// the enum is moved into a temporary first (so that drop elaboration sees the place moved out), the bindings
-    /// take their fields from there, and the fields that no binding moves out are destroyed right away.
+    /// take their fields from there, and the fields that no binding moves out are destroyed right away. The enums
+    /// of `unpacked` are consumed in the same way although no binding moves out of them (see
+    /// [`Self::unpacked_variants`]).
     /// `matched`: the matched expression (the scrutinee), where the views of in-place bindings are explained.
-    pub(super) fn bind(&mut self, mut binds: Vec<Bind>, matched: ExprId) {
-        let consumed = self.consume_enums(&mut binds);
+    pub(super) fn bind(&mut self, mut binds: Vec<Bind>, matched: ExprId, unpacked: Vec<(Place, u32)>) {
+        let consumed = self.consume_enums(&mut binds, unpacked);
         // payload fields moved into bindings (copied fields stay in the enum and are destroyed with the rest)
         let taken: Vec<Place> = binds
             .iter()
@@ -238,39 +240,80 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// An arm of a by-value `match` whose pattern is a variant without payload (`None =>`) unpacks the enum at
-    /// `scrutinee` like an arm binding a payload (D117): the enum is consumed (an empty payload is unpacked entirely,
-    /// D111) and needs no destruction, so a linear enum is consumed on that path too. Only enums whose destructor is
-    /// provided by the compiler are unpacked: that destructor does nothing for an empty payload, so skipping it is
-    /// not observable. Like binding a payload, this skips an explicit destructor, so a linear enum is unpacked only in
-    /// the module that declares it (elsewhere its values are consumed by its functions).
-    pub(super) fn unpack_empty_variant(&mut self, pat: PatId, scrutinee: &Place) {
+    /// The enums that the pattern `pat` of an arm of a by-value `match` on `scrutinee` unpacks although no binding
+    /// moves a payload field out of them, with the matched variant (D117, D111): an enum matched by a variant
+    /// without payload (`None =>`), and a linear enum matched by a variant with payload (`A(id, _) =>`, whatever the
+    /// types of its fields). Both are consumed on that path like an enum a binding moves out of; the payload fields
+    /// no binding moves are destroyed. An affine enum whose payload is only copied stays unchanged (it is destroyed
+    /// later, which is not observable), and so does an enum reached through a link. Elements of a matched tuple are
+    /// visited too.
+    pub(super) fn unpacked_variants(&self, pat: PatId, scrutinee: &Place) -> Vec<(Place, u32)> {
+        let mut found = Vec::new();
+        self.collect_unpacked_variants(pat, scrutinee.clone(), &mut found);
+        found
+    }
+
+    fn collect_unpacked_variants(&self, pat: PatId, place: Place, found: &mut Vec<(Place, u32)>) {
         let pt = self.hir.pat(pat);
-        let PatKind::Const(def) = pt.kind else { return };
-        if self.variant_info(def).is_none() || self.tcx.is_copy(pt.ty) {
-            return;
-        }
-        let e = self.adjust(scrutinee.clone(), pt.ty);
-        let Some(TyKind::Enum { def: enum_def, .. }) = self.place_kind(&e) else { return };
-        let here = self.tcx.def_module(*enum_def) == self.tcx.def_module(self.owner);
-        let dtor = self.tcx.typed.destructor(*enum_def);
-        let provided = dtor.is_none_or(|d| d.provided && (d.implicit || here));
-        let tracked = e.global.is_none() && self.tcx.tracked_prefix_len(&self.body.locals, &e) == e.projection.len();
-        if provided && tracked {
-            let t = self.unpacked_temp(e.clone(), self.place_ty_id(&e));
-            self.push(StatementKind::StorageDead(t));
+        let place = self.adjust(place, pt.ty);
+        match &pt.kind {
+            PatKind::Const(def) | PatKind::Variant { def, .. } => {
+                let Some((_, vi, _, _)) = self.variant_info(*def) else { return };
+                let payload = matches!(pt.kind, PatKind::Variant { .. });
+                if self.unpackable_without_moves(&place, payload) {
+                    found.push((place, vi));
+                }
+            }
+            PatKind::Tuple(elems) => {
+                for (i, e) in elems.iter().enumerate() {
+                    self.collect_unpacked_variants(*e, place.project(Projection::Field(i as u32)), found);
+                }
+            }
+            _ => {}
         }
     }
 
-    /// Moves every enum that a binding moves a payload field out of into a temporary of its own and redirects the
-    /// bindings of its payload there. Returns the variant place in each temporary and the temporary.
-    fn consume_enums(&mut self, binds: &mut [Bind]) -> Vec<(Place, Local)> {
+    /// Whether matching a variant of the enum at `e` (one with payload if `payload`) unpacks it although nothing
+    /// is moved out: only an enum whose destructor the compiler provides is unpacked, since unpacking skips it (not
+    /// observable for an empty payload, whose destructor does nothing; the payload fields of a linear enum are
+    /// destroyed one by one instead). Like binding a payload, this skips a private destructor, so a linear enum is
+    /// unpacked only in the module that declares it (elsewhere its values are consumed by its functions). The enum
+    /// must be stored where drop elaboration tracks its state.
+    fn unpackable_without_moves(&self, e: &Place, payload: bool) -> bool {
+        let Some(TyKind::Enum { def, .. }) = self.place_kind(e) else { return false };
+        if self.tcx.is_copy(self.place_ty_id(e)) {
+            return false;
+        }
+        let here = self.tcx.def_module(*def) == self.tcx.def_module(self.owner);
+        let unpackable = match self.tcx.typed.destructor(*def) {
+            None => !payload,
+            Some(d) if d.implicit => d.provided && !payload,
+            // linear
+            Some(d) => d.provided && here,
+        };
+        unpackable
+            && e.global.is_none()
+            && self.tcx.tracked_prefix_len(&self.body.locals, e) == e.projection.len()
+    }
+
+    /// Moves every enum that a binding moves a payload field out of, and every enum of `unpacked` (see
+    /// [`Self::unpacked_variants`]), into a temporary of its own and redirects the bindings of its payload there.
+    /// Returns the variant place in each temporary and the temporary.
+    fn consume_enums(&mut self, binds: &mut [Bind], unpacked: Vec<(Place, u32)>) -> Vec<(Place, Local)> {
         let mut consumed: Vec<(Place, u32, Local)> = Vec::new();
         for b in binds.iter() {
             if let Some((e, vi)) = self.moved_payload(b)
                 && !consumed.iter().any(|(c, _, _)| *c == e)
             {
                 self.check_unpackable_here(&e, b.local);
+                let t = self.unpacked_temp(e.clone(), self.place_ty_id(&e));
+                consumed.push((e, vi, t));
+            }
+        }
+        for (e, vi) in unpacked {
+            // a link bound into the payload must keep pointing into the enum
+            let linked = binds.iter().any(|b| b.mode != BindingMode::Value && b.place.starts_with(&e));
+            if !linked && !consumed.iter().any(|(c, _, _)| *c == e) {
                 let t = self.unpacked_temp(e.clone(), self.place_ty_id(&e));
                 consumed.push((e, vi, t));
             }

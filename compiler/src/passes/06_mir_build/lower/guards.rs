@@ -39,7 +39,7 @@ impl Builder<'_, '_> {
     ) -> Vec<Bind> {
         let (links, by_value): (Vec<Bind>, Vec<Bind>) =
             binds.into_iter().partition(|b| matches!(b.mode, BindingMode::Link { .. }));
-        self.bind(links, matched);
+        self.bind(links, matched, Vec::new());
         for b in &by_value {
             self.guard_bindings.insert(b.local, b.place.clone());
         }
