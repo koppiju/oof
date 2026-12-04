@@ -10,9 +10,13 @@
 //! and `programs_interleaved_repr` the interleaved walk. These keep the metadata of roots in the table of the runtime;
 //! `programs_header_metadata` runs every program with the metadata in headers (`--metadata=header`), and
 //! `programs_without_mirrors` without following mirrored back links (`--mirror-tier=off`).
+//!
+//! These tests run in parallel, so every run of a program gets a fresh working directory of its own
+//! ([`ScratchDir`]): programs that create files with fixed names (`Path p = "notes.txt"`) cannot collide.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
 use oof::datastructures::layout::{Metadata, MirrorTier};
@@ -95,12 +99,39 @@ fn unescape(text: &str) -> String {
     out
 }
 
-/// Runs `exe` with `stdin` as its standard input and collects its output.
+/// A fresh, empty working directory for one run of a program, below `TMPDIR` (`std::env::temp_dir`); removed
+/// with everything the program left in it when it is dropped.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    /// A new directory for a run of the executable `exe`, named after it.
+    fn for_run(exe: &Path) -> ScratchDir {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let run = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = exe.file_name().unwrap_or_default().to_string_lossy();
+        let dir = std::env::temp_dir().join(format!("oof-program-{}-{run}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("cannot create {}: {e}", dir.display()));
+        ScratchDir(dir)
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs `exe` in a fresh working directory with `stdin` as its standard input and collects its output.
 fn run_exe(exe: &Path, stdin: &str) -> Result<std::process::Output, String> {
     use std::io::Write as _;
     use std::process::Stdio;
     let cannot = |e: std::io::Error| format!("cannot run {}: {e}", exe.display());
-    let mut child = (Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()))
+    let cwd = ScratchDir::for_run(exe);
+    let mut child = Command::new(exe)
+        .current_dir(&cwd.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(cannot)?;
     // a program that does not read its input may end before it is written
@@ -330,7 +361,9 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
                 eprintln!("skipping: cannot build with {sanitizer} ({name})");
                 return None;
             }
-            let run = Command::new(&exe).envs(env.iter().copied()).output().expect("run the program");
+            let cwd = ScratchDir::for_run(&exe);
+            let run =
+                Command::new(&exe).current_dir(&cwd.0).envs(env.iter().copied()).output().expect("run the program");
             let stderr = String::from_utf8_lossy(&run.stderr);
             // a program that is expected to panic or to exit with a status fails as expected
             let expected = match &d.panic {
