@@ -149,6 +149,9 @@ pub struct Typed {
     /// expressions, folded by the type checker (`docs/language-reference/src/items/globals.md`); the code generator emits them as C
     /// constants instead of initializing them at startup
     pub static_consts: HashMap<DefId, i128>,
+    /// the globals of a linear type that can hold nothing (`?T`, `[T]`): they must be empty when their thread ends,
+    /// a static obligation of hybrid borrow checking (`passes::hbc::linear_globals`)
+    pub linear_globals: HashSet<DefId>,
     /// the globals with initializers, in the order they run (D103): first the globals shared by all threads, before
     /// `main` — those with constant initializers (each after the globals it reads), then those with run-time
     /// initializers, module by module (a module after the modules it uses) in declaration order —, then the `@tls`

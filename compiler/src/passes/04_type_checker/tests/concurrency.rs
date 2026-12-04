@@ -115,8 +115,8 @@ fn smu_globals_with_run_time_initializers() {
     assert!(!t.runtime_inits.contains(&t.init_order[0]), "the constant global `K` comes first");
     assert!(t.init_order[1] < t.init_order[2], "then `b` and `a` in declaration order");
     err_labeled(
-        "struct Conn(u32 fd)\nsmu ?Conn c = none\nu8 main() { 0 }",
-        "the `smu` global `c` of type `?Conn` cannot be destroyed when the program ends",
-        &["`?Conn` holds linear values"],
+        "struct Conn(u32 fd)\nsmu Conn c = Conn(1)\nu8 main() { 0 }",
+        "the `smu` global `c` of type `Conn` cannot be destroyed when the program ends",
+        &["`Conn` holds linear values"],
     );
 }

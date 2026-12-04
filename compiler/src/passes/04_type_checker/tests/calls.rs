@@ -128,19 +128,17 @@ fn globals_with_run_time_initializers() {
     ok("@tls mut u32 t = 1\n@tls mut u32 u = t + 1\nu8 main() { 0 }");
 }
 
-/// D103: the globals are destroyed implicitly (the `@tls` ones when their thread ends), so their types are affine.
+/// The globals are destroyed implicitly (the `@tls` ones when their thread ends), so their types are affine — or
+/// able to hold nothing (`?T`, `[T]`): such a linear global must be empty then (a static obligation, `hbc`).
 #[test]
 fn globals_must_be_destroyable() {
     let conn = "struct Conn(u32 fd)\n";
+    let t = ok(&format!("{conn}[Conn] conns = new [Conn]\n@tls mut ?Conn c = none\nu8 main() {{ 0 }}"));
+    assert_eq!(t.linear_globals.len(), 2);
     err_labeled(
-        &format!("{conn}[Conn] conns = new [Conn]\nu8 main() {{ 0 }}"),
-        "the global `conns` of type `[Conn]` cannot be destroyed when the program ends",
-        &["`[Conn]` holds linear values"],
-    );
-    err_labeled(
-        &format!("{conn}@tls mut ?Conn c = none\nu8 main() {{ 0 }}"),
-        "the `@tls` global `c` of type `?Conn` cannot be destroyed when its thread ends",
-        &["`?Conn` holds linear values"],
+        &format!("{conn}@tls mut Conn c = Conn(1)\nu8 main() {{ 0 }}"),
+        "the `@tls` global `c` of type `Conn` cannot be destroyed when its thread ends",
+        &["`Conn` holds linear values"],
     );
     ok("@affine struct Conn(u32 fd)\n@tls mut ?Conn c = none\n[Conn] conns = new [Conn]\nu8 main() { 0 }");
 }

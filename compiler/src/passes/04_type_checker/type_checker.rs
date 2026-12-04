@@ -154,6 +154,8 @@ pub(super) struct Checker<'p> {
     statics: HashMap<DefId, (TyId, hir::Body)>,
     /// folded values of constant globals (see [`Typed::static_consts`])
     static_consts: HashMap<DefId, i128>,
+    /// the linear globals that must be empty when their thread ends (see [`Typed::linear_globals`])
+    linear_globals: HashSet<DefId>,
     /// see [`Typed::init_order`]
     init_order: Vec<DefId>,
     /// see [`Typed::runtime_inits`]
@@ -213,6 +215,7 @@ impl<'p> Checker<'p> {
             static_tys: HashMap::new(),
             statics: HashMap::new(),
             static_consts: HashMap::new(),
+            linear_globals: HashSet::new(),
             init_order: Vec::new(),
             runtime_inits: HashSet::new(),
             bodies: HashMap::new(),
@@ -288,6 +291,7 @@ impl<'p> Checker<'p> {
             statics: self.statics,
             contexts: HashMap::new(),
             static_consts: self.static_consts,
+            linear_globals: self.linear_globals,
             init_order: self.init_order,
             runtime_inits: self.runtime_inits,
             bodies: self.bodies,

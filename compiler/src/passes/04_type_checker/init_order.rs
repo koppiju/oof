@@ -10,7 +10,7 @@
 //! its own instances when it starts (the main thread after the shared globals, before `main`). That an initializer
 //! reads only globals initialized before it is checked on the MIR (`mir_build::init_order`), where the calls it
 //! makes are resolved. The globals are destroyed in the reverse order (the `@tls` ones when their thread ends), so
-//! their types must be affine.
+//! their types must be affine, or able to hold nothing and proven empty then (linear globals).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -82,10 +82,16 @@ impl<'p> Checker<'p> {
     }
 
     /// A global is destroyed implicitly — after `main` returns, or a `@tls` one when its thread ends: its type must
-    /// be affine in its module. Linear contents could only be consumed by the program, which the compiler cannot
-    /// prove for a global (D100, D103).
+    /// be affine in its module, or able to hold nothing (`?T`, `[T]`): then the global must be empty when its thread
+    /// ends, which hybrid borrow checking proves (`passes::hbc::linear_globals`). A non-optional linear value can
+    /// never be taken out of a global.
     pub(super) fn require_destroyable_global(&mut self, def: DefId, ty: TyId, item: &ast::Item, s: &ast::StaticItem) {
         if self.affinity(ty).holds_in(self.program.def(def).module) || self.wraps_promise(ty) {
+            return;
+        }
+        let resolved = self.resolve(ty);
+        if matches!(self.kind_of(resolved), TyKind::Optional(_) | TyKind::Buffer(_)) {
+            self.linear_globals.insert(def);
             return;
         }
         let tls = Self::has_attr(&item.attrs, "tls");
@@ -104,7 +110,12 @@ impl<'p> Checker<'p> {
                 "{destroyed}, but linear values cannot be destroyed implicitly, and the compiler cannot prove that \
                  the program consumed them"
             ))
-            .hint("keep the linear values in a local variable and consume them there, or make the type affine");
+            .note("a value is never moved out of a global, so the linear value could never be consumed")
+            .hint(format!(
+                "declare the global optional (`?{ts}`), take the value out with `replace(&mut {0}, none)` and consume \
+                 it before {end}; or keep the linear values in a local variable",
+                s.name.name
+            ));
         self.emit(d);
     }
 

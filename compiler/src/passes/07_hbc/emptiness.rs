@@ -137,7 +137,7 @@ fn mentions(f: &Fact, l: Local) -> bool {
 
 /// The local `n` that the comparison `a op b` compares with 0, and whether it holds iff `n` is not 0 (`0 < n`,
 /// `n > 0`, `n != 0`) or iff it is 0 (`n == 0`).
-fn zero_test(op: BinOp, a: &Operand, b: &Operand) -> Option<(Local, bool)> {
+pub(crate) fn zero_test(op: BinOp, a: &Operand, b: &Operand) -> Option<(Local, bool)> {
     let zero = |o: &Operand| matches!(o, Operand::Const(Const::Int { value: 0, .. }));
     let local = |o: &Operand| o.place().and_then(Place::whole_local);
     match op {

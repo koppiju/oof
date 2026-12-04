@@ -1,0 +1,35 @@
+//@ run
+// Linear globals that can hold nothing are allowed: the program empties them before `main` ends, a static
+// obligation (here by `replace(.., none)`, by popping until `none` inside a `lock` block, and by an `assume`).
+use std.io
+
+struct Conn(i32 id)
+
+u0 close(Conn c) {
+    io::println("close %", c.id)
+    Conn::drop(c)
+}
+
+@tls mut ?Conn current = none
+smu [Conn] pool = new [Conn]
+@tls mut ?Conn spare = none
+
+u0 open_spare() {
+    if some(c) = replace(&mut spare, some(Conn(9))) { close(c) }
+}
+
+u8 main() {
+    if some(c) = replace(&mut current, some(Conn(1))) { close(c) }
+    lock pool as mut p {
+        p.push(Conn(2))
+        p.push(Conn(3))
+    }
+    if some(c) = replace(&mut current, none) { close(c) }
+    lock pool as mut p {
+        while some(c) = p.pop() { close(c) }
+    }
+    open_spare()
+    if some(c) = replace(&mut spare, none) { close(c) }
+    assume spare == none
+    0
+}

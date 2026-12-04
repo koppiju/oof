@@ -55,6 +55,7 @@ impl World {
             tls_statics: Default::default(),
             contexts: HashMap::new(),
             static_consts: HashMap::new(),
+            linear_globals: Default::default(),
             init_order: Vec::new(),
             runtime_inits: Default::default(),
             bodies: HashMap::new(),

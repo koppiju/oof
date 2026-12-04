@@ -29,6 +29,7 @@
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
+//! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
@@ -63,7 +64,9 @@ pub(crate) mod erase;
 pub(crate) mod facts;
 pub(crate) mod feasibility;
 pub(crate) mod headers;
+pub(crate) mod global_writes;
 pub(crate) mod lifetime;
+pub(crate) mod linear_globals;
 pub(crate) mod ownership;
 pub(crate) mod ranges;
 pub(crate) mod summaries;
@@ -125,6 +128,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     // static obligations hold in every mode
     let failure_free = feasibility::failure_free(&rel, &mir.bodies);
     let mut diags = emptiness::check(&rel, program, &mir.bodies, &failure_free);
+    diags.extend(linear_globals::check(&rel, program, &mir.bodies));
     emptiness::remove_obligations(&mut mir.bodies);
     let mut root_headers = RootHeaders::default();
     let mut disabled = HashSet::new();
