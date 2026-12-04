@@ -1,0 +1,23 @@
+//@ panic: L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// The test through `p` finds `x.f` empty, but the direct write to `x` fills it, and `h` links to the new leaf: the
+// store through `p` destroys a linked object. A write to a variable that a link points into ends what is known
+// about the places found through that link, so the store keeps its check (it was once overwritten unchecked, and
+// the last line read freed memory).
+use std.io
+
+struct Leaf(i64 v)
+struct S(?*mut Leaf f)
+struct H(?&Leaf l)
+
+u8 main() {
+    mut x := S(none)
+    mut ?*mut H h = none
+    p := &mut x
+    if some(_q) = &p.f { io::println("some") } else {
+        x.f = some(new Leaf(1))
+        if some(q) = &x.f { h = some(new H(some(&*q))) }
+        p.f = some(new Leaf(2))
+    }
+    if some(k) = &h { if some(q) = k.l { io::println(q.v) } }
+    0
+}

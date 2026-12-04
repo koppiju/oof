@@ -195,10 +195,15 @@ fn tree(left: &str, before: &str) -> String {
 
 /// The number of residual lifetime checks of overwrites in `build` whose description names `field`.
 fn overwrite_checks_in_build(src: &str, field: &str) -> usize {
+    overwrite_checks(src, "build", field)
+}
+
+/// The number of residual lifetime checks of overwrites in the function `def` whose description names `field`.
+fn overwrite_checks(src: &str, def: &str, field: &str) -> usize {
     let o = run(src);
-    let build = o.def("build");
+    let item = o.def(def);
     let overwrite = |e: &&crate::datastructures::instrumentation::Classified| {
-        e.info.id.item == build
+        e.info.id.item == item
             && e.info.id.kind == RtKind::LifetimeCheck
             && e.info.description.contains(&format!("overwriting `{field}`"))
     };
@@ -272,4 +277,27 @@ fn fields_of_an_object_returned_new_are_none() {
     assert_eq!(overwrite_checks_in_build(&recursive_tree("either(d, first)"), "t.right"), 1);
     // an object passed through a parameter is not new to the callee, whatever the caller knew
     assert!(overwrites_checked(&recursive_tree("same(leaf(d))")) > 0);
+}
+
+/// `main` testing `x.f` through the link `p` and, if it is empty, running `write` and storing a new leaf through
+/// `p`; the leaf in `x.f` before the store may be linked from the object `h` owns, which `peek` reads afterwards.
+fn store_through_link(write: &str) -> String {
+    format!(
+        "struct Leaf(i64 v)\nstruct S(?*mut Leaf f)\nstruct H(?&Leaf l)\n\
+         u8 peek(?*mut H h) {{ if some(k) = &h {{ if some(q) = k.l {{ return q.v as u8 }} }}\n 0 }}\n\
+         u8 main() {{ mut x := S(none)\n mut ?*mut H h = none\n p := &mut x\n \
+         if some(_q) = &p.f {{ return 1 }}\n {write}\n \
+         if some(q) = &x.f {{ h = some(new H(some(&*q))) }}\n p.f = some(new Leaf(2))\n peek(h) }}"
+    )
+}
+
+/// A write to a variable changes what a link to the variable finds: the test through `p` no longer shows that the
+/// store through `p` destroys nothing once `x` (or a part of it) has been written directly (regression: the store
+/// was left unchecked, and the program read the destroyed leaf).
+#[test]
+fn a_write_to_a_linked_variable_ends_the_none_facts_behind_links() {
+    assert_eq!(overwrite_checks(&store_through_link(""), "main", "p.f"), 0, "nothing fills `x.f` before the store");
+    for write in ["x.f = some(new Leaf(1))", "x = S(some(new Leaf(1)))"] {
+        assert_eq!(overwrite_checks(&store_through_link(write), "main", "p.f"), 1, "{write}");
+    }
 }
