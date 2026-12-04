@@ -14,9 +14,9 @@ use sal.fs::{ OpenFlags }
 /// (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position for `File::seek`.
 pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek }
 
-/// The path type of `std.fs.path` and its separator. The import binds the module name `path` in this module, so the
+/// The path type of `std.fs.path`, its separator and the entries of a directory listing. The import binds the module name `path` in this module, so the
 /// parameters here are named `p`.
-pub use .fs.path::{ Path, SEPARATOR }
+pub use .fs.path::{ Path, SEPARATOR, DirEntry }
 
 /// The permission bits a new file gets unless `OpenOptions::mode` says otherwise: read and write for everyone, minus
 /// the process's umask (usually `0o644` then).

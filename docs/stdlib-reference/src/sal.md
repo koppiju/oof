@@ -99,7 +99,7 @@ that is too small); `UNSUPPORTED`: the file system does not support the operatio
 | `@copy @impl(Fmt) pub struct Metadata(pub u64 size, pub FileKind kind, pub u32 permissions, pub i64 modified_s, pub u32 modified_ns)` | The size in bytes, the kind, the permission bits (the POSIX mode without the kind, e.g. `0o644`; *since 0.0.9*) and the time of the last modification (seconds and nanoseconds since 1970-01-01 UTC). |
 | `@linear pub struct File` | An open file or pipe end. Linear: it must be closed with `f->close()`. |
 | `@linear pub struct Dir` | An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`. |
-| `@copy pub struct DirEntry(pub usize name_len, pub FileKind kind)` | An entry of a directory: the length of its name, which `next` wrote into the caller's buffer, and its kind. |
+| `@copy pub struct DirEntry(pub usize name_len, pub ?FileKind kind)` | An entry of a directory: the length of its name, which `next` wrote into the caller's buffer, and its kind as the listing reports it (`d_type`; a link is not followed), or `none` where the file system does not report kinds in listings (`DT_UNKNOWN`): `symlink_metadata` tells it then (*optional since 0.0.9*). |
 | `@linear pub struct DirHandle` | An open directory by which its entries are listed, opened and removed relative to it, never through a symbolic link (`openat`, `unlinkat`). Names given to it are single entries (not empty, not `.` or `..`, without `/`; `INVALID` otherwise), so it never reaches outside its directory, whatever another process does to the paths meanwhile. Linear: it must be closed with `h->close()`. *Since 0.0.9.* |
 
 ### Functions

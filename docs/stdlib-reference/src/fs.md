@@ -179,7 +179,26 @@ part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 | `pub u0 .create_dir_all() !FsErr` | Creates the directory and every missing one on the way to it (`mkdir -p`); nothing to do if it exists. *Since 0.0.9.* |
 | `pub u0 .remove_dir_all() !FsErr` | Removes the directory with everything in it (`rm -r`); links inside are removed, not followed, and a link given as the path is removed alone. `NOT_DIR` for a file. Safe when another process changes the tree at the same time: each directory is opened relative to its parent's handle without following links, and each entry removed relative to its directory, so a directory replaced by a link meanwhile is removed as a link and nothing outside the tree is reached. Holds one open descriptor per directory level (`TOO_MANY` beyond the process's limit of open files). *Since 0.0.9.* |
 | `pub u64 .copy(Path to) !FsErr` | Copies the contents and permission bits of the file to `to`, replacing it if it exists; returns the bytes copied. The system copies the data itself where it can, without passing it through the program (`copy_file_range` on Linux, which may share the data between the files on Btrfs and XFS); otherwise, and for the rest after the system stops, through a buffer. *Since 0.0.9.* |
-| `pub [[char]] .read_dir() !FsErr` | The names of the entries of the directory (without `.` and `..`), in the order the system lists them (not sorted). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `OTHER`. |
+| `pub [DirEntry] .read_dir() !FsErr` | The entries of the directory (without `.` and `..`), in the order the system lists them (not sorted), each with its name, path and kind (below). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `TOO_MANY`, `OTHER`. *Entries since 0.0.9; before, the names only.* |
+
+### Directory entries
+
+`p.read_dir()` returns the entries of a directory as `fs::DirEntry` values (*since 0.0.9*), a snapshot of the
+listing: an entry may have been removed or replaced since.
+
+```oof
+for e in dir.read_dir()! {
+    if e.kind()! == fs::Kind::Dir { io::println(f"{e.name()}/") } else { io::println(e.name()) }
+}
+```
+
+| Method | Description |
+|---|---|
+| `pub Path .name()` | The name of the entry in its directory, e.g. `"notes.txt"`. |
+| `pub Path .path()` | The path of the directory, as given to `read_dir`, joined with the name. |
+| `pub Kind .kind() !FsErr` | The kind of the entry itself, not following a symbolic link (`Kind::Symlink` for a link). Most file systems report it in the listing, which costs nothing; where one does not, every call looks it up by the path (`symlink_metadata`) and can fail like that (`NOT_FOUND` for an entry removed since). |
+| `pub Metadata .metadata() !FsErr` | The metadata of the file the entry names, following symbolic links, looked up by its path. |
+| `pub Metadata .symlink_metadata() !FsErr` | The metadata of the entry itself, not following a symbolic link. |
 
 ## Example
 
@@ -237,6 +256,5 @@ false
 
 ## Planned
 
-An `@affine` file type that closes itself (ignoring errors) for scripts; directory entries with their kinds
-(`read_dir` returns the names only); copy offload on macOS (`fcopyfile`, `clonefile`), which copies through a buffer
-there.
+An `@affine` file type that closes itself (ignoring errors) for scripts; copy offload on macOS (`fcopyfile`,
+`clonefile`), where `copy` goes through a buffer.

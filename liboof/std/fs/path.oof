@@ -130,9 +130,53 @@ impl Path {
     /// it goes through a buffer. Errors: those of opening, reading and writing the files (`IS_DIR` for a directory).
     pub u64 .copy(Path to) !FsErr { copy(*this, to)! }
 
-    /// The names of the entries of the directory (without `.` and `..`), in the order the system lists them (not
-    /// sorted). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `OTHER`.
-    pub [[char]] .read_dir() !FsErr { read_dir(*this)! }
+    /// The entries of the directory (without `.` and `..`), in the order the system lists them (not sorted), each
+    /// with its name, its path and its kind: `for e in dir.read_dir()! { .. e.name() .. e.kind()! .. }`. Opens and
+    /// closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `TOO_MANY`, `OTHER`.
+    pub [DirEntry] .read_dir() !FsErr { read_dir(*this)! }
+}
+
+/// An entry of a directory, from `Path::read_dir`: its name, its path (the directory's path joined with the name)
+/// and its kind. A snapshot of the listing: the entry may have been removed or replaced since.
+pub struct DirEntry(
+    /// The directory's path joined with the name.
+    [char] path,
+    /// Where the name starts in `path`.
+    usize name_at,
+    /// The kind from the listing, `none` where the file system does not report it there.
+    ?FileKind listed,
+)
+
+impl DirEntry {
+    /// The name of the entry in its directory, e.g. `"notes.txt"`.
+    pub Path .name() {
+        []char path = this.path
+        at := this.name_at
+        Path name = if at <= path.len { path[at..] } else { path }
+        name
+    }
+
+    /// The path of the entry: the path of the directory, as given to `read_dir`, joined with the name.
+    pub Path .path() {
+        Path p = this.path[..]
+        p
+    }
+
+    /// The kind of the entry itself, not following a symbolic link (`Kind::Symlink` for a link). Most file systems
+    /// report it in the listing, which costs nothing; elsewhere every call looks it up by the entry's path
+    /// (`symlink_metadata`), which fails like that (`NOT_FOUND` for an entry removed since the listing).
+    pub FileKind .kind() !FsErr {
+        if some(kind) = this.listed { return kind }
+        sal_fs::symlink_metadata(this.path)!.kind
+    }
+
+    /// The size, kind, permissions and modification time of the file the entry names, following symbolic links,
+    /// looked up by its path. Errors: those of `Path::metadata`.
+    pub Metadata .metadata() !FsErr { sal_fs::metadata(this.path)! }
+
+    /// The metadata of the entry itself, not following a symbolic link, looked up by its path. Errors: those of
+    /// `Path::metadata`.
+    pub Metadata .symlink_metadata() !FsErr { sal_fs::symlink_metadata(this.path)! }
 }
 
 /// Whether `p` starts with `/`.
@@ -575,17 +619,31 @@ u64 copy_buffered(&mut sal_fs::File from, &mut sal_fs::File to) !FsErr {
     }
 }
 
-/// The names of the entries of the directory `p` (without `.` and `..`), in the order the system lists them (not
-/// sorted). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `OTHER`.
-[[char]] read_dir(Path p) !FsErr {
+/// The entries of the directory `p` (without `.` and `..`), in the order the system lists them (not sorted). Opens
+/// and closes the directory itself.
+[DirEntry] read_dir(Path p) !FsErr {
     mut d := sal_fs::open_dir(p)!
-    mut names := new [[char]]
-    read_names(&mut d, &mut names) catch e {
+    mut entries := new [DirEntry]
+    read_entries(p, &mut d, &mut entries) catch e {
         d->close() catch {}
         oof e
     }
     d->close()!
-    names
+    entries
+}
+
+/// Appends the remaining entries of `d`, the directory `dir`, to `entries`.
+u0 read_entries(Path dir, &mut sal_fs::Dir d, &mut [DirEntry] entries) !FsErr {
+    mut [char; 256] buf = ['\0'; 256]
+    loop {
+        e := d.next(&mut buf)! ?? return
+        n := e.name_len
+        if n <= buf.len {
+            path := join(dir, buf[..n])
+            // the path ends with the name, so the subtraction does not wrap
+            entries.push(DirEntry(path, path.len -% n, e.kind))
+        }
+    }
 }
 
 /// Appends the names of the remaining entries of `d` to `names`.

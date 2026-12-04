@@ -37,8 +37,7 @@ u0 run(Path dir) !fs::FsErr {
     Path b = b_name
     a.rename(b)!
     io::println(f"after rename: {a.exists()} {b.exists()}")
-    names := dir.read_dir()!
-    for n in names { io::println(f"entry {n}") }
+    for e in dir.read_dir()! { io::println(f"entry {e.name()}, kind {e.kind()!}, at {(e.path() as []char) == b_name}") }
     dir.remove_dir() catch e { io::println(f"remove a full directory: {e}") }
     dir.remove_file() catch e { io::println(f"remove a directory as a file: {e}") }
     b.remove_file()!
@@ -182,6 +181,27 @@ u0 tree_with_links(Path dir) !fs::FsErr {
     outside.remove_dir_all()!
 }
 
+// The entries of a directory with their names, paths and kinds; a link is listed as a link.
+u0 listing(Path dir) !fs::FsErr {
+    l_name := dir.join("listed")
+    Path l = l_name
+    (l.join("sub") as Path).create_dir_all()!
+    (l.join("file") as Path).write_text("x")!
+    (l.join("link") as Path).symlink_to("sub")!
+    mut usize files = 0
+    mut usize dirs = 0
+    mut usize links = 0
+    for e in l.read_dir()! {
+        kind := e.kind()!
+        if kind == fs::Kind::File { files += 1 }
+        if kind == fs::Kind::Dir { dirs += 1 }
+        if kind == fs::Kind::Symlink && e.metadata()!.kind == fs::Kind::Dir { links += 1 }
+        if (e.path() as []char) != l.join(e.name()) { io::println(f"wrong path {e.path()}") }
+    }
+    io::println(f"listed: {files} file, {dirs} directory, {links} link to a directory")
+    l.remove_dir_all()!
+}
+
 u8 main() {
     dir := temp_dir()
     run(dir) catch e {
@@ -194,6 +214,11 @@ u8 main() {
         return 1
     }
     trees(dir) catch e {
+        io::println(f"unexpected error {e}")
+        d.remove_dir_all() catch {}
+        return 1
+    }
+    listing(dir) catch e {
         io::println(f"unexpected error {e}")
         d.remove_dir_all() catch {}
         return 1
@@ -217,7 +242,7 @@ u8 main() {
     missing_dir_file.write_text("x") catch e { io::println(f"write into a missing directory: {e}") }
     discard missing_dir.read_dir() catch e {
         io::println(f"list missing: {e}")
-        new [[char]]
+        new [fs::DirEntry]
     }
     0
 }

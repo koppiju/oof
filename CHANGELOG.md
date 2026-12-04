@@ -140,6 +140,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - `p.copy(to)` lets the system copy the data where it can (`copy_file_range` on Linux, which may share the
   blocks on Btrfs and XFS) and copies through a buffer elsewhere, also for files of `/proc`. `sal.fs` has
   `File::copy_range_to`.
+- `p.read_dir()` returns the entries of the directory, `fs::DirEntry`, instead of their names: `e.name()`,
+  `e.path()`, `e.kind()` (from the listing, looked up only where the file system does not report it),
+  `e.metadata()` and `e.symlink_metadata()`. In `sal.fs`, `DirEntry.kind` is optional: `none` where the listing
+  has no kind (`DT_UNKNOWN`) instead of `Other`.
 
 ## 0.0.4 — 2026-11-26
 

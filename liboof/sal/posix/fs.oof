@@ -130,6 +130,12 @@ FileKind kind_of(u8 code) {
     }
 }
 
+/// The kind of a directory entry from the helper's kind code: `none` for 4, a kind the file system did not report.
+?FileKind listed_kind(u8 code) {
+    if code == 4 { return none }
+    kind_of(code)
+}
+
 /// The metadata of a file: its size in bytes, its kind, its permission bits (the POSIX mode without the kind, e.g.
 /// `0o644`: read and write for the owner, read for everyone else) and the time of its last modification
 /// (`modified_s` seconds and `modified_ns` nanoseconds since 1970-01-01 00:00 UTC). A copy: it does not change when
@@ -376,9 +382,10 @@ pub u0 create_dir([]char path) !FsErr {
 pub struct Dir(#mut u8 handle)
 
 /// An entry of a directory, from `Dir::next`: the length of its name, which `next` wrote into the caller's buffer, and
-/// its kind.
+/// its kind as the listing reports it (a symbolic link is not followed), or `none` where the file system does not
+/// report kinds in listings: `symlink_metadata` tells it then.
 @copy
-pub struct DirEntry(pub usize name_len, pub FileKind kind)
+pub struct DirEntry(pub usize name_len, pub ?FileKind kind)
 
 /// Opens the directory `path` for reading its entries. The caller owns the returned handle and must close it. Errors:
 /// `NOT_FOUND`, `DENIED`, `NOT_DIR`, `TOO_MANY`, `INVALID`, `OTHER`.
@@ -395,7 +402,7 @@ impl Dir {
         mut u8 kind = 0
         n := checked(unsafe sys::oofsal_read_dir(this.handle, (name as #mut char) as #mut u8, name.len, &mut kind as #mut u8))!
         if n == 0 { return none }
-        DirEntry(n as usize, kind_of(kind))
+        DirEntry(n as usize, listed_kind(kind))
     }
 
     /// Closes the directory: `d->close()`. Consumes the handle, which is released also when closing fails.
