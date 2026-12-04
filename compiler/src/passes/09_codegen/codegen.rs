@@ -85,6 +85,7 @@ use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
+use crate::passes::hbc::concurrency::shared_types;
 use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
 
@@ -282,7 +283,7 @@ impl<'a> Cx<'a> {
 
     /// Generates the translation unit.
     fn run(&mut self) -> String {
-        self.shared = concurrency::shared_types(self);
+        self.shared = shared_types(&self.tcx(), self.bodies);
         let mut owners: Vec<DefId> = self.bodies.keys().copied().collect();
         owners.sort();
         // constant globals need no initializer function
