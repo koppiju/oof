@@ -64,15 +64,33 @@ pub(crate) fn plan(rel: &TypeRel, bodies: &HashMap<DefId, Body>, repr: Ownership
 /// The scope of the descent of the check "the owners in `owner` are installed into `destination`", or `None` if
 /// the check cannot be lowered as a descent.
 fn descent_scope(rel: &TypeRel, body: &Body, owner: &Place, destination: &Place) -> Option<DescentScope> {
-    let value = rel.place_ty(&body.locals, owner)?;
+    let scope = scope_of(rel, body, destination);
+    (!owns_through_shared_storage(rel, body, owner, &scope)).then_some(scope)
+}
+
+/// The roots a check with the destination `destination` compares and visits.
+fn scope_of(rel: &TypeRel, body: &Body, destination: &Place) -> DescentScope {
     let destinations = dest_roots(rel, body, destination).unwrap_or_else(TySet::all);
     let ancestors = needed_parents(rel, &destinations);
-    let scope = DescentScope {
-        any: destinations.all || ancestors.all,
-        destinations: destinations.set,
-        ancestors: ancestors.set,
-    };
-    (!reads_shared_storage(rel, value, &scope)).then_some(scope)
+    DescentScope { any: destinations.all || ancestors.all, destinations: destinations.set, ancestors: ancestors.set }
+}
+
+/// Whether the value in `owner` may own a root that the destination `destination` may lie in, or own, through
+/// shared-mutable storage: other threads may then install owners below the value at any time (under the lock of
+/// that storage). Such an ownership is invisible to a descent (it does not read shared-mutable storage) and to the
+/// origin facts of a single thread (`origins`).
+pub(super) fn may_own_destination_through_shared_storage(
+    rel: &TypeRel,
+    body: &Body,
+    owner: &Place,
+    destination: &Place,
+) -> bool {
+    owns_through_shared_storage(rel, body, owner, &scope_of(rel, body, destination))
+}
+
+/// See [`may_own_destination_through_shared_storage`], for the roots of `scope`; values of unknown type may.
+fn owns_through_shared_storage(rel: &TypeRel, body: &Body, owner: &Place, scope: &DescentScope) -> bool {
+    rel.place_ty(&body.locals, owner).is_none_or(|value| reads_shared_storage(rel, value, scope))
 }
 
 /// Whether the descent of a value of type `value` in `scope` would read owners stored in shared-mutable storage:

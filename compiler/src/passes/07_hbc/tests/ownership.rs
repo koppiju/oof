@@ -186,6 +186,24 @@ fn ownership_destination_behind_a_stored_link_stays() {
     assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
 }
 
+/// Another thread may install below a value that owns shared-mutable storage: if that storage may own the
+/// destination's storage, the origin facts of this thread prove nothing, also inside one lock block.
+#[test]
+fn ownership_put_back_of_a_value_owning_shared_storage_stays() {
+    let o = run(
+        "@affine struct Inner(?*Node a)\n@affine struct Hold(?*smu Inner held)\n@affine struct Node(i32 v, *smu Hold s)\n\
+         u0 f(&smu Inner l) { lock *l as mut v { mut ?*Node x = v.a\n v.a = x } }\nu8 main() { 0 }",
+    );
+    assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
+    // shared storage that cannot own the destination does not matter
+    let o = run(
+        "@affine struct Node(i32 v, ?*Node next, *smu i64 hits)\n\
+         u0 unlink(&mut Node p) { mut ?*Node victim = p.next\n if some(mut v) = victim { p.next = v.next } }\n\
+         u8 main() { 0 }",
+    );
+    assert!(o.all_proven("unlink", RtKind::OwnershipCheck));
+}
+
 /// The base must not be reassignable through a link to it.
 #[test]
 fn ownership_addressed_base_stays() {

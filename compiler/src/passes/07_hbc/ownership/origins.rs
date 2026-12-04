@@ -52,6 +52,16 @@
 //! the moved local is *addressed* (no link to the local's own storage exists through which it could be
 //! reassigned behind the analysis' back).
 //!
+//! # Other threads
+//!
+//! The facts describe the installs of this thread only. Another thread can install owners only into
+//! shared-mutable storage (contexts receive isolated values; everything else they reach is behind `smu`), and it
+//! may do so while this thread holds any other lock, even between the move-out and the install inside one lock
+//! block. If the objects of `x` own shared-mutable storage that may own a root the destination may lie in (or own),
+//! another thread can make them own the destination at any time, so (F) says nothing about such a value. The rule
+//! ([`Ownership::classify`]) therefore does not apply to these values; the type test is the one that keeps a check
+//! from being lowered as a descent (`descent::may_own_destination_through_shared_storage`).
+//!
 //! # What they prove
 //!
 //! Let `x` hold the owners to install, with origin base `b`, and let the destination be `(*r).ρ` with `ρ` through

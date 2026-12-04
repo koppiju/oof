@@ -59,6 +59,8 @@ The compiler proves the rule where it can. It always succeeds when
 
   - owners installed into X (or, through a link, anywhere) must themselves have been taken from below `b`;
   - no function is called and no user destructor runs (they could install anything);
+  - X does not own shared-mutable storage (`smu`) that could own Y's storage: another thread could install
+    below X at any time, also while this thread holds a lock;
   - `b` is not reassigned, and neither `b` nor the local holding X is linked itself;
   - a link made from a place below `b` (`r` above) stops counting as "below `b`" as soon as an owner is moved out
     of a heap object: the object it points into might be the one that was moved out. Take the value first, then

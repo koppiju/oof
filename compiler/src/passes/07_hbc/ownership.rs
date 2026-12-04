@@ -364,9 +364,11 @@ impl<'r> Ownership<'r> {
         {
             return Verdict::Proven;
         }
-        // 4. place of origin
+        // 4. place of origin (the origin facts only see this thread's installs: not for values that may own the
+        // destination through shared-mutable storage, which other threads may write)
         if let Some(t) = owner_local
             && origins.installs_below_origin(rel, self.body, t, dest, &self.addressed)
+            && !descent::may_own_destination_through_shared_storage(rel, self.body, owner, dest)
         {
             return Verdict::Proven;
         }
