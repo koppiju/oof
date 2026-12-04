@@ -1,7 +1,7 @@
 //! Conditions on parameters (D86) and function types.
 
 use super::*;
-use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase, TermStep};
+use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term, TermBase, TermStep};
 
 /// The precondition of parameter `i` of the only function with preconditions.
 fn param_cond(t: &Typed, i: usize) -> Option<CondExpr> {
@@ -33,7 +33,8 @@ fn preconditions_can_use_this_fields_and_globals() {
 fn conditions_are_side_effect_free_comparisons() {
     let call = "u1 f() { true }\nu0 g(u32 a: f()) { }\nu8 main() { 0 }";
     err(call, "this part of a precondition calls a function");
-    err("u0 g(u32 a: a + 1 > 2) { }\nu8 main() { 0 }", "this part of a precondition computes with `+`");
+    err("u0 g(u32 a: a << 1 > 2) { }\nu8 main() { 0 }", "this part of a precondition computes with `<<`");
+    err("u0 g(u32 a: a +% 1 > 2) { }\nu8 main() { 0 }", "this part of a precondition computes with `+%`");
     err("u0 g([]u32 xs, u32 a: xs[0] > a) { }\nu8 main() { 0 }", "indexes a sequence");
     err("u0 g(u32 a: a = 1) { }\nu8 main() { 0 }", "expected");
     err("u0 g(u32 a: a) { }\nu8 main() { 0 }", "this condition is a value of type `u32`, not a `u1`");
@@ -52,6 +53,39 @@ fn condition_operands_have_one_primitive_type() {
     err("struct P(u32 x)\nu0 g(P p: p == p) { }\nu8 main() { 0 }", "but a condition can only compare integers");
     err("u0 g(u1 a: a < true) { }\nu8 main() { 0 }", "`<` cannot compare `u1` values");
     err("struct P(u32 x)\nu0 g(P p: p.y > 0) { }\nu8 main() { 0 }", "has no field `y`");
+}
+
+#[test]
+fn preconditions_compute_with_integer_arithmetic() {
+    let t = ok("u0 g([]u32 a: n * n <= a.len, usize n) { }\nu8 main() { 0 }");
+    let Some(CondExpr::Cmp(CmpOp::Le, Term::Arith { op: ArithOp::Mul, lhs, rhs, .. }, Term::Place { path, .. })) =
+        param_cond(&t, 0)
+    else {
+        panic!("{:?}", param_cond(&t, 0))
+    };
+    assert!(matches!((*lhs, *rhs), (Term::Place { base: TermBase::Arg(1), .. }, Term::Place { base: TermBase::Arg(1), .. })));
+    assert_eq!(path, vec![TermStep::Len]);
+    // a literal takes the type of the other operand; arithmetic of literals is folded
+    let t = ok("u0 g(u8 a: (a + 1) % 4 == 2 * 1 + 1) { }\nu8 main() { 0 }");
+    let Some(CondExpr::Cmp(CmpOp::Eq, Term::Arith { op: ArithOp::Rem, .. }, Term::Int { value: 3, .. })) = param_cond(&t, 0) else {
+        panic!("{:?}", param_cond(&t, 0))
+    };
+    ok("u0 g(i64 a, i64 b: a - b / 2 > -3 * 4) { }\nu8 main() { 0 }");
+}
+
+#[test]
+fn precondition_arithmetic_is_on_integers_of_one_type_and_defined() {
+    err("u0 g(f32 a: a * 2.0 > 1.0) { }\nu8 main() { 0 }", "but arithmetic in a condition is on integers only");
+    err_labeled(
+        "u0 g(u32 a, usize b: a * b > 1) { }\nu8 main() { 0 }",
+        "the operands of `*` have different types: `u32` and `usize`",
+        &["this has type `u32`", "this has type `usize`"],
+    );
+    err("u0 g(u8 a: a < 200 * 2) { }\nu8 main() { 0 }", "this arithmetic of literals does not fit into `u8`");
+    err("u0 g(u32 a: a < 1 / 0) { }\nu8 main() { 0 }", "this arithmetic of literals divides by zero");
+    err("u0 g(u32 a: a + 1) { }\nu8 main() { 0 }", "this condition is a value of type `u32`, not a `u1`");
+    // the condition of a variable compares values only
+    err("u8 main() { u32 x: x + 1 > 2 = 4\n 0 }", "this part of the condition of a variable computes with `+`");
 }
 
 #[test]

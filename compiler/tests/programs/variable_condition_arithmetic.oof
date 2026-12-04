@@ -1,0 +1,7 @@
+//@ compile-fail: this part of the condition of a variable computes with `+`
+// Arithmetic is allowed in preconditions only: the condition of a variable compares values.
+u8 main() {
+    mut u32 x: x + 1 > 2 = 5
+    x = 7
+    0
+}

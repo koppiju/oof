@@ -1,0 +1,17 @@
+//@ panic: runtime check S0001 in main failed: the assumed condition `n * n <= a.len` does not hold
+// The `assume` that establishes an arithmetic precondition is an ordinary runtime check: a matrix that is too
+// short stops the program before the call.
+u0 fill([]mut i64 a: n * n <= a.len, usize n) {
+    for i in 0..n {
+        for j in 0..n { a[i * n + j] = (i + j) as i64 }
+    }
+}
+
+u8 main() {
+    usize n = 3
+    mut a := new [i64]
+    for _ in 0..8 { a.push(0) }
+    assume n * n <= a.len
+    fill(&mut a, n)
+    0
+}

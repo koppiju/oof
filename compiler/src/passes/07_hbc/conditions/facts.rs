@@ -5,6 +5,7 @@
 //! | `Same(a, b)` | a copy or move `a = b`, a length read `a = len(P)`, a whole slice `s = &P[0..]` (`len(s)` is `len(P)`), the edges of a branch or switch on `a` | any action that may change `a` or `b` |
 //! | `Le { a, b, k }` | `a = b + k` / `a = b - k` (checked arithmetic: the result is exact), the edges of a branch on a comparison | the same |
 //! | `Ne(a, b)` | the edges of a branch on `a != b` / `a == b` | the same |
+//! | `Op(d, op, a, b)` | `d = a op b` of integers, `op` one of `+ - * / %` (not a sum or difference with a constant, which `Le` describes): checked arithmetic panics instead of wrapping, unchecked arithmetic is proven exact, so `d` holds the exact result | the same, for `d`, `a`, `b` |
 //! | `Cmp(c, op, a, b)` | `c = a op b`; `c = !d` of a `d` with a comparison (negated) | the same, for `c`, `a`, `b` |
 //! | `Points(l, P)` | `l = &P` (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through |
 //!
@@ -40,7 +41,7 @@ use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, Const, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
-use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase};
+use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term, TermBase};
 use crate::datastructures::types::ty::TyKind;
 
 /// A value the analysis reasons about.
@@ -79,6 +80,9 @@ pub(crate) enum Fact {
     Le { a: Val, b: Val, k: i128, strict: bool },
     /// `a != b` (in order: built by [`Fact::ne`])
     Ne(Val, Val),
+    /// `d` holds the exact result of `a op b` (the operands of `+` and `*` in order: built by [`Fact::op`]); the
+    /// arithmetic of preconditions is known through these (`n * n` is the value of a `d = n * n` computed before)
+    Op { d: Val, op: ArithOp, a: Val, b: Val },
     /// the `u1` local holds whether `a op b` holds (`float`: the operands are floats)
     Cmp { c: Local, op: CmpOp, a: Val, b: Val, float: bool },
     /// the link local points to the place
@@ -100,10 +104,16 @@ impl Fact {
         if b < a { Fact::Ne(b, a) } else { Fact::Ne(a, b) }
     }
 
+    /// The fact that `d` holds `a op b`, with the operands of a commutative operator in order.
+    pub fn op(d: Val, op: ArithOp, a: Val, b: Val) -> Fact {
+        if op.commutative() && b < a { Fact::Op { d, op, a: b, b: a } } else { Fact::Op { d, op, a, b } }
+    }
+
     /// The values the fact mentions (for implied facts, those of the fact; the condition is checked separately).
     pub fn vals(&self) -> Vec<&Val> {
         match self {
             Fact::Same(a, b) | Fact::Le { a, b, .. } | Fact::Ne(a, b) | Fact::Cmp { a, b, .. } => vec![a, b],
+            Fact::Op { d, a, b, .. } => vec![d, a, b],
             Fact::Points(..) => vec![],
             Fact::Implied { fact, .. } => fact.vals(),
         }
@@ -115,6 +125,7 @@ impl Fact {
             Fact::Same(a, b) => Fact::same(f(a), f(b)),
             Fact::Le { a, b, k, strict } => Fact::Le { a: f(a), b: f(b), k: *k, strict: *strict },
             Fact::Ne(a, b) => Fact::ne(f(a), f(b)),
+            Fact::Op { d, op, a, b } => Fact::op(f(d), *op, f(a), f(b)),
             Fact::Cmp { c, op, a, b, float } => Fact::Cmp { c: *c, op: *op, a: f(a), b: f(b), float: *float },
             Fact::Points(l, p) => Fact::Points(*l, p.clone()),
             Fact::Implied { c, value, fact } => Fact::Implied { c: *c, value: *value, fact: Box::new(fact.map_vals(f)) },
@@ -486,9 +497,12 @@ impl<'r> Facts<'r> {
                     (BinOp::Sub, x, Val::Int(k)) if !self.is_float(a) && !x.is_const() => offset(d, x.clone(), -k),
                     // an unsigned remainder is below the divisor (a zero divisor panics first)
                     (BinOp::Rem, _, y) if self.is_unsigned(dest) && *y != d => {
-                        vec![Fact::Le { a: d, b: y.clone(), k: -1, strict: false }]
+                        let below = Fact::Le { a: d.clone(), b: y.clone(), k: -1, strict: false };
+                        let mut out = self.computed(s, d, *op, va.clone(), vb.clone(), a);
+                        out.push(below);
+                        out
                     }
-                    _ => Vec::new(),
+                    _ => self.computed(s, d, *op, va.clone(), vb.clone(), a),
                 }
             }
             // `c = !q`: the negated comparison, and what `q` implies as implied by the other value of `c`
@@ -547,6 +561,28 @@ impl<'r> Facts<'r> {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The fact `Op(d, op, a, b)` of the integer `d = a op b` (`a` is the left operand, to tell floats), unless it is
+    /// a sum or difference with a constant (which the order facts describe exactly) or of two constants; and `d` is
+    /// the same as the results of the same computation before (value numbering: the products of two preconditions
+    /// `n * n <= a.len` and `n * n <= c.len` are one value).
+    fn computed(&self, s: &State, d: Val, op: BinOp, a: Val, b: Val, left: &Operand) -> Vec<Fact> {
+        let Some(op) = ArithOp::of(op) else { return Vec::new() };
+        let offset = matches!(op, ArithOp::Add | ArithOp::Sub) && b.is_const() || op == ArithOp::Add && a.is_const();
+        if self.is_float(left) || offset || (a.is_const() && b.is_const()) {
+            return Vec::new();
+        }
+        let fact = Fact::op(d.clone(), op, a, b);
+        let earlier = s.iter().filter_map(|f| match (f, &fact) {
+            (Fact::Op { d: e, op: o, a: x, b: y }, Fact::Op { a, b, .. }) if o == &op && x == a && y == b && *e != d => {
+                Some(Fact::same(d.clone(), e.clone()))
+            }
+            _ => None,
+        });
+        let mut out: Vec<Fact> = earlier.collect();
+        out.push(fact);
+        out
     }
 
     /// The facts established by the terminator on all its edges (calls); branches add theirs per edge.

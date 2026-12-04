@@ -6,13 +6,18 @@
 //! combines comparisons and `u1` terms with `&&`, `||` and `!`. That fragment is free of side effects by
 //! construction, and the compiler can prove it at every call and write. A literal takes the type of the other
 //! operand (an integer literal also converts to a float type if it is exact there).
+//!
+//! Preconditions may also compute with integer terms of one type: `+`, `-`, `*`, `/`, `%` (Q101; `n * n <= a.len`).
+//! Arithmetic of literals only is folded here, and must be defined (fit into its type, no division by zero).
 
 use super::Checker;
 use super::types::int_suffix_ty;
 use crate::datastructures::ir::ast::{self, BinOp, DeclModifier, UnOp};
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, LocalId};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::conditions::{CmpOp, CondExpr, Condition, ParamNames, Term, TermBase, TermStep};
+use crate::datastructures::types::conditions::{
+    ArithOp, CmpOp, CondExpr, Condition, ParamNames, Term, TermBase, TermStep,
+};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::utils::diag::{Diag, Label};
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
@@ -26,6 +31,9 @@ pub(super) struct CondScope {
     pub globals: GlobalUse,
     /// what the condition belongs to, for messages ("a precondition")
     pub what: &'static str,
+    /// whether the condition may compute with `+`, `-`, `*`, `/`, `%` (preconditions: they are established at each
+    /// call, where the arithmetic is shown to be defined)
+    pub arithmetic: bool,
 }
 
 /// Which globals a condition may read.
@@ -44,9 +52,18 @@ struct Reported;
 
 type Lowered<T> = Result<T, Reported>;
 
-const FRAGMENT: &str = "a condition can compare parameters or variables (also their fields and `.len`), literals and \
-                        globals with `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; \
-                        the compiler proves it at every call and write, so it must stay in this fragment";
+/// What a condition may contain (a note of the errors about the parts outside of it).
+fn fragment(scope: &CondScope) -> &'static str {
+    if scope.arithmetic {
+        "a precondition can compare parameters (also their fields and `.len`), literals and globals, and integer \
+         values computed from them with `+`, `-`, `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine \
+         comparisons with `&&`, `||` and `!`; the compiler proves it at every call, so it must stay in this fragment"
+    } else {
+        "a condition can compare variables (also their fields and `.len`), literals and globals with `==`, `!=`, `<`, \
+         `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!` (arithmetic is allowed in preconditions \
+         only); the compiler proves it at every write, so it must stay in this fragment"
+    }
+}
 
 impl Checker<'_> {
     /// Checks the preconditions of all functions (once the types of the globals are known) and that the functions
@@ -78,6 +95,7 @@ impl Checker<'_> {
             names: vec![(name.name.clone(), TermBase::Var, ty)],
             globals: GlobalUse::Immutable,
             what: "the condition of a variable",
+            arithmetic: false,
         };
         self.lower_condition(cond, &scope)
     }
@@ -95,7 +113,7 @@ impl Checker<'_> {
         for (i, p) in fsig.iter().flat_map(|s| &s.params).enumerate() {
             names.push((p.name.clone(), TermBase::Arg(i as u32 + offset), p.ty));
         }
-        CondScope { names, globals: GlobalUse::Any, what: "a precondition" }
+        CondScope { names, globals: GlobalUse::Any, what: "a precondition", arithmetic: true }
     }
 
     /// An implementation of a trait member may weaken its precondition (require fewer conjuncts), but not strengthen
@@ -144,7 +162,7 @@ impl Checker<'_> {
         let names = params.iter().zip(tys).enumerate().filter_map(|(i, (p, t))| {
             p.name.as_ref().map(|n| (n.name.clone(), TermBase::Arg(i as u32), *t))
         });
-        let scope = CondScope { names: names.collect(), globals: GlobalUse::None, what: "a function type" };
+        let scope = CondScope { names: names.collect(), globals: GlobalUse::None, what: "a function type", arithmetic: true };
         let conds = params.iter().map(|p| p.cond.as_ref().and_then(|c| self.lower_condition(c, &scope)).map(|c| c.expr));
         let conds = conds.collect();
         (conds, ParamNames(params.iter().map(|p| p.name.as_ref().map(|n| n.name.clone())).collect()))
@@ -163,13 +181,13 @@ impl Checker<'_> {
             }
             K::Binary { op, lhs, rhs } if cmp_op(*op).is_some() => self.comparison(cmp_op(*op).unwrap(), lhs, rhs, e, scope),
             _ => {
-                let t = self.place_term(e, scope)?;
+                let t = self.cond_term(e, None, scope)?;
                 let ty = term_ty(&t, self);
                 if self.kind_of(ty) != TyKind::Bool {
                     let ts = self.ty_str(ty);
                     let d = self
                         .err(e.span, format!("this condition is a value of type `{ts}`, not a `u1`"))
-                        .note(FRAGMENT)
+                        .note(fragment(scope))
                         .hint("compare the value, e.g. `x != 0`");
                     self.emit(d);
                     return Err(Reported);
@@ -182,37 +200,17 @@ impl Checker<'_> {
     /// `lhs op rhs` (the comparison `e`): the operands must have the same primitive type; a literal takes the type
     /// of the other operand.
     fn comparison(&mut self, op: CmpOp, lhs: &ast::Expr, rhs: &ast::Expr, e: &ast::Expr, scope: &CondScope) -> Lowered<CondExpr> {
-        let (a, b) = match (is_literal(lhs), is_literal(rhs)) {
-            (false, _) => {
-                let a = self.place_term(lhs, scope)?;
-                let ty = term_ty(&a, self);
-                (a, self.literal_or_place(rhs, Some(ty), scope)?)
-            }
-            (true, false) => {
-                let b = self.place_term(rhs, scope)?;
-                let ty = term_ty(&b, self);
-                (self.literal_term(lhs, Some(ty))?, b)
-            }
-            (true, true) => (self.literal_term(lhs, None)?, self.literal_term(rhs, None)?),
-        };
+        let (a, b) = self.operands(lhs, rhs, scope)?;
         let (ta, tb) = (term_ty(&a, self), term_ty(&b, self));
         let (ka, kb) = (self.kind_of(ta), self.kind_of(tb));
         if !is_comparable(&ka) {
-            return self.non_primitive(lhs.span, ta);
+            return self.non_primitive(lhs.span, ta, scope);
         }
         if !is_comparable(&kb) {
-            return self.non_primitive(rhs.span, tb);
+            return self.non_primitive(rhs.span, tb, scope);
         }
         if ta != tb {
-            let (sa, sb) = (self.ty_str(ta), self.ty_str(tb));
-            let d = self
-                .err(e.span, format!("the operands of `{}` have different types: `{sa}` and `{sb}`", op.symbol()))
-                .local_label(lhs.span, format!("this has type `{sa}`"))
-                .local_label(rhs.span, format!("this has type `{sb}`"))
-                .note("conditions compare values of the same type; there are no conversions in a condition")
-                .hint("compare values of the same type (a literal takes the type of the other operand)");
-            self.emit(d);
-            return Err(Reported);
+            return self.operand_types_differ(op.symbol(), lhs, rhs, e, (ta, tb));
         }
         if ka == TyKind::Bool && !matches!(op, CmpOp::Eq | CmpOp::Ne) {
             let d = self
@@ -225,16 +223,116 @@ impl Checker<'_> {
         Ok(CondExpr::Cmp(op, a, b))
     }
 
-    fn literal_or_place(&mut self, e: &ast::Expr, expected: Option<TyId>, scope: &CondScope) -> Lowered<Term> {
-        if is_literal(e) { self.literal_term(e, expected) } else { self.place_term(e, scope) }
+    /// The operands `lhs` and `rhs` of a comparison or an arithmetic operation. A constant operand (literals only)
+    /// takes the type of the other one, so the other one is lowered first; two constants are typed independently.
+    fn operands(&mut self, lhs: &ast::Expr, rhs: &ast::Expr, scope: &CondScope) -> Lowered<(Term, Term)> {
+        match (is_constant(lhs), is_constant(rhs)) {
+            (true, false) => {
+                let b = self.cond_term(rhs, None, scope)?;
+                let ty = term_ty(&b, self);
+                Ok((self.cond_term(lhs, Some(ty), scope)?, b))
+            }
+            (true, true) => Ok((self.cond_term(lhs, None, scope)?, self.cond_term(rhs, None, scope)?)),
+            (false, _) => {
+                let a = self.cond_term(lhs, None, scope)?;
+                let ty = term_ty(&a, self);
+                Ok((a, self.cond_term(rhs, Some(ty), scope)?))
+            }
+        }
+    }
+
+    /// Reports that the operands `lhs` and `rhs` of the operator `symbol` (in `e`) have the different types `tys`.
+    fn operand_types_differ<T>(&mut self, symbol: &str, lhs: &ast::Expr, rhs: &ast::Expr, e: &ast::Expr, tys: (TyId, TyId)) -> Lowered<T> {
+        let (sa, sb) = (self.ty_str(tys.0), self.ty_str(tys.1));
+        let d = self
+            .err(e.span, format!("the operands of `{symbol}` have different types: `{sa}` and `{sb}`"))
+            .local_label(lhs.span, format!("this has type `{sa}`"))
+            .local_label(rhs.span, format!("this has type `{sb}`"))
+            .note("the operands of a comparison or an operation in a condition have the same type; there are no \
+                   conversions in a condition")
+            .hint("use values of the same type (a literal takes the type of the other operand)");
+        self.emit(d);
+        Err(Reported)
+    }
+
+    /// A term of a condition (of the type `expected`, if it is a literal and that is given): a literal, the value of
+    /// a place or, in a precondition, arithmetic of integer terms.
+    fn cond_term(&mut self, e: &ast::Expr, expected: Option<TyId>, scope: &CondScope) -> Lowered<Term> {
+        use ast::ExprKind as K;
+        match &e.kind {
+            _ if is_literal(e) => self.literal_term(e, expected),
+            K::Paren(x) => self.cond_term(x, expected, scope),
+            K::Binary { op, lhs, rhs } if scope.arithmetic && let Some(op) = ArithOp::of(*op) => {
+                self.arithmetic(op, lhs, rhs, e, expected, scope)
+            }
+            _ => self.place_term(e, scope),
+        }
+    }
+
+    /// `lhs op rhs` (the term `e`) of a precondition: both operands are integers of the same type, which is the type
+    /// of the result. Arithmetic of two literals is folded; it must be defined.
+    fn arithmetic(
+        &mut self,
+        op: ArithOp,
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        e: &ast::Expr,
+        expected: Option<TyId>,
+        scope: &CondScope,
+    ) -> Lowered<Term> {
+        let (a, b) = match (is_constant(lhs), is_constant(rhs), expected) {
+            (true, true, Some(ty)) => (self.cond_term(lhs, Some(ty), scope)?, self.cond_term(rhs, Some(ty), scope)?),
+            _ => self.operands(lhs, rhs, scope)?,
+        };
+        let (ta, tb) = (term_ty(&a, self), term_ty(&b, self));
+        for (side, ty) in [(lhs, ta), (rhs, tb)] {
+            if !matches!(self.kind_of(ty), TyKind::Int(_) | TyKind::Error) {
+                let ts = self.ty_str(ty);
+                let symbol = op.binop().symbol();
+                let d = self
+                    .err(side.span, format!("this operand of `{symbol}` has type `{ts}`, but arithmetic in a condition is on integers only"))
+                    .note("the compiler reasons about integer arithmetic exactly; floats round, and `u1` and `char` values are no numbers")
+                    .hint("compute the value before the call and pass it as a parameter, or compare the integer values themselves");
+                self.emit(d);
+                return Err(Reported);
+            }
+        }
+        if ta != tb {
+            return self.operand_types_differ(op.binop().symbol(), lhs, rhs, e, (ta, tb));
+        }
+        match (&a, &b) {
+            (Term::Int { value: x, .. }, Term::Int { value: y, .. }) => self.folded(op, (*x, *y), ta, e),
+            _ => Ok(Term::Arith { op, lhs: Box::new(a), rhs: Box::new(b), ty: ta }),
+        }
+    }
+
+    /// The value of `x op y` (the literals of the term `e`, of type `ty`), if it is defined.
+    fn folded(&mut self, op: ArithOp, (x, y): (i128, i128), ty: TyId, e: &ast::Expr) -> Lowered<Term> {
+        let TyKind::Int(it) = self.kind_of(ty) else { return Err(Reported) };
+        let (lo, hi) = it.range();
+        match op.apply(x, y) {
+            Some(v) if (lo..=hi).contains(&v) => Ok(Term::Int { value: v, ty }),
+            result => {
+                let why = match result {
+                    None if y == 0 => "divides by zero".to_string(),
+                    _ => format!("does not fit into `{}`, whose values are {lo} ..= {hi}", it.name()),
+                };
+                let d = self
+                    .err(e.span, format!("this arithmetic of literals {why}"))
+                    .note("the arithmetic of a precondition must be defined: it is computed without checks in the function")
+                    .hint("write the value as a literal of the type");
+                self.emit(d);
+                Err(Reported)
+            }
+        }
     }
 
     /// Reports that the term at `span` of type `ty` cannot be compared.
-    fn non_primitive<T>(&mut self, span: Span, ty: TyId) -> Lowered<T> {
+    fn non_primitive<T>(&mut self, span: Span, ty: TyId, scope: &CondScope) -> Lowered<T> {
         let ts = self.ty_str(ty);
         let d = self
             .err(span, format!("this has type `{ts}`, but a condition can only compare integers, floats, `u1` and `char`"))
-            .note(FRAGMENT)
+            .note(fragment(scope))
             .hint("compare a field or the length of the value (`p.x`, `xs.len`)");
         self.emit(d);
         Err(Reported)
@@ -462,7 +560,7 @@ impl Checker<'_> {
                                  or test it in the function's body (`assume` makes it a fact there)",
             _ => "compute the value before and compare it, or test it where it is needed",
         };
-        let d = self.err(e.span, format!("this part of {} {does}", scope.what)).note(FRAGMENT).hint(hint);
+        let d = self.err(e.span, format!("this part of {} {does}", scope.what)).note(fragment(scope)).hint(hint);
         self.emit(d);
         Err(Reported)
     }
@@ -573,7 +671,7 @@ impl Checker<'_> {
 /// The type of a term.
 fn term_ty(t: &Term, cx: &Checker) -> TyId {
     match t {
-        Term::Place { ty, .. } | Term::Int { ty, .. } | Term::Float { ty, .. } => *ty,
+        Term::Place { ty, .. } | Term::Arith { ty, .. } | Term::Int { ty, .. } | Term::Float { ty, .. } => *ty,
         Term::Bool(_) => cx.common.bool,
         Term::Char(_) => cx.common.char,
     }
@@ -582,6 +680,16 @@ fn term_ty(t: &Term, cx: &Checker) -> TyId {
 /// Whether values of the kind can be compared in a condition.
 fn is_comparable(k: &TyKind) -> bool {
     matches!(k, TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Error)
+}
+
+/// Whether `e` is computed from literals only (`3`, `-1`, `2 * 8`): it takes the type of the other operand.
+fn is_constant(e: &ast::Expr) -> bool {
+    use ast::ExprKind as K;
+    match &e.kind {
+        K::Paren(x) => is_constant(x),
+        K::Binary { op, lhs, rhs } if ArithOp::of(*op).is_some() => is_constant(lhs) && is_constant(rhs),
+        _ => is_literal(e),
+    }
 }
 
 /// Whether `e` is a literal (possibly negated or parenthesized).
