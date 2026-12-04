@@ -1,0 +1,17 @@
+//@ compile-fail: a link into a `Res` is created here, and it may be stored where a destructor can read it
+// A link stored in a global may be followed by any destructor: it counts against unpacking `self`.
+use std.io
+struct Leaf(i32 id)
+struct Res(*Leaf l, i32 k)
+impl Res {
+    @implicit pub u0 drop(Self self) {
+        l, k := self
+        io::println(f"res {k} taken apart, leaf {l.id}")
+    }
+}
+@tls mut ?&Res LAST = none
+u8 main() {
+    r := new Res(new Leaf(1), 2)
+    LAST = some(&*r)
+    0
+}
