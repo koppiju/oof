@@ -40,7 +40,7 @@ fn a_descent_needs_no_parent_updates_and_no_parent_word() {
 
 #[test]
 fn the_parent_walk_keeps_the_parent_updates_and_the_parent_word() {
-    for repr in [OwnershipRepr::Parent, OwnershipRepr::Label] {
+    for repr in [OwnershipRepr::Parent, OwnershipRepr::Label, OwnershipRepr::Interleaved] {
         let o = run_repr(&link_program(), HbcMode::Optimized, repr);
         assert!(o.verdicts("link", RtKind::ParentUpdate).iter().any(|v| *v != Verdict::Proven), "{repr:?}");
         assert_eq!(object_layout(&o, "Node"), HeaderLayout::Full, "{repr:?}");
@@ -49,9 +49,12 @@ fn the_parent_walk_keeps_the_parent_updates_and_the_parent_word() {
 
 #[test]
 fn checks_descend_only_with_the_descending_representations() {
-    for (repr, descends) in
-        [(OwnershipRepr::Parent, false), (OwnershipRepr::Label, false), (OwnershipRepr::Descent, true)]
-    {
+    for (repr, descends) in [
+        (OwnershipRepr::Parent, false),
+        (OwnershipRepr::Label, false),
+        (OwnershipRepr::Descent, true),
+        (OwnershipRepr::Interleaved, true),
+    ] {
         for mode in [HbcMode::Optimized, HbcMode::Full] {
             let o = run_repr(&link_program(), mode, repr);
             let scopes = scopes(&o, "link");

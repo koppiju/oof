@@ -355,11 +355,11 @@ static inline void oofrt_set_storage_parent(oofrt_header *storage, oofrt_header 
 /* O: `owned` must not be `destination` or one of its ownership ancestors */
 void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, const oofrt_site *site);
 
-/* Descent (`--ownership-repr=descent`). An `O` check lowered as a descent visits the heap roots the moved value owns,
- * transitively, and fails if the destination lies inside one of them. It reads no header. The traversal is
- * type-specific; the compiler generates it (`oof_within_S_N`) and calls this function per root: the address
- * `destination` must not lie in the `size` bytes of storage at `storage` (size 0: a root whose type cannot contain
- * the destination, visited for the roots it owns). */
+/* Descent (`--ownership-repr=descent`, `interleaved`). An `O` check lowered as a descent visits the heap roots the
+ * moved value owns, transitively, and fails if the destination lies inside one of them. It reads no header. The
+ * traversal is type-specific; the compiler generates it (`oof_within_S_N`) and calls this function per root: the
+ * address `destination` must not lie in the `size` bytes of storage at `storage` (size 0: a root whose type cannot
+ * contain the destination, visited for the roots it owns). */
 static inline void oofrt_check_outside(const void *storage, size_t size, uintptr_t destination,
                                        const oofrt_site *site) {
     OOFRT_OWNERSHIP_STEP();
@@ -367,6 +367,39 @@ static inline void oofrt_check_outside(const void *storage, size_t size, uintptr
         oofrt_fail(site, "moving the owner here would make the object own itself");
     }
 }
+
+/* a descent that gives up after a number of visits (the interleaved walk) */
+typedef struct oofrt_descent {
+    uintptr_t destination;
+    uint64_t budget; /* visits left */
+    const oofrt_site *site;
+} oofrt_descent;
+
+/* one root visited by a bounded descent, see oofrt_check_outside; returns true if the budget is used up: the
+ * descent stops without a result */
+static inline bool oofrt_descent_visit(oofrt_descent *walk, const void *storage, size_t size) {
+    if (walk->budget == 0) {
+        return true;
+    }
+    walk->budget -= 1;
+    oofrt_check_outside(storage, size, walk->destination, walk->site);
+    return false;
+}
+
+/* generated bounded descent of everything a value owns; returns true if the budget ran out */
+typedef bool (*oofrt_descend_fn)(void *value, oofrt_descent *walk);
+
+/* the budget of the first round of an interleaved walk */
+#define OOFRT_INTERLEAVE_BUDGET 8
+
+/* O, interleaved: the heap object `object` (header `owned`, `size` bytes, 0 if the destination cannot lie in an
+ * object of its type) is about to be installed at the address `destination` inside the root `destination_root`. Fails
+ * if the destination lies inside the object or a root it owns. Two exact tests run in turn with doubling budgets, and
+ * the first to finish decides: the walk up the ownership parents from `destination_root` (looking for `owned`) and
+ * the descent `below` of the roots the object owns (NULL: it owns none that can contain the destination). The cost
+ * is O(min(depth of the destination, size of the subtree of the object)). */
+void oofrt_check_interleaved(oofrt_header *owned, void *object, size_t size, oofrt_descend_fn below,
+                             oofrt_header *destination_root, uintptr_t destination, const oofrt_site *site);
 
 /* Root labels (`--ownership-repr=label`). Invariant: the `root` field of every object whose label some remaining `O`
  * check may read is the header of the root of its ownership tree, or NULL if the object is a root itself. Relabelling

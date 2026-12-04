@@ -66,12 +66,20 @@ pub enum OwnershipRepr {
     /// for the destination, O(size of the moved subtree); moving an owner costs nothing. Checks that would have to
     /// read shared-mutable storage fall back to ownership parents (`passes::hbc::ownership::descent`).
     Descent,
+    /// ownership parents as in `parent`, and a check runs the walk up from the destination and the descent of the
+    /// moved value in turn (`--ownership-repr=interleaved`): O(min(depth of the destination, size of the moved
+    /// subtree))
+    Interleaved,
 }
 
 impl OwnershipRepr {
     /// The lowerings with their names on the command line.
-    const NAMED: [(&'static str, OwnershipRepr); 3] =
-        [("parent", OwnershipRepr::Parent), ("label", OwnershipRepr::Label), ("descent", OwnershipRepr::Descent)];
+    const NAMED: [(&'static str, OwnershipRepr); 4] = [
+        ("parent", OwnershipRepr::Parent),
+        ("label", OwnershipRepr::Label),
+        ("descent", OwnershipRepr::Descent),
+        ("interleaved", OwnershipRepr::Interleaved),
+    ];
 
     /// The names accepted on the command line (`--ownership-repr=<name>`).
     pub fn names() -> impl Iterator<Item = &'static str> {
@@ -88,9 +96,9 @@ impl OwnershipRepr {
         self == OwnershipRepr::Label
     }
 
-    /// Whether ownership checks descend the moved value.
+    /// Whether ownership checks descend the moved value, alone or in turn with the walk up from the destination.
     pub fn descends(self) -> bool {
-        self == OwnershipRepr::Descent
+        matches!(self, OwnershipRepr::Descent | OwnershipRepr::Interleaved)
     }
 }
 

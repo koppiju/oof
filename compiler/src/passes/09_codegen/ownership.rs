@@ -21,8 +21,8 @@
 //! | `o` | set the parent: O(1) | set the root; if it changed, relabel the subtree: O(subtree) |
 //! | `O` | walk the parents from `h`: O(depth of `h`) | detach the object (see below), compare `h`'s root with it: O(1) |
 //!
-//! The checks lowered as a descent of the moved value do not come here (`descent.rs`); the checks a descent lowering
-//! keeps as walks over the ownership parents do.
+//! The checks lowered as a descent of the moved value, alone or interleaved with the walk up the ownership parents,
+//! do not come here (`descent.rs`); the checks these lowerings keep as walks over the ownership parents do.
 //!
 //! The label check relies on the object being an ownership root when it is installed. MIR construction moves the
 //! value into a temporary first in most cases (whose `o` already made it a root), but `push`, `replace` and `swap`

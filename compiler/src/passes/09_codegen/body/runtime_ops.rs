@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use super::{FnCx, PlaceC, PlaceTy, local_expr, uncounted_holder};
+use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{
     FieldAvailability, InstrId, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
 };
@@ -14,17 +15,23 @@ use crate::passes::codegen::ownership::OwnerWalk;
 
 impl Cx<'_> {
     /// The ownership check `check` (`O`) of the owners in `owner` that are about to be installed into
-    /// `destination`, in the lowering the plan gives it: a descent of the moved value, or the walk over the
-    /// ownership parents (or the label comparison).
+    /// `destination`, in the lowering the plan gives it: a descent of the moved value, the interleaved walk, or
+    /// the walk over the ownership parents (or the label comparison).
     fn ownership_check(&mut self, f: &FnCx, check: InstrId, owner: &Place, destination: &Place, site: &str) -> String {
         let o = self.place(f, owner);
         let Some(ty) = self.place_ty(&o) else { return String::new() };
         let (value, site) = (format!("&{}", o.expr), format!("&{site}"));
         let dest = self.place(f, destination);
-        let walk = match self.ownership.descent(check) {
-            Some(scope) => self.descent_check(scope, ty, &value, &place_address(&dest), &site),
-            None => self.owner_walk(OwnerWalk::NoAncestor, ty, &value, &dest.root, &site),
-        };
+        let lowered = self.ownership.descent(check).and_then(|scope| {
+            let address = place_address(&dest);
+            match self.ownership.repr() {
+                OwnershipRepr::Interleaved => {
+                    self.interleaved_check(scope, ty, &value, (&dest.root, &address), &site)
+                }
+                _ => Some(self.descent_check(scope, ty, &value, &address, &site)),
+            }
+        });
+        let walk = lowered.unwrap_or_else(|| self.owner_walk(OwnerWalk::NoAncestor, ty, &value, &dest.root, &site));
         // the measurement hook of the runtime counts the executed checks
         if walk.is_empty() { walk } else { format!("OOFRT_OWNERSHIP_CHECK(); {walk}") }
     }

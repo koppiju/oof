@@ -23,6 +23,10 @@
 //! contents of shared-mutable storage. A check whose descent would have to (some `smu` storage below the moved
 //! value holds owners of roots the descent has to visit) is not lowered as a descent: it keeps the parent walk,
 //! and with it the parent updates it observes ([`OwnershipPlan::reads_forest_words`]).
+//!
+//! *Interleaving.* With [`OwnershipRepr::Interleaved`] the ownership parents are maintained as for the parent
+//! walk, and code generation runs both walks in turn for the checks planned here; whichever finishes first
+//! decides. Both are exact, so the combination is.
 
 use std::collections::HashMap;
 

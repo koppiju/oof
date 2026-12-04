@@ -460,14 +460,50 @@ void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
     }
 }
 
+/* the next root on the way up the ownership parents: element storage continues at the holder of the array's handle */
+static oofrt_header *oofrt_parent_step(oofrt_header *h) {
+    return oofrt_is_storage(h) ? oofrt_untag_storage(oofrt_owner_of(h)) : oofrt_owner_of(h);
+}
+
+/* whether the walk up the ownership parents has passed the last root (a frame, a global or a root without parent) */
+static bool oofrt_above_roots(const oofrt_header *h) {
+    return !h || h == OOFRT_FRAME_ROOT;
+}
+
+/* fails the ownership check at `site` (returns only for the test of a predicate) */
+static void oofrt_fail_cycle(const oofrt_site *site) {
+    oofrt_fail(site, "moving the owner here would make the object own itself");
+}
+
 void oofrt_check_not_ancestor(oofrt_header *owned, oofrt_header *destination, const oofrt_site *site) {
-    for (oofrt_header *h = destination; h && h != OOFRT_FRAME_ROOT;) {
+    for (oofrt_header *h = destination; !oofrt_above_roots(h); h = oofrt_parent_step(h)) {
         OOFRT_OWNERSHIP_STEP();
         if (h == owned) {
-            oofrt_fail(site, "moving the owner here would make the object own itself");
+            oofrt_fail_cycle(site);
+            return;
         }
-        /* element storage continues at the holder of the array's handle */
-        h = oofrt_is_storage(h) ? oofrt_untag_storage(oofrt_owner_of(h)) : oofrt_owner_of(h);
+    }
+}
+
+void oofrt_check_interleaved(oofrt_header *owned, void *object, size_t size, oofrt_descend_fn below,
+                             oofrt_header *destination_root, uintptr_t destination, const oofrt_site *site) {
+    oofrt_check_outside(object, size, destination, site);
+    oofrt_header *up = destination_root;
+    for (uint64_t budget = OOFRT_INTERLEAVE_BUDGET;; budget *= 2) {
+        for (uint64_t i = 0; i < budget; i++, up = oofrt_parent_step(up)) {
+            if (oofrt_above_roots(up)) {
+                return; /* the object is no ancestor of the destination */
+            }
+            OOFRT_OWNERSHIP_STEP();
+            if (up == owned) {
+                oofrt_fail_cycle(site);
+                return;
+            }
+        }
+        oofrt_descent walk = {destination, budget, site};
+        if (!below || !below(object, &walk)) {
+            return; /* the descent has visited everything the object owns */
+        }
     }
 }
 

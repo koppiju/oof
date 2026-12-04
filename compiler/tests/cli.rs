@@ -27,7 +27,7 @@ fn build_accepts_the_ownership_representations() {
             .expect("failed to run the compiler")
             .status
     };
-    for repr in ["parent", "label", "descent"] {
+    for repr in ["parent", "label", "descent", "interleaved"] {
         assert!(build(repr).success(), "{repr}");
     }
     assert_eq!(build("pointer").code(), Some(2));
@@ -215,7 +215,7 @@ fn ownership_counts(repr: &str) -> [u64; 3] {
 }
 
 /// The measurement hooks see every executed check, step and parent update; the descent executes the same checks
-/// as the parent walk and no parent update.
+/// as the parent walk and no parent update, the interleaved walk the same checks and parent updates.
 #[test]
 fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
     let parent = ownership_counts("parent");
@@ -223,10 +223,14 @@ fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
     let descent = ownership_counts("descent");
     assert_eq!(descent[0], parent[0], "{descent:?}");
     assert_eq!(descent[2], 0, "{descent:?}");
+    let interleaved = ownership_counts("interleaved");
+    assert_eq!(interleaved[0], parent[0], "{interleaved:?}");
+    assert_eq!(interleaved[2], parent[2], "{interleaved:?}");
 }
 
 /// The lowering of the ownership checks decides which bookkeeping the report lists: with the descent no ownership
-/// parent is maintained, so the report has the same checks and no `o` entry.
+/// parent is maintained, so the report has the same checks and no `o` entry; the interleaved walk keeps the
+/// parents.
 #[test]
 fn the_descent_removes_the_ownership_bookkeeping_from_the_report() {
     let report = |repr: &str| {
@@ -243,4 +247,5 @@ fn the_descent_removes_the_ownership_bookkeeping_from_the_report() {
     assert!(count(&parent, "O") > 0 && count(&parent, "o") > 0, "{parent}");
     assert_eq!(count(&descent, "O"), count(&parent, "O"));
     assert_eq!(count(&descent, "o"), 0, "{descent}");
+    assert_eq!(report("interleaved"), parent);
 }

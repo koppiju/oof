@@ -259,10 +259,12 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--no-cycle-checks] [--ownership-repr=parent|label|descent] \
-                     [--diagnostics=pretty|plain] [--color=auto|always|never]\n       \
+                     [--strict|--static[=bounds]] [--no-cycle-checks] \
+                     [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
+                     [--color=auto|always|never]\n       \
                      oofc check <file.oof> [--report[=text|json]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--no-cycle-checks] \
-                     [--ownership-repr=parent|label|descent] [--diagnostics=pretty|plain] [--color=auto|always|never]\n       \
+                     [--ownership-repr=parent|label|descent|interleaved] [--diagnostics=pretty|plain] \
+                     [--color=auto|always|never]\n       \
                      oofc lsp";
 
 /// The form in which `oofc build` and `oofc check` print diagnostics and the text report (`--diagnostics=...`).

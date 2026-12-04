@@ -130,9 +130,10 @@ impl DescentScope {
 
 /// How each ownership check (`O`) of the program is lowered (decided by `passes::hbc::ownership::descent`).
 ///
-/// With the representations that keep ownership parents or root labels every check reads them. With
-/// [`OwnershipRepr::Descent`] the checks listed here descend the moved value (in the scope given); a check that is
-/// not listed walks the ownership parents, as with [`OwnershipRepr::Parent`].
+/// With the representations that keep nothing but ownership parents or root labels every check reads them. With
+/// [`OwnershipRepr::Descent`] and [`OwnershipRepr::Interleaved`] the checks listed here descend the moved value
+/// (in the scope given; the interleaved walk also reads the parents); a check that is not listed walks the
+/// ownership parents, as with [`OwnershipRepr::Parent`].
 #[derive(Debug, Clone, Default)]
 pub struct OwnershipPlan {
     repr: OwnershipRepr,

@@ -6,8 +6,8 @@
 //! behave identically (stdout, exit status, panic text).
 //!
 //! Every program is tested with every lowering of the ownership checks (`--ownership-repr`): the test `programs`
-//! uses ownership parents, `programs_label_repr` root labels and `programs_descent_repr` the descent of the moved
-//! value.
+//! uses ownership parents, `programs_label_repr` root labels, `programs_descent_repr` the descent of the moved value
+//! and `programs_interleaved_repr` the interleaved walk.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -167,6 +167,11 @@ fn programs_label_repr() {
 #[test]
 fn programs_descent_repr() {
     run_all(OwnershipRepr::Descent);
+}
+
+#[test]
+fn programs_interleaved_repr() {
+    run_all(OwnershipRepr::Interleaved);
 }
 
 /// The concurrent programs (`concurrency_*` with `//@ run`) are free of data races: built with ThreadSanitizer

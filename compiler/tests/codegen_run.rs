@@ -1002,7 +1002,7 @@ fn slices_of_headerless_storage_have_no_root() {
 /// representation detaches the owner before comparing roots.
 #[test]
 fn ownership_check_of_attached_owner() {
-    for repr in [OwnershipRepr::Parent, OwnershipRepr::Label, OwnershipRepr::Descent] {
+    for repr in [OwnershipRepr::Parent, OwnershipRepr::Label, OwnershipRepr::Descent, OwnershipRepr::Interleaved] {
         for cycle in [false, true] {
             let mut w = World::new("");
             w.repr = repr;
