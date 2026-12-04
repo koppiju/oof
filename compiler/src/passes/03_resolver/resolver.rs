@@ -27,12 +27,14 @@ mod library;
 mod parsed;
 mod scope;
 mod sources;
+mod unloaded_traits;
 
 pub use destructors::DROP;
 pub use library::{DEFAULT_PORT, Layer, Library, embedded_files, is_runtime_function, is_stderr_print, module_file};
 use library::{DEPENDENCY_ROOT, ExternRule};
 
 pub use sources::{DiskSources, Overlay, SourceProvider};
+pub use unloaded_traits::{ImplTarget, UnloadedTrait};
 
 /// What a name in a module namespace refers to.
 #[derive(Debug, Clone, PartialEq, Eq)]

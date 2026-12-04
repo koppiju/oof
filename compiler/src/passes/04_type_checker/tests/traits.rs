@@ -238,3 +238,29 @@ fn methods_of_unimported_traits_are_named_with_the_import() {
     assert!(imported.starts_with("use std.io\nuse std.io::{ Write }\n\nu8 main()"), "{imported}");
     ok(&imported);
 }
+
+/// A method of a trait of a library module the program does not load, implemented there for the receiver, is named
+/// with the import too: `File` comes from `sal.fs` (through `std.fs`), its `Read` impl lives in `std.io`.
+#[test]
+fn methods_of_traits_of_unloaded_modules_are_named_with_the_import() {
+    let src = "use std.fs\n\nu8 main() {\n mut f := fs::open(\"a\")!!\n mut [u8] out = []\n f.read_to_end(&mut out)!!\n 0\n}\n";
+    let d = error_with(src, "no method `read_to_end` on type `File`");
+    assert!(d.notes.iter().any(|n| n.contains("the trait `Read` of the module `std.io`")), "{:#?}", d.notes);
+    assert_eq!(d.hints(), vec!["import the trait: `use std.io::{ Read }`"]);
+    let imported = fixed(src, "no method `read_to_end`");
+    assert!(imported.starts_with("use std.fs\nuse std.io::{ Read }\n\nu8 main()"), "{imported}");
+    ok(&imported);
+    // a built-in receiver type, matched by its source form
+    let src = "u8 main() {\n x := 5u8\n h := x.hash_code()\n 0\n}\n";
+    assert_eq!(error_with(src, "no method `hash_code`").hints(), vec!["import the trait: `use std.hash::{ Hash }`"]);
+    ok(&fixed(src, "no method `hash_code`"));
+}
+
+/// The traits of unloaded modules are named only for the types their module implements them for: a type of the
+/// program that happens to share the name of a library type is not one of them.
+#[test]
+fn traits_of_unloaded_modules_need_an_impl_for_the_receiver() {
+    let src = "@copy struct File(u32 fd)\nu8 main() {\n f := File(1)\n mut [u8] out = []\n f.read_to_end(&mut out)\n 0\n}\n";
+    let d = error_with(src, "no method `read_to_end` on type `File`");
+    assert!(d.fixes.is_empty() && !d.notes.iter().any(|n| n.contains("std.io")), "{d:#?}");
+}

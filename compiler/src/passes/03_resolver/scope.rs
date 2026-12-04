@@ -22,13 +22,17 @@ impl Program {
     /// The `use` item that imports the item `def` under its own name: `use std.io::{ Write }`.
     pub fn use_line(&self, def: DefId) -> String {
         let d = self.def(def);
-        format!("use {}::{{ {} }}", self.module(d.module).name, d.name)
+        use_line(&self.module(d.module).name, &d.name)
     }
 
     /// The edit that adds [`Program::use_line`] of `def` to `module`: on a line of its own after the module's last
     /// `use` item, or at the start of the file if it has none.
     pub fn import_edit(&self, module: ModuleId, def: DefId) -> Edit {
-        let line = self.use_line(def);
+        self.import_line_edit(module, self.use_line(def))
+    }
+
+    /// The edit that adds the `use` item `line` to `module` (see [`Program::import_edit`]).
+    pub fn import_line_edit(&self, module: ModuleId, line: String) -> Edit {
         let items = &self.module(module).ast.items;
         let last_use = items.iter().filter(|i| matches!(i.kind, ItemKind::Use(_))).map(|i| i.span.hi).max();
         match last_use {
@@ -36,4 +40,9 @@ impl Program {
             None => Edit { span: Span::new(0, 0), text: format!("{line}\n") },
         }
     }
+}
+
+/// The `use` item that imports the item `name` of the module `module` under its own name: `use std.io::{ Write }`.
+pub(super) fn use_line(module: &str, name: &str) -> String {
+    format!("use {module}::{{ {name} }}")
 }
