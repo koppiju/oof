@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -45,6 +46,20 @@ void *oofport_zalloc(size_t size) { return calloc(1, size ? size : 1); }
 void *oofport_realloc(void *p, size_t size) { return realloc(p, size ? size : 1); }
 
 void oofport_free(void *p) { free(p); }
+
+void *oofport_map_zeroed(size_t size) {
+    void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) {
+        return NULL;
+    }
+#ifdef MADV_NOHUGEPAGE
+    /* by small pages: the table is sparse, a huge page would back mostly untouched cells */
+    madvise(p, size, MADV_NOHUGEPAGE);
+#endif
+    return p;
+}
+
+void oofport_unmap(void *p, size_t size) { munmap(p, size); }
 
 /* ---- panic output and ending the program ------------------------------------------------------------------ */
 

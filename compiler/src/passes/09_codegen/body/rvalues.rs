@@ -176,7 +176,7 @@ impl Cx<'_> {
     fn buffer_slice(&self, scty: &str, ecty: &str, elem: TyId, buf: &str) -> String {
         let data = format!("({buf}).data");
         let root = self.storage_root(elem, &data);
-        format!("(({scty}){{({ecty} *){data}, {root}, ({buf}).len}})")
+        self.new_slice(scty, &format!("({ecty} *){data}"), &root, &format!("({buf}).len"))
     }
 
     /// Value of type `dty` (a link, slice, or optional of those) linking to `pc`.
@@ -197,19 +197,20 @@ impl Cx<'_> {
                     PlaceTy::BufferTarget { elem, buf } => self.buffer_slice(&scty, &ecty, *elem, buf),
                     PlaceTy::Ty(t) => match self.kind(*t).clone() {
                         TyKind::Array { len, .. } => {
-                            format!("(({scty}){{({ecty} *)&{}, {}, {len}}})", pc.expr, pc.root)
+                            self.new_slice(&scty, &format!("({ecty} *)&{}", pc.expr), &pc.root, &len.to_string())
                         }
                         TyKind::Slice { .. } => pc.expr.clone(),
                         TyKind::Buffer(elem) => self.buffer_slice(&scty, &ecty, elem, &pc.expr),
-                        _ => format!("(({scty}){{({ecty} *)&{}, {root}, 1}})", pc.expr),
+                        _ => self.new_slice(&scty, &format!("({ecty} *)&{}", pc.expr), &root, "1"),
                     },
-                    PlaceTy::Variant { .. } => format!("(({scty}){{({ecty} *)&{}, {root}, 1}})", pc.expr),
+                    PlaceTy::Variant { .. } => self.new_slice(&scty, &format!("({ecty} *)&{}", pc.expr), &root, "1"),
                 }
             }
             _ => match &pc.ty {
                 PlaceTy::Ty(_) | PlaceTy::Variant { .. } => self.new_link(dty, &format!("&{}", pc.expr), &root),
-                PlaceTy::SliceTarget { fat, .. } => {
-                    self.new_link(dty, &format!("({fat}).ptr"), &format!("({fat}).root"))
+                PlaceTy::SliceTarget { elem, fat } => {
+                    let root = self.slice_root(*elem, fat);
+                    self.new_link(dty, &format!("({fat}).ptr"), &root)
                 }
                 PlaceTy::BufferTarget { buf, .. } => self.new_link(dty, &format!("&{buf}"), &root),
             },

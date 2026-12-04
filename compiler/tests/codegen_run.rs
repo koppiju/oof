@@ -575,8 +575,12 @@ fn missing_drop_is_detected_by_asan() {
     let c = w.typed.common;
     let own = w.typed.types.owner(true, c.i64);
     let mut b = B::new(main, c.u8, &[]);
-    let o = b.local(own);
-    b.set(o, Rvalue::New(int(1, c.i64)));
+    // two objects: LeakSanitizer may take a copy of the last allocated address that the allocation left on the stack
+    // for a reference to the object
+    for value in [1, 2] {
+        let o = b.local(own);
+        b.set(o, Rvalue::New(int(value, c.i64)));
+    }
     b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
     b.ret();
     w.add(b);
@@ -1047,22 +1051,24 @@ fn slices_of_headerless_storage_have_no_root() {
     assert_eq!(c.matches("oofrt_header_at(").count(), 1, "{c}");
 }
 
-/// Thin links (D135): where hybrid borrow checking proves every link of a target type uncounted, links of it are
-/// plain C pointers and there is no release glue. The owner's list (`append_after_last_node.oof`) keeps no link
-/// counts at all; with full instrumentation the links stay fat.
+/// Links are plain C pointers: a struct that stores links has the layout of the C struct with pointers in their
+/// place, also with full instrumentation, where the links are counted. With headers (`--metadata=header`) only the
+/// links that hybrid borrow checking proves uncounted are (D135). Where no link is counted there is no release glue
+/// either: the owner's list (`append_after_last_node.oof`) keeps no link counts at all.
 #[test]
-fn uncounted_links_are_thin() {
+fn links_are_c_pointers() {
     use oof::datastructures::instrumentation::HbcMode;
+    use oof::datastructures::layout::Metadata;
     use oof::passes::{hbc, mir_build, resolver::load_source, type_checker::check_program};
     use oof::utils::diag::Diags;
     let src = include_str!("programs/append_after_last_node.oof");
-    for mode in [HbcMode::Optimized, HbcMode::Full] {
+    for (mode, metadata) in [HbcMode::Optimized, HbcMode::Full].into_iter().flat_map(|m| [(m, Metadata::Table), (m, Metadata::Header)]) {
         let mut diags = Diags::default();
         let program = load_source(src, &mut diags);
         let typed = check_program(&program, &mut diags);
         assert!(!diags.has_errors());
         let mut mir = mir_build::build(&program, &typed);
-        let checked = hbc::run(&program, &typed, &mut mir, mode.into());
+        let checked = hbc::run(&program, &typed, &mut mir, hbc::Settings { mode, metadata, ..hbc::Settings::default() });
         let c = emit_c(&program, &typed, &mir.bodies, &checked.ownership, &checked.headers);
         let node = c.find("    uint32_t f0; /* value */\n").map(|i| &c[i..]).expect("the struct `Node`");
         let node = &node[..node.find("};").unwrap()];
@@ -1070,10 +1076,16 @@ fn uncounted_links_are_thin() {
             for counting in ["oof_mklink", "oof_release_", "oofrt_release", "oofrt_link"] {
                 assert!(!c.contains(counting), "`{counting}` in\n{c}");
             }
+        }
+        if mode == HbcMode::Optimized || metadata == Metadata::Table {
             let node_ptr = node.lines().find(|l| l.ends_with(" f1; /* next */")).expect("`next`").replace(" f1; /* next */", "");
             assert!(node.ends_with(&format!("{node_ptr} f2; /* prev */\n")), "`prev` is a `Node*`: {node}");
+            assert!(!c.contains("oofrt_link"), "a link with a root word in\n{c}");
         } else {
             assert!(node.contains("oofrt_link f2; /* prev */"), "{node}");
+        }
+        if mode == HbcMode::Full {
+            assert!(c.contains("oofrt_retain"), "full instrumentation counts links:\n{c}");
         }
     }
 }

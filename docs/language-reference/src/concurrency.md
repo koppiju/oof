@@ -521,8 +521,9 @@ The v1 implementation (compiler and runtime `oofrt`):
 - **Threads.** Every context runs on a thread of its own (`pthread_create` when it starts, `pthread_join` when its
   promise is joined or cancelled); there is no thread pool. The block is compiled into a function of its own (named
   `f::context#n` in the report) whose parameters are the variables it uses.
-- **Locks.** The reader-writer lock of shared-mutable storage lives in the header of its storage root (no extra
-  memory). A `lock` block locks all its `smu` targets in the lock order — by level (the inferred position of a global;
+- **Locks.** The reader-writer lock of shared-mutable storage is the access state in the metadata of its storage
+  root ([Runtime checks](hbc/runtime-checks.md#where-the-metadata-lives)): `smu T` is laid out like `T`. A `lock`
+  block locks all its `smu` targets in the lock order — by level (the inferred position of a global;
   all other storage has the greatest level), then by address; a root named twice is locked once. Each thread keeps
   the greatest key it holds per `lock` block it is in (a small stack in thread-local storage, at most 64 nested
   blocks); the check `D` of a nested lock compares the new key with it. A lock through a link finds the level of

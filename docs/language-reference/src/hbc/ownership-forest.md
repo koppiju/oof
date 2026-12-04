@@ -159,8 +159,8 @@ check first relabels it as the root it is about to become.
 ### Descent
 
 *Since 0.0.6.* The descent needs no ownership parent and no bookkeeping: the `o` operations disappear from the
-program and from the report, and the header of the objects loses the parent field (see
-[header elision](runtime-checks.md)) unless another check needs it. The check visits every heap object and every
+program and from the report, and the objects lose the ownership parent in their metadata (see
+[which roots have metadata](runtime-checks.md#which-roots-have-metadata)) unless another check needs it. The check visits every heap object and every
 element storage that X owns, directly or indirectly, and panics if the address of the destination lies inside one
 of them. It reads only the owners stored in these objects.
 
@@ -173,7 +173,7 @@ of them. It reads only the owners stored in these objects.
   A check that would have to look for the destination below shared-mutable storage owned by X keeps the parent walk,
   and the objects it may visit keep their ownership parent and its bookkeeping.
 - The test of [`owns`](assume.md) is not affected: it compares the objects X owns with the root of the destination
-  and keeps the header of these objects.
+  and keeps the metadata of these objects.
 
 ### Interleaved
 
@@ -186,6 +186,6 @@ owner (`*T`, `?*T`); other values use the parent walk.
 
 `parent` is the default: its worst case is bounded by the depth of the checked destination, while the label
 representation's worst case is in the bookkeeping of every move — including moves in code without any remaining
-check. `descent` removes the bookkeeping of every owner move and one header word; its worst case is the size of the
+check. `descent` removes the bookkeeping of every owner move and the ownership parent of every object; its worst case is the size of the
 moved value. The report does not change between `parent`, `label` and `interleaved`; with `descent` it lists no
 ownership bookkeeping except for checks below shared-mutable storage and for the test of `owns`.

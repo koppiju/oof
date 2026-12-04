@@ -17,7 +17,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 |---|---|
 | `--seed S` | seed of the first program; program `i` of the campaign uses seed `S + i` (default 1) |
 | `--count N` | number of programs (default 100) |
-| `--jobs J` | parallel jobs (default 4); each job runs one program at a time (4 compilations + 4 runs) |
+| `--jobs J` | parallel jobs (default 4); each job runs one program at a time (6 compilations + 6 runs) |
 | `--statements N` | approximate maximum number of statements per program (default 36) |
 | `--context-weight W` | weight of context blocks among the statements (default 5; e.g. 20 for a campaign on contexts) |
 | `--graph-percent P` | percentage of programs with graph and callback scenarios (default 30; e.g. 100 for a campaign on them) |
@@ -43,8 +43,9 @@ generator), every violation signature with the seeds that showed it, and the sav
 
 ## Oracle
 
-Every program is compiled in four configurations — `--hbc=full` and `--hbc=optimized`, each with
-`--ownership-repr=parent` and `--ownership-repr=label` — with `OOFC_CFLAGS="-fsanitize=address,undefined ..."`,
+Every program is compiled in six configurations — `--hbc=full` and `--hbc=optimized`, each with
+`--ownership-repr=parent`, with `--ownership-repr=label`, and with `--ownership-repr=parent --metadata=header` (the
+metadata of roots in headers instead of the table of the runtime) — with `OOFC_CFLAGS="-fsanitize=address,undefined ..."`,
 and run with `ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=1` (on macOS without `detect_leaks`: there is
 no LeakSanitizer there, so leaks are not found). The compiler itself runs in a child
 process (the hidden `compile-worker` subcommand), so crashes and hangs are observed, not suffered.
@@ -59,6 +60,7 @@ A program violates the guarantee if
 | `missed-check` | the optimized program runs on where the fully instrumented one fails a check |
 | `mode-divergence` | full and optimized instrumentation differ in stdout, exit status or the failing check |
 | `repr-divergence` | the two ownership representations differ |
+| `metadata-divergence` | the program behaves differently with the metadata of roots in the table and in headers |
 | `spurious-refutation` | the optimized analysis rejects the program (`check ... always fails`, or an access that conflicts with a running context), but the full instrumentation runs the refuted statement without failing (confirmed by re-running with a marker printed before it; a refuted check that may lie in a `catch` fallback, or after a possible early exit from its block, is not confirmed this way and not reported) |
 | `optimized-only-rejection`, `full-only-rejection` | the modes disagree on whether the program is valid for another reason |
 

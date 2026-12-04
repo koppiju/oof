@@ -34,12 +34,14 @@ impl Cx<'_> {
         let _ = write!(out, " oofrt_task *t = oofrt_task_new({run}, e, {result});");
         let _ = write!(out, " oofrt_task_stack(t, {});", stack_usage::context_symbol(s.func));
         for ((i, ty), a) in params.iter().zip(&s.args) {
+            let arg = format!("e->a{i}");
             if let Some(id) = a.isolation {
                 let site = self.site(id, f.module, origin.span.lo);
                 let (value, own_root) = match self.kind(*ty).clone() {
                     TyKind::Link { target, .. } => {
                         let tcty = self.cty_ref(target);
-                        (self.isolation_walk(target, &format!("(({tcty} *)e->a{i}.ptr)"), "&iso"), format!("e->a{i}.root"))
+                        let (address, root) = (self.link_address(*ty, &arg), self.link_root(*ty, &arg));
+                        (self.isolation_walk(target, &format!("(({tcty} *){address})"), "&iso"), root)
                     }
                     _ => (self.isolation_walk(*ty, &format!("&e->a{i}"), "&iso"), "NULL".to_string()),
                 };
@@ -48,7 +50,7 @@ impl Cx<'_> {
             if let Some(id) = a.view {
                 let site = self.site(id, f.module, origin.span.lo);
                 let exclusive = a.mode == CaptureMode::Write;
-                let _ = write!(out, " oofrt_task_view(t, e->a{i}.root, {exclusive}, &{site});");
+                let _ = write!(out, " oofrt_task_view(t, {}, {exclusive}, &{site});", self.link_root(*ty, &arg));
             }
         }
         let _ = write!(out, " oofrt_task_start(t); {} = t; }}", d.expr);

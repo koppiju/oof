@@ -1,8 +1,8 @@
 //! Destruction glue: per-type C functions destroying values.
 //!
-//! - `oof_destroy_N(T *p, oofrt_header *root)` destroys a value completely (user destructors, then the owned
+//! - `oof_destroy_N(T *p)` destroys a value completely (user destructors, then the owned
 //!   objects); used for unelaborated drops.
-//! - `oof_<phase>_N(T *p, oofrt_header *root, const oofrt_site *site)` performs one phase of the destruction-group
+//! - `oof_<phase>_N(T *p, const oofrt_site *site)` performs one phase of the destruction-group
 //!   protocol (book: `hbc/destruction.md`, "The protocol") on a value: `hooks` (user destructors, parents before
 //!   children), `release` (link counts of the links stored in the group), `check` (lifetime check `L` of every heap
 //!   root in the group, with the site of the group's check) and `free`.
@@ -66,14 +66,14 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// Name of the destroy glue `void oof_destroy_N(T *p, oofrt_header *root)` of a type.
+    /// Name of the destroy glue `void oof_destroy_N(T *p)` of a type.
     pub(crate) fn glue(&mut self, ty: TyId) -> String {
         if let Some(name) = self.glue_names.get(&ty) {
             return name.clone();
         }
         let name = format!("oof_destroy_{}", ty.0);
         let cty = self.cty_ref(ty);
-        let _ = writeln!(self.glue_protos, "static void {name}({cty} *p, oofrt_header *root);");
+        let _ = writeln!(self.glue_protos, "static void {name}({cty} *p);");
         self.glue_names.insert(ty, name.clone());
         self.glue_queue.push(ty);
         name
@@ -89,22 +89,21 @@ impl<'a> Cx<'a> {
             _ if self.is_recursive(ty) => {
                 for phase in [Phase::Hooks, Phase::Free] {
                     if let Some(g) = self.phase_glue(phase, ty) {
-                        let _ = writeln!(b, "    {g}(p, root, NULL);");
+                        let _ = writeln!(b, "    {g}(p, NULL);");
                     }
                 }
             }
             TyKind::Owner { target, .. } => self.owner_glue(&mut b, target),
             TyKind::Smu(inner) => {
                 let g = self.glue(inner);
-                let _ = writeln!(b, "    {g}(p, root);");
+                let _ = writeln!(b, "    {g}(p);");
             }
             TyKind::Buffer(elem) => {
                 if self.needs_drop(elem) {
                     let ecty = self.cty(elem);
                     let g = self.glue(elem);
                     let _ = writeln!(b, "    {ecty} *d = ({ecty} *)p->data;");
-                    let root = self.storage_root(elem, "p->data");
-                    let _ = writeln!(b, "    for (uint64_t i = 0; i < p->len; i++) {g}(&d[i], {root});");
+                    let _ = writeln!(b, "    for (uint64_t i = 0; i < p->len; i++) {g}(&d[i]);");
                 }
                 let _ = writeln!(b, "    {}", self.buffer_free_call(elem, "p"));
             }
@@ -118,7 +117,7 @@ impl<'a> Cx<'a> {
                 OptRepr::Tagged => {
                     if self.needs_drop(inner) {
                         let g = self.glue(inner);
-                        let _ = writeln!(b, "    if (p->some) {g}(&p->val, root);");
+                        let _ = writeln!(b, "    if (p->some) {g}(&p->val);");
                     }
                 }
             },
@@ -128,7 +127,7 @@ impl<'a> Cx<'a> {
                     for (i, field) in sig.fields.iter().enumerate() {
                         if self.needs_drop(field.ty) {
                             let g = self.glue(field.ty);
-                            let _ = writeln!(parts, "    {g}(&p->f{i}, root);");
+                            let _ = writeln!(parts, "    {g}(&p->f{i});");
                         }
                     }
                     self.destructor_then_parts(&mut b, def, &parts);
@@ -147,7 +146,7 @@ impl<'a> Cx<'a> {
                         let _ = writeln!(parts, "    case {}:", v.discriminant);
                         for (fi, f) in drops {
                             let g = self.glue(f);
-                            let _ = writeln!(parts, "        {g}(&p->u.v{vi}.f{fi}, root);");
+                            let _ = writeln!(parts, "        {g}(&p->u.v{vi}.f{fi});");
                         }
                         let _ = writeln!(parts, "        break;");
                     }
@@ -157,14 +156,11 @@ impl<'a> Cx<'a> {
             }
             TyKind::Array { elem, len } if len > 0 && self.needs_drop(elem) => {
                 let g = self.glue(elem);
-                let _ = writeln!(b, "    for (uint64_t i = 0; i < {len}; i++) {g}(&p->a[i], root);");
+                let _ = writeln!(b, "    for (uint64_t i = 0; i < {len}; i++) {g}(&p->a[i]);");
             }
             _ => {}
         }
-        let _ = writeln!(
-            self.glue_bodies,
-            "static void {name}({cty} *p, oofrt_header *root) {{\n    (void)root;\n{b}}}\n"
-        );
+        let _ = writeln!(self.glue_bodies, "static void {name}({cty} *p) {{\n{b}}}\n");
     }
 
     /// The call of the implicit destructor of the struct or enum `def` (if any) on the complete value `*p`, followed
@@ -214,8 +210,7 @@ impl<'a> Cx<'a> {
         let _ = writeln!(b, "    if (o) {{");
         if self.needs_drop(target) {
             let g = self.glue(target);
-            let root = self.object_root(target, "o");
-            let _ = writeln!(b, "        {g}(o, {root});");
+            let _ = writeln!(b, "        {g}(o);");
         }
         let _ = writeln!(b, "        {}\n        *p = NULL;\n    }}", self.free_call(target, "o"));
     }
@@ -235,7 +230,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// Name of the glue `void oof_<phase>_N(T *p, oofrt_header *root, const oofrt_site *site)`, or `None`
+    /// Name of the glue `void oof_<phase>_N(T *p, const oofrt_site *site)`, or `None`
     /// if the phase does nothing for the type.
     pub(crate) fn phase_glue(&mut self, phase: Phase, ty: TyId) -> Option<String> {
         if self.is_zst(ty) || !self.phase_needed(phase, ty) {
@@ -246,11 +241,10 @@ impl<'a> Cx<'a> {
         }
         let name = format!("oof_{}_{}", phase.name(), ty.0);
         let cty = self.cty_ref(ty);
-        let _ = writeln!(self.glue_protos, "static void {name}({cty} *p, oofrt_header *root, const oofrt_site *site);");
+        let params = format!("{cty} *p, const oofrt_site *site");
+        let _ = writeln!(self.glue_protos, "static void {name}({params});");
         if self.is_recursive(ty) {
-            let step = Self::step_name(phase, ty);
-            let params = format!("{cty} *p, oofrt_header *root, const oofrt_site *site");
-            let _ = writeln!(self.glue_protos, "static void {step}({params});");
+            let _ = writeln!(self.glue_protos, "static void {}({params});", Self::step_name(phase, ty));
         }
         self.phase_names.insert((phase, ty), name.clone());
         self.phase_queue.push((phase, ty));
@@ -260,7 +254,7 @@ impl<'a> Cx<'a> {
     /// The call of the phase glue for one part of a value (nothing if the phase does nothing for it).
     fn phase_part(&mut self, b: &mut String, phase: Phase, part: Part) {
         if let Some(g) = self.phase_glue(phase, part.ty) {
-            let _ = writeln!(b, "{}{g}({}, {}, site);", part.indent, part.ptr, part.root);
+            let _ = writeln!(b, "{}{g}({}, site);", part.indent, part.ptr);
         }
     }
 
@@ -274,15 +268,13 @@ impl<'a> Cx<'a> {
         let mut b = String::new();
         let kind = self.kind(ty).clone();
         let owner_target = self.owner_target(ty);
-        let sfx = self.atomic_suffix(self.link_target(ty));
-        let release_link = format!("    oofrt_release{sfx}(*p);\n");
-        let release_slice = |cx: &mut Self| format!("    oofrt_release{sfx}({});\n", cx.fat_link("p->ptr", "p->root"));
+        // a link or slice, also in an optional (`none` has no root)
+        let release = format!("    {}\n", self.count_link("oofrt_release", ty, "(*p)"));
         if let Some(target) = owner_target {
             let tcty = self.cty_ref(target);
             let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {{");
             let header = self.object_header(target, "o");
-            let root = header.as_deref().unwrap_or("NULL");
-            self.phase_part(&mut b, phase, Part { ty: target, ptr: "o", root, indent: "        " });
+            self.phase_part(&mut b, phase, Part { ty: target, ptr: "o", indent: "        " });
             match (phase, &header) {
                 (Phase::Check, Some(h)) => {
                     let sfx = self.atomic_suffix(target);
@@ -296,13 +288,11 @@ impl<'a> Cx<'a> {
             b.push_str("    }\n");
         } else {
             match kind {
-                TyKind::Link { .. } if phase == Phase::Release => b.push_str(&release_link),
-                TyKind::Slice { .. } if phase == Phase::Release => b.push_str(&release_slice(self)),
-                TyKind::Optional(inner) if phase == Phase::Release && self.opt_repr(inner) == OptRepr::Fat => {
-                    match self.kind(inner) {
-                        TyKind::Link { .. } => b.push_str(&release_link),
-                        _ => b.push_str(&release_slice(self)),
-                    }
+                TyKind::Link { .. } | TyKind::Slice { .. } if phase == Phase::Release => b.push_str(&release),
+                TyKind::Optional(inner)
+                    if phase == Phase::Release && matches!(self.kind(inner), TyKind::Link { .. } | TyKind::Slice { .. }) =>
+                {
+                    b.push_str(&release)
                 }
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if phase == Phase::Hooks => {
                     let mut parts = String::new();
@@ -328,7 +318,7 @@ impl<'a> Cx<'a> {
         }
         let _ = writeln!(
             self.glue_bodies,
-            "static void {name}({cty} *p, oofrt_header *root, const oofrt_site *site) {{\n    (void)root; (void)site;\n{b}}}\n"
+            "static void {name}({cty} *p, const oofrt_site *site) {{\n    (void)site;\n{b}}}\n"
         );
     }
 }

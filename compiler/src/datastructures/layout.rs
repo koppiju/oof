@@ -46,11 +46,50 @@ impl HeaderLayout {
     }
 }
 
+/// Where the metadata of storage roots — link count, view state, ownership word — lives at run time (`--metadata`,
+/// book: `hbc/runtime-checks.md`, "Where the metadata lives"). Both choices run the same operations and decide every
+/// check the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Metadata {
+    /// in a table outside of the roots, indexed by their addresses (`--metadata=table`, default): a root has
+    /// exactly the layout of its type
+    #[default]
+    Table,
+    /// in a header in front of every heap root and next to every variable that is a root (`--metadata=header`)
+    Header,
+}
+
+impl Metadata {
+    /// The choices with their names on the command line.
+    const NAMED: [(&'static str, Metadata); 2] = [("table", Metadata::Table), ("header", Metadata::Header)];
+
+    /// The names accepted on the command line (`--metadata=<name>`).
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        Self::NAMED.iter().map(|(name, _)| *name)
+    }
+
+    /// The choice named on the command line (one of [`Self::names`]).
+    pub fn from_name(name: &str) -> Option<Metadata> {
+        Self::NAMED.iter().find(|(n, _)| *n == name).map(|(_, metadata)| *metadata)
+    }
+
+    /// The flags that select this choice in the runtime (`oofrt.h`) when the generated C is compiled.
+    pub fn cflags(self) -> &'static [&'static str] {
+        match self {
+            Metadata::Table => &[],
+            Metadata::Header => &["-DOOFRT_HEADERS"],
+        }
+    }
+}
+
 /// The header layouts of the heap root types (decided by `passes::hbc::headers`). The decision is per *type*,
 /// because the header of a root is found from its payload address alone: every pointer to a root of the type
 /// must agree on the header in front of the payload. Types that are not listed have the full header.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RootHeaders {
+    /// where the fields live; with [`Metadata::Table`] a layout says which columns of the table the roots of a type
+    /// use, and a root with the layout [`HeaderLayout::None`] is not registered in the table
+    metadata: Metadata,
     /// by the target type `T` of owners `*T`: the header of heap objects
     objects: BTreeMap<TyId, HeaderLayout>,
     /// by the element type `E` of growable arrays `[E]`: the header of the element storage
@@ -58,6 +97,16 @@ pub struct RootHeaders {
 }
 
 impl RootHeaders {
+    /// These layouts, with the metadata kept as `metadata` says.
+    pub fn stored(self, metadata: Metadata) -> RootHeaders {
+        RootHeaders { metadata, ..self }
+    }
+
+    /// Where the metadata of the roots lives.
+    pub fn metadata(&self) -> Metadata {
+        self.metadata
+    }
+
     /// Heap objects of type `target` (the targets of `*target`) get the header `layout`.
     pub fn set_object(&mut self, target: TyId, layout: HeaderLayout) {
         set(&mut self.objects, target, layout);

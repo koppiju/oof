@@ -22,8 +22,8 @@
 //! | result of a fallible call (`Fallible`) | `struct oof_F_<value ty> { uint32_t err; T val; }` (`err` 0 = success) |
 //! | `[T; N]` | `struct oof_T_<ty> { T a[N]; }` (assignable) |
 //! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (in front: the header `T` needs) |
-//! | `&T` | `oofrt_link { ptr, root }`; `T*` if no link of target type `T` is counted (`link_repr.rs`) |
-//! | `[]T` | `struct oof_slice_<elem> { T* ptr; oofrt_header* root; uint64_t len; }` |
+//! | `&T` | `T*`; with headers `oofrt_link { ptr, root }` if links of target type `T` are counted (`link_repr.rs`) |
+//! | `[]T` | `struct oof_slice_<elem> { T* ptr; uint64_t len; }`; with headers also `oofrt_header* root` |
 //! | `[T]` | `oofrt_buffer` |
 //! | `Promise[T]` | `oofrt_task *` (the context's thread; its value is stored in the context's environment) |
 //! | `smu T` (target of `&smu T`, `*smu T`) | like `T` (the lock is in the header of the root) |
@@ -139,12 +139,12 @@ pub(crate) struct Cx<'a> {
     pub(crate) ownership: &'a OwnershipPlan,
     /// header layouts of the heap root types (`headers.rs`)
     pub(crate) headers: &'a RootHeaders,
-    /// which link types are thin (`link_repr.rs`)
+    /// which links are counted and how links are represented (`link_repr.rs`)
     pub(crate) link_repr: link_repr::LinkRepr,
     /// whether the program converts links to raw pointers in code that remains (`RtOpKind::Expose`): only then
     /// can a link created from a raw pointer find a root, and frames leave the registry of exposed objects
     pub(crate) exposes: bool,
-    /// whether the generated code uses the helper `oof_mklink`
+    /// whether the generated code uses the helper `oof_mklink` (see [`Cx::new_link`])
     uses_mklink: bool,
     /// the functions that check the stack when they are entered, with where the check is reported (`hbc::stack`)
     pub(crate) stack_checks: HashMap<DefId, Span>,
@@ -230,7 +230,7 @@ impl<'a> Cx<'a> {
             bodies,
             ownership,
             headers,
-            link_repr: link_repr::LinkRepr::all_fat(),
+            link_repr: link_repr::LinkRepr::all_counted(headers.metadata()),
             exposes: bodies.values().any(exposes),
             uses_mklink: false,
             stack_checks: HashMap::new(),
@@ -452,6 +452,6 @@ OOF_SAT(i64, int64_t, INT64_MIN, INT64_MAX)
 OOF_SAT(isize, int64_t, INT64_MIN, INT64_MAX)
 "#;
 
-/// The construction of fat links, emitted if the generated code builds one ([`Cx::fat_link`]).
+/// The construction of links that carry their root, emitted if the generated code builds one ([`Cx::new_link`]).
 const MKLINK: &str =
     "static inline oofrt_link oof_mklink(void *ptr, oofrt_header *root) { oofrt_link l = {ptr, root}; return l; }\n";

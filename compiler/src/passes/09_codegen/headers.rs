@@ -1,14 +1,91 @@
-//! Header expressions and allocation calls of heap roots. Which metadata fields the header of the roots of a
-//! type holds is decided by hybrid borrow checking ([`RootHeaders`], `passes::hbc::headers`); all generated code
-//! that names the header of a heap root, allocates or frees one goes through these functions, so that the header
-//! is always found at the distance its layout says, and roots without header are never asked for one.
+//! Header expressions and allocation calls of heap roots, and the variables that are roots. Which metadata fields
+//! the roots of a type use is decided by hybrid borrow checking ([`RootHeaders`], `passes::hbc::headers`); all
+//! generated code that names the header of a root, allocates or frees one goes through these functions, so that
+//! the metadata is always found where its layout says, and roots without metadata are never asked for any.
+//!
+//! A "header expression" is a C expression of type `oofrt_header *` that names a root to the runtime. With
+//! [`Metadata::Header`] it points to the header in front of a heap root or next to a variable; with
+//! [`Metadata::Table`] it is the address of the root itself, the key of its metadata in the table of the runtime
+//! (`oofrt_table.h`). The runtime's functions for heap roots take the same arguments in both cases, so only the
+//! code for variables differs here.
 //!
 //! [`RootHeaders`]: crate::datastructures::layout::RootHeaders
 
 use super::Cx;
+use crate::datastructures::layout::Metadata;
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 
+/// The C definition (without storage class and name) of the storage of a variable of C type `cty` that is a root:
+/// the value is the member `v`. With the metadata in a table the variable starts a granule of its own.
+fn variable_storage(metadata: Metadata, cty: &str) -> String {
+    match metadata {
+        Metadata::Header => format!("struct {{ oofrt_frame_header h; {cty} v; }}"),
+        Metadata::Table => format!("struct {{ _Alignas(OOFRT_GRANULE) {cty} v; }}"),
+    }
+}
+
+/// The header expression of the variable with the C name `name` defined as [`variable_storage`].
+fn variable_root(metadata: Metadata, name: &str) -> String {
+    match metadata {
+        Metadata::Header => format!("({name}.h.words)"),
+        Metadata::Table => format!("((oofrt_header *)&{name})"),
+    }
+}
+
 impl Cx<'_> {
+    /// The C declaration of the local `_{local}` of C type `cty` stored as a root (`_{local}_r`, its value is
+    /// `_{local}_r.v`), with its initial metadata: a frame root, unlocked if it is shared-mutable (`smu`).
+    pub(crate) fn frame_root_decl(&self, local: u32, cty: &str, smu: bool) -> String {
+        let storage = variable_storage(self.headers.metadata(), cty);
+        match self.headers.metadata() {
+            Metadata::Header => format!("{storage} _{local}_r = {{{}}};", frame_header(smu)),
+            Metadata::Table => format!("{storage} _{local}_r; {}", self.frame_root_reset(local, smu)),
+        }
+    }
+
+    /// The header expression of the local `_{local}` stored as a root.
+    pub(crate) fn frame_root(&self, local: u32) -> String {
+        variable_root(self.headers.metadata(), &format!("_{local}_r"))
+    }
+
+    /// C statement giving the local `_{local}` stored as a root its initial metadata again (its storage starts
+    /// anew).
+    pub(crate) fn frame_root_reset(&self, local: u32, smu: bool) -> String {
+        match self.headers.metadata() {
+            Metadata::Header => format!("_{local}_r.h = {};", frame_header(smu)),
+            Metadata::Table => format!("oofrt_variable_enter(&_{local}_r, sizeof _{local}_r, {smu}, true);"),
+        }
+    }
+
+    /// C statement that ends the storage of the local `_{local}` stored as a root when its function returns, if
+    /// one is needed: its metadata leaves the table.
+    pub(crate) fn frame_root_end(&self, local: u32) -> Option<String> {
+        (self.headers.metadata() == Metadata::Table).then(|| format!("oofrt_root_leave(&_{local}_r);"))
+    }
+
+    /// The C definition of the shared-mutable global `def` of C type `cty`, a root of its own: its value is
+    /// `oof_g_N.v`, its lock is in its metadata.
+    pub(crate) fn smu_global_decl(&self, def: DefId, cty: &str) -> String {
+        let storage = variable_storage(self.headers.metadata(), cty);
+        match self.headers.metadata() {
+            Metadata::Header => format!("static {storage} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};", def.0),
+            Metadata::Table => format!("static {storage} oof_g_{};", def.0),
+        }
+    }
+
+    /// The header expression of the shared-mutable global `def`.
+    pub(crate) fn smu_global_root(&self, def: DefId) -> String {
+        variable_root(self.headers.metadata(), &format!("oof_g_{}", def.0))
+    }
+
+    /// C statement that gives the shared-mutable global `def` its initial metadata before the globals are
+    /// initialized, if it does not have it from its definition.
+    pub(crate) fn smu_global_enter(&self, def: DefId) -> Option<String> {
+        (self.headers.metadata() == Metadata::Table)
+            .then(|| format!("oofrt_variable_enter(&oof_g_{0}, sizeof oof_g_{0}, true, false);", def.0))
+    }
+
     /// C expression of the header of the heap object `o` (a non-null payload pointer) of type `target`, or `None`
     /// if objects of the type have no header.
     pub(crate) fn object_header(&self, target: TyId, o: &str) -> Option<String> {
@@ -71,7 +148,12 @@ impl Cx<'_> {
     }
 }
 
-/// C expression of the header of `words` fields in front of the payload `payload` (possibly null).
+/// The initial header of a local stored with a header: unlocked for a shared-mutable variable.
+fn frame_header(smu: bool) -> &'static str {
+    if smu { "OOFRT_SMU_FRAME_HEADER" } else { "OOFRT_FRAME_HEADER" }
+}
+
+/// C expression of the header of the heap root with `words` metadata fields at `payload` (possibly null).
 fn null_safe_header(payload: &str, words: u32) -> String {
     if words == 0 { "NULL".to_string() } else { format!("oof_hdr({payload}, {words})") }
 }

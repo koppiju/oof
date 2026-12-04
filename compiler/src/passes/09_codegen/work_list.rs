@@ -129,8 +129,8 @@ impl<'a> Cx<'a> {
             Phase::Hooks => self.hooks_step(ty),
             _ => self.sweep_step(phase, ty),
         };
-        let params = format!("{cty} *p, oofrt_header *root, const oofrt_site *site");
-        self.emit_split_glue(&entry, &step, &params, "p, root, site", &format!("    (void)root; (void)site;\n{body}"));
+        let params = format!("{cty} *p, const oofrt_site *site");
+        self.emit_split_glue(&entry, &step, &params, "p, site", &format!("    (void)site;\n{body}"));
     }
 
     /// Emits the entry `void entry(params)` of a recursive glue function, which runs `step` (with the arguments
@@ -160,15 +160,13 @@ impl<'a> Cx<'a> {
         if let Some(target) = self.owner_target(ty) {
             if let Some(g) = self.part_glue(Phase::Hooks, target) {
                 let tcty = self.cty_ref(target);
-                let root = self.object_header(target, "o").unwrap_or_else(|| "NULL".into());
-                let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {g}(o, {root}, site);");
+                let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {g}(o, site);");
             }
             return b;
         }
         let push_part = &mut |cx: &mut Self, b: &mut String, part: super::glue::Part| {
             if let Some(item) = cx.hooks_item(part.ty) {
-                let (indent, ptr, root) = (part.indent, part.ptr, part.root);
-                let push = format!("{indent}oofrt_work_push({item}, (void *){ptr}, (uintptr_t){root}, site);\n");
+                let push = format!("{}oofrt_work_push({item}, (void *){}, 0, site);\n", part.indent, part.ptr);
                 b.insert_str(0, &push);
             }
         };
@@ -183,7 +181,7 @@ impl<'a> Cx<'a> {
                     let _ = writeln!(
                         b,
                         "    for (uint64_t i = {len}; i-- > 0;)\n        \
-                         oofrt_work_push({item}, (void *)&p->a[i], (uintptr_t)root, site);"
+                         oofrt_work_push({item}, (void *)&p->a[i], 0, site);"
                     );
                 }
             }
@@ -197,12 +195,12 @@ impl<'a> Cx<'a> {
         b
     }
 
-    /// Name of the work item running the `hooks` glue of `ty` on the value `p` with the root `aux`; `None` if the
+    /// Name of the work item running the `hooks` glue of `ty` on the value `p`; `None` if the
     /// phase does nothing for the type.
     fn hooks_item(&mut self, ty: TyId) -> Option<String> {
         let g = self.part_glue(Phase::Hooks, ty)?;
         let cty = self.cty_ref(ty);
-        Some(self.work_trampoline(&g, &format!("{g}(({cty} *)p, (oofrt_header *)aux, site);")))
+        Some(self.work_trampoline(&g, &format!("{g}(({cty} *)p, site);")))
     }
 
     /// Name of the work item `oof_hooks_N_elem_item(p, i, site)` running the `hooks` glue of element `i` of the growable
@@ -212,11 +210,10 @@ impl<'a> Cx<'a> {
         let g = self.part_glue(Phase::Hooks, elem)?;
         let name = format!("oof_hooks_{}_elem{WORK_ITEM_SUFFIX}", ty.0);
         let ecty = self.cty(elem);
-        let root = self.storage_root(elem, "b->data");
         let body = format!(
             "    oofrt_buffer *b = p;\n    if (aux >= b->len) return;\n    \
              if (aux + 1 < b->len) oofrt_work_push({name}, p, aux + 1, site);\n    \
-             {g}(&(({ecty} *)b->data)[aux], {root}, site);\n"
+             {g}(&(({ecty} *)b->data)[aux], site);\n"
         );
         self.emit_work_item(&name, &body);
         Some(name)
@@ -249,7 +246,7 @@ impl<'a> Cx<'a> {
         }
         self.visit_parts(ty, &mut b, &mut |cx, b, part| {
             if let Some(g) = cx.part_glue(phase, part.ty) {
-                let _ = writeln!(b, "{}{g}({}, {}, site);", part.indent, part.ptr, part.root);
+                let _ = writeln!(b, "{}{g}({}, site);", part.indent, part.ptr);
             }
         });
         b
@@ -265,10 +262,9 @@ impl<'a> Cx<'a> {
             return name;
         }
         let tcty = self.cty_ref(target);
-        let header = self.object_header(target, "o");
         let mut body = format!("    {tcty} *o = p;\n");
         if let Some(g) = self.part_glue(phase, target) {
-            let _ = writeln!(body, "    {g}(o, {}, site);", header.as_deref().unwrap_or("NULL"));
+            let _ = writeln!(body, "    {g}(o, site);");
         }
         if let Some(done) = self.object_done(phase, target, "o") {
             let _ = writeln!(body, "    {done}");
@@ -318,13 +314,12 @@ impl<'a> Cx<'a> {
     /// owner field is not cleared before a release: its object is freed in the same iteration.
     fn chain_item(&mut self, name: &str, phase: Phase, ty: TyId, target: TyId) {
         let tcty = self.cty_ref(target);
-        let header = self.object_header(target, "p");
         let mut parts = String::new();
         self.visit_parts(target, &mut parts, &mut |cx, b, part| {
             if part.ty == ty {
                 let _ = writeln!(b, "{}oof_next = *({});", part.indent, part.ptr);
             } else if let Some(g) = cx.part_glue(phase, part.ty) {
-                let _ = writeln!(b, "{}{g}({}, {}, site);", part.indent, part.ptr, part.root);
+                let _ = writeln!(b, "{}{g}({}, site);", part.indent, part.ptr);
             }
         });
         let parts: String = parts.lines().map(|l| format!("    {l}\n")).collect();
@@ -334,9 +329,7 @@ impl<'a> Cx<'a> {
         let _ = writeln!(
             self.glue_bodies,
             "{sig} {{\n    (void)aux;\n    {tcty} *p = oof_first;\n    do {{\n        \
-             oofrt_header *root = {};\n        (void)root;\n        {tcty} *oof_next = NULL;\n{parts}{done}        \
-             p = oof_next;\n    }} while (p);\n}}\n",
-            header.as_deref().unwrap_or("NULL")
+             {tcty} *oof_next = NULL;\n{parts}{done}        p = oof_next;\n    }} while (p);\n}}\n"
         );
     }
 
@@ -351,7 +344,7 @@ impl<'a> Cx<'a> {
         if !self.is_zst(elem)
             && let Some(g) = self.part_glue(phase, elem)
         {
-            let _ = writeln!(body, "    for (uint64_t i = 0; i < aux; i++) {g}(&d[i], {storage}, site);");
+            let _ = writeln!(body, "    for (uint64_t i = 0; i < aux; i++) {g}(&d[i], site);");
         }
         match phase {
             Phase::Check => {

@@ -9,20 +9,16 @@ use std::fmt::Write as _;
 
 use super::Cx;
 use super::types::OptRepr;
+use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl<'a> Cx<'a> {
     /// The C statement retaining the links stored in the value `*ptr` of type `ty` (empty if it stores none).
     pub(crate) fn retain_links(&mut self, ty: TyId, ptr: &str) -> String {
         match self.kind(ty) {
-            TyKind::Link { target, .. } if self.link_repr.is_thin(*target) => String::new(),
-            TyKind::Link { target, .. } => format!("oofrt_retain{}(*({ptr}));", self.atomic_suffix(*target)),
-            TyKind::Slice { elem, .. } => {
-                let elem = *elem;
-                let link = self.fat_link(&format!("({ptr})->ptr"), &format!("({ptr})->root"));
-                format!("oofrt_retain{}({link});", self.atomic_suffix(elem))
-            }
-            TyKind::Optional(inner) if self.opt_repr(*inner) == OptRepr::Fat => {
+            // an optional link is `none` or the link: one retain covers both, `none` has no root
+            TyKind::Link { .. } | TyKind::Slice { .. } => self.count_link("oofrt_retain", ty, &format!("(*({ptr}))")),
+            TyKind::Optional(inner) if self.opt_repr(*inner) != OptRepr::Tagged => {
                 let inner = *inner;
                 self.retain_links(inner, ptr)
             }
@@ -31,6 +27,32 @@ impl<'a> Cx<'a> {
                 let g = self.retain_glue(ty);
                 format!("{g}({ptr});")
             }
+        }
+    }
+
+    /// The C statement calling the link-count operation `op` (`oofrt_retain` or `oofrt_release`) for the link or
+    /// slice value `e` of type `ty`; empty if the value never has a root.
+    pub(crate) fn count_link(&self, op: &str, ty: TyId, e: &str) -> String {
+        let root = self.link_root(ty, e);
+        if root == "NULL" {
+            return String::new();
+        }
+        let sfx = self.atomic_suffix(self.link_target(ty));
+        match self.headers.metadata() {
+            Metadata::Header => format!("{op}{sfx}({root});"),
+            // the runtime finds the root and its count in one step
+            Metadata::Table => format!("{op}_at{sfx}({});", self.counted_address(ty, e)),
+        }
+    }
+
+    /// With the metadata in a table: C expression of the address whose root the link-like value `e` of type `ty`
+    /// counts against; `NULL` for `none` and for an empty slice, which refers to no storage (see
+    /// `oofrt_slice_root`).
+    fn counted_address(&self, ty: TyId, e: &str) -> String {
+        match self.kind(ty) {
+            TyKind::Optional(inner) => self.counted_address(*inner, e),
+            TyKind::Slice { .. } => format!("({e}).len ? (const void *)({e}).ptr : NULL"),
+            _ => e.to_string(),
         }
     }
 

@@ -180,10 +180,11 @@ impl<'a> Cx<'a> {
     fn isolation_body(&mut self, ty: TyId) -> String {
         let mut b = String::new();
         match self.kind(ty).clone() {
-            TyKind::Link { .. } => b.push_str("    oofrt_iso_link(iso, p->root);\n"),
-            TyKind::Slice { .. } => b.push_str("    oofrt_iso_link(iso, p->root);\n"),
+            TyKind::Link { .. } | TyKind::Slice { .. } => {
+                let _ = writeln!(b, "    oofrt_iso_link(iso, {});", self.link_root(ty, "(*p)"));
+            }
             TyKind::Optional(inner) if matches!(self.kind(inner), TyKind::Link { .. } | TyKind::Slice { .. }) => {
-                b.push_str("    oofrt_iso_link(iso, p->root);\n")
+                let _ = writeln!(b, "    oofrt_iso_link(iso, {});", self.link_root(ty, "(*p)"));
             }
             TyKind::Owner { target, .. } => self.isolation_owned(&mut b, target),
             TyKind::Optional(inner) if matches!(self.kind(inner), TyKind::Owner { .. }) => {

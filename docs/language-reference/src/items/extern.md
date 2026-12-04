@@ -81,7 +81,9 @@ argument to a new thread) or `qsort` (which calls a comparison function), must n
 
 All other types are not FFI-safe. This includes links `&T`, owners `*T`, optionals, slices, buffers, arrays,
 structs, enums, function pointers, and error set types. A struct can be passed by raw pointer (`#Point`), since its
-[layout](structs.md#layout) is that of the equivalent C struct. Links and owners carry guarantees and, depending on the program, bookkeeping
+[layout](structs.md#layout) is that of the equivalent C struct — also if it stores links or owners, which are single
+pointers in memory ([Runtime checks](../hbc/runtime-checks.md#where-the-metadata-lives)): C code can read and follow
+them. Links and owners themselves carry guarantees and, depending on the program, bookkeeping
 (see [Memory safety](../hbc/index.md)) that foreign code cannot maintain. Pass raw pointers instead and convert
 explicitly:
 

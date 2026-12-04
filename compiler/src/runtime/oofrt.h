@@ -1,11 +1,10 @@
 /* oofrt — runtime support for programs compiled by oofc.
  *
- * A heap allocation made by `new` starts with a header that holds the metadata used by
- * hybrid borrow checking. The fields have the same offsets in all headers so that a link can
- * name the header of its root without knowing the root's type. The compiler decides per root
- * type which fields the remaining runtime operations use; a root is allocated with the leading
- * fields up to the last one used (`header_words` below), or without header: its header pointer
- * is then NULL everywhere.
+ * Hybrid borrow checking keeps metadata per storage root (a heap allocation made by `new`, the
+ * element storage of a growable array, a variable). The compiler decides per root type which of
+ * it the remaining runtime operations use (`header_words` below: the number of leading fields
+ * of link count, view state, ownership word); a root that uses none has no metadata, and the
+ * `oofrt_header *` naming it is NULL everywhere.
  *
  * Runtime checks call oofrt_fail with the stable instrumentation id of the check (e.g. "L0003"
  * in function "list::remove"), which also appears in the instrumentation report. A check can also
@@ -76,8 +75,55 @@ static inline uint64_t oofrt_bitreverse64(uint64_t x) {
 #define OOFRT_SYMBOL(name) OOFRT_STR(__USER_LABEL_PREFIX__) name
 
 /* --------------------------------------------------------------------------------------------- */
-/* headers                                                                                       */
+/* panics                                                                                        */
 /* --------------------------------------------------------------------------------------------- */
+
+/* source location of an instrumented operation */
+typedef struct oofrt_site {
+    const char *id;       /* e.g. "L0003" */
+    const char *item;     /* e.g. "list::remove" */
+    const char *file;
+    uint32_t line;
+    uint32_t column;
+    /* NULL for a check; for the test of a memory predicate the result, cleared if the check fails */
+    bool *result;
+} oofrt_site;
+
+_Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column);
+/* panics with an error id (`Set::ID`): "error <error>" for `oof e!!`, or "unhandled error <error> from call to <callee>"
+ * for a failed call handled by `!!` (callee not NULL) */
+_Noreturn void oofrt_panic_error(const char *error, const char *callee, const char *file, uint32_t line,
+                                 uint32_t column);
+/* panics naming the failed check, or, for the site of a test, clears its result and returns */
+void oofrt_fail(const oofrt_site *site, const char *msg);
+
+/* `block` unless it is NULL (allocation failure, which panics) */
+void *oofrt_check_oom(void *block);
+
+/* the SAL port: what the runtime needs of the environment (oofrt_port_<port>.h / .c) */
+#include "oofrt_port_posix.h"
+
+/* --------------------------------------------------------------------------------------------- */
+/* metadata of roots                                                                             */
+/* --------------------------------------------------------------------------------------------- */
+
+/* Measurement hook of link counting, a no-op unless defined before this header is included (the benchmark tooling
+ * counts with it): once per retain or release of a link that is counted (its target lies in a root with metadata). */
+#ifndef OOFRT_LINK_COUNT
+#define OOFRT_LINK_COUNT() ((void)0)
+#endif
+
+/* Hybrid borrow checking records three things per storage root: the number of counted links into it, its view state
+ * and its place in the ownership forest. An `oofrt_header *` names the root these belong to. Where they are kept is
+ * chosen when the program is built (`--metadata`, book: `hbc/runtime-checks.md`, "Where the metadata lives"):
+ *
+ * - in a table outside of the roots, indexed by their addresses (the default; `oofrt_table.h`): roots have the layout
+ *   of their types;
+ * - in a header in front of every heap root and next to every variable that is a root (`OOFRT_HEADERS`, below).
+ *
+ * Both provide the same operations: `oofrt_header_at`, the link count (`oofrt_count*`), `oofrt_views_of`,
+ * `oofrt_owner_of` / `oofrt_set_owner`, and the allocation functions of the next section. */
+#ifdef OOFRT_HEADERS
 
 /* A header is a sequence of words; `oofrt_header *` points to its first word. A heap root may carry only the first
  * `header_words` fields (0 to OOFRT_HEADER_WORDS): operations are only generated for fields the header of every root
@@ -101,16 +147,47 @@ enum {
 /* number of words of the shortest header with an ownership parent / root label */
 #define OOFRT_PARENT_WORDS (OOFRT_OWNER + 1)
 
-static inline uint64_t *oofrt_links_of(oofrt_header *h) { return &h[OOFRT_LINKS]; }
 static inline int64_t *oofrt_views_of(oofrt_header *h) { return (int64_t *)&h[OOFRT_VIEWS]; }
 /* the ownership parent or root label (stored as an integer word) */
 static inline oofrt_header *oofrt_owner_of(const oofrt_header *h) { return (oofrt_header *)(uintptr_t)h[OOFRT_OWNER]; }
 static inline void oofrt_set_owner(oofrt_header *h, oofrt_header *owner) { h[OOFRT_OWNER] = (uintptr_t)owner; }
 
+/* the link count: one link more or less, and its value; the atomic forms are for roots that several threads may
+ * access */
+static inline void oofrt_count_up(oofrt_header *h) {
+    h[OOFRT_LINKS] += 1;
+    if (h[OOFRT_LINKS] == 0) {
+        oofrt_panic("link count overflow", "<runtime>", 0, 0);
+    }
+}
+static inline void oofrt_count_down(oofrt_header *h) { h[OOFRT_LINKS] -= 1; }
+static inline uint64_t oofrt_count(oofrt_header *h) { return h[OOFRT_LINKS]; }
+static inline void oofrt_count_up_atomic(oofrt_header *h) {
+    if (__atomic_add_fetch(&h[OOFRT_LINKS], 1, __ATOMIC_RELAXED) == 0) {
+        oofrt_panic("link count overflow", "<runtime>", 0, 0);
+    }
+}
+static inline void oofrt_count_down_atomic(oofrt_header *h) { __atomic_sub_fetch(&h[OOFRT_LINKS], 1, __ATOMIC_RELAXED); }
+static inline uint64_t oofrt_count_atomic(oofrt_header *h) { return __atomic_load_n(&h[OOFRT_LINKS], __ATOMIC_RELAXED); }
+
 /* a full header as an object of its own: the header of a local or global variable */
 typedef struct oofrt_frame_header {
     oofrt_header words[OOFRT_HEADER_WORDS];
 } oofrt_frame_header;
+
+/* header of the heap root whose payload starts at `payload` and whose header has `header_words` (> 0) fields */
+static inline oofrt_header *oofrt_header_at(void *payload, unsigned header_words) {
+    return (oofrt_header *)((char *)payload - header_words * sizeof(uint64_t));
+}
+
+#else
+#include "oofrt_table.h"
+#endif
+
+/* the metadata of a heap root that uses all of it */
+static inline oofrt_header *oofrt_header_of(void *payload) {
+    return oofrt_header_at(payload, OOFRT_HEADER_WORDS);
+}
 
 /* The view state of a root (`views`, book: `hbc/links-views.md` and `concurrency.md`) has two halves:
  *
@@ -141,10 +218,18 @@ static inline int64_t oofrt_views(int32_t lock_views, int32_t thread_views) {
 /* the id of the running thread (1 for the main thread; every context runs on a thread with a fresh id) */
 uint32_t oofrt_thread_id(void);
 
-/* The owner word (`OOFRT_OWNER`) of the header of a local variable (a *frame root*). Frames are ownership roots: an
- * owner stored in a frame (reached through a link into it) gets no parent (and becomes a root), and the ancestor walk
- * of `O` stops at a frame. */
+/* The ownership word of a local variable (a *frame root*). Frames are ownership roots: an owner stored in a frame
+ * (reached through a link into it) gets no parent (and becomes a root), and the ancestor walk of `O` stops at a
+ * frame. */
 #define OOFRT_FRAME_ROOT ((oofrt_header *)1)
+
+#ifdef OOFRT_HEADERS
+/* A link that may be counted: the address of the target and the header of the root containing it.
+ * `root` is NULL for links into roots that carry no header. (With the table a link is the address alone.) */
+typedef struct oofrt_link {
+    void *ptr;
+    oofrt_header *root;
+} oofrt_link;
 
 /* initial header of a local variable that carries one */
 #define OOFRT_FRAME_HEADER ((oofrt_frame_header){{[OOFRT_OWNER] = 1}})
@@ -152,49 +237,21 @@ uint32_t oofrt_thread_id(void);
 #define OOFRT_SMU_FRAME_HEADER ((oofrt_frame_header){{[OOFRT_VIEWS] = OOFRT_SMU_UNLOCKED, [OOFRT_OWNER] = 1}})
 /* initial header of a shared-mutable global variable (globals are no ownership roots of any frame) */
 #define OOFRT_SMU_GLOBAL_HEADER {{[OOFRT_VIEWS] = OOFRT_SMU_UNLOCKED}}
-
-/* header of the heap root whose payload starts at `payload` and whose header has `header_words` (> 0) fields */
-static inline oofrt_header *oofrt_header_at(void *payload, unsigned header_words) {
-    return (oofrt_header *)((char *)payload - header_words * sizeof(uint64_t));
+#else
+/* A variable that is a root (a local, or a shared-mutable global) is registered at `start`, a multiple of 16, for as
+ * long as it exists: `oofrt_variable_enter` gives its `size` bytes the initial metadata of a variable — unlocked if it is
+ * shared-mutable, a frame root if it is a local — and `oofrt_root_leave` ends it. Entering it again resets it. */
+static inline void oofrt_variable_enter(void *start, size_t size, bool smu, bool local) {
+    oofrt_root_enter(start, size);
+    oofrt_header *h = (oofrt_header *)start;
+    if (smu || oofrt_column(&oofrt_leaf_of(h)->views)) {
+        *oofrt_views_of(h) = smu ? (int64_t)OOFRT_SMU_UNLOCKED : 0;
+    }
+    if (local || oofrt_column(&oofrt_leaf_of(h)->owners)) {
+        oofrt_set_owner(h, local ? OOFRT_FRAME_ROOT : NULL);
+    }
 }
-
-/* header of a heap root with a full header */
-static inline oofrt_header *oofrt_header_of(void *payload) {
-    return oofrt_header_at(payload, OOFRT_HEADER_WORDS);
-}
-
-/* A link: the address of the target and the header of the root containing it.
- * `root` is NULL for links into roots that carry no header (uncounted links). */
-typedef struct oofrt_link {
-    void *ptr;
-    oofrt_header *root;
-} oofrt_link;
-
-/* source location of an instrumented operation */
-typedef struct oofrt_site {
-    const char *id;       /* e.g. "L0003" */
-    const char *item;     /* e.g. "list::remove" */
-    const char *file;
-    uint32_t line;
-    uint32_t column;
-    /* NULL for a check; for the test of a memory predicate the result, cleared if the check fails */
-    bool *result;
-} oofrt_site;
-
-/* --------------------------------------------------------------------------------------------- */
-/* panics                                                                                        */
-/* --------------------------------------------------------------------------------------------- */
-
-_Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column);
-/* panics with an error id (`Set::ID`): "error <error>" for `oof e!!`, or "unhandled error <error> from call to <callee>"
- * for a failed call handled by `!!` (callee not NULL) */
-_Noreturn void oofrt_panic_error(const char *error, const char *callee, const char *file, uint32_t line,
-                                 uint32_t column);
-/* panics naming the failed check, or, for the site of a test, clears its result and returns */
-void oofrt_fail(const oofrt_site *site, const char *msg);
-
-/* the SAL port: what the runtime needs of the environment (oofrt_port_<port>.h / .c) */
-#include "oofrt_port_posix.h"
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* stack                                                                                         */
@@ -227,33 +284,11 @@ void oofrt_stack_slow(uintptr_t frame, const oofrt_site *site);
             oofrt_stack_slow(oof_frame, site); \
         } \
     } while (0)
-
 /* --------------------------------------------------------------------------------------------- */
 /* allocation                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 
-/* The size of a header of `header_words` fields in front of a payload aligned to `align`. malloc-compatible
- * alignment is all the allocation functions provide, so a header of an odd number of words cannot precede a 16-byte
- * aligned payload (no type the compiler generates needs that). */
-static inline size_t oofrt_header_size(unsigned header_words, size_t align) {
-    if (align > 16 || (align > 8 && header_words % 2 != 0)) {
-        oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
-    }
-    return header_words * sizeof(uint64_t);
-}
-
-/* `block` unless it is NULL (allocation failure, which panics) */
-void *oofrt_check_oom(void *block);
-
-/* allocates a root with a zeroed header of `header_words` fields (0: none); returns the payload address. Inline:
- * the layout is a constant at every allocation site. */
-static inline void *oofrt_alloc(size_t size, size_t align, unsigned header_words) {
-    size_t header = oofrt_header_size(header_words, align);
-    size_t total = header + (size ? size : 1);
-    /* a header starts zeroed; without one nothing needs to be */
-    char *block = oofrt_check_oom(header ? oofport_zalloc(total) : oofport_alloc(total));
-    return block + header;
-}
+#ifdef OOFRT_HEADERS
 
 /* Exposed objects (book: `unsafe.md`, "Links created from raw pointers"). A raw pointer is a plain address, so a
  * link that unsafe code creates from one (`&*p`) cannot copy the root of the link the pointer was made from.
@@ -262,7 +297,9 @@ static inline void *oofrt_alloc(size_t size, size_t align, unsigned header_words
  * stays inside the root's storage). A link created from a raw pointer counts against the root whose range contains
  * its address; an address outside every range (memory of C, or never converted) gives an uncounted link. A root
  * leaves the registry when its storage ends (freed, relocated, or the end of the function for a local), before the
- * memory can be reused, so no range names a dead root. */
+ * memory can be reused, so no range names a dead root.
+ *
+ * Only headers need the registry: the table finds the root of any address (`oofrt_root_at`). */
 
 /* number of exposed roots: everything below costs one load when nothing is exposed */
 extern size_t oofrt_exposed_roots;
@@ -281,6 +318,26 @@ static inline void oofrt_forget(const void *payload, oofrt_header *root) {
     }
 }
 
+/* The size of a header of `header_words` fields in front of a payload aligned to `align`. malloc-compatible
+ * alignment is all the allocation functions provide, so a header of an odd number of words cannot precede a 16-byte
+ * aligned payload (no type the compiler generates needs that). */
+static inline size_t oofrt_header_size(unsigned header_words, size_t align) {
+    if (align > 16 || (align > 8 && header_words % 2 != 0)) {
+        oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
+    }
+    return header_words * sizeof(uint64_t);
+}
+
+/* allocates a root with a zeroed header of `header_words` fields (0: none); returns the payload address. Inline:
+ * the layout is a constant at every allocation site. */
+static inline void *oofrt_alloc(size_t size, size_t align, unsigned header_words) {
+    size_t header = oofrt_header_size(header_words, align);
+    size_t total = header + (size ? size : 1);
+    /* a header starts zeroed; without one nothing needs to be */
+    char *block = oofrt_check_oom(header ? oofport_zalloc(total) : oofport_alloc(total));
+    return block + header;
+}
+
 /* frees a root allocated with oofrt_alloc and the same `header_words` (no checks: they are separate operations) */
 static inline void oofrt_free(void *payload, unsigned header_words) {
     if (payload) {
@@ -291,6 +348,41 @@ static inline void oofrt_free(void *payload, unsigned header_words) {
         oofport_free(block);
     }
 }
+
+#else
+
+/* The size of the block of a root of `size` bytes aligned to `align`. A root with metadata (`header_words` > 0) is
+ * registered in the table and so must not share a granule with another root: malloc aligns blocks of at least 16
+ * bytes to 16. */
+static inline size_t oofrt_block_size(size_t size, size_t align, unsigned header_words) {
+    _Static_assert(_Alignof(max_align_t) >= OOFRT_GRANULE, "malloc must align roots to granules");
+    if (align > OOFRT_GRANULE) {
+        oofrt_panic("over-aligned allocations are not supported", "<runtime>", 0, 0);
+    }
+    size_t least = header_words ? OOFRT_GRANULE : 1;
+    return size > least ? size : least;
+}
+
+/* allocates a root of exactly the layout of its type; with metadata if `header_words` > 0 (zero to begin with) */
+static inline void *oofrt_alloc(size_t size, size_t align, unsigned header_words) {
+    void *payload = oofrt_check_oom(oofport_alloc(oofrt_block_size(size, align, header_words)));
+    if (header_words) {
+        oofrt_root_enter(payload, size);
+    }
+    return payload;
+}
+
+/* frees a root allocated with oofrt_alloc and the same `header_words` (no checks: they are separate operations) */
+static inline void oofrt_free(void *payload, unsigned header_words) {
+    if (payload) {
+        if (header_words) {
+            oofrt_root_leave(payload);
+        }
+        oofport_free(payload);
+    }
+}
+
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* destruction work list                                                                         */
@@ -353,44 +445,55 @@ static inline void oofrt_work_drain(size_t mark) {
 /* hybrid borrow checking                                                                        */
 /* --------------------------------------------------------------------------------------------- */
 
-/* l: retain / release the contribution of a link */
-static inline void oofrt_retain(oofrt_link link) {
-    if (link.root) {
-        *oofrt_links_of(link.root) += 1;
-        if (*oofrt_links_of(link.root) == 0) {
-            oofrt_panic("link count overflow", "<runtime>", 0, 0);
-        }
+/* l: retain / release the contribution of a link to the root containing its target (NULL: a root without metadata,
+ * the link is not counted) */
+static inline void oofrt_retain(oofrt_header *root) {
+    if (root) {
+        OOFRT_LINK_COUNT();
+        oofrt_count_up(root);
     }
 }
 
-static inline void oofrt_release(oofrt_link link) {
-    if (link.root) {
-        *oofrt_links_of(link.root) -= 1;
+static inline void oofrt_release(oofrt_header *root) {
+    if (root) {
+        OOFRT_LINK_COUNT();
+        oofrt_count_down(root);
     }
 }
 
 /* l on a root that several threads may access */
-static inline void oofrt_retain_atomic(oofrt_link link) {
-    if (link.root && __atomic_add_fetch(oofrt_links_of(link.root), 1, __ATOMIC_RELAXED) == 0) {
-        oofrt_panic("link count overflow", "<runtime>", 0, 0);
+static inline void oofrt_retain_atomic(oofrt_header *root) {
+    if (root) {
+        OOFRT_LINK_COUNT();
+        oofrt_count_up_atomic(root);
     }
 }
 
-static inline void oofrt_release_atomic(oofrt_link link) {
-    if (link.root) {
-        __atomic_sub_fetch(oofrt_links_of(link.root), 1, __ATOMIC_RELAXED);
+static inline void oofrt_release_atomic(oofrt_header *root) {
+    if (root) {
+        OOFRT_LINK_COUNT();
+        oofrt_count_down_atomic(root);
     }
 }
+
+#ifndef OOFRT_HEADERS
+/* l for a link given by the address of its target (NULL: no link): `oofrt_retain(oofrt_root_at(addr))` and so on,
+ * with one walk through the table instead of two */
+static inline void oofrt_retain_at(const void *addr) { oofrt_count_at(addr, 1, false); }
+static inline void oofrt_release_at(const void *addr) { oofrt_count_at(addr, -1, false); }
+static inline void oofrt_retain_at_atomic(const void *addr) { oofrt_count_at(addr, 1, true); }
+static inline void oofrt_release_at_atomic(const void *addr) { oofrt_count_at(addr, -1, true); }
+#endif
 
 /* L / R: no counted link may point into the root */
 static inline void oofrt_check_unlinked(oofrt_header *root, const oofrt_site *site) {
-    if (root && *oofrt_links_of(root) != 0) {
+    if (root && oofrt_count(root) != 0) {
         oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
     }
 }
 
 static inline void oofrt_check_unlinked_atomic(oofrt_header *root, const oofrt_site *site) {
-    if (root && __atomic_load_n(oofrt_links_of(root), __ATOMIC_RELAXED) != 0) {
+    if (root && oofrt_count_atomic(root) != 0) {
         oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
     }
 }
@@ -398,13 +501,13 @@ static inline void oofrt_check_unlinked_atomic(oofrt_header *root, const oofrt_s
 /* the test of `unlinked(p)` for a place reached through a counted link (D130): that link is the access path itself,
  * so up to `path` links may point into the root */
 static inline void oofrt_check_linked_at_most(oofrt_header *root, uint64_t path, const oofrt_site *site) {
-    if (root && *oofrt_links_of(root) > path) {
+    if (root && oofrt_count(root) > path) {
         oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
     }
 }
 
 static inline void oofrt_check_linked_at_most_atomic(oofrt_header *root, uint64_t path, const oofrt_site *site) {
-    if (root && __atomic_load_n(oofrt_links_of(root), __ATOMIC_RELAXED) > path) {
+    if (root && oofrt_count_atomic(root) > path) {
         oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
     }
 }
@@ -572,10 +675,11 @@ static inline oofrt_header *oofrt_untag_storage(oofrt_header *p) {
 /* The ownership parent an owner stored in the root `container` gets: none for frames and globals (NULL or a frame
  * header), the holder for element storage, the container itself otherwise. */
 static inline oofrt_header *oofrt_owning_root(oofrt_header *container) {
-    if (!container || oofrt_owner_of(container) == OOFRT_FRAME_ROOT) {
+    oofrt_header *owner = container ? oofrt_owner_of(container) : OOFRT_FRAME_ROOT;
+    if (owner == OOFRT_FRAME_ROOT) {
         return NULL;
     }
-    return oofrt_is_storage(container) ? oofrt_untag_storage(oofrt_owner_of(container)) : container;
+    return (uintptr_t)owner & OOFRT_STORAGE_TAG ? oofrt_untag_storage(owner) : container;
 }
 
 /* o: ownership parent; `parent` is the header of the root containing the owner (NULL for globals and frames
@@ -656,10 +760,14 @@ static inline oofrt_header *oofrt_root_of(oofrt_header *h) {
 /* The root of the tree an owner stored in the root `container` belongs to: none for frames and globals, the
  * holder's root for element storage. */
 static inline oofrt_header *oofrt_container_root(oofrt_header *container) {
-    if (!container || oofrt_owner_of(container) == OOFRT_FRAME_ROOT) {
+    oofrt_header *owner = container ? oofrt_owner_of(container) : OOFRT_FRAME_ROOT;
+    if (owner == OOFRT_FRAME_ROOT) {
         return NULL;
     }
-    return oofrt_is_storage(container) ? oofrt_untag_storage(oofrt_owner_of(container)) : oofrt_root_of(container);
+    if ((uintptr_t)owner & OOFRT_STORAGE_TAG) {
+        return oofrt_untag_storage(owner);
+    }
+    return owner ? owner : container;
 }
 
 /* o for the element storage `storage` of an array whose handle has been stored into the root `container` */

@@ -10,6 +10,8 @@ use crate::datastructures::stack::StackUse;
 
 /// Source of the runtime, copied next to the generated C file.
 pub const OOFRT_H: &str = include_str!("../../runtime/oofrt.h");
+/// The part of the runtime's header for metadata kept in a table (included by `oofrt.h`).
+pub const OOFRT_TABLE_H: &str = include_str!("../../runtime/oofrt_table.h");
 pub const OOFRT_C: &str = include_str!("../../runtime/oofrt.c");
 /// Source of the part of the SAL port `posix` the runtime stands on (heap, panic output, threads, waiting), included
 /// by `oofrt.c`.
@@ -69,7 +71,12 @@ pub fn build_with_stack_bounds(
     if c_source.contains(SAL_NET_HELPER_PREFIX) {
         units.push((dir.join("sal_posix_net.c"), SAL_POSIX_NET_C));
     }
-    let included = [("oofrt.h", OOFRT_H), ("oofrt_port_posix.c", OOFRT_PORT_C), ("oofrt_port_posix.h", OOFRT_PORT_H)];
+    let included = [
+        ("oofrt.h", OOFRT_H),
+        ("oofrt_table.h", OOFRT_TABLE_H),
+        ("oofrt_port_posix.c", OOFRT_PORT_C),
+        ("oofrt_port_posix.h", OOFRT_PORT_H),
+    ];
     for (path, text) in units.iter().map(|(p, t)| (p.clone(), *t)).chain(included.map(|(n, t)| (dir.join(n), t))) {
         write(&path, text)?;
     }

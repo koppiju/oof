@@ -153,7 +153,7 @@ reason under `reasons`, what it means for the proof under `unproven`); the kinds
 | *held view* | the function itself holds a view (a `lock` block, a match arm that binds in place, a context it started) that may be on the accessed storage |
 | *heap target* | links may point into a heap object that is not part of a tracked [region](lifetime.md#links-into-owned-storage) (it is reached through a parameter whose callers the analysis cannot vouch for, or its region was opened); such links are counted at run time |
 | *threads* | the storage may be used by several threads: a context holds a view on it, or it is shared-mutable storage that another thread may lock |
-| *metadata use* | another runtime operation (an access or ownership check or its bookkeeping) reads the metadata of the local variable, so it keeps its header and the links into it stay counted |
+| *metadata use* | another runtime operation (an access or ownership check or its bookkeeping) reads the metadata of the local variable, so it keeps its metadata and the links into it stay counted |
 | *maybe some* | an optional is destroyed or overwritten where the compiler cannot show that it is `none` (when it is, nothing is destroyed and no check is needed, D132) |
 | *assumed* | the program assumes the condition of an [`assume`](assume.md) statement, which the analysis does not prove |
 | *removal* | the destroyed value was removed from a structure that stays alive; it marks the check as an [invariant](#invariants-and-gaps) (*since 0.0.12*) |

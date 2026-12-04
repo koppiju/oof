@@ -122,6 +122,179 @@ void *oofrt_check_oom(void *block) {
     return block;
 }
 
+#ifndef OOFRT_HEADERS
+/* --------------------------------------------------------------------------------------------- */
+/* the metadata table (oofrt_table.h)                                                            */
+/* --------------------------------------------------------------------------------------------- */
+
+oofrt_leaf **oofrt_leaves;
+
+/* zeroed memory that is only backed by pages where it is written (oofport_map_zeroed) */
+static void *oofrt_map(size_t size) {
+    void *p = oofport_map_zeroed(size);
+    if (!p) {
+        oofrt_panic("out of memory", "<runtime>", 0, 0);
+    }
+    return p;
+}
+
+/* Publishes the mapping `fresh` of `size` bytes in `*slot` unless another thread was faster; returns the published
+ * one. */
+static void *oofrt_publish(void **slot, void *fresh, size_t size) {
+    void *expected = NULL;
+    if (__atomic_compare_exchange_n(slot, &expected, fresh, false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+        return fresh;
+    }
+    oofport_unmap(fresh, size);
+    return expected;
+}
+
+__attribute__((constructor)) static void oofrt_table_init(void) {
+    _Static_assert(sizeof(void *) == 8, "the metadata table is laid out for 64-bit addresses");
+    oofrt_leaves = oofrt_map(((size_t)1 << OOFRT_ADDRESS_BITS) / OOFRT_LEAF_SPAN * sizeof *oofrt_leaves);
+}
+
+uint64_t *oofrt_leaf_column(uint64_t **column) {
+    size_t size = OOFRT_LEAF_GRANULES * sizeof **column;
+    return oofrt_publish((void **)column, oofrt_map(size), size);
+}
+
+/* the leaf with the index `index` in the top level, created if there is none yet */
+static oofrt_leaf *oofrt_leaf_at(size_t index) {
+    oofrt_leaf *leaf = __atomic_load_n(&oofrt_leaves[index], __ATOMIC_ACQUIRE);
+    return leaf ? leaf : oofrt_publish((void **)&oofrt_leaves[index], oofrt_map(sizeof *leaf), sizeof *leaf);
+}
+
+bool oofrt_concurrent;
+
+/* sets or clears the bits of the granules `from` to `to` (inclusive) of a leaf in `bitmap` */
+static void oofrt_mark(uint64_t *bitmap, size_t from, size_t to, bool set) {
+    for (size_t w = from / 64; w <= to / 64; w++) {
+        uint64_t bits = oofrt_bits(w == from / 64 ? from % 64 : 0, w == to / 64 ? to % 64 : 63);
+        oofrt_mark_word(&bitmap[w], bits, set);
+    }
+}
+
+void oofrt_root_enter_far(void *start, size_t size) {
+    uintptr_t first = (uintptr_t)start / OOFRT_GRANULE;
+    uintptr_t last = ((uintptr_t)start + (size ? size : 1) - 1) / OOFRT_GRANULE;
+    if (last >> (OOFRT_ADDRESS_BITS - 4)) {
+        oofrt_panic("address outside of the metadata table", "<runtime>", 0, 0);
+    }
+    for (size_t index = first / OOFRT_LEAF_GRANULES; index <= last / OOFRT_LEAF_GRANULES; index++) {
+        oofrt_leaf *leaf = oofrt_leaf_at(index);
+        bool starts_here = index == first / OOFRT_LEAF_GRANULES;
+        size_t from = starts_here ? first % OOFRT_LEAF_GRANULES : 0;
+        size_t to = index == last / OOFRT_LEAF_GRANULES ? last % OOFRT_LEAF_GRANULES : OOFRT_LEAF_GRANULES - 1;
+        oofrt_mark(leaf->covered, from, to, true);
+        if (starts_here) {
+            oofrt_mark(leaf->starts, from, from, true);
+            leaf->counts[from] = OOFRT_ROOT_START;
+        } else {
+            leaf->spill = start;
+        }
+    }
+}
+
+/* The number of granules of `leaf` from `from` on that belong to one root whose start is not among them: up to the
+ * first granule that belongs to no root or starts another. */
+static size_t oofrt_extent_in(const oofrt_leaf *leaf, size_t from) {
+    size_t g = from;
+    while (g < OOFRT_LEAF_GRANULES) {
+        uint64_t covered = __atomic_load_n(&leaf->covered[g / 64], __ATOMIC_RELAXED);
+        uint64_t starts = __atomic_load_n(&leaf->starts[g / 64], __ATOMIC_RELAXED);
+        uint64_t ends = (~covered | starts) & oofrt_bits(g % 64, 63);
+        if (ends) {
+            return g - g % 64 + (size_t)__builtin_ctzll(ends) - from;
+        }
+        g = g - g % 64 + 64;
+    }
+    return OOFRT_LEAF_GRANULES - from;
+}
+
+void oofrt_root_leave_far(void *start) {
+    size_t index = (uintptr_t)start / OOFRT_LEAF_SPAN, g = oofrt_granule_of(start);
+    oofrt_leaf *leaf = oofrt_leaf_of(start);
+    oofrt_root_clear(leaf, g);
+    oofrt_mark(leaf->starts, g, g, false);
+    /* the granules of the root, leaf by leaf */
+    for (;;) {
+        size_t n = oofrt_extent_in(leaf, g);
+        if (n > 0) {
+            oofrt_mark(leaf->covered, g, g + n - 1, false);
+        }
+        if (g + n < OOFRT_LEAF_GRANULES) {
+            return;
+        }
+        leaf = __atomic_load_n(&oofrt_leaves[++index], __ATOMIC_ACQUIRE);
+        if (!leaf || leaf->spill != start) {
+            return;
+        }
+        leaf->spill = NULL;
+        g = 0;
+    }
+}
+
+oofrt_header *oofrt_root_inside(const oofrt_leaf *leaf, const void *addr) {
+    size_t g = oofrt_granule_of(addr), w = g / 64;
+    if (!(__atomic_load_n(&leaf->covered[w], __ATOMIC_RELAXED) >> (g % 64) & 1)) {
+        return NULL;
+    }
+    /* the root starts at the last start at or below the granule, which no other root lies in between */
+    uint64_t starts = __atomic_load_n(&leaf->starts[w], __ATOMIC_RELAXED) & oofrt_bits(0, g % 64);
+    while (!starts) {
+        if (w == 0) {
+            return (oofrt_header *)leaf->spill;
+        }
+        starts = __atomic_load_n(&leaf->starts[--w], __ATOMIC_RELAXED);
+    }
+    size_t first = w * 64 + 63 - (size_t)__builtin_clzll(starts);
+    uintptr_t leaf_start = (uintptr_t)addr - (uintptr_t)addr % OOFRT_LEAF_SPAN;
+    return (oofrt_header *)(leaf_start + first * OOFRT_GRANULE);
+}
+
+/* serializes the moves of atomic counts into the `wide` column */
+static oofrt_mutex oofrt_wide_lock;
+
+void oofrt_count_widen(oofrt_header *h, int change, bool atomic) {
+    uint8_t *cell = oofrt_count_cell(h);
+    uint64_t *wide = oofrt_wide_count(h);
+    for (;;) {
+        uint8_t old = __atomic_load_n(cell, __ATOMIC_SEQ_CST);
+        if ((old & OOFRT_COUNT_WIDE) == OOFRT_COUNT_WIDE) {
+            if (atomic) {
+                __atomic_add_fetch(wide, (uint64_t)(int64_t)change, __ATOMIC_RELAXED);
+            } else {
+                *wide += (uint64_t)(int64_t)change;
+            }
+            return;
+        }
+        if (oofrt_count_stays(old, change)) { /* another thread changed the count meanwhile */
+            uint8_t next = (uint8_t)(old + change);
+            if (__atomic_compare_exchange_n(cell, &old, next, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                return;
+            }
+            continue;
+        }
+        /* The count moves into the column with its new value: the column is written first, and nothing reads it
+         * before the byte says so. If the byte changes in between, the move is abandoned and the operation starts
+         * over. */
+        oofrt_mutex_lock(&oofrt_wide_lock);
+        bool moved = false;
+        if (__atomic_load_n(cell, __ATOMIC_SEQ_CST) == old) { /* no other thread has moved it */
+            uint64_t count = (uint64_t)(old & OOFRT_COUNT_WIDE) + (uint64_t)(int64_t)change;
+            __atomic_store_n(wide, count, __ATOMIC_SEQ_CST);
+            moved = __atomic_compare_exchange_n(cell, &old, old | OOFRT_COUNT_WIDE, false, __ATOMIC_SEQ_CST,
+                                                __ATOMIC_SEQ_CST);
+        }
+        oofrt_mutex_unlock(&oofrt_wide_lock);
+        if (moved) {
+            return;
+        }
+    }
+}
+#endif
+
 /* --------------------------------------------------------------------------------------------- */
 /* destruction work list                                                                         */
 /* --------------------------------------------------------------------------------------------- */
@@ -698,6 +871,9 @@ void oofrt_task_stack(oofrt_task *task, size_t bytes) {
 }
 
 void oofrt_task_start(oofrt_task *task) {
+#ifndef OOFRT_HEADERS
+    __atomic_store_n(&oofrt_concurrent, true, __ATOMIC_RELAXED);
+#endif
     if (oofport_thread_start(&task->thread, oofrt_task_main, task, task->stack) != 0) {
         oofrt_panic("cannot start a thread for a context", "<runtime>", 0, 0);
     }
@@ -788,7 +964,7 @@ void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
         }
     }
     for (size_t i = 0; i < iso->nroots && !why; i++) {
-        if (__atomic_load_n(oofrt_links_of(iso->roots[i]), __ATOMIC_RELAXED) != internal[i]) {
+        if (oofrt_count_atomic(iso->roots[i]) != internal[i]) {
             why = "the value is not isolated: a link from outside points into it";
         }
     }
@@ -800,9 +976,10 @@ void oofrt_iso_finish(oofrt_iso *iso, const oofrt_site *site) {
     }
 }
 
-/* the next root on the way up the ownership parents: element storage continues at the holder of the array's handle */
+/* the next root on the way up the ownership parents: element storage continues at the holder of the array's handle
+ * (its ownership word with the tag removed; other ownership words carry no tag) */
 static oofrt_header *oofrt_parent_step(oofrt_header *h) {
-    return oofrt_is_storage(h) ? oofrt_untag_storage(oofrt_owner_of(h)) : oofrt_owner_of(h);
+    return oofrt_untag_storage(oofrt_owner_of(h));
 }
 
 /* whether the walk up the ownership parents has passed the last root (a frame, a global or a root without parent) */
@@ -847,6 +1024,7 @@ void oofrt_check_interleaved(oofrt_header *owned, void *object, size_t size, oof
     }
 }
 
+#ifdef OOFRT_HEADERS
 /* --------------------------------------------------------------------------------------------- */
 /* exposed objects                                                                               */
 /* --------------------------------------------------------------------------------------------- */
@@ -933,31 +1111,68 @@ void oofrt_forget_slow(const void *payload, oofrt_header *root) {
     oofrt_mutex_unlock(&exposures_lock);
 }
 
+#endif
+
+/* Moves the block of a root to one of `size` bytes, keeping its metadata; `payload` is NULL for a new root, whose
+ * metadata is zero. Returns the new payload. */
+#ifdef OOFRT_HEADERS
+static void *oofrt_realloc(void *payload, size_t size, size_t align, unsigned header_words) {
+    size_t header = oofrt_header_size(header_words, align);
+    if (payload && header_words) {
+        oofrt_forget(payload, oofrt_header_at(payload, header_words));
+    }
+    /* realloc grows in place or remaps large blocks instead of copying */
+    char *block = oofrt_check_oom(oofport_realloc(payload ? (char *)payload - header : NULL, header + size));
+    if (!payload) {
+        memset(block, 0, header);
+    }
+    return block + header;
+}
+#else
+static void *oofrt_realloc(void *payload, size_t size, size_t align, unsigned header_words) {
+    size = oofrt_block_size(size, align, header_words);
+    if (!header_words) {
+        return oofrt_check_oom(oofport_realloc(payload, size));
+    }
+    /* the metadata follows the root to its new address */
+    oofrt_header *old = (oofrt_header *)payload;
+    uint64_t count = old ? oofrt_count_atomic(old) : 0;
+    int64_t views = old && oofrt_column(&oofrt_leaf_of(old)->views) ? *oofrt_views_of(old) : 0;
+    oofrt_header *owner = old ? oofrt_owner_of(old) : NULL;
+    if (old) {
+        oofrt_root_leave(old);
+    }
+    oofrt_header *root = oofrt_check_oom(oofport_realloc(payload, size));
+    oofrt_root_enter(root, size);
+    for (; count > 0; count--) {
+        oofrt_count_up(root);
+    }
+    if (views) {
+        *oofrt_views_of(root) = views;
+    }
+    if (owner) {
+        oofrt_set_owner(root, owner);
+    }
+    return root;
+}
+#endif
+
 void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
                               oofrt_header *storage_owner, const oofrt_site *site) {
     if (buf->len < buf->cap) {
         return;
     }
-    size_t header = oofrt_header_size(header_words, elem_align);
-    char *old = buf->data ? (char *)buf->data - header : NULL;
+    oofrt_header *old = buf->data && header_words ? oofrt_header_at(buf->data, header_words) : NULL;
     if (old && site) { /* no site: the relocation check was proven statically */
-        oofrt_check_unlinked_atomic((oofrt_header *)old, site);
+        oofrt_check_unlinked_atomic(old, site);
     }
-    if (old && header_words) {
-        oofrt_forget(buf->data, (oofrt_header *)old);
-    }
-    /* no link reaches the storage, so it may move, with its header: realloc grows in place or remaps large blocks
-       instead of copying. Elements beyond the length stay uninitialized: after a push they are written before being
-       read. */
+    /* no link reaches the storage, so it may move. Elements beyond the length stay uninitialized: after a push they
+       are written before being read. */
     uint64_t cap = buf->cap ? buf->cap * 2 : 4;
-    char *block = oofrt_check_oom(oofport_realloc(old, header + cap * elem_size));
-    if (!old) {
-        memset(block, 0, header);
-    }
+    buf->data = oofrt_realloc(buf->data, cap * elem_size, elem_align, header_words);
     if (header_words >= OOFRT_PARENT_WORDS) {
-        oofrt_set_owner((oofrt_header *)block, storage_owner);
+        oofrt_set_owner(oofrt_header_at(buf->data, header_words), storage_owner);
     }
-    buf->data = block + header;
     buf->cap = cap;
 }
 

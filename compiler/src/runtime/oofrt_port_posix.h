@@ -18,6 +18,12 @@ void *oofport_alloc(size_t size);
 void *oofport_zalloc(size_t size);
 void *oofport_realloc(void *p, size_t size);
 void oofport_free(void *p);
+/* `size` bytes of zeroed memory that is backed by pages only where it is written (the metadata table, whose
+ * address range is far larger than what a program touches); NULL when no address space is left. A port without
+ * virtual memory may return ordinary zeroed memory. */
+void *oofport_map_zeroed(size_t size);
+/* returns a mapping of oofport_map_zeroed of `size` bytes */
+void oofport_unmap(void *p, size_t size);
 /* best-effort output of panic messages (standard error) */
 void oofport_panic_write(const char *bytes, size_t len);
 _Noreturn void oofport_abort(void);
