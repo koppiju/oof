@@ -22,10 +22,10 @@ mod terminators;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use super::symbols::ORIGINAL_PARAM;
+use super::symbols::{ORIGINAL_PARAM, UNPACKED_PARAM};
 use super::{Cx, c_str};
 use crate::datastructures::ir::mir::{
-    BasicBlock, Body, Local, Origin, Place, Projection, RETURN_PLACE, RtOpKind, StatementKind,
+    BasicBlock, Body, Local, Operand, Origin, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind,
 };
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -172,6 +172,9 @@ impl Cx<'_> {
                     if !code.is_empty() {
                         let _ = writeln!(f.out, "    {code}");
                     }
+                    if let Some(consumed) = self.receiver_unpacked(f, rv) {
+                        let _ = writeln!(f.out, "    {consumed}");
+                    }
                 }
                 StatementKind::StorageLive(l) => {
                     if f.headered.contains(l) {
@@ -216,6 +219,18 @@ impl Cx<'_> {
             }
         }
         self.terminator(f, block);
+    }
+
+    /// In an implicit destructor, the C statements after `rv` if it moves the receiver as a whole (which only the
+    /// unpacking of the receiver does, see `mir::Body::unpacked`): the destroyed value is consumed, so it becomes the
+    /// empty value, and the destruction is told not to destroy its parts (see `symbols::UNPACKED_PARAM`).
+    fn receiver_unpacked(&mut self, f: &FnCx, rv: &Rvalue) -> Option<String> {
+        self.typed.implicit_destructor_owner(f.body.owner)?;
+        if *rv != Rvalue::Use(Operand::Move(Place::local(Local(1)))) {
+            return None;
+        }
+        let cty = self.cty(f.body.local(Local(1)).ty);
+        Some(format!("*({cty} *){ORIGINAL_PARAM} = ({cty}){{0}}; *{UNPACKED_PARAM} = true;"))
     }
 
     /// In an implicit destructor, the C lvalue of the field `place` of the receiver (`expr` in the receiver, a copy)

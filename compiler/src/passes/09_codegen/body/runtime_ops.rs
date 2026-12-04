@@ -62,7 +62,9 @@ impl Cx<'_> {
                             && let TyKind::Struct { def, .. } = self.kind(*ty)
                         {
                             let def = *def;
-                            self.destructor_call_on(&mut out, def, &pc.expr, moved);
+                            // never one that unpacks its receiver: it uses the receiver as a whole, so no field of
+                            // the type is moved out
+                            self.destructor_call_on(&mut out, def, &pc.expr, moved, "&(bool){false}");
                         }
                     }
                     // the root of a storage member is checked below

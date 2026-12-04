@@ -104,7 +104,10 @@ hidden argument, the address of the destroyed value, lets the taken field be set
 not destroyed a second time. Moving a non-optional field out of `self`, moving `self` as a whole (*since 0.0.6*:
 its parts would be destroyed twice, or the destructor would run again on the moved value), or declaring the receiver
 `mut`, is a compile error (an explicit destructor consumes its receiver and has none of these restrictions). The
-destructor uses `self` in place: it reads its fields and links to it (`match &self { .. }`).
+destructor uses `self` in place — it reads its fields and links to it (`match &self { .. }`) — or takes it apart
+entirely by [unpacking](../expr/blocks.md#unpacking) it (`l, t := self`, or `match self { E::A(l) => .. }`): it then
+owns every field and disposes of each itself (also a non-optional linear field), and the destruction finds the
+destroyed value consumed, so nothing is destroyed twice and the destructor does not run again (*since 0.0.6*).
 
 An owner whose target has been moved out (completely or in part) still owns the allocation. It joins the group as
 a *shell*: the remaining initialized parts of the target are members as usual, and the shell contributes only the

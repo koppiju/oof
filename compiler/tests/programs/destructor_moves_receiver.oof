@@ -1,7 +1,7 @@
 //@ compile-fail: cannot move the value of the move type `H` out of `self`: it is the receiver of an `@implicit` destructor
 // The receiver of an `@implicit` destructor is destroyed field by field after the destructor returns; moving it as a
 // whole would destroy its parts twice or, as here, run the destructor again when the moved value is destroyed
-// (review finding: endless recursion; `match self` on an enum destroyed its payload twice).
+// (review finding: endless recursion). Unpacking it takes it apart instead (`destructor_unpacks_receiver.oof`).
 use std.io
 
 @affine struct Leaf(i32 id)

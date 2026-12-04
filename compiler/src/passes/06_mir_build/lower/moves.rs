@@ -199,9 +199,11 @@ impl Builder<'_, '_> {
     }
 
     /// Moves the value at `whole`, of the move type `ty`, into a new temporary that the unpacking of the value takes
-    /// apart (see `Body::unpacked`).
+    /// apart (see `Body::unpacked`). The receiver of an `@implicit` destructor may be unpacked this way (it cannot be
+    /// moved otherwise): code generation then marks the destroyed value consumed.
     pub(super) fn unpacked_temp(&mut self, whole: Place, ty: TyId) -> Local {
-        let op = self.move_or_copy(whole, ty);
+        let receiver = whole == Place::local(Local(1)) && self.is_implicit_destructor();
+        let op = if receiver { Operand::Move(whole) } else { self.move_or_copy(whole, ty) };
         let t = self.temp_unscoped(ty);
         self.assign(Place::local(t), Rvalue::Use(op));
         self.body.unpacked.insert(t);

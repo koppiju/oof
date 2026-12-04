@@ -114,33 +114,35 @@ impl<'a> Cx<'a> {
             },
             TyKind::Struct { def, .. } => {
                 if let Some(sig) = self.typed.structs.get(&def) {
-                    self.destructor_call(&mut b, def);
+                    let mut parts = String::new();
                     for (i, field) in sig.fields.iter().enumerate() {
                         if self.needs_drop(field.ty) {
                             let g = self.glue(field.ty);
-                            let _ = writeln!(b, "    {g}(&p->f{i}, root);");
+                            let _ = writeln!(parts, "    {g}(&p->f{i}, root);");
                         }
                     }
+                    self.destructor_then_parts(&mut b, def, &parts);
                 }
             }
             TyKind::Enum { def, .. } => {
                 if let Some(sig) = self.typed.enums.get(&def) {
-                    self.destructor_call(&mut b, def);
-                    let _ = writeln!(b, "    switch (p->tag) {{");
+                    let mut parts = String::new();
+                    let _ = writeln!(parts, "    switch (p->tag) {{");
                     for (vi, v) in sig.variants.iter().enumerate() {
                         let drops: Vec<(usize, TyId)> =
                             v.fields.iter().copied().enumerate().filter(|(_, f)| self.needs_drop(*f)).collect();
                         if drops.is_empty() {
                             continue;
                         }
-                        let _ = writeln!(b, "    case {}:", v.discriminant);
+                        let _ = writeln!(parts, "    case {}:", v.discriminant);
                         for (fi, f) in drops {
                             let g = self.glue(f);
-                            let _ = writeln!(b, "        {g}(&p->u.v{vi}.f{fi}, root);");
+                            let _ = writeln!(parts, "        {g}(&p->u.v{vi}.f{fi}, root);");
                         }
-                        let _ = writeln!(b, "        break;");
+                        let _ = writeln!(parts, "        break;");
                     }
-                    let _ = writeln!(b, "    default: break;\n    }}");
+                    let _ = writeln!(parts, "    default: break;\n    }}");
+                    self.destructor_then_parts(&mut b, def, &parts);
                 }
             }
             TyKind::Array { elem, len } if len > 0 && self.needs_drop(elem) => {
@@ -155,15 +157,32 @@ impl<'a> Cx<'a> {
         );
     }
 
-    /// The call of the implicit destructor of the struct or enum `def` (if any) on the complete value `*p`.
-    fn destructor_call(&mut self, b: &mut String, def: DefId) {
-        self.destructor_call_on(b, def, "(*p)", &[]);
+    /// The call of the implicit destructor of the struct or enum `def` (if any) on the complete value `*p`, followed
+    /// by `parts` (the code for the parts of the value), which is skipped if the destructor unpacks its receiver.
+    fn destructor_then_parts(&mut self, b: &mut String, def: DefId, parts: &str) {
+        if self.typed.implicit_destructor(def).is_none() {
+            b.push_str(parts);
+            return;
+        }
+        b.push_str("    bool oof_done = false;\n");
+        self.destructor_call_on(b, def, "(*p)", &[], "&oof_done");
+        if !parts.is_empty() {
+            let _ = write!(b, "    if (!oof_done) {{\n{parts}    }}\n");
+        }
     }
 
     /// The call of the implicit destructor of the struct or enum `def` (if any) on the value `value` (a C lvalue,
     /// passed by value and by address, see `symbols::ORIGINAL_PARAM`), with the availability mask of its fields:
-    /// field `i` is unavailable if the C condition `moved[i]` holds (missing entries: available).
-    pub(crate) fn destructor_call_on(&mut self, b: &mut String, def: DefId, value: &str, moved: &[Option<String>]) {
+    /// field `i` is unavailable if the C condition `moved[i]` holds (missing entries: available); `unpacked` is the
+    /// address of the flag the destructor sets if it unpacks its receiver (`symbols::UNPACKED_PARAM`).
+    pub(crate) fn destructor_call_on(
+        &mut self,
+        b: &mut String,
+        def: DefId,
+        value: &str,
+        moved: &[Option<String>],
+        unpacked: &str,
+    ) {
         let Some(dtor) = self.typed.implicit_destructor(def) else { return };
         let f = self.fn_name(dtor);
         let bits: Vec<String> = moved
@@ -175,7 +194,7 @@ impl<'a> Cx<'a> {
             true => "~(uint64_t)0".to_string(),
             false => format!("~({})", bits.join(" | ")),
         };
-        let _ = writeln!(b, "    {f}({value}, {mask}, &{value});");
+        let _ = writeln!(b, "    {f}({value}, {mask}, &{value}, {unpacked});");
     }
 
     /// Destroys the object an owner `*p` points to (if any) and frees it.
@@ -274,8 +293,9 @@ impl<'a> Cx<'a> {
                     }
                 }
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if phase == Phase::Hooks => {
-                    self.destructor_call(&mut b, def);
-                    self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
+                    let mut parts = String::new();
+                    self.visit_parts(ty, &mut parts, &mut |cx, b, part| cx.phase_part(b, phase, part));
+                    self.destructor_then_parts(&mut b, def, &parts);
                 }
                 TyKind::Buffer(elem) => {
                     self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
