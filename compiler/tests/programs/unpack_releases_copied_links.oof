@@ -1,0 +1,84 @@
+//@ run
+// Unpacking a value of a move type copies its fields of copy types; those holding links (a link, an optional link,
+// a copy struct or tuple of links) are destroyed with the unpacked value, so the counts of its own links are
+// released: the targets are destroyed afterwards without a spurious lifetime failure, with full instrumentation as
+// with the optimized one. Covered: named bindings, `_`, `..`, linear and affine structs, tuples, the receiver of an
+// `@implicit` destructor, and enum payloads.
+use std.io
+
+struct N(i32 v)
+
+@copy
+struct Pair(&N a, &N b)
+
+@linear
+struct Lk(i32 id, ?&N l)
+
+impl Lk {
+    i32 named(Self self) {
+        id, l := self
+        match l { some(x) => id + x.v, none => id }
+    }
+    i32 ignored(Self self) {
+        id, _ := self
+        id
+    }
+    u0 skipped(Self self) {
+        _, .. := self
+    }
+}
+
+@linear
+struct Deep(Pair p, (i32, &N) t, *N own)
+
+impl Deep {
+    i32 close(Self self) {
+        p, _, own := self
+        p.a.v + p.b.v + own.v
+    }
+}
+
+struct Mixed(i32 id, ?&N l, *mut N o)
+
+struct Unpacker(&N l, *N o)
+
+impl Unpacker {
+    @implicit pub u0 drop(Self self) {
+        l, o := self
+        io::println(f"unpacker {l.v} {o.v}")
+    }
+}
+
+@linear
+struct Ticket(i32 n)
+
+@linear
+enum Slot(Full(*N own, ?&N l), Empty)
+
+impl Slot {
+    i32 close(Self self) {
+        match self {
+            Slot::Full(own, _) => own.v,
+            Slot::Empty => 0,
+        }
+    }
+}
+
+u8 main() {
+    n := new N(1)
+    m := new N(2)
+    io::println(f"{Lk(10, some(&*n))->named()}")
+    io::println(f"{Lk(20, some(&*n))->ignored()}")
+    Lk(30, some(&*m))->skipped()
+    io::println(f"{Deep(Pair(&*n, &*m), (3, &*m), new N(4))->close()}")
+    id, _, o := Mixed(5, some(&*n), new N(6))
+    io::println(f"{id + o.v}")
+    {
+        _u := Unpacker(&*m, new N(7))
+    }
+    t, l := (Ticket(8), &*n)
+    Ticket::drop(t)
+    io::println(f"{l.v}")
+    io::println(f"{Slot::Full(new N(9), some(&*m))->close()} {Slot::Empty->close()}")
+    0
+}

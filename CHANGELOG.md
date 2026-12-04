@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Unpacking a value of a move type (`id, l := v`, `id, _ := v`, `_, .. := v`) releases the links held in its fields
+  of copy types (links, optional links, copy structs and tuples of links). With full instrumentation these counts
+  were never released, so destroying a target the unpacked value had linked to failed its lifetime check although
+  no link to it remained; optimized instrumentation was not affected.
 - Checking is faster again for programs that do not use everything the prelude offers: a module the prelude
   imports (`std.io` for `Read` and `Write`, the modules with the methods of the built-in types) is loaded only if
   the program uses one of its names or methods, together with the modules it builds on. `oofc check` of a program

@@ -125,6 +125,47 @@ fn#4() -> u0 {
     );
 }
 
+/// Unpacking a value of a move type copies the fields of copy types out of it: the links among them are destroyed in
+/// the unpacked temporary before it ends, so the counts the value itself holds are released (a linear struct,
+/// whose destructor the unpacking skips, as well as an affine one).
+#[test]
+fn unpacking_destroys_the_copied_links_of_the_value() {
+    snapshot(
+        "struct N(i32 v)\n@linear struct L(i32 id, ?&N l)\ni32 f(L x) {\n id, l := x\n id\n}\nu8 main() { 0 }",
+        "f",
+        r#"
+fn#5(_1: struct#2) -> i32 {
+    let _0: i32;
+    let _2: u0;
+    let _3: struct#2;
+    let _4: i32; // id
+    let _5: ?&struct#0; // l
+    let _6: ?&struct#0;
+    bb0: {
+        StorageLive(_3);
+        _3 = move _1;
+        StorageLive(_4);
+        _4 = copy _3.0;
+        StorageLive(_5);
+        _5 = copy _3.1;
+        rt l0001 retain(_5);
+        DestroyGroup([_5]);
+        StorageLive(_6);
+        _6 = move _3.1;
+        DestroyGroup([_6]);
+        StorageDead(_6);
+        StorageDead(_3);
+        _0 = copy _4;
+        StorageDead(_5);
+        StorageDead(_4);
+        StorageDead(_1);
+        return;
+    }
+}
+"#,
+    );
+}
+
 #[test]
 fn conditional_move_uses_a_drop_flag() {
     snapshot(

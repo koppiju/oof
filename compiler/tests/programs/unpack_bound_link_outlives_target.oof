@@ -1,0 +1,27 @@
+//@ panic: runtime check L0001 in fill failed
+// Unpacking releases the links of the unpacked value, but a link bound by the unpacking is counted on its own: storing
+// it where it outlives its target fails the target's lifetime check, with full instrumentation as with the optimized
+// one.
+use std.io
+struct N(i32 v)
+struct Keep(?&N l)
+@linear
+struct Lk(i32 id, ?&N l)
+impl Lk {
+    ?&N open(Self self) {
+        id, l := self
+        io::println(f"open {id}")
+        l
+    }
+}
+u0 fill(&mut Keep keep, i32 v) {
+    n := new N(v)
+    k := Lk(1, some(&*n))
+    keep.l = k->open()
+}
+u8 main() {
+    mut keep := Keep(none)
+    fill(&mut keep, 7)
+    io::println("unreachable")
+    0
+}
