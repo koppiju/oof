@@ -3,41 +3,33 @@
 // such link is stored where another destructor could read it: method receivers, link variables, arguments of
 // functions that do not keep them, links returned to such places and structs without destructors holding them
 // (owner report: the receiver of `v.push(1)` made the unpacking of a vector's destructor an error).
-use sal.heap
 use std.io
 
-struct Vector[T](#mut T buf, usize len, usize cap)
+struct Vector[T]([T] items, usize len, usize cap)
 
 impl Vector[T: Fmt] {
     pub Self empty() {
-        buf := unsafe heap::alloc(2 * sizeof(T), 8) ?? unsafe 0usize as #mut u8
-        Vector(buf as #mut T, 0, 2)
+        Vector(new [T], 0, 2)
     }
 
     pub u0 mut.push(T value) {
         if this.len == this.cap {
             this.cap = this.cap * 2
-            p := unsafe heap::realloc(this.buf as #mut u8, this.cap * sizeof(T)) ?? unsafe 0usize as #mut u8
-            this.buf = p as #mut T
         }
-        #mut T slot = this.buf[this.len]
-        unsafe *slot = value
+        this.items.push(value)
         this.len += 1
     }
 
     pub u0 .print() {
-        mut usize i = 0
-        while i < this.len {
-            #mut T slot = this.buf[i]
-            io::print(f"{unsafe *slot} ")
-            i += 1
+        for x in &this.items {
+            io::print(f"{*x} ")
         }
         io::println("")
     }
 
     @implicit pub u0 drop(Self self) {
-        buf, len, .. := self
-        unsafe heap::free(buf as #mut u8)
+        items, len, .. := self
+        discard items
         io::println(f"freed a vector of {len}")
     }
 }
