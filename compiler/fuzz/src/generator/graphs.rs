@@ -12,6 +12,7 @@
 //! menu with random indices (guarded by the lengths, so most programs run to the end).
 
 use super::Gen;
+use super::script::Script;
 
 /// The items every program with graph scenarios declares. The destructors are chosen per program
 /// ([`Gen::graph_items`]).
@@ -98,27 +99,6 @@ const ON_XS: &[(&str, bool)] = &[("fg_keep", false), ("fg_renew", true), ("fg_sh
 const ON_YS: &[(&str, bool)] = &[("fg_tkeep", false), ("fg_trenew", true)];
 
 /// The state of one scenario being generated.
-struct Scenario {
-    lines: Vec<String>,
-    indent: usize,
-}
-
-impl Scenario {
-    fn line(&mut self, text: impl AsRef<str>) {
-        self.lines.push(format!("{}{}", "    ".repeat(self.indent), text.as_ref()));
-    }
-
-    fn open(&mut self, header: impl AsRef<str>) {
-        self.line(format!("{} {{", header.as_ref()));
-        self.indent += 1;
-    }
-
-    fn close(&mut self) {
-        self.indent -= 1;
-        self.line("}");
-    }
-}
-
 impl Gen {
     /// The declarations of the graph items, with the destructors of this program: printing ones, and one of the
     /// subject that reads through its links to observers (which may die in the same group, D155 Q62).
@@ -145,7 +125,7 @@ impl Gen {
 
     /// The function `i32 fg_run<n>()` of one scenario (see the module documentation).
     pub(super) fn graph_scenario(&mut self, n: usize) -> Vec<String> {
-        let mut s = Scenario { lines: Vec::new(), indent: 1 };
+        let mut s = Script::body();
         s.line("mut i32 cs = 0");
         // the declaration order decides the order of destruction at the end of the scope
         let (nx, ny) = (self.rng.range(2, 5), self.rng.range(1, 3));
@@ -176,14 +156,11 @@ impl Gen {
             _ => {}
         }
         s.line("cs");
-        let mut out = vec![format!("i32 fg_run{n}() {{")];
-        out.append(&mut s.lines);
-        out.push("}".to_string());
-        out
+        s.function(&format!("i32 fg_run{n}()"))
     }
 
     /// A link between the two arrays (or inside the observers), through a helper with two link parameters.
-    fn graph_connect(&mut self, s: &mut Scenario, nx: usize, ny: usize) {
+    fn graph_connect(&mut self, s: &mut Script, nx: usize, ny: usize) {
         let (i, j, t) = (self.rng.below(nx), self.rng.below(nx), self.rng.below(ny));
         match self.rng.below(3) {
             0 | 1 => s.line(format!("if xs.len > {i} && ys.len > {t} {{ fg_attach(&mut *ys[{t}], &mut *xs[{i}]) }}")),
@@ -192,7 +169,7 @@ impl Gen {
     }
 
     /// Removes every stored link into the observers (a sweep over all holders): afterwards one may die alone.
-    fn graph_sweep(&mut self, s: &mut Scenario) {
+    fn graph_sweep(&mut self, s: &mut Script) {
         s.line("for k in 0..ys.len { while ys[k].items.len > 0 { discard ys[k].items.pop() } }");
         s.line("for k in 0..xs.len { xs[k].parent = none }");
     }
@@ -207,7 +184,7 @@ impl Gen {
     }
 
     /// One statement of a scenario.
-    fn graph_op(&mut self, s: &mut Scenario, nx: usize, ny: usize) {
+    fn graph_op(&mut self, s: &mut Script, nx: usize, ny: usize) {
         let (i, t) = (self.rng.below(nx), self.rng.below(ny));
         match self.rng.below(16) {
             0 | 1 | 13 | 14 | 15 => self.graph_connect(s, nx, ny),

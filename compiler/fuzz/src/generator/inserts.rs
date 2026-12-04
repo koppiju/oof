@@ -23,6 +23,7 @@
 //!
 //! The scenarios draw from a random stream of their own, so that the rest of a program does not depend on them.
 
+use super::script::{Script, Writes};
 use crate::rng::Rng;
 
 /// The items every program with insert scenarios declares.
@@ -124,35 +125,16 @@ const EMPTY_RING: &str = "FlR(new [*mut FlN], none, none)";
 /// One scenario being generated.
 struct Scenario {
     rng: Rng,
-    lines: Vec<String>,
-    indent: usize,
-    fresh: usize,
+    script: Script,
+}
+
+impl Writes for Scenario {
+    fn script(&mut self) -> &mut Script {
+        &mut self.script
+    }
 }
 
 impl Scenario {
-    fn line(&mut self, text: impl AsRef<str>) {
-        self.lines.push(format!("{}{}", "    ".repeat(self.indent), text.as_ref()));
-    }
-
-    /// Opens a block; without a header a plain one.
-    fn open(&mut self, header: impl AsRef<str>) {
-        match header.as_ref() {
-            "" => self.line("{"),
-            header => self.line(format!("{header} {{")),
-        }
-        self.indent += 1;
-    }
-
-    fn close(&mut self) {
-        self.indent -= 1;
-        self.line("}");
-    }
-
-    fn fresh(&mut self, prefix: &str) -> String {
-        self.fresh += 1;
-        format!("{prefix}{}", self.fresh)
-    }
-
     /// One of the two rings, and the other one.
     fn rings(&mut self) -> (&'static str, &'static str) {
         if self.rng.chance(50) { ("a", "b") } else { ("b", "a") }
@@ -316,7 +298,7 @@ pub(super) fn scenarios(seed: u64, percent: usize) -> Vec<Vec<String>> {
 
 /// The function `i32 fl_run<n>()` of one scenario.
 fn scenario(rng: Rng, n: usize) -> Vec<String> {
-    let mut s = Scenario { rng, lines: Vec::new(), indent: 1, fresh: 0 };
+    let mut s = Scenario { rng, script: Script::body() };
     s.line("mut i32 cs = 0");
     // the declaration order decides the order of destruction at the end of the scope
     let (first, second) = s.rings();
@@ -343,8 +325,5 @@ fn scenario(rng: Rng, n: usize) -> Vec<String> {
         _ => {}
     }
     s.line("cs");
-    let mut out = vec![format!("i32 fl_run{n}() {{")];
-    out.append(&mut s.lines);
-    out.push("}".to_string());
-    out
+    s.script.function(&format!("i32 fl_run{n}()"))
 }
