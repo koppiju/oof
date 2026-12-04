@@ -36,6 +36,15 @@ fn bounds_constant_index_into_array() {
     assert!(o.all_proven("main", RtKind::BoundsCheck));
 }
 
+/// A `push` leaves its array not empty: the element just pushed is at `len - 1`; a `pop` after it may empty it again.
+#[test]
+fn bounds_last_element_after_push() {
+    let o = run("i64 f(mut [i64] v) { v.push(1)\n v[v.len - 1] }\nu8 main() { 0 }");
+    assert!(o.all_proven("f", RtKind::BoundsCheck));
+    let o = run("i64 f(mut [i64] v) { v.push(1)\n discard v.pop()\n v[0] }\nu8 main() { 0 }");
+    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
+}
+
 #[test]
 fn bounds_loop_over_other_sequence_stays() {
     let o = run("i32 f([]i32 a, []i32 b) { mut s := 0\n for i in 0..a.len { s += b[i] }\n s }\nu8 main() { 0 }");
