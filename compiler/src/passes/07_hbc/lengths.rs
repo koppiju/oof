@@ -166,6 +166,11 @@ impl Resize {
     pub fn buffer(&self) -> Option<&Place> {
         self.buffer.as_ref()
     }
+
+    /// Whether another place may name the array (it is reached through a link or is a global).
+    pub fn is_aliased(&self) -> bool {
+        self.aliased
+    }
 }
 
 /// Whether a write to the place `p` may replace the sequence at `q`: the storage at `p` may contain `q` (same root,

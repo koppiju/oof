@@ -1,9 +1,10 @@
 //! What the facts of the bounds analysis say about the order of two values: `x < y` and `x <= y` follow from chains
 //! of `Lt` and `Le` facts, where locals that are equal (`Eq`), constants and lengths of the same sequence are the
-//! same value.
+//! same value, and so are the value of a place and a local holding it (`Loaded`).
 //!
 //! The values are made canonical first: a local known to hold a constant is that constant, and the other locals of
-//! a class of equal locals (by `Eq`, or lengths of one sequence) are its representative. The order facts are then
+//! a class of equal locals (by `Eq`, lengths of one sequence, or loads of one place) are its representative; the
+//! value of a place that a local holds is that local's canonical value. The order facts are then
 //! the edges of a graph over canonical values, to which the order of the constants adds an edge from every constant
 //! to every larger one; `x <= y` holds if `y` is reached from `x`, and `x < y` if a strict edge is on the way.
 
@@ -20,6 +21,8 @@ pub(super) type Bound = (Val, bool);
 pub(super) struct Order {
     /// the canonical value of every local that has another name: its constant, or the representative of its class
     canon: BTreeMap<Local, Val>,
+    /// a local holding the current value of the place of a `Val::P` (`Loaded`)
+    loaded: BTreeMap<Place, Local>,
     /// the sequences whose length a canonical value is
     lens: BTreeMap<Val, Vec<Place>>,
     /// the values directly above a canonical value: `(y, strict)` for `x < y` (strict) or `x <= y`
@@ -63,6 +66,13 @@ impl Order {
             }
         }
         let lengths = |seq: &Place| holders.get(seq).map(Vec::as_slice).unwrap_or_default();
+        // the locals that hold the value of each place
+        let mut loaders: BTreeMap<&Place, Vec<Local>> = BTreeMap::new();
+        for f in s {
+            if let Fact::Loaded(a, q) = f {
+                loaders.entry(q).or_default().push(*a);
+            }
+        }
         let mut classes = Classes::default();
         for f in s {
             match f {
@@ -71,8 +81,8 @@ impl Order {
                 _ => {}
             }
         }
-        for same_length in holders.values() {
-            same_length.iter().for_each(|a| classes.union(*a, same_length[0]));
+        for same in holders.values().chain(loaders.values()) {
+            same.iter().for_each(|a| classes.union(*a, same[0]));
         }
         // the constant of a class (of the first fact that gives one, where facts of code that is not reached
         // contradict each other)
@@ -96,8 +106,9 @@ impl Order {
             constants.get(&class).map_or(Val::L(class), |c| Val::C(*c))
         };
         let canon: BTreeMap<Local, Val> = named.map(|l| (l, canonical_of(l))).filter(|(l, v)| Val::L(*l) != *v).collect();
+        let loaded = loaders.into_iter().map(|(q, ls)| (q.clone(), ls[0])).collect();
         let (lens, above, below) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        let mut o = Order { canon, lens, above, below, below_lengths: Vec::new() };
+        let mut o = Order { canon, loaded, lens, above, below, below_lengths: Vec::new() };
         for f in s {
             match f {
                 Fact::LenOf(a, seq) => o.lens.entry(o.canonical(&Val::L(*a))).or_default().push(seq.clone()),
@@ -128,10 +139,14 @@ impl Order {
         }
     }
 
+    /// The representative of a value: its constant or the representative of its class of equal locals; the value
+    /// of a place is that of a local that holds it.
     fn canonical(&self, v: &Val) -> Val {
+        let local = |l: Local| self.canon.get(&l).cloned().unwrap_or(Val::L(l));
         match v {
-            Val::L(l) => self.canon.get(l).cloned().unwrap_or_else(|| v.clone()),
-            c => c.clone(),
+            Val::L(l) => local(*l),
+            Val::P(q) => self.loaded.get(q).map_or_else(|| v.clone(), |l| local(*l)),
+            Val::C(_) => v.clone(),
         }
     }
 
@@ -259,7 +274,7 @@ impl Order {
     pub(super) fn constant_of(&self, v: &Val) -> Option<u128> {
         match self.canonical(v) {
             Val::C(c) => Some(c),
-            Val::L(_) => None,
+            Val::L(_) | Val::P(_) => None,
         }
     }
 
