@@ -23,6 +23,8 @@ const RECEIVER: Local = Local(1);
 struct FieldMove {
     /// the struct and the field's index
     field: (DefId, u32),
+    /// the source text of the struct value the field is moved out of, if it is written in the source (`g`, `a.b`)
+    value: Option<String>,
     module: ModuleId,
     span: Span,
 }
@@ -84,6 +86,10 @@ fn error(tcx: &TyCx, m: &FieldMove, dtor_module: ModuleId, read: Span, whole: bo
         .hint(format!(
             "do not read `{fname}` in the destructor, or declare the field optional (`?T`) and take its value (which \
              leaves `none`), or exchange the value with `replace` or `swap`"
+        ))
+        .hint(format!(
+            "or unpack the whole value instead, which skips the destructor: `{}`",
+            tcx.unpacking(def, m.value.as_deref().unwrap_or("value"))
         ));
     match field {
         Some(f) => {
@@ -96,6 +102,7 @@ fn error(tcx: &TyCx, m: &FieldMove, dtor_module: ModuleId, read: Span, whole: bo
 
 /// The moves of `body` out of a (part of a) field of a struct with an implicit destructor, except takes of optionals.
 fn field_moves(tcx: &TyCx, module: ModuleId, body: &Body) -> Vec<FieldMove> {
+    let receiver_of_destructor = tcx.typed.implicit_destructor_owner(body.owner).is_some();
     let mut out = Vec::new();
     for bb in &body.blocks {
         let stmts = bb.statements.iter().flat_map(|st| match &st.kind {
@@ -107,9 +114,10 @@ fn field_moves(tcx: &TyCx, module: ModuleId, body: &Body) -> Vec<FieldMove> {
             _ => vec![],
         };
         for (o, span) in stmts.chain(term) {
-            // moving the fields out of an unpacked value consumes it as a whole
+            // moving the fields out of an unpacked value consumes it as a whole; moves out of the receiver of a
+            // destructor are errors of their own (`moves`)
             let Operand::Move(p) = o else { continue };
-            if body.unpacked.contains(&p.local) {
+            if body.unpacked.contains(&p.local) || (receiver_of_destructor && p.local == RECEIVER) {
                 continue;
             }
             // taking an optional (or its payload) leaves `none`, which is available
@@ -119,18 +127,26 @@ fn field_moves(tcx: &TyCx, module: ModuleId, body: &Body) -> Vec<FieldMove> {
                 continue;
             }
             let mut t = PTy::Ty(body.locals[p.local.0 as usize].ty);
-            for proj in &p.projection {
+            for (k, proj) in p.projection.iter().enumerate() {
                 if let (Projection::Field(i), PTy::Ty(ty)) = (proj, t)
                     && let TyKind::Struct { def, .. } = tcx.kind(ty)
                     && tcx.typed.implicit_destructor(*def).is_some()
                 {
-                    out.push(FieldMove { field: (*def, *i), module, span });
+                    let prefix = Place { local: p.local, projection: p.projection[..k].to_vec(), global: None };
+                    let value = source_name(&tcx.place_desc(&body.locals, &prefix));
+                    out.push(FieldMove { field: (*def, *i), value, module, span });
                 }
                 t = tcx.project_ty(t, proj);
             }
         }
     }
     out
+}
+
+/// `desc` if it names a place written in the source (a variable with fields), not a temporary.
+fn source_name(desc: &str) -> Option<String> {
+    let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    desc.split('.').all(ident).then(|| desc.to_string())
 }
 
 /// The reads of the receiver in the body of an implicit destructor.

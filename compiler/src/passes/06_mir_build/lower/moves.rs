@@ -96,6 +96,10 @@ impl Builder<'_, '_> {
         match self.move_kind(&p, ty) {
             Err(Forbidden { msg, why, hint, field }) => {
                 let d = self.error_here(msg).note(why).hint(hint);
+                let d = match self.receiver_unpacking(&p) {
+                    Some(unpack) => d.hint(format!("or take the receiver apart entirely: {unpack}")),
+                    None => d,
+                };
                 let d = self.with_local_declaration(d, p.local);
                 let d = match field {
                     Some(field) => self.with_field_declaration(d, field),
@@ -208,6 +212,19 @@ impl Builder<'_, '_> {
         self.assign(Place::local(t), Rvalue::Use(op));
         self.body.unpacked.insert(t);
         t
+    }
+
+    /// How the receiver of an `@implicit` destructor is unpacked, if `p` is (a part of) it: `l, t := self` for a
+    /// struct, a `match self` binding the payloads for an enum.
+    fn receiver_unpacking(&self, p: &Place) -> Option<String> {
+        if p.local != Local(1) || p.global.is_some() || !self.is_implicit_destructor() {
+            return None;
+        }
+        match self.kind(self.body.local(Local(1)).ty) {
+            TyKind::Struct { def, .. } => Some(format!("`{}`", self.tcx.unpacking(*def, "self"))),
+            TyKind::Enum { .. } => Some("`match self { .. }` with arms that bind the payloads by value".into()),
+            _ => None,
+        }
     }
 
     /// Whether the body is an `@implicit` destructor (whose receiver `self` is `Local(1)`).

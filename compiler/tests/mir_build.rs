@@ -987,7 +987,22 @@ fn moving_a_field_the_destructor_reads_is_an_error() {
     assert!(d.labels.iter().any(|l| l.msg == "the destructor reads `self.b` here"), "{:?}", d.labels);
     assert!(d.labels.iter().any(|l| l.msg == "`P.b` is declared here"), "{:?}", d.labels);
     assert!(d.notes.iter().any(|n| n.starts_with("hint: do not read `b` in the destructor")), "{:?}", d.notes);
+    assert!(d.notes.contains(&"hint: or unpack the whole value instead, which skips the destructor: `a, b := p`".to_string()), "{:?}", d.notes);
     let ok = build(&format!("{PAIR_WITH_DESTRUCTOR}*i32 f(P p) {{ p.a }}\nu8 main() {{ 0 }}"));
+    assert!(ok.mir.diags.is_empty(), "{:?}", ok.mir.diags);
+}
+
+/// The errors for moves out of the receiver of an `@implicit` destructor propose to unpack it entirely, which is
+/// allowed.
+#[test]
+fn moves_out_of_a_destructor_receiver_propose_unpacking_it() {
+    let src = |body: &str| format!("@affine struct R(*i32 a, *i32 b)\nimpl R {{\n    @implicit pub u0 drop(Self self) {{ {body} }}\n}}\nu8 main() {{ 0 }}");
+    for body in ["x := self.a", "r := self"] {
+        let b = build(&src(body));
+        let [d] = b.mir.diags.as_slice() else { panic!("expected one error for `{body}`, got {:#?}", b.mir.diags) };
+        assert!(d.notes.contains(&"hint: or take the receiver apart entirely: `a, b := self`".to_string()), "{:?}", d.notes);
+    }
+    let ok = build(&src("a, b := self"));
     assert!(ok.mir.diags.is_empty(), "{:?}", ok.mir.diags);
 }
 

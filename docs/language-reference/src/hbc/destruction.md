@@ -87,6 +87,7 @@ impl Guarded {
 
 g := Guarded(1, Leaf(10))
 x := g.a        // error: cannot move the field `a` out of a `Guarded`: the destructor of `Guarded` reads it
+id, a := g      // fine: unpacks `g` entirely (hint of the error above); the destructor of `g` does not run
 ```
 
 The destroying code still tells the destructor which fields of its receiver are available: a hidden argument with one

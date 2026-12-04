@@ -77,6 +77,17 @@ impl<'a> TyCx<'a> {
         }
     }
 
+    /// The unpacking statement that takes a value `value` of the struct `def` apart entirely (`a, b := value`; a
+    /// struct with one field needs `..`, since an unpacking has several targets).
+    pub fn unpacking(&self, def: DefId, value: &str) -> String {
+        let mut names: Vec<String> =
+            self.typed.structs.get(&def).map(|s| s.fields.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
+        if names.len() < 2 {
+            names.push("..".into());
+        }
+        format!("{} := {value}", names.join(", "))
+    }
+
     /// Types of the fields of the struct `def`.
     pub fn struct_def_fields(&self, def: DefId) -> Vec<TyId> {
         self.typed.structs.get(&def).map(|s| s.fields.iter().map(|f| f.ty).collect()).unwrap_or_default()
