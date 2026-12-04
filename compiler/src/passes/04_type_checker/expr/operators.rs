@@ -230,7 +230,7 @@ impl<'p> Checker<'p> {
         {
             return None;
         }
-        let member = self.program.children(tr).iter().copied().find(|m| self.program.def(*m).name == member)?;
+        let member = self.trait_member(tr, member)?;
         let args = vec![self.link_to(l, t, false), self.link_to(r, t, false)];
         let bool_ty = self.common.bool;
         Some(self.add_expr(ExprKind::Call { callee: member, ty_args: vec![t], args }, bool_ty, span, origin))

@@ -809,11 +809,13 @@ fn completion_offers_members_and_path_items_in_half_written_code() {
     let text = format!("{COMPLETION_PROGRAM}    q := p.\n}}\n");
     client.open(&main, &text);
     let items = client.completions_after(&main, &text, "p.", 0);
-    assert_eq!(items, vec!["x: i32 x", "y: i32 y", "sum: i32 .sum()"]);
+    // a copy type implements `Clone`
+    let members = vec!["x: i32 x", "y: i32 y", "sum: i32 .sum()", "clone: Self .clone()"];
+    assert_eq!(items, members);
     // a receiver that is not a name
     let text = format!("{COMPLETION_PROGRAM}    q := Point::origin().\n    return 0\n}}\n");
     client.change(&main, 2, &text);
-    assert_eq!(client.completions_after(&main, &text, "origin().", 0), vec!["x: i32 x", "y: i32 y", "sum: i32 .sum()"]);
+    assert_eq!(client.completions_after(&main, &text, "origin().", 0), members);
     // paths
     let text = format!("{COMPLETION_PROGRAM}    c := Color::\n}}\n");
     client.change(&main, 3, &text);
@@ -878,6 +880,68 @@ fn completion_offers_the_methods_of_blanket_impls() {
     client.change(&main, 3, &text);
     let items = labels(&mut client, &text, "p.");
     assert!(!items.contains(&"max".to_string()), "`P` does not implement `Ord`: {items:?}");
+    client.shutdown();
+}
+
+/// After `.`, every method a call accepts is offered, found with the type checker's own method lookup: the methods of
+/// the standard library and of the traits implemented (`to_str` of `Fmt`, `clone`, `cmp`), on literals as well as
+/// on values of every kind of type, also where the statement being written is cut short.
+#[test]
+fn completion_offers_every_method_of_every_receiver() {
+    let main = uri(&workspace("completion_receivers").join("main.oof"));
+    let mut client = Client::start();
+    let program = "use std.fs::{ Path }\nuse std.time::{ Duration }\n\
+                   trait Named {\n    [char] .name()\n}\n@copy\nstruct P(u32 n)\nimpl P { u32 .get() { this.n } }\n\
+                   impl Named for P { [char] .name() { \"p\" } }\n@copy @impl(Fmt)\nenum E(A, B)\n\
+                   impl E { u1 .is_a() { this == E::A } }\n\
+                   u8 main() {\n    x := 5u32\n    f := 1.5f32\n    ch := 'c'\n    [u32; 2] arr = [1, 2]\n    \
+                   []char sl = \"ab\"\n    []u32 nums = &arr\n    [char] text = \"ab\"\n    [u32] grow = arr\n    \
+                   Path p = \"a\"\n    d := Duration::from_millis(5)\n    pp := P(1)\n    e := E::A\n";
+    let cases: [(&str, &[&str]); 21] = [
+        ("    \"yo\".", &["to_str", "trim", "len", "starts_with", "clone"]),
+        ("    q := \"yo\".", &["to_str", "split"]),
+        // an argument of a call that is not closed yet: the parser skipped the statement
+        ("    io::println(\"yo\".", &["to_str", "to_upper", "len"]),
+        ("    q := 'c'.", &["to_str", "is_digit", "cmp"]),
+        ("    q := 5.", &["to_str", "checked_add", "max"]),
+        ("    q := 5u32.", &["to_str", "is_power_of_two"]),
+        ("    q := 1.5.", &["to_str", "sqrt", "floor"]),
+        ("    q := x.", &["to_str", "count_ones", "clamp", "eq"]),
+        ("    q := f.", &["to_str", "abs", "is_nan"]),
+        ("    q := ch.", &["to_str", "is_space"]),
+        ("    q := arr.", &["len", "to_str", "sort", "contains", "to_array"]),
+        ("    q := sl.", &["len", "to_str", "trim", "find_char"]),
+        ("    q := nums.", &["len", "to_str", "binary_search"]),
+        ("    q := text.", &["len", "push", "pop", "to_str", "clone", "trim", "append"]),
+        ("    q := grow.", &["len", "push", "swap_remove", "to_str", "sort", "clear"]),
+        ("    q := p.", &["parent", "read_text", "trim", "to_str"]),
+        ("    q := d.", &["as_millis", "to_str", "eq"]),
+        ("    q := pp.", &["n", "get", "name", "clone"]),
+        ("    q := e.", &["is_a", "to_str", "eq", "clone"]),
+        ("    q := u32::", &["parse", "MAX", "MIN", "BITS", "parse_radix"]),
+        ("    q := f32::", &["MAX", "EPSILON", "NAN"]),
+    ];
+    for (version, (line, expected)) in cases.into_iter().enumerate() {
+        let text = format!("{program}{line}\n    0\n}}\n");
+        match version {
+            0 => client.open(&main, &text),
+            _ => client.change(&main, version as i32 + 1, &text),
+        }
+        let items = client.completions_after(&main, &text, line, 0);
+        let labels: Vec<&str> = items.iter().map(|i| i.split(": ").next().unwrap()).collect();
+        for name in expected {
+            assert!(labels.contains(name), "`{line}` offers no `{name}`: {labels:?}");
+        }
+        let mut unique = labels.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), labels.len(), "`{line}` offers a name twice: {labels:?}");
+    }
+    // a text literal has no methods of the types it converts to (a call is looked up on the receiver's own type)
+    let text = format!("{program}    q := \"yo\".\n    0\n}}\n");
+    client.change(&main, 30, &text);
+    let items = client.completions_after(&main, &text, "\"yo\".", 0);
+    assert!(!items.iter().any(|i| i.starts_with("parent:") || i.starts_with("checked_add:")), "{items:?}");
     client.shutdown();
 }
 
@@ -1162,7 +1226,7 @@ fn completion_offers_consuming_functions_of_movable_receivers() {
     // a copy value is passed as a copy
     let text = format!("{MOVE_PROGRAM}    q := c.\n}}\n");
     client.change(&main, 3, &text);
-    assert_eq!(client.completions_after(&main, &text, "c.", 0), ["x: u32 x", "->twice: u32 twice(P self)"]);
+    assert_eq!(client.completions_after(&main, &text, "c.", 0), ["x: u32 x", "clone: Self .clone()", "->twice: u32 twice(P self)"]);
     let twice = client.completion_item(&main, &text, "c.", "->twice");
     assert_eq!(twice["labelDetails"]["description"], json!("copies `c`"));
     let text = format!("{MOVE_PROGRAM}    q := w.\n}}\n");

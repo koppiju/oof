@@ -259,7 +259,7 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         let trait_name = self.program.def(tr).name.clone();
-        let Some(member) = self.program.children(tr).iter().copied().find(|m| self.program.def(*m).name == name) else {
+        let Some(member) = self.trait_member(tr, &name) else {
             let members: Vec<String> =
                 self.program.children(tr).iter().map(|m| self.program.def(*m).name.clone()).collect();
             let label = self.def_label(tr, format!("the trait `{trait_name}` is declared here"));
@@ -521,14 +521,18 @@ impl<'p> Checker<'p> {
         };
         let mut out = Vec::new();
         for tr in traits {
-            let member = self.program.children(tr).iter().copied().find(|m| self.program.def(*m).name == name);
-            let Some(member) = member else { continue };
+            let Some(member) = self.trait_member(tr, name) else { continue };
             let is_method = self.fns.get(&member).is_some_and(|s| s.receiver.is_some());
             if is_method == methods && (matches!(self.kind_of(ty), TyKind::Param { .. }) || self.implements(ty, tr)) {
                 out.push(member);
             }
         }
         out
+    }
+
+    /// The member `name` of the trait `tr`.
+    pub(super) fn trait_member(&self, tr: DefId, name: &str) -> Option<DefId> {
+        self.program.children(tr).iter().copied().find(|m| self.program.def(*m).name == name)
     }
 
     /// The trait of a trait member function.

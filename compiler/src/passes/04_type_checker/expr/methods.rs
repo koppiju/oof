@@ -38,7 +38,7 @@ struct MethodName<'a> {
 }
 
 /// What a method name denotes for a receiver type (one step of the automatic dereferencing).
-enum MethodLookup {
+pub(super) enum MethodLookup {
     /// methods of the inherent impls (overloads of one name)
     Inherent(Vec<DefId>),
     /// the method `member` of a trait that is in scope and implemented for the type, or of a bound of a type
@@ -49,6 +49,27 @@ enum MethodLookup {
     /// only associated functions of that name (which method syntax cannot call)
     AssocOnly,
     None,
+}
+
+/// How the lookup of a method continues on a receiver without the method (see [`Checker::receiver_step`]).
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ReceiverStep {
+    /// the target of an owner or link
+    Deref(TyId),
+    /// the slice of the elements of an array or growable array, or the read-only view of a mutable slice, which
+    /// has the method
+    Slice(TyId),
+    /// the representation of an `ext` type
+    Repr(TyId),
+}
+
+impl ReceiverStep {
+    /// The type the lookup continues with.
+    pub(super) fn ty(self) -> TyId {
+        match self {
+            ReceiverStep::Deref(t) | ReceiverStep::Slice(t) | ReceiverStep::Repr(t) => t,
+        }
+    }
 }
 
 /// A method-call expression as written: `receiver.name[T](args)` or `receiver->name[T](args)` (D101).
@@ -135,30 +156,37 @@ impl<'p> Checker<'p> {
                 }
                 MethodLookup::None => {}
             }
-            match kind {
-                TyKind::Owner { target, .. } | TyKind::Link { target, .. } => place = self.deref_expr(place, target),
-                // an array or growable array has the methods of the slices of its elements, a mutable slice those of
-                // the read-only slice (D198)
-                TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { mutable: true, elem }
-                    if let Some(slice) = self.slice_with_method(kind.clone(), elem, &name.name) =>
-                {
-                    place = self.view_as_slice(place, slice, receiver.span, &name.name);
-                }
-                // an `ext` type inherits the methods of its representation (D150)
-                TyKind::Ext { .. } => {
-                    let repr = self.ext_repr(ty).expect("an ext type");
-                    place = self.reinterpret(place, repr);
-                }
-                TyKind::Struct { def, .. } if self.fn_field(def, &name.name).is_some() => {
-                    let field = self.fn_field(def, &name.name).expect("a function pointer field");
-                    self.report_fn_field_call(ty, field, receiver.span, name);
-                    return self.reject_call(args, span, origin);
-                }
-                _ => {
-                    self.report_no_method(ty, name, receiver.span, !args.is_empty());
+            match self.receiver_step(ty, &name.name) {
+                Some(ReceiverStep::Deref(target)) => place = self.deref_expr(place, target),
+                Some(ReceiverStep::Slice(slice)) => place = self.view_as_slice(place, slice, receiver.span, &name.name),
+                Some(ReceiverStep::Repr(repr)) => place = self.reinterpret(place, repr),
+                None => {
+                    match kind {
+                        TyKind::Struct { def, .. } if let Some(field) = self.fn_field(def, &name.name) => {
+                            self.report_fn_field_call(ty, field, receiver.span, name);
+                        }
+                        _ => self.report_no_method(ty, name, receiver.span, !args.is_empty()),
+                    }
                     return self.reject_call(args, span, origin);
                 }
             }
+        }
+    }
+
+    /// Where the lookup of the method `name` continues for a receiver of type `ty` that has no such method itself
+    /// (one step of the automatic dereferencing); `None` if it ends there.
+    pub(super) fn receiver_step(&mut self, ty: TyId, name: &str) -> Option<ReceiverStep> {
+        let kind = self.kind_of(ty);
+        match kind {
+            TyKind::Owner { target, .. } | TyKind::Link { target, .. } => Some(ReceiverStep::Deref(target)),
+            // an array or growable array has the methods of the slices of its elements, a mutable slice those of
+            // the read-only slice (D198)
+            TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { mutable: true, elem } => {
+                self.slice_with_method(kind.clone(), elem, name).map(ReceiverStep::Slice)
+            }
+            // an `ext` type inherits the methods of its representation (D150)
+            TyKind::Ext { .. } => self.ext_repr(ty).map(ReceiverStep::Repr),
+            _ => None,
         }
     }
 
@@ -458,7 +486,7 @@ impl<'p> Checker<'p> {
     /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the
     /// inherent methods first, then the methods of the traits
     /// (`docs/language-reference/src/items/traits.md#method-resolution`).
-    fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
+    pub(super) fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
         let builtin = self.builtin_methods_named(ty, name);
         if !builtin.is_empty() {
             return MethodLookup::Inherent(builtin);

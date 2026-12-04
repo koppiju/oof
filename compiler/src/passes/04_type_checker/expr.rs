@@ -16,6 +16,7 @@ mod format;
 mod lambdas;
 mod membership;
 mod memory;
+mod method_list;
 mod methods;
 mod move_calls;
 mod no_method;
@@ -73,6 +74,11 @@ impl Expect {
     pub(super) fn hint(self) -> Expect {
         self.ty().map(Expect::Hint).unwrap_or(Expect::None)
     }
+}
+
+/// The value of an integer literal, negated for the operand of a unary `-`.
+fn signed(value: u64, negative: bool) -> i128 {
+    if negative { -(value as i128) } else { value as i128 }
 }
 
 /// Strips parentheses.
@@ -207,46 +213,51 @@ impl<'p> Checker<'p> {
     /// Checks a literal, `negative` for the operand of a unary `-` (so that e.g. `-128i8` is in range).
     /// Unsuffixed numbers get an inference variable.
     fn check_lit(&mut self, lit: &ast::Lit, negative: bool, span: Span, origin: ast::NodeId) -> ExprId {
+        let ty = self.lit_ty(lit, negative, span);
+        let kind = match lit {
+            ast::Lit::Int { value, .. } => ExprKind::Lit(Lit::Int(signed(*value, negative) as u128)),
+            ast::Lit::Float { value, .. } => ExprKind::Lit(Lit::Float(if negative { -*value } else { *value })),
+            ast::Lit::Bool(b) => ExprKind::Lit(Lit::Bool(*b)),
+            ast::Lit::Char(c) => ExprKind::Lit(Lit::Char(*c)),
+            ast::Lit::Str(s) => ExprKind::Str(s.clone()),
+        };
+        self.add_expr(kind, ty, span, origin)
+    }
+
+    /// The type of a literal (see [`Self::check_lit`]); reports a suffixed number out of its type's range.
+    pub(super) fn lit_ty(&mut self, lit: &ast::Lit, negative: bool, span: Span) -> TyId {
         match lit {
-            ast::Lit::Int { value, suffix } => {
-                let v = if negative { -(*value as i128) } else { *value as i128 };
-                let ty = match suffix {
-                    Some(s) => {
-                        let it = int_suffix_ty(*s);
-                        let (lo, hi) = it.range();
-                        if v < lo || v > hi {
-                            if negative && !it.is_signed() {
-                                self.error_because(
-                                    span,
-                                    format!("cannot negate a value of the unsigned type `{}`", it.name()),
-                                    format!("`{}` has no negative values", it.name()),
-                                    "use a signed type, e.g. the suffix `i64`",
-                                );
-                            } else {
-                                self.error_because(
-                                    span,
-                                    format!("integer literal `{}` does not fit in `{}`", v, it.name()),
-                                    format!("the range of `{}` is {lo}..={hi}", it.name()),
-                                    "use a wider type, or a value in the range",
-                                );
-                            }
-                        }
-                        self.types.int(it)
-                    }
-                    None => {
-                        let t = self.infer.new_int(&mut self.types, v, span);
-                        if negative {
-                            let var = InferTable::var_of(&self.types, t).unwrap();
-                            self.infer.mark_signed(var);
-                        }
-                        t
-                    }
-                };
-                self.add_expr(ExprKind::Lit(Lit::Int(v as u128)), ty, span, origin)
+            ast::Lit::Int { value, suffix: Some(s) } => {
+                let (it, v) = (int_suffix_ty(*s), signed(*value, negative));
+                let (lo, hi) = it.range();
+                if negative && !it.is_signed() && v < lo {
+                    self.error_because(
+                        span,
+                        format!("cannot negate a value of the unsigned type `{}`", it.name()),
+                        format!("`{}` has no negative values", it.name()),
+                        "use a signed type, e.g. the suffix `i64`",
+                    );
+                } else if v < lo || v > hi {
+                    self.error_because(
+                        span,
+                        format!("integer literal `{}` does not fit in `{}`", v, it.name()),
+                        format!("the range of `{}` is {lo}..={hi}", it.name()),
+                        "use a wider type, or a value in the range",
+                    );
+                }
+                self.types.int(it)
+            }
+            ast::Lit::Int { value, suffix: None } => {
+                let t = self.infer.new_int(&mut self.types, signed(*value, negative), span);
+                if negative {
+                    let var = InferTable::var_of(&self.types, t).unwrap();
+                    self.infer.mark_signed(var);
+                }
+                t
             }
             ast::Lit::Float { value, suffix } => {
                 let v = if negative { -*value } else { *value };
-                let ty = match suffix {
+                match suffix {
                     Some(FloatSuffix::F32) => {
                         if beyond_float_range(v, FloatTy::F32) {
                             self.float_out_of_range(v, span, self.common.f32);
@@ -255,18 +266,11 @@ impl<'p> Checker<'p> {
                     }
                     Some(FloatSuffix::F64) => self.common.f64,
                     None => self.infer.new_float(&mut self.types, v, span),
-                };
-                self.add_expr(ExprKind::Lit(Lit::Float(v)), ty, span, origin)
+                }
             }
-            ast::Lit::Bool(b) => {
-                let t = self.common.bool;
-                self.add_expr(ExprKind::Lit(Lit::Bool(*b)), t, span, origin)
-            }
-            ast::Lit::Char(c) => {
-                let t = self.common.char;
-                self.add_expr(ExprKind::Lit(Lit::Char(*c)), t, span, origin)
-            }
-            ast::Lit::Str(s) => self.str_literal(s.clone(), span, origin),
+            ast::Lit::Bool(_) => self.common.bool,
+            ast::Lit::Char(_) => self.common.char,
+            ast::Lit::Str(s) => self.types.str_literal(&self.common, s.len()),
         }
     }
 

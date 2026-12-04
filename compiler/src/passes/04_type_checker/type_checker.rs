@@ -73,6 +73,7 @@ mod items;
 mod lints;
 mod named_types;
 mod place;
+mod queries;
 mod reached_bodies;
 mod signatures;
 mod structs;
@@ -82,6 +83,7 @@ mod traits;
 mod types;
 
 pub use self::lints::{lint_modules, lint_program};
+pub use self::queries::{QueryReceiver, QueryScope, primitive_assoc_fns, receiver_methods};
 pub use self::symbols::{SymbolDocs, collect_symbols};
 pub use self::types::is_primitive_type;
 

@@ -70,8 +70,9 @@ impl FileView<'_> {
     /// The methods named `name` of the receiver that ends at `dot`.
     fn methods_named(&self, dot: usize, name: &str) -> Vec<DefId> {
         let Some(body) = self.body_at(dot) else { return Vec::new() };
-        let Some(ty) = self.receiver_type(&body, dot) else { return Vec::new() };
-        self.members_of(ty).into_iter().filter(|d| self.analysis.program.def(*d).name == name).collect()
+        let Some(receiver) = self.receiver_at(&body, dot) else { return Vec::new() };
+        let methods = self.methods_of(body.owner, receiver.query());
+        methods.into_iter().filter(|d| self.analysis.program.def(*d).name == name).collect()
     }
 
     /// The functions named `name` that `->` may call with the receiver that ends at `arrow`.

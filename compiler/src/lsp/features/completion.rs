@@ -21,9 +21,10 @@ use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{FnSig, Typed};
 use crate::datastructures::types::ty::{ErrsetTy, PRIMITIVE_TYPE_NAMES, TyId, TyKind};
 use crate::passes::resolver::{Binding, ImplInfo};
+use crate::passes::type_checker::{QueryReceiver, QueryScope, primitive_assoc_fns, receiver_methods};
 
 use super::FileView;
-use super::context::{BodyAt, PassedReceiver, Trigger, dereferenced, trigger};
+use super::context::{BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, trigger};
 
 mod attributes;
 mod use_paths;
@@ -40,6 +41,22 @@ const EXPRESSION_KEYWORDS: [&str; 8] = ["true", "false", "none", "some", "this",
 /// The keywords and contextual keywords that start an item.
 const ITEM_KEYWORDS: [&str; 11] = ["struct", "enum", "errset", "trait", "impl", "extern", "use", "ext", "pub", "mut", "smu"];
 
+
+/// The length of a sequence, a field that no declaration names.
+const LEN_FIELD: [(&str, CompletionItemKind, &str); 1] = [("len", CompletionItemKind::FIELD, "usize len")];
+
+/// The methods of a growable array that the compiler implements.
+const BUFFER_METHODS: [(&str, CompletionItemKind, &str); 3] = [
+    ("push", CompletionItemKind::METHOD, "u0 .push(T value)"),
+    ("pop", CompletionItemKind::METHOD, "?T .pop()"),
+    ("swap_remove", CompletionItemKind::METHOD, "?T .swap_remove(usize index)"),
+];
+
+/// The methods of a formatter that the compiler implements.
+const FORMATTER_METHODS: [(&str, CompletionItemKind, &str); 2] = [
+    ("write", CompletionItemKind::METHOD, "u0 .write(T value)"),
+    ("alternate", CompletionItemKind::METHOD, "u1 .alternate()"),
+];
 
 /// The functions consuming a promise, `p->join()` and `p->cancel()`, with their details.
 const PROMISE_FNS: [(&str, &str); 2] =
@@ -77,7 +94,8 @@ impl FileView<'_> {
         match trigger {
             Trigger::Member { dot } => {
                 let Some(body) = body else { return Vec::new() };
-                let mut items = self.receiver_type(&body, dot).map(|ty| self.member_items(ty)).unwrap_or_default();
+                let receiver = self.receiver_at(&body, dot);
+                let mut items = receiver.map(|r| self.member_items(&body, &r)).unwrap_or_default();
                 if let Some(receiver) = self.passed_receiver(&body, dot) {
                     let dot = dot + source[dot..start].find('.').expect("the `.` of the trigger");
                     items.extend(self.move_items(&receiver, Span::new(dot, dot + 1)));
@@ -216,45 +234,62 @@ impl FileView<'_> {
         items
     }
 
-    /// The fields and methods of a receiver of type `ty` (the elements of a tuple), after automatic dereferencing;
-    /// private members only in the module that declares them.
-    fn member_items(&self, ty: TyId) -> Vec<CompletionItem> {
-        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
-        let (field, method) = (CompletionItemKind::FIELD, CompletionItemKind::METHOD);
-        let builtin = |members: &[(&str, CompletionItemKind, &str)]| -> Vec<CompletionItem> {
-            members.iter().map(|(name, kind, detail)| plain_item(name, *kind, detail, Rank::Member)).collect()
+    /// The fields and methods of `receiver` (in `body`), the elements of a tuple: what may follow its `.`, as the type
+    /// checker resolves member access and method calls (one item per name). Private members only in the module
+    /// that declares them.
+    fn member_items(&self, body: &BodyAt, receiver: &ReceiverAt) -> Vec<CompletionItem> {
+        let mut items = match receiver {
+            ReceiverAt::Typed(ty) => self.field_items(*ty),
+            // the literal is an array of characters
+            ReceiverAt::Literal(ast::Lit::Str(_)) => builtin_items(&LEN_FIELD),
+            ReceiverAt::Literal(_) => Vec::new(),
         };
-        let declared = self.def_items(self.builtin_methods_of(typed, dereferenced(typed, ty)).into_iter(), Rank::Member);
-        match typed.types.kind(dereferenced(typed, ty)) {
-            TyKind::Buffer(_) => {
-                let mut items = builtin(&[
-                    ("len", field, "usize len"),
-                    ("push", method, "u0 .push(T value)"),
-                    ("pop", method, "?T .pop()"),
-                    ("swap_remove", method, "?T .swap_remove(usize index)"),
-                ]);
-                items.extend(declared);
-                items
+        for def in self.methods_of(body.owner, receiver.query()) {
+            let name = &self.analysis.program.def(def).name;
+            if !items.iter().any(|i| &i.label == name) {
+                let item = self.def_items(std::iter::once(def), Rank::Member).pop();
+                items.extend(item.map(|i| self.with_trait_import(i, def)));
             }
-            TyKind::Array { .. } | TyKind::Slice { .. } => {
-                let mut items = builtin(&[("len", field, "usize len")]);
-                items.extend(declared);
-                items
-            }
-            TyKind::Int(_) | TyKind::Float(_) | TyKind::Char | TyKind::Bool => declared,
-            // the elements of a tuple (D153): `0`, `1`, ..
-            TyKind::Tuple(elems) => elems
-                .iter()
-                .enumerate()
-                .map(|(i, e)| plain_item(&i.to_string(), field, &format!("{} {i}", self.ty_text(*e)), Rank::Member))
-                .collect(),
-            _ => (self.members_of(ty).into_iter())
-                .flat_map(|def| {
-                    let items = self.def_items(std::iter::once(def), Rank::Member);
-                    items.into_iter().map(move |item| self.with_trait_import(item, def))
-                })
-                .collect(),
         }
+        items
+    }
+
+    /// The fields of a value of type `ty`, after automatic dereferencing (those of an `ext` type's representation),
+    /// with the built-in members that are no methods of a declaration (`len` of a sequence, `push` of a growable
+    /// array, `write` of a formatter).
+    fn field_items(&self, ty: TyId) -> Vec<CompletionItem> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        match typed.types.kind(dereferenced(typed, ty)) {
+            TyKind::Struct { def, .. } => {
+                let fields = typed.structs.get(def).into_iter().flat_map(|s| s.fields.iter().map(|f| f.def));
+                let mut items = self.def_items(fields.filter(|f| self.accessible(*f)), Rank::Member);
+                if typed.generic.lang.formatter == Some(*def) {
+                    items.extend(builtin_items(&FORMATTER_METHODS));
+                }
+                items
+            }
+            // the elements of a tuple (D153): `0`, `1`, ..
+            TyKind::Tuple(elems) => {
+                let element = |(i, e): (usize, &TyId)| {
+                    let detail = format!("{} {i}", self.ty_text(*e));
+                    plain_item(&i.to_string(), CompletionItemKind::FIELD, &detail, Rank::Member)
+                };
+                elems.iter().enumerate().map(element).collect()
+            }
+            TyKind::Buffer(_) => builtin_items(&LEN_FIELD).into_iter().chain(builtin_items(&BUFFER_METHODS)).collect(),
+            TyKind::Array { .. } | TyKind::Slice { .. } => builtin_items(&LEN_FIELD),
+            TyKind::Ext { def, .. } => typed.exts.get(def).map(|e| self.field_items(e.repr)).unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The methods that a call on `receiver` (in the body of `owner`) may call and that may be named here (see
+    /// [`receiver_methods`]).
+    pub(super) fn methods_of(&self, owner: DefId, receiver: QueryReceiver) -> Vec<DefId> {
+        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let scope = QueryScope { module: self.module, owner: Some(owner) };
+        let methods = receiver_methods(&self.analysis.program, typed, scope, receiver);
+        methods.into_iter().filter(|d| self.accessible(*d)).collect()
     }
 
     /// The member item `item` for `def`; for a method of a trait that is not in scope here, accepting it also
@@ -326,73 +361,6 @@ impl FileView<'_> {
         self.consuming_items(receiver.ty).into_iter().map(moving).collect()
     }
 
-    /// The fields and methods declared for a receiver of type `ty`, after automatic dereferencing, that may be named
-    /// in this file.
-    pub(super) fn members_of(&self, ty: TyId) -> Vec<DefId> {
-        let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
-        let ty = dereferenced(typed, ty);
-        let members = match typed.types.kind(ty) {
-            TyKind::Struct { def, .. } => {
-                let fields = typed.structs.get(def).into_iter().flat_map(|s| s.fields.iter().map(|f| f.def));
-                let own: Vec<DefId> = fields.chain(self.methods(typed, *def)).collect();
-                self.with_blanket_methods(typed, own, ty)
-            }
-            TyKind::Enum { def, .. } => {
-                let own = self.methods(typed, *def);
-                self.with_blanket_methods(typed, own, ty)
-            }
-            // an `ext` type has its own methods and those of its representation (D150)
-            TyKind::Ext { def, .. } => {
-                let own: Vec<DefId> = self.methods(typed, *def);
-                let repr = typed.exts.get(def).map(|e| e.repr);
-                let inherited = repr.map(|r| self.members_of(r)).unwrap_or_default();
-                let inherited = inherited.into_iter().chain(repr.map(|r| self.builtin_methods_of(typed, r)).unwrap_or_default());
-                let program = &self.analysis.program;
-                let mut all = own;
-                for f in inherited {
-                    if !all.iter().any(|g| program.def(*g).name == program.def(f).name) {
-                        all.push(f);
-                    }
-                }
-                return all.into_iter().filter(|d| self.accessible(*d)).collect();
-            }
-            _ => Vec::new(),
-        };
-        members.into_iter().filter(|d| self.accessible(*d) && applies_to(typed, *d, ty)).collect()
-    }
-
-    /// The methods that the standard library declares for the built-in type `ty` (D198, D202): those whose impl
-    /// covers `ty`, and for an array, a growable array or a mutable slice also those of the slices of its elements.
-    fn builtin_methods_of(&self, typed: &Typed, ty: TyId) -> Vec<DefId> {
-        let program = &self.analysis.program;
-        let mut out: Vec<DefId> = Vec::new();
-        for &f in &typed.builtin_methods {
-            let is_method = fn_sig(typed, f).is_some_and(|s| s.receiver.is_some());
-            if is_method && covers(typed, f, ty) && !out.iter().any(|g| program.def(*g).name == program.def(f).name) {
-                out.push(f);
-            }
-        }
-        out
-    }
-
-    /// The members `own` of the struct or enum type `ty`, followed by the methods of the standard library's blanket
-    /// impls that cover it (`v.max(w)` for a copy type implementing `Ord`, D208) and that `own` does not shadow.
-    fn with_blanket_methods(&self, typed: &Typed, own: Vec<DefId>, ty: TyId) -> Vec<DefId> {
-        let program = &self.analysis.program;
-        let mut all = own;
-        for f in self.builtin_methods_of(typed, ty) {
-            if !all.iter().any(|g| program.def(*g).name == program.def(f).name) {
-                all.push(f);
-            }
-        }
-        all
-    }
-
-    /// The methods of the struct or enum `def`.
-    fn methods(&self, typed: &Typed, def: DefId) -> Vec<DefId> {
-        self.fns_of(typed, def, |s| s.receiver.is_some())
-    }
-
     /// The functions of the struct or enum `def` whose signature `pick` selects: those of its inherent impls, then
     /// those of the traits it implements (once per name).
     fn fns_of(&self, typed: &Typed, def: DefId, pick: impl Fn(&FnSig) -> bool) -> Vec<DefId> {
@@ -431,8 +399,18 @@ impl FileView<'_> {
     }
 
     /// The items of the path `segments` (`a::b::`): the items of a module, the variants and associated functions of
-    /// an enum, the associated functions of a struct, the error ids of an error set.
+    /// an enum, the associated functions of a struct, the error ids of an error set, the associated functions and
+    /// constants of a primitive type.
     fn path_items(&self, segments: &[&str]) -> Vec<CompletionItem> {
+        if let [name] = segments
+            && let Some(typed) = self.analysis.typed.as_ref()
+        {
+            let scope = QueryScope { module: self.module, owner: None };
+            let fns = primitive_assoc_fns(&self.analysis.program, typed, scope, name);
+            if !fns.is_empty() {
+                return self.def_items(fns.into_iter().filter(|f| self.accessible(*f)), Rank::Member);
+            }
+        }
         let program = &self.analysis.program;
         let idents = segments.iter().map(|s| ast::Ident { name: s.to_string(), span: Span::new(0, 0) }).collect();
         let path = ast::Path { segments: idents, span: Span::new(0, 0) };
@@ -511,48 +489,6 @@ fn applies_to(typed: &Typed, f: DefId, ty: TyId) -> bool {
     }
 }
 
-/// Whether the impl of the function `f` of a built-in type covers a receiver of type `ty`: its self type matches
-/// `ty` (or, for a slice pattern, the elements of an array, growable array or mutable slice), and the type arguments
-/// this gives satisfy the bounds of the impl's parameters.
-fn covers(typed: &Typed, f: DefId, ty: TyId) -> bool {
-    let Some(pattern) = fn_sig(typed, f).and_then(|s| s.self_ty) else { return false };
-    let args = typed.types.instance_args(pattern, ty).or_else(|| {
-        let TyKind::Slice { elem: pe, .. } = typed.types.kind(pattern) else { return None };
-        match typed.types.kind(ty) {
-            TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { mutable: true, elem } => {
-                typed.types.instance_args(*pe, *elem)
-            }
-            _ => None,
-        }
-    });
-    let Some(args) = args else { return false };
-    let Some(generics) = typed.generic.generics.get(&f) else { return true };
-    let params = generics.params.iter().take(generics.inherited);
-    params.zip(args).all(|(p, a)| a.is_none_or(|a| p.bounds.iter().all(|b| bound_holds(typed, *b, a))))
-}
-
-/// Whether the type `ty` satisfies the bound `tr`, as far as completion needs it: the numeric marker traits by the
-/// kind of the type, the traits every primitive type implements, and the trait impls of the program.
-fn bound_holds(typed: &Typed, tr: DefId, ty: TyId) -> bool {
-    let kind = typed.types.kind(ty);
-    if let Some(class) = typed.generic.lang.num.class_of(tr) {
-        return class.admits(kind);
-    }
-    let lang = &typed.generic.lang;
-    let primitive = matches!(kind, TyKind::Int(_) | TyKind::Float(_) | TyKind::Char | TyKind::Bool);
-    if primitive && [lang.copy, lang.clone, lang.eq, lang.ord, lang.fmt].contains(&Some(tr)) {
-        return true;
-    }
-    if lang.copy == Some(tr) {
-        match kind {
-            TyKind::Struct { def, .. } => return typed.structs.get(def).is_some_and(|s| s.is_copy),
-            TyKind::Enum { def, .. } => return typed.enums.get(def).is_some_and(|e| e.is_copy),
-            _ => {}
-        }
-    }
-    typed.generic.impls.iter().any(|i| i.trait_ == tr && typed.types.instance_args(i.self_ty, ty).is_some())
-}
-
 /// `item` labelled `name`, the name it is bound to (see [`FileView::module_items`]).
 pub(super) fn bound_as(item: CompletionItem, name: &str) -> CompletionItem {
     if item.label == name {
@@ -560,6 +496,11 @@ pub(super) fn bound_as(item: CompletionItem, name: &str) -> CompletionItem {
     }
     let sort_text = item.sort_text.as_ref().map(|t| t.replacen(&item.label, name, 1));
     CompletionItem { label: name.to_string(), sort_text, ..item }
+}
+
+/// The items for built-in members, each with its kind and detail.
+fn builtin_items(members: &[(&str, CompletionItemKind, &str)]) -> Vec<CompletionItem> {
+    members.iter().map(|(name, kind, detail)| plain_item(name, *kind, detail, Rank::Member)).collect()
 }
 
 /// An item with a label, a kind and a detail.

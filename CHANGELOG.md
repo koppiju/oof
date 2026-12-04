@@ -28,6 +28,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A link to an array, in particular a string literal, converts to a link to a slice `&[]T` where one is expected,
   and `&"text"` there links to the slice: `m.get("key")` and `m.get(&"key")` of a `Map[[]char, V]` (whose `get`
   takes `&K`).
+- Completion offers every method a call accepts, found with the type checker's method lookup: the methods of the
+  traits a receiver implements (`"yo".to_str()`, `x.clone()`, `c.cmp(&d)`), on literals also inside unfinished
+  calls, and the associated functions and constants of primitive types after `u32::` (`parse`, `MAX`).
 - An f-string becomes text where `[char]`, `[]char` or an `@implicit` ext type of text (`Path`) is expected, as
   with `.to_str()`: `take(f"item {n}")`,
   `[char] label(u32 n) { f"item {n}" }`.
