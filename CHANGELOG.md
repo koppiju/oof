@@ -25,6 +25,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   receiver. Slices `[]T` do not convert (that would hide a copy of any length); the error says so and how to copy
   explicitly. The conversion allocates: a `@noalloc` function rejects it at the converted expression, and
   `--report=allocs` lists it.
+- A link to an array, in particular a string literal, converts to a link to a slice `&[]T` where one is expected,
+  and `&"text"` there links to the slice: `m.get("key")` and `m.get(&"key")` of a `Map[[]char, V]` (whose `get`
+  takes `&K`).
 - An f-string becomes text where `[char]`, `[]char` or an `@implicit` ext type of text (`Path`) is expected, as
   with `.to_str()`: `take(f"item {n}")`,
   `[char] label(u32 n) { f"item {n}" }`.

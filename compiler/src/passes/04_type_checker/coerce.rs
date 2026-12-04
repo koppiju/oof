@@ -381,6 +381,18 @@ impl<'p> Checker<'p> {
                     return Some((id, RANK_LINK));
                 }
             }
+            // `&[T; N]`, `&[T]` → `&[]T`: a link to the slice of the linked elements, stored in a temporary
+            (TyKind::Link { target: from_target, .. }, TyKind::Link { mutable: false, target: slice })
+                if matches!(self.kind_of(*from_target), TyKind::Array { .. } | TyKind::Buffer(_))
+                    && matches!(self.kind_of(*slice), TyKind::Slice { mutable: false, .. }) =>
+            {
+                let (value, _) = self.coerce_impl(e, *slice, commit, Allocating::Excluded)?;
+                let id = match commit {
+                    true => self.add_derived_expr(ExprKind::Link { mutable: false, place: value }, to, e),
+                    false => e,
+                };
+                return Some((id, RANK_LINK));
+            }
             _ => {}
         }
         // `[T; N]`, `&[T; N]` → `[T]`, a new growable array
@@ -483,8 +495,9 @@ impl<'p> Checker<'p> {
         self.coerce_impl(e, to, true, Allocating::Allowed).map(|r| r.0)
     }
 
-    /// Converts `e` to `to` if possible without allocating, where expressions meet in a common type.
-    fn try_coerce_in_place(&mut self, e: ExprId, to: TyId) -> Option<ExprId> {
+    /// Converts `e` to `to` if possible without allocating: where expressions meet in a common type, and for the
+    /// operand of `&e` where a link to a slice is expected.
+    pub(super) fn try_coerce_in_place(&mut self, e: ExprId, to: TyId) -> Option<ExprId> {
         self.coerce_impl(e, to, true, Allocating::Excluded).map(|r| r.0)
     }
 
