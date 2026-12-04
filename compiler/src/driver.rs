@@ -26,7 +26,7 @@ use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
     pub hbc: HbcMode,
-    /// runtime representation of the ownership forest (only affects code generation)
+    /// runtime lowering of the ownership checks and their bookkeeping
     pub ownership_repr: OwnershipRepr,
     /// static mode for the whole program (`--strict`, `--static`, `--static=bounds`), in addition to the `@static`
     /// and `@strict` declarations
@@ -155,7 +155,11 @@ pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: 
     let mut mir = mir_build::build(program, &typed);
     diags.list.append(&mut mir.diags);
     return_on_errors!(diags);
-    let settings = hbc::Settings { mode: options.hbc, cycle_checks: !options.no_cycle_checks };
+    let settings = hbc::Settings {
+        mode: options.hbc,
+        cycle_checks: !options.no_cycle_checks,
+        ownership_repr: options.ownership_repr,
+    };
     let mut hbc = hbc::run(program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
     return_on_errors!(diags);
@@ -206,20 +210,20 @@ fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Spa
 /// compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
     let checked = check(path, &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
-    let report = emit(&checked, out, options).map_err(|e| vec![e])?;
+    let report = emit(&checked, out).map_err(|e| vec![e])?;
     Ok(Compiled { report, table: checked.hbc.table })
 }
 
 /// The passes after [`check`]: builds the instrumentation report and, if `out` is given, generates the C code and
 /// compiles it into the executable `out`. Returns the report, or the error of the C compiler.
-fn emit(checked: &Checked, out: Option<&Path>, options: Options) -> Result<Report, String> {
+fn emit(checked: &Checked, out: Option<&Path>) -> Result<Report, String> {
     if std::env::var_os("OOFC_DUMP_MIR").is_some() {
         dump_mir(checked);
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
     let report = report::build(program, typed, &hbc.table);
     if let Some(out) = out {
-        let c = codegen::emit_c(program, typed, &mir.bodies, options.ownership_repr, &hbc.headers);
+        let c = codegen::emit_c(program, typed, &mir.bodies, &hbc.ownership, &hbc.headers);
         let flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let flags: Vec<&str> = flags.split_whitespace().collect();
         codegen::build_executable_with(&c, out, &flags)?;
@@ -347,7 +351,7 @@ pub fn main_build(args: &[String], check_only: bool) -> i32 {
         }
     };
     print_diags(&checked.program, &checked.warnings, &args);
-    match emit(&checked, args.out.as_deref(), args.options) {
+    match emit(&checked, args.out.as_deref()) {
         Ok(report) => {
             print_report(&checked.program, &report, &args);
             0

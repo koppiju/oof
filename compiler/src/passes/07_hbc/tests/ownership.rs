@@ -248,7 +248,7 @@ fn disabled_cycle_checks_are_removed() {
          u8 main() {{ 0 }}"
     );
     for mode in [HbcMode::Optimized, HbcMode::Full] {
-        let o = run_with(&src, crate::passes::hbc::Settings { mode, cycle_checks: false });
+        let o = run_with(&src, crate::passes::hbc::Settings { mode, cycle_checks: false, ..Default::default() });
         let checks: Vec<_> =
             o.hbc.table.entries.iter().filter(|e| e.info.id.kind == RtKind::OwnershipCheck).collect();
         assert!(!checks.is_empty(), "{mode:?}");

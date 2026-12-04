@@ -8,7 +8,8 @@
 //! changed in place: every proven operation is erased, the decisions that change the code generator's output are
 //! recorded (`Body::uncounted_roots`, `Body::uncounted_links`), and
 //! integer arithmetic proven not to overflow becomes unchecked (`Rvalue::UncheckedBinary`). The output also names
-//! the metadata header each heap root type needs ([`HbcOutput::headers`]).
+//! the metadata header each heap root type needs ([`HbcOutput::headers`]) and how each ownership check is lowered
+//! ([`HbcOutput::ownership`]).
 //!
 //! Every runtime operation is classified as
 //!
@@ -21,7 +22,7 @@
 //!
 //! | Module | Operations |
 //! |---|---|
-//! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, place of origin), `o` |
+//! | [`ownership`] | `O` (type-level reachability, freshness, disjoint local roots, origin), `o`, lowering of `O` |
 //! | [`lifetime`] | `L`, `R` (links into locals, counted heap root types, refutation), `l` |
 //! | [`access`] | `A` (root-type filter), `a` |
 //! | [`concurrency`] | `T` (isolation), `K`, `D` (deadlock freedom), `a` of contexts, `A` conflicting with contexts |
@@ -76,9 +77,11 @@ pub(crate) mod versioning;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::datastructures::instrumentation::{Classified, HbcMode, InstrTable, Reason, ReasonKind, Verdict};
+use crate::datastructures::instrumentation::{
+    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Verdict,
+};
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
-use crate::datastructures::layout::RootHeaders;
+use crate::datastructures::layout::{OwnershipPlan, RootHeaders};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{MirOutput, TyCx, pretty};
@@ -97,6 +100,8 @@ pub struct HbcOutput {
     pub diags: Vec<Diag>,
     /// the header layouts of the heap root types (all full in full mode)
     pub headers: RootHeaders,
+    /// the lowering of the ownership checks (the same in both modes)
+    pub ownership: OwnershipPlan,
 }
 
 /// How hybrid borrow checking runs.
@@ -105,11 +110,14 @@ pub struct Settings {
     pub mode: HbcMode,
     /// whether ownership cycle checks are kept (`--no-cycle-checks` turns them off: ownership cycles then leak)
     pub cycle_checks: bool,
+    /// the runtime lowering of the ownership checks: it decides which bookkeeping (`o`) and which header fields
+    /// the remaining checks need
+    pub ownership_repr: OwnershipRepr,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { mode: HbcMode::default(), cycle_checks: true }
+        Settings { mode: HbcMode::default(), cycle_checks: true, ownership_repr: OwnershipRepr::default() }
     }
 }
 
@@ -132,6 +140,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     emptiness::remove_obligations(&mut mir.bodies);
     let mut root_headers = RootHeaders::default();
     let mut disabled = HashSet::new();
+    let plan = ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr);
     if settings.mode == HbcMode::Optimized {
         let mut hbc = Hbc { program, rel: &rel, verdicts: &mut verdicts, diags: &mut diags };
         let counted = hbc.optimize(mir, &failure_free, settings.cycle_checks, &mut disabled);
@@ -155,7 +164,24 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             assumable: assumable.remove(&i.id),
         })
         .collect();
-    HbcOutput { table: InstrTable { mode: settings.mode, entries, disabled }, diags, headers: root_headers }
+    HbcOutput {
+        table: InstrTable { mode: settings.mode, entries, disabled },
+        diags,
+        headers: root_headers,
+        ownership: plan,
+    }
+}
+
+/// The lowering of the ownership checks in `bodies` for the representation `repr`, as [`run`] decides it (for
+/// callers that generate code without running hybrid borrow checking).
+pub fn ownership_plan(
+    program: &Program,
+    typed: &Typed,
+    bodies: &HashMap<DefId, Body>,
+    repr: OwnershipRepr,
+) -> OwnershipPlan {
+    let tcx = TyCx { program, typed };
+    ownership::descent::plan(&TypeRel::new(&tcx), bodies, repr)
 }
 
 /// The ownership (cycle) checks of `mir`: the ones `--no-cycle-checks` removes. (The ownership analysis never

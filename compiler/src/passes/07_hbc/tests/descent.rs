@@ -1,0 +1,82 @@
+//! The lowering of the ownership checks as a descent (`ownership::descent`): which checks descend and what their
+//! descent visits.
+
+use super::*;
+use crate::datastructures::instrumentation::OwnershipRepr;
+use crate::datastructures::layout::DescentScope;
+use crate::passes::hbc::Settings;
+
+/// An install through a link that no rule proves.
+fn link_program() -> String {
+    format!("{NODE}u0 link(&mut Node from, *Node to) {{ from.next = some(to) }}\nu8 main() {{ 0 }}")
+}
+
+fn run_repr(src: &str, mode: HbcMode, ownership_repr: OwnershipRepr) -> Out {
+    run_with(src, Settings { mode, ownership_repr, ..Settings::default() })
+}
+
+/// The descent scopes of the ownership checks of `f`, in id order (`None`: the check does not descend).
+fn scopes(o: &Out, f: &str) -> Vec<Option<DescentScope>> {
+    let d = o.def(f);
+    let checks = o.hbc.table.entries.iter().filter(|e| e.info.id.item == d && e.info.id.kind == RtKind::OwnershipCheck);
+    checks.map(|e| o.hbc.ownership.descent(e.info.id).cloned()).collect()
+}
+
+#[test]
+fn checks_descend_only_with_the_descending_representations() {
+    for (repr, descends) in
+        [(OwnershipRepr::Parent, false), (OwnershipRepr::Label, false), (OwnershipRepr::Descent, true)]
+    {
+        for mode in [HbcMode::Optimized, HbcMode::Full] {
+            let o = run_repr(&link_program(), mode, repr);
+            let scopes = scopes(&o, "link");
+            assert_eq!(scopes.len(), 1);
+            assert_eq!(scopes[0].is_some(), descends, "{repr:?} {mode:?}");
+        }
+    }
+}
+
+/// The descent enters only roots that can own a possible destination root, and compares only possible
+/// destination roots: the leaves and the boxes of a node are skipped.
+#[test]
+fn the_scope_of_a_descent_is_pruned_by_type() {
+    let src = "copy struct Leaf(i32 x)\n@affine struct Crate(?*Node inner)\n\
+               @affine struct Node(i32 v, ?*Node next, ?*Leaf leaf, ?*Crate crate)\n\
+               u0 link(&mut Node from, *Node to) { from.next = some(to) }\nu8 main() { 0 }";
+    let o = run_repr(src, HbcMode::Optimized, OwnershipRepr::Descent);
+    let scope = scopes(&o, "link").remove(0).expect("a descent");
+    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    // (the generic parameters of the library are root types of their own; no value has such a type)
+    let named = |set: &std::collections::BTreeSet<_>, name: &str| set.iter().any(|t| tcx.ty_str(*t) == name);
+    assert!(!scope.any);
+    assert!(named(&scope.destinations, "Node"));
+    assert!(!named(&scope.destinations, "Crate") && !named(&scope.destinations, "Leaf"));
+    assert!(named(&scope.ancestors, "Node") && named(&scope.ancestors, "Crate"), "a crate can own a node");
+    assert!(!named(&scope.ancestors, "Leaf"), "a leaf owns nothing");
+}
+
+/// A descent never reads shared-mutable storage: a check whose descent would have to enter it keeps the parent
+/// walk.
+#[test]
+fn a_descent_through_shared_mutable_storage_falls_back_to_the_parent_walk() {
+    let src = "@affine struct Inner(?*Outer back)\n@affine struct Outer(*smu Inner shared)\n\
+               u0 put(&smu Inner i, *Outer o) { lock *i as mut v { v.back = some(o) } }\nu8 main() { 0 }";
+    let o = run_repr(src, HbcMode::Optimized, OwnershipRepr::Descent);
+    assert_eq!(scopes(&o, "put"), [None]);
+    // shared-mutable storage that owns nothing the descent looks for does not matter
+    let src = "@affine struct Node(i32 v, ?*Node next, *smu i64 hits)\n\
+               u0 link(&mut Node from, *Node to) { from.next = some(to) }\nu8 main() { 0 }";
+    let o = run_repr(src, HbcMode::Optimized, OwnershipRepr::Descent);
+    assert!(scopes(&o, "link")[0].is_some());
+}
+
+/// The test of `owns` compares the moved value's objects with the destination root by identity and keeps that
+/// lowering in every representation.
+#[test]
+fn the_test_of_owns_does_not_descend() {
+    let src = format!("{NODE}bool f(&mut Node n) {{ owns(n.next?!, n.v) }}\nu8 main() {{ 0 }}");
+    let o = run_repr(&src, HbcMode::Optimized, OwnershipRepr::Descent);
+    let tests = scopes(&o, "f");
+    assert!(!tests.is_empty());
+    assert!(tests.iter().all(Option::is_none), "{tests:?}");
+}

@@ -50,9 +50,9 @@ pub enum HbcMode {
     Optimized,
 }
 
-/// Runtime representation of the ownership forest used by the ownership checks (`O`) and their bookkeeping (`o`)
-/// (book: `hbc/ownership-forest.md`, "Representations"). Both representations use the same header word and the same
-/// instrumentation sites; they trade the cost of a check against the cost of moving an owner.
+/// Runtime lowering of the ownership checks (`O`) and their bookkeeping (`o`) (book: `hbc/ownership-forest.md`,
+/// "Representations"). All lowerings use the same instrumentation sites and decide every check the same way; they
+/// differ in what is stored per object and in what a check and a move of an owner cost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OwnershipRepr {
     /// every object stores its ownership parent (`--ownership-repr=parent`, default): moving an owner costs O(1),
@@ -62,6 +62,10 @@ pub enum OwnershipRepr {
     /// every object stores its ownership root (`--ownership-repr=label`): a check compares one label, O(1); moving
     /// an owner relabels the moved subtree, O(size of the subtree), unless its root does not change
     Label,
+    /// nothing is stored: a check descends the subtree of the moved value and looks for the destination, O(size
+    /// of the moved subtree); moving an owner costs nothing. Checks that would have to read shared-mutable storage
+    /// fall back to ownership parents (`passes::hbc::ownership::descent`).
+    Descent,
 }
 
 impl OwnershipRepr {
@@ -72,6 +76,16 @@ impl OwnershipRepr {
             "label" => Some(OwnershipRepr::Label),
             _ => None,
         }
+    }
+
+    /// Whether the header word of the ownership forest holds the root label of the object (otherwise its parent).
+    pub fn labels(self) -> bool {
+        self == OwnershipRepr::Label
+    }
+
+    /// Whether ownership checks descend the moved value.
+    pub fn descends(self) -> bool {
+        self == OwnershipRepr::Descent
     }
 }
 

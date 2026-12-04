@@ -3,8 +3,8 @@
 //!
 //! **Input:** the program, its types and the MIR bodies after hybrid borrow checking (pass 7): the runtime
 //! operations that remain, the decisions recorded in the bodies (`Body::uncounted_roots`: locals that need
-//! no header; `Body::uncounted_links`: link holders whose links are not counted), and the header layouts of the heap
-//! root types ([`RootHeaders`]).
+//! no header; `Body::uncounted_links`: link holders whose links are not counted), the header layouts of the heap
+//! root types ([`RootHeaders`]) and the lowering of the ownership checks ([`OwnershipPlan`]).
 //!
 //! **Output:** the C source ([`emit_c`]); [`build_executable`] compiles it with the system C compiler.
 //!
@@ -46,7 +46,7 @@
 //! - `types.rs`: C types and type definitions,
 //! - `destruction.rs`: destroy glue and the glue of the destruction-group phases,
 //! - `headers.rs`: header expressions and allocation functions of heap roots, by root type,
-//! - `ownership.rs`: ownership glue (`o`, `O`) for both representations of the ownership forest,
+//! - `ownership.rs`: ownership glue (`o`, `O`) for the ownership parents and root labels,
 //! - `link_glue.rs`: retain glue for copies of values whose links depend on the variant held (enum payloads),
 //! - `concurrency.rs`: atomic bookkeeping (shared types), context environments, isolation glue,
 //! - `globals.rs`: global variables, their initialization and destruction, the C `main`,
@@ -69,9 +69,8 @@ mod types;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{self, InstrId};
-use crate::datastructures::layout::RootHeaders;
+use crate::datastructures::layout::{OwnershipPlan, RootHeaders};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
@@ -81,16 +80,16 @@ use crate::passes::resolver::Program;
 pub use self::c_compiler::{OOFRT_C, OOFRT_H, build_executable, build_executable_with};
 pub(crate) use self::symbols::c_str;
 
-/// Generates one C11 translation unit for the program, with the ownership forest represented as `repr` and the
-/// heap roots laid out as `headers` says.
+/// Generates one C11 translation unit for the program, with the ownership checks lowered as `ownership` says and
+/// the heap roots laid out as `headers` says.
 pub fn emit_c(
     program: &Program,
     typed: &Typed,
     bodies: &HashMap<DefId, mir::Body>,
-    repr: OwnershipRepr,
+    ownership: &OwnershipPlan,
     headers: &RootHeaders,
 ) -> String {
-    let mut cx = Cx::new(program, typed, bodies, repr, headers);
+    let mut cx = Cx::new(program, typed, bodies, ownership, headers);
     cx.run()
 }
 
@@ -103,8 +102,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) program: &'a Program,
     pub(crate) typed: &'a Typed,
     pub(crate) bodies: &'a HashMap<DefId, mir::Body>,
-    /// runtime representation of the ownership forest (`ownership.rs`)
-    pub(crate) ownership_repr: OwnershipRepr,
+    /// the lowering of the ownership checks (`ownership.rs`)
+    pub(crate) ownership: &'a OwnershipPlan,
     /// header layouts of the heap root types (`headers.rs`)
     pub(crate) headers: &'a RootHeaders,
 
@@ -163,14 +162,14 @@ impl<'a> Cx<'a> {
         program: &'a Program,
         typed: &'a Typed,
         bodies: &'a HashMap<DefId, mir::Body>,
-        ownership_repr: OwnershipRepr,
+        ownership: &'a OwnershipPlan,
         headers: &'a RootHeaders,
     ) -> Cx<'a> {
         Cx {
             program,
             typed,
             bodies,
-            ownership_repr,
+            ownership,
             headers,
             fwd: String::new(),
             fwd_done: HashSet::new(),

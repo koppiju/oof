@@ -152,6 +152,12 @@ impl<'a> TypeRel<'a> {
         (set, g)
     }
 
+    /// The types stored inline in a storage root of type `r` (see [`Self::inline_in`]), without the "any type"
+    /// of generic contents.
+    pub fn inline_types(&self, r: TyId) -> BTreeSet<TyId> {
+        self.contents(r).0
+    }
+
     /// Whether a value of type `u` can be stored inline in a root of type `r`.
     pub fn inline_in(&self, u: TyId, r: TyId) -> bool {
         let (set, g) = self.contents(r);

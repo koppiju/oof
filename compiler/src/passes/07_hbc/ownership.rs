@@ -37,6 +37,7 @@
 //! a check reads the root label of its destination `Y`; every move that changes the root of `Y` moves `Y` or one of
 //! its ancestors, whose root type owns `Y`'s type, so that move's `o` is kept and relabels the subtree containing `Y`.
 
+pub(crate) mod descent;
 mod origins;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

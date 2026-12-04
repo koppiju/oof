@@ -4,6 +4,7 @@
 mod access;
 mod bounds;
 mod concurrency;
+mod descent;
 mod emptiness;
 mod facts;
 mod full_mode;
