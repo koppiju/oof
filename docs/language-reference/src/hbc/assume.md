@@ -1,8 +1,9 @@
 # Assumptions: `assume`
 
-*Since 0.0.6* (D104). Hybrid borrow checking turns some properties into **static obligations**: the compiler must
-prove them, or the program is rejected (for example the emptiness of an array of linear elements, see
-[Arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements)). Other properties are checked at
+*Since 0.0.6*. Hybrid borrow checking turns some properties into **static obligations**: the compiler must
+prove them, or the program is rejected (the emptiness of an array of linear elements, see
+[Arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements), and of a
+[linear global](../items/globals.md#linear-globals) when its thread ends). Other properties are checked at
 run time where the compiler cannot prove them. The `assume` statement is the program's way to say "I know this
 holds; check it at run time, and rely on it":
 

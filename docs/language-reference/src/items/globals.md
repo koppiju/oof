@@ -56,7 +56,8 @@ that thread.
   run time. The values held by a thread's `@tls` variables are destroyed when the thread terminates normally, in
   the reverse initialization order (*since 0.0.6*; before, they were not destroyed): for the thread of a context
   when the context's code has finished, for the main thread after `main` returns. The type must therefore be
-  affine. A panic aborts the process without destroying anything.
+  affine, or a [linear global](#linear-globals) that the thread empties. A panic aborts the process without
+  destroying anything.
 
 ```oof
 @tls
@@ -160,13 +161,56 @@ When a thread ends (the code of a context has finished, or `main` has returned),
 in the reverse initialization order. After `main` returns (all contexts have been joined by then: promises are
 linear and no global may hold one) and the main thread's `@tls` globals are destroyed, the shared globals are
 destroyed in the reverse initialization order, running the destructors of the objects they own. The types of all
-globals must therefore be affine: a global holding linear values (for example `[Conn]` of a linear `Conn`) is a
-compile error, since nothing could prove that the program consumed them (see
-[Arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements)):
+globals must therefore be affine, except for linear globals that the program empties (below).
+
+## Linear globals
+
+*Since 0.0.6.* A global of a linear type is allowed if its type can hold nothing — an optional `?T` or a growable
+array `[T]` (of a linear `T`): when its thread ends, it must be **provably empty**, a static obligation like the
+emptiness of [arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements), checked in every mode.
+
+- The obligation point is the end of `main` for every linear global (all contexts have been joined there), and for
+  a `@tls` global also the end of every `context` block, where the context's thread destroys its instance.
+- The global is known to be empty after `g = none`, `g = new [T]` or `replace(&mut g, none)`; on the branch where
+  a test shows it (`if g == none`, `g.len == 0`, a `pop` that returned `none`), also through a link to it, such as
+  the binding of `lock g as mut v`; and after `assume g == none` or `assume g.len == 0`. It is empty at the start if
+  its initializer is `none` or `new [T]`.
+- The fact survives only while nothing may write the global: an assignment, a mutable link to it (a `lock g as mut`
+  block), `push`, and every call of a function that **may write** it — directly, through the functions it calls, the
+  destructors it runs or the contexts it starts; a call through a function pointer may write every global. A
+  context that may write the global may still run after it is started; the compiler does not follow the joins, so
+  after such a start only an `assume` (after the joins) establishes the fact.
+- No destructor of another global may write it: those run after `main`, when nothing can empty it any more.
+- Assigning a linear global destroys its old value implicitly, which is an error: `replace` exchanges the value and
+  returns the old one.
+
+```oof
+struct Conn(i32 id)
+smu [Conn] pool = new [Conn]
+@tls mut ?Conn current = none
+
+u8 main() {
+    if some(c) = replace(&mut current, some(Conn(1))) { close(c) }
+    lock pool as mut p { p.push(Conn(2)) }
+    if some(c) = replace(&mut current, none) { close(c) }   // `current` is empty
+    lock pool as mut p { while some(c) = p.pop() { close(c) } }   // `pool` is empty
+    0
+}
+```
+
+Otherwise the program is rejected, with the global, the operation that may have refilled it and the end of `main`:
 
 ```text
-error: the `@tls` global `conn` of type `?Conn` cannot be destroyed when its thread ends
+error: the global `current` holds linear values and may not be empty when `main` ends
+note: `current` is declared here with type `?Conn`
+note: `current` may be refilled here
+note: `current` must be empty at the end of `main`
+hint: consume its contents before the end of `main`: `if some(x) = replace(&mut current, none) { .. }`, or check it
+      at run time with `assume current == none`
 ```
+
+A linear global of any other type (`smu Conn conn = ..`) is still an error: a value is never moved out of a global,
+so it could never be consumed; declare it `?Conn`.
 
 *Implementation note.* A `@tls` global is C `_Thread_local` storage. The generated `main` registers the functions
 initializing and destroying the `@tls` globals with the runtime, which runs them at the start and end of the thread
