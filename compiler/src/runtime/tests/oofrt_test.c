@@ -321,6 +321,61 @@ static void root_lookup_tests(void) {
     assert(oofrt_root_at(next + 63) == oofrt_header_at(next, 1));
     oofrt_free(next, 1);
 }
+
+/* storage of roots that one thread hands over to another, as the allocator does with a freed block: a root that
+ * fits into a granule and one that spills over into the next leaf */
+static _Alignas(OOFRT_GRANULE) char handed_small[OOFRT_GRANULE];
+static _Alignas(OOFRT_GRANULE) char handed_big[OOFRT_LEAF_SPAN + OOFRT_GRANULE];
+
+typedef struct handover_env {
+    uint32_t handed;
+    int result;
+} handover_env;
+
+/* uses a root of `size` bytes at `start` with every cell of its metadata, then ends it */
+static void use_root(void *start, size_t size) {
+    oofrt_header *h = (oofrt_header *)start;
+    oofrt_variable_enter(start, size, true, true);
+    oofrt_count_up(h);
+    assert(oofrt_root_at((char *)start + size - 1) == h && oofrt_count(h) == 1);
+    oofrt_count_down(h);
+    oofrt_set_owner(h, NULL);
+    *oofrt_views_of(h) = 0;
+    oofrt_root_leave(start);
+}
+
+/* uses both roots and hands their storage over with a synchronization that ThreadSanitizer does not model (fences;
+ * the locks of an allocator are just as invisible to it; GCC warns that it ignores them) */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wtsan"
+#endif
+static void use_and_hand_over(void *p) {
+    handover_env *e = p;
+    use_root(handed_small, sizeof handed_small);
+    use_root(handed_big, sizeof handed_big);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&e->handed, 1, __ATOMIC_RELAXED);
+    e->result = 1;
+}
+
+/* The metadata of a root whose storage another thread used before is no data race (built with ThreadSanitizer, the
+ * runtime makes the order of the handover visible to it). */
+static void handover_tests(void) {
+    handover_env *e = oofrt_env_alloc(sizeof *e);
+    *e = (handover_env){0, 0};
+    oofrt_task *task = oofrt_task_new(use_and_hand_over, e, &e->result);
+    oofrt_task_start(task);
+    while (!__atomic_load_n(&e->handed, __ATOMIC_RELAXED)) {
+        oofport_thread_yield();
+    }
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    /* the storage is ours before the task is joined */
+    use_root(handed_small, sizeof handed_small);
+    use_root(handed_big, sizeof handed_big);
+    oofrt_task_join(task);
+    assert(*(int *)oofrt_task_result(task) == 1);
+    oofrt_task_free(task);
+}
 #endif
 
 /* contexts, shared-mutable locks, context views and isolation */
@@ -624,6 +679,9 @@ int main(void) {
     oofrt_free(p, OOFRT_HEADER_WORDS);
     root_lookup_tests();
     concurrency_tests();
+#ifndef OOFRT_HEADERS
+    handover_tests();
+#endif
     fair_lock_tests();
     cancellation_tests();
     work_list_tests();
