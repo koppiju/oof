@@ -26,17 +26,46 @@ The compiler proves the rule where it can. It always succeeds when
 - X was allocated in the current function and no link into X or its subtree was created since — then Y, being
   reachable by the code, cannot lie in X's subtree, or
 - Y and X are held by different local variables (distinct ownership roots), or
-- X is put back where it came from: it was moved out of a place inside Y (or another place of the same object), and
-  since then nothing has been moved into a heap object and no function has been called — before the move, Y owned X,
-  so Y is not in X's subtree, and taking owners out of objects cannot change that:
+- X is installed *above or beside the place it was taken from* (*since 0.0.6*; until 0.0.5 only "put back where it
+  came from"): X was moved out of a place below the target of a local link or owner `b` (reached from it through
+  fields and owners only), and Y is reached from the target of `b` through fields and owners only, or through a
+  link that was made from such a place. Before the move, X lay strictly below the target of `b`, so it does not own
+  it; and Y lies in or below that target, while X, held by a local, is an ownership root. Three common shapes:
 
   ```oof
+  // put back: the value returns to the place it came from
   mut ?*Node l = n.next
   if some(mut x) = l {
       x.count += 1
-      n.next = some(x)          // proven: `x` came out of `n.next`
+      n.next = some(x)
+  }
+
+  // ancestor: the value moves up, e.g. unlinking the node behind `p`
+  mut ?*Node victim = p.next
+  if some(mut v) = victim {
+      p.next = v.next
+  }
+
+  // sibling: the value moves to another field of the same object, or below it
+  mut ?*Tree l = t.left
+  if some(x) = l {
+      if some(r) = &mut t.right {
+          r.left = some(x)
+      }
   }
   ```
+
+  The proof is kept across the statements in between as long as they cannot make X own the target of `b`:
+
+  - owners installed into X (or, through a link, anywhere) must themselves have been taken from below `b`;
+  - no function is called and no user destructor runs (they could install anything);
+  - `b` is not reassigned, and neither `b` nor the local holding X is linked itself;
+  - a link made from a place below `b` (`r` above) stops counting as "below `b`" as soon as an owner is moved out
+    of a heap object: the object it points into might be the one that was moved out. Take the value first, then
+    make the link.
+
+  Rotations written through a cursor link (`&mut ?*Tree`) are covered by the same rule: every install is above or
+  beside the place its value was taken from.
 
 Otherwise the move is preceded by an **ownership check**: starting from Y, the chain of ownership parents is
 followed until an ownership root is reached; if X is encountered, the program panics. Allocations that may take part in
@@ -45,7 +74,7 @@ such a check store their ownership parent, and moving an owner updates it.
 With the default representation of the ownership forest (below), the check costs time proportional to the depth of Y
 in its ownership tree. It appears in the
 [instrumentation report](report.md) together with the reason why it could not be proven, typically that the
-destination was reached through a link.
+destination was reached through a link and the moved owner did not come from below it.
 
 The checks are on by default. The compiler option `--no-cycle-checks` removes them (*since 0.0.4*): a program then
 never panics for an ownership cycle, and a cycle it creates is leaked — its objects are never destroyed, so their
