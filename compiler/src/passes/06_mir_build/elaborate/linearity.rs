@@ -236,6 +236,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         let decl = &body.locals[place.local.0 as usize];
         let desc = tcx.place_desc(&body.locals, place);
         let what = match &decl.name {
+            _ if place.global.is_some() => format!("the global `{desc}`"),
             Some(_) => format!("`{desc}`"),
             None if place.local == RETURN_PLACE => "the return value".to_string(),
             None => "this temporary value".to_string(),
@@ -244,9 +245,14 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             SiteKind::Overwrite => {
                 let d = Diag::error(self.module, origin.span, msg)
                     .note(format!("the old value of {what} would be destroyed implicitly by this assignment"));
-                match decl.name.is_some() {
-                    true => d.local_label(decl.span, format!("{what} declared here")),
-                    false => d,
+                match (place.global, &decl.name) {
+                    (Some(g), _) => {
+                        let g = tcx.program.def(g);
+                        d.label(g.module, g.span, format!("{what} is declared here"))
+                            .hint(format!("take the old value out first: `replace(&mut {desc}, ..)` returns it"))
+                    }
+                    (None, Some(_)) => d.local_label(decl.span, format!("{what} declared here")),
+                    (None, None) => d,
                 }
             }
             SiteKind::Group => {
