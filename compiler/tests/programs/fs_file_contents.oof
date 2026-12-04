@@ -1,0 +1,55 @@
+//@ run
+// The whole contents of an open file (D219): `read_text`, `read_bytes`, `write_text` and `write_bytes` panic on
+// their rare failure, their `try_` forms return it; `close` and `try_close` both consume the file.
+use std.fs::{ File, FsErr, OpenOptions, Path, Seek }
+use std.io
+
+// Writes through the plain forms, then reads the file back through the `try_` forms.
+u0 round_trip(Path p) !FsErr {
+    mut w := File::create(p)!
+    w.write_text("line one\n")
+    w.write_bytes([0x6Fu8, 0x6B, 0x0A][..])
+    w->close()
+    mut r := File::open(p)!
+    text := r.try_read_text()!
+    io::print(f"text: {text}")
+    discard r.seek(Seek::Start(5))!
+    bytes := r.try_read_bytes()!
+    io::println(f"from byte 5: {bytes.len} bytes, last {bytes[bytes.len - 1]}")
+    io::println(f"at the end: {r.read_text().len} chars, {r.read_bytes().len} bytes")
+    r->try_close()!
+}
+
+// Appending adds to the end; the `try_` forms of writing return the error of a file not open for writing.
+u0 append_and_misuse(Path p) !FsErr {
+    mut a := File::append(p)!
+    a.try_write_text("appended\n")!
+    a.try_write_bytes([0x21u8, 0x0A][..])!
+    a->close()
+    mut r := OpenOptions().read().open(p)!
+    r.try_write_text("not allowed") catch e { io::println(f"write to a file open for reading: {e}") }
+    r.try_write_bytes([1u8][..]) catch e { io::println(f"bytes too: {e}") }
+    text := r.read_text()
+    r->close()
+    io::print(text)
+    mut w := File::create(p)!
+    discard w.try_read_text() catch e {
+        io::println(f"read from a file open for writing: {e}")
+        new [char]
+    }
+    w->close()
+}
+
+u8 main() {
+    Path p = "fs_file_contents.txt"
+    round_trip(p) catch e {
+        io::println(f"unexpected error {e}")
+        return 1
+    }
+    append_and_misuse(p) catch e {
+        io::println(f"unexpected error {e}")
+        return 1
+    }
+    p.remove_file()!!
+    0
+}

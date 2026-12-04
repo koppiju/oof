@@ -416,3 +416,30 @@ fn methods_of_a_type_made_from_the_receiver_name_that_type() {
     let src = src.replace("read_text", "read_texts");
     assert!(error_with(&src, "no method `read_texts`").hints()[0].starts_with("check the spelling"));
 }
+
+/// A handler applied to a function without error set whose sibling `try_f` has one (D218: `close` panics on its
+/// rare failure, `try_close` returns it) names the sibling, and the fix calls it, keeping the handler.
+#[test]
+fn handled_calls_of_functions_with_a_try_form_call_the_try_form() {
+    let src = "use std.fs::{ File, FsErr }\nu0 f(File g) !FsErr {\n g->close()!\n}\nu8 main() { 0 }\n";
+    let d = error_with(src, "`!` can only be applied to a call of a fallible function");
+    assert!(d.notes.iter().any(|n| n.starts_with("`close` has no error set: its failure is rare")), "{d:#?}");
+    assert!(d.labels.iter().any(|l| l.msg == "`try_close` is declared here: it returns the error instead"));
+    let with_try = d.fixed(src);
+    assert!(with_try.contains("g->try_close()!"), "{with_try}");
+    ok(&with_try);
+    // a free function: `io::readln` and `io::try_readln`
+    let src = "use std.io\nu8 main() {\n l := io::readln() catch { return 1 }\n 0\n}\n";
+    let fixed = fixed(src, "can only be applied to a call");
+    assert!(fixed.contains("io::try_readln() catch"), "{fixed}");
+}
+
+/// `x->f()` for a type that has only `try_f` (the handles of `sal`, which have no panicking `close`) names it, and
+/// the fix calls it.
+#[test]
+fn arrow_calls_of_a_missing_function_with_a_try_form_name_it() {
+    let src = "use sal.fs\nu0 f() !fs::FsErr {\n d := fs::open_dir(\".\")!\n d->close()!\n}\nu8 main() { 0 }\n";
+    let d = error_with(src, "`->close` needs a function `close`");
+    assert!(d.notes.iter().any(|n| n == "`Dir` has no `close`, only `try_close`, which returns the error of its rare failure"));
+    ok(&d.fixed(src));
+}

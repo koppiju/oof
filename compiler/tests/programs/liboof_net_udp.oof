@@ -65,14 +65,14 @@ u8 main() {
     datagrams(&mut a, &mut b) catch e { io::println(f"datagrams: {e}") }
     waits(&mut b) catch e { io::println(f"waits: {e}") }
     options(&mut a) catch e { io::println(f"options: {e}") }
-    a->close()!!
-    b->close()!!
+    a->close()
+    b->close()
     // IPv6 loopback, if the machine has it
     six := UdpSocket::bind(SocketAddr(Ipv6Addr::localhost(), 0)) catch {
         io::println("ipv6 bound: true")
         return 0
     }
     io::println(f"ipv6 bound: {six.local_addr()!!.is_ipv6()}")
-    six->close()!!
+    six->close()
     0
 }

@@ -182,7 +182,7 @@ u8 opt_code(Opt o) {
     }
 }
 
-/// An open socket. Linear: it must be closed with `s->close()`.
+/// An open socket. Linear: it must be closed with `s->try_close()`.
 @linear
 pub struct Socket(i32 fd)
 
@@ -352,9 +352,9 @@ impl Socket {
         discard checked(unsafe sys::oofsal_net_membership(this.fd, join as u8, &g as #u64, &i as #u64))!
     }
 
-    /// Closes the socket. The handle is released also when closing fails.
+    /// Closes the socket: `s->try_close()`. The handle is released also when closing fails.
     @nowait @nopanic @noalloc
-    pub u0 close(Self s) !NetErr {
+    pub u0 try_close(Self s) !NetErr {
         fd, .. := s
         discard checked(unsafe sys::oofsal_net_close(fd))!
     }

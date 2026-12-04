@@ -205,14 +205,15 @@ an error, and the code has to catch the error, give the handle up and throw agai
 
 The author of a linear type can mark its destructor `@implicit(on_error)`: it then runs where an error exit gives a
 value up, and nowhere else. On every other path the type stays linear: a function that succeeds must still consume
-the value explicitly (`f->close()!`, which reports a failed close), and forgetting that is still a compile error.
+the value explicitly (`f->try_close()!`, which reports a failed close, or `f->close()`, which panics on it), and
+forgetting that is still a compile error.
 
 ```oof
 @linear
 pub struct Conn(net::Socket sock)
 
 impl Conn {
-    pub u0 close(Self c) !NetErr { sock, .. := c; sock->close()! }
+    pub u0 try_close(Self c) !NetErr { sock, .. := c; sock->try_close()! }
 
     /// Gives the connection up without reporting a failure.
     @implicit(on_error) pub u0 drop(Self self) {}
@@ -221,13 +222,13 @@ impl Conn {
 u0 greet(SocketAddr a) !NetErr {
     mut c := connect(a)!
     c.send("hello")!            // if this fails, `c` is given up by `Conn::drop`
-    c->close()!                 // success path: still explicit, its error is reported
+    c->try_close()!             // success path: still explicit, its error is reported
 }
 ```
 
 1. `@implicit(on_error)` may be written only on a destructor `u0 drop(Self self)`. Such a destructor is explicit:
    the type is linear, and the destructor can be called where it is visible (`c->drop()` gives a value up on
-   purpose, ignoring what `close` would report).
+   purpose, ignoring what `try_close` would report).
 2. It acts where it is visible, like `@implicit`: everywhere for a `pub` one, inside the declaring module for a
    private one. Elsewhere error exits treat the type as linear (the error names the functions that consume it).
 3. At an error exit, every live value (variables, parameters, temporaries of the expression) is destroyed in the

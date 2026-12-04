@@ -8,9 +8,16 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Closing rarely fails, so `close` panics with the error and `try_close` returns it (D218): `f->close()` of a
+  `File` (added by `std.fs`) and of the sockets of `std.net` (`TcpStream`, `TcpListener`, `UdpSocket`,
+  `UnixStream`, `UnixListener`), and `f->try_close()!` where the error is handled. Both forms consume the handle,
+  and the error-path destructors stay. The handles of `sal` (`File`, `Dir`, `DirHandle`, `Socket`) only have
+  `try_close` (renamed from `close`). Applying `!`, `!!` or `catch` to a call of a function without error set
+  whose sibling `try_f` has one is an error that says why and whose fix calls `try_f`, keeping the handler;
+  `x->close()` on a handle that only has `try_close` names it, with the same fix.
 - File contents are read and written through an open file, never through a path (D219): `Path` loses
   `read_text`, `read_bytes`, `write_text` and `write_bytes`, and `File` gains them, as `mut f := File::open(p)!`,
-  `text := f.read_text()`, `f->close()!`. Reading or writing an open file rarely fails, so these methods return
+  `text := f.read_text()`, `f->close()`. Reading or writing an open file rarely fails, so these methods return
   plain values and panic with a message naming the error and the call; `try_read_text`, `try_read_bytes`,
   `try_write_text` and `try_write_bytes` return `FsErr` instead (D218). A method call that the receiver's type
   lacks but a type made from it has (`p.read_text()` on a `Path`) is an error that names that type, labels the
@@ -71,7 +78,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that ask for no access still open the file for reading (Q99a).
 - Error-path destructors (Q96): a destructor of a linear type marked `@implicit(on_error)` runs where an error
   exit (`f()!`, `oof`) gives a value up, and nowhere else; on every other path the type stays linear, so a
-  function that succeeds must still close its handles (`f->close()!`). Tuples and optionals are given up part by
+  function that succeeds must still close its handles (`f->close()`). Tuples and optionals are given up part by
   part, and an empty `@implicit(on_error) pub u0 drop(Self self) {}` gives up the fields (how `TcpStream` gets one
   from `net::Socket`). The destructor stays callable: `f->drop()` gives a handle up on purpose and replaces
   `f->close() catch {}`. `File`, `Dir`, `DirHandle`, the sockets of `std.net` and `sal.net` and `Lookup` have one,

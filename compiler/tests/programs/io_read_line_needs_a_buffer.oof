@@ -8,6 +8,6 @@ u8 main() {
     mut f := File::open(p)!!
     mut line := new [char]
     discard f.read_line(&mut line)!!
-    f->close()!!
+    f->close()
     0
 }

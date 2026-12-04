@@ -1,0 +1,9 @@
+//@ compile-fail: make a `File` first, with `mut f := File::open(x)!`
+// A path reads no contents (D219): the error names the method of `File` and how to open one.
+use std.fs::{ Path }
+
+u8 main() {
+    Path p = "notes.txt"
+    text := p.read_text() catch { return 1 }
+    0
+}

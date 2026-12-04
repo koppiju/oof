@@ -323,7 +323,7 @@ impl BufWriter[W: Write] {
     /// (a file is closed, ignoring a failure).
     ///
     ///     f := w->finish()!
-    ///     f->close()!
+    ///     f->close()
     pub W finish(Self self) !IoErr {
         mut w := self
         w.flush()!

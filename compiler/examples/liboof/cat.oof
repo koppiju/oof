@@ -19,7 +19,7 @@ u0 copy_stdin() !io::ConsoleErr {
 [u8] read_file(Path p) !FsErr {
     mut f := File::open(p)!
     bytes := f.try_read_bytes()!
-    f->close()!
+    f->try_close()!
     bytes
 }
 

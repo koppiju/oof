@@ -20,7 +20,7 @@ u8 main() {
     Path p = "error_destructor_closes_files.txt"
     mut f := File::create(p)!!
     f.write_text("data")
-    f->close()!!
+    f->close()
     before := open_descriptors()
     mut failures := 0
     for _ in 0..100 {

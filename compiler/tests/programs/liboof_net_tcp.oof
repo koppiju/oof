@@ -14,21 +14,21 @@ usize serve(TcpListener listener) {
         io::println(f"server: {e}")
         0
     }
-    l->close() catch {}
+    l->drop()
     n
 }
 
 usize echo_one(&mut TcpListener l) !NetErr {
     mut s, peer := l.accept()!
     if !peer.ip().is_loopback() {
-        s->close() catch {}
+        s->drop()
         oof::OTHER
     }
     n := echo(&mut s) catch e {
-        s->close() catch {}
+        s->drop()
         oof e
     }
-    s->close()!
+    s->try_close()!
     n
 }
 
@@ -46,10 +46,10 @@ usize echo(&mut TcpStream s) !NetErr {
 u0 client(SocketAddr addr) !NetErr {
     mut s := TcpStream::connect(addr)!
     talk(&mut s) catch e {
-        s->close() catch {}
+        s->drop()
         oof e
     }
-    s->close()!
+    s->try_close()!
 }
 
 u0 talk(&mut TcpStream s) !NetErr {
@@ -68,13 +68,13 @@ u0 talk(&mut TcpStream s) !NetErr {
 u0 quiet_peer(&mut TcpListener l) !NetErr {
     mut c := TcpStream::connect(l.local_addr()!)!
     s, _ := l.accept() catch e {
-        c->close() catch {}
+        c->drop()
         oof e
     }
     timeouts(&mut c)
-    s->close() catch {}
+    s->drop()
     write_after_close(&mut c)
-    c->close()!
+    c->try_close()!
 }
 
 u0 timeouts(&mut TcpStream c) {
@@ -113,12 +113,12 @@ u8 main() {
     // a second listener, for a connection whose peer sends nothing and then closes
     mut quiet := TcpListener::bind(SocketAddr(Ipv4Addr::localhost(), 0))!!
     quiet_peer(&mut quiet) catch e { io::println(f"quiet peer: {e}") }
-    quiet->close()!!
+    quiet->close()
 
     // a port nobody listens on: bind one, then close it
     closed := TcpListener::bind(SocketAddr(Ipv4Addr::localhost(), 0))!!
     port := closed.local_addr()!!.port()
-    closed->close()!!
+    closed->close()
     refused(SocketAddr(Ipv4Addr::localhost(), port))
     0
 }
@@ -129,5 +129,5 @@ u0 refused(SocketAddr addr) {
         return
     }
     io::println("connected to a closed port")
-    s->close() catch {}
+    s->drop()
 }

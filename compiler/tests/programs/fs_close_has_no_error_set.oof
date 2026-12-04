@@ -1,0 +1,12 @@
+//@ compile-fail: `close` has no error set: its failure is rare, so it panics with the error instead of returning it
+// Closing a file rarely fails, so `close` panics (D218); handling its error needs `try_close`, which the fix calls.
+use std.fs::{ File, FsErr }
+
+u0 write(File f) !FsErr {
+    f->close()!
+}
+
+u8 main() {
+    write(File::create("fs_close_has_no_error_set.txt")!!)!!
+    0
+}

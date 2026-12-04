@@ -30,17 +30,17 @@ u8 main() {
     }
     mut to := File::create(target) catch e {
         io::eprintln(f"copy: {target}: {e}")
-        from->close() catch {}
+        from->drop()
         return 1
     }
     copied := pump(&mut from, &mut to) catch e {
         io::eprintln(f"copy: {e}")
-        from->close() catch {}
-        to->close() catch {}
+        from->drop()
+        to->drop()
         return 1
     }
-    from->close() catch {}
-    to->close() catch e {
+    from->drop()
+    to->try_close() catch e {
         io::eprintln(f"copy: closing {target}: {e}")
         return 1
     }

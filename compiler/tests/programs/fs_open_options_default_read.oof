@@ -7,14 +7,14 @@ u8 main() {
     Path p = "fs_open_options_default_read.txt"
     mut w := File::create(p)!!
     w.write_text("abc")
-    w->close()!!
+    w->close()
     mut f := OpenOptions().open(p)!!
     mut [u8; 8] buf = [0; 8]
     n := f.read(&mut buf)!!
     io::println(f"read {n} bytes")
     written := f.write("x") catch e { io::println(f"writing fails: {e != FsErr::NOT_FOUND}"); 0 }
     io::println(f"written {written}")
-    f->close()!!
+    f->close()
     p.remove_file()!!
     0
 }

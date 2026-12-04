@@ -21,16 +21,16 @@ u0 run(Path dir) !fs::FsErr {
     put(a, "first line\n")!
     mut f := File::append(a)!
     f.try_write_text("second line\n") catch e {
-        f->close() catch {}
+        f->drop()
         io::println(f"append failed: {e}")
         oof fs::FsErr::OTHER
     }
-    f->close()!
+    f->try_close()!
     text := contents(a)!
     io::print(f"{text}")
     mut r := File::open(a)!
     bytes := r.read_bytes()
-    r->close()!
+    r->try_close()!
     io::println(f"{bytes.len} bytes, first {bytes[0]}, exists {a.exists()}")
     m := a.metadata()!
     io::println(f"size {m.size}, a file: {m.kind == fs::Kind::File}")
@@ -50,14 +50,14 @@ u0 run(Path dir) !fs::FsErr {
 u0 put(Path p, []char text) !fs::FsErr {
     mut f := File::create(p)!
     f.try_write_text(text)!
-    f->close()!
+    f->try_close()!
 }
 
 // The whole contents of the file `p`.
 [char] contents(Path p) !fs::FsErr {
     mut f := File::open(p)!
     text := f.try_read_text()!
-    f->close()!
+    f->try_close()!
     text
 }
 
@@ -65,10 +65,10 @@ u0 put(Path p, []char text) !fs::FsErr {
 u0 write_private(Path p, []char text) !fs::FsErr {
     mut f := fs::OpenOptions().write().create_new().mode(Permissions::from_mode(0o600)).open(p)!
     discard f.write(text) catch e {
-        f->close() catch {}
+        f->drop()
         oof e
     }
-    f->close()!
+    f->try_close()!
 }
 
 // Copies a file larger than one buffer, and a file of `/proc` whose size the system reports as 0, where there is one.
@@ -119,10 +119,10 @@ u0 trees(Path dir) !fs::FsErr {
     io::println(f"permissions changed: {copied.metadata()!.permissions.mode() == 0o644}")
     mut rw := fs::OpenOptions().read().write().open(copied)!
     discard rw.write("TOP") catch e {
-        rw->close() catch {}
+        rw->drop()
         oof e
     }
-    rw->close()!
+    rw->try_close()!
     io::println(f"overwritten in place: {contents(copied)!}")
     h_name := dir.join("x/hard.txt")
     Path hard = h_name

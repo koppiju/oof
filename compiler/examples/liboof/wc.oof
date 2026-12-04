@@ -21,7 +21,7 @@ u8 main() {
             continue
         }
         text := file.read_text()
-        file->close()!!
+        file->close()
         mut usize lines = 0
         mut usize words = 0
         mut u1 in_word = false

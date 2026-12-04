@@ -19,9 +19,10 @@ with `as`: `("a/b" as Path).parent()`. The error for `"a/b".parent()` says so.
 
 ## Ownership of files
 
-A `File` is *linear*: every file a program opens must be closed with `f->close()`, which consumes it. A program
-that can lose a file (forgets to close it, or returns early on some path) does not compile. Closing can fail, and
-the error is reported, because a failed close may mean that written data is lost. The methods of `Path` that
+A `File` is *linear*: every file a program opens must be closed, which consumes it. A program that can lose a file
+(forgets to close it, or returns early on some path) does not compile. Closing rarely fails, but a failed close may
+mean that written data is lost, so it is never ignored silently: `f->close()` panics with the error, and
+`f->try_close()` returns it (*since 0.0.9*, D218; `close` returned the error before). The methods of `Path` that
 open files or directories (`read_dir`, `copy`, `remove_dir_all`) close them themselves, on every path, also when
 reading or writing fails.
 
@@ -74,7 +75,7 @@ The methods of `File` (from [`sal.fs`](sal.md#salfs)); every one fails with `FsE
 | `Metadata f.metadata()` | The size, kind, permissions and modification time of the open file. *Since 0.0.9.* |
 | `u0 f.set_permissions(Permissions p)` | Sets the permissions of the open file, e.g. `Permissions::from_mode(0o600)`. *Since 0.0.9.* |
 | `File f.try_clone()` | A second handle to the same open file, which must be closed as well: both share the position and the open flags; the file stays open until both are closed. *Since 0.0.9.* |
-| `u0 f->close()` | Closes the file, consuming the handle; an error means that written data may be lost. |
+| `u0 f->try_close()` | Closes the file, consuming the handle; an error means that written data may be lost. `std.fs` adds `f->close()` ([below](#closing)). |
 
 ## Opening, reading and writing files
 
@@ -109,6 +110,16 @@ mut f := fs::OpenOptions().read().write().create_new().mode(Permissions::from_mo
 | `pub OpenOptions .mode(Permissions p)` | With `p` as the permissions of a created file (e.g. `Permissions::from_mode(0o600)`), minus the umask. An existing file keeps its permissions. A bare `u32` is an error whose fix wraps it in `Permissions::from_mode`. |
 | `pub File .open(Path p) !FsErr` | Opens the file `p` with these options. Errors: `NOT_FOUND`, `DENIED`, `EXISTS` (`create_new`), `IS_DIR`, `NOT_DIR`, `TOO_MANY`, `NO_SPACE`, `INVALID`, `OTHER`. |
 
+### Closing
+
+| Function | Description |
+|---|---|
+| `pub u0 close(Self f)` | `f->close()`: closes the file, consuming the handle, which is released also when closing fails. Panics if closing fails, which rarely happens but means that written data may be lost. |
+| `pub u0 try_close(Self f) !FsErr` | `f->try_close()`: the same, returning the error (from `sal.fs`). |
+| `@implicit(on_error) pub u0 drop(Self self)` | `f->drop()`: closes the file and ignores a failure; runs by itself where an error leaves a function. |
+
+A call of `close` with `!`, `!!` or `catch` is an error whose fix calls `try_close`.
+
 ### Whole contents
 
 *Since 0.0.9* (D219), the contents of a file are read and written through the open file, never through a path
@@ -125,10 +136,10 @@ u8 main() {
     Path p = "contents.txt"
     mut w := File::create(p)!!
     w.write_text("one\ntwo\n")
-    w->close()!!
+    w->close()
     mut r := File::open(p)!!
     text := r.read_text()
-    r->close()!!
+    r->close()
     io::print(text)
     p.remove_file()!!
     0
@@ -165,11 +176,11 @@ use std.io
 [char] round_trip(Path p) !io::IoErr {
     mut f := File::create(p)!
     f.write_line("first")!          // if this fails, `f` is closed by its error-path destructor
-    f->close()!
+    f->try_close()!
     mut g := File::open(p)!
     mut [char] text = new [char]
     g.read_text_to_end(&mut text)!
-    g->close()!
+    g->try_close()!
     text
 }
 
@@ -208,7 +219,7 @@ u8 main() {
     Path p = "permissions.txt"
     mut f := File::create(p)!!
     f.write_text("secret")
-    f->close()!!
+    f->close()
     p.set_permissions(Permissions::from_mode(0o600))!!
     mut perm := p.metadata()!!.permissions
     io::println(f"others may read: {perm.readable(Who::Others)}")
@@ -299,7 +310,7 @@ use std.io
 usize text_len(Path p) !fs::FsErr {
     mut f := File::open(p)!
     n := f.read_text().len
-    f->close()!
+    f->try_close()!
     n
 }
 
@@ -313,17 +324,17 @@ u8 main() {
     Path file = name
     mut w := File::create(file)!!
     w.write_text("first line\n")
-    w->close()!!
+    w->close()
     mut f := File::append(file)!!
     f.try_write_text("second line\n") catch e {
         f->drop()                   // gives the file up: closes it, ignoring a failure
         io::eprintln(f"cannot append: {e}")
         return 1
     }
-    f->close()!!
+    f->close()
     mut r := File::open(file)!!
     io::print(r.read_text())
-    r->close()!!
+    r->close()
     m := file.metadata()!!
     io::println(f"{m.size} bytes, a file: {m.kind == fs::Kind::File}")
     io::println(f"{file.file_name() ?? ""} in {file.parent() ?? ""}, extension {file.extension() ?? ""}")

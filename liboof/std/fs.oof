@@ -4,18 +4,19 @@
 // everything else with a path (`p.exists()`, `p.copy(to)`, `p.parent()`, `p.read_dir()`, ...); a path never reads or
 // writes contents itself (D219): a file must be opened for that.
 //
-// A `File` is linear: every file must be closed with `f->close()`, which can fail. It implements `std.io`'s `Read`
-// and `Write` (`f.read_to_end(&mut out)`, `f.write_all(bytes)`).
+// A `File` is linear: every file must be closed, with `f->close()`, which panics on the rare failure of closing, or
+// `f->try_close()`, which returns it. It implements `std.io`'s `Read` and `Write` (`f.read_to_end(&mut out)`,
+// `f.write_all(bytes)`).
 
 use sal.fs
 use sal.fs::{ OpenFlags }
 
 /// From `sal.fs`: `File`, an open file (`read`, `write`, `read_at`, `write_at`, `seek`, `position`, `set_len`,
-/// `sync`, `sync_data`, `metadata`, `set_permissions`, `close` and `drop`); `FsErr`, why a file system operation
-/// failed; `Metadata`, the `size`, `kind`, `permissions`, `modified_s` and `modified_ns` of a file; `Kind`, what a
-/// path names (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position for `File::seek`; `Permissions`, who may
-/// read, write and execute a file (`Permissions::from_mode(0o644)`, `p.readonly()`), with `Who`, the classes of
-/// users.
+/// `sync`, `sync_data`, `metadata`, `set_permissions`, `try_close` and `drop`; `close`, `read_text`, ... are added
+/// here); `FsErr`, why a file system operation failed; `Metadata`, the `size`, `kind`, `permissions`, `modified_s`
+/// and `modified_ns` of a file; `Kind`, what a path names (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position
+/// for `File::seek`; `Permissions`, who may read, write and execute a file (`Permissions::from_mode(0o644)`,
+/// `p.readonly()`), with `Who`, the classes of users.
 pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek, Permissions, Who }
 
 /// The path type of `std.fs.path`, its separator and the entries of a directory listing. The import binds the module name `path` in this module, so the
@@ -36,13 +37,13 @@ impl File {
     pub File open(Path p) !FsErr { OpenOptions().read().open(p)! }
 
     /// Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must
-    /// close it with `f->close()`.
+    /// close it.
     ///
     /// Errors: `NOT_FOUND` (missing parent directory), `DENIED`, `IS_DIR`, `NO_SPACE`, `OTHER`.
     pub File create(Path p) !FsErr { OpenOptions().write().create().truncate().open(p)! }
 
     /// Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller
-    /// must close it with `f->close()`.
+    /// must close it.
     ///
     /// Errors: those of `create`.
     pub File append(Path p) !FsErr { OpenOptions().append().create().open(p)! }
@@ -54,8 +55,13 @@ impl File {
 ///
 ///     mut f := File::open(p)!
 ///     text := f.read_text()
-///     f->close()!
+///     f->close()
 impl File {
+    /// Closes the file: `f->close()`. Consumes the handle, which is released also when closing fails. Panics if
+    /// closing fails, which rarely happens but means that written data may be lost (`try_close` returns the
+    /// error instead; `drop` ignores it).
+    pub u0 close(Self f) { f->try_close()!! }
+
     /// The rest of the file, from its position to its end, as text (not checked to be UTF-8); the position is at
     /// the end afterwards. Panics if reading fails (`try_read_text` returns the error instead).
     pub [char] mut.read_text() { this.try_read_text()!! }

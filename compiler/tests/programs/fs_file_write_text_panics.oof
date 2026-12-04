@@ -1,0 +1,15 @@
+//@ panic: unhandled error FsErr::INVALID from call to fs::File::try_write_text
+// Writing an open file rarely fails, so `write_text` panics with the error and the call (`try_write_text` returns
+// it): here the file is open for reading only.
+use std.fs::{ File, Path }
+
+u8 main() {
+    Path p = "fs_file_write_text_panics.txt"
+    w := File::create(p)!!
+    w->close()
+    mut f := File::open(p)!!
+    p.remove_file()!!
+    f.write_text("never written")
+    f->close()
+    0
+}
