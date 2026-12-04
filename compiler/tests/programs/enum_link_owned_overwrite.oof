@@ -1,0 +1,20 @@
+//@ compile-fail: overwriting `doc` destroys its old value, but `v` may still link into it and is used afterwards
+// A link into the element storage of a payload (behind a growable array) does not pin the variant; overwriting the
+// enum destroys that storage, which the lifetime analysis rejects as for any owned storage (D124).
+use std.io
+enum Json(Null, Num(i64), Str([]char), Arr([Json]))
+?&mut Json at(&mut Json j, usize i) {
+    if Arr(items) = &mut *j {
+        if i < items.len { return some(&mut items[i]) }
+    }
+    none
+}
+u0 show(&Json j) { match *j { Num(n) => io::println(f"{n}"), _ => io::println("other") } }
+
+u8 main() {
+    mut doc := Json::Arr(new [Json::Num(1), Json::Arr(new [Json::Num(2), Json::Num(5)])])
+    v := at(&mut doc, 0)?!
+    doc = Json::Null
+    show(v)
+    0
+}

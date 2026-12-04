@@ -428,12 +428,16 @@ impl<'r> LinkFlow<'r> {
         LinkFlow { pin_in_place: true, ..self }
     }
 
-    /// Whether `p` lies in the part an in-place binding denotes (in [`Self::pin_in_place`] mode).
+    /// Whether `p` lies in the part an in-place binding denotes (in [`Self::pin_in_place`] mode): it is reached
+    /// through the binding without leaving the payload's storage. A place behind an owner, a growable array or a
+    /// link stored in the payload lies in other storage: a variant change destroys owned storage (an ordinary
+    /// destruction, judged by the lifetime analysis like any other) and never moves it.
     pub(super) fn pinned(&self, p: &Place) -> bool {
         self.pin_in_place
             && p.global.is_none()
             && self.body.in_place.contains(&p.local)
             && matches!(p.projection.first(), Some(Projection::Deref))
+            && self.rel.crossings(&self.body.locals, p).iter().all(|(k, _)| *k == 0)
     }
 
     /// Calls `f` with the state before every statement of the converged solution.

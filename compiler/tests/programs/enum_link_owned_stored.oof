@@ -1,0 +1,21 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// A link into the element storage of a payload stored in a heap object: the destruction of that storage by the
+// overwrite is checked at run time (counted link).
+use std.io
+enum Json(Null, Num(i64), Str([]char), Arr([Json]))
+?&mut Json at(&mut Json j, usize i) {
+    if Arr(items) = &mut *j {
+        if i < items.len { return some(&mut items[i]) }
+    }
+    none
+}
+struct Cursor(&mut Json at)
+u0 show(&Json j) { match *j { Num(n) => io::println(f"{n}"), _ => io::println("other") } }
+
+u8 main() {
+    mut doc := Json::Arr(new [Json::Num(1), Json::Arr(new [Json::Num(2), Json::Num(5)])])
+    c := new Cursor(at(&mut doc, 0)?!)
+    doc = Json::Null
+    show(c.at)
+    0
+}
