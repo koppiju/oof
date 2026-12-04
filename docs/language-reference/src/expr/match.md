@@ -153,10 +153,10 @@ selected — that is, after its guard has succeeded:
   holds a view of the matched value's storage root while it runs: shared through a `&` link, exclusive through a
   `&mut` link that is not frozen (then the binding can be written). So the value keeps its variant while the arm
   runs: writing it through another path conflicts with the view, a compile error where the conflict is definite and
-  an access check `A` otherwise, listed in the [report](../hbc/report.md) as the view of a match arm. A link into
-  the part must not outlive the arm, since afterwards the value may change its variant: storing such a link outside
-  the arm's variables, returning it or passing it to a function that may keep it is a compile error. Links into the
-  inline payload of an optional are created only this way (see [Optionals](../types/optionals.md#restrictions)).
+  an access check `A` otherwise, listed in the [report](../hbc/report.md) as the view of a match arm. Links into
+  the inline payload of an optional are created only this way (see [Optionals](../types/optionals.md#restrictions)).
+  A link into the part outlives the arm only as described in
+  [Links into a payload beyond the arm](#links-into-a-payload-beyond-the-arm).
 
 ```oof
 enum Option[T](Some(T v), None)
@@ -187,6 +187,52 @@ if some(n) = &list.head { io::println(f"{n.value}") }  // the same, without a va
 &mut ?*Node h = &mut list.head
 if some(n) = *h { keep(n) }                     // moves the owner out; list.head is none afterwards
 ```
+
+### Links into a payload beyond the arm
+
+*Since 0.0.9* (Q95; before, such a link must not outlive the arm). A link derived from an in-place binding may
+outlive the arm, so that accessors can be written as functions:
+
+```oof
+?&mut Json get(&mut Json j, []char key) {
+    if Obj(members) = &mut *j {
+        for m in &mut members {
+            if same(m.key, key) { return some(&mut m.value) }
+        }
+    }
+    none
+}
+```
+
+- A link that leaves the payload through an owner or a growable array (`&mut members[i]`, `&mut *b` for a payload
+  `*Node b`) points into storage the payload *owns*. Changing the variant destroys that storage like any other
+  owned storage, so the usual [lifetime rules](../hbc/lifetime.md) apply: a link variable used after such a write is
+  a compile error, a stored link a lifetime check `L`.
+- A link into the *inline* payload (`&mut members`, `&mut e` for `some(e) = &mut slot`) depends on the variant
+  itself: a value of another variant stored at the same place would be read through it. While such a link may
+  still be used, the matched value keeps its variant (the *frozen-variant duty*): overwriting the value or a value
+  containing it, moving out of it, `swap`, or calling a function that is given `&mut` access to it (also to an
+  array holding it, or through a value that carries a `&mut` link to it) is a compile error that labels the write,
+  the link's creation and its variable. Writes through the link itself are allowed (they change the payload, not
+  the variant), and so are reads and writes elsewhere. A function that returns such a link passes the duty on to
+  its callers. The link may be kept in variables (and objects owned by them) of the function that holds the duty,
+  not stored elsewhere, and it must not outlive a `lock` block on a shared-mutable value it points into. No runtime
+  check is involved.
+
+```oof
+?&mut Point first(&mut ?Point o) {
+    if some(p) = &mut *o { return some(&mut p) }
+    none
+}
+
+mut ?Point o = some(Point(1, 2))
+p := first(&mut o)?!
+p.x = 5                  // through the link: fine
+o = none                 // error: overwriting `o` may change the variant of an enum while `p` links into its payload
+io::println(f"{p.x}")
+```
+
+A link variable ends at its last use, so the same write after the last use of `p` is fine.
 
 ### Changing a matched value
 

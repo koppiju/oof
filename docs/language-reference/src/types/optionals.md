@@ -51,4 +51,5 @@ A [link](indirection.md) must not point into the payload of an optional stored i
 has type `?Point`), because assigning `none` to the optional would invalidate it. Links to the optional itself
 (`&x`, type `&?Point`) and links to the target of an optional owner (`&*p?!` where `p` has type `?*Point`) are allowed. The
 exception is a payload matched through a link and bound in place (`if some(p) = &x { .. }`, *since 0.0.7*): the
-arm holds a view of `x`, and links into `p` must not outlive the arm (see [Bindings](../expr/match.md#bindings)).
+arm holds a view of `x`. A link into `p` may outlive the arm (*since 0.0.9*) while `x` keeps its variant: see
+[Links into a payload beyond the arm](../expr/match.md#links-into-a-payload-beyond-the-arm).

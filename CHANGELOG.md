@@ -15,6 +15,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   the file. A malformed f-string (a hole without `}`, a string in a hole without its closing quote, a single `}`)
   is now reported at its hole or brace with the start of the f-string marked, and parsing continues after it on
   the same line. The editor grammars colour strings with escaped quotes in holes as strings.
+- Links into enum payloads may leave the match arm (Q95), so accessors such as `?&mut Json get(&mut Json j, []char
+  key)` can be written. A link that reaches storage the payload owns (through an owner or a growable array) is an
+  ordinary link into that storage, judged by the usual lifetime rules. A link into the inline payload carries the
+  *frozen-variant duty*: while it may be used, overwriting the enum or a value containing it, moving out of it,
+  `swap`, or a call given `&mut` access to it is a compile error naming the write and the link; functions returning
+  such links pass the duty on to their callers. No runtime checks are added. Overwriting a place at or below the
+  target of a link (through a link an accessor returned) no longer counts as destroying that target.
 - Preconditions may compute with integers (Q101): `+`, `-`, `*`, `/` and `%` of parameters, their fields and
   lengths, globals and literals, as in `u0 fill([]mut f64 m: n * n <= m.len, usize n)`. The arithmetic must be
   defined — a precondition holds only if every result fits into its type and no divisor is zero — so the function
