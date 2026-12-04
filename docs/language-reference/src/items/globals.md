@@ -183,7 +183,8 @@ emptiness of [arrays of linear elements](../ownership/lifecycle.md#arrays-of-lin
   returned), every call and every write through a link may write the global.
 - A context runs concurrently from its start until it is joined, so every operation that may join a context —
   `Promise::join`, `Promise::cancel`, a call of a function that may join one (also through destructors and function
-  pointers) — counts as a write of every global that some context may write. The global must therefore be emptied
+  pointers) — counts as a write of every global that some context may write, including what the `@tls`
+  initializers that every context's thread runs first may write. The global must therefore be emptied
   (or tested, or assumed empty) after the last join. This is sound without a runtime check: promises are linear and
   held only along the spawn tree, so every context has been joined before `main` ends, and after the last possible
   join no context runs.

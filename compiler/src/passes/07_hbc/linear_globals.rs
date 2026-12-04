@@ -437,7 +437,7 @@ impl Obligations<'_> {
         match callee {
             Callee::Fn(f) => self.call_effects(s, &self.writes.writes_of(*f), self.writes.may_join(*f), span),
             Callee::Spawn(sp) => {
-                let w = self.writes.writes_of(sp.func).shared(&self.rel.tcx.typed.tls_statics);
+                let w = self.writes.spawn_writes(sp.func, &self.rel.tcx.typed.tls_statics);
                 self.call_effects(s, &w, false, span);
             }
             Callee::Indirect(_) => self.call_effects(s, &Globals { all: true, set: BTreeSet::new() }, true, span),

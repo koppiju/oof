@@ -15,6 +15,9 @@
 //! that created it — passed to a call, stored anywhere but in a local, returned — after which any call or write
 //! through a dereference may write it ([`GlobalWrites::escapes`]).
 //!
+//! A context's thread first runs the initializers of the `@tls` globals: starting a context may also write what they
+//! may write.
+//!
 //! A function *may join* a context if it calls `Promise::join` or `Promise::cancel`, calls through a function
 //! pointer, or calls (or runs as a destructor) a function that may join. The globals that *contexts may write* are
 //! those that any context body may write, transitively (its `@tls` instances aside): until it is joined, a context
@@ -64,6 +67,8 @@ pub(crate) struct GlobalWrites {
     joins: HashSet<DefId>,
     by_contexts: Globals,
     escaping: HashSet<DefId>,
+    /// the shared globals the `@tls` initializers may write, which run at the start of every context's thread
+    thread_start: Globals,
 }
 
 /// What a body calls: functions (and destructors) it runs, functions it starts as contexts, and whether it calls
@@ -87,8 +92,10 @@ impl GlobalWrites {
             let direct = Globals { all: calls[d].indirect, set: direct_writes(&bodies[d]) };
             out.writes.insert(*d, direct);
         }
+        let tls = &rel.tcx.typed.tls_statics;
         loop {
             let mut changed = false;
+            out.thread_start = out.thread_start_writes(tls);
             for d in &defs {
                 let c = &calls[d];
                 let mut writes = out.writes[d].clone();
@@ -96,7 +103,7 @@ impl GlobalWrites {
                     writes.extend(&out.writes_of(*f));
                 }
                 for f in &c.spawns {
-                    writes.extend(&out.writes_of(*f).shared(&rel.tcx.typed.tls_statics));
+                    writes.extend(&out.spawn_writes(*f, tls));
                 }
                 changed |= writes != out.writes[d];
                 out.writes.insert(*d, writes);
@@ -118,9 +125,29 @@ impl GlobalWrites {
             }
             out.joins.extend(found);
         }
+        out.thread_start = out.thread_start_writes(tls);
         for c in rel.tcx.typed.contexts.keys() {
-            out.by_contexts.extend(&out.writes_of(*c).shared(&rel.tcx.typed.tls_statics));
+            let w = out.spawn_writes(*c, tls);
+            out.by_contexts.extend(&w);
         }
+        out
+    }
+
+    /// The shared globals that the thread of a context may write when it starts, before the context's code: the
+    /// initializers of the `@tls` globals run there.
+    fn thread_start_writes(&self, tls: &HashSet<DefId>) -> Globals {
+        let mut out = Globals::default();
+        for g in tls {
+            out.extend(&self.writes_of(*g).shared(tls));
+        }
+        out
+    }
+
+    /// The globals that starting a context running the function `f` may write: the shared globals `f` may write, and
+    /// those its thread's `@tls` initializers may write (a context's writes of its own `@tls` instances aside).
+    pub fn spawn_writes(&self, f: DefId, tls: &HashSet<DefId>) -> Globals {
+        let mut out = self.writes_of(f).shared(tls);
+        out.extend(&self.thread_start);
         out
     }
 
