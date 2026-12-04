@@ -5,12 +5,13 @@
 //! given (`&mut verts`), or one found through links or owners in memory. The summary of a function says which arrays
 //! that is, by type ([`Resizes`]):
 //!
-//! - a `push` or `pop` on an array reached through a dereference or in a global resizes arrays of that array's type;
-//!   one on an array in a local of the function (or a field of one) resizes that array only, which is the
-//!   function's own;
+//! - a `push` or `pop` on an array reached through a dereference or in a global resizes arrays of that array's type
+//!   (and a `pop` replaces its last element, as a write would: see below); one on an array in a local of the function
+//!   (or a field of one) resizes that array only, which is the function's own;
 //! - a write (assignment, `none`, move out of, destruction) through a dereference or into a global of a value that
-//!   contains arrays replaces arrays of those types, and one of a value that contains links, owners or raw pointers
-//!   may *redirect* a place of the caller that is reached through them (`redirects`);
+//!   contains arrays replaces arrays of those types (also the arrays in the elements of a contained array), and one
+//!   of a value that contains links, owners or raw pointers may *redirect* a place of the caller that is reached
+//!   through them (`redirects`);
 //! - a call adds the summary of its callee (and of the destructors a destruction runs); a call through a function
 //!   pointer, a context start, a wait for a context, an `extern` function, an intrinsic that moves values behind
 //!   links (`swap`, `replace`, the `cix` intrinsics) or a function without a body makes the summary unknown.
@@ -118,11 +119,19 @@ fn own_effects(rel: &TypeRel, body: &Body) -> Option<Resizes> {
         }
         match callee {
             Callee::Fn(_) => {}
-            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => {
+            Callee::Intrinsic { kind: kind @ (Intrinsic::Push | Intrinsic::Pop), .. } => {
                 let resize = lengths.resize(callee, args)?;
                 let buffer = resize.buffer()?;
                 if buffer.has_deref() || buffer.global.is_some() {
-                    out.types.insert(rel.place_ty(&body.locals, buffer)?);
+                    let ty = rel.place_ty(&body.locals, buffer)?;
+                    // a push keeps the elements there are; after a pop, a push puts another element (with other
+                    // arrays and pointers in it) where the last one was
+                    match kind {
+                        Intrinsic::Pop => replaced(rel, ty, &mut out),
+                        _ => {
+                            out.types.insert(ty);
+                        }
+                    }
                 }
             }
             Callee::Intrinsic {
@@ -145,13 +154,18 @@ fn own_effects(rel: &TypeRel, body: &Body) -> Option<Resizes> {
 }
 
 /// The effect of writing (or moving out of, or destroying) the place `p`, which is reached through a link or in a
-/// global: the array types its value contains are replaced, and an indirection in it may redirect a caller's place.
+/// global: its value is replaced ([`replaced`]).
 fn written_through_link(rel: &TypeRel, body: &Body, lengths: &Lengths, p: &Place, out: &mut Resizes) -> Option<()> {
-    if !lengths.write_may_resize(p) {
-        return Some(());
+    if lengths.write_may_resize(p) {
+        replaced(rel, rel.place_ty(&body.locals, p)?, out);
     }
-    let ty = rel.place_ty(&body.locals, p)?;
-    let mut redirects = false;
+    Some(())
+}
+
+/// The effect of replacing a value of type `ty` that a caller may reach: the array types it contains are replaced,
+/// also those inside the elements of a replaced array and inside fields stored by value (`t.rows = fresh` replaces
+/// the `[Cell]` arrays of the rows), and an indirection in it may redirect a caller's place.
+fn replaced(rel: &TypeRel, ty: TyId, out: &mut Resizes) {
     let mut work = vec![ty];
     let mut seen = BTreeSet::new();
     while let Some(t) = work.pop() {
@@ -159,14 +173,14 @@ fn written_through_link(rel: &TypeRel, body: &Body, lengths: &Lengths, p: &Place
             continue;
         }
         match rel.kind(t) {
-            TyKind::Buffer(_) => {
+            // (the elements are replaced with the array: the arrays inside them too)
+            TyKind::Buffer(elem) => {
                 out.types.insert(t);
+                work.push(*elem);
             }
-            TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } | TyKind::Slice { .. } => redirects = true,
-            TyKind::Param { .. } | TyKind::Error => redirects = true,
+            TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } | TyKind::Slice { .. } => out.redirects = true,
+            TyKind::Param { .. } | TyKind::Error => out.redirects = true,
             _ => work.extend(rel.tcx.children(t, false)),
         }
     }
-    out.redirects |= redirects;
-    Some(())
 }
