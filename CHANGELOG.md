@@ -134,6 +134,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   tree is removed is removed as a link and nothing outside the tree is reached. It holds one open descriptor per
   directory level. `sal.fs` has the handle for this, `DirHandle` (`open_dir_handle`, `h.open_subdir(name)`,
   `h.entries()`, `h.remove_file(name)`, `h.remove_dir(name)`, `h->close()`).
+- Hard links and second file handles: `p.hard_link_to(target)` (a symbolic link `target` is linked itself, on
+  every system) and `f.try_clone()`, a second linear handle sharing the position. `sal.fs` has `hard_link` and
+  `File::try_clone`.
 
 ## 0.0.4 — 2026-11-26
 

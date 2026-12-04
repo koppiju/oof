@@ -4,9 +4,12 @@ read 4 bytes, first 's', now at 10
 read_at 0: 10 bytes, first 'J', still at 10
 after set_len: size 5, kind File, owner only true
 permissions set: true
+clone moved the position to 1
 size 5, kind File
 permissions by path: true
 real path absolute: true
+hard link twice: EXISTS
+hard link: size 5, kind File
 create_new on an existing file: EXISTS
 create twice: EXISTS
 empty directory has an entry: false

@@ -71,6 +71,13 @@ impl Path {
     /// `NOT_FOUND` (missing parent directory), `DENIED`, `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`, `OTHER`.
     pub u0 .symlink_to(Path target) !FsErr { sal_fs::symlink(target, *this)! }
 
+    /// Creates a hard link at this path to the existing file `target`: a second name for the same file, whose
+    /// contents stay until every name is removed. A symbolic link `target` is linked itself, not followed; a
+    /// directory cannot be linked. Errors: `EXISTS`, `NOT_FOUND`, `DENIED` (also for a directory), `NOT_DIR`,
+    /// `NO_SPACE`, `INVALID`, `UNSUPPORTED` (the file system has no hard links), `OTHER` (`target` on another file
+    /// system).
+    pub u0 .hard_link_to(Path target) !FsErr { sal_fs::hard_link(target, *this)! }
+
     /// The target of the symbolic link, as it was stored, as a new string. `INVALID` if the path is no symbolic link.
     /// Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
     pub [char] .read_link() !FsErr { read_link(*this)! }

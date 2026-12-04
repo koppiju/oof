@@ -62,6 +62,7 @@ The methods of `File` (from [`sal.fs`](sal.md#salfs)); every one fails with `FsE
 | `u0 f.sync_data()` | Like `sync`, but the metadata only as far as needed to read the data back; faster on Linux. *Since 0.0.9.* |
 | `Metadata f.metadata()` | The size, kind, permissions and modification time of the open file. *Since 0.0.9.* |
 | `u0 f.set_permissions(u32 mode)` | Sets the permission bits of the open file, e.g. `0o600`. *Since 0.0.9.* |
+| `File f.try_clone()` | A second handle to the same open file, which must be closed as well: both share the position and the open flags; the file stays open until both are closed. *Since 0.0.9.* |
 | `u0 f->close()` | Closes the file, consuming the handle; an error means that written data may be lost. |
 
 ## Opening, reading and writing files
@@ -165,6 +166,7 @@ part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 | `pub u0 .set_permissions(u32 mode) !FsErr` | Sets the permission bits, following symbolic links (e.g. `0o644`). *Since 0.0.9.* |
 | `pub [char] .canonicalize() !FsErr` | The absolute form of the path with every symbolic link resolved and without `.` and `..`; the path must exist. *Since 0.0.9.* |
 | `pub u0 .symlink_to(Path target) !FsErr` | Creates a symbolic link at this path pointing to `target`, stored as given (a relative target is resolved from the link's directory). *Since 0.0.9.* |
+| `pub u0 .hard_link_to(Path target) !FsErr` | Creates a hard link at this path to the existing file `target`: a second name for the same file, whose contents stay until every name is removed. A symbolic link `target` is linked itself; a directory cannot be linked (`DENIED`); `OTHER` for another file system. *Since 0.0.9.* |
 | `pub [char] .read_link() !FsErr` | The target of the symbolic link as it was stored; `INVALID` if the path is no link. *Since 0.0.9.* |
 | `pub [u8] .read_bytes() !FsErr` | The whole contents of the file. Opens and closes the file itself, also when reading fails. Errors: those of `fs::open` and of reading. |
 | `pub [char] .read_text() !FsErr` | The whole contents of the file as text (not checked to be UTF-8). Opens and closes the file itself, also when reading fails. text := notes.read_text() catch e { .. } |

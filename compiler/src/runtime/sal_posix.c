@@ -154,6 +154,12 @@ int64_t oofsal_set_fd_permissions(int32_t fd, uint32_t mode) {
     return fchmod(fd, (mode_t)(mode & 07777)) < 0 ? oofsal_fail() : 0;
 }
 
+/* A new descriptor for the open file `fd`, with close-on-exec set: both share the position and the open flags. */
+int64_t oofsal_duplicate(int32_t fd) {
+    int dup = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    return dup < 0 ? oofsal_fail() : dup;
+}
+
 /* Closes `fd`; the descriptor is released also on failure (POSIX leaves it unspecified, Linux and macOS release
  * it), so the call is never repeated. */
 int64_t oofsal_close(int32_t fd) {
@@ -220,6 +226,14 @@ int64_t oofsal_symlink(const char *target, size_t target_len, const char *link, 
     OOFSAL_PATH(a, target, target_len);
     OOFSAL_PATH(b, link, link_len);
     return symlink(a, b) < 0 ? oofsal_fail() : 0;
+}
+
+/* Creates the hard link `link` to the file `target`. A symbolic link `target` is linked itself, not followed:
+ * `linkat` without `AT_SYMLINK_FOLLOW`, where `link` follows it on macOS but not on Linux. */
+int64_t oofsal_hard_link(const char *target, size_t target_len, const char *link, size_t link_len) {
+    OOFSAL_PATH(a, target, target_len);
+    OOFSAL_PATH(b, link, link_len);
+    return linkat(AT_FDCWD, a, AT_FDCWD, b, 0) < 0 ? oofsal_fail() : 0;
 }
 
 /* Copies the target of the symbolic link `path` into `out` (`cap` bytes); returns its length. A target that fills
