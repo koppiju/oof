@@ -137,6 +137,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Hard links and second file handles: `p.hard_link_to(target)` (a symbolic link `target` is linked itself, on
   every system) and `f.try_clone()`, a second linear handle sharing the position. `sal.fs` has `hard_link` and
   `File::try_clone`.
+- `p.copy(to)` lets the system copy the data where it can (`copy_file_range` on Linux, which may share the
+  blocks on Btrfs and XFS) and copies through a buffer elsewhere, also for files of `/proc`. `sal.fs` has
+  `File::copy_range_to`.
 
 ## 0.0.4 — 2026-11-26
 

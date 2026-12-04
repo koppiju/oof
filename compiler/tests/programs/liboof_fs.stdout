@@ -11,6 +11,8 @@ create_dir_all: true
 create_new twice: EXISTS
 private: true, 10 bytes
 copied 10 bytes: top secret, private true
+copied 108890 bytes, same contents true
+copied a file of /proc: true
 permissions changed: true
 overwritten in place: TOP secret
 hard link keeps the contents: TOP secret

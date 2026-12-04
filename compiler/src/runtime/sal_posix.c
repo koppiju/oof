@@ -37,6 +37,9 @@
 #if defined(__APPLE__)
 #include <sys/random.h>
 #endif
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 
 #include "oofrt.h"
 
@@ -158,6 +161,36 @@ int64_t oofsal_set_fd_permissions(int32_t fd, uint32_t mode) {
 int64_t oofsal_duplicate(int32_t fd) {
     int dup = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     return dup < 0 ? oofsal_fail() : dup;
+}
+
+/* Copies at most `len` bytes from the position of `from` to the position of `to` inside the kernel, moving both
+ * positions (Linux: `copy_file_range`, by `syscall`, which needs neither `_GNU_SOURCE` nor a C library that declares
+ * it); returns the number of bytes copied, 0 at the end of `from`. `-OOFSAL_EUNSUPPORTED` where the system cannot copy
+ * between the two files this way, for the caller to copy through a buffer instead: other systems, a kernel without
+ * the call (ENOSYS), files on different file systems before Linux 5.19 (EXDEV), special files (EINVAL), file systems
+ * without support (EOPNOTSUPP), a destination in append mode (EBADF) and seccomp filters that refuse the call (EPERM).
+ * Copying through the buffer reports the real error where there is one. */
+int64_t oofsal_copy_range(int32_t from, int32_t to, size_t len) {
+#if defined(__linux__) && defined(SYS_copy_file_range)
+    long n = syscall(SYS_copy_file_range, from, (void *)0, to, (void *)0, len, 0u);
+    if (n >= 0) {
+        return (int64_t)n;
+    }
+    switch (errno) {
+    case ENOSYS:
+    case EXDEV:
+    case EINVAL:
+    case EOPNOTSUPP:
+    case EBADF:
+    case EPERM: return -(int64_t)OOFSAL_EUNSUPPORTED;
+    default: return oofsal_fail();
+    }
+#else
+    (void)from;
+    (void)to;
+    (void)len;
+    return -(int64_t)OOFSAL_EUNSUPPORTED;
+#endif
 }
 
 /* Closes `fd`; the descriptor is released also on failure (POSIX leaves it unspecified, Linux and macOS release
