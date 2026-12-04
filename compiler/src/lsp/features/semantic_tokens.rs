@@ -326,7 +326,7 @@ fn keyword_and_attribute_tokens(tokens: &[crate::passes::lexer::Token], src: &st
 /// The span of the attribute whose `@` is `tokens[at]`: `@name` or `@!name` (the name may be a keyword, as in
 /// `@impl`) together with its arguments `(..)` if they end on the same line, so that it is one token. The tokens
 /// it covers (the name, the traits in `@impl(Clone)`) are not classified on their own (`encode` drops overlaps).
-fn attribute_span(tokens: &[crate::passes::lexer::Token], at: usize, src: &str) -> Option<Span> {
+pub(super) fn attribute_span(tokens: &[crate::passes::lexer::Token], at: usize, src: &str) -> Option<Span> {
     let bang = usize::from(tokens.get(at + 1)?.kind == TokenKind::Punct(Punct::Bang));
     let name_at = at + 1 + bang;
     let name = tokens.get(name_at)?;

@@ -389,7 +389,47 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
     assert!(index.contains("runtime check B0001 in `main`"), "{index}");
     assert!(index.contains("How to remove it: iterate with `for x in a`"), "{index}");
     // no name and no check: no hover
-    assert_eq!(client.hover(&main, text, "return", 0), None);
+    assert_eq!(client.hover(&main, text, "{\n    a :=", 0), None);
+    client.shutdown();
+}
+
+/// Hover over a keyword, an attribute or a sigil explains it, with an example and the section of the reference;
+/// names keep their own hover (over `impl`, the keyword and the impl block are both shown).
+#[test]
+fn hover_explains_keywords_attributes_and_sigils() {
+    let main = uri(&workspace("hover_syntax").join("main.oof"));
+    let text = "use std.io\nextern \"C\" {\n    @nowait #mut u8 malloc(usize n)\n    u0 free(#mut u8 p)\n}\n\
+                @linear\nstruct Res(i32 id)\nimpl Res {\n    @implicit(on_error) pub u0 drop(Self self) {}\n}\n\
+                u8 main() {\n    smu n := 0\n    lock n as mut v { v += 1 }\n    \
+                #own u8 p = unsafe malloc(8) as #own u8\n    unsafe free(p)\n    ?u32 o = none\n    k := o ?? 7\n    \
+                return 0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let hover = |client: &mut Client, needle: &str| client.hover(&main, text, needle, 0).unwrap_or_default();
+    let nowait = hover(&mut client, "@nowait");
+    assert!(nowait.starts_with("**`@nowait`** · *attribute on functions* · *since 0.0.13 (preview)*"), "{nowait}");
+    assert!(nowait.contains("never blocks") && nowait.contains("items/capabilities.md"), "{nowait}");
+    let on_error = hover(&mut client, "on_error");
+    assert!(on_error.starts_with("**`@implicit(on_error)`**") && on_error.contains("only where an error exit"), "{on_error}");
+    assert!(on_error.contains("ownership/lifecycle.md#destructors"), "{on_error}");
+    let lock = hover(&mut client, "lock");
+    assert!(lock.contains("**`lock x as [mut] v, .. { .. }`** · *preview since 0.0.1*"), "{lock}");
+    assert!(lock.contains("```oof\nlock counter as mut c") && lock.contains("concurrency.md#lock-blocks"), "{lock}");
+    let r#unsafe = hover(&mut client, "unsafe malloc");
+    assert!(r#unsafe.contains("An unsafe context") && r#unsafe.contains("unsafe.md#unsafe-contexts"), "{unsafe}");
+    let own = hover(&mut client, "own u8 p");
+    assert!(own.starts_with("**`#own T`** · *since 0.0.7*") && own.contains("linear"), "{own}");
+    let fallback = hover(&mut client, "??");
+    assert!(fallback.starts_with("**`a ?? b`**") && fallback.contains("optionals.md#inspecting-optionals"), "{fallback}");
+    let declare = hover(&mut client, ":=");
+    assert!(declare.starts_with("**`[mut|smu] x := e`**") && declare.contains("blocks.md#variable-declarations"), "{declare}");
+    // the keyword under the symbol of an impl block: both
+    let r#impl = hover(&mut client, "impl Res");
+    assert!(r#impl.starts_with("**`impl [Trait for] Type { .. }`**") && r#impl.contains("*impl*"), "{impl}");
+    // a name keeps its own hover, also right after a sigil
+    let p = client.hover(&main, text, "p =", 0).unwrap();
+    assert!(p.starts_with("```oof\n#own u8 p") && !p.contains("owning raw pointer"), "{p}");
     client.shutdown();
 }
 
