@@ -27,8 +27,8 @@ u0 show(?Path part) {
 u8 main() {
     io::println(f"{"abc" == "abc"} {"abc" == "abd"} {"ab" == "abc"}")
     io::println(f"{"hello".starts_with("he")} {"hello".ends_with("lo")} {"lo".ends_with("hello")}")
-    io::println(f"{"hello world".find("o w") ?? 99} {"hello".find("xyz") ?? 99} {"".find("") ?? 99}")
-    io::println(f"{"a,b".find_char(',') ?? 99} {"a,b,c".rfind_char(',') ?? 99} {"abc".contains("bc")}")
+    io::println(f"{"hello world".find("o w") else 99} {"hello".find("xyz") else 99} {"".find("") else 99}")
+    io::println(f"{"a,b".find_char(',') else 99} {"a,b,c".rfind_char(',') else 99} {"abc".contains("bc")}")
     io::println(f"[{"  padded \t\n".trim()}] [{"  x ".trim_start()}] [{" x  ".trim_end()}] [{"   ".trim()}]")
     for part in "a,,b".split(',') { io::print(f"<{part}>") }
     io::println("")

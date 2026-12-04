@@ -401,7 +401,7 @@ fn hover_explains_keywords_attributes_and_sigils() {
     let text = "use std.io\nextern \"C\" {\n    @nowait #mut u8 malloc(usize n)\n    u0 free(#mut u8 p)\n}\n\
                 @linear\nstruct Res(i32 id)\nimpl Res {\n    @implicit(on_error) pub u0 drop(Self self) {}\n}\n\
                 u8 main() {\n    smu n := 0\n    lock n as mut v { v += 1 }\n    \
-                #own u8 p = unsafe malloc(8) as #own u8\n    unsafe free(p)\n    ?u32 o = none\n    k := o ?? 7\n    \
+                #own u8 p = unsafe malloc(8) as #own u8\n    unsafe free(p)\n    ?u32 o = none\n    k := o else 7\n    \
                 return 0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -420,8 +420,8 @@ fn hover_explains_keywords_attributes_and_sigils() {
     assert!(r#unsafe.contains("An unsafe context") && r#unsafe.contains("unsafe.md#unsafe-contexts"), "{unsafe}");
     let own = hover(&mut client, "own u8 p");
     assert!(own.starts_with("**`#own T`** · *since 0.0.7*") && own.contains("linear"), "{own}");
-    let fallback = hover(&mut client, "??");
-    assert!(fallback.starts_with("**`a ?? b`**") && fallback.contains("optionals.md#inspecting-optionals"), "{fallback}");
+    let fallback = hover(&mut client, "else");
+    assert!(fallback.starts_with("**`e else f`** · *since 0.0.9*") && fallback.contains("operators.md#else"), "{fallback}");
     let declare = hover(&mut client, ":=");
     assert!(declare.starts_with("**`[mut|smu] x := e`**") && declare.contains("blocks.md#variable-declarations"), "{declare}");
     // the keyword under the symbol of an impl block: both
@@ -438,7 +438,7 @@ fn hover_explains_keywords_attributes_and_sigils() {
 #[test]
 fn hover_over_a_typed_walrus_declaration() {
     let main = uri(&workspace("hover_typed_walrus").join("main.oof"));
-    let text = "u8 main() {\n    ?u32 n := some(4u32)\n    mut (u32, u1) t := (1, true)\n    t.0 = n ?? 0\n    0\n}\n";
+    let text = "u8 main() {\n    ?u32 n := some(4u32)\n    mut (u32, u1) t := (1, true)\n    t.0 = n else 0\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     assert!(client.diagnostics(&main).is_empty());
@@ -456,7 +456,7 @@ fn hover_over_a_typed_walrus_declaration() {
 fn hover_shows_the_doc_comments_of_library_items() {
     let main = uri(&workspace("hover_library").join("main.oof"));
     let text = "use std.io\nuse std.str\nuse std.num\n\nu8 main() {\n    mut line := new [char]\n    discard io::stdin().read_line(&mut line)\n    \
-                io::println(line.trim())\n    io::println(1u8.checked_add(2) ?? 0)\n    io::println(u8::MAX)\n    \
+                io::println(line.trim())\n    io::println(1u8.checked_add(2) else 0)\n    io::println(u8::MAX)\n    \
                 n := u8::parse(\"x\") catch e {\n        if e == num::ParseErr::EMPTY { 1 } else { 2 }\n    }\n    n\n}\n";
     let mut client = Client::start();
     client.open(&main, text);

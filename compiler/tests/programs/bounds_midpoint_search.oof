@@ -14,6 +14,6 @@ use std.io
 u8 main() {
     v := [1 as i64, 3, 5, 7, 9, 11]
     s := v[..]
-    io::println(f"{find(s, 7, 0, s.len) ?? 99} {find(s, 4, 0, s.len) ?? 99}")
+    io::println(f"{find(s, 7, 0, s.len) else 99} {find(s, 4, 0, s.len) else 99}")
     0
 }

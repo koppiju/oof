@@ -45,6 +45,6 @@ u8 main() {
     grown.push(4)
     io::println(f"{typeof(grown)} len {grown.len} sum {sum(&grown)}")
 
-    io::println(f"{last_square(9) ?? -1} {last_square(2) ?? -1}")
+    io::println(f"{last_square(9) else -1} {last_square(2) else -1}")
     0
 }

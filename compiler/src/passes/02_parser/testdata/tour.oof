@@ -170,10 +170,10 @@ u0 statements(mut u32 n, &mut [u32] v) {
     }
     lock list.head as r, other as mut o { discard r; }
     promise := context { compute() };
-    u32 port = parse_port(s) ?? 8080;
-    *Node head = list.head ?? return;
-    ?u32 o = a ?? b ?? none;
-    u32 big = opt ?? oof::MISSING;
+    u32 port = parse_port(s) else 8080;
+    *Node head = list.head else return;
+    ?u32 o = a else b else none;
+    u32 big = opt else oof::MISSING;
     usize len = unsafe strlen("hi" as #char);
     discard unsafe puts("hello" as #char);
     unsafe { free(ptr); }

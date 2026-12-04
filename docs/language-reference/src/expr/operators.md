@@ -9,7 +9,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | 1 | `::` | path separator | — |
 | 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
 | 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `discard` | prefix | right to left |
-| 4 | `as` | conversion (after the right operand of `??`: level 15, see [`as`](#as)) | left to right |
+| 4 | `as` | conversion (after the right operand of `else`: level 15, see [`as`](#as)) | left to right |
 | 5 | `*`  `/`  `%`  `*%` | multiplicative | left to right |
 | 6 | `+`  `-`  `+%`  `-%`  `+\|`  `-\|` | additive | left to right |
 | 7 | `<<`  `>>` | shift | left to right |
@@ -20,7 +20,7 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | 12 | `==`  `!=` | equality | non-associative |
 | 13 | `&&` | logical and | left to right |
 | 14 | `\|\|` | logical or | left to right |
-| 15 | `??` | optional default | right to left |
+| 15 | `else` | optional fallback | right to left |
 | 16 | `..`  `..=` | range | non-associative |
 | 17 | `=`  `+=`  `-=`  `*=`  `/=`  `%=`  `&=`  `\|=`  `^=`  `<<=`  `>>=`  `+%=`  `-%=`  `*%=`  `+\|=`  `-\|=` | assignment | non-associative |
 
@@ -33,7 +33,7 @@ so does the prefix form `unsafe e` (*since 0.0.7*): `unsafe *p = v` is `unsafe {
 ```text
 assign_expr  = range_expr [ assign_op assign_expr ] ;      // non-associative, see below
 range_expr   = [ coalesce ] ( ".." | "..=" ) [ coalesce ] | coalesce ;
-coalesce     = or_expr [ "??" coalesce ] { "as" type } ;   // `as` after the right operand: see `as`
+coalesce     = or_expr [ "else" coalesce ] { "as" type } ; // `as` after the right operand: see `as`
 or_expr      = and_expr { "||" and_expr } ;
 and_expr     = eq_expr { "&&" eq_expr } ;
 eq_expr      = ord_expr [ ( "==" | "!=" ) ord_expr ] ;
@@ -155,20 +155,20 @@ and `new Point(1, 2).x` is `new (Point(1, 2).x)`.
 [Conversions](../types/conversions.md#explicit-conversions). `as` binds more tightly than all binary operators:
 `a + b as u64` is `a + (b as u64)`.
 
-An `as` that directly follows the right operand of `??` converts the whole `??` expression (*since 0.0.9*):
-`a ?? b as T` is `(a ?? b) as T`, also in a chain (`a ?? b ?? c as T` is `(a ?? b ?? c) as T`) and with several
-conversions (`a ?? b as T as U` is `((a ?? b) as T) as U`). The fallback `b` normally has the payload type of `a`
-already, so a conversion of the fallback alone is almost never meant; it is written with parentheses,
-`a ?? (b as T)`. An `as` inside arithmetic keeps its binding, also in the right operand of `??`:
-`a ?? x as f64 / y` is `a ?? ((x as f64) / y)`, and `a ?? b + c as T` is `a ?? (b + (c as T))`.
+An `as` that directly follows the right operand of [`else`](#else) converts the whole `else` expression (*since
+0.0.9*): `a else b as T` is `(a else b) as T`, also in a chain (`a else b else c as T` is `(a else b else c) as T`)
+and with several conversions (`a else b as T as U` is `((a else b) as T) as U`). The fallback `b` normally has the
+payload type of `a` already, so a conversion of the fallback alone is almost never meant; it is written with
+parentheses, `a else (b as T)`. An `as` inside arithmetic keeps its binding, also in the right operand of `else`:
+`a else x as f64 / y` is `a else ((x as f64) / y)`, and `a else b + c as T` is `a else (b + (c as T))`.
 
 The postfix operators bind more tightly than `as`, so a conversion after them converts the handled result:
 `f() catch { 0 } as u64` is `(f() catch { 0 }) as u64`, `g()! as u64` converts the result of `g()!` (likewise
 after `!!` and `?!`). The prefix `unsafe` covers the whole following expression, the conversion included:
 
 ```oof
-#mut T p = unsafe grow(q, n) ?? { oof::OUT_OF_MEMORY!! } as #mut T     // grow: unsafe ?#mut u8 grow(..)
-// = unsafe ((grow(q, n) ?? { oof::OUT_OF_MEMORY!! }) as #mut T)
+#mut T p = unsafe grow(q, n) else { oof::OUT_OF_MEMORY!! } as #mut T     // grow: unsafe ?#mut u8 grow(..)
+// = unsafe ((grow(q, n) else { oof::OUT_OF_MEMORY!! }) as #mut T)
 ```
 
 ## Arithmetic operators
@@ -297,18 +297,41 @@ with a fix that writes `for v in (x in a)`.
 `a && b` and `a || b` take and produce `u1`. The right operand is evaluated only if the left operand does not
 determine the result (`false` for `&&`, `true` for `||`).
 
-## `??`
+## `else`
 
-`a ?? b`: `a` has type `?T`. If `a` is `some(v)`, the result is `v` and `b` is not evaluated; otherwise the result
-is `b`. `b` must have type `T` (the result has type `T`) or `?T` (the result has type `?T`), or be diverging.
+`a else b` (*since 0.0.9*, D222; before, `a ?? b`): `a` has type `?T`. If `a` is `some(v)`, the result is `v` and
+`b` is not evaluated; otherwise the result is `b`. `b` must have type `T` (the result has type `T`) or `?T` (the
+result has type `?T`), or be diverging; it may be any expression, a block included (`a else { log(); 0 }`).
 If `a` is a place of a move type and is `some`, its payload is moved out and `a` becomes `none`.
 
 ```oof
-u32 port = parse_port(s) ?? 8080
-*Node n = list.head ?? return
-?u32 x = a ?? b ?? none             // a ?? (b ?? none)
-u64 n = parse_port(s) ?? 8080 as u64   // (parse_port(s) ?? 8080) as u64, see `as`
+u32 port = parse_port(s) else 8080
+*Node n = list.head else return
+?u32 x = a else b else none               // a else (b else none)
+u64 n = parse_port(s) else 8080 as u64    // (parse_port(s) else 8080) as u64, see `as`
+u32 k = lookup(key) else {
+    io::println("missing")
+    0
+}
 ```
+
+An `else` directly after the block of an `if` (also `if some(..) = e` and `else if`) always belongs to the `if`;
+after any other operand it is the fallback. So `if c { a } else { b }` is an `if` with two branches, and the
+fallback of an `if` value needs parentheses: `(if c { a }) else b`. Like the other binary operators, `else` at the
+start of a line continues the expression of the previous line.
+
+The idiom for giving `none` back to the caller is `x := e else return none`: `return` diverges, so the fallback
+fits every type, and the early return destroys the variables like any `return`. A block works too
+(`e else { log("missing"); return none }`). oof has no postfix operator for it.
+
+`??` is no longer an operator: code that still writes `a ?? b` gets an error whose fix rewrites it to `a else b`.
+The operators for optionals mirror those for errors:
+
+| | error | `none` |
+|---|---|---|
+| forward to the caller | `e!` | `e else return none` (no operator of its own) |
+| panic | `e!!` | `e?!` |
+| handle, fall back | `e catch { .. }` | `e else ..` |
 
 ## Ranges
 

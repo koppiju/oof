@@ -7,9 +7,9 @@ struct Name([char] text)
 
 u8 main() {
     mut v := new [10, 20, 30, 40]
-    a := v.swap_remove(1) ?? 0
-    b := v.swap_remove(2) ?? 0
-    c := v.swap_remove(7) ?? -1
+    a := v.swap_remove(1) else 0
+    b := v.swap_remove(2) else 0
+    c := v.swap_remove(7) else -1
     io::println(f"{a} {b} {c} {v.len} {v[..] == [10, 40]}")
     mut names := new [Name("x"), Name("y"), Name("z")]
     if some(n) = names.swap_remove(0) { io::println(f"removed {n.text}, {names.len} left") }

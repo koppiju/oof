@@ -27,5 +27,8 @@ The wrapping and saturating operators (`+%`, `+|`, …, *since 0.0.8*) are token
 
 `->` (the [move call](../expr/calls.md#move-calls)) is a token since 0.0.6: `a->b` is no longer `a - >b`.
 
+`??` is a token only so that the removed operator `a ?? b` can be reported with a fix to
+[`a else b`](../expr/operators.md#else) (*since 0.0.9*).
+
 Because of the longest-match rule, `a!!b` is lexed as `a`, `!!`, `b`. Where a sequence of two `>` must close two
 nested type argument lists (as in `Map[K, Vec[V]]`) no ambiguity arises, because type arguments use square brackets.

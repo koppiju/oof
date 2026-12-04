@@ -12,16 +12,16 @@ use std.slice
 use std.atomic::{Atomic}
 
 u0 numbers[T: num::int](T a, T b) {
-    io::println(f"{a.checked_add(b) ?? 0} {a.checked_sub(b) ?? 0} {a.checked_mul(b) ?? 0} {a.checked_neg() ?? 0}")
-    io::println(f"{a.checked_div(b) ?? 0} {a.checked_rem(b) ?? 0} {a.checked_shl(3) ?? 0} {a.checked_shr(70) ?? 0}")
-    io::println(f"{a.checked_abs() ?? 0} {a.checked_pow(3) ?? 0} {a.wrapping_pow(5)} {a.saturating_pow(5)}")
+    io::println(f"{a.checked_add(b) else 0} {a.checked_sub(b) else 0} {a.checked_mul(b) else 0} {a.checked_neg() else 0}")
+    io::println(f"{a.checked_div(b) else 0} {a.checked_rem(b) else 0} {a.checked_shl(3) else 0} {a.checked_shr(70) else 0}")
+    io::println(f"{a.checked_abs() else 0} {a.checked_pow(3) else 0} {a.wrapping_pow(5)} {a.saturating_pow(5)}")
     io::println(f"{a.wrapping_add(b)} {a.wrapping_sub(b)} {a.wrapping_mul(b)} {a.wrapping_neg()} {a.wrapping_shl(9)} {a.wrapping_shr(9)}")
     io::println(f"{a.saturating_add(b)} {a.saturating_sub(b)} {a.saturating_mul(b)}")
     o := a.overflowing_add(b)
     p := a.overflowing_sub(b)
     q := a.overflowing_mul(b)
     io::println(f"{o.value} {o.overflowed} {p.value} {p.overflowed} {q.value} {q.overflowed}")
-    io::println(f"{a.signum()} {a.count_digits(10) ?? 0} {b.count_digits(2) ?? 0} {a.count_digits(1) == none}")
+    io::println(f"{a.signum()} {a.count_digits(10) else 0} {b.count_digits(2) else 0} {a.count_digits(1) == none}")
     io::println(f"{T::BITS} {T::MIN} {T::MAX} {T::SIGNED}")
 }
 
@@ -33,7 +33,7 @@ u0 bit_operations[T: num::int](T x) {
 }
 
 u0 unsigned_numbers[T: num::unsigned](T x) {
-    io::println(f"{x.isqrt()} {x.is_power_of_two()} {x.next_power_of_two() ?? 0}")
+    io::println(f"{x.isqrt()} {x.is_power_of_two()} {x.next_power_of_two() else 0}")
 }
 
 u0 floats[T: num::float](T x) {
@@ -44,11 +44,11 @@ u0 floats[T: num::float](T x) {
 
 u0 slices() {
     mut [i32; 8] a = [5, -2, 9, 1, 7, 1, 0, 3]
-    io::println(f"{a.index_of(&1) ?? 99} {a.last_index_of(&1) ?? 99} {a.contains(&4)} {a.count(&1)}")
-    io::println(f"{a.min() ?? 0} {a.max() ?? 0} {a.is_sorted()} {a.starts_with(&[5, -2])}")
+    io::println(f"{a.index_of(&1) else 99} {a.last_index_of(&1) else 99} {a.contains(&4)} {a.count(&1)}")
+    io::println(f"{a.min() else 0} {a.max() else 0} {a.is_sorted()} {a.starts_with(&[5, -2])}")
     a.sort()
     io::println(f"{a[0]} {a[1]} {a[2]} {a[3]} {a[4]} {a[5]} {a[6]} {a[7]} {a.is_sorted()}")
-    io::println(f"{a.binary_search(&7) ?? 99} {a.binary_search(&4) == none}")
+    io::println(f"{a.binary_search(&7) else 99} {a.binary_search(&4) == none}")
     a.reverse()
     io::println(f"{a[0]} {a[7]}")
     mut [i32; 3] b = [0, 0, 0]
@@ -128,7 +128,7 @@ u8 main() {
     parsed_float[f64]("-inf")
     parsed_float[f32]("")
     parsed_float[f64]("1e")
-    io::println(f"{('7').digit_value(10) ?? 99} {('f').digit_value(16) ?? 99} {('g').digit_value(16) == none}")
+    io::println(f"{('7').digit_value(10) else 99} {('f').digit_value(16) else 99} {('g').digit_value(16) == none}")
     io::println(f"{math::PI} {math::E} {math::TAU} {math::SQRT_2} {math::LN_2} {math::LN_10}")
     slices()
     0

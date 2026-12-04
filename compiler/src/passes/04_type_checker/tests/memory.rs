@@ -9,27 +9,32 @@ use super::*;
 #[test]
 fn optionals() {
     let t = ok_main(
-        "?u32 a = none\n?u32 b = some(5)\n?u32 c = 5\nu32 v = b ?? 0\nu32 w = b?!\n?u32 x = a ?? b ?? none\nu1 e = a == none\nu1 f = a == some(3)",
+        "?u32 a = none\n?u32 b = some(5)\n?u32 c = 5\nu32 v = b else 0\nu32 w = b?!\n?u32 x = a else b else none\nu1 e = a == none\nu1 f = a == some(3)",
     );
     assert!(has_coercion(&t, Coercion::WrapSome));
     assert_eq!(local_ty(&t, "x"), "?u32");
-    err_main("u32 a = 1\nb := a ?? 2", "the left operand of `??` must be an optional");
+    err_main("u32 a = 1\nb := a else 2", "the left operand of `else` must be an optional");
     err_main("u32 a = 1\nb := a?!", "`?!` can only be applied to an optional");
     // `!!` handles errors of calls only (D76)
     err_main("?u32 a = none\nb := a!!", "found a value of type `?u32`; unwrap an optional with `?!`");
-    ok("u32 f(?u32 o) { u32 n = o ?? return 0; n }\nu8 main() { 0 }");
+    ok("u32 f(?u32 o) { u32 n = o else return 0; n }\nu8 main() { 0 }");
+    // D222: `else return none` is the idiom to give `none` back to the caller; the jump diverges
+    ok("?u32 f(?u32 a) { x := a else return none\n x + 1 }\nu8 main() { 0 }");
+    ok("?usize f(?[u32] a) { v := a else { return none }\n v.len }\nu8 main() { 0 }");
+    ok("?u32 f(?u32 a) !Bad { x := a else return none\n x }\nerrset Bad(X)\nu8 main() { 0 }");
+    err("u32 f(?u32 a) { a else return none }\nu8 main() { 0 }", "expected `u32`, found `?never`");
 }
 
-/// D221: `a ?? b as T` converts the whole `??` expression; the conversion of the fallback alone still needs
+/// D221: `a else b as T` converts the whole `else` expression; the conversion of the fallback alone still needs
 /// parentheses, and the explicit parentheses around the whole expression keep working.
 #[test]
 fn cast_after_coalesce_converts_the_whole_expression() {
-    let t = ok_main("?u32 a = some(5)\nx := a ?? 7 as u64\ny := (a ?? 7) as u64");
+    let t = ok_main("?u32 a = some(5)\nx := a else 7 as u64\ny := (a else 7) as u64");
     assert_eq!(local_ty(&t, "x"), "u64");
     assert_eq!(local_ty(&t, "y"), "u64");
-    err_main("?u32 a = some(5)\nx := a ?? (7 as u64)", "u64");
+    err_main("?u32 a = some(5)\nx := a else (7 as u64)", "u64");
     // a cast in arithmetic stays in the right operand
-    ok_main("?f64 a = none\nu32 n = 3\nf64 x = a ?? n as f64 / 2.0");
+    ok_main("?f64 a = none\nu32 n = 3\nf64 x = a else n as f64 / 2.0");
 }
 
 #[test]

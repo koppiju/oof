@@ -14,7 +14,7 @@ pub char SEPARATOR = '/'
 /// implicitly, without a copy, and it converts back to `[]char`. A view: it lives as long as the text it was made from.
 ///
 ///     Path p = "dir/file.txt"
-///     io::println(p.parent() ?? "")
+///     io::println(p.parent() else "")
 @implicit pub ext []char as Path
 
 /// The operations of `std.fs.path` as methods, for a value that is a `Path`.
@@ -225,7 +225,7 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 
 /// `s` as a path.
 ?Path as_path(?[]char s) {
-    t := s ?? return none
+    t := s else return none
     Path q = t
     q
 }
@@ -234,7 +234,7 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 ?[]char last_component([]char p) {
     q := without_trailing(p)
     if empty_or_root(q) { return none }
-    i := last_separator(q) ?? return q
+    i := last_separator(q) else return q
     if i < q.len { q[i + 1..] } else { q }
 }
 
@@ -242,7 +242,7 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 ?[]char without_last_component([]char p) {
     q := without_trailing(p)
     if empty_or_root(q) { return none }
-    i := last_separator(q) ?? return q[..0]
+    i := last_separator(q) else return q[..0]
     // the separator is kept only where it is the root (`"/a"` → `"/"`)
     if i == 0 && 1 <= q.len { return q[..1] }
     if i <= q.len { q[..i] } else { q[..0] }
@@ -250,7 +250,7 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 
 /// The extension of the last component of `p`, see `extension`.
 ?[]char extension_of([]char p) {
-    name := last_component(p) ?? return none
+    name := last_component(p) else return none
     mut usize i = name.len
     while i > 1 {
         i -= 1
@@ -379,8 +379,8 @@ u0 empty_tree(sal_fs::DirHandle root, &mut [sal_fs::DirHandle] dirs) !FsErr {
     mut frames := new [Pending]
     descend(root, new [char], dirs, &mut frames)!
     loop {
-        mut frame := frames.pop() ?? return
-        mut dir := dirs.pop() ?? return
+        mut frame := frames.pop() else return
+        mut dir := dirs.pop() else return
         if some(name) = frame.subdirs.pop() {
             opened := open_or_remove(&mut dir, name) catch e {
                 dirs.push(dir)
@@ -392,7 +392,7 @@ u0 empty_tree(sal_fs::DirHandle root, &mut [sal_fs::DirHandle] dirs) !FsErr {
         } else {
             // emptied: close it and remove it from its parent (the root is removed by the caller)
             dir->try_close()!
-            mut up := dirs.pop() ?? return
+            mut up := dirs.pop() else return
             up.remove_dir(frame.name) catch e {
                 dirs.push(up)
                 oof e
@@ -513,7 +513,7 @@ u64 copy_buffered(&mut File from, &mut File to) !FsErr {
 u0 read_entries(Path dir, &mut sal_fs::Dir d, &mut [DirEntry] entries) !FsErr {
     mut [char; 256] buf = ['\0'; 256]
     loop {
-        e := d.next(&mut buf)! ?? return
+        e := d.next(&mut buf)! else return
         n := e.name_len
         if n <= buf.len {
             path := join(dir, buf[..n])
@@ -527,7 +527,7 @@ u0 read_entries(Path dir, &mut sal_fs::Dir d, &mut [DirEntry] entries) !FsErr {
 u0 read_names(&mut sal_fs::Dir d, &mut [[char]] names) !FsErr {
     mut [char; 256] buf = ['\0'; 256]
     loop {
-        e := d.next(&mut buf)! ?? return
+        e := d.next(&mut buf)! else return
         n := e.name_len
         if n <= buf.len { names.push(buf[..n].to_array()) }
     }

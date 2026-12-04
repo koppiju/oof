@@ -55,7 +55,7 @@ u8 main() {
         io::println(f"{a}: loopback {a.is_loopback()}, link-local {a.is_unicast_link_local()}, multicast {a.is_multicast()}, unique local {a.is_unique_local()}")
     }
     mapped := Ipv4Addr(192, 0, 2, 1).to_ipv6_mapped()
-    io::println(f"mapped {mapped}, back {mapped.to_ipv4_mapped() ?? Ipv4Addr::unspecified()}, segment 5 {mapped.segments()[5]:x}")
+    io::println(f"mapped {mapped}, back {mapped.to_ipv4_mapped() else Ipv4Addr::unspecified()}, segment 5 {mapped.segments()[5]:x}")
     io::println(f"not mapped: {Ipv6Addr::localhost().to_ipv4_mapped() == none}")
     ip := IpAddr::parse("::1")!!
     io::println(f"IpAddr {ip}: v6 {ip.is_ipv6()}, loopback {ip.is_loopback()}; {IpAddr::parse("10.0.0.1")!!}")

@@ -446,7 +446,7 @@ u0 strip_cr(&mut [char] line) {
 ///
 /// Standard input is read ahead into a buffer that `readln`, `read` and their `try_` forms share (one per thread),
 /// so many calls cost few system calls. The reads of `stdin()` bypass that buffer: do not mix them.
-pub [char] readln() { try_readln()!! ?? new [char] }
+pub [char] readln() { try_readln()!! else new [char] }
 
 /// The rest of standard input as text, to its end (empty at the end of the input). Panics if reading fails
 /// (`try_read` returns the error instead). Shares its buffer with `readln`.

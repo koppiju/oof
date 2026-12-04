@@ -167,7 +167,7 @@ impl Builder<'_, '_> {
         self.cur = join;
     }
 
-    /// `lhs ?? rhs`: the value of the optional `lhs` (or its payload, if `dest` is not optional) if it is `some`,
+    /// `lhs else rhs`: the value of the optional `lhs` (or its payload, if `dest` is not optional) if it is `some`,
     /// otherwise `rhs`.
     pub(super) fn coalesce_into(&mut self, dest: &Place, lhs: ExprId, rhs: ExprId) {
         let lt = self.ty(lhs);

@@ -13,7 +13,7 @@ u8 main() {
     }
     mut u8 status = 0
     for i in 1..env::arg_count() {
-        name := env::arg(i) ?? continue
+        name := env::arg(i) else continue
         Path path = name
         mut file := File::open(path) catch e {
             io::eprintln(f"wc: {path}: {e}")

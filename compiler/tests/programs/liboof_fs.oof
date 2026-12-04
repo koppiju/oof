@@ -9,7 +9,7 @@ use std.process
 
 // A directory in the temporary directory that no other run of this program uses.
 [char] temp_dir() {
-    tmp := env::var("TMPDIR") ?? "/tmp"
+    tmp := env::var("TMPDIR") else "/tmp"
     Path base = tmp
     base.join(f"oof-fs-{process::pid()}")
 }
@@ -154,8 +154,8 @@ u0 trees(Path dir) !fs::FsErr {
     (file_in_way as Path).create_dir_all() catch e { io::println(f"create_dir_all through a file: {e == fs::FsErr::NOT_DIR || e == fs::FsErr::EXISTS}") }
     real := dir.canonicalize()!
     Path real_path = real
-    []char real_name = real_path.file_name() ?? ""
-    []char dir_name = dir.file_name() ?? "x"
+    []char real_name = real_path.file_name() else ""
+    []char dir_name = dir.file_name() else "x"
     io::println(f"canonical: absolute {real_path.is_absolute()}, same name {real_name == dir_name}")
     secret.remove_dir_all() catch e { io::println(f"remove_dir_all on a file: {e}") }
     x_name := dir.join("x")

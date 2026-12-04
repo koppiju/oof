@@ -64,7 +64,7 @@ u0 run(Path dir) !IoErr {
 }
 
 u8 main() {
-    tmp := env::var("TMPDIR") ?? "/tmp"
+    tmp := env::var("TMPDIR") else "/tmp"
     Path base = tmp
     dir_name := base.join(f"oof-bufio-{process::pid()}")
     Path dir = dir_name

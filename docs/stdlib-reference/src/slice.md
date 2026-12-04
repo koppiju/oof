@@ -46,10 +46,10 @@ use std.io
 
 u8 main() {
     mut [i32; 8] a = [5, -2, 9, 1, 7, 1, 0, 3]
-    io::println(f"{a.index_of(&1) ?? 99} {a.last_index_of(&1) ?? 99} {a.count(&1)} {a.contains(&9)}")
-    io::println(f"{a.min() ?? 0} {a.max() ?? 0} {a.is_sorted()} {a.starts_with(&[5, -2])} {a.ends_with(&[0, 3])}")
+    io::println(f"{a.index_of(&1) else 99} {a.last_index_of(&1) else 99} {a.count(&1)} {a.contains(&9)}")
+    io::println(f"{a.min() else 0} {a.max() else 0} {a.is_sorted()} {a.starts_with(&[5, -2])} {a.ends_with(&[0, 3])}")
     a.sort()
-    io::println(f"{a[0]} {a[7]} {a.is_sorted()} {a.binary_search(&7) ?? 99}")
+    io::println(f"{a[0]} {a[7]} {a.is_sorted()} {a.binary_search(&7) else 99}")
     a.reverse()
     io::println(f"{a[0]} {a[7]}")
     0

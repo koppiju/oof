@@ -4,7 +4,7 @@
 use sal.heap
 
 u8 main() {
-    p := unsafe heap::alloc(16, 8) ?? return 1
+    p := unsafe heap::alloc(16, 8) else return 1
     unsafe { *p = 1u8 }
     0
 }

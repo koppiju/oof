@@ -473,7 +473,7 @@ pub enum BinOp {
     Ne,
     And,
     Or,
-    /// `a ?? b`
+    /// `a else b` (D222)
     Coalesce,
     /// `a +% b`, `a -% b`, `a *% b`: integer arithmetic modulo 2^width (D168)
     AddWrap,
@@ -506,7 +506,7 @@ impl BinOp {
             BinOp::Ne => "!=",
             BinOp::And => "&&",
             BinOp::Or => "||",
-            BinOp::Coalesce => "??",
+            BinOp::Coalesce => "else",
             BinOp::AddWrap => "+%",
             BinOp::SubWrap => "-%",
             BinOp::MulWrap => "*%",

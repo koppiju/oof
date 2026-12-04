@@ -47,7 +47,7 @@ pub trait Clone {
 /// order of the others changes, nothing is shifted); `none` if `i` is not below `v.len`. Called by the compiler.
 ?T buffer_swap_remove[T](&mut [T] v, usize i) {
     if i >= v.len { return none }
-    last := v.pop() ?? return none
+    last := v.pop() else return none
     []mut T rest = v[..]
     if i < rest.len { return replace(&mut rest[i], last) }
     // `i` was the last position

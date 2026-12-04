@@ -59,7 +59,7 @@ use std.io
 u8 main() {
     line := "  name = Ada Lovelace  "
     t := line.trim()
-    io::println(f"[{t}] {t.starts_with("name")} {t.find("=") ?? 0} {t.contains("Ada")}")
+    io::println(f"[{t}] {t.starts_with("name")} {t.find("=") else 0} {t.contains("Ada")}")
     for part in "a,,b".split(',') { io::print(f"<{part}>") }
     io::println("")
     for l in "one\r\ntwo\n\nthree\n".lines() { io::print(f"<{l}>") }

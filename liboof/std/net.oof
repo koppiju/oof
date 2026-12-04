@@ -65,7 +65,7 @@ impl Ipv4Addr {
         mut usize start = 0
         for i in 0..=text.len {
             if i < text.len && text[i] != '.' { continue }
-            octet := decimal(text, start, i, 255, false) ?? oof::INVALID
+            octet := decimal(text, start, i, 255, false) else oof::INVALID
             if parts == 4 { oof::INVALID }
             bits = arith::shl_wrap(bits, 8) | octet
             parts = arith::add_wrap(parts, 1)
@@ -155,7 +155,7 @@ impl Ipv6Addr {
             start := i
             mut u32 value = 0
             while i < text.len {
-                digit := text[i].digit_value(16) ?? break
+                digit := text[i].digit_value(16) else break
                 value = arith::shl_wrap(value, 4) | digit
                 i = arith::add_wrap(i, 1)
             }
@@ -383,8 +383,8 @@ impl SocketAddr {
     /// The address written in `text`: `1.2.3.4:80`, `[::1]:80` or `[fe80::1%2]:80` (a numeric scope id); `INVALID`
     /// for anything else. Host names are not resolved here: see `resolve`.
     pub Self parse([]char text) !NetErr {
-        colon := text.rfind_char(':') ?? oof::INVALID
-        port := decimal(text, arith::add_wrap(colon, 1), text.len, 65535, true) ?? oof::INVALID
+        colon := text.rfind_char(':') else oof::INVALID
+        port := decimal(text, arith::add_wrap(colon, 1), text.len, 65535, true) else oof::INVALID
         if colon > text.len { oof::INVALID }
         host := text[..colon]
         if !host.starts_with("[") {
@@ -399,7 +399,7 @@ impl SocketAddr {
         mut u32 scope = 0
         mut usize ip_end = inner.len
         if some(p) = inner.find_char('%') {
-            scope = decimal(inner, arith::add_wrap(p, 1), inner.len, 0xffff_ffff, true) ?? oof::INVALID
+            scope = decimal(inner, arith::add_wrap(p, 1), inner.len, 0xffff_ffff, true) else oof::INVALID
             ip_end = p
         }
         if ip_end > inner.len { oof::INVALID }

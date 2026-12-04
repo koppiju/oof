@@ -220,7 +220,7 @@ use std.io
 use sal.heap
 
 u8 main() {
-    p := unsafe heap::alloc(64, 8) ?? return 1
+    p := unsafe heap::alloc(64, 8) else return 1
     unsafe { *p = 7u8 }
     q, grown := unsafe heap::realloc(p, 4096)    // `q` is `p` itself if `grown` is false
     io::println(f"{unsafe *q} {grown}")

@@ -29,6 +29,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (at least 6, as before): `{0.1 + 0.2}` prints `0.30000000000000004` and `{math::PI}` `3.141592653589793`
   instead of `0.3` and `3.14159`, and an `f32` is formatted as an `f32` (`{0.1f32}` is `0.1`). So
   `T::parse(x.to_str())` is `x` for every finite `x`. Output with an explicit precision (`{x:.2}`) is unchanged.
+- `e else f` replaces `e ?? f` (D222): the payload of the optional `e`, or `f` if `e` is `none`, with the same
+  precedence, evaluation and conversion rules (`a else b as T` is `(a else b) as T`). The fallback may be a block
+  (`lookup(k) else { log(); 0 }`) or a jump (`else return none`). An `else` directly after the block of an `if`
+  (also `if some(..) = e` and `else if`) always belongs to the `if`. `??` is no longer an operator: old code gets an
+  error whose fix rewrites it to `else`. The library, the examples and the editor grammars use the new form.
+  `x := e else return none` is the idiom for giving `none` back to the caller (there is no postfix `?` for it).
 - An `as` that directly follows the right operand of `??` converts the whole expression (D221): `a ?? b as T` is
   `(a ?? b) as T`, also in chains (`a ?? b ?? c as T`), so `unsafe grow(p, n) ?? { oof::OUT_OF_MEMORY!! } as #mut T`
   (with `grow` returning `?#mut u8`) needs no parentheses. Converting only the fallback is written

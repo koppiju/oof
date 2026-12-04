@@ -138,9 +138,9 @@ use std.io
 u8 main() {
     io::println(f"{u8::MAX} {i8::MIN} {u64::BITS} {i32::SIGNED}")
     x := 200u8
-    io::println(f"{x.checked_add(100) ?? 255} {x.wrapping_add(100)} {(-3i8).saturating_mul(100)} {1000000u32.isqrt()}")
+    io::println(f"{x.checked_add(100) else 255} {x.wrapping_add(100)} {(-3i8).saturating_mul(100)} {1000000u32.isqrt()}")
     o := 16u8.overflowing_mul(17)
-    io::println(f"{o.value} {o.overflowed} {'f'.digit_value(16) ?? 0} {255u32.count_digits(2) ?? 0}")
+    io::println(f"{o.value} {o.overflowed} {'f'.digit_value(16) else 0} {255u32.count_digits(2) else 0}")
     n := u32::parse_radix("ff", 16) catch { 0 }
     io::println(n)
     bad := u8::parse("256") catch e {

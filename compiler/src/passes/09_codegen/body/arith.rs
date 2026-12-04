@@ -157,7 +157,7 @@ fn shift(op: BinOp, int: IntTy, acty: &str, x: &str, s: &str) -> String {
     }
 }
 
-/// The C operator of a binary operator (`&&`/`||` are lowered to control flow; `??` never reaches C as an
+/// The C operator of a binary operator (`&&`/`||` are lowered to control flow; `else` never reaches C as an
 /// operator).
 fn c_binop(op: BinOp) -> &'static str {
     match op {
@@ -179,7 +179,7 @@ fn c_binop(op: BinOp) -> &'static str {
         BinOp::Ne => "!=",
         BinOp::And => "&",
         BinOp::Or => "|",
-        BinOp::Coalesce => "??",
+        BinOp::Coalesce => "else",
         // never emitted as C operators: `binary` lowers them like the `cix.arith` intrinsics
         BinOp::AddWrap | BinOp::AddSat => "+",
         BinOp::SubWrap | BinOp::SubSat => "-",

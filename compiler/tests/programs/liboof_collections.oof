@@ -16,7 +16,7 @@ enum Shape(Dot, Circle(u32 r), Rect(u32 w, u32 h))
 
 u0 maps() {
     mut Map m = [("one", "eins"), ("two", "zwei")]
-    old := m.insert("one", "uno") ?? "-"
+    old := m.insert("one", "uno") else "-"
     [char] k = "one"
     if some(v) = m.get(&k) { io::println(f"one = {v}, was {old}, {m.len()} entries") }
     for i in 0..m.len() {
@@ -25,14 +25,14 @@ u0 maps() {
         }
     }
     io::println("")
-    gone := m.remove(&k) ?? "-"
+    gone := m.remove(&k) else "-"
     io::println(f"removed {gone}: {m.contains(&k)}, {m.len()} left")
     mut n := Map[u32, u64]()
     for i in 0..1000u32 { discard n.insert(i, (i as u64) * 3) }
     for i in 0..500u32 { discard n.remove(&i) }
-    io::println(f"{n.len()} {n.get_copy(&700u32) ?? 0} {n.get_copy(&7u32) ?? 0} {n.keys().len} {n.values().len}")
+    io::println(f"{n.len()} {n.get_copy(&700u32) else 0} {n.get_copy(&7u32) else 0} {n.keys().len} {n.values().len}")
     mut Map p = [(Point(0, 0), Shape::Dot), (Point(1, 2), Shape::Rect(3, 4))]
-    io::println(f"{(p.get_copy(&Point(1, 2)) ?? Shape::Dot) == Shape::Rect(3, 4)} {p.contains(&Point(2, 1))}")
+    io::println(f"{(p.get_copy(&Point(1, 2)) else Shape::Dot) == Shape::Rect(3, 4)} {p.contains(&Point(2, 1))}")
     p.clear()
     io::println(f"cleared: {p.is_empty()}")
 }
@@ -43,18 +43,18 @@ u0 sets_and_queues() {
     io::println(f"{s.contains(&Shape::Dot)} {s.remove(&Shape::Dot)} {s.contains(&Shape::Dot)} {s.elements().len}")
     mut Deque d = ["b", "c"]
     d.push_front("a")
-    first := d.pop_front() ?? "-"
-    last := d.pop_back() ?? "-"
+    first := d.pop_front() else "-"
+    last := d.pop_back() else "-"
     io::println(f"{first} {last} {d.len()}")
     mut q := Deque[i32]()
     for i in 0..20 {
         q.push_back(i)
         q.push_front(-i)
     }
-    io::println(f"{q.len()} {q.front_copy() ?? 99} {q.back_copy() ?? 99} {q.get_copy(39) ?? 99} {q.get_copy(40) ?? 99}")
+    io::println(f"{q.len()} {q.front_copy() else 99} {q.back_copy() else 99} {q.get_copy(39) else 99} {q.get_copy(40) else 99}")
     mut Heap h = [5, 1, 9, 3, 7, 9]
     if some(top) = h.peek() { io::print(f"top {*top}, ") }
-    io::print(f"heap {h.peek_copy() ?? -1}:")
+    io::print(f"heap {h.peek_copy() else -1}:")
     while some(x) = h.pop() { io::print(f" {x}") }
     io::println("")
 }

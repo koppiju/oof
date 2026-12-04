@@ -1,5 +1,5 @@
 //! What hover shows on the syntax of the language that names nothing: the keywords (also the contextual ones), the
-//! attributes and the sigils and operators with a meaning of their own (`#own T`, `??`, `:=`, ...). Each entry is a
+//! attributes and the sigils and operators with a meaning of their own (`#own T`, `?.`, `:=`, ...). Each entry is a
 //! short explanation in the words of the language reference, an optional example and the reference section it comes
 //! from (a path below `docs/`, checked by the tests to exist), so that the table follows the book. Features that the
 //! book marks with a version carry it (`since 0.0.13 (preview)`).
@@ -140,10 +140,21 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "else",
         "if c { .. } else { .. }",
-        "The branch taken when the condition of the `if` is false; `if` with `else` is an expression.",
+        "The branch taken when the condition of the `if` is false; `if` with `else` is an expression. An `else` \
+         right after the block of an `if` always belongs to the `if`; after any other expression it is the fallback \
+         of an optional (`e else f`).",
         "",
         "language-reference/src/expr/control-flow.md#conditions",
         "",
+    ),
+    doc(
+        "e else f",
+        "e else f",
+        "The payload of the optional `e` if it is `some`, otherwise `f`, which is evaluated only then: a value, a \
+         block or a jump (`else return none`). An `as` after `f` converts the whole expression. Replaces `??`.",
+        "u32 port = parse_port(s) else 8080",
+        "language-reference/src/expr/operators.md#else",
+        "since 0.0.9",
     ),
     doc(
         "enum",
@@ -559,14 +570,6 @@ pub const SYNTAX: &[SyntaxDoc] = &[
          errors that would be bugs, and in `main`.",
         "c := load_config(\"app.conf\")!!",
         "language-reference/src/errors.md#aborting-on-errors",
-        "",
-    ),
-    doc(
-        "??",
-        "a ?? b",
-        "The payload of the optional `a` if it is `some`, otherwise `b` (evaluated only then; it may diverge).",
-        "u32 port = parse_port(s) ?? 8080",
-        "language-reference/src/types/optionals.md#inspecting-optionals",
         "",
     ),
     doc(

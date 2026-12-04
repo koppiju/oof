@@ -23,6 +23,6 @@ u8 main() {
     for x in a {
         total += x as u64
     }
-    io::println(f"{n} {total} {maybe ?? 0} {t.0} {t.1} {p.first + p.second} {*r} {LIMIT} {calls}")
+    io::println(f"{n} {total} {maybe else 0} {t.0} {t.1} {p.first + p.second} {*r} {LIMIT} {calls}")
     0
 }

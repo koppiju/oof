@@ -1,5 +1,5 @@
 //@ run
-// An `as` after the right operand of `??`, after a `catch` handler or after `!` converts the whole expression (D221);
+// An `as` after the right operand of `else`, after a `catch` handler or after `!` converts the whole expression (D221);
 // casts in arithmetic keep their binding.
 use std.io
 
@@ -27,9 +27,9 @@ unsafe ?#mut u8 grow(&mut u64 word, u1 fail) {
 u8 main() {
     ?u8 some_small = some(200)
     ?u8 nothing = none
-    u64 a = some_small ?? 7 as u64                     // (some_small ?? 7) as u64
-    i32 b = nothing ?? 7 as i32
-    u64 chain = nothing ?? some_small ?? 3 as u64      // converts the whole chain
+    u64 a = some_small else 7 as u64                     // (some_small else 7) as u64
+    i32 b = nothing else 7 as i32
+    u64 chain = nothing else some_small else 3 as u64      // converts the whole chain
     io::println(f"{a + 100} {-b} {chain + 10}")
     u64 c = half(true) catch { 1 } as u64 + 41
     io::println(f"{c} {half(false) catch { 0 } as u64 as f64 / 8.0}")
@@ -38,10 +38,10 @@ u8 main() {
     io::println(f"{i as f64 / 4 as f64} {i as u32 + 1}")
     // the fallback converted alone needs parentheses
     ?u64 big = none
-    io::println(f"{big ?? (some_small ?? 0 as u64)}")
+    io::println(f"{big else (some_small else 0 as u64)}")
     // `unsafe` covers the whole expression, the conversion included
     mut u64 word = 0
-    #mut Pair pair = unsafe grow(&mut word, false) ?? { oof::OUT_OF_MEMORY!! } as #mut Pair
+    #mut Pair pair = unsafe grow(&mut word, false) else { oof::OUT_OF_MEMORY!! } as #mut Pair
     unsafe {
         (*pair).lo = 1
         (*pair).hi = 2

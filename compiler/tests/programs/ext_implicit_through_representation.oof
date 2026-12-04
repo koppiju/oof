@@ -22,6 +22,6 @@ u8 main() {
     []char back = n
     io::println(f"{back.len} {n.is_short()}")
     [char; 3] fixed = ['x', ' ', 'y']
-    io::println(f"[{"  lit ".trim()}] [{owned.trim()}] {fixed.contains(" ")} {fixed.find_char('y') ?? 9}")
+    io::println(f"[{"  lit ".trim()}] [{owned.trim()}] {fixed.contains(" ")} {fixed.find_char('y') else 9}")
     0
 }

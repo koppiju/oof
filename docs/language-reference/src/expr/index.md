@@ -115,7 +115,7 @@ Evaluation is strictly left to right. In particular:
 
 There are two exceptions:
 
-- `&&`, `||` and `??` do not evaluate their right operand if the left one determines the result;
+- `&&`, `||` and `else` do not evaluate their right operand if the left one determines the result;
 - in an assignment `p = e` or a compound assignment `p op= e`, the right-hand side `e` is evaluated completely
   *before* any part of the destination place `p` is evaluated or accessed (see [Assignment](operators.md#assignment)).
 
@@ -164,7 +164,7 @@ necessarily reaches a diverging expression. A diverging expression can be used w
 expected:
 
 ```oof
-u32 n = opt ?? return 0
+u32 n = opt else return 0
 u32 m = if c { 1 } else { return 0 }
 ```
 

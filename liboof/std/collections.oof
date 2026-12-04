@@ -135,10 +135,10 @@ impl Map[K: Hash + Eq, V] {
 
     /// Removes the entry of `key`; returns its value, if there was one. The last entry moves into the gap.
     pub ?V mut.remove(&K key) {
-        found := this.lookup(key) ?? return none
+        found := this.lookup(key) else return none
         i, k := found
         this.free_slot(i)
-        last := this.entries.pop() ?? return none
+        last := this.entries.pop() else return none
         if k >= this.entries.len {
             // the removed entry was the last one
             _, value := last
@@ -160,14 +160,14 @@ impl Map[K: Hash + Eq, V] {
             if k < entries.len { removed = some(replace(&mut entries[k], last)) }
         }
         // the removed key is destroyed only here, after the last link into the entries
-        e := removed ?? return none
+        e := removed else return none
         _, value := e
         some(value)
     }
 
     /// A link to the value of `key`, if any.
     pub ?&V .get(&K key) {
-        k := this.position(key) ?? return none
+        k := this.position(key) else return none
         []Entry[K, V] entries = this.entries[..]
         if k < entries.len { return &entries[k].value }
         none
@@ -198,7 +198,7 @@ impl Map[K: Hash + Eq, V] {
 impl Map[K: Hash + Eq, V: Copy] {
     /// A copy of the value of `key`, if any.
     pub ?V .get_copy(&K key) {
-        k := this.position(key) ?? return none
+        k := this.position(key) else return none
         []Entry[K, V] entries = this.entries[..]
         if k < entries.len { return entries[k].value }
         none

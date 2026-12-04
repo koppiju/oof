@@ -455,7 +455,6 @@ const repository = {
             { name: 'punctuation.separator.namespace.oof', match: '::' },
             { name: 'keyword.operator.assignment.declaration.oof', match: ':=' },
             { name: 'keyword.operator.error.oof', match: '!!|\\?!' },
-            { name: 'keyword.operator.coalesce.oof', match: '\\?\\?' },
             { name: 'keyword.operator.bitwise.shift.oof', match: '<<|>>' },
             { name: 'keyword.operator.comparison.oof', match: '==|!=|<=|>=|<|>' },
             { name: 'keyword.operator.logical.oof', match: '&&|\\|\\|' },

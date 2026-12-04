@@ -22,8 +22,8 @@ u8 main() {
     mut Map[[]char, u32] local = Map()
     discard local.insert("a", 1)
     discard local.insert("bc", 2)
-    old := local.remove("a") ?? 0
-    gone := local.remove(&"a") ?? 0
+    old := local.remove("a") else 0
+    gone := local.remove(&"a") else 0
     io::println(f"{old} {gone} {local.contains("bc")} {local.len()}")
 
     // a set of slices

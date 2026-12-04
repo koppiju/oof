@@ -13,7 +13,7 @@ Atomic[u32] events = Atomic[u32](0)
 
 @nowait @nopanic @noalloc
 u32 integers(u32 x) {
-    a := x.checked_add(1) ?? 0
+    a := x.checked_add(1) else 0
     b := x.saturating_mul(3) +% x.wrapping_sub(1)
     c := x.count_ones() +% x.rotate_left(3)
     d := x.isqrt() +% (u32::parse("12") catch _ { 0 })
