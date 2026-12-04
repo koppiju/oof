@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `io::readln()` returns `[char]` instead of `?[char]`: the line without its line end, and empty text at the end of
+  the input (an empty line gives empty text too), so `name := io::readln()` needs no unwrapping. An I/O error still
+  panics. Code that must tell an empty line from the end, such as a loop over a piped file, uses
+  `while some(line) = io::try_readln()!! { .. }`; the earlier `while some(line) = io::readln()` is a type error
+  whose fix calls `io::try_readln()!!`.
 - The other operations whose failure is rare follow D218 too: the console's `Writer` (`write`, `write_line`,
   `flush`) and `Reader` (`read`, `read_line`), `env::current_dir`, `random::fill`, `random::u64_value`,
   `Rng::from_entropy` and `Child::wait` of `std.process` return plain values and panic with the error and the
@@ -57,9 +62,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `swap`, or a call given `&mut` access to it is a compile error naming the write and the link; functions returning
   such links pass the duty on to their callers. No runtime checks are added. Overwriting a place at or below the
   target of a link (through a link an accessor returned) no longer counts as destroying that target.
-- Reading standard input like in a script: `io::readln()` returns the next line without its line break (`none`
-  at the end of the input: `while some(line) = io::readln() { .. }`), `io::read()` the rest of the input; both
-  panic if reading fails, and `io::try_readln()` / `io::try_read()` return `IoErr` instead. They share one buffer
+- Reading standard input like in a script: `io::readln()` returns the next line without its line break (empty at
+  the end of the input), `io::read()` the rest of the input; both panic if reading fails, and `io::try_readln()`
+  (`none` at the end of the input) / `io::try_read()` return `IoErr` instead. They share one buffer
   over standard input (per thread, without locks or runtime checks). Program tests can feed standard input
   (`//@ stdin: ..`).
 - Buffered streams (Q98): `BufWriter::finish` returns `W !IoErr`; on a failed flush the writer is given up by its

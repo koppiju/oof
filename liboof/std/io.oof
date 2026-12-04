@@ -211,7 +211,7 @@ impl Reader {
     /// Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or
     /// `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input (`line` is then
     /// empty). Reads byte by byte, so nothing after the line is consumed: a program it starts, or a later
-    /// `BufReader`, sees the rest. For many lines, `io::readln()` or a `BufReader` of `stdin()` is faster. Panics if
+    /// `BufReader`, sees the rest. For many lines, `io::try_readln()` or a `BufReader` of `stdin()` is faster. Panics if
     /// reading fails (`try_read_line` returns the error instead).
     ///
     ///     mut line := new [char]
@@ -432,14 +432,21 @@ u0 strip_cr(&mut [char] line) {
 // -------------------------------------------------------------------------------------------------
 
 /// The next line of standard input as text, without its line break (`\n` or `\r\n`); a last line without a line
-/// break is read too. `none` at the end of the input. Panics if reading fails (`try_readln` returns the error
+/// break is read too. Empty at the end of the input. Panics if reading fails (`try_readln` returns the error
 /// instead). The bytes are taken as text, not checked to be UTF-8.
 ///
-///     while some(line) = io::readln() { io::println(f"> {line}") }
+///     name := io::readln()
+///     io::println(f"hello, {name}!")
+///
+/// At a terminal, the user ends a line with Enter. An empty result is either an empty line or the end of the
+/// input; code that must tell them apart, such as a loop over the lines of a piped file, uses `try_readln`, which
+/// returns `none` at the end:
+///
+///     while some(line) = io::try_readln()!! { io::println(f"> {line}") }
 ///
 /// Standard input is read ahead into a buffer that `readln`, `read` and their `try_` forms share (one per thread),
 /// so many calls cost few system calls. The reads of `stdin()` bypass that buffer: do not mix them.
-pub ?[char] readln() { try_readln()!! }
+pub [char] readln() { try_readln()!! ?? new [char] }
 
 /// The rest of standard input as text, to its end (empty at the end of the input). Panics if reading fails
 /// (`try_read` returns the error instead). Shares its buffer with `readln`.
@@ -447,8 +454,9 @@ pub ?[char] readln() { try_readln()!! }
 ///     text := io::read()
 pub [char] read() { try_read()!! }
 
-/// Like `readln`: the next line of standard input without its line break, `none` at the end of the input. Errors:
-/// `IoErr` (those of the console, `ConsoleErr`); the part of the line read before the error is lost.
+/// Like `readln`: the next line of standard input without its line break, but `none` at the end of the input, so
+/// that an empty line (`some("")`) and the end are told apart. Errors: `IoErr` (those of the console,
+/// `ConsoleErr`); the part of the line read before the error is lost.
 pub ?[char] try_readln() !IoErr { STDIN_AHEAD.line()! }
 
 /// Like `read`: the rest of standard input to its end, empty at the end of the input. Errors: `IoErr` (those of

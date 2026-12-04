@@ -434,6 +434,19 @@ fn handled_calls_of_functions_with_a_try_form_call_the_try_form() {
     assert!(fixed.contains("io::try_readln() catch"), "{fixed}");
 }
 
+/// An optional pattern tested against a call of a function whose `try_` sibling returns the optional (`io::readln()`
+/// returns empty text at the end of the input, `io::try_readln()` returns `none`) names the sibling, and the fix
+/// calls it with `!!`.
+#[test]
+fn optional_patterns_on_a_plain_form_call_the_try_form() {
+    let src = "use std.io\nu8 main() {\n while some(l) = io::readln() { io::println(l) }\n 0\n}\n";
+    let d = error_with(src, "expected `[char]`, found an optional pattern");
+    assert!(d.labels.iter().any(|l| l.msg == "`try_readln` is declared here: it returns `?[char]`"), "{d:#?}");
+    let with_try = d.fixed(src);
+    assert!(with_try.contains("while some(l) = io::try_readln()!! {"), "{with_try}");
+    ok(&with_try);
+}
+
 /// `x->f()` for a type that has only `try_f` (the handles of `sal`, which have no panicking `close`) names it, and
 /// the fix calls it.
 #[test]

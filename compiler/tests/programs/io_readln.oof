@@ -1,18 +1,16 @@
 //@ run
 //@ stdin: Ada\nAlan\r\n\nGrace\nrest one\nrest two
-// `io::readln` (Q-io): the lines of standard input without their line breaks (`\n` or `\r\n`), an empty line as
-// empty text, `none` at the end; `io::read` returns the rest from the same buffer.
+// `io::readln` (Q-io): the lines of standard input without their line breaks (`\n` or `\r\n`); an empty line and
+// the end of the input both give empty text; `io::read` returns the rest from the same buffer.
 use std.io
 
 u8 main() {
-    mut n := 0
-    while some(line) = io::readln() {
-        n += 1
+    for n in 1..=4 {
+        line := io::readln()
         io::println(f"{n}: [{line}]")
-        if n == 4 { break }
     }
     rest := io::read()
     io::print(f"rest: {rest}")
-    io::println(f"then: {io::readln() == none}, [{io::read()}]")
+    io::println(f"then: [{io::readln()}], [{io::readln()}], [{io::read()}]")
     0
 }

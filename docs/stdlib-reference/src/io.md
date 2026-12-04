@@ -90,15 +90,18 @@ The `%` form of 0.0.1 to 0.0.6 (`io::println("x = %", x)`) is an error whose fix
 
 ## Reading standard input
 
-*Since 0.0.9.* The simplest way to read input: `io::readln()` returns the next line as text, without its line break,
-and `none` at the end of the input; `io::read()` returns the rest of the input at once. Reading standard input
-rarely fails, so both panic if it does; `io::try_readln()` and `io::try_read()` return the error instead.
+*Since 0.0.9.* The simplest way to read input: `io::readln()` returns the next line as text, without its line break;
+`io::read()` returns the rest of the input at once. At a terminal, the user ends a line with Enter. Both return empty
+text at the end of the input, so an empty result from `readln` is either an empty line or the end; code that must
+tell them apart, such as a loop over the lines of a piped file, uses `io::try_readln()`, which returns `none` at the
+end. Reading standard input rarely fails, so `readln` and `read` panic if it does; `io::try_readln()` and
+`io::try_read()` return the error instead.
 
 | Function | Description |
 |---|---|
-| `pub ?[char] readln()` | The next line of standard input without its line break (`\n` or `\r\n`); a last line without a line break is read too; `none` at the end of the input. Panics if reading fails. |
+| `pub [char] readln()` | The next line of standard input without its line break (`\n` or `\r\n`); a last line without a line break is read too; empty at the end of the input (like an empty line). Panics if reading fails. |
 | `pub [char] read()` | The rest of standard input to its end, as text; empty at the end of the input. Panics if reading fails. |
-| `pub ?[char] try_readln() !IoErr` | Like `readln`, failing with the error of the console instead of panicking. |
+| `pub ?[char] try_readln() !IoErr` | Like `readln`, but `none` at the end of the input (an empty line is `some("")`), and failing with the error of the console instead of panicking. |
 | `pub [char] try_read() !IoErr` | Like `read`, failing with the error of the console instead of panicking. |
 
 The four share one buffer: standard input is read in chunks of `BUFFER_SIZE` bytes, so many lines cost few system
@@ -109,10 +112,25 @@ these functions or a `Reader`, not both. The bytes are taken as text (not checke
 ```oof
 use std.io
 
+// Asks for a name and greets it.
+u8 main() {
+    io::print("your name: ")
+    name := io::readln()
+    io::println(f"hello, {name}!")
+    0
+}
+```
+
+To read every line, up to the end of the input, loop over `try_readln` (`!!` panics if reading fails, like
+`readln`):
+
+```oof
+use std.io
+
 // Greets every name of standard input, then counts them.
 u8 main() {
     mut n := 0
-    while some(name) = io::readln() {
+    while some(name) = io::try_readln()!! {
         io::println(f"hello, {name}!")
         n += 1
     }
@@ -126,6 +144,8 @@ hello, Ada!
 hello, Alan!
 2 names
 ```
+
+The loop of earlier previews, `while some(name) = io::readln()`, is a type error whose fix calls `io::try_readln()!!`.
 
 ## Writers and readers
 
@@ -150,7 +170,7 @@ forms (*since 0.0.9*, D218): the plain one panics with the error and the call, t
 | `pub usize .read([]mut char buf)` | The same for text. |
 | `pub usize .try_read([]mut u8 buf) !ConsoleErr`, `.try_read([]mut char buf)` | Like `read`, returning the error. |
 | `pub u1 .try_read_line(&mut [char] line) !ConsoleErr` | Like `read_line`, returning the error. |
-| `pub u1 .read_line(&mut [char] line)` | Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input. Reads byte by byte, so nothing after the line is consumed (a started program or a later `BufReader` sees the rest); for many lines `io::readln()` or a `BufReader` is faster. Panics if reading fails. *Since 0.0.9*; replaces the function `io::read_line()`. |
+| `pub u1 .read_line(&mut [char] line)` | Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input. Reads byte by byte, so nothing after the line is consumed (a started program or a later `BufReader` sees the rest); for many lines `io::try_readln()` or a `BufReader` is faster. Panics if reading fails. *Since 0.0.9*; replaces the function `io::read_line()`. |
 
 ## Buffered streams
 
