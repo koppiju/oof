@@ -1,0 +1,21 @@
+// Overwriting a place at or below the target of a link never destroys that target: `p` is derived from `v` only by
+// projections (also through `kid`, whose result is derived from its argument by projections), so overwriting `*p`
+// destroys storage owned below `*v`, and `v` stays valid.
+use std.io
+struct T(i64 v, [T] kids)
+
+?&mut T kid(&mut T t, usize i) {
+    if i < t.kids.len { return some(&mut t.kids[i]) }
+    none
+}
+
+u8 main() {
+    mut root := T(1, new [T(2, new [T(3, new [T])]), T(4, new [T])])
+    nv := T(5, new [T(6, new [T])])
+    if some(v) = kid(&mut root, 0) {
+        if some(p) = kid(v, 0) { *p = nv }
+        v.kids.push(T(7, new [T]))
+        io::println(f"{v.v} {v.kids.len} {v.kids[0].v} {v.kids[0].kids.len}")
+    }
+    0
+}

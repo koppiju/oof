@@ -112,6 +112,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
         Event::StoresInto(_)
         | Event::Mixes { .. }
         | Event::Departs { .. }
+        | Event::Result(_)
         | Event::Strays { .. }
         | Event::HeapLink(_)
         | Event::Owners { .. }

@@ -109,11 +109,15 @@ pub(crate) struct Returned {
     pub owned: bool,
     /// a link the callers stored in what the parameter gives access to, or a link derived from one (`Tgt::Carried`)
     pub found: bool,
+    /// like `found`, but for the links in the result value itself, not for the links that can be read through
+    /// them: unless set, every link of the result that is derived from the parameter is derived by projections
+    /// (`direct` or `owned`), so it points at or below the parameter's target
+    pub read: bool,
 }
 
 impl Returned {
     /// What an unknown callee may return.
-    pub(crate) const ANY: Returned = Returned { direct: true, owned: true, found: true };
+    pub(crate) const ANY: Returned = Returned { direct: true, owned: true, found: true, read: true };
 }
 
 /// Where a function may store the links it is given through one parameter.
@@ -520,6 +524,13 @@ fn returns_foreign(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
 fn returned_params(rel: &TypeRel, body: &Body, sums: &Summaries) -> Vec<Returned> {
     let mut out = vec![Returned::default(); body.arg_count];
     LinkFlow::new(rel, body, sums).run(&mut |_, e| {
+        if let Event::Result(targets) = &e {
+            for t in targets.iter().filter(|t| matches!(t, Tgt::Carried(_))) {
+                if let Some(r) = t.param().and_then(|i| out.get_mut(i as usize)) {
+                    r.read = true;
+                }
+            }
+        }
         let Event::Escape(targets, Escape::Returned) = e else { return };
         for t in targets {
             let Some(r) = t.param().and_then(|i| out.get_mut(i as usize)) else { continue };

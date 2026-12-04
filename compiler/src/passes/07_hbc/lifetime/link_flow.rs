@@ -218,6 +218,9 @@ pub(crate) enum Escape {
 #[derive(Debug, Clone)]
 pub(crate) enum Event {
     Escape(BTreeSet<Tgt>, Escape),
+    /// the links of a value stored into the result have these targets (only the links in the value itself; what
+    /// can be read through them escapes with `Escape::Returned`)
+    Result(BTreeSet<Tgt>),
     /// the lifetime check `check` (of a destruction, or before a move) reads the header of local `root`; `holders`
     /// may still contain links into it
     Inspect {
@@ -522,6 +525,13 @@ impl<'r> LinkFlow<'r> {
         linked.chain(s.keys().copied().filter(|x| into_heap && self.heap_carrier(*x))).collect()
     }
 
+    /// Whether the links in the function's result point only to values that carry no links (`?&mut Json` for a
+    /// `Json` without links): whoever receives them reaches no further storage by reading links.
+    fn returns_dead_ends(&self) -> bool {
+        let ty = self.body.local(RETURN_PLACE).ty;
+        self.rel.carried_link_targets(ty).is_some_and(|ts| ts.iter().all(|t| !self.rel.carries_links(*t)))
+    }
+
     /// Links with the `targets` leave the holders and carriers of the function. Whoever has them can read the
     /// links stored in what they point to, so everything [`reachable`](Self::reachable) escapes with them (a quiet
     /// context is only quiet about the link it is given), and can write to it afterwards ([`Tgt::Exposed`]).
@@ -636,7 +646,17 @@ impl<'r> LinkFlow<'r> {
         }
         match pos {
             Pos::In { local, .. } if local == RETURN_PLACE => {
-                self.escape(s, &tg, Escape::Returned, ev);
+                if !tg.is_empty() {
+                    ev(Event::Result(tg.clone()));
+                }
+                if self.returns_dead_ends() {
+                    // the callers can read no link from what the result points to: only its own links escape
+                    if !tg.is_empty() {
+                        ev(Event::Escape(tg.clone(), Escape::Returned));
+                    }
+                } else {
+                    self.escape(s, &tg, Escape::Returned, ev);
+                }
                 // an owning value in the return place belongs to no carrier any more; for the callers it arrives
                 // in the call's destination, which their own analysis follows
                 if into.owning {
