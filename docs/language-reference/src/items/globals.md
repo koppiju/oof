@@ -177,7 +177,10 @@ emptiness of [arrays of linear elements](../ownership/lifecycle.md#arrays-of-lin
   its initializer is `none` or `new [T]`.
 - The fact survives only while nothing may write the global: an assignment, a mutable link to it (a `lock g as mut`
   block), `push`, and every call of a function that **may write** it — directly, through the functions it calls, the
-  destructors it runs or the contexts it starts; a call through a function pointer may write every global.
+  destructors it runs or the contexts it starts; a call through a function pointer may write every global. A
+  mutable link into the global writes it as well: a write through it or through a copy of it, and a call given it.
+  If such a link may leave the function that created it (given to a call, stored outside a local variable,
+  returned), every call and every write through a link may write the global.
 - A context runs concurrently from its start until it is joined, so every operation that may join a context —
   `Promise::join`, `Promise::cancel`, a call of a function that may join one (also through destructors and function
   pointers) — counts as a write of every global that some context may write. The global must therefore be emptied

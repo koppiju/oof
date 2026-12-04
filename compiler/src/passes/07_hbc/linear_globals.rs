@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::dataflow::{Edges, forward};
 use super::emptiness::zero_test;
-use super::global_writes::{GlobalWrites, Globals, written_global};
+use super::global_writes::{GlobalWrites, Globals, mutable_links, written_global};
 use super::summaries::destroyed_places;
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
@@ -175,7 +175,8 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
     contexts.sort();
     points.extend(contexts.into_iter().map(|c| (c, tls.clone())).filter(|(_, gs)| !gs.is_empty()));
     for (def, obligated) in points {
-        let cx = Obligations { rel, program, bodies, writes: &writes, body: &bodies[&def] };
+        let body = &bodies[&def];
+        let cx = Obligations { rel, program, bodies, writes: &writes, body, links: mutable_links(rel.tcx, body) };
         diags.extend(cx.run(def, &obligated, main == Some(def)));
     }
     diags.sort_by_key(|d| (d.module, d.span.lo));
@@ -220,6 +221,8 @@ struct Obligations<'a> {
     bodies: &'a HashMap<DefId, Body>,
     writes: &'a GlobalWrites,
     body: &'a Body,
+    /// the locals of the body that may hold a mutable link into a global (`global_writes::mutable_links`)
+    links: HashMap<Local, BTreeSet<DefId>>,
 }
 
 impl Obligations<'_> {
@@ -292,8 +295,34 @@ impl Obligations<'_> {
         self.terminator(s, &bb.terminator.kind, bb.terminator.origin.span);
     }
 
+    /// The globals that a write to (or the use of a link at) `p` may change: through a mutable link held in its local,
+    /// and, for a dereference, every global whose mutable links escape.
+    fn reached_through_links(&self, p: &Place) -> BTreeSet<DefId> {
+        let mut out = BTreeSet::new();
+        if p.global.is_none() {
+            out.extend(self.links.get(&p.local).into_iter().flatten().copied());
+        }
+        if p.has_deref() {
+            out.extend(self.escaping_globals());
+        }
+        out
+    }
+
+    /// The linear globals whose mutable links may leave the body that created them.
+    fn escaping_globals(&self) -> Vec<DefId> {
+        self.rel.tcx.typed.linear_globals.iter().copied().filter(|g| self.writes.escapes(*g)).collect()
+    }
+
     fn statement(&self, s: &mut State, st: &StatementKind, span: Span) {
         for g in written_global(st) {
+            s.refill(g, span, false);
+        }
+        // writes through links
+        let written = match st {
+            StatementKind::Assign(p, _) | StatementKind::SetNone(p) | StatementKind::Drop(p) => Some(p),
+            _ => None,
+        };
+        for g in written.filter(|p| p.has_deref()).map(|p| self.reached_through_links(p)).unwrap_or_default() {
             s.refill(g, span, false);
         }
         match st {
@@ -380,6 +409,19 @@ impl Obligations<'_> {
 
     fn terminator(&self, s: &mut State, t: &TerminatorKind, span: Span) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
+        // a call given a mutable link into a global may write it, and so may every call once such links escape
+        let prints =
+            matches!(callee, Callee::Intrinsic { kind: Intrinsic::Print | Intrinsic::Println | Intrinsic::Len, .. });
+        if !prints {
+            let arg_places = args.iter().filter_map(Operand::place);
+            let mut reached: BTreeSet<DefId> = arg_places.flat_map(|p| self.reached_through_links(p)).collect();
+            if !matches!(callee, Callee::Intrinsic { .. }) {
+                reached.extend(self.escaping_globals());
+            }
+            for g in reached {
+                s.refill(g, span, false);
+            }
+        }
         let arg_global = |i: usize, s: &State| {
             let p = args.get(i).and_then(Operand::place)?;
             self.global_of(s, p).or_else(|| {
