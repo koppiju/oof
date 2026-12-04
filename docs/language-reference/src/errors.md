@@ -275,6 +275,23 @@ u8 main() {
 with `?!` (*since 0.0.2*): if a function returns `?T` and can fail, `f()!!` handles the error and yields `?T`, and
 `f()!!?!` also unwraps the optional.
 
+### Plain and `try_` forms
+
+*Since 0.0.9* (D218), the standard library gives an operation whose failure is rare two forms: the plain one has
+no error set and panics with the error (it calls the `try_` form with `!!`), the `try_` form returns it. Reading
+standard input, writing to the console, reading and writing a file that is open and closing a handle are such
+operations: `f->close()` and `f->try_close()!`, `io::readln()` and `io::try_readln()`. Operations that often fail
+(opening a file, working with paths, parsing, the network) have only the form with the error set. A handler
+applied to the plain form is an error whose fix calls the `try_` form:
+
+```oof
+use std.fs::{ File, FsErr }
+
+u0 save(File f) !FsErr {
+    f->try_close()!             // `f->close()!` is an error: `close` cannot fail, it panics
+}
+```
+
 ## Panics
 
 A *panic* stops the program. There is no unwinding: when a panic occurs, the runtime

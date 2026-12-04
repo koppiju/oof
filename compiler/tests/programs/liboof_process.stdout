@@ -9,3 +9,4 @@ missing: NOT_FOUND
 missing status Exited(code: 127)
 through two pipes
 cat: Exited(code: 0), pid was positive: true
+true: Exited(code: 0)

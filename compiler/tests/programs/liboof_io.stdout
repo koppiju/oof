@@ -2,4 +2,5 @@ from println
 from a writer, then a line
 hi
 2 end of input: true
-bytes read: 0
+bytes read: 0, again 0
+end of input again: true

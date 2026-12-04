@@ -126,6 +126,8 @@ impl Write for File {
 
 /// A place text goes to: standard output (buffered) or standard error (unbuffered). A copy type; get one with
 /// `stdout()` or `stderr()`. Implements `Write`; its own methods write everything and need no mutable place.
+/// Writing to the console rarely fails, so the plain methods panic with the error (`write`, `write_line`, `flush`)
+/// and the `try_` forms return it (D218).
 @copy
 pub struct Writer(u1 to_err)
 
@@ -136,9 +138,24 @@ pub Writer stdout() { Writer(false) }
 pub Writer stderr() { Writer(true) }
 
 impl Writer {
-    /// Writes all of `text`, repeating partial writes. Errors: `ConsoleErr` (for example `BROKEN_PIPE` when the reader
-    /// has gone).
-    pub u0 .write([]char text) !ConsoleErr {
+    /// Writes all of `text`, repeating partial writes. Panics if writing fails (`try_write` returns the error
+    /// instead).
+    pub u0 .write([]char text) { this.try_write(text)!! }
+
+    /// Writes all of `bytes`, repeating partial writes. Panics if writing fails (`try_write` returns the error
+    /// instead).
+    pub u0 .write([]u8 bytes) { this.try_write(bytes)!! }
+
+    /// Writes `text` and a line break `\n`. Panics if writing fails (`try_write_line` returns the error instead).
+    pub u0 .write_line([]char text) { this.try_write_line(text)!! }
+
+    /// Writes the buffered output now; does nothing for standard error, which is unbuffered. Panics if writing
+    /// fails (`try_flush` returns the error instead).
+    pub u0 .flush() { this.try_flush()!! }
+
+    /// Like `write`: writes all of `text`. Errors: `ConsoleErr` (for example `BROKEN_PIPE` when the reader has
+    /// gone).
+    pub u0 .try_write([]char text) !ConsoleErr {
         mut usize done = 0
         while done < text.len {
             // a write returns at most the bytes it was given, so `done` stays within the text
@@ -146,18 +163,23 @@ impl Writer {
         }
     }
 
-    /// Writes all of `bytes`, repeating partial writes. Errors: `ConsoleErr`.
-    pub u0 .write([]u8 bytes) !ConsoleErr {
+    /// Like `write`: writes all of `bytes`. Errors: `ConsoleErr`.
+    pub u0 .try_write([]u8 bytes) !ConsoleErr {
         mut usize done = 0
         while done < bytes.len {
             done +|= this.write_some(bytes[done..])!
         }
     }
 
-    /// Writes `text` and a line break `\n`. Errors: `ConsoleErr`.
-    pub u0 .write_line([]char text) !ConsoleErr {
-        this.write(text)!
-        this.write("\n")!
+    /// Like `write_line`: writes `text` and a line break `\n`. Errors: `ConsoleErr`.
+    pub u0 .try_write_line([]char text) !ConsoleErr {
+        this.try_write(text)!
+        this.try_write("\n")!
+    }
+
+    /// Like `flush`: writes the buffered output now. Errors: `ConsoleErr`.
+    pub u0 .try_flush() !ConsoleErr {
+        if !this.to_err { console::flush()! }
     }
 
     /// Writes as much of `text` as the system takes at once; returns the number of bytes written.
@@ -167,14 +189,10 @@ impl Writer {
     usize .write_some([]u8 bytes) !ConsoleErr {
         if this.to_err { console::write_err(bytes)! } else { console::write_out(bytes)! }
     }
-
-    /// Writes the buffered output now; does nothing for standard error, which is unbuffered. Errors: `ConsoleErr`.
-    pub u0 .flush() !ConsoleErr {
-        if !this.to_err { console::flush()! }
-    }
 }
 
-/// The reader of standard input; get it with `stdin()`. Implements `Read`.
+/// The reader of standard input; get it with `stdin()`. Implements `Read`. Reading standard input rarely fails, so
+/// the plain methods panic with the error (`read`, `read_line`) and the `try_` forms return it (D218).
 @copy
 pub struct Reader()
 
@@ -183,20 +201,31 @@ pub Reader stdin() { Reader() }
 
 impl Reader {
     /// Reads into the start of `buf` (flushing standard output first). Returns the number of bytes read, 0 at the end
-    /// of the input; it may be fewer than are available. Errors: `ConsoleErr`.
-    pub usize .read([]mut u8 buf) !ConsoleErr { console::read(buf)! }
+    /// of the input; it may be fewer than are available. Panics if reading fails (`try_read` returns the error
+    /// instead).
+    pub usize .read([]mut u8 buf) { this.try_read(buf)!! }
     /// Reads text into the start of `buf`, like `read([]mut u8)`. Returns the number of bytes read, 0 at the end of the
-    /// input. Errors: `ConsoleErr`.
-    pub usize .read([]mut char buf) !ConsoleErr { console::read(buf)! }
+    /// input. Panics if reading fails (`try_read` returns the error instead).
+    pub usize .read([]mut char buf) { this.try_read(buf)!! }
 
     /// Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or
     /// `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input (`line` is then
     /// empty). Reads byte by byte, so nothing after the line is consumed: a program it starts, or a later
-    /// `BufReader`, sees the rest. For many lines, a `BufReader` of `stdin()` is faster. Errors: `ConsoleErr`.
+    /// `BufReader`, sees the rest. For many lines, `io::readln()` or a `BufReader` of `stdin()` is faster. Panics if
+    /// reading fails (`try_read_line` returns the error instead).
     ///
     ///     mut line := new [char]
-    ///     while io::stdin().read_line(&mut line)!! { io::println(line) }
-    pub u1 .read_line(&mut [char] line) !ConsoleErr {
+    ///     while io::stdin().read_line(&mut line) { io::println(line) }
+    pub u1 .read_line(&mut [char] line) { this.try_read_line(line)!! }
+
+    /// Like `read`: reads into the start of `buf`. Errors: `ConsoleErr`.
+    pub usize .try_read([]mut u8 buf) !ConsoleErr { console::read(buf)! }
+    /// Like `read`: reads text into the start of `buf`. Errors: `ConsoleErr`.
+    pub usize .try_read([]mut char buf) !ConsoleErr { console::read(buf)! }
+
+    /// Like `read_line`: reads the next line into `line`. Errors: `ConsoleErr`; `line` then holds the part of the
+    /// line read before.
+    pub u1 .try_read_line(&mut [char] line) !ConsoleErr {
         line.clear()
         mut [u8; 1] b = [0]
         mut u1 any = false
@@ -212,11 +241,11 @@ impl Reader {
 
 impl Write for Writer {
     usize mut.write([]u8 bytes) !ConsoleErr { this.write_some(bytes)! }
-    override u0 mut.flush() !ConsoleErr { Writer::flush(this)! }
+    override u0 mut.flush() !ConsoleErr { Writer::try_flush(this)! }
 }
 
 impl Read for Reader {
-    usize mut.read([]mut u8 buf) !ConsoleErr { Reader::read(this, buf)! }
+    usize mut.read([]mut u8 buf) !ConsoleErr { Reader::try_read(this, buf)! }
 }
 
 /// The size in bytes of the buffer of a `BufReader` or `BufWriter`.

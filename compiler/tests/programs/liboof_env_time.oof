@@ -11,8 +11,10 @@ use std.time
 u8 main() {
     io::println(f"arguments: {env::args().len} {env::arg_count()} {env::arg(1) == none}")
     io::println(f"unset variable: {env::var("OOF_SURELY_UNSET_VARIABLE") == none}")
-    cwd := env::current_dir() catch { return 1 }
+    cwd := env::current_dir()
     io::println(f"current directory is absolute: {cwd.len > 0 && cwd[0] == '/'}")
+    tried := env::try_current_dir() catch { return 1 }
+    io::println(f"both forms agree: {tried == cwd}")
 
     d := Duration::from_millis(1_500)
     io::println(f"{d.as_secs()} s, {d.as_millis()} ms, {d.as_micros()} us, {d.as_secs_f64()}")
@@ -25,11 +27,15 @@ u8 main() {
 
     mut a := Rng::seeded(1)
     io::println(f"{a.next()} {a.next()} {a.below(10)} {Rng::seeded(0).next() != 0}")
-    mut r := Rng::from_entropy() catch { return 1 }
+    mut r := Rng::from_entropy()
     io::println(f"below 6: {r.below(6) < 6}")
+    mut s := Rng::try_from_entropy() catch { return 1 }
+    io::println(f"below 6 again: {s.below(6) < 6}")
     mut [u8; 16] bytes = [0; 16]
-    random::fill(&mut bytes) catch { return 1 }
-    discard random::u64_value() catch { return 1 }
+    random::fill(&mut bytes)
+    random::try_fill(&mut bytes) catch { return 1 }
+    discard random::u64_value()
+    discard random::try_u64_value() catch { return 1 }
     io::println(f"pid positive: {process::pid() > 0}")
     process::exit(0)
 }

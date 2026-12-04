@@ -85,7 +85,8 @@ A started program with the parent's ends of its pipes.
 | `pub ?fs::File mut.take_stdin()` | The pipe to the program's standard input, if the command connected it and it was not taken before. The caller owns it and must close it. |
 | `pub ?fs::File mut.take_stdout()` | The pipe from the program's standard output, likewise. |
 | `pub ?fs::File mut.take_stderr()` | The pipe from the program's standard error, likewise. |
-| `pub ExitStatus wait(Self c) !ProcessErr` | `c->wait()`: closes the pipes that were not taken (standard input first, so that the program sees its end), waits for the program to end and returns how it ended. Consumes the child. An interruption by a signal is retried, not reported. |
+| `pub ExitStatus wait(Self c)` | `c->wait()`: closes the pipes that were not taken (standard input first, so that the program sees its end), waits for the program to end and returns how it ended. Consumes the child. An interruption by a signal is retried; any other failure (rare: the process was waited for by other means) panics (*since 0.0.9*, D218). |
+| `pub ExitStatus try_wait(Self c) !ProcessErr` | Like `wait`, returning the error. Consumes the child also then. |
 
 ## Example
 
@@ -144,7 +145,7 @@ u8 main() {
         f->drop()
         if n <= buf.len { io::print(buf[..n]) }
     }
-    io::println(child->wait()!!)
+    io::println(child->wait())
     0
 }
 ```

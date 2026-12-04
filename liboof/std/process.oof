@@ -69,7 +69,7 @@ impl Command {
     /// Errors: those of `spawn` and `wait`.
     ///
     ///     status := process::Command("true").status()!
-    pub ExitStatus .status() !ProcessErr { this.spawn()!->wait()! }
+    pub ExitStatus .status() !ProcessErr { this.spawn()!->try_wait()! }
 
     /// Starts the program with its standard output and standard error connected to pipes, collects both and waits for
     /// it to end. Both pipes are read as data arrives, so a program that fills one of them never blocks. Errors: those
@@ -85,7 +85,7 @@ impl Command {
         out_pipe := child.take_stdout()
         err_pipe := child.take_stderr()
         collect(out_pipe, err_pipe, &mut out, &mut err)
-        status := child->wait()!
+        status := child->try_wait()!
         Output(status, out, err)
     }
 }
@@ -167,9 +167,13 @@ impl Child {
     pub ?fs::File mut.take_stderr() { replace(&mut this.stderr, none) }
 
     /// Closes the pipes that were not taken (standard input first, so that the program sees its end), waits for the
-    /// program to end and returns how it ended: `child->wait()!`. Consumes the child. Errors: `ProcessErr`
-    /// (`INTERRUPTED` is retried, not reported).
-    pub ExitStatus wait(Self c) !ProcessErr {
+    /// program to end and returns how it ended: `child->wait()`. Consumes the child. Panics if waiting fails, which
+    /// happens only when the process was already waited for by other means (`try_wait` returns the error instead).
+    pub ExitStatus wait(Self c) { c->try_wait()!! }
+
+    /// Like `wait`: closes the pipes that were not taken, waits for the program to end and returns how it ended.
+    /// Consumes the child. Errors: `ProcessErr` (`INTERRUPTED` is retried, not reported).
+    pub ExitStatus try_wait(Self c) !ProcessErr {
         child, stdin, stdout, stderr := c
         process::close(stdin)
         process::close(stdout)
@@ -179,6 +183,6 @@ impl Child {
 
     /// Like `wait`, ignoring errors; used where a `Child` is given up.
     u0 drop(Self self) {
-        discard Child::wait(self) catch { ExitStatus::Exited(0) }
+        discard Child::try_wait(self) catch { ExitStatus::Exited(0) }
     }
 }

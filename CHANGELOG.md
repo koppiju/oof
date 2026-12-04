@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The other operations whose failure is rare follow D218 too: the console's `Writer` (`write`, `write_line`,
+  `flush`) and `Reader` (`read`, `read_line`), `env::current_dir`, `random::fill`, `random::u64_value`,
+  `Rng::from_entropy` and `Child::wait` of `std.process` return plain values and panic with the error and the
+  call; `try_write`, `try_write_line`, `try_flush`, `try_read`, `try_read_line`, `try_current_dir`, `try_fill`,
+  `try_u64_value`, `try_from_entropy` and `try_wait` return the error. Operations that often fail (opening files,
+  path and directory operations, parsing, network operations, starting programs) keep only their error set.
 - Closing rarely fails, so `close` panics with the error and `try_close` returns it (D218): `f->close()` of a
   `File` (added by `std.fs`) and of the sockets of `std.net` (`TcpStream`, `TcpListener`, `UdpSocket`,
   `UnixStream`, `UnixListener`), and `f->try_close()!` where the error is handled. Both forms consume the handle,

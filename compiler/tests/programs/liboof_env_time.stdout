@@ -1,6 +1,7 @@
 arguments: 1 1 true
 unset variable: true
 current directory is absolute: true
+both forms agree: true
 1 s, 1500 ms, 1500000 us, 1.5
 2500 0 true
 slept at least 5 ms: true
@@ -8,4 +9,5 @@ since a later instant: 0
 wall clock after 2020: true
 1082269761 1152992998833853505 7 true
 below 6: true
+below 6 again: true
 pid positive: true

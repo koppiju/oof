@@ -9,9 +9,9 @@ use std.io
 u0 copy_stdin() !io::ConsoleErr {
     mut [u8; 4096] buf = [0; 4096]
     loop {
-        n := io::stdin().read(&mut buf)!
+        n := io::stdin().try_read(&mut buf)!
         if n == 0 || n > buf.len { return }
-        io::stdout().write(buf[..n])!
+        io::stdout().try_write(buf[..n])!
     }
 }
 
@@ -40,7 +40,7 @@ u8 main() {
             status = 1
             continue
         }
-        io::stdout().write(text) catch { return 1 }
+        io::stdout().write(text)
     }
     status
 }

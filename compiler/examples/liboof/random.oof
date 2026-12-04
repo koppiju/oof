@@ -6,16 +6,13 @@ use std.random::{ Rng }
 use std.random
 
 u8 main() {
-    mut rng := Rng::from_entropy() catch e {
-        io::eprintln(f"no randomness: {e}")
-        return 1
-    }
+    mut rng := Rng::from_entropy()
     for _ in 0..5 { io::print(f"{rng.below(6) + 1} ") }
     io::println("")
     mut a := Rng::seeded(42)
     mut b := Rng::seeded(42)
     io::println(f"same seed, same numbers: {a.next() == b.next()}")
-    key := random::u64_value() catch { return 1 }
+    key := random::u64_value()
     io::println(f"a random key: {key:x}")
     0
 }

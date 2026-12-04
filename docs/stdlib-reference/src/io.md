@@ -48,7 +48,7 @@ methods of the prelude's traits: `s.write_all(bytes)` on a `TcpStream` is `TcpSt
 
 The provided methods fail with `IoErr`, because they are written once for every stream. The types' own methods
 come first in a call and keep their precise error sets: `File::read` fails with `FsErr`, `TcpStream::write_all` with
-`NetErr`, `Writer::write_line` with `ConsoleErr`. The trait methods add what a type does not have itself
+`NetErr`, `Writer::try_write_line` with `ConsoleErr` (its plain `write_line` panics instead, below). The trait methods add what a type does not have itself
 (`f.read_to_end(&mut out)` on a file) and serve generic code.
 
 ```oof
@@ -129,21 +129,28 @@ hello, Alan!
 
 ## Writers and readers
 
+Writing to the console and reading standard input rarely fail, so the methods of `Writer` and `Reader` come in two
+forms (*since 0.0.9*, D218): the plain one panics with the error and the call, the `try_` form returns the error.
+
 | Item | Description |
 |---|---|
 | `pub use sal.console::{ ConsoleErr }` | Why console input or output failed: `errset ConsoleErr ( BROKEN_PIPE, INTERRUPTED, NO_SPACE, INVALID, OTHER )`, see [`sal.console`](sal.md#salconsole). |
 | `@copy pub struct Writer(u1 to_err)` | A place text goes to: standard output or standard error. Implements `Write`; its own methods below write everything and need no mutable place. |
 | `pub Writer stdout()` | The writer of standard output (buffered, shared with `print`). |
 | `pub Writer stderr()` | The writer of standard error (unbuffered). |
-| `pub u0 .write([]char text) !ConsoleErr` | Writes all of `text`, repeating partial writes. Fails with `BROKEN_PIPE` if the reader has gone, and with the other ids of `ConsoleErr`. |
-| `pub u0 .write([]u8 bytes) !ConsoleErr` | Writes all of `bytes`. |
-| `pub u0 .write_line([]char text) !ConsoleErr` | Writes `text` and a line break. |
-| `pub u0 .flush() !ConsoleErr` | Writes the buffered output now; does nothing for standard error. |
+| `pub u0 .write([]char text)`, `.write([]u8 bytes)` | Writes all of `text` (or `bytes`), repeating partial writes. Panics if writing fails. |
+| `pub u0 .write_line([]char text)` | Writes `text` and a line break. Panics if writing fails. |
+| `pub u0 .flush()` | Writes the buffered output now; does nothing for standard error. Panics if writing fails. |
+| `pub u0 .try_write([]char text) !ConsoleErr`, `.try_write([]u8 bytes)` | Like `write`, returning the error: `BROKEN_PIPE` if the reader has gone, or another id of `ConsoleErr`. |
+| `pub u0 .try_write_line([]char text) !ConsoleErr` | Like `write_line`, returning the error. |
+| `pub u0 .try_flush() !ConsoleErr` | Like `flush`, returning the error. |
 | `@copy pub struct Reader()` | The reader of standard input. Implements `Read`. |
 | `pub Reader stdin()` | The reader of standard input. |
-| `pub usize .read([]mut u8 buf) !ConsoleErr` | Reads into the start of `buf`, after flushing standard output. Returns the number of bytes read, 0 at the end of the input; it may be fewer than are available. |
-| `pub usize .read([]mut char buf) !ConsoleErr` | The same for text. |
-| `pub u1 .read_line(&mut [char] line) !ConsoleErr` | Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input. Reads byte by byte, so nothing after the line is consumed (a started program or a later `BufReader` sees the rest); for many lines a `BufReader` is faster. *Since 0.0.9*; replaces the function `io::read_line()`. |
+| `pub usize .read([]mut u8 buf)` | Reads into the start of `buf`, after flushing standard output. Returns the number of bytes read, 0 at the end of the input; it may be fewer than are available. Panics if reading fails. |
+| `pub usize .read([]mut char buf)` | The same for text. |
+| `pub usize .try_read([]mut u8 buf) !ConsoleErr`, `.try_read([]mut char buf)` | Like `read`, returning the error. |
+| `pub u1 .try_read_line(&mut [char] line) !ConsoleErr` | Like `read_line`, returning the error. |
+| `pub u1 .read_line(&mut [char] line)` | Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input. Reads byte by byte, so nothing after the line is consumed (a started program or a later `BufReader` sees the rest); for many lines `io::readln()` or a `BufReader` is faster. Panics if reading fails. *Since 0.0.9*; replaces the function `io::read_line()`. |
 
 ## Buffered streams
 
@@ -215,13 +222,13 @@ use std.io
 
 u8 main() {
     out := io::stdout()
-    out.write_line("names:") catch e {
+    out.try_write_line("names:") catch e {
         io::eprintln(f"cannot write: {e}")
         return 1
     }
     mut count := 0
     mut line := new [char]
-    while io::stdin().read_line(&mut line)!! {
+    while io::stdin().read_line(&mut line) {
         count += 1
         io::println(f"{count}: hello, {line}!")
     }
