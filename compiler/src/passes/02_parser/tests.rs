@@ -483,6 +483,40 @@ fn casts() {
     assert_eq!(e("s as #char"), "(as s #char)");
 }
 
+/// D221: an `as` after the right operand of `??`, after a `catch` handler or after `!`, `!!`, `?!` converts the whole
+/// error or optional handling expression; casts in arithmetic keep their binding.
+#[test]
+fn casts_after_error_and_optional_handling() {
+    assert_eq!(e("a ?? b as T"), "(as (?? a b) T)");
+    assert_eq!(e("a ?? b as T as U"), "(as (as (?? a b) T) U)");
+    assert_eq!(e("a ?? b ?? c as T"), "(as (?? a (?? b c)) T)");
+    assert_eq!(e("a ?? (b as T)"), "(?? a (paren (as b T)))");
+    assert_eq!(e("(a ?? b) as T"), "(as (paren (?? a b)) T)");
+    assert_eq!(e("x = a ?? b as T"), "(= x (as (?? a b) T))");
+    assert_eq!(e("a ?? b as T ?? c"), "(?? a (?? (as b T) c))");
+    assert_eq!(e("f() catch { 0 } as T"), "(as (catch (call f) {tail 0}) T)");
+    assert_eq!(e("x catch { 0 } as T as U"), "(as (as (catch x {tail 0}) T) U)");
+    assert_eq!(e("g()! as T"), "(as (fwd (call g)) T)");
+    assert_eq!(e("g()!! as T"), "(as (abort (call g)) T)");
+    assert_eq!(e("g()?! as T"), "(as (unwrap (call g)) T)");
+    // the prefix `unsafe` covers the whole following expression, the conversion included
+    assert_eq!(
+        e("unsafe grow(p, n) ?? { oof::OUT_OF_MEMORY!! } as #mut T"),
+        "(unsafe (as (?? (call grow p n) {tail (oof!! ::OUT_OF_MEMORY)}) #mut T))"
+    );
+}
+
+/// Casts inside arithmetic bind as before D221, also in the right operand of `??`.
+#[test]
+fn casts_in_arithmetic_keep_their_binding() {
+    assert_eq!(e("a as f64 / b as f64"), "(/ (as a f64) (as b f64))");
+    assert_eq!(e("i as usize + 1"), "(+ (as i usize) 1)");
+    assert_eq!(e("a ?? x as f64 / y"), "(?? a (/ (as x f64) y))");
+    assert_eq!(e("a ?? b + c as T"), "(?? a (+ b (as c T)))");
+    assert_eq!(e("a ?? b as T == c"), "(?? a (== (as b T) c))");
+    assert_eq!(e("a + f() catch { 0 } as T"), "(+ a (as (catch (call f) {tail 0}) T))");
+}
+
 #[test]
 fn postfix_operators() {
     assert_eq!(e("f(1, 2)"), "(call f 1 2)");

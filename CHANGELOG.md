@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- An `as` that directly follows the right operand of `??` converts the whole expression (D221): `a ?? b as T` is
+  `(a ?? b) as T`, also in chains (`a ?? b ?? c as T`), so `unsafe grow(p, n) ?? { oof::OUT_OF_MEMORY!! } as #mut T`
+  (with `grow` returning `?#mut u8`) needs no parentheses. Converting only the fallback is written
+  `a ?? (b as T)`; casts in arithmetic keep their binding (`a as f64 / b as f64`, `a ?? x as f64 / y`). After
+  `catch { .. }`, `!`, `!!` and `?!` an `as` already converted the handled result. Code that wrote `a ?? b as T`
+  meaning `a ?? (b as T)` now converts the result instead.
 - `io::readln()` returns `[char]` instead of `?[char]`: the line without its line end, and empty text at the end of
   the input (an empty line gives empty text too), so `name := io::readln()` needs no unwrapping. An I/O error still
   panics. Code that must tell an empty line from the end, such as a loop over a piped file, uses

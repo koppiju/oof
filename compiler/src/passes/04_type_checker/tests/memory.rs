@@ -20,6 +20,18 @@ fn optionals() {
     ok("u32 f(?u32 o) { u32 n = o ?? return 0; n }\nu8 main() { 0 }");
 }
 
+/// D221: `a ?? b as T` converts the whole `??` expression; the conversion of the fallback alone still needs
+/// parentheses, and the explicit parentheses around the whole expression keep working.
+#[test]
+fn cast_after_coalesce_converts_the_whole_expression() {
+    let t = ok_main("?u32 a = some(5)\nx := a ?? 7 as u64\ny := (a ?? 7) as u64");
+    assert_eq!(local_ty(&t, "x"), "u64");
+    assert_eq!(local_ty(&t, "y"), "u64");
+    err_main("?u32 a = some(5)\nx := a ?? (7 as u64)", "u64");
+    // a cast in arithmetic stays in the right operand
+    ok_main("?f64 a = none\nu32 n = 3\nf64 x = a ?? n as f64 / 2.0");
+}
+
 #[test]
 fn optional_pattern_conditions() {
     ok(

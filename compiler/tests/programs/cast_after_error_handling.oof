@@ -1,0 +1,51 @@
+//@ run
+// An `as` after the right operand of `??`, after a `catch` handler or after `!` converts the whole expression (D221);
+// casts in arithmetic keep their binding.
+use std.io
+
+errset Err ( BAD )
+
+u8 half(u1 fail) !Err {
+    if fail { oof::BAD }
+    100
+}
+
+u64 forwarded(u1 fail) !Err {
+    half(fail)! as u64 * 3
+}
+
+@copy
+struct Pair(u32 lo, u32 hi)
+
+// The storage of `word` as raw bytes, or `none` if `fail` is set (stands in for an allocator).
+unsafe ?#mut u8 grow(&mut u64 word, u1 fail) {
+    if fail { return none }
+    #mut u64 p = word as #mut u64
+    p as #mut u8
+}
+
+u8 main() {
+    ?u8 some_small = some(200)
+    ?u8 nothing = none
+    u64 a = some_small ?? 7 as u64                     // (some_small ?? 7) as u64
+    i32 b = nothing ?? 7 as i32
+    u64 chain = nothing ?? some_small ?? 3 as u64      // converts the whole chain
+    io::println(f"{a + 100} {-b} {chain + 10}")
+    u64 c = half(true) catch { 1 } as u64 + 41
+    io::println(f"{c} {half(false) catch { 0 } as u64 as f64 / 8.0}")
+    io::println(f"{forwarded(false) catch { 0 }} {forwarded(true) catch { 9 }}")
+    usize i = 2
+    io::println(f"{i as f64 / 4 as f64} {i as u32 + 1}")
+    // the fallback converted alone needs parentheses
+    ?u64 big = none
+    io::println(f"{big ?? (some_small ?? 0 as u64)}")
+    // `unsafe` covers the whole expression, the conversion included
+    mut u64 word = 0
+    #mut Pair pair = unsafe grow(&mut word, false) ?? { oof::OUT_OF_MEMORY!! } as #mut Pair
+    unsafe {
+        (*pair).lo = 1
+        (*pair).hi = 2
+        io::println(f"{(*pair).lo + (*pair).hi} {word == (2u64 << 32) + 1}")
+    }
+    0
+}

@@ -176,6 +176,10 @@ impl Parser {
                     let value = self.expr_bp(bp + 1)?;
                     ExprKind::Assign { op, place: Box::new(lhs), value: Box::new(value) }
                 }
+                Infix::Bin(BinOp::Coalesce) => {
+                    let rhs = self.expr_bp(bp)?;
+                    coalesce(lhs, rhs)
+                }
                 Infix::Bin(op) => {
                     let next_min = if assoc == Assoc::Right { bp } else { bp + 1 };
                     let rhs = self.expr_bp(next_min)?;
@@ -1159,6 +1163,24 @@ fn chain_message(bp: u8) -> (&'static str, &'static str) {
         BP_RANGE => ("range operators cannot be chained; use parentheses", "group the ranges with parentheses"),
         6 => ("equality operators cannot be chained; use parentheses", "write `a == b && b == c`"),
         _ => ("comparison operators cannot be chained; use parentheses", "write `a < b && b < c`"),
+    }
+}
+
+/// `lhs ?? rhs` (D221): an `as` that ends the right operand converts the whole `??` expression, so `a ?? b as T` is
+/// `(a ?? b) as T`. The right operand was parsed with the usual binding of `as` (`b as T`); the casts at its top are
+/// moved above the `??`, keeping their order (`a ?? b as T as U` is `((a ?? b) as T) as U`). Since `??` is
+/// right-associative, a chain `a ?? b ?? c as T` converts the whole chain. A cast that is an operand of a tighter
+/// operator (`a ?? x as f64 / y`) or written in parentheses (`a ?? (b as T)`) stays in the right operand.
+fn coalesce(lhs: Expr, rhs: Expr) -> ExprKind {
+    match rhs.kind {
+        ExprKind::Cast { expr, ty } => {
+            let span = Span::new(lhs.span.lo, expr.span.hi);
+            ExprKind::Cast { expr: Box::new(mk(coalesce(lhs, *expr), span)), ty }
+        }
+        kind => {
+            let rhs = Expr { kind, ..rhs };
+            ExprKind::Binary { op: BinOp::Coalesce, lhs: Box::new(lhs), rhs: Box::new(rhs) }
+        }
     }
 }
 
