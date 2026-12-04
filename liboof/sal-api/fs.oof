@@ -32,7 +32,8 @@ pub errset FsErr (
     OTHER,
 )
 
-/// How `open` opens a file. `std.fs::open`, `create` and `append` choose the usual combinations.
+/// How `open` opens a file. `std.fs::open`, `create` and `append` choose the usual combinations,
+/// `std.fs::OpenOptions` any other.
 @copy
 pub struct OpenFlags(
     /// Open for reading.

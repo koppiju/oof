@@ -115,6 +115,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Reading a line of standard input is a method of the console reader, `io::stdin().read_line(&mut line)`, which
   fills a reused buffer and returns `false` at the end; it replaces the function `io::read_line()`.
 - `v.clear()` empties a growable array of any element type, dropping the elements and keeping the buffer.
+- Files and paths can do what a systems program needs. `File`: positional I/O without moving the position
+  (`f.read_at(buf, offset)`, `f.write_at(bytes, offset)`), `f.position()`, `f.set_len(n)`, `f.sync_data()`,
+  `f.metadata()` and `f.set_permissions(0o600)`; on macOS `f.sync()` now flushes the drive's cache too
+  (`F_FULLFSYNC`). `Path`: `p.is_file()`, `p.is_dir()`, `p.is_symlink()`, `p.symlink_metadata()`,
+  `p.set_permissions(mode)`, `p.canonicalize()`, `p.symlink_to(target)`, `p.read_link()`, `p.create_dir_all()`,
+  `p.remove_dir_all()` (links inside are removed, not followed) and `p.copy(to)` (contents and permissions).
+  `fs::OpenOptions()` builds any other way to open a file: `.read()`, `.write()`, `.append()`, `.truncate()`,
+  `.create()`, `.create_new()`, `.mode(0o600)`, then `.open(p)`. `Metadata` has the permission bits
+  (`m.permissions`), and `std.fs` re-exports `Seek`.
 - `sal.fs`: `OpenFlags` has the permission bits of a created file (`mode`, a new last field), `Metadata` the
   permission bits of the file (`permissions`, after `kind`); new `File` methods `read_at`, `write_at`, `position`,
   `set_len`, `sync_data`, `metadata` and `set_permissions`, and functions `set_permissions`, `real_path`, `symlink`

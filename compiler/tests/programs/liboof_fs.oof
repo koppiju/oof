@@ -1,6 +1,6 @@
 //@ run
 // `std.fs`: paths and their methods, whole-file reads and writes, appending, metadata, directories, renaming and removing,
-// and the errors of missing files and directories.
+// open options, copying, permissions, directory trees, and the errors of missing files and directories.
 use std.env
 use std.fs
 use std.fs::{ Path }
@@ -46,9 +46,96 @@ u0 run(Path dir) !fs::FsErr {
     io::println(f"cleaned up: {!dir.exists()}")
 }
 
+// Writes `text` to the new file `p` through the open options: only the owner may read and write it.
+u0 write_private(Path p, []char text) !fs::FsErr {
+    mut f := fs::OpenOptions().write().create_new().mode(0o600).open(p)!
+    discard f.write(text) catch e {
+        f->close() catch {}
+        oof e
+    }
+    f->close()!
+}
+
+// The kinds of `p` as the predicates of `Path` see them.
+u0 show_kinds([]char name, Path p) {
+    io::println(f"{name}: file {p.is_file()}, dir {p.is_dir()}, symlink {p.is_symlink()}")
+}
+
+// Open options, kinds, copying, permissions, canonical paths and whole directory trees.
+u0 trees(Path dir) !fs::FsErr {
+    deep_name := dir.join("x/y/z")
+    Path deep = deep_name
+    deep.create_dir_all()!
+    deep.create_dir_all()!
+    io::println(f"create_dir_all: {deep.is_dir()}")
+    s_name := dir.join("x/secret.txt")
+    Path secret = s_name
+    write_private(secret, "top secret")!
+    write_private(secret, "again") catch e { io::println(f"create_new twice: {e}") }
+    m := secret.symlink_metadata()!
+    io::println(f"private: {m.permissions == 0o600}, {m.size} bytes")
+    c_name := dir.join("x/y/copy.txt")
+    Path copied = c_name
+    io::println(f"copied {secret.copy(copied)!} bytes: {copied.read_text()!}, private {copied.metadata()!.permissions == 0o600}")
+    copied.set_permissions(0o644)!
+    io::println(f"permissions changed: {copied.metadata()!.permissions == 0o644}")
+    mut rw := fs::OpenOptions().read().write().open(copied)!
+    discard rw.write("TOP") catch e {
+        rw->close() catch {}
+        oof e
+    }
+    rw->close()!
+    io::println(f"overwritten in place: {copied.read_text()!}")
+    show_kinds("directory", deep)
+    show_kinds("file", copied)
+    show_kinds("missing", "/no/such/path")
+    up_name := dir.join("x/up")
+    Path up = up_name
+    up.symlink_to("..")!
+    show_kinds("link to a directory", up)
+    io::println(f"link target {up.read_link()!}, kind {up.symlink_metadata()!.kind}")
+    discard copied.read_link() catch e {
+        io::println(f"read_link of a file: {e}")
+        new [char]
+    }
+    top_name := dir.join("top")
+    Path top = top_name
+    top.symlink_to("x")!
+    top.remove_dir_all()!
+    io::println(f"link removed alone: {!top.is_symlink()} {deep.is_dir()}")
+    f_name := deep.join("f")
+    (f_name as Path).write_text("x")!
+    file_in_way := dir.join("x/secret.txt/sub")
+    (file_in_way as Path).create_dir_all() catch e { io::println(f"create_dir_all through a file: {e == fs::FsErr::NOT_DIR || e == fs::FsErr::EXISTS}") }
+    real := dir.canonicalize()!
+    Path real_path = real
+    []char real_name = real_path.file_name() ?? ""
+    []char dir_name = dir.file_name() ?? "x"
+    io::println(f"canonical: absolute {real_path.is_absolute()}, same name {real_name == dir_name}")
+    secret.remove_dir_all() catch e { io::println(f"remove_dir_all on a file: {e}") }
+    x_name := dir.join("x")
+    Path x = x_name
+    x.remove_dir_all()!
+    io::println(f"tree removed: {!x.exists()}, link inside not followed: {dir.is_dir()}")
+}
+
 u8 main() {
     dir := temp_dir()
     run(dir) catch e {
+        io::println(f"unexpected error {e}")
+        return 1
+    }
+    Path d = dir
+    d.create_dir_all() catch e {
+        io::println(f"unexpected error {e}")
+        return 1
+    }
+    trees(dir) catch e {
+        io::println(f"unexpected error {e}")
+        d.remove_dir_all() catch {}
+        return 1
+    }
+    d.remove_dir() catch e {
         io::println(f"unexpected error {e}")
         return 1
     }

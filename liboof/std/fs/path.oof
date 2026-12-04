@@ -1,9 +1,9 @@
 // Paths as byte strings with `/` as separator (POSIX), the module `std.fs.path`: the borrowed path type `Path` and
-// the operations on paths, as functions (`fs::join(a, b)`) and as methods of `Path` (`p.parent()`). `std.fs`
-// re-exports them. Pure functions: nothing here touches the file system.
+// its methods, which take paths apart (`p.parent()`, pure) and work on the files and directories they name
+// (`p.read_text()`, `p.create_dir_all()`). `std.fs` re-exports `Path`.
 
 use std.fs
-use sal.fs::{ Metadata, FsErr }
+use sal.fs::{ Metadata, FsErr, FileKind }
 use sal.fs as sal_fs
 
 /// The separator of path components, `/`.
@@ -37,9 +37,43 @@ impl Path {
     /// dangling link and also when the path cannot be examined.
     pub u1 .exists() { exists(*this) }
 
-    /// The size, kind and modification time of the file, following symbolic links. Errors: `NOT_FOUND`, `DENIED`,
-    /// `NOT_DIR`, `INVALID`, `OTHER`.
+    /// Whether the path names a regular file, following symbolic links: `false` also when the path cannot be
+    /// examined.
+    pub u1 .is_file() { is_kind(*this, FileKind::File) }
+
+    /// Whether the path names a directory, following symbolic links: `false` also when the path cannot be examined.
+    pub u1 .is_dir() { is_kind(*this, FileKind::Dir) }
+
+    /// Whether the path names a symbolic link (dangling or not): `false` also when the path cannot be examined.
+    pub u1 .is_symlink() {
+        m := sal_fs::symlink_metadata(*this) catch { return false }
+        m.kind == FileKind::Symlink
+    }
+
+    /// The size, kind, permissions and modification time of the file, following symbolic links. Errors: `NOT_FOUND`,
+    /// `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
     pub Metadata .metadata() !FsErr { metadata(*this)! }
+
+    /// The metadata of the path itself: for a symbolic link, the link (`kind` is `Symlink`), not its target. Errors:
+    /// those of `metadata`.
+    pub Metadata .symlink_metadata() !FsErr { sal_fs::symlink_metadata(*this)! }
+
+    /// Sets the permission bits of the file or directory, following symbolic links, to `mode` (e.g. `0o644`; bits
+    /// above `0o7777` are ignored). Errors: `NOT_FOUND`, `DENIED` (not the owner), `NOT_DIR`, `INVALID`, `OTHER`.
+    pub u0 .set_permissions(u32 mode) !FsErr { sal_fs::set_permissions(*this, mode)! }
+
+    /// The absolute form of the path, as a new string, with every symbolic link resolved and without `.` and `..`
+    /// components. The path must exist. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+    pub [char] .canonicalize() !FsErr { canonicalize(*this)! }
+
+    /// Creates a symbolic link at this path pointing to `target`, which is stored as given: a relative target is
+    /// resolved from the link's directory when the link is followed, and it need not exist. Errors: `EXISTS`,
+    /// `NOT_FOUND` (missing parent directory), `DENIED`, `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`, `OTHER`.
+    pub u0 .symlink_to(Path target) !FsErr { sal_fs::symlink(target, *this)! }
+
+    /// The target of the symbolic link, as it was stored, as a new string. `INVALID` if the path is no symbolic link.
+    /// Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+    pub [char] .read_link() !FsErr { read_link(*this)! }
 
     /// The whole contents of the file. Opens and closes the file itself, also when reading fails. Errors: those of
     /// `fs::open` and of reading.
@@ -70,6 +104,22 @@ impl Path {
 
     /// Creates the directory. Its parent must exist (`NOT_FOUND` otherwise); `EXISTS` if the path exists.
     pub u0 .create_dir() !FsErr { create_dir(*this)! }
+
+    /// Creates the directory and every missing directory on the way to it (`mkdir -p`). Nothing to do if it exists
+    /// already; `EXISTS` if the path or a component of it names something other than a directory (`NOT_DIR` on
+    /// some systems).
+    pub u0 .create_dir_all() !FsErr { create_dir_all(*this)! }
+
+    /// Removes the directory with everything in it (`rm -r`). Symbolic links inside are removed, not followed; the
+    /// path itself may be a symbolic link, which is removed alone. `NOT_DIR` for a file. Stops at the first error,
+    /// leaving what was not removed yet. Not meant for directories that another process changes at the same time:
+    /// it might then follow a link that replaced a directory after it was examined.
+    pub u0 .remove_dir_all() !FsErr { remove_dir_all(*this)! }
+
+    /// Copies the contents and the permission bits of the file to `to`, replacing a file `to` if it exists. Returns
+    /// the number of bytes copied. Errors: those of opening, reading and writing the files (`IS_DIR` for a
+    /// directory).
+    pub u64 .copy(Path to) !FsErr { copy(*this, to)! }
 
     /// The names of the entries of the directory (without `.` and `..`), in the order the system lists them (not
     /// sorted). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `OTHER`.
@@ -274,6 +324,26 @@ u1 exists(Path p) {
     true
 }
 
+/// Whether `p` names an entry of the kind `kind`, following symbolic links: `false` when it cannot be examined.
+u1 is_kind([]char p, FileKind kind) {
+    m := sal_fs::metadata(p) catch { return false }
+    m.kind == kind
+}
+
+/// The absolute form of `p` without symbolic links, `.` and `..`, as a new string.
+[char] canonicalize(Path p) !FsErr {
+    mut [char; 4096] buf = ['\0'; 4096]
+    n := sal_fs::real_path(p, &mut buf)!
+    if n <= buf.len { buf[..n].to_array() } else { new [char] }
+}
+
+/// The target of the symbolic link `p` as a new string.
+[char] read_link(Path p) !FsErr {
+    mut [char; 4096] buf = ['\0'; 4096]
+    n := sal_fs::read_link(p, &mut buf)!
+    if n <= buf.len { buf[..n].to_array() } else { new [char] }
+}
+
 /// The size, kind and modification time of `p`, following symbolic links. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`,
 /// `INVALID`, `OTHER`.
 Metadata metadata(Path p) !FsErr { sal_fs::metadata(p)! }
@@ -289,6 +359,103 @@ u0 rename(Path from, Path to) !FsErr { sal_fs::rename(from, to)! }
 
 /// Creates the directory `p`. Its parent must exist (`NOT_FOUND` otherwise); `EXISTS` if `p` exists.
 u0 create_dir(Path p) !FsErr { sal_fs::create_dir(p)! }
+
+/// Creates the directory `p` and the missing directories on the way to it. Tries `p` itself first: where the parent
+/// exists, that one system call suffices.
+u0 create_dir_all(Path p) !FsErr {
+    q := without_trailing(p)
+    if q.len == 0 { return }
+    create_dir_unless_there(q) catch e {
+        if e != FsErr::NOT_FOUND { oof e }
+        // a missing ancestor: create the directories from the first component on
+        mut usize i = 1
+        while i < q.len {
+            if q[i] == SEPARATOR { create_dir_unless_there(q[..i])! }
+            i += 1
+        }
+        create_dir_unless_there(q)!
+    }
+}
+
+/// Creates the directory `p` unless there is one already.
+u0 create_dir_unless_there([]char p) !FsErr {
+    sal_fs::create_dir(p) catch e {
+        if e == FsErr::EXISTS && is_kind(p, FileKind::Dir) { return }
+        oof e
+    }
+}
+
+/// Removes the directory `p` with its contents, or `p` alone if it is a symbolic link; `NOT_DIR` for anything else.
+u0 remove_dir_all(Path p) !FsErr {
+    m := sal_fs::symlink_metadata(p)!
+    if m.kind == FileKind::Symlink {
+        sal_fs::remove_file(p)!
+    } else if m.kind == FileKind::Dir {
+        remove_tree(p)!
+    } else {
+        oof FsErr::NOT_DIR
+    }
+}
+
+/// Removes the directory `root` with its contents: files and links by `remove_file`, then the directories, the deepest
+/// first. Iterative, so the stack needed does not grow with the depth of the tree.
+u0 remove_tree([]char root) !FsErr {
+    mut [[char]] pending = new [[char]]
+    pending.push(root.to_array())
+    // the directories in the order they were emptied: a directory comes after its parent
+    mut [[char]] emptied = new [[char]]
+    loop {
+        dir := pending.pop() ?? break
+        for name in read_dir(dir)! {
+            entry := join(dir, name)
+            m := sal_fs::symlink_metadata(entry)!
+            if m.kind == FileKind::Dir { pending.push(entry) } else { sal_fs::remove_file(entry)! }
+        }
+        emptied.push(dir)
+    }
+    loop {
+        dir := emptied.pop() ?? return
+        sal_fs::remove_dir(dir)!
+    }
+}
+
+/// Copies the contents and the permission bits of the file `from` to `to`; returns the number of bytes copied. Both
+/// files are closed on every path; the destination is created with the source's permissions, so it is never more
+/// accessible than the source while being written.
+u64 copy(Path from, Path to) !FsErr {
+    mut src := fs::open(from)!
+    m := src.metadata() catch e {
+        src->close() catch {}
+        oof e
+    }
+    mut dst := fs::OpenOptions().write().create().truncate().mode(m.permissions).open(to) catch e {
+        src->close() catch {}
+        oof e
+    }
+    n := copy_rest(&mut src, &mut dst, m.permissions) catch e {
+        src->close() catch {}
+        dst->close() catch {}
+        oof e
+    }
+    src->close() catch {}
+    dst->close()!
+    n
+}
+
+/// Copies `from` from its position to the end into `to`, then gives `to` the permission bits `permissions` (an
+/// existing file keeps its own when it is opened). Returns the number of bytes copied. Both files stay open.
+u64 copy_rest(&mut sal_fs::File from, &mut sal_fs::File to, u32 permissions) !FsErr {
+    mut [u8; 16384] buf = [0; 16384]
+    mut u64 total = 0
+    loop {
+        n := from.read(&mut buf)!
+        if n == 0 || n > buf.len { break }
+        if n <= buf.len { write_every(to, buf[..n])! }
+        total +|= n as u64
+    }
+    to.set_permissions(permissions)!
+    total
+}
 
 /// The names of the entries of the directory `p` (without `.` and `..`), in the order the system lists them (not
 /// sorted). Opens and closes the directory itself. Errors: `NOT_FOUND`, `NOT_DIR`, `DENIED`, `OTHER`.
