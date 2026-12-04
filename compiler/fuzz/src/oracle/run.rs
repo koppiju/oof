@@ -54,7 +54,7 @@ impl Config {
     fn args(self) -> [&'static str; 6] {
         [
             if self.hbc == HbcMode::Full { "full" } else { "optimized" },
-            if self.repr == OwnershipRepr::Parent { "parent" } else { "label" },
+            self.repr.name(),
             if self.metadata == Metadata::Table { "table" } else { "header" },
             if self.fusion { "fused" } else { "unfused" },
             match self.mirrors {
@@ -87,13 +87,13 @@ impl Config {
 }
 
 /// Entry point of the `compile-worker` subcommand:
-/// `<file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused> <off|walk> <pinned|unpinned>`.
+/// `<file> <exe> <full|optimized> <parent|label|descent> <table|header> <fused|unfused> <off|walk> <pinned|unpinned>`.
 /// Prints the diagnostics to stderr and exits with 0 (compiled), [`EXIT_REJECTED`] or [`EXIT_CC_FAILED`]; a compiler
 /// panic exits with Rust's panic status.
 pub fn compile_worker(args: &[String]) -> i32 {
     let [file, exe, hbc, repr, metadata, fusion, mirrors, pins] = args else {
         eprintln!(
-            "usage: compile-worker <file> <exe> <full|optimized> <parent|label> <table|header> <fused|unfused> \
+            "usage: compile-worker <file> <exe> <full|optimized> <parent|label|descent> <table|header> <fused|unfused> \
              <off|walk> <pinned|unpinned>"
         );
         return 2;

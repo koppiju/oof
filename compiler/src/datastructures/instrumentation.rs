@@ -66,16 +66,17 @@ pub enum HbcMode {
 /// differ in what is stored per object and in what a check and a move of an owner cost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OwnershipRepr {
-    /// every object stores its ownership parent (`--ownership-repr=parent`, default): moving an owner costs O(1),
-    /// a check walks the parent chain from the destination, O(depth)
-    #[default]
+    /// every object stores its ownership parent (`--ownership-repr=parent`): moving an owner costs O(1), a check
+    /// walks the parent chain from the destination, O(depth)
     Parent,
     /// every object stores its ownership root (`--ownership-repr=label`): a check compares one label, O(1); moving
     /// an owner relabels the moved subtree, O(size of the subtree), unless its root does not change
     Label,
-    /// nothing is stored (`--ownership-repr=descent`): a check descends the subtree of the moved value and looks
-    /// for the destination, O(size of the moved subtree); moving an owner costs nothing. Checks that would have to
-    /// read shared-mutable storage fall back to ownership parents (`passes::hbc::ownership::descent`).
+    /// nothing is stored (`--ownership-repr=descent`, default since the metadata lives in a table, D191): a check
+    /// descends the subtree of the moved value and looks for the destination, O(size of the moved subtree); moving
+    /// an owner costs nothing. Checks that would have to read shared-mutable storage fall back to ownership parents
+    /// (`passes::hbc::ownership::descent`).
+    #[default]
     Descent,
     /// ownership parents as in `parent`, and a check runs the walk up from the destination and the descent of the
     /// moved value in turn (`--ownership-repr=interleaved`): O(min(depth of the destination, size of the moved
@@ -100,6 +101,11 @@ impl OwnershipRepr {
     /// The representation named on the command line (one of [`Self::names`]).
     pub fn from_name(name: &str) -> Option<OwnershipRepr> {
         Self::NAMED.iter().find(|(n, _)| *n == name).map(|(_, repr)| *repr)
+    }
+
+    /// The name of the representation on the command line.
+    pub fn name(self) -> &'static str {
+        Self::NAMED.iter().find(|(_, repr)| *repr == self).map_or("parent", |(name, _)| *name)
     }
 
     /// Whether the header word of the ownership forest holds the root label of the object (otherwise its parent).

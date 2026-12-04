@@ -1,6 +1,7 @@
 //! Header layouts: the metadata fields the header of the heap roots of each type holds.
 
 use super::*;
+use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::layout::HeaderLayout::{self, Count, Full, Views};
 
 /// The heap root types with less than the full header and their layouts: `T` for objects, `[E]` for element
@@ -74,14 +75,15 @@ fn uncounted_roots_of_a_checked_group_lose_their_header() {
 
 #[test]
 fn ownership_operations_keep_the_headers_of_the_whole_tree() {
-    // the `O` check in `link` walks the ancestors of `from`: `Node`, and `List`, which can own a `Node`; the
-    // unrelated `Leaf` is in no ownership tree with them
-    let o = run(&format!(
+    // with ownership parents, the `O` check in `link` walks the ancestors of `from`: `Node`, and `List`, which can
+    // own a `Node`; the unrelated `Leaf` is in no ownership tree with them
+    let parents = super::super::Settings { ownership_repr: OwnershipRepr::Parent, ..HbcMode::Optimized.into() };
+    let o = run_with(&format!(
         "{NODE}struct List(?*mut Node head)\n@copy struct Leaf(i32 x)\n\
          u0 link(&mut Node from, *mut Node to) {{ from.next = some(to) }}\n\
          u8 main() {{ mut l := new List(some(new Node(1, none)))\n link(&mut *l.head?!, new Node(2, none))\n\
          leaf := new Leaf(1)\n 0 }}"
-    ));
+    ), parents);
     assert!(!o.all_proven("link", RtKind::OwnershipCheck));
     assert_eq!((layout(&o, "Node"), layout(&o, "List")), (Full, Full), "{:?}", layouts(&o));
     assert!(has(&o, "Leaf"), "{:?}", layouts(&o));

@@ -66,7 +66,7 @@ A root has only the metadata that some check may inspect. If no check can inspec
 
 ### Where the metadata lives
 
-*Research branch `research/header-free-rt`; not in a released version.* The metadata is **not part of the object**.
+*Preview (D191), not in a released version yet.* The metadata is **not part of the object**.
 Every value has exactly the layout of its type, as a C compiler would lay out the corresponding struct:
 
 - a heap object `*T` is an allocation of `sizeof(T)` bytes with nothing in front of it;
