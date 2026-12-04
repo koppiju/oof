@@ -1,0 +1,42 @@
+//@ panic: L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// After a pinned window (`touch`: two calls that receive the same link) the entry is the newest of the list, so
+// the list still links to it: destroying it must fail. The window netted the updates of its count and applied
+// them when it ended, so the lifetime check sees the link.
+struct Entry(i64 key, ?&mut Entry newer, ?&mut Entry older)
+
+struct Recency(?&mut Entry newest, ?&mut Entry oldest)
+
+impl Recency {
+    u0 mut.unlink(&mut Entry e) {
+        if some(o) = e.older { o.newer = e.newer } else { this.oldest = e.newer }
+        if some(n) = e.newer { n.older = e.older } else { this.newest = e.older }
+        e.newer = none
+        e.older = none
+    }
+
+    u0 mut.link_front(&mut Entry e) {
+        e.older = this.newest
+        e.newer = none
+        if some(n) = this.newest { n.newer = some(e) } else { this.oldest = some(e) }
+        this.newest = some(e)
+    }
+
+    u0 mut.touch(&mut Entry e) {
+        this.unlink(e)
+        this.link_front(e)
+    }
+}
+
+u8 main() {
+    mut r := Recency(none, none)
+    mut xs := new [*mut Entry]
+    xs.push(new Entry(1, none, none))
+    xs.push(new Entry(2, none, none))
+    r.link_front(&mut *xs[0])
+    r.link_front(&mut *xs[1])
+    r.touch(&mut *xs[0])
+    r.unlink(&mut *xs[1])
+    discard xs.pop()
+    discard xs.pop()
+    0
+}

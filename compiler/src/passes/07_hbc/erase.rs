@@ -94,6 +94,7 @@ mod tests {
             lenders: Default::default(),
             lending_flags: Default::default(),
             locks: Default::default(),
+            pinned: Vec::new(),
         };
         let ids: HashSet<InstrId> = [id(RtKind::LinkCount, 0), id(RtKind::LifetimeCheck, 0)].into();
         remove(&mut body, &ids);
@@ -129,6 +130,7 @@ mod tests {
             lenders: Default::default(),
             lending_flags: Default::default(),
             locks: Default::default(),
+            pinned: Vec::new(),
         };
         remove(&mut body, &HashSet::from([id]));
         let [st] = body.blocks[0].statements.as_slice() else { panic!("the test is replaced") };

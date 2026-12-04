@@ -17,7 +17,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 |---|---|
 | `--seed S` | seed of the first program; program `i` of the campaign uses seed `S + i` (default 1) |
 | `--count N` | number of programs (default 100) |
-| `--jobs J` | parallel jobs (default 4); each job runs one program at a time (9 compilations + 9 runs) |
+| `--jobs J` | parallel jobs (default 4); each job runs one program at a time (11 compilations + 11 runs) |
 | `--statements N` | approximate maximum number of statements per program (default 36) |
 | `--context-weight W` | weight of context blocks among the statements (default 5; e.g. 20 for a campaign on contexts) |
 | `--graph-percent P` | percentage of programs with graph and callback scenarios (default 30; e.g. 100 for a campaign on them) |
@@ -44,10 +44,11 @@ generator), every violation signature with the seeds that showed it, and the sav
 
 ## Oracle
 
-Every program is compiled in nine configurations — `--hbc=full` and `--hbc=optimized`, each with
+Every program is compiled in eleven configurations — `--hbc=full` and `--hbc=optimized`, each with
 `--ownership-repr=parent`, with `--ownership-repr=label`, with `--ownership-repr=parent --metadata=header` (the
-metadata of roots in headers instead of the table of the runtime) and with `--ownership-repr=parent
---mirror-tier=off` (no ownership walk along mirrored back links), and `--hbc=optimized --no-count-fusion` — with
+metadata of roots in headers instead of the table of the runtime), with `--ownership-repr=parent
+--mirror-tier=off` (no ownership walk along mirrored back links) and with `--no-pins` (no pinned windows), and
+`--hbc=optimized --no-count-fusion` — with
 `OOFC_CFLAGS="-fsanitize=address,undefined ..."`,
 and run with `ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=1` (on macOS without `detect_leaks`: there is
 no LeakSanitizer there, so leaks are not found). The compiler itself runs in a child
@@ -66,6 +67,7 @@ A program violates the guarantee if
 | `metadata-divergence` | the program behaves differently with the metadata of roots in the table and in headers |
 | `fusion-divergence` | the optimized program behaves differently with and without count fusion |
 | `mirror-divergence` | the program behaves differently with and without the ownership walk along mirrored back links |
+| `pin-divergence` | the program behaves differently with and without pinned windows (`--no-pins`) |
 | `spurious-refutation` | the optimized analysis rejects the program (`check ... always fails`, or an access that conflicts with a running context), but the full instrumentation runs the refuted statement without failing (confirmed by re-running with a marker printed before it; a refuted check that may lie in a `catch` fallback, or after a possible early exit from its block, is not confirmed this way and not reported) |
 | `optimized-only-rejection`, `full-only-rejection` | the modes disagree on whether the program is valid for another reason |
 

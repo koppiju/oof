@@ -147,6 +147,9 @@ impl Cx<'_> {
         if let TyKind::Fallible { .. } = self.kind(body.local(RETURN_PLACE).ty) {
             let _ = writeln!(out, "    {}.err = 0;", local_expr(&f, RETURN_PLACE));
         }
+        for k in 0..body.pinned.len() {
+            let _ = writeln!(out, "    oofrt_pin_state oof_pin_{k};");
+        }
         for (i, block) in body.blocks.iter().enumerate() {
             f.last_r_site = None;
             f.at = (i, 0);

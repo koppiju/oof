@@ -18,6 +18,7 @@ mod lifetime;
 mod lock_order;
 mod mirrors;
 mod ownership;
+mod pins;
 mod ranges;
 mod regions;
 mod sealed;

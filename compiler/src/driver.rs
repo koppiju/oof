@@ -49,6 +49,9 @@ pub struct Options {
     pub no_count_fusion: bool,
     /// `--mirror-tier`: how much back links are found through their mirrors (`hbc::mirrors`)
     pub mirror_tier: MirrorTier,
+    /// `--no-pins`: apply every link-count update where it happens instead of netting the updates of one root
+    /// across chains of calls (`hbc::pins`); for measuring what pinned windows save
+    pub no_pins: bool,
     /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
     /// `lock` blocks, D141; the checks of `assume` statements, D157)
     pub report_explicit: bool,
@@ -208,6 +211,7 @@ pub fn back_end(
         metadata: options.metadata,
         count_fusion: !options.no_count_fusion,
         mirror_tier: options.mirror_tier,
+        pins: !options.no_pins,
     };
     let mut hbc = hbc::run(program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
@@ -331,10 +335,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--mirror-tier=off|walk] \
+                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--mirror-tier=off|walk] \
                      [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--mirror-tier=off|walk] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--mirror-tier=off|walk] \
                      [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -419,6 +423,7 @@ impl Job {
             "--warnings=error" => self.deny_warnings = true,
             "--warnings=warn" => self.deny_warnings = false,
             "--no-count-fusion" => self.options.no_count_fusion = true,
+            "--no-pins" => self.options.no_pins = true,
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
                     format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")
@@ -642,6 +647,7 @@ mod tests {
             "--no-cycle-checks",
             "--no-atomic-locks",
             "--no-count-fusion",
+            "--no-pins",
             "--diagnostics=plain",
             "--warnings=error",
         ];
@@ -654,6 +660,7 @@ mod tests {
         assert!(job.options.no_cycle_checks);
         assert!(job.options.no_atomic_locks);
         assert!(job.options.no_count_fusion);
+        assert!(job.options.no_pins);
         assert_eq!(job.style, DiagStyle::Plain);
         assert!(job.deny_warnings);
         assert_eq!(job.apply_flag("main.oof"), Ok(false));

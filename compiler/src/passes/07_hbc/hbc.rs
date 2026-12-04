@@ -49,6 +49,7 @@
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
 //! | [`stack`] | stack use: recursion with a proven depth, and the stack checks (`P`) of the other cycles of the call graph (in every mode, not in the table) |
 //! | [`mirrors`] | the back links found through their mirrors, which ownership checks follow (not in the table) |
+//! | [`pins`] | chains of calls across which the count updates of one root are netted (not in the table) |
 //!
 //! **Phases** (see [`Hbc::optimize`]): checks other than `L`/`R` are classified and erased first; then the
 //! bookkeeping they alone observe (`o`, `a`) is erased (Observation 2 of the design notes: bookkeeping only
@@ -90,6 +91,7 @@ pub(crate) mod linear_globals;
 pub(crate) mod midpoint;
 pub(crate) mod mirrors;
 pub(crate) mod ownership;
+pub(crate) mod pins;
 pub(crate) mod promises;
 pub(crate) mod resizes;
 pub(crate) mod ranges;
@@ -155,6 +157,8 @@ pub struct Settings {
     pub count_fusion: bool,
     /// how much mirrors are used ([`mirrors`]; `--mirror-tier`)
     pub mirror_tier: MirrorTier,
+    /// whether the count updates of a root are netted across chains of calls ([`pins`]; `--no-pins` turns it off)
+    pub pins: bool,
 }
 
 impl Default for Settings {
@@ -167,6 +171,7 @@ impl Default for Settings {
             metadata: Metadata::default(),
             count_fusion: true,
             mirror_tier: MirrorTier::default(),
+            pins: true,
         }
     }
 }
@@ -257,6 +262,9 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         })
         .collect();
     let mirrors = mirrors::plan(&rel, &mir.bodies, settings.mirror_tier, settings.metadata, settings.ownership_repr);
+    if settings.pins {
+        pins::plan(&rel, &mut mir.bodies, settings.metadata);
+    }
     HbcOutput {
         table: InstrTable {
             mode: settings.mode,

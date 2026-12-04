@@ -155,6 +155,7 @@ impl B {
             lenders: Default::default(),
             lending_flags: Default::default(),
             locks: Default::default(),
+            pinned: Vec::new(),
         };
         B { body, cur: BlockId(0), span: Span::default() }
     }
