@@ -325,7 +325,37 @@ impl<'p> Checker<'p> {
     pub(super) fn check_abort(&mut self, e: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let operator = Span::new(span.hi.saturating_sub(2), span.hi);
         let Some(fc) = self.check_fallible_call(e, "`!!`", Some(operator)) else { return self.error_expr(span, origin) };
-        self.handled(fc, Handler::Abort, span, origin)
+        let handler = self.abort_text(fc.errset, span, origin).unwrap_or(Handler::Abort);
+        self.handled(fc, handler, span, origin)
+    }
+
+    /// The handler of `call!!` for an error held as a value whose type implements `Fmt` (D228): the panic prints the
+    /// error's text, `error.to_str()` of a hidden binding. `None` for other errors (named by their id or type).
+    fn abort_text(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
+        let fmt = self.lang.fmt?;
+        if self.is_set_like(error_ty) || !self.implements(error_ty, fmt) {
+            return None;
+        }
+        const NAME: &str = "<error>";
+        self.b.push_scope();
+        let binding = self.b.add_local(NAME, error_ty, false, LocalKind::Binding, span);
+        self.declare_local(NAME, binding, span);
+        let ident = |name: &str| ast::Ident { name: name.to_string(), span };
+        let receiver = ast::Expr {
+            id: origin,
+            kind: ast::ExprKind::Path { path: ast::Path { segments: vec![ident(NAME)], span }, type_args: vec![] },
+            span,
+        };
+        let call = ast::ExprKind::MethodCall {
+            receiver: Box::new(receiver),
+            op: ast::CallOp { moves: false, span },
+            name: ident("to_str"),
+            type_args: vec![],
+            args: vec![],
+        };
+        let text = self.check_expr(&ast::Expr { id: origin, kind: call, span }, Expect::None);
+        self.b.pop_scope();
+        Some(Handler::AbortWithText { binding, text })
     }
 
     /// A handled call whose value on success is the call's value.

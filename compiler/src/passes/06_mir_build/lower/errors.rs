@@ -79,7 +79,24 @@ impl Builder<'_, '_> {
                     Some(f) => items::item_path(self.tcx.program, f),
                     None => "a function pointer".to_string(),
                 };
-                let panic = TerminatorKind::PanicError { error, call: Some(callee), traced: true };
+                let panic = TerminatorKind::PanicError { error, call: Some(callee), traced: true, text: None };
+                self.at_operator(2, |b| b.terminate(panic));
+            }
+            // the error moved into `binding`, its text formatted, then the panic (which destroys nothing)
+            Handler::AbortWithText { binding, text } => {
+                let callee = match self.hir.called_fn(call) {
+                    Some(f) => items::item_path(self.tcx.program, f),
+                    None => "a function pointer".to_string(),
+                };
+                let held = self.declare(binding);
+                self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(error)));
+                let text = Operand::Move(self.eval_to_temp(text));
+                let panic = TerminatorKind::PanicError {
+                    error: Operand::Copy(Place::local(held)),
+                    call: Some(callee),
+                    traced: true,
+                    text: Some(text),
+                };
                 self.at_operator(2, |b| b.terminate(panic));
             }
         }
@@ -202,7 +219,7 @@ impl Builder<'_, '_> {
     pub(super) fn panic_with_error(&mut self, error: ExprId) {
         let traced = !self.names_error_id(error);
         let op = self.raised_error(error);
-        self.terminate(TerminatorKind::PanicError { error: op, call: None, traced });
+        self.terminate(TerminatorKind::PanicError { error: op, call: None, traced, text: None });
     }
 
     /// Whether the error expression `error` is a new error rather than one held by a value: it names an error id

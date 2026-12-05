@@ -57,7 +57,7 @@ impl Cx<'_> {
             }
             TerminatorKind::Panic(msg) => format!("{};", self.panic_call(f, msg, origin)),
             // an error that is no variant id is named by its type (D228)
-            TerminatorKind::PanicError { error, call, traced }
+            TerminatorKind::PanicError { error, call, traced, text }
                 if let Some(ty) = self.held_error_ty(f, error) =>
             {
                 let name = c_str(format!("of type `{}`", self.ty_text(ty)).as_bytes());
@@ -65,9 +65,18 @@ impl Cx<'_> {
                 let (file, line, col) = self.location(f.module, origin.span.lo);
                 let traced_id = if *traced { "1" } else { "0" };
                 let file = c_str(file.as_bytes());
-                format!("oofrt_panic_error({traced_id}, {name}, {callee}, {file}, {line}, {col});")
+                // the text of the error, a `[char]` (D228)
+                let (data, len) = match text {
+                    Some(t) => {
+                        let ty = self.operand_ty(f, t);
+                        let v = self.operand(f, t, ty);
+                        (format!("(const uint8_t *)({v}).data"), format!("({v}).len"))
+                    }
+                    None => ("NULL".to_string(), "0".to_string()),
+                };
+                format!("oofrt_panic_error_text({traced_id}, {name}, {data}, {len}, {callee}, {file}, {line}, {col});")
             }
-            TerminatorKind::PanicError { error, call, traced } => {
+            TerminatorKind::PanicError { error, call, traced, .. } => {
                 let names = self.error_names(true);
                 let e = self.operand(f, error, None);
                 let callee = call.as_ref().map(|c| c_str(c.as_bytes())).unwrap_or_else(|| "NULL".into());

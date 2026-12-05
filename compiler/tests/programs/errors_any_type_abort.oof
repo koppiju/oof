@@ -1,6 +1,7 @@
-//@ panic: unhandled error of type `[char]` from call to check
-//@ stderr: errors_any_type_abort.oof:6:9 in check
-// `!!` on an error held as a value (D228) names its type; the trace shows where it was raised.
+//@ panic: unhandled error of type `[char]` from call to check: zero
+//@ stderr: errors_any_type_abort.oof:7:9 in check
+// `!!` on an error held as a value (D228) names its type and prints its value (by `Fmt`); the trace shows where it
+// was raised.
 u0 check(u32 n) ![char] {
     if n == 0 {
         oof "zero"

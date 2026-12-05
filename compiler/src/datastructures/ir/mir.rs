@@ -660,8 +660,9 @@ pub enum TerminatorKind {
     Panic(String),
     /// a panic naming the error id `error` (`docs/language-reference/src/errors.md#panics`): "unhandled error `Set::ID` from call to
     /// `call`" for a failed call handled by `!!`, "error `Set::ID`" for `oof e!!` (`call` is `None`). `traced`: the
-    /// error may have a trace to print (D227) — not for `oof::E!!`, which panics with a new error
-    PanicError { error: Operand, call: Option<String>, traced: bool },
+    /// error may have a trace to print (D227) — not for `oof::E!!`, which panics with a new error. `text`: the
+    /// formatted value (a `[char]`) of an error held as a value, printed after its type (D228)
+    PanicError { error: Operand, call: Option<String>, traced: bool, text: Option<Operand> },
     /// statically unreachable
     Unreachable,
 }

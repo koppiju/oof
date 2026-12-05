@@ -31,7 +31,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Any type can be an error type (D228): `u0 check(u32 n) ![char]` fails with text, `!ParseErr` may be an enum
   with payloads or a struct. `oof e` converts `e` to the error type (`oof "zero"`), `catch e` binds the error as
   an owned value, `catch { .. }` destroys it (an error for a linear error type), `!` forwards into the same error
-  type, `!!` names the type in the panic, and traces record raises (`oof value`) and rethrows (`oof e`). Error
+  type, `!!` names the type in the panic and prints the value if its type implements `Fmt` ("unhandled error of
+  type `[char]` from call to check: zero"), and traces record raises (`oof value`) and rethrows (`oof e`). Error
   types that are `u0`, generic or hold links are errors that say why. Enum sets keep their one-word error; other
   errors are held next to the error word.
 - Results are values (D228): a call's outcome is stored where a result is expected (`r := f()`,
