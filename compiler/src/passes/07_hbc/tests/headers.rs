@@ -126,3 +126,53 @@ fn shared_mutable_objects_keep_the_full_header() {
     assert_eq!(layout(&o, "Tree"), HeaderLayout::None, "{:?}", layouts(&o));
     assert_eq!(layout(&o, "Counter"), Full, "{:?}", layouts(&o));
 }
+
+/// The names of the start root types.
+fn start_roots(o: &Out) -> Vec<String> {
+    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    o.hbc.headers.start_roots().map(|t| tcx.ty_str(t)).collect()
+}
+
+/// A list whose nodes are linked as whole objects (`List.tail`), destroyed while it may be linked.
+const LINKED: &str = "struct Node(i64 v, ?*mut Node next)\n\
+    struct List(?*mut Node head, ?&mut Node tail)\n\
+    u0 fill(&mut List l) { l.head = some(new Node(1, none))\n if some(h) = &mut l.head { l.tail = some(&mut *h) } }\n";
+
+/// Runs `src` without the inferred object invariants, which would prove the checks of [`LINKED`] and leave its
+/// nodes without a count.
+fn run_counted(src: &str) -> Out {
+    run_with(src, super::super::Settings { object_invariants: false, ..super::per_analysis(HbcMode::Optimized) })
+}
+
+#[test]
+fn objects_linked_only_as_a_whole_are_start_roots() {
+    let o = run_counted(&format!("{LINKED}u8 main() {{ mut x := List(none, none)\n fill(&mut x)\n x.tail = none\n x.head = none\n 0 }}"));
+    assert_eq!(layout(&o, "Node"), Count, "{:?}", layouts(&o));
+    assert_eq!(start_roots(&o), ["Node"]);
+}
+
+#[test]
+fn a_counted_link_into_an_object_keeps_it_registered() {
+    // `Cell.at` stores a link to the field `v` of a node: a counted link that points inside the object
+    let o = run_counted(&format!(
+        "{LINKED}struct Cell(?&mut i64 at)\n\
+         u8 main() {{ mut x := List(none, none)\n fill(&mut x)\n mut c := new Cell(none)\n \
+         if some(h) = &mut x.head {{ c.at = some(&mut h.v) }}\n c.at = none\n x.tail = none\n x.head = none\n 0 }}"
+    ));
+    assert_eq!(layout(&o, "Node"), Count, "{:?}", layouts(&o));
+    assert!(start_roots(&o).is_empty(), "{:?}", start_roots(&o));
+}
+
+#[test]
+fn headers_have_no_start_roots() {
+    let settings = super::super::Settings {
+        metadata: crate::datastructures::layout::Metadata::Header,
+        object_invariants: false,
+        ..super::per_analysis(HbcMode::Optimized)
+    };
+    let o = run_with(
+        &format!("{LINKED}u8 main() {{ mut x := List(none, none)\n fill(&mut x)\n x.tail = none\n x.head = none\n 0 }}"),
+        settings,
+    );
+    assert!(start_roots(&o).is_empty());
+}

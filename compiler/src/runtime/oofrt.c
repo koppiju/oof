@@ -287,6 +287,13 @@ static oofrt_leaf *oofrt_leaf_at(size_t index) {
     return leaf ? leaf : oofrt_publish((void **)&oofrt_leaves[index], oofrt_map(sizeof *leaf), sizeof *leaf);
 }
 
+oofrt_leaf *oofrt_leaf_for(const void *addr) {
+    if ((uintptr_t)addr >> OOFRT_ADDRESS_BITS) {
+        oofrt_panic("address outside of the metadata table", "<runtime>", 0, 0);
+    }
+    return oofrt_leaf_at((uintptr_t)addr / OOFRT_LEAF_SPAN);
+}
+
 bool oofrt_concurrent;
 
 /* sets or clears the bits of the granules `from` to `to` (inclusive) of a leaf in `bitmap` */

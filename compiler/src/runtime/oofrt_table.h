@@ -283,6 +283,30 @@ static inline void oofrt_count_change_atomic(oofrt_header *h, int change) {
     oofrt_count_widen(h, change, true);
 }
 
+/* the leaf of the megabyte containing `addr`, created if there is none yet */
+oofrt_leaf *oofrt_leaf_for(const void *addr);
+
+/* A start root: a root whose only metadata is its link count, and that counted links only point to at its first
+ * byte. Such a link finds the count in the byte of its address (oofrt_count_at, oofrt_root_at), so the root needs no
+ * bits in the bitmaps: an address inside it has no root. `start` is a multiple of 16; the count is zero. */
+static inline void oofrt_start_enter(void *start) {
+    oofrt_leaf *leaf = (uintptr_t)start >> OOFRT_ADDRESS_BITS ? NULL : oofrt_leaf_of(start);
+    if (!leaf) {
+        leaf = oofrt_leaf_for(start);
+    }
+    leaf->counts[oofrt_granule_of(start)] = OOFRT_ROOT_START;
+}
+
+/* The storage of the start root at `start` ends: clears its count (also one that moved into the `wide` column). */
+static inline void oofrt_start_leave(void *start) {
+    oofrt_leaf *leaf = oofrt_leaf_of(start);
+    size_t g = oofrt_granule_of(start);
+    if ((leaf->counts[g] & OOFRT_COUNT_WIDE) == OOFRT_COUNT_WIDE) {
+        oofrt_column(&leaf->wide)[g] = 0;
+    }
+    leaf->counts[g] = 0;
+}
+
 /* The pin of a pinned window (`hbc::pins`): while `addr` is set, the count updates of links to exactly that address
  * add to `delta` instead of changing a count (`oofrt_retain_at`, `oofrt_release_at`); `oofrt_pin_end` applies the
  * delta. Programs with windows define OOFRT_PINS before including the runtime, so that those updates look at the

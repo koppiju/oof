@@ -477,6 +477,22 @@ static inline void oofrt_free(void *payload, unsigned header_words) {
     }
 }
 
+/* allocates a start root: a root with a link count and nothing else, into which no counted link points except to its
+ * first byte (hybrid borrow checking decides this per type). It is not registered in the bitmaps of the table. */
+static inline void *oofrt_alloc_start(size_t size, size_t align) {
+    void *payload = oofrt_check_oom(oofport_alloc(oofrt_block_size(size, align, 1)));
+    oofrt_start_enter(payload);
+    return payload;
+}
+
+/* frees a root allocated with oofrt_alloc_start */
+static inline void oofrt_free_start(void *payload) {
+    if (payload) {
+        oofrt_start_leave(payload);
+        oofport_free(payload);
+    }
+}
+
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
