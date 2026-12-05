@@ -444,7 +444,7 @@ fn moving_through_an_immutable_link_is_an_error() {
     assert!(e.contains("cannot move the value of the move type `?*Node` out of `*s`: it is reached through the immutable link `&?*Node`"), "{e}");
     let e = single_error(&format!("{NODE}u0 f(&Holder r) {{ x := r.n }}\nu8 main() {{ 0 }}"));
     assert!(e.contains("out of `r.n`: it is reached through the immutable link `&Holder`"), "{e}");
-    // also through an owner reached through the link (owners pass on the mutability of their place)
+    // also through an owner reached through the link (everything reached through an immutable link is frozen)
     let e = single_error(&format!("{NODE}u0 f(&Holder r) {{ x := r.n.next }}\nu8 main() {{ 0 }}"));
     assert!(e.contains("out of `r.n.next`: it is reached through the immutable link `&Holder`"), "{e}");
 }
@@ -888,14 +888,14 @@ fn#2(_1: ?*struct#0) -> i32 {
 
 #[test]
 fn bindings_cannot_be_moved_or_changed_in_a_guard() {
-    let leaf = "copy struct L(i32 v)\nbool eat(*L l) { true }\nu0 bump(&mut L l) { }\n";
+    let leaf = "copy struct L(i32 v)\nbool eat(*mut L l) { true }\nu0 bump(&mut L l) { }\n";
     let cases = [
         ("some(l) if eat(l) => {}", "cannot move out of the binding `l` in a guard"),
         ("some(mut l) if { l.v = 1; true } => {}", "cannot assign to a part of the binding `l` in a guard"),
         ("some(mut l) if { bump(&mut *l); true } => {}", "cannot link mutably to a part of the binding `l` in a guard"),
     ];
     for (arm, msg) in cases {
-        let src = format!("{leaf}u0 f(?*L o) {{ match o {{ {arm}, _ => {{}} }} }}\nu8 main() {{ 0 }}");
+        let src = format!("{leaf}u0 f(?*mut L o) {{ match o {{ {arm}, _ => {{}} }} }}\nu8 main() {{ 0 }}");
         let e = single_error(&src);
         assert!(e.starts_with(msg), "{arm}: {e}");
     }

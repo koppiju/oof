@@ -32,7 +32,7 @@ fn assume_condition_must_not_move() {
     ok(src);
     err(
         "u8 main() { o := new 5\n assume o == o\n 0 }",
-        "the condition of `assume` must be free of side effects, but it moves a value of the move type `*i32`",
+        "the condition of `assume` must be free of side effects, but it moves a value of the move type `*mut i32`",
     );
 }
 

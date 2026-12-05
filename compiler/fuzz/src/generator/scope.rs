@@ -222,8 +222,11 @@ impl Scope {
                     child(text.clone(), text, t.clone(), p.mutable, Some(i), false)
                 })
                 .collect(),
+            // the target of a `*mut T` is mutable unless the owner is frozen, which needs an immutable link on the
+            // path: a place reached without links is never frozen
             Ty::Owner(t) => {
-                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), p.mutable, None, false)]
+                let mutable = p.mutable || p.tracked;
+                vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), mutable, None, false)]
             }
             Ty::Link(m, t) => {
                 vec![child(format!("*{}", p.access), p.access.clone(), (**t).clone(), *m, None, true)]

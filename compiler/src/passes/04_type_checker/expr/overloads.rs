@@ -320,10 +320,8 @@ impl<'p> Checker<'p> {
                 }
             }
         }
-        if let Some(expected) = g.expected
-            && subst.iter().any(Option::is_none)
-        {
-            self.match_ty(g.result, expected, &mut subst);
+        if let Some(expected) = g.expected {
+            self.match_expected_result(g, expected, &mut subst);
         }
         let ty_args = self.finish_inference(g.owner, subst, span);
         for i in pending {
@@ -332,6 +330,21 @@ impl<'p> Checker<'p> {
             ids[i] = self.coerce_because(ids[i], t, because);
         }
         (ids, ty_args)
+    }
+
+    /// Completes the type arguments `subst` inferred from the arguments with the expected type of the result. A type
+    /// argument inferred as a new owner `*mut T` (or `?*mut T`) is frozen if the expected type asks for `*T`
+    /// (`Pair[u8, *i32] p = Pair(7, new 40)`): the argument freezes on the way.
+    fn match_expected_result(&mut self, g: &CandGenerics, expected: TyId, subst: &mut [Option<TyId>]) {
+        let mut from_expected = vec![None; subst.len()];
+        self.match_ty(g.result, expected, &mut from_expected);
+        for (s, e) in subst.iter_mut().zip(from_expected) {
+            match (*s, e) {
+                (None, e) => *s = e,
+                (Some(a), Some(e)) if self.freezes(a, e, false) => *s = Some(e),
+                _ => {}
+            }
+        }
     }
 
     /// The parameter types and type arguments of a candidate for already checked arguments `ids` (matched to the

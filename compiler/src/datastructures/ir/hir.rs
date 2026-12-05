@@ -186,6 +186,8 @@ pub enum Coercion {
     NumericWiden,
     /// `&mut T` → `&T`, `[]mut T` → `[]T`
     LinkWeaken,
+    /// `*mut T` → `*T`, `?*mut T` → `?*T` (the representation is unchanged)
+    Freeze,
     /// owner place `*T` → link `&T` / `&mut T` to its target
     OwnerToLink,
     /// `?*T` place → `?&T` / `?&mut T`

@@ -42,7 +42,7 @@ fn a_repeated_assumption_is_proven_with_a_warning() {
 
 #[test]
 fn a_test_in_an_if_proves_the_checks_of_its_branch() {
-    let o = run(&format!("{PEER}u0 f(*Node n) {{ if unlinked(n) {{ discard n }} }}\nu8 main() {{ 0 }}"));
+    let o = run(&format!("{PEER}u0 f(*mut Node n) {{ if unlinked(n) {{ discard n }} }}\nu8 main() {{ 0 }}"));
     let v = o.verdicts("f", RtKind::LifetimeCheck);
     assert!(v.contains(&Verdict::Proven), "the destruction in the branch is proven: {v:?}");
 }

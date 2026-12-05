@@ -36,13 +36,13 @@ fn ownership_escaped_link_is_not_fresh() {
 
 #[test]
 fn ownership_disjoint_local_roots() {
-    let o = run(&format!("{NODE}u0 join(*Node a, *Node b) {{ mut z := a\n z.next = some(b) }}\nu8 main() {{ 0 }}"));
+    let o = run(&format!("{NODE}u0 join(*mut Node a, *mut Node b) {{ mut z := a\n z.next = some(b) }}\nu8 main() {{ 0 }}"));
     assert!(o.all_proven("join", RtKind::OwnershipCheck));
 }
 
 #[test]
 fn ownership_through_parameter_link_stays() {
-    let o = run(&format!("{NODE}u0 link(&mut Node from, *Node to) {{ from.next = some(to) }}\nu8 main() {{ 0 }}"));
+    let o = run(&format!("{NODE}u0 link(&mut Node from, *mut Node to) {{ from.next = some(to) }}\nu8 main() {{ 0 }}"));
     assert!(o.reasons("link", RtKind::OwnershipCheck).contains(&ReasonKind::Parameter));
     // the parent updates observed by the remaining check stay
     assert!(o.verdicts("link", RtKind::ParentUpdate).iter().any(|v| *v != Verdict::Proven));
@@ -59,7 +59,7 @@ fn parent_updates_erased_without_ownership_checks() {
 fn put_back(between: &str) -> String {
     format!(
         "{NODE}u0 touch(&mut Node n) {{ }}\n\
-         u0 bump(&mut Node n, &mut Node m) {{ mut ?*Node l = n.next\n\
+         u0 bump(&mut Node n, &mut Node m) {{ mut ?*mut Node l = n.next\n\
          if some(mut x) = l {{ {between}\n n.next = some(x) }} }}\n\
          u8 main() {{ 0 }}"
     )
@@ -87,7 +87,7 @@ fn ownership_put_back_after_install_stays() {
 #[test]
 fn ownership_install_into_other_container_stays() {
     let o = run(&format!(
-        "{NODE}u0 move_next(&mut Node n, &mut Node m) {{ mut ?*Node l = n.next\n\
+        "{NODE}u0 move_next(&mut Node n, &mut Node m) {{ mut ?*mut Node l = n.next\n\
          if some(x) = l {{ m.next = some(x) }} }}\n\
          u8 main() {{ 0 }}"
     ));
@@ -97,20 +97,20 @@ fn ownership_install_into_other_container_stays() {
 #[test]
 fn ownership_put_back_through_reassigned_link_stays() {
     let o = run(&format!(
-        "{NODE}u0 f(&mut Node n, &mut Node m) {{ mut &mut Node c = n\n mut ?*Node l = c.next\n c = m\n\
+        "{NODE}u0 f(&mut Node n, &mut Node m) {{ mut &mut Node c = n\n mut ?*mut Node l = c.next\n c = m\n\
          if some(x) = l {{ c.next = some(x) }} }}\nu8 main() {{ 0 }}"
     ));
     assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
 }
 
 /// A tree node type used by the tests of the ancestor and sibling rules.
-const TREE: &str = "@affine struct Tree(i32 v, ?*Tree left, ?*Tree right)\n";
+const TREE: &str = "@affine struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)\n";
 
 /// The ancestor rule: an owner taken from below the destination can be installed there (unlinking a list node).
 #[test]
 fn ownership_install_above_the_place_of_origin() {
     let o = run(&format!(
-        "{NODE}u0 unlink(&mut Node p) {{ mut ?*Node victim = p.next\n\
+        "{NODE}u0 unlink(&mut Node p) {{ mut ?*mut Node victim = p.next\n\
          if some(mut v) = victim {{ p.next = v.next }} }}\nu8 main() {{ 0 }}"
     ));
     assert!(o.all_proven("unlink", RtKind::OwnershipCheck));
@@ -121,8 +121,8 @@ fn ownership_install_above_the_place_of_origin() {
 #[test]
 fn ownership_rotation_through_a_cursor_link() {
     let o = run(&format!(
-        "{TREE}u0 rotate(&mut ?*Tree slot) {{ mut ?*Tree taken = *slot\n\
-         if some(mut n) = taken {{ mut ?*Tree lo = n.left\n\
+        "{TREE}u0 rotate(&mut ?*mut Tree slot) {{ mut ?*mut Tree taken = *slot\n\
+         if some(mut n) = taken {{ mut ?*mut Tree lo = n.left\n\
          if some(mut l) = lo {{ n.left = l.right\n l.right = some(n)\n *slot = some(l) }}\n\
          else {{ *slot = some(n) }} }} }}\n\
          u8 main() {{ 0 }}"
@@ -139,7 +139,7 @@ fn swing(body: &str) -> String {
 /// also through a link derived from the object.
 #[test]
 fn ownership_install_beside_the_place_of_origin() {
-    let o = run(&swing("mut ?*Tree l = t.left\n if some(x) = l { if some(r) = &mut t.right { r.left = some(x) } }"));
+    let o = run(&swing("mut ?*mut Tree l = t.left\n if some(x) = l { if some(r) = &mut t.right { r.left = some(x) } }"));
     assert!(o.all_proven("swing", RtKind::OwnershipCheck));
 }
 
@@ -147,7 +147,7 @@ fn ownership_install_beside_the_place_of_origin() {
 /// the destination lies inside the moved value itself.
 #[test]
 fn ownership_derived_link_is_forgotten_when_owners_are_moved_out() {
-    let o = run(&swing("if some(r) = &mut t.right { mut ?*Tree x = t.right\n if some(y) = x { r.left = some(y) } }"));
+    let o = run(&swing("if some(r) = &mut t.right { mut ?*mut Tree x = t.right\n if some(y) = x { r.left = some(y) } }"));
     assert!(!o.reasons("swing", RtKind::OwnershipCheck).is_empty());
 }
 
@@ -155,7 +155,7 @@ fn ownership_derived_link_is_forgotten_when_owners_are_moved_out() {
 #[test]
 fn ownership_install_below_an_unrelated_base_stays() {
     let o = run(&swing(
-        "mut ?*Tree l = other.left\n if some(x) = l { if some(r) = &mut t.right { r.left = some(x) } }",
+        "mut ?*mut Tree l = other.left\n if some(x) = l { if some(r) = &mut t.right { r.left = some(x) } }",
     ));
     assert!(!o.reasons("swing", RtKind::OwnershipCheck).is_empty());
 }
@@ -164,13 +164,13 @@ fn ownership_install_below_an_unrelated_base_stays() {
 #[test]
 fn ownership_install_beside_after_foreign_install_stays() {
     let o = run(&swing(
-        "mut ?*Tree l = t.left\n if some(mut x) = l { x.left = other.left\n \
+        "mut ?*mut Tree l = t.left\n if some(mut x) = l { x.left = other.left\n \
          if some(r) = &mut t.right { r.left = some(x) } }",
     ));
     assert!(!o.reasons("swing", RtKind::OwnershipCheck).is_empty());
     // owners that come from below the same base keep the fact
     let o = run(&swing(
-        "mut ?*Tree l = t.left\n if some(mut x) = l { x.left = t.right\n t.right = some(x) }",
+        "mut ?*mut Tree l = t.left\n if some(mut x) = l { x.left = t.right\n t.right = some(x) }",
     ));
     assert!(o.all_proven("swing", RtKind::OwnershipCheck));
 }
@@ -179,8 +179,8 @@ fn ownership_install_beside_after_foreign_install_stays() {
 #[test]
 fn ownership_destination_behind_a_stored_link_stays() {
     let o = run(
-        "@affine struct Tree(i32 v, ?*Tree left, ?&mut Tree other)\n\
-         u0 f(&mut Tree t) { mut ?*Tree l = t.left\n\
+        "@affine struct Tree(i32 v, ?*mut Tree left, ?&mut Tree other)\n\
+         u0 f(&mut Tree t) { mut ?*mut Tree l = t.left\n\
          if some(x) = l { t.other?!.left = some(x) } }\nu8 main() { 0 }",
     );
     assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
@@ -191,14 +191,14 @@ fn ownership_destination_behind_a_stored_link_stays() {
 #[test]
 fn ownership_put_back_of_a_value_owning_shared_storage_stays() {
     let o = run(
-        "@affine struct Inner(?*Node a)\n@affine struct Hold(?*smu Inner held)\n@affine struct Node(i32 v, *smu Hold s)\n\
-         u0 f(&smu Inner l) { lock *l as mut v { mut ?*Node x = v.a\n v.a = x } }\nu8 main() { 0 }",
+        "@affine struct Inner(?*mut Node a)\n@affine struct Hold(?*smu Inner held)\n@affine struct Node(i32 v, *smu Hold s)\n\
+         u0 f(&smu Inner l) { lock *l as mut v { mut ?*mut Node x = v.a\n v.a = x } }\nu8 main() { 0 }",
     );
     assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
     // shared storage that cannot own the destination does not matter
     let o = run(
-        "@affine struct Node(i32 v, ?*Node next, *smu i64 hits)\n\
-         u0 unlink(&mut Node p) { mut ?*Node victim = p.next\n if some(mut v) = victim { p.next = v.next } }\n\
+        "@affine struct Node(i32 v, ?*mut Node next, *smu i64 hits)\n\
+         u0 unlink(&mut Node p) { mut ?*mut Node victim = p.next\n if some(mut v) = victim { p.next = v.next } }\n\
          u8 main() { 0 }",
     );
     assert!(o.all_proven("unlink", RtKind::OwnershipCheck));
@@ -209,7 +209,7 @@ fn ownership_put_back_of_a_value_owning_shared_storage_stays() {
 fn ownership_addressed_base_stays() {
     let o = run(&format!(
         "{TREE}u0 f(&mut Tree a, &mut Tree b) {{ mut &mut Tree c = a\n &mut &mut Tree cc = &mut c\n\
-         mut ?*Tree l = c.left\n *cc = b\n if some(x) = l {{ c.right = some(x) }} }}\nu8 main() {{ 0 }}"
+         mut ?*mut Tree l = c.left\n *cc = b\n if some(x) = l {{ c.right = some(x) }} }}\nu8 main() {{ 0 }}"
     ));
     assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
 }
@@ -230,9 +230,9 @@ fn ownership_through_a_link_into_element_storage() {
 /// checked unless the payload types of the enum cannot own the destination (type-level, over all variants).
 #[test]
 fn ownership_of_owners_in_enum_payloads() {
-    let src = "copy struct Leaf(i32 x)\n@affine enum Kid(Leaf(*Leaf), Node(*Tree), Empty)\n@affine enum Leaves(One(*Leaf), Two(*Leaf, *Leaf))\n\
+    let src = "copy struct Leaf(i32 x)\n@affine enum Kid(Leaf(*Leaf), Node(*mut Tree), Empty)\n@affine enum Leaves(One(*Leaf), Two(*Leaf, *Leaf))\n\
                @affine struct Tree(Kid kid, Leaves leaves)\n";
-    let o = run(&format!("{src}u0 put(&mut Tree t, *Tree k) {{ t.kid = Kid::Node(k) }}\nu8 main() {{ 0 }}"));
+    let o = run(&format!("{src}u0 put(&mut Tree t, *mut Tree k) {{ t.kid = Kid::Node(k) }}\nu8 main() {{ 0 }}"));
     assert!(!o.reasons("put", RtKind::OwnershipCheck).is_empty());
     let o = run(&format!("{src}u0 put(&mut Tree t, *Leaf l) {{ t.leaves = Leaves::One(l) }}\nu8 main() {{ 0 }}"));
     assert!(o.all_proven("put", RtKind::OwnershipCheck), "leaves cannot own a tree");
@@ -261,7 +261,7 @@ fn ownership_fresh_subtree_changed_by_callee() {
 #[test]
 fn disabled_cycle_checks_are_removed() {
     let src = format!(
-        "{NODE}u0 move_next(&mut Node n, &mut Node m) {{ mut ?*Node l = n.next\n\
+        "{NODE}u0 move_next(&mut Node n, &mut Node m) {{ mut ?*mut Node l = n.next\n\
          if some(x) = l {{ m.next = some(x) }} }}\n\
          u8 main() {{ 0 }}"
     );

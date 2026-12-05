@@ -15,12 +15,12 @@ impl Name {
 
 @affine struct Node[T](
     T value,
-    ?*Node[T] next,
+    ?*mut Node[T] next,
     ?&mut Node[T] prev,
 )
 
 @affine struct List[T](
-    ?*Node[T] head,
+    ?*mut Node[T] head,
     ?&mut Node[T] tail,
     usize len,
 )

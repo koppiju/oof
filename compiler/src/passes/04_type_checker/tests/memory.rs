@@ -51,9 +51,13 @@ fn owner_to_link_coercions() {
         POINT
     ));
     assert!(has_coercion(&t, Coercion::OwnerToLink));
+    ok(&format!("{}u0 set(&mut Point p) {{ p.x = 1 }}\nu8 main() {{ a := new Point(1, 2); set(a); 0 }}", POINT));
     err(
-        &format!("{}u0 set(&mut Point p) {{ p.x = 1 }}\nu8 main() {{ a := new Point(1, 2); set(a); 0 }}", POINT),
-        "mutable link can only be created from a mutable place",
+        &format!(
+            "{}u0 set(&mut Point p) {{ p.x = 1 }}\nu8 main() {{ mut *Point a = new Point(1, 2); set(a); 0 }}",
+            POINT
+        ),
+        "a read-only owner `*T` gives only immutable links",
     );
     ok(&format!("{}u8 main() {{ mut Point a = Point(1, 2); &mut Point w = &mut a; &Point r = w; 0 }}", POINT));
     err(
@@ -119,9 +123,9 @@ fn optional_link_weakening() {
 #[test]
 fn new_forms() {
     let t = ok_main("p := new 5u32\nq := new ([0u8; 4])\nr := new u32(7)");
-    assert_eq!(local_ty(&t, "p"), "*u32");
-    assert_eq!(local_ty(&t, "q"), "*[u8; 4]");
-    assert_eq!(local_ty(&t, "r"), "*u32");
+    assert_eq!(local_ty(&t, "p"), "*mut u32");
+    assert_eq!(local_ty(&t, "q"), "*mut [u8; 4]");
+    assert_eq!(local_ty(&t, "r"), "*mut u32");
 }
 
 #[test]

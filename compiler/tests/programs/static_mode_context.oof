@@ -2,7 +2,7 @@
 // A lifted context block is static with its enclosing function; the unmarked callee `link` is not.
 @affine struct Node(i32 value, ?*Node next, ?&mut Node prev)
 
-u0 link(mut *Node a, mut *Node b) {
+u0 link(*mut Node a, *mut Node b) {
     b.prev = some(&mut *a)
     a.next = some(b)
 }

@@ -10,8 +10,8 @@ i64 ROTATIONS = 20000
 i64 LIST = 20000
 i64 MOD = 1000000007
 
-@affine struct Tree(i64 key, ?*Tree left, ?*Tree right)
-@affine struct Node(i64 v, ?*Node next)
+@affine struct Tree(i64 key, ?*mut Tree left, ?*mut Tree right)
+@affine struct Node(i64 v, ?*mut Node next)
 
 copy struct Rng(u64 state)
 
@@ -22,7 +22,7 @@ impl Rng {
     }
 }
 
-u0 insert(&mut ?*Tree slot, i64 key) {
+u0 insert(&mut ?*mut Tree slot, i64 key) {
     if some(n) = &mut *slot {
         if key < n.key { insert(&mut n.left, key) } else { insert(&mut n.right, key) }
     } else {
@@ -30,10 +30,10 @@ u0 insert(&mut ?*Tree slot, i64 key) {
     }
 }
 
-u0 rotate_right(&mut ?*Tree slot) {
-    mut ?*Tree taken = *slot
+u0 rotate_right(&mut ?*mut Tree slot) {
+    mut ?*mut Tree taken = *slot
     if some(mut n) = taken {
-        mut ?*Tree lo = n.left
+        mut ?*mut Tree lo = n.left
         if some(mut l) = lo {
             n.left = l.right
             l.right = some(n)
@@ -44,10 +44,10 @@ u0 rotate_right(&mut ?*Tree slot) {
     }
 }
 
-u0 rotate_left(&mut ?*Tree slot) {
-    mut ?*Tree taken = *slot
+u0 rotate_left(&mut ?*mut Tree slot) {
+    mut ?*mut Tree taken = *slot
     if some(mut n) = taken {
-        mut ?*Tree ro = n.right
+        mut ?*mut Tree ro = n.right
         if some(mut r) = ro {
             n.right = r.left
             r.left = some(n)
@@ -59,7 +59,7 @@ u0 rotate_left(&mut ?*Tree slot) {
 }
 
 // rotates at the node reached by following `path` bits for `depth` steps
-u0 rotate_at(&mut ?*Tree slot, u64 path, i64 depth) {
+u0 rotate_at(&mut ?*mut Tree slot, u64 path, i64 depth) {
     if depth > 0 {
         if some(n) = &mut *slot {
             if path % 2 == 0 { rotate_at(&mut n.left, path / 2, depth - 1) } else { rotate_at(&mut n.right, path / 2, depth - 1) }
@@ -69,7 +69,7 @@ u0 rotate_at(&mut ?*Tree slot, u64 path, i64 depth) {
     if path % 2 == 0 { rotate_right(slot) } else { rotate_left(slot) }
 }
 
-i64 hash(&?*Tree t, i64 depth) {
+i64 hash(&?*mut Tree t, i64 depth) {
     if some(n) = &*t {
         (hash(&n.left, depth + 1) * 31 + n.key * depth + hash(&n.right, depth + 1) * 17) % MOD
     } else {
@@ -79,7 +79,7 @@ i64 hash(&?*Tree t, i64 depth) {
 
 // unlinks the node behind `p`
 u0 unlink_after(&mut Node p) {
-    mut ?*Node victim = p.next
+    mut ?*mut Node victim = p.next
     if some(mut v) = victim {
         p.next = v.next
     }
@@ -87,7 +87,7 @@ u0 unlink_after(&mut Node p) {
 
 u8 main() {
     mut rng := Rng(42)
-    mut ?*Tree root = none
+    mut ?*mut Tree root = none
     for i in 0..KEYS {
         insert(&mut root, (rng.next() % 1000000) as i64)
     }
@@ -97,7 +97,7 @@ u8 main() {
     }
     h := hash(&root, 1)
 
-    mut ?*Node head = none
+    mut ?*mut Node head = none
     for i in 0..LIST {
         head = some(new Node(i, head))
     }

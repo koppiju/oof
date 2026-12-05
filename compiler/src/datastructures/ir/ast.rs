@@ -266,8 +266,8 @@ pub enum TypeKind {
     Array { elem: Box<Type>, len: Box<Expr> },
     /// `?T`
     Optional(Box<Type>),
-    /// `*T`
-    Owner(Box<Type>),
+    /// `*T`, `*mut T`
+    Owner { mutable: bool, target: Box<Type> },
     /// `[T]` (growable array)
     Buffer(Box<Type>),
     /// `&T`, `&mut T`
@@ -363,7 +363,9 @@ impl Expr {
                 }
                 _ => return None,
             },
-            ExprKind::Unary { op: UnOp::Deref, operand } => TypeKind::Owner(Box::new(operand.as_type()?)),
+            ExprKind::Unary { op: UnOp::Deref, operand } => {
+                TypeKind::Owner { mutable: false, target: Box::new(operand.as_type()?) }
+            }
             ExprKind::Link { mutable, operand } => {
                 TypeKind::Link { mutable: *mutable, target: Box::new(operand.as_type()?) }
             }

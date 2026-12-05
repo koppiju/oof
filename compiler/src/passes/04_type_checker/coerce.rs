@@ -146,6 +146,26 @@ impl<'p> Checker<'p> {
         !matches!(self.place_mut(e), Some(PlaceMut::Immutable(_)))
     }
 
+    /// Whether `&mut` may be taken of the target of the owner `e` (a `*mut T` that is not frozen).
+    fn can_link_target_mut(&mut self, e: ExprId) -> bool {
+        self.owner_target_mut(e) == PlaceMut::Mutable
+    }
+
+    /// Whether `from` freezes to `to`: `*mut T` → `*T` and `?*mut T` → `?*T` (`docs/language-reference/src/types/
+    /// conversions.md`). Types around owners are invariant: `[*mut T]` does not convert to `[*T]`, nor
+    /// `&mut *mut T` to `&mut *T` (a `*T` stored through such a link would become mutable again).
+    pub(super) fn freezes(&mut self, from: TyId, to: TyId, commit: bool) -> bool {
+        match (self.kind_of(from), self.kind_of(to)) {
+            (TyKind::Owner { mutable: true, target: x }, TyKind::Owner { mutable: false, target: y }) => {
+                self.eq_infer(x, y, commit).is_some()
+            }
+            (TyKind::Optional(x), TyKind::Optional(y)) => {
+                matches!(self.kind_of(x), TyKind::Owner { mutable: true, .. }) && self.freezes(x, y, commit)
+            }
+            _ => false,
+        }
+    }
+
     /// Tries to convert `e` to type `to`. With `commit`, inference variables are bound and `Coerce` nodes are
     /// created; otherwise only the rank of the conversion is computed.
     pub(super) fn coerce_impl(&mut self, e: ExprId, to: TyId, commit: bool) -> Option<(ExprId, u8)> {
@@ -176,6 +196,11 @@ impl<'p> Checker<'p> {
             {
                 return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
             }
+            (TyKind::Owner { .. } | TyKind::Optional(_), TyKind::Owner { .. } | TyKind::Optional(_))
+                if self.freezes(from, to, commit) =>
+            {
+                return Some((mk(self, Coercion::Freeze, e), RANK_LINK));
+            }
             (TyKind::Errset(_), TyKind::Errset(_)) if self.errset_subset(from, to) => {
                 return Some((mk(self, Coercion::ErrsetSubset, e), RANK_WIDEN));
             }
@@ -191,16 +216,16 @@ impl<'p> Checker<'p> {
                     {
                         return Some((mk(self, Coercion::LinkWeaken, e), RANK_LINK));
                     }
-                    (TyKind::Owner { target: a, .. }, TyKind::Link { mutable, target: b })
-                        if (!mutable || self.can_link_mut(e)) && self.eq_infer(a, b, commit).is_some() =>
+                    (TyKind::Owner { mutable: om, target: a }, TyKind::Link { mutable, target: b })
+                        if (!mutable || om && self.can_link_target_mut(e)) && self.eq_infer(a, b, commit).is_some() =>
                     {
                         return Some((mk(self, Coercion::OptionalOwnerToLink, e), RANK_LINK));
                     }
                     _ => {}
                 }
             }
-            (TyKind::Owner { target: x, .. }, TyKind::Link { mutable, target: y })
-                if (!mutable || self.can_link_mut(e)) && self.eq_infer(*x, *y, commit).is_some() =>
+            (TyKind::Owner { mutable: om, target: x }, TyKind::Link { mutable, target: y })
+                if (!mutable || *om && self.can_link_target_mut(e)) && self.eq_infer(*x, *y, commit).is_some() =>
             {
                 return Some((mk(self, Coercion::OwnerToLink, e), RANK_LINK));
             }
@@ -227,8 +252,9 @@ impl<'p> Checker<'p> {
             }
             _ => {}
         }
+        // `T` → `?T`; a new owner `*mut T` may be frozen on the way (`?*T x = new T(..)`)
         if let TyKind::Optional(inner) = tk
-            && self.eq_infer(from, inner, commit).is_some()
+            && (self.eq_infer(from, inner, commit).is_some() || self.freezes(from, inner, commit))
         {
             return Some((mk(self, Coercion::WrapSome, e), RANK_WRAP));
         }
@@ -273,8 +299,19 @@ impl<'p> Checker<'p> {
         let msg = format!("mismatched types: expected `{}`, found `{}`", ts, fs);
         let (fk, tk) = (self.kind_of(from), self.kind_of(to));
         let note = match (&fk, &tk) {
+            (TyKind::Owner { mutable: false, .. }, TyKind::Link { mutable: true, .. }) => {
+                Some("a read-only owner `*T` gives only immutable links (`&T`) to its target")
+            }
+            (TyKind::Owner { .. }, TyKind::Link { mutable: true, .. }) if !self.can_link_target_mut(e) => {
+                Some("the owner is reached through a read-only owner or an immutable link, which freezes it: it gives \
+                      only immutable links (`&T`) to its target")
+            }
+            (TyKind::Owner { mutable: false, .. }, TyKind::Owner { mutable: true, .. }) => {
+                Some("a read-only owner `*T` never becomes mutable again: everything reached through it stays \
+                      read-only")
+            }
             (
-                TyKind::Owner { .. } | TyKind::Array { .. } | TyKind::Buffer(_),
+                TyKind::Array { .. } | TyKind::Buffer(_),
                 TyKind::Link { mutable: true, .. } | TyKind::Slice { mutable: true, .. },
             ) if !self.can_link_mut(e) => Some("a mutable link can only be created from a mutable place"),
             (TyKind::Link { mutable: false, .. }, TyKind::Link { mutable: true, .. }) => {
@@ -285,6 +322,11 @@ impl<'p> Checker<'p> {
             }
             (TyKind::Fn(FnTy { errset: None, .. }), TyKind::Fn(FnTy { errset: Some(_), .. })) => {
                 Some("a function without error set clause cannot be used as a fallible function pointer yet")
+            }
+            _ if fs != ts && fs.replace("*mut ", "*") == ts.replace("*mut ", "*") => {
+                Some("only an owner value converts from `*mut T` to `*T` (and `?*mut T` to `?*T`); inside other types \
+                      (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match, since a read-only owner \
+                      stored there could be changed as a mutable one")
             }
             (TyKind::Optional(_), _) if self.ends_with_optional_if(e) => {
                 Some("an `if` without `else` is `none` when its condition does not hold; add an `else` branch")

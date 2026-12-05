@@ -6,7 +6,7 @@ use std.io
 @impl(Clone)
 @affine struct Tree(
     i32 value,
-    ?*Tree left,
+    ?*mut Tree left,
     [i32] tags,
 )
 

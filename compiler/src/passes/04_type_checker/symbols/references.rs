@@ -205,7 +205,7 @@ impl<'a> Walker<'a, '_> {
                 self.expr(len);
             }
             ast::TypeKind::Optional(t)
-            | ast::TypeKind::Owner(t)
+            | ast::TypeKind::Owner { target: t, .. }
             | ast::TypeKind::Buffer(t)
             | ast::TypeKind::Smu(t)
             | ast::TypeKind::Link { target: t, .. }

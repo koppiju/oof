@@ -12,7 +12,7 @@ pub enum Ty {
     Bool,
     Struct(usize),
     Enum(usize),
-    /// `*T`
+    /// `*mut T`: the generated programs only use owners of mutable targets
     Owner(Box<Ty>),
     /// `?T`
     Opt(Box<Ty>),
@@ -71,7 +71,7 @@ impl fmt::Display for Ty {
             Ty::Bool => write!(f, "bool"),
             Ty::Struct(s) => write!(f, "{}", struct_name(*s)),
             Ty::Enum(e) => write!(f, "{}", enum_name(*e)),
-            Ty::Owner(t) => write!(f, "*{t}"),
+            Ty::Owner(t) => write!(f, "*mut {t}"),
             Ty::Opt(t) => write!(f, "?{t}"),
             Ty::Link(false, t) => write!(f, "&{t}"),
             Ty::Link(true, t) => write!(f, "&mut {t}"),

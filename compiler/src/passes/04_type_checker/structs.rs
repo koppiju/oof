@@ -220,7 +220,7 @@ impl<'p> Checker<'p> {
             K::Array { elem: t, .. }
             | K::Slice { elem: t, .. }
             | K::Optional(t)
-            | K::Owner(t)
+            | K::Owner { target: t, .. }
             | K::Buffer(t)
             | K::Smu(t)
             | K::Link { target: t, .. }

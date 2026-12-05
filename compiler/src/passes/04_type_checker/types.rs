@@ -84,9 +84,17 @@ impl<'p> Checker<'p> {
                 let inner = self.lower_ty(inner);
                 self.types.optional(inner)
             }
-            K::Owner(inner) => {
-                let inner = self.lower_pointee(inner);
-                self.types.owner(false, inner)
+            K::Owner { mutable, target } => {
+                let target = self.lower_pointee(target);
+                if *mutable && matches!(self.types.kind(target), TyKind::Smu(_)) {
+                    self.error_because(
+                        t.span,
+                        "an owner of shared-mutable storage is written `*smu T`",
+                        "shared-mutable storage is written in `lock` blocks, not through the mutability of its owner",
+                        "write `*smu T`",
+                    );
+                }
+                self.types.owner(*mutable && !matches!(self.types.kind(target), TyKind::Smu(_)), target)
             }
             K::Buffer(inner) => {
                 let inner = self.lower_ty(inner);

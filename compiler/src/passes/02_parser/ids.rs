@@ -129,7 +129,10 @@ impl Renumber {
                 self.ty(elem);
                 self.expr(len);
             }
-            TypeKind::Optional(t) | TypeKind::Owner(t) | TypeKind::Buffer(t) | TypeKind::Smu(t) => self.ty(t),
+            TypeKind::Optional(t)
+            | TypeKind::Owner { target: t, .. }
+            | TypeKind::Buffer(t)
+            | TypeKind::Smu(t) => self.ty(t),
             TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => self.ty(target),
             TypeKind::Slice { elem, .. } => self.ty(elem),
             TypeKind::Fn { ret, params, .. } => {

@@ -91,9 +91,14 @@ fn field_mutability() {
     ok(&format!("{}u8 main() {{ mut Point p = Point(1, 2); p.x = 5; &mut i32 rx = &mut p.x; 0 }}", POINT));
     err(&format!("{}u0 f(&Point p) {{ p.x = 1; }}\nu8 main() {{ 0 }}", POINT), "immutable link `&Point`");
     ok(&format!("{}u0 f(&mut Point p) {{ p.x = 1; }}\nu8 main() {{ 0 }}", POINT));
-    // owners: inherited mutability
-    err(&format!("{}u8 main() {{ p := new Point(1, 2); p.x = 3; 0 }}", POINT), "target of an owner");
-    ok(&format!("{}u8 main() {{ mut p := new Point(1, 2); p.x = 3; 0 }}", POINT));
+    // owners: the mutability of the target is part of the owner type, the place only decides reassignment
+    ok(&format!("{}u8 main() {{ p := new Point(1, 2); p.x = 3; 0 }}", POINT));
+    err(&format!("{}u8 main() {{ mut *Point p = new Point(1, 2); p.x = 3; 0 }}", POINT), "read-only owner `*Point`");
+    ok(&format!("{}u8 main() {{ mut *Point p = new Point(1, 2); p = new Point(3, 4); 0 }}", POINT));
+    err(
+        &format!("{}u8 main() {{ *mut Point p = new Point(1, 2); p = new Point(3, 4); 0 }}", POINT),
+        "`p` is not declared `mut`",
+    );
     err(&format!("{}u8 main() {{ Point a = Point(1, 2); r := &mut a; 0 }}", POINT), "cannot create a mutable link");
 }
 

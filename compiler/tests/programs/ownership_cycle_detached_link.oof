@@ -2,11 +2,11 @@
 // A link derived from `t` points below `t` only as long as nothing between the two is moved out. Here the right
 // subtree is moved out after the link into it was made, and then installed through the link: into itself. The
 // static rule for installs beside the place of origin must not apply (the check stays and fails).
-@affine struct Tree(i32 v, ?*Tree left, ?*Tree right)
+@affine struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)
 
 u0 fold(&mut Tree t) {
     if some(r) = &mut t.right {
-        mut ?*Tree x = t.right
+        mut ?*mut Tree x = t.right
         if some(y) = x {
             r.left = some(y)
         }

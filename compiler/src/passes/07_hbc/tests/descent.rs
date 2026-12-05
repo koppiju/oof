@@ -8,7 +8,7 @@ use crate::passes::hbc::Settings;
 
 /// An install through a link that no rule proves.
 fn link_program() -> String {
-    format!("{NODE}u0 link(&mut Node from, *Node to) {{ from.next = some(to) }}\nu8 main() {{ 0 }}")
+    format!("{NODE}u0 link(&mut Node from, *mut Node to) {{ from.next = some(to) }}\nu8 main() {{ 0 }}")
 }
 
 fn run_repr(src: &str, mode: HbcMode, ownership_repr: OwnershipRepr) -> Out {
@@ -68,9 +68,9 @@ fn checks_descend_only_with_the_descending_representations() {
 /// destination roots: the leaves and the boxes of a node are skipped.
 #[test]
 fn the_scope_of_a_descent_is_pruned_by_type() {
-    let src = "copy struct Leaf(i32 x)\n@affine struct Crate(?*Node inner)\n\
-               @affine struct Node(i32 v, ?*Node next, ?*Leaf leaf, ?*Crate crate)\n\
-               u0 link(&mut Node from, *Node to) { from.next = some(to) }\nu8 main() { 0 }";
+    let src = "copy struct Leaf(i32 x)\n@affine struct Crate(?*mut Node inner)\n\
+               @affine struct Node(i32 v, ?*mut Node next, ?*Leaf leaf, ?*Crate crate)\n\
+               u0 link(&mut Node from, *mut Node to) { from.next = some(to) }\nu8 main() { 0 }";
     let o = run_repr(src, HbcMode::Optimized, OwnershipRepr::Descent);
     let scope = scopes(&o, "link").remove(0).expect("a descent");
     let tcx = TyCx { program: &o.program, typed: &o.typed };
@@ -93,8 +93,8 @@ fn a_descent_through_shared_mutable_storage_falls_back_to_the_parent_walk() {
     assert_eq!(scopes(&o, "put"), [None]);
     assert!(o.verdicts("put", RtKind::ParentUpdate).iter().any(|v| *v != Verdict::Proven));
     // shared-mutable storage that owns nothing the descent looks for does not matter
-    let src = "@affine struct Node(i32 v, ?*Node next, *smu i64 hits)\n\
-               u0 link(&mut Node from, *Node to) { from.next = some(to) }\nu8 main() { 0 }";
+    let src = "@affine struct Node(i32 v, ?*mut Node next, *smu i64 hits)\n\
+               u0 link(&mut Node from, *mut Node to) { from.next = some(to) }\nu8 main() { 0 }";
     let o = run_repr(src, HbcMode::Optimized, OwnershipRepr::Descent);
     assert!(scopes(&o, "link")[0].is_some());
     assert!(o.all_proven("link", RtKind::ParentUpdate));

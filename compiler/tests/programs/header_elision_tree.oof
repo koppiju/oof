@@ -4,11 +4,11 @@
 // objects carry no root.
 use std.io
 
-@affine struct Tree(i64 v, ?*Tree left, ?*Tree right)
+@affine struct Tree(i64 v, ?*mut Tree left, ?*mut Tree right)
 
 @affine struct Pair[T](T first, T second)
 
-*Tree build(i64 depth, i64 v) {
+*mut Tree build(i64 depth, i64 v) {
     if depth <= 0 {
         return new Tree(v, none, none)
     }

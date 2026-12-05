@@ -12,7 +12,7 @@ impl Node {
         }
     }
 }
-@affine struct Holder(*Node l, *Leaf leaf, i32 k)
+@affine struct Holder(*mut Node l, *Leaf leaf, i32 k)
 impl Holder {
     @implicit pub u0 drop(Self self) {
         l, leaf, k := self

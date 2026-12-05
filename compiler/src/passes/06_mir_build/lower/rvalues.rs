@@ -89,7 +89,9 @@ impl Builder<'_, '_> {
                 self.eval_to_temp(x);
                 Rvalue::Use(Operand::Const(Const::None { ty }))
             }
-            Coercion::LinkWeaken | Coercion::Unify | Coercion::ErrsetSubset => Rvalue::Use(self.operand(x)),
+            Coercion::LinkWeaken | Coercion::Freeze | Coercion::Unify | Coercion::ErrsetSubset => {
+                Rvalue::Use(self.operand(x))
+            }
             Coercion::WrapSome => Rvalue::Some(self.operand(x)),
             Coercion::OwnerToLink | Coercion::OptionalOwnerToLink => {
                 let p = self.place(x).project(Projection::Deref);

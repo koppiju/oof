@@ -26,7 +26,12 @@ fn methods_and_associated_functions() {
         &format!("{}u8 main() {{ Counter a = Counter(1); a.add(1); 0 }}", src),
         "cannot call the mutating method `add`",
     );
-    err(&format!("{}u8 main() {{ k := new Counter(0); k.add(1); 0 }}", src), "cannot call the mutating method");
+    // the target of a read-only owner cannot be changed, while a `*mut T` needs no `mut` place
+    ok(&format!("{}u8 main() {{ k := new Counter(0); k.add(1); 0 }}", src));
+    err(
+        &format!("{}u8 main() {{ *Counter k = new Counter(0); k.add(1); 0 }}", src),
+        "cannot call the mutating method",
+    );
     err(
         &format!("{}u8 main() {{ mut c := Counter(0); &Counter l = &c; l.add(1); 0 }}", src),
         "cannot call the mutating method",

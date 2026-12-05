@@ -18,7 +18,7 @@ fn ty_str(t: &Type) -> String {
         TypeKind::SelfType => "Self".into(),
         TypeKind::Array { elem, len } => format!("[{}; {}]", ty_str(elem), sx(len)),
         TypeKind::Optional(t) => format!("?{}", ty_str(t)),
-        TypeKind::Owner(t) => format!("*{}", ty_str(t)),
+        TypeKind::Owner { mutable, target } => format!("*{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Buffer(t) => format!("[{}]", ty_str(t)),
         TypeKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_str(elem)),
@@ -486,6 +486,8 @@ fn bracket_arguments_of_fields_and_methods() {
     assert_eq!(e("x.f[i]"), "(idx (. x f) i)");
     assert_eq!(e("x.m[u32](1)"), "(mcall x m::[u32] 1)");
     assert_eq!(e("x.m[*Node, &mut T]()"), "(mcall x m::[*Node, &mut T])");
+    // `*mut T` is a type only; a single one is a type argument, not an index
+    assert_eq!(e("new Pair[*mut Node](a, b)"), "(new (call Pair::[*mut Node] a b))");
     assert_eq!(e("(x.f[i])(1)"), "(call (paren (idx (. x f) i)) 1)");
 }
 
@@ -759,8 +761,11 @@ fn types() {
 
 #[test]
 fn bracketed_types_after_sigils() {
+    let ty = parse_type("*mut ?*Node").0.unwrap();
+    let TypeKind::Owner { mutable: true, target } = &ty.kind else { panic!("{ty:?}") };
+    assert!(matches!(&target.kind, TypeKind::Optional(t) if matches!(t.kind, TypeKind::Owner { mutable: false, .. })));
     let ty = parse_type("*[u8; 64]").0.unwrap();
-    assert!(matches!(&ty.kind, TypeKind::Owner(inner) if matches!(inner.kind, TypeKind::Array { .. })));
+    assert!(matches!(&ty.kind, TypeKind::Owner { target: inner, .. } if matches!(inner.kind, TypeKind::Array { .. })));
     let ty = parse_type("&[u8; 4]").0.unwrap();
     assert!(matches!(&ty.kind, TypeKind::Link { mutable: false, target } if matches!(target.kind, TypeKind::Array { .. })));
     let ty = parse_type("&mut [u8; 4]").0.unwrap();
@@ -1319,7 +1324,7 @@ fn dlist_structure() {
     let ItemKind::Fn(push) = &im.items[1].kind else { panic!() };
     assert_eq!(push.sig.receiver, Some(Receiver { mutable: true }));
     let body = push.body.as_ref().unwrap();
-    assert_eq!(stmt_sx(&body.stmts[0]), "(local Mut *Node node (new (call Node value none (. this tail))))");
+    assert_eq!(stmt_sx(&body.stmts[0]), "(local None *mut Node node (new (call Node value none (. this tail))))");
     assert_eq!(stmt_sx(&body.stmts[1]), "(local None &mut Node new_tail (&mut (deref node)))");
 }
 

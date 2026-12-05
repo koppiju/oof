@@ -14,12 +14,12 @@ use std.io
     [Slot] slots,
 )
 
-*Tree leaf(i32 v) {
+*mut Tree leaf(i32 v) {
     new Tree(v, Kid::Empty, [none, none], none, new [Slot])
 }
 
 // a tree that owns `depth` levels through every kind of place
-*Tree build(i32 v, i32 depth) {
+*mut Tree build(i32 v, i32 depth) {
     mut t := leaf(v)
     if depth > 0 {
         t.kid = Kid::Pair(build(v * 10 + 1, depth - 1), leaf(v * 10 + 2))

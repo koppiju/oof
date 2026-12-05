@@ -307,9 +307,11 @@ impl<'p> Checker<'p> {
             return (BindingMode::Value, ty);
         }
         if cx.binds_links {
-            if let TyKind::Owner { target, .. } = self.kind_of(ty) {
-                let lt = self.types.link(cx.mutable, target);
-                return (BindingMode::Link { mutable: cx.mutable }, lt);
+            if let TyKind::Owner { mutable, target } = self.kind_of(ty) {
+                // the target of a read-only owner is only linked to for reading
+                let mutable = cx.mutable && mutable;
+                let lt = self.types.link(mutable, target);
+                return (BindingMode::Link { mutable }, lt);
             }
             let ts = self.ty_str(ty);
             let d = self

@@ -262,7 +262,10 @@ impl<'p> Checker<'p> {
                     (Some(c), Some(s)) if c == t => s,
                     _ => t,
                 };
-                let ty = self.types.owner(false, target);
+                // a new object is mutable (`*mut T`, which freezes to `*T` where that is expected); shared-mutable
+                // storage is written through its lock instead (`*smu T`)
+                let mutable = !matches!(self.kind_of(target), TyKind::Smu(_));
+                let ty = self.types.owner(mutable, target);
                 self.add_expr(ExprKind::New(v), ty, span, origin)
             }
         }

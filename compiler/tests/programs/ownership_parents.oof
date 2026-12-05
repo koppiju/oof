@@ -3,19 +3,19 @@
 // creates a cycle, so no ownership check may fail (with full instrumentation they used to, on stale parents).
 use std.io
 
-@affine struct Node(i32 v, ?*Node left, ?*Node right)
-@affine struct Bag(i32 v, [*Bag] kids)
+@affine struct Node(i32 v, ?*mut Node left, ?*mut Node right)
+@affine struct Bag(i32 v, [*mut Bag] kids)
 
 // a rotation through a temporary: `child` is moved out of `root` before `root` is installed below it
-*Node rotate(*Node root) {
+*mut Node rotate(*mut Node root) {
     mut r := root
-    ?*Node l = r.left                      // moving out of an optional field leaves `none`
+    ?*mut Node l = r.left                      // moving out of an optional field leaves `none`
     mut child := l?!
     child.right = some(r)
     child
 }
 
-*Node leaf(i32 v) { new Node(v, none, none) }
+*mut Node leaf(i32 v) { new Node(v, none, none) }
 
 i32 sum(&Node n) {
     mut s := n.v
@@ -32,21 +32,21 @@ u8 main() {
     // a child moved out of its parent through a temporary straight into a growable array; then the old parent is
     // installed below it
     mut p := new Node(3, some(leaf(4)), none)
-    mut nodes := new [*Node]
+    mut nodes := new [*mut Node]
     nodes.push(p.left?!)
     nodes[0].right = some(p)
     io::println("node % sum %", nodes[0].v, sum(&*nodes[0]))
 
     // an element of a bag moved out with `pop`, then the bag is pushed into its former element
-    mut a := new Bag(1, new [*Bag])
-    a.kids.push(new Bag(2, new [*Bag]))
+    mut a := new Bag(1, new [*mut Bag])
+    a.kids.push(new Bag(2, new [*mut Bag]))
     mut b := a.kids.pop()?!
     b.kids.push(a)
     io::println("bag % holds %", b.v, b.kids.len)
 
     // owners in a local growable array moved into a heap object and back out
-    mut items := new [*Bag]
-    for i in 0..10 { items.push(new Bag(i, new [*Bag])) }
+    mut items := new [*mut Bag]
+    for i in 0..10 { items.push(new Bag(i, new [*mut Bag])) }
     mut holder := new Bag(100, items)
     mut first := holder.kids.pop()?!
     first.kids.push(holder)

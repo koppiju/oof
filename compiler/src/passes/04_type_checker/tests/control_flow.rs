@@ -184,13 +184,20 @@ fn match_on_optionals_and_binding_modes() {
 /// D12: an optional place reached through a link (`*l`) is matched by transfer; a link to an optional binds links.
 #[test]
 fn match_through_link_transfers_or_links() {
-    let src = "@affine struct Node(i32 value, ?*Node next)\n";
+    let src = "@affine struct Node(i32 value, ?*mut Node next)\n";
     let t = ok(&format!(
-        "{}u8 main() {{ mut ?*Node h = none\n&mut ?*Node head = &mut h\nif some(mut old) = *head {{ }}\nif some(l) = head {{ l.value = 1 }}\n0 }}",
+        "{}u8 main() {{ mut ?*mut Node h = none\n&mut ?*mut Node head = &mut h\n\
+         if some(mut old) = *head {{ }}\nif some(l) = head {{ l.value = 1 }}\n0 }}",
         src
     ));
-    assert_eq!(local_ty(&t, "old"), "*struct");
+    assert_eq!(local_ty(&t, "old"), "*mut struct");
     assert_eq!(local_ty(&t, "l"), "&mut struct");
+    // a read-only owner is bound as an immutable link, also through a mutable link
+    let t = ok(&format!(
+        "{}u8 main() {{ mut ?*Node h = none\n&mut ?*Node head = &mut h\nif some(l) = head {{ }}\n0 }}",
+        src
+    ));
+    assert_eq!(local_ty(&t, "l"), "&struct");
     let t = ok(&format!("{}u8 main() {{ ?*Node h = none\n&?*Node r = &h\nif some(n) = r {{ }}\n0 }}", src));
     assert_eq!(local_ty(&t, "n"), "&struct");
     // moving out through an immutable link is impossible

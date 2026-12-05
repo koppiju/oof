@@ -38,6 +38,7 @@ impl Parser {
             }
             TokenKind::Punct(Punct::Star) => {
                 self.bump();
+                let mutable = self.eat_kw(Keyword::Mut);
                 let target = self.ty()?;
                 if let TypeKind::Buffer(_) = target.kind {
                     let span = self.span_from(lo);
@@ -47,7 +48,7 @@ impl Parser {
                         "remove the `*`",
                     );
                 }
-                TypeKind::Owner(Box::new(target))
+                TypeKind::Owner { mutable, target: Box::new(target) }
             }
             TokenKind::Punct(Punct::And) => {
                 self.bump();
@@ -221,7 +222,10 @@ pub(super) fn looks_like_type(ty: &Type) -> bool {
         }
         TypeKind::SelfType | TypeKind::Fn { .. } => true,
         TypeKind::Array { elem, .. } => looks_like_type(elem),
-        TypeKind::Optional(t) | TypeKind::Owner(t) | TypeKind::Buffer(t) | TypeKind::Smu(t) => looks_like_type(t),
+        TypeKind::Optional(t)
+        | TypeKind::Owner { target: t, .. }
+        | TypeKind::Buffer(t)
+        | TypeKind::Smu(t) => looks_like_type(t),
         TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => looks_like_type(target),
         TypeKind::Slice { elem, .. } => looks_like_type(elem),
     }

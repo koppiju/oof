@@ -497,7 +497,7 @@ impl Parser {
     }
 
     /// `[ a {, a} [,] ]` after an expression: type arguments or an index. An argument that can only be a type
-    /// (`[]T`, `?T`, `#T`, `fn ..`, `smu T`) is parsed as a type, everything else as an expression, which
+    /// (`[]T`, `?T`, `#T`, `*mut T`, `fn ..`, `smu T`) is parsed as a type, everything else as an expression, which
     /// [`Expr::as_type`] reads as a type if the brackets turn out to be type arguments.
     fn bracket_args(&mut self) -> PResult<Vec<BracketArg>> {
         self.delimited(false, |p| {
@@ -519,6 +519,7 @@ impl Parser {
         match self.peek() {
             TokenKind::Punct(Punct::Question | Punct::Hash) => true,
             TokenKind::Punct(Punct::LBracket) => self.nth_is(1, Punct::RBracket),
+            TokenKind::Punct(Punct::Star) => self.nth_is_kw(1, Keyword::Mut),
             TokenKind::Keyword(Keyword::Fn) => true,
             TokenKind::Keyword(Keyword::Unsafe) => self.nth_is_kw(1, Keyword::Fn),
             _ => self.at_smu_qualifier(),

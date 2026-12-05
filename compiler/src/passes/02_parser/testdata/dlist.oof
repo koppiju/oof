@@ -3,12 +3,12 @@ use std.io;
 
 @affine struct Node(
     i32 value,
-    ?*Node next,
+    ?*mut Node next,
     ?&mut Node prev,
 )
 
 @affine struct List(
-    ?*Node head,
+    ?*mut Node head,
     ?&mut Node tail,
     usize len,
 )
@@ -17,7 +17,7 @@ impl List {
     List empty() { return List(none, none, 0); }
 
     u0 mut.push_back(i32 value) {
-        mut *Node node = new Node(value, none, this.tail);
+        *mut Node node = new Node(value, none, this.tail);
         &mut Node new_tail = &mut *node;           // link to the heap node (stable address)
         if some(t) = this.tail {
             t.next = some(node);                   // O: Node ≥ Node, t is a stored link → ownership check
@@ -44,7 +44,7 @@ impl List {
 
     i64 .sum() {
         mut i64 s = 0;
-        mut ?&Node cur = this.head;                // link to owner target (implicit ?*Node → ?&Node)
+        mut ?&Node cur = this.head;                // link to owner target (implicit ?*mut Node → ?&Node)
         while some(n) = cur {
             s += n.value;
             cur = n.next;                          // link from heap field: uncounted? cur is local, target may be destroyed? no destroys in loop → uncounted

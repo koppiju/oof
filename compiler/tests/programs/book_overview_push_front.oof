@@ -6,7 +6,7 @@ use std.io
 
 @affine struct Node(
     i32 value,
-    ?*Node next,
+    ?*mut Node next,
     ?&mut Node prev,
 )
 
@@ -14,7 +14,7 @@ impl Node {
     @implicit pub u0 drop(Self self) { io::println("drop %", self.value) }
 }
 
-u0 push_front(&mut ?*Node head, i32 value) {
+u0 push_front(&mut ?*mut Node head, i32 value) {
     mut node := new Node(value, none, none)
     if some(mut old) = *head {
         old.prev = some(&mut *node)
@@ -24,7 +24,7 @@ u0 push_front(&mut ?*Node head, i32 value) {
 }
 
 u8 main() {
-    mut ?*Node h = none
+    mut ?*mut Node h = none
     push_front(&mut h, 1)
     push_front(&mut h, 2)
     io::println("end of main")

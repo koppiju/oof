@@ -29,7 +29,7 @@ impl Gen {
             out.push(format!("@affine struct {}({})", struct_name(i), fields.join(", ")));
         }
         for (i, e) in self.enums.iter().enumerate() {
-            out.push(format!("@affine enum {}(A(i32), B(*{}), C)", enum_name(i), struct_name(e.owned)));
+            out.push(format!("@affine enum {}(A(i32), B(*mut {}), C)", enum_name(i), struct_name(e.owned)));
         }
         for (i, s) in self.structs.iter().enumerate() {
             let methods: Vec<usize> =

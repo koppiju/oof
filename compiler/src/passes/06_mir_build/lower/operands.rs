@@ -47,6 +47,10 @@ impl Builder<'_, '_> {
         if let Some(c) = self.as_const(e) {
             return Operand::Const(c);
         }
+        // freezing an owner (`*mut T` → `*T`) does not change its representation
+        if let ExprKind::Coerce { kind: Coercion::Freeze, expr } = self.hir.expr(e).kind {
+            return self.operand(expr);
+        }
         if self.is_place(e) {
             let p = self.place(e);
             return self.move_or_copy(p, self.ty(e));

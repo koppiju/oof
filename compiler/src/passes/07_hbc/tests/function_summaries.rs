@@ -22,8 +22,8 @@ fn summaries_detect_retained_parameters() {
 
 #[test]
 fn summaries_destroys_include_callees_and_destructors() {
-    let src = "@affine struct Node(i32 v, ?*Node next)\ncopy struct Guard(i32 id)\n\
-               @tls\nmut ?*Node G = none\n\
+    let src = "@affine struct Node(i32 v, ?*mut Node next)\ncopy struct Guard(i32 id)\n\
+               @tls\nmut ?*mut Node G = none\n\
                impl Guard { @implicit pub u0 drop(Self self) { G = none } }\n\
                u0 clear(&mut Node n) { n.next = none }\nu0 outer(&mut Node n) { clear(n) }\n\
                u0 guarded() { g := Guard(1) }\ni32 read(&Node n) { n.v }\nu8 main() { 0 }";

@@ -3,20 +3,20 @@
 // (unlinking, rotation through a cursor link) or from beside it (moving a subtree to a sibling).
 use std.io
 
-@affine struct Node(i32 v, ?*Node next)
-@affine struct Tree(i32 v, ?*Tree left, ?*Tree right)
+@affine struct Node(i32 v, ?*mut Node next)
+@affine struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)
 
 u0 unlink_after(&mut Node p) {
-    mut ?*Node victim = p.next
+    mut ?*mut Node victim = p.next
     if some(mut v) = victim {
         p.next = v.next
     }
 }
 
-u0 rotate_right(&mut ?*Tree slot) {
-    mut ?*Tree taken = *slot
+u0 rotate_right(&mut ?*mut Tree slot) {
+    mut ?*mut Tree taken = *slot
     if some(mut n) = taken {
-        mut ?*Tree lo = n.left
+        mut ?*mut Tree lo = n.left
         if some(mut l) = lo {
             n.left = l.right
             l.right = some(n)
@@ -28,7 +28,7 @@ u0 rotate_right(&mut ?*Tree slot) {
 }
 
 u0 swing(&mut Tree t) {
-    mut ?*Tree l = t.left
+    mut ?*mut Tree l = t.left
     if some(x) = l {
         if some(r) = &mut t.right {
             r.left = some(x)
@@ -46,7 +46,7 @@ i64 digits(&Node n) {
     h
 }
 
-u0 show(&?*Tree t) {
+u0 show(&?*mut Tree t) {
     if some(n) = t {
         io::print("(")
         show(&n.left)
@@ -65,7 +65,7 @@ u8 main() {
     unlink_after(&mut *list.next?!)
     io::println("%", digits(&*list))
 
-    mut ?*Tree root = some(new Tree(4,
+    mut ?*mut Tree root = some(new Tree(4,
         some(new Tree(2, some(new Tree(1, none, none)), some(new Tree(3, none, none)))),
         some(new Tree(5, none, none))))
     show(&root)
