@@ -989,8 +989,12 @@ impl Parser {
         let lo = self.expect_kw(Keyword::Oof)?.lo;
         if self.eat(Punct::ColonColon) {
             let path = self.path()?;
+            let error = match self.at(Punct::LParen) {
+                true => OofTarget::Construct { path, args: self.call_args()? },
+                false => OofTarget::Id(path),
+            };
             let abort = self.eat(Punct::BangBang);
-            return Ok(mk(ExprKind::Oof { error: OofTarget::Id(path), abort }, self.span_from(lo)));
+            return Ok(mk(ExprKind::Oof { error, abort }, self.span_from(lo)));
         }
         let operand = self.expr()?;
         let last_is_bangbang = self.pos > 0 && self.tokens[self.pos - 1].kind == TokenKind::Punct(Punct::BangBang);

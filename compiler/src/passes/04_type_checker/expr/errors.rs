@@ -11,7 +11,7 @@ use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Handler, LocalKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::passes::type_checker::{Checker, path_str};
@@ -387,9 +387,10 @@ impl<'p> Checker<'p> {
         }
         let error = match target {
             ast::OofTarget::Id(path) if !abort && self.b.errset.is_some_and(|own| !self.is_set_like(own)) => {
-                self.oof_id_without_enum(path, span)
+                self.oof_variant(path, None, abort, span, origin)
             }
             ast::OofTarget::Id(path) => self.oof_id(path, abort, span, origin),
+            ast::OofTarget::Construct { path, args } => self.oof_variant(path, Some(args), abort, span, origin),
             ast::OofTarget::Value(e) => self.oof_value(e, abort),
         };
         let Some(error) = error else { return self.add_expr(ExprKind::Error, never, span, origin) };
@@ -521,17 +522,76 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `oof::V` in a function whose error type is no enum (D228): an error, since `V` names a variant.
-    fn oof_id_without_enum(&mut self, path: &ast::Path, span: Span) -> Option<ExprId> {
-        let own = self.b.errset.map(|t| self.ty_str(t)).unwrap_or_default();
+    /// `oof::V` and `oof::V(args)` (D228): a variant of the function's error type, an enum with payloads (or, with
+    /// `args`, any enum), constructed like `E::V(args)`. An unqualified `V` is looked up among the variants of the
+    /// error type, `oof::E::V` names the variant through its enum.
+    fn oof_variant(
+        &mut self,
+        path: &ast::Path,
+        args: Option<&[ast::Arg]>,
+        abort: bool,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> Option<ExprId> {
+        let own = self.b.errset.filter(|_| !abort);
+        let own_enum = own.and_then(|t| match self.kind_of(t) {
+            TyKind::Enum { def, .. } => Some(def),
+            _ => None,
+        });
+        let variant = match (path.segments.as_slice(), own_enum) {
+            ([name], Some(e)) => self.program.children(e).iter().copied().find(|v| self.program.def(*v).name == name.name),
+            ([_], None) => None,
+            _ => match self.lookup_path(path) {
+                Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Variant => Some(d),
+                _ => None,
+            },
+        };
+        let Some(variant) = variant else {
+            self.report_no_error_variant(path, own, own_enum, span);
+            return None;
+        };
+        let name = self.program.def(variant).name.clone();
+        let expected = own.map_or(Expect::None, Expect::Coerce);
+        match args {
+            Some(args) => Some(self.call_variant(variant, &name, vec![], args, expected, span, origin)),
+            None => {
+                let parent = self.program.def(variant).parent?;
+                let has_payload = self.variant_sig(variant).is_some_and(|(_, v)| !v.fields.is_empty());
+                if has_payload {
+                    let d = self
+                        .err(span, format!("the variant `{name}` has a payload"))
+                        .with_label(self.def_label(variant, format!("`{name}` is declared here")))
+                        .hint(format!("construct it with its payload: `oof::{name}(..)`"));
+                    self.emit(d);
+                    return None;
+                }
+                let ty = self.types.intern(TyKind::Enum { def: parent, args: vec![] });
+                let value = self.add_expr(ExprKind::Const(variant), ty, path.span, origin);
+                Some(match own {
+                    Some(own) => self.coerce(value, own),
+                    None => value,
+                })
+            }
+        }
+    }
+
+    /// Reports that `oof::path` names no variant the function can fail with: its error type is no enum, or has no
+    /// variant of that name.
+    fn report_no_error_variant(&mut self, path: &ast::Path, own: Option<TyId>, own_enum: Option<DefId>, span: Span) {
+        let own_str = own.map(|t| self.ty_str(t)).unwrap_or_default();
         let clause = self.errset_clause_label();
-        let d = self
-            .err(span, format!("`oof::{}` needs an enum as error type, this function fails with `{own}`", path_str(path)))
-            .with_label_opt(clause)
-            .note("`oof::V` raises a variant of the function's error type")
-            .hint(format!("raise a value of the error type: `oof e` with an `e` of type `{own}`"));
+        let d = match own_enum {
+            None => self
+                .err(span, format!("`oof::{}` needs an enum as error type, this function fails with `{own_str}`", path_str(path)))
+                .with_label_opt(clause)
+                .note("`oof::V` raises a variant of the function's error type")
+                .hint(format!("raise a value of the error type: `oof e` with an `e` of type `{own_str}`")),
+            Some(_) => self
+                .err(span, format!("`{}` is no variant of `{own_str}`, the error type of this function", path_str(path)))
+                .with_label_opt(clause)
+                .hint(format!("name a variant of `{own_str}`, or raise another value with `oof e`")),
+        };
         self.emit(d);
-        None
     }
 }
 

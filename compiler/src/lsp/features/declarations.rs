@@ -192,11 +192,11 @@ impl<'a> Walk<'a> {
                 self.block(body);
             }
             ExprKind::Return(e) | ExprKind::Break { value: e } => self.exprs(e.as_deref()),
-            ExprKind::Oof { error, .. } => {
-                if let OofTarget::Value(e) = error {
-                    self.expr(e);
-                }
-            }
+            ExprKind::Oof { error, .. } => match error {
+                OofTarget::Value(e) => self.expr(e),
+                OofTarget::Construct { args, .. } => self.exprs(args.iter().map(|a| &a.value)),
+                OofTarget::Id(_) => {}
+            },
             ExprKind::Lambda { params, body } => {
                 self.lambda_params(params);
                 self.expr(body);

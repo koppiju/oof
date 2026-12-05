@@ -847,7 +847,7 @@ impl<'p> Checker<'p> {
     /// Variant constructors are as visible as their enum.
     // the parameters describe the call
     #[allow(clippy::too_many_arguments)]
-    fn call_variant(
+    pub(super) fn call_variant(
         &mut self,
         def: DefId,
         name: &str,

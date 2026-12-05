@@ -505,6 +505,10 @@ impl<'a> Walker<'a, '_> {
                 self.value_path(e.id, path, None);
             }
             K::Oof { error: ast::OofTarget::Value(x), .. } => self.expr(x),
+            K::Oof { error: ast::OofTarget::Construct { path, args }, .. } => {
+                self.value_path(e.id, path, None);
+                args.iter().for_each(|a| self.expr(&a.value));
+            }
             K::Lambda { params, body } => {
                 params.iter().flat_map(|p| &p.ty).for_each(|t| self.ty(t));
                 self.expr(body);

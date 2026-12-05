@@ -244,6 +244,10 @@ fn sx(e: &Expr) -> String {
             let target = match error {
                 OofTarget::Id(p) => format!("::{}", path_str(p)),
                 OofTarget::Value(e) => sx(e),
+                OofTarget::Construct { path, args } => {
+                    let args: Vec<String> = args.iter().map(|a| sx(&a.value)).collect();
+                    format!("::{}({})", path_str(path), args.join(", "))
+                }
             };
             format!("(oof{} {})", if *abort { "!!" } else { "" }, target)
         }
@@ -732,6 +736,8 @@ fn oof_expressions() {
     assert_eq!(e("oof::E"), "(oof ::E)");
     assert_eq!(e("oof::IoErr::DENIED"), "(oof ::IoErr::DENIED)");
     assert_eq!(e("oof::MathErr::DIV_ZERO!!"), "(oof!! ::MathErr::DIV_ZERO)");
+    assert_eq!(e("oof::At(1, line: x)"), "(oof ::At(1, x))");
+    assert_eq!(e("oof::E::At(1)!!"), "(oof!! ::E::At(1))");
     assert_eq!(e("oof e"), "(oof e)");
     assert_eq!(e("oof e!!"), "(oof!! e)");
     assert_eq!(e("oof a + b!!"), "(oof!! (+ a b))");

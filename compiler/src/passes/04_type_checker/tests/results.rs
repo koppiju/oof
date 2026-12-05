@@ -141,3 +141,14 @@ fn a_linear_error_is_bound_to_be_consumed() {
     let src = "@linear struct L(u8 x)\nu0 f() !L { oof L(1) }\n";
     err(&format!("{src}u8 main() {{ f() catch {{ }}\n 0 }}"), "must be consumed, but `catch` drops it");
 }
+
+#[test]
+fn oof_constructs_variants_with_payloads() {
+    let src = "@copy struct Pos(u32 line)\nenum PErr(At(Pos p), End)\n";
+    ok(&format!("{src}u8 f(u8 x) !PErr {{ if x == 0 {{ oof::End }}\n if x == 1 {{ oof::At(Pos(1)) }}\n \
+                 if x == 2 {{ oof::PErr::At(p: Pos(2)) }}\n x }}\nu8 main() {{ 0 }}"));
+    err(&format!("{src}u8 f(u8 x) !PErr {{ oof::At }}\nu8 main() {{ 0 }}"), "the variant `At` has a payload");
+    err(&format!("{src}u8 f(u8 x) !PErr {{ oof::Nope(1) }}\nu8 main() {{ 0 }}"), "`Nope` is no variant of `PErr`");
+    err(&format!("{src}u8 f(u8 x) !PErr {{ oof::At(5) }}\nu8 main() {{ 0 }}"), "mismatched types");
+    err("u8 f(u8 x) ![char] { oof::At(5) }\nu8 main() { 0 }", "`oof::At` needs an enum as error type");
+}

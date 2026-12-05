@@ -219,7 +219,7 @@ list_literal    = "[" [ expression { "," expression } [ "," ] ] "]"
                 | "[" expression ";" const_expr "]" ;
 lambda          = "(" [ lambda_param { "," lambda_param } [ "," ] ] ")" "=>" expression ;  // since 0.0.2
 lambda_param    = [ "mut" ] [ type ] identifier ;
-oof_expr        = "oof" "::" path [ "!!" ]
+oof_expr        = "oof" "::" path [ "(" arguments ")" ] [ "!!" ]
                 | "oof" expression [ "!!" ] ;
 jump_expr       = "assume" expression                // since 0.0.6
                 | "return" [ expression ]
