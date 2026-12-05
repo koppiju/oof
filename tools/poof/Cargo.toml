@@ -1,0 +1,12 @@
+[package]
+name = "poof"
+version = "0.0.1"
+edition = "2024"
+description = "The build tool of oof: builds, runs and checks projects described by a `poof.toml`"
+# a member of the workspace of the compiler (compiler/Cargo.toml)
+workspace = "../../compiler"
+
+[dependencies]
+oof = { path = "../../compiler" }
+ariadne = "0.6.0"
+toml = { version = "1.2.2", default-features = false, features = ["std", "parse"] }
