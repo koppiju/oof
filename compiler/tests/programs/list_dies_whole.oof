@@ -18,3 +18,4 @@ u8 main() {
     ls.print()
     0
 }
+//@ no-object-invariants

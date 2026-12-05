@@ -1,0 +1,43 @@
+//@ panic: runtime check L0001 in List[i64]::pop failed: the object is destroyed or relocated while links to it still exist
+//@ report: `this.tail` still points into the destroyed object
+// NEGATIVE (dangling tail): a `pop` that forgets to move the tail. With two or more elements it destroys
+// the last node by `pre_last.next = none` while `this.tail` still links to it. The overwrite must keep its check
+// and fail in both modes. Fixed in `object_invariants_list_pop.oof`.
+use std.io
+
+pub struct Node[T] (T value, ?*mut Node[T] next, ?&mut Node[T] prev)
+pub struct List[T] (?*mut Node[T] head, ?&mut Node[T] tail)
+impl List[T] {
+    pub Self empty() { List(none, none) }
+    pub u0 mut.push(T value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+    pub ?T mut.pop() {
+        if some(last) = this.tail {
+            if some(pre_last) = last.prev { v := last.value; last.prev = none; pre_last.next = none; v }
+            else { v := last.value; this.tail = none; this.head = none; v }
+        }
+    }
+}
+
+i64 sum(&List[i64] l) {
+    mut i64 s = 0
+    mut ?&Node[i64] cur = l.head
+    while some(n) = cur {
+        s = s * 100 + n.value
+        cur = n.next
+    }
+    s
+}
+
+u8 main() {
+    mut List[i64] l = List::empty()
+    l.push(23)
+    l.push(34)
+    l.push(45)
+    io::println(f"owner_list_pop {sum(&l)}")
+    discard l.pop()
+    io::println(f"owner_list_pop {sum(&l)}")
+    0
+}

@@ -1,0 +1,32 @@
+//@ panic: runtime check L0001 in List[i64]::pop failed: the object is destroyed or relocated while links to it still exist
+// A caller holds a link to the last node while `pop` destroys it: the invariants of the list say nothing about
+// links in the variables of callers, so the destruction in `pop` keeps its check, which fails.
+use std.io
+
+pub struct Node[T] (T value, ?*mut Node[T] next, ?&mut Node[T] prev)
+pub struct List[T] (?*mut Node[T] head, ?&mut Node[T] tail)
+impl List[T] {
+    pub Self empty() { List(none, none) }
+    pub u0 mut.push(T value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+    pub ?T mut.pop() {
+        if some(last) = this.tail {
+            if some(pre_last) = last.prev { v := last.value; this.tail = some(pre_last); pre_last.next = none; v }
+            else { v := last.value; this.tail = none; this.head = none; v }
+        }
+    }
+    pub ?&mut Node[T] mut.last() { this.tail }
+}
+
+u8 main() {
+    mut List[i64] l = List::empty()
+    l.push(1)
+    l.push(2)
+    if some(n) = l.last() {
+        discard l.pop()
+        io::println(f"{n.value}")
+    }
+    0
+}

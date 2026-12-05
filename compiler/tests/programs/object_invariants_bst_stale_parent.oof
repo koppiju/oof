@@ -1,0 +1,199 @@
+//@ panic: runtime check L0001 in Tree::unlink failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (stale parent): `unlink` does not relink the parent link of the child that takes the place of the removed
+// node, so the child still links to the node when it is destroyed. Breaks I3.)
+// bst_parent: a binary search tree with parent links. `left` and `right` own the children, `parent` links back.
+// Operations: insert (iterative), lookup, delete (a node with two children takes the key of its successor, which
+// is then unlinked), rotations (through a link to the owner slot of the rotated node), promote (rotates a node
+// up to the root along the parent links), in-order iteration by successor walking (no recursion, no stack),
+// destruction of a non-empty tree.
+// Invariants an inference would need:
+//   I3  n.left = some(c)  =>  c.parent == some(n);   n.right = some(c)  =>  c.parent == some(n)
+//       root = some(r)  =>  r.parent == none
+//   I4  the only link into a node is `parent` of its children
+//   I8  n.parent = some(p)  =>  n is `p.left` or `p.right`   (so `slot_of` finds the owner of every node)
+use std.io
+
+struct Node(i64 key, i64 value, ?*mut Node left, ?*mut Node right, ?&mut Node parent)
+
+struct Tree(?*mut Node root, usize len)
+
+// the leftmost node of the subtree of `n`
+&Node leftmost(&Node n) {
+    mut &Node cur = n
+    while some(l) = &cur.left { cur = l }
+    cur
+}
+
+// the in-order successor of `n`
+?&Node successor(&Node n) {
+    if some(r) = &n.right { return leftmost(r) }
+    mut &Node cur = n
+    while some(p) = cur.parent {
+        if p.key > cur.key { return p }
+        cur = p
+    }
+    none
+}
+
+// rotates the node in `slot` to the left: its right child takes its place
+u0 rotate_left(&mut ?*mut Node slot) {
+    x := *slot else return
+    y := x.right else { *slot = x; return }
+    y.parent = x.parent
+    x.right = y.left
+    if some(c) = &mut x.right { c.parent = &mut *x }
+    x.parent = &mut *y
+    y.left = x
+    *slot = y
+}
+
+// rotates the node in `slot` to the right: its left child takes its place
+u0 rotate_right(&mut ?*mut Node slot) {
+    x := *slot else return
+    y := x.left else { *slot = x; return }
+    y.parent = x.parent
+    x.left = y.right
+    if some(c) = &mut x.left { c.parent = &mut *x }
+    x.parent = &mut *y
+    y.right = x
+    *slot = y
+}
+
+impl Tree {
+    Self empty() { Tree(none, 0) }
+
+    u1 mut.insert(i64 key, i64 value) {
+        if this.root == none {
+            this.root = new Node(key, value, none, none, none)
+            this.len = 1
+            return true
+        }
+        mut &mut Node cur = this.root?!
+        loop {
+            if key == cur.key {
+                cur.value = value
+                return false
+            }
+            if key < cur.key {
+                if some(l) = &mut cur.left { cur = l } else {
+                    cur.left = new Node(key, value, none, none, cur)
+                    break
+                }
+            } else {
+                if some(r) = &mut cur.right { cur = r } else {
+                    cur.right = new Node(key, value, none, none, cur)
+                    break
+                }
+            }
+        }
+        this.len += 1
+        true
+    }
+
+    ?&mut Node mut.find(i64 key) {
+        mut ?&mut Node cur = this.root
+        while some(n) = cur {
+            if key == n.key { return n }
+            cur = if key < n.key { n.left } else { n.right }
+        }
+        none
+    }
+
+    ?i64 mut.get(i64 key) { this.find(key)?.value }
+
+    // the place that owns `n`: a field of its parent, or the root
+    &mut ?*mut Node mut.slot_of(&mut Node n) {
+        if some(p) = n.parent {
+            if n.key < p.key { return &mut p.left }
+            return &mut p.right
+        }
+        &mut this.root
+    }
+
+    // unlinks and destroys `n`, a node with at most one child
+    u0 mut.unlink(&mut Node n) {
+        slot := this.slot_of(n)
+        node := *slot else return
+        mut child := node.left
+        if child == none { child = node.right }
+        // BROKEN: the child's `parent` keeps linking to `node`
+        *slot = child
+        this.len -= 1
+    }
+
+    u1 mut.remove(i64 key) {
+        n := this.find(key) else return false
+        if n.left != none && n.right != none {
+            // two children: take the key of the successor (the leftmost node on the right), then unlink that
+            mut &mut Node s = n.right?!
+            while some(l) = &mut s.left { s = l }
+            n.key = s.key
+            n.value = s.value
+            this.unlink(s)
+        } else {
+            this.unlink(n)
+        }
+        true
+    }
+
+    u0 mut.rotate_left_at(i64 key) {
+        if some(n) = this.find(key) { rotate_left(this.slot_of(n)) }
+    }
+
+    u0 mut.rotate_right_at(i64 key) {
+        if some(n) = this.find(key) { rotate_right(this.slot_of(n)) }
+    }
+
+    // rotates the node `key` up until it is the root
+    u0 mut.promote(i64 key) {
+        n := this.find(key) else return
+        while some(p) = n.parent {
+            if n.key < p.key { rotate_right(this.slot_of(p)) } else { rotate_left(this.slot_of(p)) }
+        }
+    }
+
+    // keys and values in order, and the number of nodes whose parent link is consistent
+    u0 .show([]char what) {
+        mut i64 h = 0
+        mut i64 count = 0
+        mut i64 good = 0
+        mut ?&Node cur = none
+        if some(r) = &this.root { cur = leftmost(r) }
+        while some(n) = cur {
+            h = (h * 31 + n.key * 7 + n.value) % 1000003
+            count += 1
+            if some(l) = &n.left { if l.parent?.key == n.key { good += 1 } }
+            if some(r) = &n.right { if r.parent?.key == n.key { good += 1 } }
+            cur = successor(n)
+        }
+        io::println(f"{what}: len {this.len} walked {count} hash {h} root {this.root?.key else -1} child links {good}")
+    }
+}
+
+u8 main() {
+    mut t := Tree::empty()
+    for i in 0..24 { discard t.insert((i * 37 + 11) % 53, i) }
+    t.show("built")
+    io::println(f"get {t.get(11) else -1} {t.get(48) else -1} {t.get(5) else -1} {t.insert(11, 99)}")
+    t.rotate_left_at(11)
+    t.rotate_right_at(14)
+    t.rotate_left_at(1000)
+    t.show("rotated")
+    t.promote(37)
+    t.show("promoted")
+    for k in [11, 48, 22, 5, 0, 30, 33, 70] { io::println(f"remove {k}: {t.remove(k)}") }
+    t.show("removed")
+    for i in 0..40 {
+        k := (i * 29 + 3) % 61
+        if i % 3 == 0 { discard t.remove(k) } else { discard t.insert(k, i) }
+        if i % 7 == 0 { t.promote(k) }
+    }
+    t.show("mixed")
+    while some(r) = &t.root {
+        k := r.key
+        discard t.remove(k)
+        if t.len < 5 { break }
+    }
+    t.show("drained")
+    0
+}   // the non-empty tree is destroyed here

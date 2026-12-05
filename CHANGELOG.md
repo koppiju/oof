@@ -70,6 +70,19 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   functions such as the `next` of an iterator: a loop over the 1M entries of a map with `for (k, v) in &m` runs in
   about 10 ns per entry instead of 15, the index loop over `key_at`/`value_at` in about 5 ns instead of 8.5.
 
+- Object invariants are inferred and prove lifetime checks of linked structures, without annotations: facts about
+  the optional fields of objects that every function restores before it hands control on (a list without `head`
+  has no `tail`, the target of `tail` has no `next`, `prev` mirrors the `next` that owns the node, a `parent` link
+  points to the node owning it through `left` or `right`, the target of `tail` is owned by its list), facts about
+  variables at loop heads (a list taken apart by an in-place `reverse`, a trailing cursor) and writes through links
+  to owner slots (tree rotations). An overwritten slot they show empty needs no check; a destruction is proven where
+  no field outside the destroyed nodes can point into them and no caller holds a counted link. The counting only
+  those checks read goes with them. On the structure corpus the lifetime checks of the positive programs go from 97
+  to 15 and the link counts from 97 to 41 (a doubly linked list, a singly linked list with `reverse` and a search
+  tree with parent links keep no lifetime check). The inference rests on the whole program (a library checked alone gets an
+  optimistic report) and on raw pointers staying within the value they were taken of (language reference:
+  "Object invariants", unsafe code obligation 7); it is off in programs with threads. `--no-object-invariants` turns
+  it off.
 - Moving out of the target of an optional owner (`T x = *o?!`, `a, _ := *o?!`, `x := (*o?!).f`) takes the owner
   out of the optional, leaving `none`, and frees the allocation once the moved-out parts are gone. The target was
   moved out while the optional kept pointing to it, so it was destroyed again with the optional: the links in it

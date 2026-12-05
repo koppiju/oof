@@ -1,0 +1,150 @@
+//@ run
+// dlist: a doubly linked list of i64. `next` owns the successor, `prev` and `tail` are links.
+// Operations: push_back, push_front, pop_front, pop_back, find, remove(node), insert_after(node), clear,
+// iteration in both directions, destruction of a non-empty list at the end of a scope.
+// Invariants an inference would need:
+//   I1  head == none  <=>  tail == none  <=>  len == 0
+//   I2  tail = some(t)  =>  t.next == none
+//   I3  n.next = some(m)  =>  m.prev == some(n);   head = some(h)  =>  h.prev == none
+//   I4  the only links into a node are `prev` of its successor and `tail` of its list
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail, usize len)
+
+impl List {
+    Self empty() { List(none, none, 0) }
+
+    u0 mut.push_back(i64 value) {
+        if some(t) = this.tail {
+            t.next = new Node(value, none, t)
+            this.tail = t.next
+        } else {
+            this.head = new Node(value, none, none)
+            this.tail = this.head
+        }
+        this.len += 1
+    }
+
+    u0 mut.push_front(i64 value) {
+        node := new Node(value, none, none)
+        if some(old) = this.head {
+            old.prev = &mut *node
+            node.next = old
+        } else {
+            this.tail = &mut *node
+        }
+        this.head = node
+        this.len += 1
+    }
+
+    ?i64 mut.pop_front() {
+        first := this.head else return none
+        if some(rest) = first.next {
+            rest.prev = none
+            this.head = rest
+        } else {
+            this.tail = none
+        }
+        this.len -= 1
+        first.value
+    }
+
+    ?i64 mut.pop_back() {
+        t := this.tail else return none
+        value := t.value
+        if some(p) = t.prev {
+            this.tail = p
+            p.next = none           // destroys the old tail
+        } else {
+            this.tail = none
+            this.head = none        // destroys the only node
+        }
+        this.len -= 1
+        value
+    }
+
+    ?&mut Node mut.find(i64 value) {
+        mut ?&mut Node cur = this.head
+        while some(n) = cur {
+            if n.value == value { return n }
+            cur = n.next
+        }
+        none
+    }
+
+    // inserts a new node behind `at`, which must be a node of this list
+    u0 mut.insert_after(&mut Node at, i64 value) {
+        node := new Node(value, none, at)
+        if some(rest) = at.next {
+            rest.prev = &mut *node
+            node.next = rest
+        } else {
+            this.tail = &mut *node
+        }
+        at.next = node
+        this.len += 1
+    }
+
+    // unlinks and destroys `at`, which must be a node of this list
+    u0 mut.remove(&mut Node at) {
+        mut rest := at.next
+        if some(r) = &mut rest { r.prev = at.prev } else { this.tail = at.prev }
+        this.len -= 1
+        if some(p) = at.prev { p.next = rest } else { this.head = rest }
+    }
+
+    u0 mut.clear() {
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+
+    i64 .sum() {
+        mut i64 s = 0
+        mut ?&Node cur = this.head
+        while some(n) = cur {
+            s += n.value
+            cur = n.next
+        }
+        s
+    }
+
+    i64 .hash_backwards() {
+        mut i64 h = 0
+        mut ?&Node cur = this.tail
+        while some(n) = cur {
+            h = (h * 31 + n.value) % 1000003
+            cur = n.prev
+        }
+        h
+    }
+}
+
+u0 show(&List l, []char what) {
+    io::println(f"{what}: len {l.len} sum {l.sum()} back {l.hash_backwards()}")
+}
+
+u8 main() {
+    mut l := List::empty()
+    for i in 1..=8 { l.push_back(i) }
+    for i in 1..=3 { l.push_front(-i) }
+    show(&l, "built")
+    io::println(f"pop {l.pop_front() else 0} {l.pop_back() else 0}")
+    if some(n) = l.find(4) { l.insert_after(n, 40) }
+    if some(n) = l.find(7) { l.insert_after(n, 70) }
+    show(&l, "inserted")
+    if some(n) = l.find(-2) { l.remove(n) }
+    if some(n) = l.find(70) { l.remove(n) }
+    if some(n) = l.find(5) { l.remove(n) }
+    show(&l, "removed")
+    while some(v) = l.pop_back() { if v < 4 { break } }
+    show(&l, "popped")
+    l.clear()
+    show(&l, "cleared")
+    io::println(f"empty pop {l.pop_front() else -1} {l.pop_back() else -1}")
+    for i in 0..5 { l.push_front(i * 3); l.push_back(i * 5) }
+    show(&l, "refilled")
+    0
+}   // the non-empty list is destroyed here

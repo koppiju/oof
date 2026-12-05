@@ -1,0 +1,9 @@
+ready 123456 sleeping 0
+  task 1 finished after 2 runs
+ready 456 sleeping 23 last 3
+kill true false true
+kill the task that ran last: true
+ready 6 sleeping 2 last 0
+ready 627 sleeping 0
+  task 2 finished after 3 runs
+steps 4 finished 2 ready 67 last 7

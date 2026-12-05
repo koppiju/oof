@@ -1,0 +1,46 @@
+//@ panic: runtime check L0001 in List::reverse failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `reverse` stores the wrong chain at the end (`rest`, which is empty), so the reversed nodes are
+// destroyed with `done` at the end of the function while `tail` links to one of them. The view of the loop head
+// ("`done` is the head") holds in the loop but the code after the loop does not re-establish the invariants: the
+// destruction keeps its check and fails.
+use std.io
+
+struct Node(i64 value, ?*mut Node next)
+
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    Self empty() { List(none, none) }
+
+    u0 mut.push_back(i64 value) {
+        if some(t) = this.tail {
+            t.next = new Node(value, none)
+            this.tail = t.next
+        } else {
+            this.head = new Node(value, none)
+            this.tail = this.head
+        }
+    }
+
+    u0 mut.reverse() {
+        mut ?*mut Node rest = this.head
+        mut ?*mut Node done = none
+        this.tail = none
+        while some(n) = rest {
+            rest = n.next
+            if done == none { this.tail = &mut *n }
+            n.next = done
+            done = n
+        }
+        this.head = rest
+    }
+}
+
+u8 main() {
+    mut l := List::empty()
+    for i in 1..=3 { l.push_back(i) }
+    l.reverse()
+    io::println("reversed")
+    l.push_back(4)
+    0
+}

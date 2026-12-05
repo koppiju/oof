@@ -327,6 +327,61 @@ Windows are only used with the metadata in the table (the runtime finds a count 
 chains of at least two calls; they add no check and nothing to the instrumentation report. `--no-pins` turns them
 off.
 
+### Object invariants
+
+*Preview.* Linked structures keep facts about their optional fields that no single function shows: a list whose
+`head` is `none` has no `tail` either, the node a `tail` points to has no `next`, `prev` of a node points back to
+the node whose `next` owns it, the node a list's `tail` points to is owned by that list. The compiler infers such
+*object invariants* from the field types and the program's writes, without annotations, and uses them to prove
+lifetime checks:
+
+```oof
+struct Node[T](T value, ?*mut Node[T] next, ?&mut Node[T] prev)
+struct List[T](?*mut Node[T] head, ?&mut Node[T] tail)
+
+pub u0 mut.push(T value) {
+    if some(t) = this.tail { t.next = new Node(value, none, t)        // `t.next` is `none`: nothing is destroyed
+                             this.tail = t.next }
+    else                   { this.head = new Node(value, none, none)  // no tail, so no head either
+                             this.tail = this.head }
+}
+```
+
+Both stores overwrite an optional owner; without the invariants each needs a lifetime check of what it overwrites,
+and the links stored in `prev` and `tail` stay counted for those checks. With them the overwritten slot is known
+to be `none`. A destruction (`pre_last.next = none` in a `pop`) is proven where every field that could point into
+the destroyed nodes is accounted for: a `prev` link into the chain comes from the chain itself, and the only `tail`
+that may point into it is that of the list owning it, which the function has just moved away. A program whose
+structures keep their invariants this way has no lifetime check and no link counting left for them.
+
+An invariant only has to hold where a function hands control to code that may rely on it: at the entry and return
+of a function, at calls, at the heads of loops and where a destructor runs. In between, a function may break it
+(`push` above does, between its two stores). The compiler starts with every invariant the field types allow and
+drops each one that some write of the program does not restore by the next such point, until the remaining ones
+are restored everywhere. Loops that take a structure apart (an in-place `reverse`, a search with a trailing cursor)
+are followed through facts about their variables at the loop head ("`done` holds the list's chain", "`before.next`
+is `cur`"), and writes through a link to an owner slot (`*slot = y` with `slot: &mut ?*mut Node`, as in tree
+rotations) through the fields and variables the link may point to.
+
+The inference is a whole-program analysis and rests on two assumptions:
+
+- **Closed world.** An invariant is proven over the writes of the program being compiled, including the library
+  code it uses. A library checked on its own (`oofc check` of a module without the program that uses it) is judged
+  as if no other code wrote its fields, so its report is optimistic: a program using it may break an invariant
+  the library's report relied on. Every program is analysed again as a whole together with the libraries it uses,
+  so the code generated for it is sound; such a program only loses the proofs that rest on the broken invariant,
+  and their checks stay.
+- **Raw pointers stay within their value.** A raw pointer taken of a value is used only within that value. Fields
+  of a type whose values are exposed as raw pointers lose their invariants, but pointer arithmetic from one value
+  into another is not followed (see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)).
+
+The inference is off in programs that use threads (`context`, `lock`, shared-mutable storage) and for generic code
+that is not instantiated. Struct copies, writes the analysis does not follow (of a whole struct, or through a link
+to a field), objects in globals and calls of foreign or unresolved functions drop the invariants of the types they
+may reach. Nothing is generated for an invariant: a proven check is removed together with the counting only it
+read, and a program behaves the same with and without the inference (`--no-object-invariants` turns it off, for
+measuring).
+
 ## Failure
 
 A failed check panics. The panic message names the check's identifier from the instrumentation report, its source

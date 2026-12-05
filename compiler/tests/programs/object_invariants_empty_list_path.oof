@@ -1,0 +1,36 @@
+//@ panic: runtime check L0001 in List::pop failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `sneak` reads the head into an optional link (`c = this.head`, a link to the target of an optional
+// owner: `none` if the list is empty) and, on the path of the empty list, takes a node of another list as its
+// tail. `pop` of the other list then destroys that node. (The first version of the analysis executed the read
+// as a dereference and never looked at the path with `head == none`: the optimized program ran on.)
+use std.io
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+impl List {
+    Self empty() { List(none, none) }
+    u0 mut.push(i64 value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+    ?i64 mut.pop() {
+        if some(last) = this.tail {
+            if some(pre) = last.prev { v := last.value; this.tail = some(pre); pre.next = none; v }
+            else { v := last.value; this.tail = none; this.head = none; v }
+        }
+    }
+    u0 mut.sneak(&mut Node foreign) {
+        ?&mut Node c = this.head
+        if c == none { this.tail = foreign }
+    }
+    ?&mut Node mut.last() { this.tail }
+}
+u8 main() {
+    mut l := List::empty()
+    mut m := List::empty()
+    l.push(1)
+    l.push(2)
+    if some(n) = l.last() { m.sneak(n) }
+    discard l.pop()
+    io::println("popped")
+    0
+}

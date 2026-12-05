@@ -1,0 +1,23 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `Pair.peer` and `Peer.pair` mirror each other. The bag owns its pair through a growable array, which
+// the inference does not follow: the destroyed group (the bag) has members it cannot name, so "no named member is
+// linked" does not show that no member is. `peer.pair` still points into the pair when the bag is destroyed.
+use std.io
+
+struct Pair(i64 id, ?&mut Peer peer)
+struct Peer(i64 id, ?&mut Pair pair)
+struct Bag([*mut Pair] items)
+
+u8 main() {
+    peer := new Peer(7, none)
+    {
+        mut bag := Bag(new [*mut Pair])
+        pair := new Pair(1, none)
+        pair.peer = &mut *peer
+        peer.pair = &mut *pair
+        bag.items.push(pair)
+        io::println(f"{bag.items.len}")
+    }
+    if some(p) = peer.pair { io::println(f"dangling {p.id}") }
+    0
+}

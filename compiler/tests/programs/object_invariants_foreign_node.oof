@@ -1,0 +1,32 @@
+//@ panic: runtime check L0001 in List::clear failed: the object is destroyed or relocated while links to it still exist
+// `insert_after` is given a node of another list: the node it inserts becomes the tail of `b` but hangs in the
+// chain of `a`. "The tail is a node of its list" is then no invariant of the program, and the destruction of the
+// chain of `a` finds the link `b.tail`.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+impl List {
+    Self empty() { List(none, none) }
+    u0 mut.push_back(i64 value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+    ?&mut Node mut.first() { this.head }
+    u0 mut.insert_after(&mut Node at, i64 value) {
+        node := new Node(value, none, at)
+        if some(rest) = at.next { rest.prev = &mut *node; node.next = rest } else { this.tail = &mut *node }
+        at.next = node
+    }
+    u0 mut.clear() { this.tail = none; this.head = none }
+}
+
+u8 main() {
+    mut a := List::empty()
+    mut b := List::empty()
+    a.push_back(1)
+    if some(n) = a.first() { b.insert_after(n, 2) }
+    a.clear()
+    io::println("cleared")
+    0
+}

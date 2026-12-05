@@ -1,0 +1,46 @@
+//@ panic: runtime check L0001 in List::reverse failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: in the middle of the loop of `reverse`, while the list is taken apart, `push_back` is called. It
+// appends behind the tail, which is a node of the part that is done; `n.next = done` then destroys the new node
+// while `tail` links to it. A call is a sync point: the view of the loop does not cover it, the invariants of the
+// list are dropped and the overwrite keeps its check.
+use std.io
+
+struct Node(i64 value, ?*mut Node next)
+
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    Self empty() { List(none, none) }
+
+    u0 mut.push_back(i64 value) {
+        if some(t) = this.tail {
+            t.next = new Node(value, none)
+            this.tail = t.next
+        } else {
+            this.head = new Node(value, none)
+            this.tail = this.head
+        }
+    }
+
+    u0 mut.reverse() {
+        mut ?*mut Node rest = this.head
+        mut ?*mut Node done = none
+        this.tail = none
+        while some(n) = rest {
+            rest = n.next
+            if done == none { this.tail = &mut *n }
+            if n.value == 2 { this.tail = &mut *n; this.push_back(9) }
+            n.next = done
+            done = n
+        }
+        this.head = done
+    }
+}
+
+u8 main() {
+    mut l := List::empty()
+    for i in 1..=3 { l.push_back(i) }
+    l.reverse()
+    io::println("reversed")
+    0
+}

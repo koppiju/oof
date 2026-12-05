@@ -128,13 +128,16 @@ fn fusion_can_be_turned_off() {
 
 #[test]
 fn a_link_that_is_stored_on_one_path_stays_counted_on_all() {
-    // the copy of `n` is released at the end on one path and stored into the tree on the other: its retain stays
-    let o = run(&format!(
+    // the copy of `n` is released at the end on one path and stored into the tree on the other: its retain stays.
+    // (Without the object invariants: they show that `checked` is only called for a node without a left child, so
+    // no check of the program reads a count.)
+    let src = format!(
         "{TREE}u0 maybe(&mut Node n, &mut Node m, u1 keep) {{ mut ?&mut Node l = some(m)\n \
          if keep {{ n.parent = l }} }}\n\
          u8 main() {{ mut a := new Node(1, none, none)\n mut b := new Node(2, none, none)\n \
          maybe(&mut *a, &mut *b, true)\n discard checked(&mut *a)\n a.parent = none\n 0 }}"
-    ));
+    );
+    let o = run_with(&src, super::super::Settings { object_invariants: false, ..super::per_analysis(HbcMode::Optimized) });
     assert!(o.verdicts("maybe", RtKind::LinkCount).iter().any(|v| *v != Verdict::Proven));
 }
 

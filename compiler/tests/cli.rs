@@ -39,7 +39,8 @@ fn build_accepts_the_ownership_representations() {
 fn check_static_applies_static_mode_to_the_whole_program() {
     let check = |file: &str, flag: Option<&str>| {
         let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
-            .args(["check", &format!("tests/programs/{file}")])
+            // (without the object invariants, which prove the lifetime checks of `dlist.oof`)
+            .args(["check", &format!("tests/programs/{file}"), "--no-object-invariants"])
             .args(flag)
             .output()
             .expect("failed to run the compiler");
@@ -62,7 +63,7 @@ fn check_static_applies_static_mode_to_the_whole_program() {
 fn check_strict_forbids_implicit_checks_and_allows_assume() {
     let check = |file: &str, flag: &str| {
         let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
-            .args(["check", &format!("tests/programs/{file}"), flag, "--diagnostics=plain"])
+            .args(["check", &format!("tests/programs/{file}"), flag, "--diagnostics=plain", "--no-object-invariants"])
             .output()
             .expect("failed to run the compiler");
         (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
@@ -82,7 +83,8 @@ fn check_strict_forbids_implicit_checks_and_allows_assume() {
 #[test]
 fn static_mode_errors_name_the_attribute_and_the_reason() {
     let file = std::path::Path::new("tests/programs/static_mode_check.oof");
-    let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    // (the object invariants would prove the check the program is about)
+    let (code, _, stderr) = check_with(file, &["--diagnostics=plain", "--no-object-invariants"]);
     assert_eq!(code, Some(1));
     assert!(stderr.contains("static_mode_check.oof:5:1: note: static mode is declared here"), "{stderr}");
     assert!(stderr.contains("note: `Node.prev` is declared here; the reason above is about it"), "{stderr}");

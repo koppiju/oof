@@ -131,7 +131,7 @@ this tracking. Unsafe code must therefore maintain the following invariants:
    address may have been computed (through `usize`, pointer arithmetic or C code). A link created from an address
    that lies in no root with metadata (memory of C, static data, an object none of whose links are counted) is not
    counted: the obligation above is then the programmer's alone. An address that pointer arithmetic moved into
-   *another* object counts against that object.
+   *another* object counts against that object (but see obligation 7 for using it).
 
    With `--metadata=header` (and in the released versions from 0.0.7 on) the root cannot be found from an address.
    Converting a link (or slice) to a raw pointer then *exposes* its target: the conversion records the target's
@@ -163,11 +163,19 @@ this tracking. Unsafe code must therefore maintain the following invariants:
 6. **Address stability.** An object that a link points into must not be moved to another address by raw memory
    operations (for example `memcpy` followed by freeing the source). See
    [Address stability](hbc/address-stability.md).
-7. **Metadata.** The bookkeeping data that the compiler maintains for runtime checks (link counts, access states,
+7. **Within the value.** A raw pointer, and every link created from it, is used only within the value it was taken
+   of: the object, or the array whose elements pointer arithmetic steps through. Reaching another object from it
+   (by arithmetic past the end of its value, or by an address computed through `usize` or C code) is not allowed,
+   except for memory not created by oof. The static analysis relies on this: it treats every field of the type of
+   a value whose address is taken as a raw pointer as written through that pointer (so the
+   [object invariants](hbc/runtime-checks.md#object-invariants) about those fields are not used), and no other
+   field. A write through a pointer that left its value could break an invariant that a proof relies on, and no
+   check would notice it.
+8. **Metadata.** The bookkeeping data that the compiler maintains for runtime checks (link counts, access states,
    parent pointers; see [Runtime checks](hbc/runtime-checks.md)) must not be read or modified through raw pointers.
    Its layout is not part of the language.
 
-Code in [static mode](hbc/static-mode.md) has no runtime bookkeeping to protect, but obligations 1–6 apply all the same:
+Code in [static mode](hbc/static-mode.md) has no runtime bookkeeping to protect, but obligations 1–7 apply all the same:
 the compiler's static proofs assume them.
 
 ## Interfacing with C
