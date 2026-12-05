@@ -40,7 +40,7 @@ fn moved_links_are_counted_consistently() {
 #[test]
 fn link_aliasing_a_destroyed_owner_parameter_is_counted() {
     let o = run("copy struct L(i32 v)\n@affine struct N(i32 v, ?*L leaf, [i32] items)\n\
-         u0 take(&mut N view, *N keep, bool give) { if give { discard keep.items }\n view.v = 2 }\n\
+         u0 take(&mut N view, *N keep, u1 give) { if give { discard keep.items }\n view.v = 2 }\n\
          u8 main() { mut n := new N(1, some(new L(1)), new [i32])\n take(n, n, false)\n 0 }");
     let take = &o.mir.bodies[&o.def("take")];
     assert!(!take.uncounted_links.contains(&crate::datastructures::ir::mir::Local(1)));

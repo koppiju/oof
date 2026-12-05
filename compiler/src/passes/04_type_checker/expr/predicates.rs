@@ -1,5 +1,5 @@
 //! The memory predicates `unlinked(p)`, `owns(p, q)`, `unviewed(p)` and `unlocked` (D104;
-//! `docs/language-reference/src/hbc/assume.md`): built-in `bool` expressions that ask whether a check of hybrid
+//! `docs/language-reference/src/hbc/assume.md`): built-in `u1` expressions that ask whether a check of hybrid
 //! borrow checking would succeed now. Their arguments are *places*, used without being moved or linked; `unlocked`
 //! takes no argument and is written without parentheses (`unlocked()` is accepted as well).
 

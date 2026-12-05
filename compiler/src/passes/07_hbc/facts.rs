@@ -64,7 +64,7 @@ impl Fact {
     }
 }
 
-/// The facts that hold: unconditionally (`None`), or if the `bool` local holds `true` (the result of a test).
+/// The facts that hold: unconditionally (`None`), or if the `u1` local holds `true` (the result of a test).
 type State = HashSet<(Option<Local>, Fact)>;
 
 /// The checks (and tests) of all bodies proven by facts.

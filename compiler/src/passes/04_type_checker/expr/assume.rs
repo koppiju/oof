@@ -1,4 +1,4 @@
-//! `assume cond` (`docs/language-reference/src/hbc/assume.md`, D104): the condition is a `bool` expression without
+//! `assume cond` (`docs/language-reference/src/hbc/assume.md`, D104): the condition is a `u1` expression without
 //! side effects. It is evaluated at run time (a failed assumption panics) and is a fact for the static analyses
 //! afterwards, so evaluating it must not change the program: it may read variables, fields, elements and lengths,
 //! compare and combine values with operators, and ask the memory predicates, but not call functions, assign, create
@@ -89,7 +89,7 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the arms are those of a test `e == none` or `e != none`: `none` and `_`, each yielding a `bool`
+    /// Whether the arms are those of a test `e == none` or `e != none`: `none` and `_`, each yielding a `u1`
     /// literal.
     fn is_none_test(&self, arms: &[Arm]) -> bool {
         let pats: Vec<&PatKind> = arms.iter().map(|a| &self.b.pat(a.pat).kind).collect();

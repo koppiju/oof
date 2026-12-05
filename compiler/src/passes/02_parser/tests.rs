@@ -474,7 +474,7 @@ fn paths_and_generic_arguments() {
     // a single bracket argument is an index until the type checker knows what the name denotes (D70)
     assert_eq!(e("max[u32](3, 7)"), "(call (idx max u32) 3 7)");
     assert_eq!(e("max[u32]"), "(idx max u32)");
-    assert_eq!(e("Pair[u32, bool](1, true)"), "(call Pair::[u32, bool] 1 true)");
+    assert_eq!(e("Pair[u32, u1](1, true)"), "(call Pair::[u32, u1] 1 true)");
     assert_eq!(e("f[?u32](none)"), "(call f::[?u32] none)");
     assert_eq!(e("f[[]u8]"), "f::[[]u8]");
     assert_eq!(expr_errors("a::").len(), 1);
@@ -495,7 +495,7 @@ fn bracket_arguments_of_fields_and_methods() {
 fn bracket_arguments_that_are_not_types() {
     assert_eq!(expr_errors("x.m[1 + 2](3)").len(), 1);
     assert_eq!(expr_errors("a[1, 2]").len(), 1);
-    assert_eq!(expr_errors("f()[u8, bool]").len(), 1);
+    assert_eq!(expr_errors("f()[u8, u1]").len(), 1);
 }
 
 #[test]
@@ -539,7 +539,7 @@ fn new_expressions_and_the_buffer_rule() {
     assert_eq!(e("new [?*Node]"), "(newbuf ?*Node)");
     assert_eq!(e("new [[]u8]"), "(newbuf []u8)");
     assert_eq!(e("new [[f32; 4]]"), "(newbuf [f32; 4])");
-    assert_eq!(e("new [Pair[u32, bool]]"), "(newbuf Pair[u32, bool])");
+    assert_eq!(e("new [Pair[u32, u1]]"), "(newbuf Pair[u32, u1])");
     assert_eq!(e("new [geo::Point]"), "(newbuf geo::Point)");
     assert_eq!(e("new [fn u32 (u32)]"), "(newbuf fn u32 (u32))");
     assert_eq!(e("new [Self]"), "(newbuf Self)");
@@ -730,7 +730,7 @@ fn block_like_expressions_continue_in_operand_position() {
 fn types() {
     assert_eq!(t("u32"), "u32");
     assert_eq!(t("geo::Point"), "geo::Point");
-    assert_eq!(t("Pair[u32, Vec[bool]]"), "Pair[u32, Vec[bool]]");
+    assert_eq!(t("Pair[u32, Vec[u1]]"), "Pair[u32, Vec[u1]]");
     assert_eq!(t("Self"), "Self");
     assert_eq!(t("?*Node"), "?*Node");
     assert_eq!(t("?&mut Node"), "?&mut Node");
@@ -749,7 +749,7 @@ fn types() {
     assert_eq!(t("fn u32 (u32) !empty"), "fn u32 (u32) !empty");
     assert_eq!(t("fn ()"), "fn u0 ()");
     assert_eq!(t("unsafe fn (#char)"), "unsafe fn u0 (#char)");
-    assert_eq!(t("?fn bool (&Item, &Item)"), "?fn bool (&Item, &Item)");
+    assert_eq!(t("?fn u1 (&Item, &Item)"), "?fn u1 (&Item, &Item)");
     assert_eq!(t("[u8; N * 2]"), "[u8; (* N 2)]");
     assert_eq!(t("&smu Node"), "&smu Node");
     assert_eq!(t("*smu Node"), "*smu Node");
@@ -811,7 +811,7 @@ fn typed_declarations() {
     assert_eq!(body("?*Node n = none;"), "{(local None ?*Node n none)}");
     assert_eq!(body("[char] s = f();"), "{(local None [char] s (call f))}");
     assert_eq!(body("#u8 p = s as #u8;"), "{(local None #u8 p (as s #u8))}");
-    assert_eq!(body("Pair[u32, bool] p = Pair(1, true);"), "{(local None Pair[u32, bool] p (call Pair 1 true))}");
+    assert_eq!(body("Pair[u32, u1] p = Pair(1, true);"), "{(local None Pair[u32, u1] p (call Pair 1 true))}");
     assert_eq!(body("geo::Point p;"), "{(local None geo::Point p _)}");
     assert_eq!(body("fn u0 () hello = () => {};"), "{(local None fn u0 () hello (lambda () {}))}");
     assert_eq!(body("unsafe fn () cb = f;"), "{(local None unsafe fn u0 () cb f)}");
@@ -1092,7 +1092,7 @@ fn globals() {
 #[test]
 fn traits_and_impls() {
     let ItemKind::Trait(tr) =
-        only_item("pub trait Shape { f64 .area(); bool .larger(&Self o) { true } unsafe u0 mut.f() !E; }").kind
+        only_item("pub trait Shape { f64 .area(); u1 .larger(&Self o) { true } unsafe u0 mut.f() !E; }").kind
     else {
         panic!()
     };
@@ -1104,7 +1104,7 @@ fn traits_and_impls() {
     assert_eq!(f.sig.receiver, Some(Receiver { mutable: true }));
     assert!(f.sig.is_unsafe);
 
-    let item = only_item("@static impl Shape for Sq { override bool .larger(&Self o) { false } }");
+    let item = only_item("@static impl Shape for Sq { override u1 .larger(&Self o) { false } }");
     let ItemKind::Impl(im) = item.kind else { panic!() };
     assert_eq!(path_str(im.trait_.as_ref().unwrap()), "Shape");
     assert_eq!(ty_str(&im.self_ty), "Sq");

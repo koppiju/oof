@@ -34,7 +34,7 @@ const ITEM_KEYWORDS: [&str; 12] =
 
 /// The primitive types.
 const PRIMITIVE_TYPES: [&str; 15] =
-    ["u0", "bool", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64"];
+    ["u0", "u1", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64"];
 
 /// The functions consuming a promise, `p->join()` and `p->cancel()`, with their details.
 const PROMISE_FNS: [(&str, &str); 2] =

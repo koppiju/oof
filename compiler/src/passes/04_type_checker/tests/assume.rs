@@ -1,4 +1,4 @@
-//! `assume` statements: a `bool` condition without side effects (D104).
+//! `assume` statements: a `u1` condition without side effects (D104).
 
 use super::*;
 
@@ -10,12 +10,12 @@ fn assume_takes_a_pure_bool_condition() {
 
 #[test]
 fn assume_condition_must_be_bool() {
-    err("u8 main() { assume 1\n 0 }", "expected `bool`");
+    err("u8 main() { assume 1\n 0 }", "expected `u1`");
 }
 
 #[test]
 fn assume_condition_must_not_call_functions() {
-    let src = "bool f() { true }\nu8 main() { assume f()\n 0 }";
+    let src = "u1 f() { true }\nu8 main() { assume f()\n 0 }";
     err(src, "the condition of `assume` must be free of side effects, but it calls a function");
     err_labeled(src, "hint: call the function before the `assume`", &["the assumed condition"]);
     err("u8 main() { mut a := new [i32]\n assume a.pop()?! > 0\n 0 }", "but it calls `pop`");
@@ -28,7 +28,7 @@ fn assume_condition_must_not_branch() {
 
 #[test]
 fn assume_condition_must_not_move() {
-    let src = "@affine struct T(i32 v)\nbool same(T a, T b) { true }\nu8 main() { t := T(1)\n assume t.v == 1\n 0 }";
+    let src = "@affine struct T(i32 v)\nu1 same(T a, T b) { true }\nu8 main() { t := T(1)\n assume t.v == 1\n 0 }";
     ok(src);
     err(
         "u8 main() { o := new 5\n assume o == o\n 0 }",
@@ -40,7 +40,7 @@ fn assume_condition_must_not_move() {
 fn memory_predicates_are_bool_expressions_on_places() {
     let t = ok(&format!(
         "{POINT}@affine struct N(i32 v, ?*N next)\n\
-         u8 main() {{ n := new N(1, none)\n bool a = unlinked(n) && !owns(n, n.v) || unviewed(n.v)\n \
+         u8 main() {{ n := new N(1, none)\n u1 a = unlinked(n) && !owns(n, n.v) || unviewed(n.v)\n \
          assume unlinked(*n) && unlocked && unlocked()\n 0 }}"
     ));
     let predicates = t.bodies.values().flat_map(|b| &b.exprs).filter(|e| match &e.kind {
@@ -52,9 +52,9 @@ fn memory_predicates_are_bool_expressions_on_places() {
 
 #[test]
 fn memory_predicates_take_places() {
-    err("u8 main() { bool b = unlinked(new 1)\n 0 }", "the argument of `unlinked` must be a place");
-    err("u8 main() { x := 1\n bool b = owns(x)\n 0 }", "`owns` takes 2 positional place arguments");
-    err("u8 main() { x := 1\n bool b = unlocked(x)\n 0 }", "`unlocked` takes 0 positional place arguments");
+    err("u8 main() { u1 b = unlinked(new 1)\n 0 }", "the argument of `unlinked` must be a place");
+    err("u8 main() { x := 1\n u1 b = owns(x)\n 0 }", "`owns` takes 2 positional place arguments");
+    err("u8 main() { x := 1\n u1 b = unlocked(x)\n 0 }", "`unlocked` takes 0 positional place arguments");
     err("u8 main() { f := unlinked\n 0 }", "the memory predicate `unlinked` needs its arguments");
 }
 

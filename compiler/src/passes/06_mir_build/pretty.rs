@@ -26,7 +26,7 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
     let n = |t: TyId| ty_name(typed, t);
     match typed.types.kind(t) {
         TyKind::Unit => "u0".into(),
-        TyKind::Bool => "bool".into(),
+        TyKind::Bool => "u1".into(),
         TyKind::Char => "char".into(),
         TyKind::Int(i) => i.name().into(),
         TyKind::Float(FloatTy::F32) => "f32".into(),

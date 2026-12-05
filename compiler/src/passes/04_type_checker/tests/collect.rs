@@ -46,7 +46,7 @@ fn expected_type_decides_the_collection() {
         "mut n := 3\n[i32; 3] a = for i in 0..n { i }",
         "cannot produce a `[i32; 3]`: the number of its elements is not known at compile time",
     );
-    err_main("[i32] a = for i in 0..3 { true }", "mismatched types: expected `[i32]`, found `[bool]`");
+    err_main("[i32] a = for i in 0..3 { true }", "mismatched types: expected `[i32]`, found `[u1]`");
 }
 
 #[test]
@@ -128,21 +128,21 @@ fn statement_loops_are_unchanged() {
 
 #[test]
 fn if_without_else_with_value_is_optional() {
-    let t = ok_main("bool c = true\nx := if c { 1 }\n?u8 y = if c { 2 }\nz := if c { 'a' } else if !c { 'b' }");
+    let t = ok_main("u1 c = true\nx := if c { 1 }\n?u8 y = if c { 2 }\nz := if c { 'a' } else if !c { 'b' }");
     assert_eq!(local_ty(&t, "x"), "?i32");
     assert_eq!(local_ty(&t, "y"), "?u8");
     assert_eq!(local_ty(&t, "z"), "?char");
     ok("?[]char describe(i32 n) { if n > 0 { \"positive\" } }\nu8 main() { 0 }");
-    err("i32 f(bool c) { if c { 1 } }\nu8 main() { 0 }", "mismatched types: expected `i32`, found `?");
+    err("i32 f(u1 c) { if c { 1 } }\nu8 main() { 0 }", "mismatched types: expected `i32`, found `?");
     err_main(
-        "bool c = true\nif c { 3 }",
+        "u1 c = true\nif c { 3 }",
         "unused value of type `?i32` [an `if` without `else` whose block has a value",
     );
 }
 
 #[test]
 fn if_without_else_without_value_is_a_statement() {
-    let t = ok_main("mut n := 0\nbool c = true\nif c { n += 1 }\nif c { return 1 }\nx := 1");
+    let t = ok_main("mut n := 0\nu1 c = true\nif c { n += 1 }\nif c { return 1 }\nx := 1");
     assert_eq!(local_ty(&t, "x"), "i32");
-    err_main("bool c = true\nu0 u = if c { }\ni32 v = if c { }", "mismatched types: expected `i32`, found `u0`");
+    err_main("u1 c = true\nu0 u = if c { }\ni32 v = if c { }", "mismatched types: expected `i32`, found `u0`");
 }

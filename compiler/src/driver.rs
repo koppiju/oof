@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn syntax_errors_keep_the_type_errors_of_intact_items() {
         let errs = errors("u0 f() {\n    x := (\n}\nu32 g() {\n    return true\n}\nu8 main() { 0 }\n");
-        assert_eq!(errs, vec!["expected expression, found `}`", "mismatched types: expected `u32`, found `bool`"]);
+        assert_eq!(errs, vec!["expected expression, found `}`", "mismatched types: expected `u32`, found `u1`"]);
     }
 
     #[test]

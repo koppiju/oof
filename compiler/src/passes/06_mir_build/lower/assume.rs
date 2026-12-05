@@ -1,6 +1,6 @@
 //! `assume cond` (`docs/language-reference/src/hbc/assume.md`, D104).
 //!
-//! The condition is evaluated into a `bool` temporary and branched on: the `true` edge continues, the `false` edge
+//! The condition is evaluated into a `u1` temporary and branched on: the `true` edge continues, the `false` edge
 //! leads to a block of its own that fails the assumption (`S`, [`RtOpKind::FailAssumption`]) and panics. The
 //! analyses of hybrid borrow checking that follow tests (`if`) along the edges of a branch therefore learn the
 //! condition as a fact without knowing `assume`: emptiness of arrays, bounds, integer ranges. The memory predicates

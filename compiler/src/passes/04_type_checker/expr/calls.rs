@@ -759,7 +759,7 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Intrinsic { kind, args: ids }, unit, span, origin)
     }
 
-    /// Printable are `bool`, `char`, integers, floating point numbers and `[]char`.
+    /// Printable are `u1`, `char`, integers, floating point numbers and `[]char`.
     fn check_printable(&mut self, id: ExprId, span: Span) {
         let t = self.ety_default(id);
         let printable = match self.kind_of(t) {
@@ -771,7 +771,7 @@ impl<'p> Checker<'p> {
             let ts = self.ty_str(t);
             let d = self
                 .err(span, format!("a value of type `{}` cannot be printed", ts))
-                .note("printable are `bool`, `char`, integers, floating point numbers and `[]char`");
+                .note("printable are `u1`, `char`, integers, floating point numbers and `[]char`");
             let d = if matches!(self.kind_of(t), TyKind::Link { .. } | TyKind::Owner { .. }) {
                 d.hint("links and owners are not dereferenced automatically; print `*x`")
             } else {

@@ -6,7 +6,7 @@ use super::*;
 fn block_values() {
     ok("u32 f() { u32 a = { x := 2u32; x * x }; a }\nu8 main() { 0 }");
     err("u32 f() { u32 b = { 1; }; b }\nu8 main() { 0 }", "mismatched types: expected `u32`, found `u0`");
-    ok("u32 f(bool c) { u32 v = if c { 1 } else { return 0 }; v }\nu8 main() { 0 }");
+    ok("u32 f(u1 c) { u32 v = if c { 1 } else { return 0 }; v }\nu8 main() { 0 }");
 }
 
 #[test]
@@ -20,7 +20,7 @@ fn unused_values() {
 
 #[test]
 fn missing_return_value() {
-    err("u32 f(bool c) { if c { return 1; } }\nu8 main() { 0 }", "missing return value");
+    err("u32 f(u1 c) { if c { return 1; } }\nu8 main() { 0 }", "missing return value");
     err("u32 f() { }\nu8 main() { 0 }", "missing return value");
     err("u32 f() { return }\nu8 main() { 0 }", "`return` without a value");
     ok("u32 f() { return 1; }\nu8 main() { 0 }");

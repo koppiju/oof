@@ -74,7 +74,7 @@ fn unsafe_and_extern() {
 
 #[test]
 fn raw_pointer_arithmetic() {
-    ok_main("[u8; 4] a = [1, 2, 3, 4]\n#u8 p = &a[0] as #u8\n#u8 q = p + 1\nisize d = q - p\nbool lt = p < q");
+    ok_main("[u8; 4] a = [1, 2, 3, 4]\n#u8 p = &a[0] as #u8\n#u8 q = p + 1\nisize d = q - p\nu1 lt = p < q");
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn casts() {
         "u8 c = 'a' as u8\nchar d = 65 as char\nu64 x = 300u32 as u64\nu8 t = 300u32 as u8\nf32 f = 3 as f32\ni32 i = 2.7 as i32\nu8 b = true as u8",
     );
     err_main("x := 'a' as u32", "`char` converts only to and from `u8`");
-    err_main("x := 1.0 as bool", "cannot convert");
+    err_main("x := 1.0 as u1", "cannot convert");
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn main_signature() {
 /// type (D87).
 #[test]
 fn mismatches_name_the_source_of_the_expected_type() {
-    let src = "copy struct Point(i32 x, i32 y)\nu32 add(u32 a, bool flag) { a }\nu32 ret() {\n true }\n\
+    let src = "copy struct Point(i32 x, i32 y)\nu32 add(u32 a, u1 flag) { a }\nu32 ret() {\n true }\n\
                u8 main() {\n u32 x = true\n y := add(1, 2)\n p := Point(1, false)\n 0 }";
     let found = |line: &str| {
         let (_, diags) = check(src);
@@ -178,9 +178,9 @@ fn mismatches_name_the_source_of_the_expected_type() {
         d.unwrap_or_else(|| panic!("no error with a label on line {line}"))
     };
     let d = found("6: ");
-    assert_eq!(d.labels_by_line(src), vec!["6: this has type `bool`", "6: `x` is declared with type `u32` here"]);
-    assert_eq!(d.hints(), vec!["give the value the type `u32`, or change the declared type to `bool`"]);
-    assert!(found("7: ").labels_by_line(src).contains(&"2: parameter `flag` is declared here with type `bool`".into()));
+    assert_eq!(d.labels_by_line(src), vec!["6: this has type `u1`", "6: `x` is declared with type `u32` here"]);
+    assert_eq!(d.hints(), vec!["give the value the type `u32`, or change the declared type to `u1`"]);
+    assert!(found("7: ").labels_by_line(src).contains(&"2: parameter `flag` is declared here with type `u1`".into()));
     assert!(found("8: ").labels_by_line(src).contains(&"1: field `y` is declared here with type `i32`".into()));
     assert!(found("4: ").labels_by_line(src).contains(&"3: the function returns `u32`, declared here".into()));
 }
@@ -195,7 +195,7 @@ fn call_errors_name_the_callee() {
     let src = "u32 length(u32 a) { a }\nu8 main() {\n x := lenght(1)\n 0 }";
     let d = error_with(src, "cannot find function `lenght`");
     assert_eq!(d.hints(), vec!["a similar name exists: `length`"]);
-    let src = "u32 f(u32 a) { a }\nu32 f(bool b) { 1 }\nu8 main() {\n x := f(1.5)\n 0 }";
+    let src = "u32 f(u32 a) { a }\nu32 f(u1 b) { 1 }\nu8 main() {\n x := f(1.5)\n 0 }";
     let d = error_with(src, "no overload of `f`");
     assert_eq!(d.labels_by_line(src).len(), 2, "{:?}", d.labels_by_line(src));
 }

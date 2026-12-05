@@ -22,11 +22,11 @@ fn call_ty_args(t: &Typed, name: &str, program_src: &str) -> Vec<String> {
 
 #[test]
 fn generic_structs_and_type_arguments() {
-    let t = ok(&format!("{PAIR}u8 main() {{ Pair[u8, bool] p = Pair(1, true); q := Pair(2u16, 'c'); x := p.first; 0 }}"));
+    let t = ok(&format!("{PAIR}u8 main() {{ Pair[u8, u1] p = Pair(1, true); q := Pair(2u16, 'c'); x := p.first; 0 }}"));
     assert_eq!(local_ty(&t, "x"), "u8");
     err(&format!("{PAIR}u8 main() {{ Pair[u8] p = Pair(1, true); 0 }}"), "`Pair` takes 2 type arguments but 1 given");
     err("copy struct S(i32 x)\nu8 main() { S[i32] s = S(1); 0 }", "`S` does not take type arguments");
-    err(&format!("{PAIR}u8 main() {{ Pair[u8, bool] p = Pair(true, 1); 0 }}"), "mismatched types");
+    err(&format!("{PAIR}u8 main() {{ Pair[u8, u1] p = Pair(true, 1); 0 }}"), "mismatched types");
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn type_arguments_are_inferred_from_arguments_and_expected_type() {
     let src = "T id[T](T x) { x }\nu8 main() { u16 a = id(3); b := id(true); 0 }";
     let t = ok(src);
     assert_eq!(call_ty_args(&t, "id", src), vec!["u16"]);
-    assert_eq!(local_ty(&t, "b"), "bool");
+    assert_eq!(local_ty(&t, "b"), "u1");
     // only the expected type determines `T`
     ok("copy struct Box[T](?T v)\nimpl[T] Box[T] { Self empty() { Box(none) } }\nu8 main() { Box[i32] b = Box::empty(); 0 }");
     err(
@@ -48,7 +48,7 @@ fn explicit_type_arguments() {
     let src = "T id[T](T x) { x }\nu8 main() { a := id[u8](3); 0 }";
     let t = ok(src);
     assert_eq!(local_ty(&t, "a"), "u8");
-    err("T id[T](T x) { x }\nu8 main() { a := id[u8, bool](3); 0 }", "`id` takes 1 type argument but 2 given");
+    err("T id[T](T x) { x }\nu8 main() { a := id[u8, u1](3); 0 }", "`id` takes 1 type argument but 2 given");
     err("T id[T](T x) { x }\nu8 main() { a := id[u8](true); 0 }", "mismatched types");
     // a generic function as a value
     ok("T id[T](T x) { x }\nu8 main() { fn i32 (i32) f = id; g := id[u8]; 0 }");
@@ -86,7 +86,7 @@ fn type_parameters_are_opaque() {
 
 #[test]
 fn bounds_allow_trait_functions_and_operators() {
-    ok("bool lt[T: Ord](&T a, &T b) { *a < *b }\nbool eq[T: Eq](T a, T b) { a == b }\nu8 main() { x := lt(&1, &2); 0 }");
+    ok("u1 lt[T: Ord](&T a, &T b) { *a < *b }\nu1 eq[T: Eq](T a, T b) { a == b }\nu8 main() { x := lt(&1, &2); 0 }");
     ok("trait Named { u8 .name(); }\nu8 f[T: Named](&T x) { x.name() }\nu8 main() { 0 }");
     // `T: Copy` makes a parameter a copy type; `T: Clone` gives `clone`
     ok("T dup[T: Copy](T x) { y := x; x }\nT c[T: Clone](&T x) { x.clone() }\nu8 main() { 0 }");
@@ -97,11 +97,11 @@ fn bounds_allow_trait_functions_and_operators() {
 #[test]
 fn bounds_are_checked_at_instantiation() {
     err(
-        "copy struct P(i32 x)\nbool lt[T: Ord](&T a, &T b) { *a < *b }\nu8 main() { x := lt(&P(1), &P(2)); 0 }",
+        "copy struct P(i32 x)\nu1 lt[T: Ord](&T a, &T b) { *a < *b }\nu8 main() { x := lt(&P(1), &P(2)); 0 }",
         "the trait bound `P: Ord` is not satisfied",
     );
     // in generic code, a type parameter must carry the bound itself
-    err("bool lt[T: Ord](&T a, &T b) { *a < *b }\nbool f[U](&U a) { lt(a, a) }\nu8 main() { 0 }", "add the bound to the type parameter: `U: Ord`");
+    err("u1 lt[T: Ord](&T a, &T b) { *a < *b }\nu1 f[U](&U a) { lt(a, a) }\nu8 main() { 0 }", "add the bound to the type parameter: `U: Ord`");
     err("copy struct S[T: Ord](T v)\ncopy struct P(i32 x)\nu0 f(S[P] s) { }\nu8 main() { 0 }", "`P: Ord` is not satisfied");
 }
 
@@ -110,10 +110,10 @@ fn generic_enums_and_patterns() {
     let t = ok(
         "copy enum Opt[T](No, Yes(T))\n\
          T get[T](Opt[T] o, T d) { match o { Opt::Yes(v) => v, Opt::No => d } }\n\
-         u8 main() { a := get(Opt::Yes(3u8), 4); Opt[bool] n = Opt::No; b := get(n, true); 0 }",
+         u8 main() { a := get(Opt::Yes(3u8), 4); Opt[u1] n = Opt::No; b := get(n, true); 0 }",
     );
     assert_eq!(local_ty(&t, "a"), "u8");
-    assert_eq!(local_ty(&t, "b"), "bool");
+    assert_eq!(local_ty(&t, "b"), "u1");
     err("copy enum Opt[T](No, Yes(T))\nu8 main() { n := Opt::No; 0 }", "cannot infer the type argument `T` of `Opt`");
 }
 
@@ -125,7 +125,7 @@ fn generic_impls() {
     err("copy struct S(i32 v)\nimpl[T] S { }\nu8 main() { 0 }", "does not occur in the type of the impl");
     // a second inherent impl with a bound adds methods only for the instances that satisfy it
     err(
-        "copy struct S[T](T v)\nimpl[T: Ord] S[T] { bool .big(&T o) { this.v > *o } }\ncopy struct P(i32 x)\n\
+        "copy struct S[T](T v)\nimpl[T: Ord] S[T] { u1 .big(&T o) { this.v > *o } }\ncopy struct P(i32 x)\n\
          u8 main() { s := S(P(1)); x := s.big(&P(2)); 0 }",
         "`P: Ord` is not satisfied",
     );

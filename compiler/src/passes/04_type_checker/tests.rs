@@ -137,7 +137,7 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Float(FloatTy::F32) => "f32".into(),
         TyKind::Float(FloatTy::F64) => "f64".into(),
         TyKind::Unit => "u0".into(),
-        TyKind::Bool => "bool".into(),
+        TyKind::Bool => "u1".into(),
         TyKind::Char => "char".into(),
         TyKind::Optional(i) => format!("?{}", ty_name(t, *i)),
         TyKind::Owner { mutable, target } => format!("*{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *target)),

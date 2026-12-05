@@ -123,7 +123,7 @@ fn conditional_violation_is_not_refuted() {
 #[test]
 fn links_returned_by_fallible_calls_are_tracked() {
     // the result of a fallible call is a holder: moving its value out on success, and failing, end its links
-    let o = run("errset E { NO }\n&i32 pick(&i32 a, bool ok) !E {\n if !ok { oof::NO }\n a\n}\n\
+    let o = run("errset E { NO }\n&i32 pick(&i32 a, u1 ok) !E {\n if !ok { oof::NO }\n a\n}\n\
          u8 main() {\n x := 5\n &i32 r = pick(&x, true) catch { return 1 }\n &i32 s = pick(&x, false)!!\n 0\n}");
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
     assert!(o.all_proven("main", RtKind::LinkCount));
@@ -133,7 +133,7 @@ fn links_returned_by_fallible_calls_are_tracked() {
 fn lifetime_check_on_an_error_path_is_kept() {
     // throwing destroys `n` while the caller's holder links to it: the check of that exit stays
     let o = run("errset E { FAIL }\ncopy struct Node(i32 v)\ncopy struct Holder(?&Node link)\n\
-         u0 attach(&mut Holder h, bool fail) !E {\n n := new Node(7)\n h.link = some(&*n)\n if fail { oof::FAIL }\n h.link = none\n}\n\
+         u0 attach(&mut Holder h, u1 fail) !E {\n n := new Node(7)\n h.link = some(&*n)\n if fail { oof::FAIL }\n h.link = none\n}\n\
          u8 main() { 0 }");
     let v = o.verdicts("attach", RtKind::LifetimeCheck);
     assert_eq!(v.len(), 2, "one check on the normal exit, one on the error path: {v:?}");

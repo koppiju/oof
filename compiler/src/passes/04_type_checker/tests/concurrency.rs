@@ -69,13 +69,13 @@ fn promises_are_consumed_by_associated_functions() {
     assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Intrinsic { kind: Intrinsic::Cancel, .. })));
 }
 
-/// `context::cancelled()` (cooperative cancellation) is a `bool` intrinsic.
+/// `context::cancelled()` (cooperative cancellation) is a `u1` intrinsic.
 #[test]
 fn cancelled_builtin() {
     let t = ok_main("p := context { mut n := 0\n while !context::cancelled() && n < 10 { n += 1 }\n n }\nPromise::cancel(p)");
     assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Intrinsic { kind: Intrinsic::Cancelled, .. })));
-    err_main("bool b = context::stopped()", "no function `stopped` in `context`");
-    err_main("bool b = context::cancelled(1)", "takes no arguments");
+    err_main("u1 b = context::stopped()", "no function `stopped` in `context`");
+    err_main("u1 b = context::cancelled(1)", "takes no arguments");
 }
 
 /// `&smu T` / `*smu T`: links to and owners of shared-mutable storage, accessible only in `lock` blocks.

@@ -104,7 +104,7 @@ fn a_descent_through_shared_mutable_storage_falls_back_to_the_parent_walk() {
 /// lowering in every representation.
 #[test]
 fn the_test_of_owns_does_not_descend() {
-    let src = format!("{NODE}bool f(&mut Node n) {{ owns(n.next?!, n.v) }}\nu8 main() {{ 0 }}");
+    let src = format!("{NODE}u1 f(&mut Node n) {{ owns(n.next?!, n.v) }}\nu8 main() {{ 0 }}");
     let o = run_repr(&src, HbcMode::Optimized, OwnershipRepr::Descent);
     let tests = scopes(&o, "f");
     assert!(!tests.is_empty());

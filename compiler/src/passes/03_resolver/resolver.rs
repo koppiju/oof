@@ -709,7 +709,7 @@ mod tests {
         let e = d.errors().next().unwrap();
         assert_eq!(e.labels_by_line(src), vec!["1: first declared here"]);
         assert_eq!(e.hints(), vec!["rename one of the items"]);
-        let src = "copy struct B(i32 x, bool x)\n";
+        let src = "copy struct B(i32 x, u1 x)\n";
         let (_, d) = load(src);
         assert_eq!(d.errors().next().unwrap().labels_by_line(src), vec!["1: first declared here"]);
     }

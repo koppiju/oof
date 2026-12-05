@@ -70,13 +70,13 @@ fn errset_declaration_rules() {
 
 #[test]
 fn error_ids_are_copy_values_of_their_set() {
-    let t = ok(&with_sets("u8 main() {\n e := IoErr::DENIED\n f := e\n g := e\n bool same = f == g\n 0\n}"));
+    let t = ok(&with_sets("u8 main() {\n e := IoErr::DENIED\n f := e\n g := e\n u1 same = f == g\n 0\n}"));
     assert!(matches!(t.types.kind(main_body(&t).locals[0].ty), TyKind::Errset(ErrsetTy::Union(s)) if s.len() == 1));
-    let t = ok(&with_sets("u8 main() {\n IoErr e = IoErr::DENIED\n AppErr a = e\n all x = a\n bool b = a == e\n 0\n}"));
+    let t = ok(&with_sets("u8 main() {\n IoErr e = IoErr::DENIED\n AppErr a = e\n all x = a\n u1 b = a == e\n 0\n}"));
     assert!(has_coercion(&t, Coercion::ErrsetSubset));
     // ids of unrelated sets can be compared too
-    ok(&with_sets("u8 main() {\n bool b = IoErr::DENIED == MathErr::OVERFLOW\n 0\n}"));
-    err(&with_sets("u8 main() {\n bool b = IoErr::DENIED < IoErr::NOT_FOUND\n 0\n}"), "cannot be applied");
+    ok(&with_sets("u8 main() {\n u1 b = IoErr::DENIED == MathErr::OVERFLOW\n 0\n}"));
+    err(&with_sets("u8 main() {\n u1 b = IoErr::DENIED < IoErr::NOT_FOUND\n 0\n}"), "cannot be applied");
     err(&with_sets("u8 main() {\n AppErr a = IoErr::DENIED\n IoErr b = a\n 0\n}"), "expected `IoErr`, found `AppErr`");
     err(
         &with_sets("u8 main() {\n x := IoErr::DENIED as u32\n 0\n}"),
@@ -184,7 +184,7 @@ fn catch_is_typed_like_if_else() {
     );
     err(
         &with_sets("u8 main() { u32 x = div(1, 2) catch { true }\n 0 }"),
-        "mismatched types: expected `u32`, found `bool`",
+        "mismatched types: expected `u32`, found `u1`",
     );
     // the binding is immutable and local to the handler
     err(

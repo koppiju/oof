@@ -106,7 +106,7 @@ fn exhaustiveness_of_variant_patterns() {
     let f = |arms: &str| format!("{SHAPE}u8 f(Shape s) {{ match s {{ {arms} }} }}\nu8 main() {{ 0 }}");
     ok(&f("Shape::Circle(_) => 1, Shape::Rect(_, _) => 2, Shape::Empty => 3"));
     err(&f("Shape::Circle(_) => 1, Shape::Empty => 3"), "`Shape::Rect(_, _)` not covered");
-    let o = "copy enum O(A(bool, ?u8), B)\n";
+    let o = "copy enum O(A(u1, ?u8), B)\n";
     let g = |arms: &str| format!("{o}u8 f(O o) {{ match o {{ {arms} }} }}\nu8 main() {{ 0 }}");
     ok(&g("O::A(true, _) => 1, O::A(false, none) => 2, O::A(false, some(_)) => 3, O::B => 4"));
     err(&g("O::A(true, _) => 1, O::A(false, none) => 2, O::B => 4"), "`O::A(false, some(_))` not covered");

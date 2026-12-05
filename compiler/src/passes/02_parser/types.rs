@@ -7,7 +7,7 @@ use crate::datastructures::span::Span;
 
 /// Names of the primitive types; they are ordinary identifiers to the lexer.
 pub(super) const PRIMITIVES: &[&str] = &[
-    "u0", "bool", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64",
+    "u0", "u1", "bool", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64",
 ];
 
 

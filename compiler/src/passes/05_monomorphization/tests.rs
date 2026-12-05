@@ -31,7 +31,7 @@ fn one_instance_per_type_argument_list() {
          u8 main() { a := id(1); b := id(true); c := id(2); d := id[u8](3); 0 }",
     );
     let names = body_names(&p, &t);
-    assert_eq!(names, vec!["id[bool]", "id[i32]", "id[u8]", "main"]);
+    assert_eq!(names, vec!["id[i32]", "id[u1]", "id[u8]", "main"]);
     assert!(t.generic.generics.is_empty() && t.generic.bodies.is_empty());
 }
 
@@ -43,7 +43,7 @@ fn generic_structs_become_concrete_structs() {
     );
     let mut structs: Vec<&str> = t.structs.keys().map(|d| p.def(*d).name.as_str()).collect();
     structs.sort();
-    assert_eq!(structs, vec!["Pair[Pair[u8, bool], i32]", "Pair[u8, bool]"]);
+    assert_eq!(structs, vec!["Pair[Pair[u8, u1], i32]", "Pair[u8, u1]"]);
     for (d, s) in &t.structs {
         assert_eq!(p.def(*d).kind, DefKind::Struct);
         for f in &s.fields {
@@ -66,7 +66,7 @@ fn trait_calls_resolve_to_impls_and_provided_functions() {
     let (p, t) = mono(
         "copy struct P(i32 v)\n\
          impl Ord for P { Ordering .cmp(&P o) { if this.v < o.v { Ordering::Less } else if this.v == o.v { Ordering::Equal } else { Ordering::Greater } } }\n\
-         bool f(P a, P b) { a < b }\n\
+         u1 f(P a, P b) { a < b }\n\
          u8 main() { x := 3 < 4; 0 }",
     );
     let names = body_names(&p, &t);

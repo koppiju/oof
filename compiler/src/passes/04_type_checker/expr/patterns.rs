@@ -100,7 +100,7 @@ impl<'p> Checker<'p> {
                             Some(Err(_)) => {
                                 this.error_hint(
                                     q.span,
-                                    "range patterns are not allowed for `bool`",
+                                    "range patterns are not allowed for `u1`",
                                     "match `true` and `false` separately",
                                 );
                                 None
@@ -410,7 +410,7 @@ impl<'p> Checker<'p> {
             }
             ast::Lit::Bool(b) if !negative => {
                 if kind != TyKind::Bool {
-                    self.pattern_mismatch(span, &ts, "`bool`");
+                    self.pattern_mismatch(span, &ts, "`u1`");
                     return None;
                 }
                 Some(Err(*b))

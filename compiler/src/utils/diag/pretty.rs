@@ -4,12 +4,12 @@
 //! as help. Diagnostics point into the modules of a program or into a [`SingleFile`] (such as `poof.toml`).
 //!
 //! ```text
-//! Error: mismatched types: expected `u32`, found `bool`
+//! Error: mismatched types: expected `u32`, found `u1`
 //!    ╭─[ main.oof:2:13 ]
 //!    │
 //!  2 │     u32 x = true
 //!    │             ──┬─
-//!    │               ╰─── mismatched types: expected `u32`, found `bool`
+//!    │               ╰─── mismatched types: expected `u32`, found `u1`
 //! ───╯
 //! ```
 

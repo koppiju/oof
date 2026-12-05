@@ -62,8 +62,8 @@ fn calls_under_locks_make_callee_waits_residual_or_errors() {
 fn calls_of_functions_that_may_wait_inside_locks_are_errors() {
     let src = |assume: &str| {
         format!(
-            "smu i64 t = 0\nu0 maybe(bool b) {{ if b {{ {assume}\n lock t as mut v {{ v += 1 }} }} }}\n\
-             u0 outer(bool b) {{ maybe(b) }}\n\
+            "smu i64 t = 0\nu0 maybe(u1 b) {{ if b {{ {assume}\n lock t as mut v {{ v += 1 }} }} }}\n\
+             u0 outer(u1 b) {{ maybe(b) }}\n\
              u8 main() {{ smu i64 o = 0\n lock o as mut v {{ outer(false) }}\n 0 }}"
         )
     };

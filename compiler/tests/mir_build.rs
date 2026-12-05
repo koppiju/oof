@@ -128,16 +128,16 @@ fn#4() -> u0 {
 #[test]
 fn conditional_move_uses_a_drop_flag() {
     snapshot(
-        &format!("{POINT}u0 cond(bool c) {{\n p := new Point(1, 2)\n if c {{ consume(p) }}\n}}\nu8 main() {{ 0 }}"),
+        &format!("{POINT}u0 cond(u1 c) {{\n p := new Point(1, 2)\n if c {{ consume(p) }}\n}}\nu8 main() {{ 0 }}"),
         "cond",
         r#"
-fn#4(_1: bool) -> u0 {
+fn#4(_1: u1) -> u0 {
     let _0: u0;
     let _2: u0;
     let _3: *struct#0; // p
     let _4: struct#0;
-    let _5: bool;
-    let _6: bool;
+    let _5: u1;
+    let _6: u1;
     bb0: {
         _6 = const false;
         StorageLive(_3);
@@ -357,7 +357,7 @@ fn forbidden_moves_name_the_declaration_and_the_lock() {
 #[test]
 fn guard_errors_name_the_binding() {
     let (labels, _) = labels_and_hints(&format!(
-        "{NODE}bool eat(*Node n) {{ true }}\nu8 main() {{\n ?*Node o = none\n match o {{\n some(l) if eat(l) => 1,\n _ => 0 }}\n}}"
+        "{NODE}u1 eat(*Node n) {{ true }}\nu8 main() {{\n ?*Node o = none\n match o {{\n some(l) if eat(l) => 1,\n _ => 0 }}\n}}"
     ));
     assert!(labels[0].starts_with("7: `l` is bound here"), "{labels:?}");
 }
@@ -596,7 +596,7 @@ fn#0() -> u0 {
     let _4: usize;
     let _5: i32;
     let _6: i32;
-    let _7: bool;
+    let _7: u1;
     let _8: i32; // i
     bb0: {
         StorageLive(_2);
@@ -655,12 +655,12 @@ fn#0(_1: i32) -> u0 {
     let _3: [i32]; // v
     let _4: i32;
     let _5: i32;
-    let _6: bool;
+    let _6: u1;
     let _7: i32; // i
     let _8: ?i32;
-    let _9: bool;
+    let _9: u1;
     let _10: i32;
-    let _11: bool;
+    let _11: u1;
     bb0: {
         StorageLive(_3);
         _3 = new_buffer;
@@ -873,8 +873,8 @@ fn guard_reads_bindings_in_place_and_moves_after_success() {
 fn#2(_1: ?*struct#0) -> i32 {
     let _0: i32;
     let _2: u0;
-    let _3: bool;
-    let _4: bool;
+    let _3: u1;
+    let _4: u1;
     let _5: *struct#0; // b
     let _6: *struct#0;
     bb0: {
@@ -921,7 +921,7 @@ fn#2(_1: ?*struct#0) -> i32 {
 
 #[test]
 fn bindings_cannot_be_moved_or_changed_in_a_guard() {
-    let leaf = "copy struct L(i32 v)\nbool eat(*mut L l) { true }\nu0 bump(&mut L l) { }\n";
+    let leaf = "copy struct L(i32 v)\nu1 eat(*mut L l) { true }\nu0 bump(&mut L l) { }\n";
     let cases = [
         ("some(l) if eat(l) => {}", "cannot move out of the binding `l` in a guard"),
         ("some(mut l) if { l.v = 1; true } => {}", "cannot assign to a part of the binding `l` in a guard"),
@@ -937,7 +937,7 @@ fn bindings_cannot_be_moved_or_changed_in_a_guard() {
 /// The drop flags of a parameter's paths start set: the parameter is initialized on entry.
 #[test]
 fn drop_flags_of_parameters_start_initialized() {
-    let b = build("@affine struct P(*i32 a, *i32 b)\nu0 f(*P p, bool c) { if c { x := p.a } }\nu8 main() { 0 }");
+    let b = build("@affine struct P(*i32 a, *i32 b)\nu0 f(*P p, u1 c) { if c { x := p.a } }\nu8 main() { 0 }");
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     let f = b.pretty("f");
     let entry = f.split("bb0: {").nth(1).and_then(|s| s.lines().nth(1)).unwrap_or_default();
@@ -974,7 +974,7 @@ fn#5(_1: struct#0) -> *i32 {
 /// A field moved out on some paths only is available to the destructor if its drop flag is set.
 #[test]
 fn destructor_availability_follows_drop_flags() {
-    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}u0 g(P p, bool c) {{ if c {{ x := p.a }} }}\nu8 main() {{ 0 }}"));
+    let b = build(&format!("{PAIR_WITH_DESTRUCTOR}u0 g(P p, u1 c) {{ if c {{ x := p.a }} }}\nu8 main() {{ 0 }}"));
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     let g = b.pretty("g");
     let group = g.lines().find(|l| l.contains("destructor(_1")).unwrap_or_default();
@@ -989,7 +989,7 @@ fn destructor_availability_follows_drop_flags() {
 fn struct_built_field_by_field_runs_its_destructor() {
     let b = build(&format!(
         "{PAIR_WITH_DESTRUCTOR}u0 f() {{ mut P p\n p.a = new 1\n p.b = new 2\n x := p.a }}\n\
-         u0 g(bool c) {{ mut P p\n p.a = new 1\n if c {{ p.b = new 2 }} }}\nu8 main() {{ 0 }}"
+         u0 g(u1 c) {{ mut P p\n p.a = new 1\n if c {{ p.b = new 2 }} }}\nu8 main() {{ 0 }}"
     ));
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     let f = b.pretty("f");

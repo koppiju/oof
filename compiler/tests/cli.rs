@@ -109,7 +109,7 @@ fn check_prints_errors_pretty_or_plain() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("type_error.oof");
     std::fs::write(&file, "u8 main() {\n    u32 x = true\n    return 0\n}\n").unwrap();
-    let msg = "mismatched types: expected `u32`, found `bool`";
+    let msg = "mismatched types: expected `u32`, found `u1`";
 
     let (code, _, stderr) = check_with(&file, &["--color=never"]);
     assert_eq!(code, Some(1));
@@ -124,8 +124,8 @@ fn check_prints_errors_pretty_or_plain() {
     assert_eq!(
         stderr,
         format!(
-            "{f}:2:13: error: {msg}\n{f}:2:13: note: this has type `bool`\n{f}:2:5: note: `x` is declared with type `u32` \
-             here\n  note: hint: give the value the type `u32`, or change the declared type to `bool`\n"
+            "{f}:2:13: error: {msg}\n{f}:2:13: note: this has type `u1`\n{f}:2:5: note: `x` is declared with type `u32` \
+             here\n  note: hint: give the value the type `u32`, or change the declared type to `u1`\n"
         )
     );
 

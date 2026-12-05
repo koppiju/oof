@@ -318,7 +318,7 @@ pub enum Rvalue {
     /// code generator emits it without the overflow check. Only these three operators are ever unchecked; the
     /// checks of divisions (by zero, `MIN / -1`) and of shift amounts are never removed
     UncheckedBinary(BinOp, Operand, Operand),
-    /// whether the integer `Add`, `Sub` or `Mul` of the operands overflows (a `bool`; nothing panics). Used by the
+    /// whether the integer `Add`, `Sub` or `Mul` of the operands overflows (a `u1`; nothing panics). Used by the
     /// guards of versioned loops (`passes::hbc::versioning`)
     Overflows(BinOp, Operand, Operand),
     Cast(Operand, TyId),
@@ -423,7 +423,7 @@ pub struct Terminator {
 #[derive(Debug, Clone)]
 pub enum TerminatorKind {
     Goto(BlockId),
-    /// branch on a `bool` operand
+    /// branch on a `u1` operand
     If { cond: Operand, then: BlockId, else_: BlockId },
     /// branch on an integer value (match on integers, chars, enum discriminants)
     Switch { value: Operand, targets: Vec<(u128, BlockId)>, otherwise: BlockId },
@@ -577,7 +577,7 @@ pub struct RtOp {
     pub id: InstrId,
     pub kind: RtOpKind,
     /// `Some(place)`: the operation is the *test* of a memory predicate (`unlinked(p)`, D104): a check (`L`, `A`, `O`
-    /// or `D`) that does not fail, but stores whether it would succeed into the `bool` place. The analyses treat it
+    /// or `D`) that does not fail, but stores whether it would succeed into the `u1` place. The analyses treat it
     /// like the check (it reads the same metadata); a test proven to succeed is replaced by storing `true`.
     pub test: Option<Place>,
 }
@@ -611,7 +611,7 @@ pub enum RtOpKind {
     AcquireLocks { targets: Vec<(Place, bool)> },
     /// `D`: the thread is about to wait (`wait`) and must not hold a lock on shared-mutable storage
     CheckNoLocksHeld { wait: Wait },
-    /// `S`: the condition of an `assume` statement, evaluated into the `bool` local `cond`, is false: the program
+    /// `S`: the condition of an `assume` statement, evaluated into the `u1` local `cond`, is false: the program
     /// panics, naming the condition (its source `text`). The operation is the only statement of the block an `assume`
     /// branches to when its condition is false, so the analyses learn the condition from the branch.
     FailAssumption { cond: Local, text: String },

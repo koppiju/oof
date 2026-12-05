@@ -15,7 +15,7 @@
 //!    members that are definitely initialized are destroyed together, partially moved values field by field
 //!    (after their user destructor, told which fields are available), owners whose target has been (partially)
 //!    moved out as shells (only the target's storage is freed),
-//!    maybe-initialized members under a drop flag (a `bool` local that mirrors the path's state at run time);
+//!    maybe-initialized members under a drop flag (a `u1` local that mirrors the path's state at run time);
 //! 4. rewriting ([`rewrite`]): plans become statements and conditional blocks, flags are kept up to date and
 //!    initialized on entry (set for the paths of parameters), scope-exit groups and overwrites get their lifetime
 //!    check `L` (book: `hbc/destruction.md`, "The protocol"); the frame storage of every local with a header is

@@ -259,7 +259,7 @@ pub struct Type {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeKind {
-    /// primitive types are paths too (`u8`, `bool`); resolution decides
+    /// primitive types are paths too (`u8`, `u1`); resolution decides
     Path { path: Path, args: Vec<Type> },
     SelfType,
     /// `[T; N]`

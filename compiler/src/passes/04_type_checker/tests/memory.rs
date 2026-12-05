@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn optionals() {
     let t = ok_main(
-        "?u32 a = none\n?u32 b = some(5)\n?u32 c = 5\nu32 v = b ?? 0\nu32 w = b?!\n?u32 x = a ?? b ?? none\nbool e = a == none\nbool f = a == some(3)",
+        "?u32 a = none\n?u32 b = some(5)\n?u32 c = 5\nu32 v = b ?? 0\nu32 w = b?!\n?u32 x = a ?? b ?? none\nu1 e = a == none\nu1 f = a == some(3)",
     );
     assert!(has_coercion(&t, Coercion::WrapSome));
     assert_eq!(local_ty(&t, "x"), "?u32");

@@ -18,7 +18,7 @@ fn def_name(program: &Program, def: DefId, qualified: bool) -> String {
 pub(super) fn primitive(name: &str) -> Option<TyKind> {
     Some(match name {
         "u0" => TyKind::Unit,
-        "bool" => TyKind::Bool,
+        "u1" | "bool" => TyKind::Bool,
         "char" => TyKind::Char,
         "u8" => TyKind::Int(IntTy::U8),
         "u16" => TyKind::Int(IntTy::U16),

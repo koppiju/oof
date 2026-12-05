@@ -126,7 +126,7 @@ impl<'p> Checker<'p> {
                     let ts = self.ty_str(t);
                     let d = self
                         .err(span, format!("cannot apply `!` to a value of type `{}`", ts))
-                        .note("`!` is the logical not of `bool`")
+                        .note("`!` is the logical not of `u1`")
                         .hint("use `~` for the bitwise complement of an integer");
                     self.emit(d);
                 }
@@ -141,7 +141,7 @@ impl<'p> Checker<'p> {
                     let d = self
                         .err(span, format!("cannot apply `~` to a value of type `{}`", ts))
                         .note("`~` is the bitwise complement of an integer")
-                        .hint("use `!` for the logical not of a `bool`");
+                        .hint("use `!` for the logical not of a `u1`");
                     self.emit(d);
                 }
                 self.add_expr(ExprKind::Unary { op, operand: v }, t, span, origin)
@@ -537,7 +537,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether `as` converts from `fk` to `tk` (beyond the implicit conversions): between numeric types,
-    /// `char` ↔ `u8`, `bool`/C-like enum → integer, links/slices/raw pointers → raw pointers of the same target (not
+    /// `char` ↔ `u8`, `u1`/C-like enum → integer, links/slices/raw pointers → raw pointers of the same target (not
     /// adding mutability), and raw pointer ↔ `usize`.
     fn cast_allowed(&mut self, fk: &TyKind, tk: &TyKind) -> bool {
         match (fk, tk) {

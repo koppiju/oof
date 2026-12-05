@@ -33,7 +33,7 @@ struct LoopBlocks {
 }
 
 impl Builder<'_, '_> {
-    /// `bool` operand holding `a op b`.
+    /// `u1` operand holding `a op b`.
     pub(super) fn compare(&mut self, op: BinOp, a: Operand, b: Operand) -> Operand {
         let t = Place::local(self.temp(self.tcx.typed.common.bool));
         self.push(StatementKind::Assign(t.clone(), Rvalue::Binary(op, a, b)));

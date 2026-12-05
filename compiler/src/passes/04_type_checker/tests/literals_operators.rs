@@ -15,7 +15,7 @@ fn literal_defaults() {
     assert_eq!(local_ty(&t, "d"), "f64");
     assert_eq!(local_ty(&t, "e"), "i32");
     assert_eq!(local_ty(&t, "f"), "char");
-    assert_eq!(local_ty(&t, "g"), "bool");
+    assert_eq!(local_ty(&t, "g"), "u1");
 }
 
 #[test]
@@ -35,7 +35,7 @@ fn literal_out_of_range() {
     err_main("x := 300u8", "does not fit in `u8`");
     err_main("u8 x = -1", "unsigned");
     err_main("i32 x = 1.5", "mismatched types: expected `i32`, found `{float}`");
-    err_main("bool b = 1", "mismatched types");
+    err_main("u1 b = 1", "mismatched types");
 }
 
 #[test]
@@ -51,21 +51,21 @@ fn literal_typed_by_other_operand() {
 
 #[test]
 fn operator_widening() {
-    let t = ok_main("u8 a = 1\nu32 b = 2\nu32 c = a + b\nbool lt = a < b\ni64 w = b");
+    let t = ok_main("u8 a = 1\nu32 b = 2\nu32 c = a + b\nu1 lt = a < b\ni64 w = b");
     assert!(has_coercion(&t, Coercion::NumericWiden));
-    assert_eq!(local_ty(&t, "lt"), "bool");
+    assert_eq!(local_ty(&t, "lt"), "u1");
 }
 
 #[test]
 fn operator_errors() {
     err_main("u32 b = 2\ni32 d = -1\ne := b + d", "mismatched operand types for `+`: `u32` and `i32`");
-    err_main("x := true + false", "operator `+` cannot be applied to values of type `bool`");
+    err_main("x := true + false", "operator `+` cannot be applied to values of type `u1`");
     err_main("x := 'a' < 1", "mismatched operand types");
     err_main("u32 x = 1\ny := -x", "cannot negate a value of the unsigned type `u32`");
     err_main("x := !1", "cannot apply `!`");
     err_main("i32 a = 1\n&i32 r = &a\nx := r + 1", "links are not dereferenced");
     err_main("i32 a = 1\n&i32 r = &a\nx := r == r", "links and owners cannot be compared");
-    err_main("x := 1 && true", "mismatched types: expected `bool`");
+    err_main("x := 1 && true", "mismatched types: expected `u1`");
 }
 
 /// `e == none` tests any optional for emptiness, also optionals whose payload has no `==`.
@@ -73,13 +73,13 @@ fn operator_errors() {
 fn compare_with_none() {
     let src = "copy struct Node(i32 v)\n";
     let t = ok(&format!(
-        "{}u8 main() {{ ?*Node n = none\nbool a = n == none\nbool b = none != n\n?&i32 l = none\nbool c = (l) == none\n0 }}",
+        "{}u8 main() {{ ?*Node n = none\nu1 a = n == none\nu1 b = none != n\n?&i32 l = none\nu1 c = (l) == none\n0 }}",
         src
     ));
     // lowered to a test that inspects the optional in place
     assert!(main_body(&t).exprs.iter().any(|e| matches!(e.kind, ExprKind::Match { .. })));
-    ok_main("?i32 x = some(1)\nbool a = x == none\nbool b = none == none\nbool c = x == some(1)");
-    err_main("i32 x = 1\nbool a = x == none", "only optionals can be compared with `none`, found `i32`");
+    ok_main("?i32 x = some(1)\nu1 a = x == none\nu1 b = none == none\nu1 c = x == some(1)");
+    err_main("i32 x = 1\nu1 a = x == none", "only optionals can be compared with `none`, found `i32`");
 }
 
 #[test]
@@ -93,4 +93,12 @@ fn operator_kinds() {
 fn shifts_keep_left_type() {
     let t = ok_main("u8 a = 1\nb := a << 3u64");
     assert_eq!(local_ty(&t, "b"), "u8");
+}
+
+/// The boolean type is spelled `u1`.
+#[test]
+fn the_boolean_type_is_u1() {
+    let t = ok_main("u1 b = true\nc := 1 < 2");
+    assert_eq!((local_ty(&t, "b"), local_ty(&t, "c")), ("u1".to_string(), "u1".to_string()));
+    err_main("u32 x = true", "mismatched types: expected `u32`, found `u1`");
 }

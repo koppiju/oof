@@ -25,7 +25,7 @@ pub enum DefKind {
     Impl,
     /// a type created by `extend`
     Extension,
-    /// a primitive type (`u8`, `bool`, ...)
+    /// a primitive type (`u8`, `u1`, ...)
     Primitive,
 }
 

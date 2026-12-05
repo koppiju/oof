@@ -10,7 +10,7 @@ use super::*;
 fn constructors() {
     ok(&format!("{}u8 main() {{ a := Point(1, 2); b := Point(y: 2, x: 1); c := new Point(1, 2); 0 }}", POINT));
     err(&format!("{}u8 main() {{ a := Point(1); 0 }}", POINT), "expected 2 arguments, found 1");
-    err(&format!("{}u8 main() {{ a := Point(1, true); 0 }}", POINT), "mismatched types: expected `i32`, found `bool`");
+    err(&format!("{}u8 main() {{ a := Point(1, true); 0 }}", POINT), "mismatched types: expected `i32`, found `u1`");
     err(&format!("{}u8 main() {{ a := Point(x: 1, z: 2); 0 }}", POINT), "no parameter named `z`");
     err(
         &format!("{}u8 main() {{ a := Point(x: 1, 2); 0 }}", POINT),
@@ -21,7 +21,7 @@ fn constructors() {
 
 /// User-defined constructors `Self init(..)` (D71, `docs/language-reference/src/items/structs.md#constructors`).
 const CTORS: &str = "copy struct Point(i32 x, i32 y)\nimpl Point {\n Self init(i32 v) { Self(v, v) }\n \
-                     Point init(bool b) { Point(0, 0) }\n}\n";
+                     Point init(u1 b) { Point(0, 0) }\n}\n";
 
 #[test]
 fn user_defined_constructors_overload_the_field_wise_one() {

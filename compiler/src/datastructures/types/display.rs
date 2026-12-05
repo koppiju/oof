@@ -12,7 +12,7 @@ pub fn render_ty(ty: TyId, kind_of: &mut dyn FnMut(TyId) -> TyKind, name_of: &dy
     let mutability = |mutable: bool| if mutable { "mut " } else { "" };
     match kind {
         TyKind::Unit => "u0".into(),
-        TyKind::Bool => "bool".into(),
+        TyKind::Bool => "u1".into(),
         TyKind::Char => "char".into(),
         TyKind::Int(it) => it.name().into(),
         TyKind::Float(FloatTy::F32) => "f32".into(),

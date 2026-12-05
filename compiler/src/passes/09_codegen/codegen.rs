@@ -13,7 +13,7 @@
 //! | oof type | C type |
 //! |---|---|
 //! | `u8`..`u64`, `i8`..`i64`, `usize`, `isize` | `<stdint.h>` types (pointer-sized integers are 64 bit) |
-//! | `bool` / `char` | `bool` / `uint8_t` |
+//! | `u1` / `char` | `bool` / `uint8_t` |
 //! | `f32` / `f64` | `float` / `double` |
 //! | `u0`, never | erased: no locals, fields or parameters; functions returning it are `void` |
 //! | struct `S` | `struct oof_S_<def>` (fields `f<index>`) |

@@ -352,7 +352,7 @@ fn println_formats_arguments_by_type() {
         &mut b,
         c.unit,
         vec![
-            str_("int % str % bool % char % u64 % f64 %!"),
+            str_("int % str % u1 % char % u64 % f64 %!"),
             copy(neg),
             copy(s),
             Operand::Const(Const::Bool(true)),
@@ -367,7 +367,7 @@ fn println_formats_arguments_by_type() {
     b.ret();
     w.add(b);
     let Some(o) = run(&w, "println") else { return };
-    assert_eq!(stdout(&o), "int -5 str text bool true char x u64 18446744073709551615 f64 2.5!\nno newline");
+    assert_eq!(stdout(&o), "int -5 str text u1 true char x u64 18446744073709551615 f64 2.5!\nno newline");
     assert_eq!(o.status.code(), Some(0));
 }
 

@@ -56,11 +56,11 @@ enum Fact {
     Alias(Local, DefId),
     /// the local holds the result of `pop` on the global
     PopOf(Local, DefId),
-    /// the `bool` local holds whether the optional (the global, or a local) is `some`
+    /// the `u1` local holds whether the optional (the global, or a local) is `some`
     IsSome(Local, Holder),
     /// the local holds the length of the global
     LenOf(Local, DefId),
-    /// the `bool` local holds whether the global is not empty (`true`) or is empty (`false`)
+    /// the `u1` local holds whether the global is not empty (`true`) or is empty (`false`)
     LengthTest(Local, DefId, bool),
 }
 
@@ -95,7 +95,7 @@ impl Fact {
 /// the global).
 type Refill = (usize, usize, bool);
 
-/// The state at a point: facts, `Empty` facts that hold if a `bool` local is `true`, the `bool` locals known to be
+/// The state at a point: facts, `Empty` facts that hold if a `u1` local is `true`, the `u1` locals known to be
 /// `false`, and — may information — the sites that may have refilled a global since it was last emptied (for the
 /// error).
 #[derive(Debug, Clone, Default, PartialEq)]

@@ -40,7 +40,7 @@ pub(crate) fn classify(program: &Program, bodies: &HashMap<DefId, Body>) -> (Has
     (verdicts, warnings)
 }
 
-/// Whether every assignment to the `bool` local `cond` in `body` assigns the constant `true` (and there is one).
+/// Whether every assignment to the `u1` local `cond` in `body` assigns the constant `true` (and there is one).
 fn assigned_true(body: &Body, cond: Local) -> bool {
     let place = Place::local(cond);
     let mut assignments = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {

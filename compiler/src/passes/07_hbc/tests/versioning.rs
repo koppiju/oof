@@ -41,7 +41,7 @@ fn shape(o: &Out, f: &str) -> Shape {
 
 /// The shape of `f` in `src` (followed by an empty `main`).
 fn shape_of(src: &str) -> Shape {
-    shape(&run(&format!("bool any() {{ true }}\nu0 bump(&mut usize p) {{ *p += 1 }}\n{src}\nu8 main() {{ 0 }}")), "f")
+    shape(&run(&format!("u1 any() {{ true }}\nu0 bump(&mut usize p) {{ *p += 1 }}\n{src}\nu8 main() {{ 0 }}")), "f")
 }
 
 /// Nothing was versioned: no guard, no fast copy.
@@ -127,7 +127,7 @@ fn full_mode_versions_nothing() {
 /// not definitely assigned at the loop header (and so no invariant), parameters and locals assigned before are.
 #[test]
 fn versioning_reads_only_definitely_assigned_locals() {
-    let o = run("usize f(usize i, usize n, bool c) { mut usize m\n if c { m = n }\n mut s := 0usize\n \
+    let o = run("usize f(usize i, usize n, u1 c) { mut usize m\n if c { m = n }\n mut s := 0usize\n \
                  for j in 0..n { s = i * n + j }\n s }\nu8 main() { 0 }");
     let body = &o.mir.bodies[&o.def("f")];
     let header = loop_heads(body).iter().position(|head| *head).expect("a loop");

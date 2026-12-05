@@ -23,7 +23,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// A condition: a `bool` expression or a pattern test `pat := e` whose bindings are in scope in the
+    /// A condition: a `u1` expression or a pattern test `pat := e` whose bindings are in scope in the
     /// guarded block (`docs/language-reference/src/expr/control-flow.md#conditions`).
     pub(super) fn check_cond(&mut self, cond: &ast::Cond) -> Cond {
         match cond {

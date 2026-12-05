@@ -70,7 +70,7 @@ fn bounds_index_changed_by_a_destructor_stays() {
 #[test]
 fn bounds_while_loop_over_field_length() {
     let o = run("copy struct O(i64 id)\n@affine struct S([O] v)\n\
-                 impl S { bool .has(i64 id) { mut usize i = 0\n while i < this.v.len { if this.v[i].id == id { return true }\n i += 1 }\n false } }\n\
+                 impl S { u1 .has(i64 id) { mut usize i = 0\n while i < this.v.len { if this.v[i].id == id { return true }\n i += 1 }\n false } }\n\
                  u8 main() { 0 }");
     assert!(o.all_proven("has", RtKind::BoundsCheck));
 }

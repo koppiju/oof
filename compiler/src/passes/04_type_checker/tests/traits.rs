@@ -2,7 +2,7 @@
 
 use super::*;
 
-const SHAPE: &str = "trait Shape { f64 .area(); Self unit(); bool .big() { this.area() > 10.0 } }\n\
+const SHAPE: &str = "trait Shape { f64 .area(); Self unit(); u1 .big() { this.area() > 10.0 } }\n\
                      copy struct Sq(f64 s)\n";
 
 #[test]
@@ -12,7 +12,7 @@ fn trait_impls_and_method_calls() {
          u8 main() {{ q := Sq(2.0); a := q.area(); b := q.big(); u := Sq::unit(); c := Shape::area(&q); 0 }}"
     ));
     assert_eq!(local_ty(&t, "a"), "f64");
-    assert_eq!(local_ty(&t, "b"), "bool");
+    assert_eq!(local_ty(&t, "b"), "u1");
     // trait calls are calls of the trait member with `Self` as type argument
     let calls = main_body(&t).exprs.iter().filter(|e| matches!(&e.kind, ExprKind::Call { ty_args, .. } if ty_args.len() == 1)).count();
     assert!(calls >= 4, "{calls}");
@@ -42,10 +42,10 @@ fn impl_members_must_match_the_trait() {
 #[test]
 fn override_of_provided_functions() {
     ok(&format!(
-        "{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} override bool .big() {{ true }} }}\nu8 main() {{ 0 }}"
+        "{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} override u1 .big() {{ true }} }}\nu8 main() {{ 0 }}"
     ));
     err(
-        &format!("{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} bool .big() {{ true }} }}\nu8 main() {{ 0 }}"),
+        &format!("{SHAPE}impl Shape for Sq {{ f64 .area() {{ 1.0 }} Self unit() {{ Sq(1.0) }} u1 .big() {{ true }} }}\nu8 main() {{ 0 }}"),
         "mark the redefinition `override`",
     );
     err(
@@ -90,19 +90,19 @@ fn orphan_rule_and_conflicting_impls() {
     );
     err("impl Ord for i32 { Ordering .cmp(&i32 o) { Ordering::Equal } }\nu8 main() { 0 }", "foreign trait `Ord` for the foreign type `i32`");
     // a local trait may be implemented for any type
-    ok("trait T { u8 .v(); }\nimpl T for i32 { u8 .v() { 1 } }\nimpl T for *bool { u8 .v() { 2 } }\nu8 main() { 3.v() }");
+    ok("trait T { u8 .v(); }\nimpl T for i32 { u8 .v() { 1 } }\nimpl T for *u1 { u8 .v() { 2 } }\nu8 main() { 3.v() }");
 }
 
 #[test]
 fn comparison_operators_use_eq_and_ord() {
     let src = "copy struct P(i32 x)\n\
-               impl Eq for P { bool .eq(&P o) { this.x == o.x } }\n\
+               impl Eq for P { u1 .eq(&P o) { this.x == o.x } }\n\
                impl Ord for P { Ordering .cmp(&P o) { if this.x < o.x { Ordering::Less } else { Ordering::Greater } } }\n\
                u8 main() { a := P(1) == P(2); b := P(1) < P(2); c := P(1) != P(2); 0 }";
     let t = ok(src);
-    assert_eq!(local_ty(&t, "a"), "bool");
+    assert_eq!(local_ty(&t, "a"), "u1");
     err("copy struct P(i32 x)\nu8 main() { a := P(1) == P(2); 0 }", "operator `==` cannot be applied");
-    err("copy enum C(A, B)\nimpl Eq for C { bool .eq(&C o) { true } }\nu8 main() { 0 }", "implements `Eq` already");
+    err("copy enum C(A, B)\nimpl Eq for C { u1 .eq(&C o) { true } }\nu8 main() { 0 }", "implements `Eq` already");
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn trait_and_item_errors_name_the_declarations() {
     let d = error_with(src, "`nmae` is not a member of the trait `Show`");
     assert_eq!(d.labels_by_line(src), vec!["1: the trait `Show` is declared here"]);
     assert_eq!(d.hints(), vec!["a similar name exists: `name`"]);
-    let src = "u32 f(u32 a, bool a) { a }\nu8 main() { 0 }";
+    let src = "u32 f(u32 a, u1 a) { a }\nu8 main() { 0 }";
     let d = error_with(src, "duplicate parameter name `a`");
     assert_eq!(d.labels_by_line(src), vec!["1: `a` is first declared here"]);
     let src = "u8 main() {\n x := Shwo(1)\n 0 }\ncopy struct Show(i32 v)";

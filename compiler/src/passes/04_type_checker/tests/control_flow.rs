@@ -8,10 +8,10 @@ use super::*;
 
 #[test]
 fn if_expressions() {
-    ok_main("bool c = true\nu32 m = if c { 1 } else { 2 }\nx := if c { 1u8 } else { 2 }");
-    err_main("bool c = true\nu32 w = if c { 1 }", "an `if` without `else` is `none` when its condition does not hold");
-    err_main("bool c = true\nx := if c { 1 } else { true }", "incompatible types");
-    err_main("if 1 { }", "expected `bool`");
+    ok_main("u1 c = true\nu32 m = if c { 1 } else { 2 }\nx := if c { 1u8 } else { 2 }");
+    err_main("u1 c = true\nu32 w = if c { 1 }", "an `if` without `else` is `none` when its condition does not hold");
+    err_main("u1 c = true\nx := if c { 1 } else { true }", "incompatible types");
+    err_main("if 1 { }", "expected `u1`");
 }
 
 #[test]
@@ -116,13 +116,13 @@ fn match_on_ints_bools_chars() {
     ok(
         "[]char f(i32 n) { match n { 0 => \"zero\", x if x % 2 == 0 => \"even\", -5..-1 => \"neg\", _ => \"odd\" } }\nu8 main() { 0 }",
     );
-    ok("u8 f(bool b) { match b { true => 1, false => 0 } }\nu8 main() { 0 }");
+    ok("u8 f(u1 b) { match b { true => 1, false => 0 } }\nu8 main() { 0 }");
     err(
         "u8 f(char c) { match c { 'a'..='z' => 1, 'A'..='Z' => 2 } }\nu8 main() { 0 }",
         "non-exhaustive match: `'\\x00'` not covered",
     );
     ok("u8 f(u8 c) { match c { 0..=127 => 1, 128..=255 => 2 } }\nu8 main() { 0 }");
-    err("u8 f(bool b) { match b { true => 1 } }\nu8 main() { 0 }", "`false` not covered");
+    err("u8 f(u1 b) { match b { true => 1 } }\nu8 main() { 0 }", "`false` not covered");
     err("u8 f(i32 n) { match n { true => 1, _ => 2 } }\nu8 main() { 0 }", "mismatched types");
     err("u8 f(u8 n) { match n { 300 => 1, _ => 2 } }\nu8 main() { 0 }", "does not fit in `u8`");
     err("u8 f(i32 n) { match n { x | y => 1 } }\nu8 main() { 0 }", "cannot bind variables");
@@ -130,7 +130,7 @@ fn match_on_ints_bools_chars() {
 
 #[test]
 fn match_unreachable_arm_warning() {
-    let (_, diags) = check("u8 f(bool b) { match b { _ => 1, true => 2 } }\nu8 main() { 0 }");
+    let (_, diags) = check("u8 f(u1 b) { match b { _ => 1, true => 2 } }\nu8 main() { 0 }");
     assert!(!diags.has_errors());
     assert!(diags.list.iter().any(|d| d.severity == Severity::Warning && d.msg.contains("unreachable match arm")));
 }
@@ -173,7 +173,7 @@ fn match_on_optionals_and_binding_modes() {
         "`some(0)` not covered",
     );
     ok(
-        "u8 f(? ?bool o) { match o { none => 0, some(none) => 1, some(some(true)) => 2, some(some(false)) => 3 } }\nu8 main() { 0 }",
+        "u8 f(? ?u1 o) { match o { none => 0, some(none) => 1, some(some(true)) => 2, some(some(false)) => 3 } }\nu8 main() { 0 }",
     );
     err(
         "@affine struct P(*u32 a)\nu8 f(&?P r) { if some(p) = r { 1 } else { 0 } }\nu8 main() { 0 }",
@@ -214,7 +214,7 @@ fn match_through_link_transfers_or_links() {
 fn branch_mismatches_name_the_branches() {
     let src = "u8 main() {\n c := true\n x := if c { 1 } else { false }\n 0 }";
     let d = error_with(src, "`if` and `else` have incompatible types");
-    assert_eq!(d.labels_by_line(src), vec!["3: this branch has type `{integer}`", "3: this branch has type `bool`"]);
+    assert_eq!(d.labels_by_line(src), vec!["3: this branch has type `{integer}`", "3: this branch has type `u1`"]);
     assert!(!d.hints().is_empty());
     let src = "u8 main() {\n mut i := 0\n x := loop {\n if i > 2 { break 1 }\n i += 1\n break true }\n 0 }";
     let d = error_with(src, "an earlier `break` of this loop");

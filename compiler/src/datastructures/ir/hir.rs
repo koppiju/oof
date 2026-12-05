@@ -244,7 +244,7 @@ pub enum ExprKind {
     New(ExprId),
     NewBuffer,
     Discard(ExprId),
-    /// `assume cond` (type `u0`): `cond` is a `bool` expression without side effects, checked at run time and a fact
+    /// `assume cond` (type `u0`): `cond` is a `u1` expression without side effects, checked at run time and a fact
     /// for the static analyses afterwards (D104)
     Assume(ExprId),
     Binary { op: BinOp, lhs: ExprId, rhs: ExprId },

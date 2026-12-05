@@ -8,12 +8,12 @@ use crate::datastructures::ir::mir::{BlockId, Const, Operand, Place, Projection,
 use crate::datastructures::types::ty::TyKind;
 
 impl Builder<'_, '_> {
-    /// Ends the current block with a branch on a `bool` operand.
+    /// Ends the current block with a branch on a `u1` operand.
     pub(super) fn branch(&mut self, cond: Operand, then: BlockId, else_: BlockId) {
         self.terminate(TerminatorKind::If { cond, then, else_ });
     }
 
-    /// Evaluates a condition into a `bool` temporary of the current scope.
+    /// Evaluates a condition into a `u1` temporary of the current scope.
     pub(super) fn cond_value(&mut self, c: ExprId) -> Operand {
         let t = self.temp(self.tcx.typed.common.bool);
         self.temp_scope(|this| this.expr_into(&Place::local(t), c));

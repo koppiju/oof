@@ -55,13 +55,13 @@ impl Symbols {
 #[test]
 fn shadowed_locals_resolve_to_the_innermost_declaration() {
     let s = symbols("u32 f(u32 a) {\n    x := a\n    {\n        x := true\n        b := x\n    }\n    return x + a\n}\n");
-    assert_eq!(s.resolves("x", 2, 1).signature, "bool x");
+    assert_eq!(s.resolves("x", 2, 1).signature, "u1 x");
     assert_eq!(s.resolves("x", 3, 0).signature, "u32 x");
     let a = s.resolves("a", 2, 0);
     assert_eq!((a.kind, a.signature.as_str()), (SymbolKind::Param, "u32 a"));
     assert_eq!(s.uses("a", 0), 2);
     // the declaration itself is a name of the symbol too
-    assert_eq!(s.at("b", 0).signature, "bool b");
+    assert_eq!(s.at("b", 0).signature, "u1 b");
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn methods_overloads_and_named_arguments() {
 fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
     let s = symbols(
         "struct Box[T](T value)\nT unbox[T](Box[T] b) { return b.value }\n\
-         u8 main() {\n    x := unbox(Box(5u8))\n    y := unbox[bool](Box(true))\n    Box[i32] z = Box(value: 3)\n    return x + z.value as u8\n}\n",
+         u8 main() {\n    x := unbox(Box(5u8))\n    y := unbox[u1](Box(true))\n    Box[i32] z = Box(value: 3)\n    return x + z.value as u8\n}\n",
     );
     let unbox = s.resolves("unbox", 1, 0);
     assert_eq!(unbox.signature, "T unbox[T](Box[T] b)");

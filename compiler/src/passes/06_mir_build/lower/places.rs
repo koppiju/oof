@@ -66,7 +66,7 @@ impl Builder<'_, '_> {
         t
     }
 
-    /// `bool` operand telling whether the optional place `p` holds `some`.
+    /// `u1` operand telling whether the optional place `p` holds `some`.
     pub(super) fn is_some(&mut self, p: &Place) -> Operand {
         let t = Place::local(self.temp(self.tcx.typed.common.bool));
         self.push(StatementKind::Assign(t.clone(), Rvalue::IsSome(p.clone())));
