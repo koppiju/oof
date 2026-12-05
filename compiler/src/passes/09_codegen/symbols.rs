@@ -116,7 +116,9 @@ impl Cx<'_> {
             None => Vec::new(),
         };
         hidden.extend(body.lending_flags.iter().map(|p| format!("bool {}", lending_flag(*p))));
-        self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params, &hidden)
+        // internal linkage: the whole program is one translation unit, so the C compiler may inline any function
+        // (small methods like the `next` of an iterator) and drop the ones it inlined everywhere
+        format!("static {}", self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params, &hidden))
     }
 
     /// Name of a static string literal holding `bytes`.
