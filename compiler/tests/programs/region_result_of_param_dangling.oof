@@ -1,0 +1,44 @@
+//@ panic: runtime check L0001 in Scheduler::step failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `step` takes a task out of the queue behind `this` and destroys it when it is finished, while
+// `this.last` — a link stored by an earlier call of `step` — still points to it. The task is the result of a call
+// that returns storage of its argument, so it is only as closed as the region `this` points into, about which
+// `step` knows nothing; the temporaries the result passes through on its way into `task` do not change that.
+use std.io
+
+struct Task(i64 id, i64 remaining, ?*mut Task next)
+
+struct Queue(?*mut Task head)
+
+impl Queue {
+    u0 mut.push(*mut Task task) { this.head = task }
+
+    ?*mut Task mut.pop() {
+        first := this.head else return none
+        this.head = first.next
+        first
+    }
+}
+
+struct Scheduler(Queue ready, ?&mut Task last)
+
+impl Scheduler {
+    // runs the first task for one time slice; false if there is none
+    u1 mut.step() {
+        task := this.ready.pop() else return false
+        task.remaining -= 1
+        if task.remaining <= 0 {
+            // the finished task is destroyed here, but `this.last` is not cleared
+            return true
+        }
+        this.last = &mut *task
+        this.ready.push(task)
+        true
+    }
+}
+
+u8 main() {
+    mut s := Scheduler(Queue(new Task(1, 2, none)), none)
+    for _ in 0..2 { discard s.step() }
+    io::println(f"last {s.last?.id else 0}")
+    0
+}

@@ -22,7 +22,10 @@
 //!   that the merge would have to account for (by the invariant below). The regions stay apart — `rest := h.next`
 //!   cuts a list in two that the function may then pass to a callee as two arguments — and `b` only *inherits*
 //!   from `a`: it is tracked only as long as `a` is, since the storage it received is only as closed as the
-//!   region it came from (a parameter region is closed by a fact about the callers).
+//!   region it came from (a parameter region is closed by a fact about the callers). That outlives `a`: when the
+//!   region of `a` is empty again and starts over as a class of its own ([`Step::Fresh`], a temporary at the end of
+//!   its life), `b` inherits from what `a` inherited from and from the class `a` leaves (the result of
+//!   `this.queue.pop()` is of the class of `this`; the task moved out of it stays as closed as that class).
 //! - **Opening.** A class is *open* from the point on (flow-sensitive, a forward analysis) at which
 //!   - a link into one of its regions escapes ([`Event::Escape`]: stored into a field, a heap object, a global, an
 //!     aggregate, a raw pointer, a context that is not quiet, passed to a callee that keeps it, or returned while
@@ -233,14 +236,14 @@ impl Partition {
         self.0.extend(roots.iter().map(|r| (*r, first)));
     }
 
-    /// Makes `r` a class of its own.
-    fn detach(&mut self, r: Root) {
+    /// Makes `r` a class of its own; returns the representative of the class it leaves (`None`: it was alone).
+    fn detach(&mut self, r: Root) -> Option<Root> {
         let rep = self.rep(r);
         self.0.remove(&r);
         let rest: BTreeSet<Root> = self.0.iter().filter(|(_, x)| **x == rep).map(|(m, _)| *m).collect();
-        if let Some(&first) = rest.iter().next() {
-            self.0.extend(rest.iter().map(|m| (*m, first)));
-        }
+        let first = rest.iter().next().copied()?;
+        self.0.extend(rest.iter().map(|m| (*m, first)));
+        Some(first)
     }
 
     /// The classes with more than one region.
@@ -313,18 +316,21 @@ impl State {
             }
             Step::Fresh(r) => {
                 if !self.open.contains(&Opened::Region(*r)) {
-                    self.classes.detach(*r);
-                    self.forget_inheritance(*r);
+                    let left = self.classes.detach(*r);
+                    self.forget_inheritance(*r, left);
                 }
             }
             Step::Strays { .. } => {}
         }
     }
 
-    /// The region of `r` is empty again: what received storage from it inherits from its sources instead, and it
-    /// inherits from nothing.
-    fn forget_inheritance(&mut self, r: Root) {
-        let sources: Vec<Root> = self.inherits.iter().filter(|(b, _)| *b == r).map(|(_, a)| *a).collect();
+    /// The region of `r` is empty again and has left its class (`left`: a region of that class, if `r` was not
+    /// alone): it inherits from nothing, and what received storage from it inherits from its sources and from the
+    /// class it was in instead. The storage `r` handed on was as closed as that class (the region of a parameter
+    /// without a fact, for the result of a call that returns storage of an argument), whatever becomes of `r`.
+    fn forget_inheritance(&mut self, r: Root, left: Option<Root>) {
+        let own = self.inherits.iter().filter(|(b, _)| *b == r).map(|(_, a)| *a);
+        let sources: Vec<Root> = own.chain(left).collect();
         let heirs: Vec<Root> = self.inherits.iter().filter(|(_, a)| *a == r).map(|(b, _)| *b).collect();
         self.inherits.retain(|(b, a)| *b != r && *a != r);
         self.inherits.extend(heirs.iter().flat_map(|b| sources.iter().map(|a| (*b, *a))));
