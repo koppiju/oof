@@ -343,8 +343,12 @@ static inline void oofrt_count_at(const void *addr, int change, bool atomic) {
     }
 }
 
-/* Applies `delta` updates to the count of the root containing `addr` (raises or lowers, never both). */
+/* Applies `delta` updates to the count of the root containing `addr` (raises or lowers, never both). Most windows
+ * end with nothing pending; the test keeps that case a compare where the window begins and ends. */
 static inline void oofrt_pin_apply(const void *addr, int delta) {
+    if (!delta) {
+        return;
+    }
     for (; delta > 0; delta--) {
         oofrt_count_at(addr, 1, false);
     }
