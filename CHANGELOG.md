@@ -58,6 +58,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   divides a rectangle by lengths, percentages, fill weights and minimums, with margins and spacing.
 - A snake game built on `estd.tui`, `compiler/examples/estd/snake.oof`: arrow keys, a growing snake, food, score,
   pause and game over, about 200 lines without a single runtime check.
+- A function returning `u1` that shows an optional behind a link parameter to be `none` (`u1 empty(&?*mut T s)`)
+  tells its callers so: after `if empty(&tt) { .. }` the branch knows `tt` is empty, and a store into it needs no
+  lifetime check. Only for parameters that keep their argument's link for the whole body.
 - What is known about an empty optional (`if some(_) = &n.left { return }` before a store into `n.left`) now
   outlives the writes and calls that cannot reach it by type: a write through a link ends it only if the written
   part may hold the optional, and a call only if the callee (or a function it calls) writes such a part, by

@@ -203,7 +203,20 @@ y.right = some(x)                             // nothing is destroyed
 n.left = some(insert(n.left, key, p))         // `insert` writes `left` only in nodes it owns: `n.left` stays `none`
 ```
 
-`--no-empty-slots` (compiler reference) turns the type rule off, for measurements.
+A function that tests an optional behind a link parameter tells its callers what its result means: if every
+return with the value `true` (or `false`) is reached only where the optional is `none`, and the function does not
+assign the parameter or write the optional afterwards, a branch on the result knows the optional the argument
+points to.
+
+```oof
+u1 empty(&?*mut Node s) { if some(x) = &*s { false } else { true } }
+
+if empty(&tt) {
+    return new Node(key, p, none, none, none)   // `tt` is `none` here: destroying it at the return destroys nothing
+}
+```
+
+`--no-empty-slots` (compiler reference) turns the type rule and these summaries off, for measurements.
 
 The check behind the predicate runs once, at the `assume`; the later checks it proves disappear from the report (and
 the `assume` itself is listed only with `--report=all`). An

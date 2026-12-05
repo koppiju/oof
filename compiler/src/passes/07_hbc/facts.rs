@@ -77,6 +77,15 @@
 //! writes at its own type — is mechanized (`EmptySlots.lean` of the research proofs); that the analysis names
 //! every write is argued in [`writes`].
 //!
+//! *Predicates on link parameters* (with the type rule). A link parameter that the body never assigns and that no
+//! link points to holds the link of its argument for the whole body ([`fixed_links`]); releasing it does not end
+//! the facts about its target. The `none` facts about fields of such a target that hold on every return — always,
+//! or under the condition that the `u1` result has a given value — are part of the function's summary
+//! ([`targets_at_returns`]). At a call they hold for the place the argument points to (`Points`), if the call
+//! leaves that place where it is ([`Facts::target_facts`]): `if empty(&tt) { .. }` knows `tt` in its branch. The
+//! callee's facts are about the storage behind the link when it returns, so what it writes after its test has
+//! ended them there.
+//!
 //! *Termination.* The facts that can occur in a body form a finite universe: their places are places named by the
 //! body's statements, or such places extended by the projections of a place named by an `is_some` (through a
 //! `Points` fact, whose place comes from a link creation of the body), and conditions are `u1` locals of the body.
@@ -92,7 +101,7 @@ mod writes;
 
 use std::collections::{HashMap, HashSet};
 
-use aliasing::{Aliasing, link_creation};
+use aliasing::{Aliasing, Seat, link_creation};
 
 use super::dataflow::{Edges, forward_at};
 use super::object_invariants::Invariants;
@@ -104,6 +113,7 @@ use crate::datastructures::ir::mir::{
     Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyKind;
 use crate::passes::mir_build::successors;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -164,7 +174,8 @@ pub(crate) fn proven(
     for def in callees_first(bodies) {
         let body = &bodies[&def];
         let aliasing = Aliasing::new(rel, body);
-        let facts = Facts { rel, body, aliasing, returns: &returns, invariants, writes: writes.as_ref() };
+        let fixed = if empty_slots { fixed_links(rel, body, &aliasing) } else { HashSet::new() };
+        let facts = Facts { rel, body, aliasing, returns: &returns, invariants, writes: writes.as_ref(), fixed };
         let (proven, returned) = facts.run();
         out.extend(proven);
         if let Some(returned) = returned {
@@ -182,6 +193,10 @@ struct Returned {
     fresh: bool,
     /// the parts of the value known to be `none` (projections from the returned value, without indices)
     none: Vec<Vec<Projection>>,
+    /// the optionals in the targets of link parameters that are `none` when the function returns
+    /// ([`targets_at_returns`]): places of the callee's parameters, each always (`None`) or if the function returns
+    /// the given `u1` value
+    targets: Vec<(Option<bool>, Place)>,
 }
 
 impl Returned {
@@ -194,13 +209,14 @@ impl Returned {
         Returned {
             fresh: s.contains(&(None, Fact::Fresh(RETURN_PLACE))),
             none: none.filter(|p| !p.iter().any(|x| matches!(x, Projection::Index(_)))).collect(),
+            targets: Vec::new(),
         }
     }
 
     /// What holds on both paths.
     fn meet(self, other: &Returned) -> Returned {
         let none = self.none.into_iter().filter(|p| other.none.contains(p)).collect();
-        Returned { fresh: self.fresh && other.fresh, none }
+        Returned { fresh: self.fresh && other.fresh, none, targets: Vec::new() }
     }
 
     /// The facts about the caller's variable `dest` receiving the value.
@@ -209,6 +225,66 @@ impl Returned {
         let none = self.none.iter().map(move |p| (None, Fact::IsNone(Place::local(dest).project_all(p))));
         fresh.into_iter().chain(none)
     }
+}
+
+/// What the facts at one return say about the targets of the function's link parameters.
+struct AtReturn {
+    /// the `u1` value returned here, if it is known
+    result: Option<bool>,
+    /// the places in the targets that are `none`: always, or if the given value is returned
+    none: HashSet<(Option<bool>, Place)>,
+}
+
+impl AtReturn {
+    /// Whether `q` is `none` at this return if the function returns `when` (`None`: whatever it returns).
+    fn holds(&self, when: Option<bool>, q: &Place) -> bool {
+        self.none.contains(&(None, q.clone()))
+            || when.is_some_and(|v| self.none.contains(&(when, q.clone())) || self.result == Some(!v))
+    }
+}
+
+/// The places in the targets of link parameters that are `none` on every return, always or depending on the `u1`
+/// result (`u1 empty(&?*mut T s)` returns `true` only if `*s` is `none`): a predicate summary for the callers.
+fn targets_at_returns(returns: &[AtReturn]) -> Vec<(Option<bool>, Place)> {
+    let mut places: Vec<&Place> = returns.iter().flat_map(|r| r.none.iter().map(|(_, q)| q)).collect();
+    places.sort();
+    places.dedup();
+    let mut out = Vec::new();
+    for q in places {
+        let on_all = |when: Option<bool>| returns.iter().all(|r| r.holds(when, q));
+        if on_all(None) {
+            out.push((None, q.clone()));
+        } else {
+            out.extend([true, false].into_iter().filter(|v| on_all(Some(*v))).map(|v| (Some(v), q.clone())));
+        }
+    }
+    out
+}
+
+/// The link parameters of the body that hold the link they were called with for the whole body: never assigned,
+/// and no link points to the variable. Releasing such a parameter, or the end of its storage, changes neither its
+/// value nor what is known about the storage it points to.
+fn fixed_links(rel: &TypeRel, body: &Body, aliasing: &Aliasing) -> HashSet<Local> {
+    let mut assigned: HashSet<Local> = HashSet::new();
+    let mut assign = |p: &Place| {
+        if p.global.is_none() && !rel.tcx.explicit_derefs(&body.locals, p).has_deref() {
+            assigned.insert(p.local);
+        }
+    };
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            match &st.kind {
+                StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => assign(dest),
+                StatementKind::Rt(op) => op.test.iter().for_each(&mut assign),
+                _ => {}
+            }
+        }
+        if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
+            assign(destination);
+        }
+    }
+    let is_link = |l: &Local| matches!(rel.kind(body.local(*l).ty), TyKind::Link { .. });
+    body.args().filter(|l| is_link(l) && !assigned.contains(l) && !aliasing.slot_linked(*l)).collect()
 }
 
 /// The bodies in an order in which every callee comes before its callers, except along cycles of the call graph (a
@@ -293,6 +369,20 @@ fn written(s: &mut State, l: Local) {
     s.retain(|(c, f)| c.is_none_or(|(x, _)| x != l) && !f.uses_local(l));
 }
 
+/// The effect of releasing the fixed link parameter `l` ([`fixed_links`]) or of the end of its storage: the variable
+/// still holds its link, so what is known about the values in the storage it points to stays; the other facts
+/// about places found through it end as at a write.
+fn released(s: &mut State, l: Local) {
+    s.retain(|(c, f)| {
+        let about_target = match f {
+            Fact::IsNone(_) => true,
+            Fact::Points(holder, _) => *holder != l,
+            _ => false,
+        };
+        c.is_none_or(|(x, _)| x != l) && (!f.uses_local(l) || about_target)
+    });
+}
+
 fn is_unlinked(f: &Fact) -> bool {
     matches!(f, Fact::Unlinked(_))
 }
@@ -334,6 +424,9 @@ struct Facts<'r> {
     invariants: &'r Invariants,
     /// what every function may write in memory; `None`: writes and calls are not told apart by type
     writes: Option<&'r writes::Summaries>,
+    /// the link parameters that hold the link of their argument for the whole body ([`fixed_links`]; none without
+    /// the type rule)
+    fixed: HashSet<Local>,
 }
 
 impl Facts<'_> {
@@ -348,6 +441,7 @@ impl Facts<'_> {
         let mut out = Vec::new();
         // what holds on the returns seen so far
         let mut returned: Option<Returned> = None;
+        let mut at_returns = Vec::new();
         // the invariants hold when the function is entered
         let entry: State = (!self.invariants.is_empty()).then_some((None, Fact::Clean)).into_iter().collect();
         for (b, s) in forward_at(self.body, entry, &join, &transfer).into_iter().enumerate() {
@@ -373,9 +467,32 @@ impl Facts<'_> {
                     None => here,
                     Some(before) => before.meet(&here),
                 });
+                at_returns.push(self.at_return(&s));
             }
         }
+        if let Some(returned) = &mut returned {
+            returned.targets = targets_at_returns(&at_returns);
+        }
         (out, returned)
+    }
+
+    /// What the facts `s` at a return say about the targets of the fixed link parameters: the places in them
+    /// (fields and payloads of the target, no further dereference) that are `none`.
+    fn at_return(&self, s: &State) -> AtReturn {
+        let in_target = |q: &Place| {
+            let fields = |p: &Projection| matches!(p, Projection::Field(_) | Projection::Payload);
+            q.global.is_none()
+                && self.fixed.contains(&q.local)
+                && q.projection.first() == Some(&Projection::Deref)
+                && q.projection[1..].iter().all(fields)
+        };
+        let none = s.iter().filter_map(|(c, f)| match (c, f) {
+            (None, Fact::IsNone(q)) if in_target(q) => Some((None, q.clone())),
+            (Some((l, v)), Fact::IsNone(q)) if *l == RETURN_PLACE && in_target(q) => Some((Some(*v), q.clone())),
+            _ => None,
+        });
+        let result = [true, false].into_iter().find(|v| s.contains(&(None, Fact::Const(RETURN_PLACE, *v))));
+        AtReturn { result, none: none.collect() }
     }
 
     /// The effect of a statement on the facts.
@@ -413,6 +530,7 @@ impl Facts<'_> {
                 }
                 self.disturbed(s, st);
             }
+            StatementKind::StorageDead(l) if self.fixed.contains(l) => released(s, *l),
             StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => written(s, *l),
             StatementKind::Drop(p) => self.destruction(s, std::slice::from_ref(p), st),
             StatementKind::DestroyGroup { places, .. } => self.destruction(s, places, st),
@@ -484,7 +602,10 @@ impl Facts<'_> {
     /// The destruction of `places` by the statement `st`.
     fn destruction(&self, s: &mut State, places: &[Place], st: &StatementKind) {
         for p in places {
-            self.write(s, p, false);
+            match p.whole_local() {
+                Some(l) if self.fixed.contains(&l) => released(s, l),
+                _ => self.write(s, p, false),
+            }
         }
         if runs_destructors(self.rel, self.body, st) {
             self.outside_code(s, None);
@@ -583,6 +704,12 @@ impl Facts<'_> {
     /// views ([`Facts::outside_code`]); the values moved into it are gone and its destination is written.
     fn terminator(&self, s: &mut State, t: &TerminatorKind) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
+        let returned = match callee {
+            Callee::Fn(f) => self.returns.get(f),
+            _ => None,
+        };
+        // from the facts before the call: where the link arguments point
+        let targets = returned.map(|r| self.target_facts(s, (callee, r), args, destination)).unwrap_or_default();
         if !is_transparent(callee) {
             self.outside_code(s, self.call_writes(callee));
         }
@@ -598,12 +725,57 @@ impl Facts<'_> {
         {
             s.insert((None, Fact::Clean));
         }
-        if let Callee::Fn(f) = callee
-            && let Some(returned) = self.returns.get(f)
+        if let Some(returned) = returned
             && let Some(d) = destination.whole_local()
         {
             s.extend(returned.facts(d));
         }
+        s.extend(targets);
+    }
+
+    /// The facts that a call of a function with the summary `returned` establishes about the places its link
+    /// arguments point to (`Points`, in the facts `s` before the call): what the callee knows about the target of
+    /// a parameter when it returns holds for that place, under the condition on the result in `destination`. Only
+    /// for places that the call leaves where they are: in the frame of a local, in the object a local owns (a root
+    /// seat) whose owner no link points to, or found through pointers that the callee does not write.
+    fn target_facts(
+        &self,
+        s: &State,
+        (callee, returned): (&Callee, &Returned),
+        args: &[Operand],
+        destination: &Place,
+    ) -> Vec<(Option<Cond>, Fact)> {
+        let writes = self.call_writes(callee);
+        let stable = |p: &Place| match self.aliasing.seat(p) {
+            Some(Seat::Root(_)) => !(p.has_deref() && self.aliasing.slot_linked(p.local)),
+            // found through links: the callee writes neither the place nor a pointer on the way to it
+            Some(Seat::Memory(_)) => writes.is_some_and(|w| self.aliasing.kept(p, w.linked.iter(), w.owned.iter())),
+            None => false,
+        };
+        let pointed = |param: Local| {
+            let link = args.get(param.0 as usize - 1)?.place()?.whole_local()?;
+            s.iter().find_map(|e| match e {
+                (None, Fact::Points(l, p)) if *l == link && stable(p) => Some(p.clone()),
+                _ => None,
+            })
+        };
+        let moved = |l: Local| args.iter().any(|a| matches!(a, Operand::Move(p) if p.global.is_none() && p.local == l));
+        let result = destination.whole_local();
+        let mut out = Vec::new();
+        for (when, q) in &returned.targets {
+            let Some(target) = pointed(q.local) else { continue };
+            let place = target.project_all(&q.projection[1..]);
+            let cond = match (when, result) {
+                (None, _) => None,
+                (Some(v), Some(d)) => Some((d, *v)),
+                (Some(_), None) => continue,
+            };
+            // the call itself ends what is known about the locals it moves and about its destination
+            if !moved(place.local) && !destination.uses_local(place.local) && result.is_none_or(|d| !place.uses_local(d)) {
+                out.push((cond, Fact::IsNone(place)));
+            }
+        }
+        out
     }
 
     /// The facts leaving block `b` along its edges.
