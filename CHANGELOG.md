@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Enums declare constructors like structs: `impl E { pub Self init(..) { Self::V(..) } }`, called as `E(args)` with
+  the usual overload resolution (variants stay `E::V(..)`; `E(..)` of an enum without `init` is an error that suggests
+  a variant). An `@implicit` one converts like that of a struct, which makes an error enum with one variant per
+  error type the natural target of `!`: with `@copy pub enum AppErr(Fs(FsErr e), Parse(ParseErr e))` and
+  `@implicit pub Self init(FsErr e) { Self::Fs(e) }`, `File::open(p)!` in a `!AppErr` function forwards
+  `AppErr::Fs(e)`, and `catch e { match e { .. } }` sees the original error. Signature help shows the constructors
+  of structs and enums.
 - The collections of `std.collections` implement `Fmt` when their elements do: `io::println(m)` writes a map as
   `{k: v, ..}`, a set as `{a, ..}`, a deque and a heap as `[a, ..]`.
 - Raw pointers are formattable: `{p}` writes the address of a `#T`, `#mut T` or `#own T` in lower-case hex with

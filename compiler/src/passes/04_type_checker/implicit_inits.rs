@@ -22,7 +22,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::{Diag, Fix};
 
-/// An `@implicit init` of a struct type, instantiated for the type arguments of the target type.
+/// An `@implicit init` of a struct or enum type, instantiated for the type arguments of the target type.
 #[derive(Debug, Clone)]
 pub(super) struct ImplicitInit {
     /// the constructor
@@ -38,8 +38,8 @@ impl<'p> Checker<'p> {
     // declarations
     // --------------------------------------------------------------------------------------------
 
-    /// Checks the constructor `def` (well-formed, of the struct `self_def`), declared `@implicit` by `attr`, and
-    /// registers it as an implicit conversion of its struct if it may be one: exactly one parameter, no type
+    /// Checks the constructor `def` (well-formed, of the struct or enum `self_def`), declared `@implicit` by `attr`,
+    /// and registers it as an implicit conversion of its type if it may be one: exactly one parameter, no type
     /// parameters of its own, no error set, not `unsafe`, no precondition, not taking `Self`.
     pub(super) fn check_implicit_init(&mut self, def: DefId, self_def: DefId, attr: &ast::Attribute) {
         let sig = &self.fn_items[&def].f.sig;
@@ -71,10 +71,10 @@ impl<'p> Checker<'p> {
     // conversions
     // --------------------------------------------------------------------------------------------
 
-    /// The `@implicit` constructors of the struct type `to` that are visible here (public, or declared in this
+    /// The `@implicit` constructors of the struct or enum type `to` that are visible here (public, or declared in this
     /// module, like `@implicit` destructors), instantiated for its type arguments.
     pub(super) fn implicit_inits_of(&mut self, to: TyId) -> Vec<ImplicitInit> {
-        let TyKind::Struct { def, .. } = self.kind_of(to) else { return Vec::new() };
+        let (TyKind::Struct { def, .. } | TyKind::Enum { def, .. }) = self.kind_of(to) else { return Vec::new() };
         let fns = self.implicit_inits.get(&def).cloned().unwrap_or_default();
         let visible: Vec<DefId> = fns.into_iter().filter(|f| self.implicit_init_visible(*f)).collect();
         visible.into_iter().filter_map(|f| self.instantiate_implicit_init(f, to)).collect()
@@ -86,7 +86,7 @@ impl<'p> Checker<'p> {
         decl.is_pub || decl.module == self.module
     }
 
-    /// The `@implicit` constructor `func` instantiated for the type arguments of its struct type `to`.
+    /// The `@implicit` constructor `func` instantiated for the type arguments of its struct or enum type `to`.
     pub(super) fn instantiate_implicit_init(&mut self, func: DefId, to: TyId) -> Option<ImplicitInit> {
         let sig = self.fns.get(&func)?.clone();
         let mut subst = vec![None; self.generics_of(func).len()];
@@ -100,7 +100,9 @@ impl<'p> Checker<'p> {
     /// already, or `to` has none).
     pub(super) fn fitting_implicit_inits(&mut self, e: ExprId, to: TyId) -> Vec<ImplicitInit> {
         let to = self.resolve(to);
-        if !matches!(self.kind_of(to), TyKind::Struct { def, .. } if self.implicit_inits.contains_key(&def)) {
+        if !matches!(self.kind_of(to), TyKind::Struct { def, .. } | TyKind::Enum { def, .. }
+            if self.implicit_inits.contains_key(&def))
+        {
             return Vec::new();
         }
         let from = self.resolve(self.ety(e));

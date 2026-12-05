@@ -1,8 +1,9 @@
 //! User-defined constructors (D71, `docs/language-reference/src/items/structs.md#constructors`): associated functions
-//! `Self init(params) [!E]` in an inherent impl of a struct. They are called as `T(args)` (and
-//! `new T(args)`) together with the field-wise constructor, by the usual overload resolution (`expr/calls.rs`);
-//! `init` is never called by name. An `init` with exactly the field types replaces the field-wise constructor for
-//! `T(..)` (D140); `Self(..)` inside the type's impls stays the field-wise one.
+//! `Self init(params) [!E]` in an inherent impl of a struct or an enum. They are called as `T(args)` (and
+//! `new T(args)`) by the usual overload resolution (`expr/calls.rs`), for a struct together with its field-wise
+//! constructor; `init` is never called by name. An `init` with exactly the field types replaces the field-wise
+//! constructor for `T(..)` (D140); `Self(..)` inside a struct's impls stays the field-wise one. An enum has no
+//! field-wise constructor: its `init` builds one of its variants (`E::V(..)`).
 
 use super::Checker;
 use crate::datastructures::ir::ast;
@@ -14,8 +15,8 @@ use crate::datastructures::types::ty::TyId;
 /// A malformed constructor declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CtorProblem {
-    /// declared in an impl of an enum
-    NotAStruct,
+    /// declared in an impl of a type that is neither a struct nor an enum
+    NotAStructOrEnum,
     /// a method, or not returning `Self`
     Malformed,
 }
@@ -35,7 +36,7 @@ impl<'p> Checker<'p> {
         })
     }
 
-    /// The well-formed user-defined constructors of the struct `def` (malformed ones are reported by
+    /// The well-formed user-defined constructors of the struct or enum `def` (malformed ones are reported by
     /// [`Self::check_ctor_sig`] and not called).
     pub(super) fn ctors_of(&mut self, def: DefId) -> Vec<DefId> {
         let fns = self.program.assoc_fns(def, CTOR_NAME);
@@ -49,8 +50,8 @@ impl<'p> Checker<'p> {
     fn ctor_problem(&mut self, def: DefId) -> Option<CtorProblem> {
         let sig = self.fns[&def].clone();
         let self_def = self.fn_items[&def].self_def.expect("inherent impl");
-        if !self.structs.contains_key(&self_def) {
-            return Some(CtorProblem::NotAStruct);
+        if !self.structs.contains_key(&self_def) && !self.enums.contains_key(&self_def) {
+            return Some(CtorProblem::NotAStructOrEnum);
         }
         let self_ty = sig.self_ty.expect("inherent impl");
         (sig.receiver.is_some() || sig.ret != self_ty).then_some(CtorProblem::Malformed)
@@ -67,26 +68,26 @@ impl<'p> Checker<'p> {
         })
     }
 
-    /// Checks the signature of the constructor `def` (registered in `fns`): declared for a struct, as an
+    /// Checks the signature of the constructor `def` (registered in `fns`): declared for a struct or enum, as an
     /// associated function returning `Self`, without `@implicit_discardable`; an `@implicit` one is checked and
     /// registered as an implicit conversion (`implicit_inits.rs`).
     pub(super) fn check_ctor_sig(&mut self, def: DefId) {
         let info = &self.fn_items[&def];
         let (item, sig) = (info.item, &info.f.sig);
         match self.ctor_problem(def) {
-            Some(CtorProblem::NotAStruct) => {
-                self.error_because(
-                    sig.name.span,
-                    "only structs can declare a constructor `init`",
-                    "the values of an enum are built by its variants",
-                    "rename the function, or construct the enum with a variant: `E::V(..)`",
-                )
-            }
+            Some(CtorProblem::NotAStructOrEnum) => self.error_because(
+                sig.name.span,
+                "only structs and enums can declare a constructor `init`",
+                "`T(..)` builds a value of a struct or an enum; other types (like an `ext` type, which has the \
+                 constructors of the type it extends) have no constructors of their own",
+                "rename the function, or declare the constructor in an impl of the struct or enum itself",
+            ),
             Some(CtorProblem::Malformed) => self.error_because(
                 sig.span,
                 "a constructor must be declared as `Self init(..)`",
                 "a constructor is an associated function that returns the new value",
-                "declare it as `Self init(..)` and build the value with the field-wise constructor `Self(..)`",
+                "declare it as `Self init(..)` and build the value with the field-wise constructor `Self(..)` (of a \
+                 struct) or a variant `Self::V(..)` (of an enum)",
             ),
             None => {}
         }

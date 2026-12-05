@@ -4,7 +4,8 @@
 //!
 //! The callee is the name before the `(` of the innermost call that is open at the position: the symbol the name
 //! refers to if the call was checked, otherwise what the name resolves to like completion resolves it (a method of
-//! the receiver, an item of a path, a name in scope).
+//! the receiver, an item of a path, a name in scope). A struct or enum called as `T(..)` shows its constructors
+//! `Self init(..)` (and a struct its field-wise constructor).
 
 use lsp_types::{ParameterInformation, ParameterLabel, Position, SignatureHelp, SignatureInformation};
 
@@ -31,7 +32,7 @@ impl FileView<'_> {
         // `x->f(..)` passes `x` as the first parameter (D101)
         let moves = matches!(trigger(source, start), Some((_, Trigger::Move { .. })));
         let active = active + u32::from(moves);
-        let callees = self.callees(start, name_end).into_iter();
+        let callees = self.callees(start, name_end).into_iter().flat_map(|id| self.constructors(id));
         let signatures: Vec<_> = callees.filter_map(|id| signature(&self.signature(id), &self.table().symbol(id).name)).collect();
         if signatures.is_empty() {
             return None;
@@ -65,6 +66,18 @@ impl FileView<'_> {
             None => Vec::new(),
         };
         defs.into_iter().filter_map(|d| self.table().of(Entity::Def(d))).filter(callable).collect()
+    }
+
+    /// The signatures that a call of the symbol `id` may take: those of the constructors `init` for a struct or
+    /// enum (and the field-wise one of a struct, its declaration), otherwise the symbol's own.
+    fn constructors(&self, id: SymbolId) -> Vec<SymbolId> {
+        let kind = self.table().symbol(id).kind;
+        let (SymbolKind::Struct | SymbolKind::Enum, Entity::Def(def)) = (kind, self.table().entity(id)) else {
+            return vec![id];
+        };
+        let inits = self.analysis.program.assoc_fns(def, "init").into_iter();
+        let inits = inits.filter_map(|f| self.table().of(Entity::Def(f)));
+        (kind == SymbolKind::Struct).then_some(id).into_iter().chain(inits).collect()
     }
 
     /// The methods named `name` of the receiver that ends at `dot`.
@@ -101,7 +114,7 @@ fn binding_defs(binding: Binding) -> Vec<DefId> {
 /// Whether a symbol of `kind` is called with an argument list.
 fn is_callable(kind: SymbolKind) -> bool {
     use SymbolKind::*;
-    matches!(kind, Function | Method | AssocFn | Struct | Variant)
+    matches!(kind, Function | Method | AssocFn | Struct | Enum | Variant)
 }
 
 /// The `(` of the innermost call open at `offset` and the number of commas between it and `offset` (the index of

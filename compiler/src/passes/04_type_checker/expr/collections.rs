@@ -29,7 +29,7 @@ use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::implicit_inits::ImplicitInit;
 
 impl<'p> Checker<'p> {
-    /// The only visible `@implicit` constructor of the generic struct `def` that takes a growable array `[E]`, with
+    /// The only visible `@implicit` constructor of the generic struct or enum `def` that takes a growable array `[E]`, with
     /// `E` and the type `Self`, both in terms of the constructor's type parameters.
     fn literal_init_fn(&mut self, def: DefId) -> Option<(DefId, TyId, TyId)> {
         let fns = self.implicit_inits.get(&def).cloned().unwrap_or_default();
@@ -165,7 +165,7 @@ impl<'p> Checker<'p> {
         if found == Some(error) {
             return (self.error_expr(init.span, init.id), error);
         }
-        let Some((ii, ty)) = self.init_for_elements(def, literal_init, found) else {
+        let Some((ii, ty)) = self.init_for_elements(literal_init, found) else {
             self.report_uninferable_literal(def, t, init, xs.is_empty());
             return (self.error_expr(init.span, init.id), error);
         };
@@ -196,7 +196,7 @@ impl<'p> Checker<'p> {
             TyKind::Buffer(elem) => Some(self.resolve(elem)),
             _ => None,
         };
-        let Some((ii, ty)) = self.init_for_elements(def, literal_init, elem).filter(|_| {
+        let Some((ii, ty)) = self.init_for_elements(literal_init, elem).filter(|_| {
             // a link to a text literal inside an element (`(i, "x")`) cannot be stored as owned text
             elem.is_some_and(|e| self.owned_text(e) == e)
         }) else {
@@ -207,20 +207,17 @@ impl<'p> Checker<'p> {
         (self.implicit_init_call(&ii, arg, ty), ty)
     }
 
-    /// The implicit constructor `func` of the generic struct `def` (taking an `[E]`, `Self` = `self_ty`) and the
-    /// type of `def` it builds, for the type arguments that make `E` the element type `found`; `None` if there is no
-    /// element type or it does not determine every type argument.
+    /// The implicit constructor `func` of a generic struct or enum (taking an `[E]`, `Self` = `self_ty`) and the type
+    /// it builds, for the type arguments that make `E` the element type `found`; `None` if there is no element type or
+    /// it does not determine every type argument.
     fn init_for_elements(
         &mut self,
-        def: DefId,
         (func, elem, self_ty): (DefId, TyId, TyId),
         found: Option<TyId>,
     ) -> Option<(ImplicitInit, TyId)> {
         let mut subst = vec![None; self.generics_of(func).len()];
         self.match_ty(elem, found?, &mut subst);
-        let TyKind::Struct { args, .. } = self.kind_of(self_ty) else { return None };
-        let args = args.iter().map(|a| self.subst_known(*a, &subst)).collect::<Option<Vec<TyId>>>()?;
-        let ty = self.types.intern(TyKind::Struct { def, args });
+        let ty = self.subst_known(self_ty, &subst)?;
         let ii = self.instantiate_implicit_init(func, ty)?;
         Some((ii, ty))
     }

@@ -202,7 +202,7 @@ pub(super) struct Checker<'p> {
     structs: HashMap<DefId, StructSig>,
     enums: HashMap<DefId, EnumSig>,
     fns: HashMap<DefId, FnSig>,
-    /// the `@implicit` constructors of each struct (D224, `implicit_inits.rs`)
+    /// the `@implicit` constructors of each struct and enum (D224, `implicit_inits.rs`)
     implicit_inits: HashMap<DefId, Vec<DefId>>,
     /// whether an f-string used as a value without an expected type becomes its text, a new `[char]`: while the body
     /// of a collecting `for` is checked whose elements give the type arguments of the collection it initializes

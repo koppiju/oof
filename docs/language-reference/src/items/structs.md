@@ -311,7 +311,8 @@ its fields are `pub` (see [Visibility](visibility.md#construction)). An `init` w
 ### User-defined constructors
 
 *Since 0.0.2.* A struct can declare further constructors: associated functions named `init` in an inherent
-`impl` of the type, returning `Self`, with any visibility and optionally an error set clause:
+`impl` of the type, returning `Self`, with any visibility and optionally an error set clause (*preview:* enums
+declare them the same way, see [Enums](enums.md#constructors)):
 
 ```text
 init_decl = { attribute } [ "pub" ] "Self" "init" "(" [ params ] ")" [ error_clause ] block ;

@@ -1,0 +1,60 @@
+//@ run
+// An error enum with one variant per error type it collects: its `@implicit` constructors convert the errors that
+// `!` forwards (D224, D228), and `catch e { match e { .. } }` tells them apart.
+use std.io
+
+@copy
+enum FsErr(NotFound, Denied)
+
+@copy
+enum ParseErr(Empty, BadDigit(u32 at))
+
+@copy
+enum AppErr(Fs(FsErr e), Parse(ParseErr e))
+
+impl AppErr {
+    @implicit
+    pub Self init(FsErr e) { Self::Fs(e) }
+
+    @implicit
+    pub Self init(ParseErr e) { Self::Parse(e) }
+}
+
+u32 open(u32 n) !FsErr {
+    if n == 0 { oof::NotFound }
+    if n == 1 { oof::Denied }
+    n
+}
+
+u32 parse(u32 v) !ParseErr {
+    if v == 2 { oof::Empty }
+    if v > 9 { oof::BadDigit(v) }
+    v * 10
+}
+
+u32 load(u32 n) !AppErr {
+    parse(open(n)!)!
+}
+
+[char] describe(AppErr e) {
+    match e {
+        AppErr::Fs(FsErr::NotFound) => "file not found".to_str(),
+        AppErr::Fs(FsErr::Denied) => "permission denied".to_str(),
+        AppErr::Parse(ParseErr::Empty) => "empty input".to_str(),
+        AppErr::Parse(ParseErr::BadDigit(at)) => f"bad digit at {at}".to_str(),
+    }
+}
+
+u8 main() {
+    for n in [3u32, 0, 1, 2, 12] {
+        v := load(n) catch e {
+            io::println(describe(e))
+            0
+        }
+        io::println(f"{n} -> {v}")
+    }
+    // explicitly, as a constructor call
+    a := AppErr(ParseErr::Empty)
+    io::println(describe(a))
+    0
+}

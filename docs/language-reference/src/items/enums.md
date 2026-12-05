@@ -245,6 +245,55 @@ Variant constructors are public whenever the enum is (unlike the field-wise cons
 only if all its fields are `pub`).
 Values of an enum whose variants must be protected should be wrapped in a struct with private fields.
 
+### Constructors
+
+*Preview.* An enum can declare constructors like a [struct](structs.md#user-defined-constructors): associated
+functions `Self init(..)` in an inherent `impl` of the enum. The body returns a variant (`Self::V(..)`, `E::V(..)`
+or a bare variant name). A call `E(args)` (and `new E(args)`) chooses among the visible `init` constructors by the
+usual [overload resolution](../expr/calls.md#overload-resolution):
+
+```oof
+@copy
+enum Level(Low, Mid(u8 v), High(u8 v))
+
+impl Level {
+    pub Self init(u8 v) {
+        if v < 10 { Self::Low } else if v < 100 { Self::Mid(v) } else { Self::High(v) }
+    }
+    pub Self init(u1 high) { if high { Self::High(255) } else { Self::Low } }
+}
+
+a := Level(42)         // Level::Mid(42), by init(u8)
+b := Level(true)       // Level::High(255), by init(u1)
+c := Level::Low        // variants are still constructed by their path
+```
+
+1. An enum has no field-wise constructor: `E(..)` calls one of its `init` constructors, and an enum without one
+   cannot be called (`Shape(1.0)` is an error that suggests a variant). Variants are constructed as before,
+   `E::V(..)`.
+2. Inside the impls of the enum, `Self(..)` also calls an `init` (there is no field-wise constructor it could
+   denote), with the type arguments of `Self` for a generic enum. A call that would choose the constructor it is
+   written in is warned about.
+3. The rules of struct constructors apply otherwise: one overload set with one visibility, an error set clause makes
+   `E(..)` fallible, `E::init` cannot be named, a generic enum infers its type arguments from the arguments or the
+   expected type, and an `ext` type of the enum has its constructors.
+4. A constructor with one parameter can be `@implicit` ([Implicit
+   constructors](../types/conversions.md#implicit-constructors)). This makes an enum with one variant per error
+   type the error type that collects them: `!` converts a forwarded error into it
+   ([Error types](../errors.md#error-types)).
+
+```oof
+@copy
+pub enum AppErr(Fs(FsErr e), Parse(ParseErr e))
+
+impl AppErr {
+    @implicit pub Self init(FsErr e) { Self::Fs(e) }
+    @implicit pub Self init(ParseErr e) { Self::Parse(e) }
+}
+
+AppErr a = FsErr::NotFound     // AppErr::Fs(FsErr::NotFound)
+```
+
 ### Variants without their enum
 
 *Since 0.0.7.* Where a value of an enum is expected, a variant may be named without its enum: in a returned

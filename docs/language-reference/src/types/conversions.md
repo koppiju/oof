@@ -112,8 +112,8 @@ Error: mismatched types: expected `f32`, found `u32`
 
 ## Implicit constructors
 
-*Since 0.0.14* (D224). A struct defines an implicit conversion into itself by marking a constructor with one
-parameter `@implicit`: where a `T` is expected, a value of the parameter type `P` becomes `T(value)`.
+*Since 0.0.14* (D224). A struct (*preview:* or an enum) defines an implicit conversion into itself by marking a
+constructor with one parameter `@implicit`: where a `T` is expected, a value of the parameter type `P` becomes `T(value)`.
 
 ```oof
 @copy struct Celsius(f64 degrees)
@@ -144,7 +144,8 @@ Where the conversion applies:
 
 Rules:
 
-1. An implicit constructor is declared `@implicit Self init(P p)` in an inherent impl of a struct. It takes exactly
+1. An implicit constructor is declared `@implicit Self init(P p)` in an inherent impl of a struct or (*preview*) an
+   enum ([enum constructors](../items/enums.md#constructors)). It takes exactly
    one parameter that is not `Self`, has no type parameters of its own (the target type gives the impl's type
    arguments, which determine `P`), cannot fail (no error set: there is no written call to handle errors at), is not
    `unsafe` and has no precondition (the hidden call could not establish one). A trait member named `init` is an
