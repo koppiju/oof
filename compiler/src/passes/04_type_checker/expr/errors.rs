@@ -79,6 +79,10 @@ impl<'p> Checker<'p> {
             None => self.check_expr(e, Expect::None),
         };
         let ty = self.ety_default(call);
+        if let Some((value, errset)) = self.result_parts(ty) {
+            // a stored result (D228)
+            return Some(FallibleCall { call, value, errset });
+        }
         match self.kind_of(ty) {
             TyKind::Result { ok: value, err: errset } => Some(FallibleCall { call, value, errset }),
             TyKind::Error => None,

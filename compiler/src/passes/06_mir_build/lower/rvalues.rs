@@ -46,7 +46,12 @@ impl Builder<'_, '_> {
                     Operand::Move(p) if this.tcx.has_link(this.ty(*x)) => Rvalue::Cast(Operand::Copy(p), ty),
                     op => Rvalue::Cast(op, ty),
                 },
-                ExprKind::Coerce { kind, expr } if !matches!(kind, Coercion::ToGrowable | Coercion::ImplicitInit) => {
+                ExprKind::Coerce { kind, expr }
+                    if !matches!(
+                        kind,
+                        Coercion::ToGrowable | Coercion::ImplicitInit | Coercion::StoreResult | Coercion::ResultWiden
+                    ) =>
+                {
                     this.coerce_rvalue(*kind, *expr, ty)
                 }
                 ExprKind::StructInit { def, fields } => {
@@ -115,7 +120,9 @@ impl Builder<'_, '_> {
                 let base = self.place(x);
                 Rvalue::Link { mutable, place: self.sequence_place(base) }
             }
-            Coercion::ToGrowable | Coercion::ImplicitInit => unreachable!("handled by the expression it marks"),
+            Coercion::ToGrowable | Coercion::ImplicitInit | Coercion::StoreResult | Coercion::ResultWiden => {
+                unreachable!("handled by the expression it marks")
+            }
         }
     }
 

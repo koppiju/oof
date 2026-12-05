@@ -52,7 +52,7 @@ impl Builder<'_, '_> {
                 ExprKind::Static(d) => Place::global(*d),
                 ExprKind::CallValue => {
                     let result = *this.call_results.last().expect("`CallValue` outside of a handled call");
-                    Place::local(result).project(Projection::Payload)
+                    this.result_value_place(result)
                 }
                 ExprKind::Deref(x) => this.place(*x).project(Projection::Deref),
                 // an `ext` type has the representation of its type (D150)

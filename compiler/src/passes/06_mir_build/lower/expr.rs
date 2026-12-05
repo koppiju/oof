@@ -59,6 +59,10 @@ impl Builder<'_, '_> {
             ExprKind::Coerce { kind: Coercion::ToGrowable | Coercion::ImplicitInit, expr } => {
                 self.expr_into(dest, *expr)
             }
+            // a call's outcome stored as a result, a result widened (D228)
+            ExprKind::Coerce { kind: Coercion::StoreResult | Coercion::ResultWiden, expr } => {
+                self.store_result_into(dest, *expr)
+            }
             ExprKind::New(x) if matches!(self.kind(hir.expr(e).ty), TyKind::Buffer(_)) => {
                 self.buffer_literal_into(dest, *x)
             }

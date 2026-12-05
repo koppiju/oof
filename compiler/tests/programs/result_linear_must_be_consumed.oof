@@ -1,0 +1,14 @@
+//@ compile-fail: value of linear type `L` must be consumed
+// A stored result is linear if its value type is (D228): leaving it unhandled loses a linear value.
+@copy
+enum E(A)
+
+@linear
+struct L(u8 x)
+
+L make() !E { L(1) }
+
+u8 main() {
+    _r := make()
+    0
+}

@@ -29,9 +29,10 @@ u32 div(u32 a, u32 b) !MathErr {
 (see [Results](types/results.md)).
 
 A call of a fallible function `T f(...) !E` completes in one of two ways: it *succeeds* and yields a value of type
-`T`, or it *fails* and yields an error id of `E`. The two outcomes are not combined into one value that can be
-stored or passed around. The caller must decide what happens on failure at the call itself, with one of
-[`catch`](#catch), [`!`](#forwarding-errors), or [`!!`](#aborting-on-errors):
+`T`, or it *fails* and yields an error id of `E`. The caller decides what happens on failure, with one of
+[`catch`](#catch), [`!`](#forwarding-errors), or [`!!`](#aborting-on-errors), usually at the call itself. *Since
+0.0.9-preview*, the outcome can also be stored as a [result](types/results.md#results-as-values) (`r := div(x, y)`)
+and handled later; where a plain value is expected, the call must be handled:
 
 ```oof
 u32 a = div(x, y) catch { 0 }       // handle: use 0 on failure

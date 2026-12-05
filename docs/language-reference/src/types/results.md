@@ -27,7 +27,37 @@ Rules:
 1. `E` is an error type as after `!`: an error set, an enum without payloads or an enum set. `Result[T, empty]`
    cannot fail.
 2. A function returning `Result[T, E]` cannot have an error clause as well.
-3. Every call is handled where it is made, with `catch`, `!` or `!!` (see [Error handling](../errors.md)).
-   Results are not values yet: `Result[T, E]` can only be the return type of a function or function type, and a
-   result cannot be stored, passed or matched. This is planned (D228).
-4. Diagnostics show the outcome of a call as `Result[T, E]` and signatures in the `T f() !E` form.
+3. Diagnostics show the outcome of a call as `Result[T, E]` and signatures in the `T f() !E` form.
+
+## Results as values
+
+A result is an ordinary value: it can be stored, passed, returned, put into collections and matched.
+
+```oof
+r := digit(c)                                  // Result[u32, ParseErr]: nothing is handled yet
+Result[u32, ParseErr | RangeErr] w = digit(c)  // stored with a larger error type
+match r {
+    Ok(v)  => use(v),
+    Err(e) => io::println(f"failed: {e}"),
+}
+u32 v = r!                                     // `catch`, `!` and `!!` handle any result, not only calls
+Result[u32, ParseErr] five = 5                 // a value where a result is expected is `Ok(5)`
+Result[u32, ParseErr] none = Err(ParseErr::Empty)
+```
+
+1. A call's outcome is stored where a result is expected: in a variable declared without a type (`r := f()`), in a
+   variable, parameter or field of a `Result` type, and wherever else a value of that type is expected. Where a plain
+   `T` is expected, the call must be handled (`u32 v = f()` is an error that says so).
+2. A value of type `T` converts to `Result[T, E]` as `Ok`. There is no implicit conversion of an error to a result
+   (`Err(e)` is written, since `T` and `E` may be the same type).
+3. `Result[T, S]` converts implicitly to `Result[T, S']` if `S ⊆ S'` ([enum sets](../items/enums.md#enum-sets)).
+4. A fallible function may return a stored result as its outcome: `T f() !E` returning a `Result[T, S]` with
+   `S ⊆ E` (its final expression or `return r`) returns its value or fails with its error, which is recorded in
+   the [error trace](../errors.md#error-traces) as forwarded.
+5. Losing a result is an error: a statement `r;` or `discard r` that drops it unhandled is rejected, like an
+   unhandled call.
+6. A result is copied if `T` and `E` are copy types, and linear if one of them is linear (it must then be consumed
+   by a handler or a `match`); otherwise it is moved and destroyed like an enum.
+7. Stored results are laid out like any enum (a tag and the payload of the variant). The outcome of a call keeps
+   its one-word error; converting it into a stored result, and back where it is handled or returned, costs a
+   branch.

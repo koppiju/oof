@@ -241,6 +241,11 @@ pub enum Coercion {
     /// to a pointer type with a superset of its errors (`docs/language-reference/src/items/enums.md#enum-sets`); the
     /// representation (variant ids) is unchanged
     SetWiden,
+    /// the outcome of a call of a fallible function (`TyKind::Result`) stored as a value of `Result[T, E]` (D228):
+    /// `Ok` with the call's value or `Err` with its error
+    StoreResult,
+    /// a stored `Result[T, S]` to `Result[T, S']` with `S ⊆ S'` (D228): the same variant with the same payload
+    ResultWiden,
     /// a value of an enum without payloads to an enum set type containing it (`A` → `A | B`, D228): its
     /// discriminant becomes its variant id
     EnumToSet,

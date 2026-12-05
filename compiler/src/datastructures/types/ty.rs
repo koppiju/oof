@@ -97,9 +97,9 @@ pub enum TyKind {
     EnumSet(EnumSetTy),
     /// `Result[T, E]` (D228, the prelude enum `Result(Ok(T), Err(E))` as the compiler knows it): a success value of
     /// type `ok` or an error of type `err`. `T f(..) !E` is the same signature as `Result[T, E] f(..)`; the
-    /// function's signature holds `T` and `E` apart (`FnSig::errset`). So far only the call expressions handled by
-    /// `catch`, `!` and `!!` (HIR) and the results of calls and the return places of fallible functions (MIR) have
-    /// this type: results are no values of the language yet.
+    /// function's signature holds `T` and `E` apart (`FnSig::errset`). This is the one-word *outcome* of a call:
+    /// the calls (HIR) and the results of calls and return places of fallible functions (MIR) have it. A result
+    /// stored as a value is the prelude enum (`TyKind::Enum`); `Coercion::StoreResult` converts an outcome into it.
     Result { ok: TyId, err: TyId },
     Array { elem: TyId, len: u64 },
     /// `(A, B, ..)` with at least two elements (D153): a structural product type, laid out like a struct of the
