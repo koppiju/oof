@@ -39,7 +39,7 @@ pub enum Binding {
 #[derive(Debug, Clone)]
 pub struct ModuleData {
     pub id: ModuleId,
-    /// dotted name, e.g. `src.util.list` or `std.io`; the root module is `src`
+    /// dotted name, e.g. `src.util.list` or `std.io`; the root module `main.oof` is `src.main`
     pub name: String,
     pub file: PathBuf,
     pub source: String,
@@ -49,6 +49,14 @@ pub struct ModuleData {
     pub globs: Vec<ModuleId>,
     /// the modules named by the `use` items of the module (each once), in source order
     pub uses: Vec<ModuleId>,
+}
+
+impl ModuleData {
+    /// The name of the module in messages: its path relative to the source root (`main`, `net.http`), or its full
+    /// dotted name for the standard library (`std.io`).
+    pub fn display_name(&self) -> &str {
+        self.name.strip_prefix(SOURCE_ROOT).and_then(|n| n.strip_prefix('.')).unwrap_or(&self.name)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -82,8 +90,15 @@ pub struct Program {
     pub prelude: Option<ModuleId>,
 }
 
-/// The name of the root module of every program (the module given to the compiler).
-pub const ROOT_MODULE: &str = "src";
+/// The first component of the dotted names of the program's own modules: the source root, the directory of the root
+/// module.
+pub const SOURCE_ROOT: &str = "src";
+
+/// The dotted name of the root module `file` (`src.main` for `main.oof`): a module is named after its file.
+fn root_module_name(file: &FsPath) -> String {
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("main");
+    format!("{SOURCE_ROOT}.{stem}")
+}
 
 /// The module whose public names are available in every module (`docs/language-reference/src/items/modules.md#name-resolution`).
 pub const PRELUDE: &str = "std.prelude";
@@ -120,6 +135,11 @@ fn std_module_intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
 impl Program {
     pub fn module(&self, id: ModuleId) -> &ModuleData {
         &self.modules[id.0 as usize]
+    }
+
+    /// Whether the root module could be loaded (a program whose root file is unreadable has only the prelude).
+    pub fn has_root(&self) -> bool {
+        self.modules.get(self.root.0 as usize).is_some_and(|m| Some(m.id) != self.prelude)
     }
 
     pub fn def(&self, id: DefId) -> &Def {
@@ -257,7 +277,7 @@ pub fn load_program_from(root_file: &FsPath, sources: &dyn SourceProvider, diags
         sources,
         diags,
     };
-    let root = loader.load_file(ROOT_MODULE.to_string(), root_file.to_path_buf(), None);
+    let root = loader.load_file(root_module_name(root_file), root_file.to_path_buf(), None);
     loader.program.root = root.unwrap_or(ModuleId(0));
     loader.finish()
 }
@@ -271,7 +291,7 @@ pub fn load_source(source: &str, diags: &mut Diags) -> Program {
         sources: &DiskSources,
         diags,
     };
-    let id = loader.add_module(ROOT_MODULE.to_string(), PathBuf::from("<input>"), source.to_string());
+    let id = loader.add_module(root_module_name(FsPath::new("main.oof")), PathBuf::from("<input>"), source.to_string());
     loader.program.root = id;
     loader.finish()
 }
@@ -357,7 +377,7 @@ impl Loader<'_> {
         let names: Vec<&str> = segments.iter().map(|s| s.name.as_str()).collect();
         if relative {
             let base = self.program.module(from).name.rsplit_once('.').map(|(dir, _)| dir.to_string());
-            let dir_name = base.unwrap_or_else(|| "src".to_string());
+            let dir_name = base.unwrap_or_else(|| SOURCE_ROOT.to_string());
             let mut file = self.program.module(from).file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
             for n in &names {
                 file.push(n);
@@ -366,7 +386,7 @@ impl Loader<'_> {
             return Some((format!("{}.{}", dir_name, names.join(".")), file));
         }
         match names.first() {
-            Some(&"src") => {
+            Some(&SOURCE_ROOT) => {
                 let mut file = self.src_dir.clone();
                 for n in &names[1..] {
                     file.push(n);
@@ -751,5 +771,21 @@ mod tests {
         let Some(Binding::Def(c)) = p.lookup(p.root, "C") else { panic!() };
         assert_eq!(p.assoc_fns(c, "make").len(), 1);
         assert_eq!(p.assoc_fns(c, "inc").len(), 1);
+    }
+
+    #[test]
+    fn modules_are_named_after_their_files() {
+        let mut files = Overlay::default();
+        files.set(PathBuf::from("/p/examples/app.oof"), "use .geo.shapes\nuse src.app\nu8 main() { 0 }\n".into());
+        files.set(PathBuf::from("/p/examples/geo/shapes.oof"), "pub copy struct S(i32 x)\n".into());
+        let mut diags = Diags::default();
+        let p = load_program_from(FsPath::new("/p/examples/app.oof"), &files, &mut diags);
+        assert!(!diags.has_errors(), "{:?}", diags.list);
+        let names: Vec<(&str, &str)> = p.modules.iter().map(|m| (m.name.as_str(), m.display_name())).collect();
+        // `use src.app` names the root module itself: it is loaded once
+        assert_eq!(names[..3], [("src.app", "app"), ("src.geo.shapes", "geo.shapes"), ("std.prelude", "std.prelude")]);
+        assert!(p.has_root());
+        let missing = load_program_from(FsPath::new("/p/missing.oof"), &files, &mut diags);
+        assert!(!missing.has_root());
     }
 }

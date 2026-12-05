@@ -222,7 +222,7 @@ impl<'p> Checker<'p> {
         for m in members {
             let why = match self.affinity(m.ty) {
                 Affinity::Module(module) => {
-                    format!("which is affine only inside module `{}`", self.program.module(module).name)
+                    format!("which is affine only inside module `{}`", self.program.module(module).display_name())
                 }
                 _ => "which is linear".to_string(),
             };

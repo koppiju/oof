@@ -54,7 +54,7 @@ fn affine_types_without_destructor_need_affine_fields() {
     err_labeled(
         "struct L(i32 v)\nimpl L { @implicit u0 drop(Self self) {} }\n@affine struct A(*L l)\nu8 main() { 0 }",
         "the `@affine` type `A` has members that cannot be destroyed implicitly: field `l`",
-        &["field `l` has type `*L`, which is affine only inside module `src`"],
+        &["field `l` has type `*L`, which is affine only inside module `main`"],
     );
     err("struct L(i32 v)\n@affine enum E(A(L), B)\nu8 main() { 0 }", "members that cannot be destroyed implicitly: payload 1 of variant `A`");
 }

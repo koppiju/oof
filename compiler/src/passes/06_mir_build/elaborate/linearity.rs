@@ -299,7 +299,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             (Some((last, rest)), _) => format!("call {} or {last}", rest.join(", ")),
             (None, Some(s)) => {
                 let m = self.tcx.def_module(s);
-                format!("move it into module `{}`, which can destroy it", self.tcx.program.module(m).name)
+                format!("move it into module `{}`, which can destroy it", self.tcx.program.module(m).display_name())
             }
             (None, None) => "consume it".to_string(),
         }
@@ -363,7 +363,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::Explicit(_) => format!("hint: {consume}, or mark the destructor of `{n}` `@implicit`"),
             _ => format!(
                 "hint: move the value into module `{}`, or make the destructor of `{n}` `pub`",
-                tcx.program.module(m).name
+                tcx.program.module(m).display_name()
             ),
         }
     }
@@ -377,7 +377,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 .to_string(),
             Rule::Explicit(s) if tcx.typed.destructor(*s).is_some_and(|d| d.provided) => {
                 let n = &tcx.program.def(*s).name;
-                let m = &tcx.program.module(tcx.def_module(*s)).name;
+                let m = tcx.program.module(tcx.def_module(*s)).display_name();
                 format!("`{n}` is linear (declared without `copy` and `@affine`): its values are destroyed only by \
                          calling `{n}::drop` in module `{m}`")
             }
@@ -388,7 +388,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             }
             Rule::Private(s) => {
                 let n = &tcx.program.def(*s).name;
-                let m = &tcx.program.module(tcx.def_module(*s)).name;
+                let m = tcx.program.module(tcx.def_module(*s)).display_name();
                 format!("the destructor of `{n}` is private to module `{m}`: outside of it, values of `{n}` cannot be \
                          destroyed implicitly")
             }

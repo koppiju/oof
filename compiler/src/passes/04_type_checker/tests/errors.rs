@@ -303,7 +303,7 @@ fn error_set_types_display_their_sets() {
         ExprKind::Str(s) => Some(String::from_utf8(s.clone()).unwrap()),
         _ => None,
     });
-    assert_eq!(s.as_deref(), Some("src::IoErr"));
+    assert_eq!(s.as_deref(), Some("main::IoErr"));
 }
 
 /// Error-handling and declaration errors name the clause, the first declaration and the reads of a cycle (D87).

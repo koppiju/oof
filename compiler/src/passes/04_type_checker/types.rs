@@ -11,7 +11,7 @@ use crate::passes::resolver::{Binding, Program};
 /// The name of an item, qualified with its module if `qualified`.
 fn def_name(program: &Program, def: DefId, qualified: bool) -> String {
     let d = program.def(def);
-    if qualified { format!("{}::{}", program.module(d.module).name, d.name) } else { d.name.clone() }
+    if qualified { format!("{}::{}", program.module(d.module).display_name(), d.name) } else { d.name.clone() }
 }
 
 /// The primitive type named `name` (`docs/language-reference/src/types/primitive.md`).

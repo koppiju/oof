@@ -17,7 +17,7 @@ use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::mir_build::{self, MirOutput};
 use crate::passes::monomorphization;
 use crate::passes::report;
-use crate::passes::resolver::{DiskSources, Program, ROOT_MODULE, SourceProvider, load_program_from};
+use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_from};
 use crate::datastructures::symbols::SymbolTable;
 use crate::passes::type_checker::{check_program, collect_symbols};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
@@ -178,7 +178,7 @@ pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: 
 /// the items (an item lost to a syntax error, a failed `use`), since the missing items could cause follow-up errors
 /// anywhere.
 fn reject_damaged(program: Program, mut load_errors: Diags) -> FrontEnd {
-    if program.module_named(ROOT_MODULE).is_none() {
+    if !program.has_root() {
         return FrontEnd { program, typed: None, symbols: SymbolTable::default(), diags: load_errors.list };
     }
     let mut type_diags = Diags::default();
