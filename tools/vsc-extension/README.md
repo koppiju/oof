@@ -54,10 +54,13 @@ override.
 
 - `oof.server.path` (default `oofc`): the compiler executable, started as `oofc lsp`. Set it to the full path if
   `oofc` is not on the `PATH`; leave it empty to disable the language server.
-- `oof.inlayHints.types` (default on): show inferred types as inlay hints, before the name of a variable declared
-  without a type (`i32 x := 32`, also `for` variables, lambda parameters and unpacked targets) and as the inferred
-  type arguments after a generic type written without them (`Map[usize, [char]] m = for ..`). Clicking a hint
-  writes the type into the source; long types are cut off with `…` in the hint but written in full.
+- `oof.inlayHints.types.enabled` (default on): show inferred types as inlay hints, before the name of a variable
+  declared without a type (`i32 x := 32`, also `for` variables, lambda parameters and unpacked targets) and as the
+  inferred type arguments after a generic type written without them (`Map[usize, [char]] m = for ..`). Clicking a
+  hint writes the type into the source; long types are cut off with `…` in the hint but written in full.
+- `oof.inlayHints.types.whenObvious` (default off): also show the type hint where the initializer names the type
+  (`cmd := Command(program)`, `s := Shape::Circle(1.0)`, `start := Instant::now()`). Pattern bindings
+  (`if some(x) = ..`, match arms), `catch e` and `lock .. as v` get no type hints either way.
 - `oof.inlayHints.implicitConversions` (default off): show the calls of `@implicit` constructors as inlay hints
   around the converted value (`Celsius(` … `)`). Hovering a converted value names the conversion in any case.
 

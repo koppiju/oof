@@ -451,7 +451,8 @@ fn link_loop_variables_show_the_linked_type() {
     client.shutdown();
 }
 
-/// `oof.inlayHints.types` switches the type hints off (initialization option or configuration change).
+/// `oof.inlayHints.types.enabled` (or the short form `types`) switches the type hints off (initialization option or
+/// configuration change).
 #[test]
 fn type_hints_can_be_switched_off() {
     let main = uri(&workspace("type_hints_off").join("main.oof"));
@@ -463,6 +464,33 @@ fn type_hints_can_be_switched_off() {
     let on = json!({ "settings": { "oof": { "inlayHints": { "types": true } } } });
     client.notify("workspace/didChangeConfiguration", on);
     assert_eq!(client.inlay_hints(&main, 4).iter().map(type_hint).next().unwrap().0, "u8", "switched on");
+    client.shutdown();
+}
+
+/// Where the initializer names the type (`Command("ls")`, `Instant::now()`), the variable gets its type hint only
+/// with `oof.inlayHints.types.whenObvious` (initialization option or configuration change); pattern bindings and
+/// `catch e` get none in either case.
+#[test]
+fn obvious_type_hints_follow_their_setting() {
+    let main = uri(&workspace("type_hints_obvious").join("main.oof"));
+    let mut client = Client::start();
+    let text = "use std.num\nuse std.process::Command\nuse std.time::Instant\n\nu8 main() {\n    \
+                cmd := Command(\"ls\")\n    start := Instant::now()\n    \
+                if some(x) = 1u8.checked_add(2) { discard x }\n    \
+                n := u8::parse(\"x\") catch e { if e == num::ParseErr::Empty { 1 } else { 2 } }\n    \
+                discard cmd\n    discard start\n    n\n}\n";
+    client.open(&main, text);
+    let errors: Vec<_> = client.diagnostics(&main).into_iter().filter(|d| d["severity"] == json!(1)).collect();
+    assert_eq!(errors, Vec::<Value>::new());
+    let labels = |client: &mut Client| -> Vec<_> {
+        client.inlay_hints(&main, 13).iter().map(type_hint).map(|(label, (line, _), _)| (label, line)).collect()
+    };
+    let n = ("u8".to_string(), 8);
+    assert_eq!(labels(&mut client), vec![n.clone()], "off by default");
+    let on = json!({ "settings": { "oof": { "inlayHints": { "types": { "enabled": true, "whenObvious": true } } } } });
+    client.notify("workspace/didChangeConfiguration", on);
+    let expected = vec![("Command".to_string(), 5), ("Instant".to_string(), 6), n];
+    assert_eq!(labels(&mut client), expected, "switched on: still none for `x` and `e`");
     client.shutdown();
 }
 

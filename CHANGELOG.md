@@ -169,8 +169,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   variable declared without a type (`i32 x := 32`, `for` variables, lambda parameters, one hint per unpacked
   target) and after a generic type written without its type arguments (`Map[usize, [char]] m = for ..`,
   `Set[i32] s = [1, 2]`). Clicking a hint writes the type; long types are cut off with `…` in the hint only. There
-  are none where the initializer names the type (`p := Point(1, 2)`) and none for pattern bindings. The editor
-  setting `oof.inlayHints.types` (default on) switches them off.
+  are none for pattern bindings, and none where the initializer names the type (`p := Point(1, 2)`,
+  `start := Instant::now()`) unless the editor setting `oof.inlayHints.types.whenObvious` (default off) asks for
+  them too. The editor setting `oof.inlayHints.types.enabled` (default on) switches the type hints off; other
+  clients may also pass `"types": false`.
 - Language server: the message of a remaining runtime check is its headline only, and the hover at the operation
   lists what is checked, why it can't be proven and how to remove it without repeating the headline; editors show
   the message in the hover too, so the details were shown twice. Errors and warnings keep their notes in the message
